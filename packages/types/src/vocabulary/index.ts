@@ -81,6 +81,7 @@ import type {
   PullRequestChecks,
   PullRequestState,
 } from "../events/pr-state.js";
+import type { PlanStepOutcome } from "../proposals/index.js";
 
 /**
  * The object-kind identity registry lives in `./object-kinds` and is re-exported
@@ -3944,17 +3945,26 @@ export function resolveDoNotContactRefusal(params: {
 }
 
 /**
- * A step of "Approve the plan" by the pod's answer for it
- * (`proposals.approveSession`, `outcome`): `failed` is a step the pod refused,
- * which stays pending ("Not approved"). ONE word for the desk and the phone.
- * Any other outcome humanizes; none is "".
+ * The word for ONE step of "Approve the plan", by the pod's answer for it
+ * ({@link PlanStepOutcome}). Only `failed` has a step word: the pod refused
+ * the step and it stays pending ("Not approved"), the same word on the desk
+ * and the phone. The other outcomes are never a step's word: the surfaces
+ * count them in their own sentences ("Approved 2 of 3", the steps not tried),
+ * so they read null here, never a second word beside that copy.
  */
 export function resolvePlanStepOutcomeLabel(
-  outcome: string | null | undefined,
+  outcome: "failed",
   opts?: { locale?: Locale }
-): string {
-  if (!outcome) return "";
-  if (outcome.trim().toLowerCase() !== "failed") return humanizeToken(outcome);
+): string;
+export function resolvePlanStepOutcomeLabel(
+  outcome: PlanStepOutcome,
+  opts?: { locale?: Locale }
+): string | null;
+export function resolvePlanStepOutcomeLabel(
+  outcome: PlanStepOutcome,
+  opts?: { locale?: Locale }
+): string | null {
+  if (outcome !== "failed") return null;
   return sentences(catalogLocaleOf(opts?.locale))("vocabulary.planStep.failed");
 }
 

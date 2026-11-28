@@ -9,8 +9,10 @@ describe("resolvePlanStepOutcomeLabel — a step of Approve the plan", () => {
     );
   });
 
-  it("humanizes any other outcome, never leaks it; none is empty", () => {
-    expect(resolvePlanStepOutcomeLabel("not_attempted")).toBe("Not attempted");
-    expect(resolvePlanStepOutcomeLabel(null)).toBe("");
+  it("gives no step word to the outcomes the surfaces count themselves", () => {
+    // A word here would be a second one beside the surfaces' own sentences.
+    for (const outcome of ["applied", "queued", "not_attempted"] as const) {
+      expect(resolvePlanStepOutcomeLabel(outcome), outcome).toBeNull();
+    }
   });
 });
