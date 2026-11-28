@@ -158,7 +158,9 @@ export function projectPlaybookDefinition<
   );
   if (folded !== undefined) out.subjectProfile = folded;
   // A RETIRED `schedule` rides there too, as the activator it says. One that
-  // cannot become one is passed on, so the create door refuses it out loud.
+  // cannot become one is passed on, so the create door refuses it out loud; a
+  // reconcile does not compare it (unmanaged). Only an old package version
+  // carries one: the catalog validator refuses `schedule`.
   const schedule = (def as { schedule?: unknown }).schedule;
   if (schedule) {
     const sched = foldScheduleInput(

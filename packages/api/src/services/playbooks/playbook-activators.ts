@@ -68,7 +68,10 @@
 
 import { createLogger } from "@synap-core/core";
 import { nextCronRunAtFor } from "@synap/shared-utils";
-import { AUTOMATION_STATUSES } from "@synap-core/types/units";
+import {
+  AUTOMATION_STATUSES,
+  type AutomationStatusValue,
+} from "@synap-core/types/units";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import {
   effectiveWorkerSize,
@@ -82,6 +85,7 @@ import {
 } from "@synap-core/types/automations";
 import {
   db,
+  automations,
   skills,
   playbooks,
   personTimeZone,
@@ -117,9 +121,8 @@ import {
 import { createRuleGoverned } from "../rules/create.js";
 import {
   LINK_ROLE,
+  RETIRED_SCHEDULE_ROLE,
   unlinkRetiredScheduleAutomation,
-  readRetiredScheduleAutomation,
-  type ScheduleDriver,
 } from "./playbook-automation-links.js";
 import { linkRefsOf, resolveLinkedPlaybooks } from "./playbook-links.js";
 import { updateRuleGoverned } from "../rules/update.js";
@@ -1323,6 +1326,85 @@ export async function convergeActivatorsAtBoot(): Promise<{
   return { playbooks: rows.length, failed };
 }
 
+/** The automation a retired `schedule` drove, as the fold needs it. */
+interface ScheduleDriver {
+  id: string;
+  status: AutomationStatusValue;
+  metadata: Record<string, unknown> | null;
+  triggerConfig: unknown;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function readScheduleDriver(
+  reader: Pick<typeof db, "select">,
+  playbookId: string
+): Promise<ScheduleDriver | null> {
+  const [row] = await reader
+    .select({
+      id: automations.id,
+      status: automations.status,
+      metadata: automations.metadata,
+      triggerConfig: automations.triggerConfig,
+    })
+    .from(playbookAutomations)
+    .innerJoin(
+      automations,
+      eq(automations.id, playbookAutomations.automationId)
+    )
+    .where(
+      and(
+        eq(playbookAutomations.playbookId, playbookId),
+        eq(playbookAutomations.role, RETIRED_SCHEDULE_ROLE)
+      )
+    )
+    .limit(1);
+  return row
+    ? {
+        ...row,
+        metadata: (row.metadata as Record<string, unknown> | null) ?? null,
+      }
+    : null;
+}
+
+/** Pause and unlink a retired schedule's automation: it drives nothing any more. */
+async function retireScheduleDriver(
+  tx: Tx,
+  driver: ScheduleDriver,
+  playbookId: string
+): Promise<void> {
+  await setAutomationStatus(tx, {
+    id: driver.id,
+    from: AUTOMATION_STATUSES,
+    to: "paused",
+    set: { nextRunAt: null },
+  });
+  await unlinkRetiredScheduleAutomation(tx, playbookId);
+}
+
+/**
+ * The write door's half of the retirement: a `schedule` input replaces a
+ * schedule still stored in the retired column (folded into an activator),
+ * and `schedule: null` stops it. One clock either way: its automation is
+ * paused and unlinked and the column cleared, in the door's transaction.
+ */
+export async function clearRetiredSchedule(
+  tx: Tx,
+  playbookId: string
+): Promise<void> {
+  const [row] = await tx
+    .select({ schedule: playbooks.schedule })
+    .from(playbooks)
+    .where(eq(playbooks.id, playbookId));
+  if (row?.schedule === null || row?.schedule === undefined) return;
+  const driver = await readScheduleDriver(tx, playbookId);
+  if (driver) await retireScheduleDriver(tx, driver, playbookId);
+  await tx
+    .update(playbooks)
+    .set({ schedule: null })
+    .where(eq(playbooks.id, playbookId));
+}
+
 /** A playbook's retired `schedule`, read before its activators compile. */
 interface RetiredSchedule {
   /** The process to compile: the folded activator appended when new. */
@@ -1350,7 +1432,7 @@ async function readRetiredSchedule(
   process: PlaybookProcess
 ): Promise<RetiredSchedule | null> {
   if (pb.schedule === null || pb.schedule === undefined) return null;
-  const driver = await readRetiredScheduleAutomation(db, pb.id);
+  const driver = await readScheduleDriver(db, pb.id);
   const folded = scheduleActivatorOf(
     pb.schedule,
     process.profileSlug,
@@ -1415,15 +1497,7 @@ async function settleRetiredSchedule(
     return;
   }
   await db.transaction(async (tx) => {
-    if (retired.driver) {
-      await setAutomationStatus(tx, {
-        id: retired.driver.id,
-        from: AUTOMATION_STATUSES,
-        to: "paused",
-        set: { nextRunAt: null },
-      });
-      await unlinkRetiredScheduleAutomation(tx, pb.id);
-    }
+    if (retired.driver) await retireScheduleDriver(tx, retired.driver, pb.id);
     await tx
       .update(playbooks)
       .set({

@@ -72,8 +72,8 @@ const ScheduleSchema = z.object({
 // The ONE playbook definition schema (schemas/playbook-definition.ts), extended
 // only with the loop's own shape: a `ref` triggers point at, grants as resolved
 // `{kind, id}` pairs, and the RETIRED `{cron, enabled}` schedule (the write door
-// folds it into a schedule activator). The
-// local copy it replaces had no `scope` / `criteria` / `metadata`.
+// folds it into a schedule activator). The local copy it replaces had no
+// `scope` / `criteria` / `metadata`.
 export const LoopPlaybookDefSchema = playbookDefinitionSchema.extend({
   ref: z.string().min(1),
   // The loop contract (`LoopPlaybookDef.params`) is typed; keep it strict here.

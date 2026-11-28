@@ -568,20 +568,18 @@ async function assertNoPlaybookLinkCycle(self: {
   }
 }
 
-/**
- * The retired `schedule` input becomes the `schedule` activator it says, in
- * the `subjectProfile` to store; refused when it could never fire. The column
- * is never written.
- */
+/** The retired `schedule` input as the activator it says (`foldScheduleInput`), or refused. */
 function foldScheduleOrRefuse(
   schedule: unknown,
   subjectProfile: unknown
-): Record<string, unknown> | null {
+): z.infer<typeof updateInputSchema>["subjectProfile"] {
   const folded = foldScheduleInput(schedule, subjectProfile);
   if ("error" in folded) {
     throw new TRPCError({ code: "BAD_REQUEST", message: folded.error });
   }
-  return folded.subjectProfile;
+  return (folded.subjectProfile ?? undefined) as z.infer<
+    typeof updateInputSchema
+  >["subjectProfile"];
 }
 
 /**
@@ -2230,7 +2228,7 @@ export const playbooksRouter = router({
         input.subjectProfile = foldScheduleOrRefuse(
           input.schedule,
           input.subjectProfile ?? null
-        ) as typeof input.subjectProfile;
+        );
       }
       delete input.schedule;
       await assertNoPlaybookLinkCycle({
@@ -2538,13 +2536,12 @@ export const playbooksRouter = router({
         );
       }
 
-      // Side-effects only for a true insert. A 23505 reuse must NOT re-materialize
-      // cron automations or re-attach a context skill (would spam those too).
+      // Side-effects only for a true insert. A 23505 reuse must NOT recompile
+      // activator rules or re-attach a context skill (would spam those too).
       if (!reused) {
         warnUnresolvedGoalReferences(created);
 
-        // Declared activators (a retired `schedule` folded into one) →
-        // governed rules (the ONE rule door), linked as `activator`.
+        // Declared activators → governed rules (the ONE rule door).
         await convergeActivatorsAfterWrite(created.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
@@ -2554,7 +2551,7 @@ export const playbooksRouter = router({
         // playbook" instruction as a non-runnable `instruction` skill and link it
         // playbook→skill via a non-grant `documents` edge (kept OUT of the
         // grantable/runnable set so it's never executed). Rides the playbook's
-        // approval exactly like the cron automation above (this direct-create path
+        // approval exactly like the activator rules above (this direct-create path
         // is only reached AFTER checkPermissionOrPropose granted).
         //
         // TWO TRUST BOUNDARIES, deliberately separate: approving the PLAYBOOK is
@@ -2671,11 +2668,14 @@ export const playbooksRouter = router({
           existing.subjectProfile
         ) as typeof input.subjectProfile;
       }
+      // A `schedule` input (folded) or `null` replaces a schedule still in the
+      // retired column: one clock (`clearRetiredSchedule`, in the write below).
+      const clearsRetiredSchedule = input.schedule !== undefined;
       if (input.schedule) {
         input.subjectProfile = foldScheduleOrRefuse(
           input.schedule,
           input.subjectProfile ?? existing.subjectProfile
-        ) as typeof input.subjectProfile;
+        );
       }
       delete input.schedule;
       // 2b'. A loop of links / steps is refused (the create door's rule):
@@ -2863,6 +2863,8 @@ export const playbooksRouter = router({
           ...(input.runner !== undefined ? { runner: input.runner } : {}),
           ...(input.requires !== undefined ? { requires: input.requires } : {}),
           ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+          // Replayed as `null`: the approval clears the retired column too.
+          ...(clearsRetiredSchedule ? { schedule: null } : {}),
         },
       });
 
@@ -2927,9 +2929,12 @@ export const playbooksRouter = router({
         set.version = (existing.version ?? 1) + 1;
       }
 
+      const { clearRetiredSchedule } =
+        await import("../services/playbooks/playbook-activators.js");
       let updated: Playbook;
       try {
         updated = await database.transaction(async (tx) => {
+          if (clearsRetiredSchedule) await clearRetiredSchedule(tx, input.id);
           const [row] = await tx
             .update(playbooks)
             .set(set)

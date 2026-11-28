@@ -12,8 +12,7 @@
  *   - every backend READER reads the join table only;
  *   - the canvas flow (what `flow_automation_id` named) is the join row with
  *     role `flow`. A schedule is an activator, never a driver: the role
- *     `schedule` rows left by the retired column are read and unlinked only by
- *     the boot fold (`readRetiredScheduleAutomation`), until the column drop;
+ *     `schedule` rows a retired column left are for the retirement fold only;
  *   - a by-name `playbook_run` node is resolved to an id at save
  *     (`routers/automations.ts`, `injectPlaybookIdsFromNames`).
  *
@@ -25,13 +24,11 @@
 import {
   and,
   asc,
-  automations,
   eq,
   playbookAutomations,
   playbooks,
   type getDb,
 } from "@synap/database";
-import type { AutomationStatusValue } from "@synap-core/types/units";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 /** A transaction passes too: it is the same database surface. */
@@ -65,53 +62,16 @@ export async function readFlowAutomationId(
 }
 
 /**
- * The role-`schedule` join row the retired `playbooks.schedule` column left:
- * its cron automation, read and unlinked ONLY by the boot fold
- * (`playbook-activators.ts`). Both go with the column drop.
+ * The role of the join row a retired `playbooks.schedule` left (its cron
+ * automation). Read and unlinked only by the retirement fold
+ * (`playbook-activators.ts`); goes with the column drop.
  */
-const RETIRED_SCHEDULE_ROLE = "schedule";
+export const RETIRED_SCHEDULE_ROLE = "schedule";
 
-/** The automation a retired `schedule` drove, as the fold needs it. */
-export interface ScheduleDriver {
-  id: string;
-  status: AutomationStatusValue;
-  metadata: Record<string, unknown> | null;
-  triggerConfig: unknown;
-}
-
-/** The playbook's role-`schedule` automation, or null. */
-export async function readRetiredScheduleAutomation(
-  db: Pick<Db, "select">,
-  playbookId: string
-): Promise<ScheduleDriver | null> {
-  const [row] = await db
-    .select({
-      id: automations.id,
-      status: automations.status,
-      metadata: automations.metadata,
-      triggerConfig: automations.triggerConfig,
-    })
-    .from(playbookAutomations)
-    .innerJoin(
-      automations,
-      eq(automations.id, playbookAutomations.automationId)
-    )
-    .where(
-      and(
-        eq(playbookAutomations.playbookId, playbookId),
-        eq(playbookAutomations.role, RETIRED_SCHEDULE_ROLE)
-      )
-    )
-    .limit(1);
-  return row
-    ? {
-        ...row,
-        metadata: (row.metadata as Record<string, unknown> | null) ?? null,
-      }
-    : null;
-}
-
-/** The retired schedule's automation is no longer the playbook's (the fold settled it). */
+/**
+ * The retired schedule's automation is no longer the playbook's. Here, not in
+ * the fold, because this module is the one writer of `flow_automation_id`.
+ */
 export async function unlinkRetiredScheduleAutomation(
   db: Writer,
   playbookId: string

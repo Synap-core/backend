@@ -6,14 +6,21 @@
  * no cron automation of its own is made. Pure: no database.
  */
 import type { LoopPlaybookDef, LoopTriggerDef } from "@synap/playbooks";
+import { playbookActivatorSchema } from "../../schemas/playbook-process.js";
 
 /** Why a `cron` trigger cannot become its playbook's activator, or null. */
 export function cronTriggerRefusal(trig: LoopTriggerDef): string | null {
-  if (!trig.trigger.cron?.trim()) return "a cron trigger needs a cron";
   if (trig.params && Object.keys(trig.params).length > 0) {
     return "a schedule activator starts a run with no params: declare them as the playbook's param defaults";
   }
-  return null;
+  const parsed = playbookActivatorSchema.safeParse(activatorOf(trig));
+  return parsed.success
+    ? null
+    : parsed.error.issues.map((i) => i.message).join("; ");
+}
+
+function activatorOf(trig: LoopTriggerDef) {
+  return { on: "schedule", cron: trig.trigger.cron?.trim(), mode: "run" };
 }
 
 /**
@@ -40,14 +47,7 @@ export function withScheduleActivators(
     ...pb,
     subjectProfile: {
       ...subjectProfile,
-      activators: [
-        ...declared,
-        ...clocks.map((t) => ({
-          on: "schedule",
-          cron: t.trigger.cron!.trim(),
-          mode: "run",
-        })),
-      ],
+      activators: [...declared, ...clocks.map(activatorOf)],
     },
   };
 }

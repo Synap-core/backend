@@ -6,18 +6,15 @@
  * `params` map it:
  *   1. interpolates every `{{paramName}}` placeholder (the SAME shared
  *      `interpolateDeep` the capability applier uses — no copy),
- *   2. creates each playbook via the GOVERNED `playbooksRouter.create` caller
- *      (its schedule activators compile there; a `cron` trigger IS one, folded
- *      into its playbook first — `withScheduleActivators`). Captures
- *      `playbookIdByRef`,
+ *   2. creates each playbook via the GOVERNED `playbooksRouter.create` caller,
+ *      a `cron` trigger folded into its schedule activators first
+ *      (`cron-triggers.ts`). Captures `playbookIdByRef`,
  *   3. resolves each playbook's `grants` (template-local capability refs) into
  *      `playbook --grants--> {tool|skill|command}` link edges — reusing the SAME
  *      `createLinks` service the workspace materializer uses,
  *   4. creates each `event` / `manual` trigger via the GOVERNED
  *      `automationsRouter.create` caller — a trigger → single `playbook_run`
- *      flow node. The trigger's `playbookRef` resolves to the playbook id
- *      created in step 2. A `cron` trigger creates no automation: a playbook
- *      is scheduled ONE way, its `schedule` activator.
+ *      flow node, its `playbookRef` resolved to the id from step 2.
  *
  * ZERO duplicated insert/business logic — every playbook & automation flows
  * through the existing governed router callers, so governance
@@ -98,11 +95,9 @@ export interface CreateLoopResult {
     }[];
     triggers: {
       name: string;
-      /** `folded`: a cron trigger, now its playbook's `schedule` activator. */
       status: "created" | "proposed" | "skipped" | "folded";
       automationId: string | null;
       proposalId: string | null;
-      /** Why a "skipped" entry was skipped. Absent otherwise. */
       reason?: string;
     }[];
   };
@@ -320,20 +315,18 @@ export async function createLoopFromDefinition(
   }
 
   // 2. Triggers — through the GOVERNED automationsRouter caller. Each trigger is
-  //    a trigger → single `playbook_run` node. Resolve playbookRef → id. A
-  //    cron trigger was folded into its playbook's activators in step 1.
+  //    a trigger → single `playbook_run` node. Resolve playbookRef → id.
   const automationsCaller = automationsRouter.createCaller(ctx as never);
   const createdTriggers: CreateLoopResult["created"]["triggers"] = [];
   for (const trig of def.triggers ?? []) {
     if (trig.trigger.type === "cron") {
-      // Created or proposed: the activator rides in its definition.
       const pbStatus = createdPlaybooks.find(
         (p) => p.ref === trig.playbookRef
       )?.status;
       const refusal =
         cronTriggerRefusal(trig) ??
         (pbStatus === "reused"
-          ? "its playbook already exists: its own schedule activators stand"
+          ? "its playbook already exists: its existing schedule (activator or automation) stands"
           : pbStatus === "created" || pbStatus === "proposed"
             ? null
             : "its playbook was not created");
@@ -348,13 +341,13 @@ export async function createLoopFromDefinition(
     }
     const playbookId = playbookIdByRef.get(trig.playbookRef);
     if (!playbookId) {
-      // The referenced playbook was proposed (or unknown) — skip the trigger;
-      // it cannot point at a non-existent playbook id.
       createdTriggers.push({
         name: trig.name,
         status: "skipped",
         automationId: null,
         proposalId: null,
+        reason:
+          "its playbook was proposed or not created: an automation needs its id",
       });
       continue;
     }

@@ -9,7 +9,7 @@
       "type": "text",
       "required": false,
       "default": "0 8 * * *",
-      "description": "5-field cron expression controlling when the briefing runs."
+      "description": "When the briefing runs, as a 5-field cron the schedule activator can say: hourly, daily, weekdays, weekly or monthly at a time (e.g. \"0 8 * * *\" or \"0 8 * * 1-5\")."
     }
   ],
   "playbooks": [

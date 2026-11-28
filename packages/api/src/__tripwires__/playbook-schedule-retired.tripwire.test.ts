@@ -1,14 +1,16 @@
 /**
  * TRIPWIRE: a playbook is scheduled ONE way, its `schedule` activator
- * (backend #1273, then the retirement lane of the W6 consolidation wave).
+ * (backend #1273).
  *
  * The retired paths were a second truth beside the activator:
- *  1. the `playbooks.schedule` column. NO code writes it, and ONE module reads
- *     it: the boot fold (`services/playbooks/playbook-activators.ts`), which
- *     turns a row still carrying one into an activator. The fold and the
- *     column go together once a `v*` release carried this (pod task "Drop
- *     playbooks.schedule after the next v* release"). The write door folds a
- *     retired `schedule` INPUT into an activator instead of storing it.
+ *  1. the `playbooks.schedule` column. Only the retirement fold
+ *     (`services/playbooks/playbook-activators.ts`) names it: the boot fold
+ *     turns a stored one into an activator, and `clearRetiredSchedule` clears
+ *     it when the write door replaces or stops it. The write door folds a
+ *     retired `schedule` INPUT into an activator, never stores it (the door
+ *     test: `routers/playbooks.schedule-fold.pglite.test.ts`). The fold and
+ *     the column go together after a `v*` release carried this (pod task
+ *     dde7ae57).
  *  2. the `SCHEDULE_ROLE` / `DRIVER_ROLES` constants: a schedule never drives
  *     an automation of its own.
  *  3. the loop-trigger cron path: a loop's `cron` trigger created a cron
@@ -19,15 +21,19 @@
  * (DERIVED by a walk, so a new file joins it by existing). Comments may name
  * the retired paths; code may not.
  *
- * NOT COVERED: a raw SQL string naming `playbooks.schedule` (the boot fold's
- * `isNotNull(playbooks.schedule)` is the only one at this commit), and a
- * column write spelled other than the shapes that existed (the router's
- * `set.schedule =` and `schedule: input.schedule`).
+ * NOT COVERED, known at this commit (both go with the column, task dde7ae57):
+ *  - a read of the column off a whole row: `withPlaybookSchedules`
+ *    (`services/playbooks/workers.ts`) passes `r.schedule` to
+ *    `playbookScheduleOf`'s `retired` fallback, the view of a schedule the
+ *    fold could not say;
+ *  - a write spelled other than the shapes that existed (`set.schedule =`,
+ *    the router's `schedule: input.schedule`): the fold's own
+ *    `.set({ schedule: null })` writes are not matched;
+ *  - a raw SQL string naming `playbooks.schedule`.
  */
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { foldScheduleInput } from "../schemas/playbook-schedule.js";
 import { withScheduleActivators } from "../services/loops/cron-triggers.js";
 
 const PACKAGES = join(__dirname, "../../..");
@@ -94,42 +100,11 @@ describe("tripwire: playbooks.schedule is retired", () => {
     expect(hitsOf(RETIRED_NAMES)).toEqual([]);
   });
 
-  it("only the boot fold reads the column, and nothing writes it", () => {
+  it("only the retirement fold names the column, and the door writes none of it", () => {
     expect(hitsOf(COLUMN_READ)).toEqual([FOLD]);
     expect(hitsOf(COLUMN_SET)).toEqual([]);
     const router = sources.find((s) => s.file === ROUTER)!;
     expect(ROUTER_WRITE.test(router.code)).toBe(false);
-  });
-
-  it("the write door folds a retired schedule input into an activator", () => {
-    const folded = foldScheduleInput(
-      { cron: "0 8 * * *", enabled: true },
-      { profileSlug: "deal" }
-    );
-    expect(folded).toEqual({
-      subjectProfile: {
-        profileSlug: "deal",
-        activators: [
-          expect.objectContaining({
-            on: "schedule",
-            cron: "0 8 * * *",
-            size: "per_thing",
-          }),
-        ],
-      },
-    });
-    // A paused one is installed paused, never dropped.
-    expect(
-      foldScheduleInput({ cron: "0 8 * * *", enabled: false }, null)
-    ).toEqual({
-      subjectProfile: {
-        activators: [expect.objectContaining({ startsPaused: true })],
-      },
-    });
-    // One that could never fire is refused out loud.
-    expect(
-      foldScheduleInput({ cron: "*/15 * * * *", enabled: true }, null)
-    ).toEqual({ error: expect.any(String) });
   });
 
   it("a loop's cron trigger is its playbook's schedule activator", () => {
