@@ -115,10 +115,10 @@ export function registerFindRoutes(app: HubHono): void {
     description:
       "The find door (the same service as MCP synap_find and tRPC knowledge.find): runnable " +
       "capabilities, intents, playbooks, spaces, and the objects that can be opened (skills and " +
-      "rules, automations, sessions, goals, projects, views, documents), each object with its " +
+      "rules, automations, sessions, goals, projects, views, documents, entities), each object with its " +
       "`open` link. A catalog absent from the answer was not searched; `matches: []` was " +
       "searched and nothing fit; `error` means that catalog's read failed. To recall CONTENT " +
-      "(entities, runbooks, captures) use POST /knowledge/search. Requires hub-protocol.read.",
+      "(runbooks, captures, the Library) use POST /knowledge/search. Requires hub-protocol.read.",
     request: { query: FindQuerySchema },
     responses: {
       200: { description: "What was found", schema: FindResultSchema },

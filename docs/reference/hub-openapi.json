@@ -28291,10 +28291,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, skills, automations, sessions, goals, projects, views, documents. Omit for all."
+              "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all."
             },
             "required": false,
-            "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, skills, automations, sessions, goals, projects, views, documents. Omit for all.",
+            "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all.",
             "name": "catalogs",
             "in": "query"
           },

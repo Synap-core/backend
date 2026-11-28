@@ -23788,11 +23788,12 @@ declare const OBJECT_CATALOGS: readonly [
 	"goals",
 	"projects",
 	"views",
-	"documents"
+	"documents",
+	"entities"
 ];
 export type ObjectCatalog = (typeof OBJECT_CATALOGS)[number];
 /** What a found row IS. `skill` and `rule` share the skills catalog. */
-export type FoundObjectKind = "automation" | "document" | "goal" | "project" | "rule" | "session" | "skill" | "view";
+export type FoundObjectKind = "automation" | "document" | "entity" | "goal" | "project" | "rule" | "session" | "skill" | "view";
 /** One object the query's words landed on, with how to open it. */
 export interface FoundObject {
 	kind: FoundObjectKind;
@@ -23832,7 +23833,8 @@ declare const FIND_CATALOGS: readonly [
 	"goals",
 	"projects",
 	"views",
-	"documents"
+	"documents",
+	"entities"
 ];
 export type FindCatalog = (typeof FIND_CATALOGS)[number];
 /**
@@ -49516,7 +49518,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		find: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
-				catalogs?: ("automations" | "capabilities" | "documents" | "goals" | "intents" | "playbooks" | "projects" | "sessions" | "skills" | "spaces" | "views")[] | undefined;
+				catalogs?: ("automations" | "capabilities" | "documents" | "entities" | "goals" | "intents" | "playbooks" | "projects" | "sessions" | "skills" | "spaces" | "views")[] | undefined;
 				limit?: number | undefined;
 				query: string;
 				workspaceId?: string | null | undefined;
