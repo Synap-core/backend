@@ -3,8 +3,8 @@
  * validation. Every writer of a new automation reaches it: the api's
  * materialization door (`materializeAutomationForPrincipal`) and the template
  * reconcile. It decides the status the row is born with
- * (`statusAtCreate`), stamps the first cron slot of a live cron row,
- * and converges a same-name clash on the surviving row (0230's unique index).
+ * (`statusAtCreate`), gives a cron row with no zone its owner's, stamps the
+ * first cron slot of a live cron row, and converges a same-name clash on the surviving row (0230's unique index).
  */
 import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -15,6 +15,7 @@ import { nextCronRunAtFor } from "@synap/shared-utils";
 import { AGENT_BUILDS_STRUCTURE_CLASS_PATTERN } from "@synap/governance-policy";
 import { automations } from "../schema/automations.js";
 import { isUniqueViolation } from "./pg-errors.js";
+import { personTimeZone } from "./person-time-zone.js";
 import { readPodClassDefault } from "./reversible-default.js";
 import { createLogger } from "@synap-core/core";
 
@@ -111,10 +112,44 @@ async function agentMayActivate(
   }
 }
 
+/**
+ * A cron trigger's config with its zone: the one it names, else the zone of
+ * the config it replaces, else its owner's (`personTimeZone`, the default a
+ * schedule activator takes; decision 4dd3094e). An edit that leaves the zone
+ * out never moves the hour. Other trigger types pass through.
+ */
+export async function withCronTimezone<C>(
+  db: DbHandle,
+  input: {
+    triggerType: string;
+    triggerConfig: C;
+    ownerId: string;
+    replaces?: unknown;
+  }
+): Promise<C> {
+  const config = input.triggerConfig;
+  if (input.triggerType !== "cron" || zoneOf(config)) return config;
+  return {
+    ...config,
+    timezone:
+      zoneOf(input.replaces) ?? (await personTimeZone(db, input.ownerId)),
+  } as C;
+}
+
+function zoneOf(config: unknown): string | undefined {
+  const zone = (config as { timezone?: unknown } | null)?.timezone;
+  return typeof zone === "string" && zone.trim() ? zone : undefined;
+}
+
 export async function insertAutomation(
   db: DbHandle,
   input: InsertAutomationInput
 ): Promise<InsertedAutomation | null> {
+  const triggerConfig = await withCronTimezone(db, {
+    triggerType: input.values.triggerType,
+    triggerConfig: input.values.triggerConfig,
+    ownerId: input.owner.ownerId,
+  });
   const agentUserId = input.owner.agentUserId;
   const status = statusAtCreate({
     requested: input.requested,
@@ -132,13 +167,14 @@ export async function insertAutomation(
   });
   const nextRunAt =
     status === "active" && input.values.triggerType === "cron"
-      ? nextCronRunAtFor(input.values.triggerConfig, new Date())
+      ? nextCronRunAtFor(triggerConfig, new Date())
       : null;
   try {
     const [row] = await db
       .insert(automations)
       .values({
         ...input.values,
+        triggerConfig,
         ...(input.stableId ? { id: input.stableId } : {}),
         createdBy: input.owner.ownerId,
         agentUserId: input.owner.agentUserId,
