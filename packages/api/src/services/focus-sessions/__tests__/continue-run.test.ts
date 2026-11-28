@@ -48,6 +48,10 @@ const h = vi.hoisted(() => ({
   rowWrites: [] as Array<{ table: unknown; patch: unknown }>,
   dispatched: [] as Array<Record<string, unknown>>,
   posted: [] as Array<Record<string, unknown>>,
+  /** Every run choice asked: its `handToAgentId`. */
+  choices: [] as Array<string | null>,
+  /** An agent the hand-off refuses (paused, not the person's). */
+  refusedAgent: null as string | null,
   moveFinds: true,
 }));
 
@@ -106,14 +110,42 @@ vi.mock("../../playbooks/playbook-lifecycle.js", () => ({
     stages: PRODUCE,
   }),
 }));
-vi.mock("../../playbooks/run-playbook.js", () => ({
-  resolveRunChoice: async () => ({ handOff: null, runOn: null, persona: null }),
-  runWorkOfSession: () => ({}),
-  dispatchRunOnSession: async (p: Record<string, unknown>) => {
-    h.dispatched.push(p);
-    return { id: NEW_RUN, status: "running" };
-  },
-}));
+vi.mock("../../playbooks/run-playbook.js", async () => {
+  const { TRPCError } = await import("@trpc/server");
+  return {
+    resolveRunChoice: async (input: { handToAgentId?: string | null }) => {
+      const named = input.handToAgentId ?? null;
+      h.choices.push(named);
+      if (named && named === h.refusedAgent) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Cannot hand this run to Claude (Web): Claude (Web) is paused: it takes no new work until a person resumes it.`,
+        });
+      }
+      return named
+        ? {
+            handOff: {
+              agentUserId: named,
+              reach: "pull",
+              name: "Claude (Web)",
+              via: "named",
+            },
+            runOn: {
+              executor: "external-agent",
+              agentUserId: named,
+              via: "named",
+            },
+            persona: null,
+          }
+        : { handOff: null, runOn: null, persona: null };
+    },
+    runWorkOfSession: () => ({}),
+    dispatchRunOnSession: async (p: Record<string, unknown>) => {
+      h.dispatched.push(p);
+      return { id: NEW_RUN, status: p.handOff ? "queued" : "running" };
+    },
+  };
+});
 
 const { continueStoppedRun, continueAt, continueCheck, stoppedEarly } =
   await import("../continue-run.js");
@@ -162,6 +194,8 @@ beforeEach(() => {
   h.rowWrites.length = 0;
   h.dispatched.length = 0;
   h.posted.length = 0;
+  h.choices.length = 0;
+  h.refusedAgent = null;
   h.moveFinds = true;
 });
 
@@ -268,6 +302,64 @@ describe("continueStoppedRun — a person continues a stopped run", () => {
     expect(String(h.posted[0]!.content)).toMatch(
       /^Ada continued this run at Script, with 2 stages left: Draft, Publish\./
     );
+  });
+
+  /**
+   * Finding dd19a067 (session 5e2a465b, 28 Nov 2026): the founder pressed
+   * Continue on a run its claude-web agent held (pull, cannot be woken). The
+   * door asked the run choice with nobody named, so Synap AI got a "meta"
+   * turn in the agent's place; it broke and failed the run again. The run its
+   * agent held goes back to that agent: handed to it (pull: it waits for the
+   * agent's claim), never to Synap AI.
+   */
+  it("a run its agent held goes back to that agent, never to Synap AI (dd19a067)", async () => {
+    const AGENT = "99999999-9999-4999-8999-999999999999";
+    h.run = run({
+      holder: {
+        kind: "agent",
+        id: AGENT,
+        assignedAt: "2026-11-27T02:43:02.980Z",
+        claimedAt: "2026-11-27T02:43:02.980Z",
+      },
+    });
+    const result = await continueStoppedRun({
+      sessionId: SESSION,
+      userId: "user-1",
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      runStatus: "queued",
+      warnings: [],
+    });
+    expect(h.choices).toEqual([AGENT]);
+    expect(h.dispatched).toHaveLength(1);
+    expect(h.dispatched[0]).toMatchObject({
+      handOff: { agentUserId: AGENT, reach: "pull" },
+      runOn: { executor: "external-agent", agentUserId: AGENT },
+    });
+  });
+
+  it("a run its agent held, the agent refused now (paused): the person's run choice as before, and the reply says why", async () => {
+    const AGENT = "99999999-9999-4999-8999-999999999999";
+    h.refusedAgent = AGENT;
+    h.run = run({ holder: { kind: "agent", id: AGENT } });
+    const result = await continueStoppedRun({
+      sessionId: SESSION,
+      userId: "user-1",
+    });
+    expect(result).toMatchObject({ ok: true, runStatus: "running" });
+    expect(h.choices).toEqual([AGENT, null]);
+    expect(h.dispatched[0]).toMatchObject({ handOff: null });
+    expect((result as { warnings: string[] }).warnings).toEqual([
+      expect.stringContaining("is paused"),
+    ]);
+  });
+
+  it("a run Synap AI held asks the person's run choice with nobody named, as before", async () => {
+    h.run = run({ holder: { kind: "synap_ai", id: null } });
+    await continueStoppedRun({ sessionId: SESSION, userId: "user-1" });
+    expect(h.choices).toEqual([null]);
+    expect(h.dispatched[0]).toMatchObject({ handOff: null });
   });
 
   it("an open session whose run failed: no reopen, a new turn", async () => {

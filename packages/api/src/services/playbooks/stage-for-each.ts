@@ -72,6 +72,7 @@ import {
   mapStageChildParams,
   resumeParent,
   roomLine,
+  runAgentOf,
   tellRunAgent,
   type SettleStageChildResult,
 } from "./stage-child.js";
@@ -860,6 +861,7 @@ async function finishIfAllEnded(
     .select({
       definitionSnapshot: playbookRuns.definitionSnapshot,
       runOn: playbookRuns.runOn,
+      holder: playbookRuns.holder,
     })
     .from(playbookRuns)
     .where(eq(playbookRuns.sessionId, parent.id))
@@ -877,7 +879,8 @@ async function finishIfAllEnded(
   const stage = stages[index];
   const stageName = stage ? nameOf(stage) : row.stageKey;
   const failed = failedParts(fanOut);
-  const runAgent = (run?.runOn as RunOn | null)?.agentUserId ?? null;
+  // An agent-held run is its agent's, never a Synap AI turn (finding dd19a067).
+  const runAgent = run ? runAgentOf(run) : null;
 
   // What the step declared, still owed on the parent: the run's agent makes
   // it from the children's results; the pod does not guess which child's is it.

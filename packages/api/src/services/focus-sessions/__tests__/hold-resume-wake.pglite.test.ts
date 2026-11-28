@@ -143,6 +143,8 @@ const q = <T>(sql: string, params?: unknown[]) =>
 
 const OWNER = randomUUID();
 const POD_AGENT = randomUUID();
+/** An agent on a computer (its own door key: `pull`), as claude-web is. */
+const PULL_AGENT = randomUUID();
 
 /** An active session in its own room, worked by `agentIds`. */
 async function session(
@@ -237,6 +239,15 @@ beforeAll(async () => {
     `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
      values ($1, 'Researcher', 'r@x', 'agent', 'researcher', '{}'::jsonb, $2)`,
     [POD_AGENT, OWNER]
+  );
+  await q(
+    `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
+     values ($1, 'Claude (Web)', 'w@x', 'agent', 'claude-web', '{}'::jsonb, $2)`,
+    [PULL_AGENT, OWNER]
+  );
+  await q(
+    `insert into api_keys (id, user_id, key_type, linked_user_id) values ($1, $2, 'hub_inbound', $3)`,
+    [randomUUID(), PULL_AGENT, OWNER]
   );
   // The api's follow-up in the worker's slot, as apps/api registers it at boot.
   registerHoldResumeFollowUp((resumed) => holdResumeFollowUp(resumed));
@@ -390,6 +401,57 @@ describe("wakeSessionHolder, the door", () => {
     expect(h.triggers).toHaveLength(0);
     expect(await roomOf(closed.channelId)).toHaveLength(0);
     expect(await roomOf(unstaffed.channelId)).toHaveLength(0);
+  });
+
+  /**
+   * Finding dd19a067: a live "Run a wave" run (executor is-agent) HELD by the
+   * pull agent that started it. The door's fallback to "the session's live
+   * Synap AI run" read only the executor, so it woke a "meta" turn in the
+   * agent's place; that turn broke and failed the agent's run. The holder is
+   * read: the agent is reached as a pull agent (the note in its room), and
+   * no Synap AI turn starts. A run Synap AI holds is still woken (control).
+   */
+  it("a run its pull agent holds is reached by the room note, never by a Synap AI turn (dd19a067)", async () => {
+    const { wakeSessionHolder } = await door();
+    const heldRun = async (holder: { kind: string; id: string | null }) => {
+      const s = await session([PULL_AGENT]);
+      await q(
+        `insert into playbook_runs (id, playbook_id, session_id, executor, status, input, created_by, started_at, holder)
+         values ($1, $2, $3, 'is-agent', 'running', '{}'::jsonb, $4, now(), $5::jsonb)`,
+        [
+          randomUUID(),
+          randomUUID(),
+          s.sessionId,
+          OWNER,
+          JSON.stringify({
+            ...holder,
+            assignedAt: "2026-11-27T02:43:02.980Z",
+            claimedAt: "2026-11-27T02:43:02.980Z",
+          }),
+        ]
+      );
+      return s;
+    };
+    const agentHeld = await heldRun({ kind: "agent", id: PULL_AGENT });
+    const r = await wakeSessionHolder({
+      sessionId: agentHeld.sessionId,
+      reason: "The person answered: Done.",
+      idempotencyKey: `t:${randomUUID()}`,
+    });
+    expect(r).toMatchObject({ status: "woken", reach: "pull" });
+    expect(h.triggers).toHaveLength(0);
+    expect(await roomOf(agentHeld.channelId)).toHaveLength(1);
+
+    const aiHeld = await heldRun({ kind: "synap_ai", id: null });
+    expect(
+      await wakeSessionHolder({
+        sessionId: aiHeld.sessionId,
+        reason: "The person answered: Done.",
+        idempotencyKey: `t:${randomUUID()}`,
+      })
+    ).toMatchObject({ status: "woken", reach: "pod" });
+    expect(h.triggers).toHaveLength(1);
+    expect(h.triggers[0]).toMatchObject({ agentType: "meta" });
   });
 
   it("holds a burst past the cap: three wakes per session in the window, not four", async () => {

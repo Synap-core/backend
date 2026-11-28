@@ -46,6 +46,7 @@ import {
 } from "@synap/database";
 import { sessionStageRuns } from "@synap/database/schema";
 import type { RunOn } from "@synap-core/types/agents";
+import { agentHolderOf } from "../runs/run-holder.js";
 import { sessionClosedAs } from "@synap-core/types/focus-sessions";
 import { closedNotDoneRecordedSql } from "../focus-sessions/session-closed-as.js";
 import {
@@ -398,9 +399,27 @@ export async function startStageChild(p: {
 }
 
 /**
+ * The agent the parent run is with: the one it was handed to (`runOn`), else
+ * the agent that holds it (`holder`, an agent that started the session on the
+ * playbook). `null` = a Synap AI run (or a person's).
+ *
+ * The holder counts (finding dd19a067): on 28 Nov 2026 four step children of
+ * runs held by a claude-web agent (pull, cannot be woken) were cancelled; with
+ * only `runOn` read, each parent looked like a Synap AI run and got a "meta"
+ * turn, which broke and failed the agent's run 5 s later.
+ */
+export function runAgentOf(run: {
+  runOn: unknown;
+  holder: unknown;
+}): string | null {
+  return (run.runOn as RunOn | null)?.agentUserId ?? agentHolderOf(run.holder);
+}
+
+/**
  * Tell the parent run's agent about its step: a room line always; an agent
  * bound for dispatch through its binding (the one send door); a Synap AI run
  * gets one turn. A pull agent finds it in the room and its orient.
+ * `runAgent` is {@link runAgentOf}: an agent-held run is never a Synap AI run.
  */
 export async function tellRunAgent(
   parent: { id: string; userId: string; channelId: string | null },
@@ -592,6 +611,7 @@ async function settleStageChildUnsafe(
     .select({
       definitionSnapshot: playbookRuns.definitionSnapshot,
       runOn: playbookRuns.runOn,
+      holder: playbookRuns.holder,
     })
     .from(playbookRuns)
     .where(
@@ -605,7 +625,7 @@ async function settleStageChildUnsafe(
   const stages = stagesOf(run?.definitionSnapshot);
   const index = stages.findIndex((s) => s.key === stageOf.stageKey);
   const stage = stages[index];
-  const runAgent = (run?.runOn as RunOn | null)?.agentUserId ?? null;
+  const runAgent = run ? runAgentOf(run) : null;
   const stageName = stage ? nameOf(stage) : stageOf.stageKey;
   const childName = child.title ?? child.goal ?? "its run";
   const key = `stage-child:${stageOf.stageRunId}:settled`;

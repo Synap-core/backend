@@ -132,6 +132,7 @@ import {
 import { findNewestSlotThreadSeed } from "./slot-thread.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import { readRunTurns, runTurnForAnswer } from "../runs/run-turn-end.js";
+import { agentHolderOf } from "../runs/run-holder.js";
 import { resolveAgentReach } from "../agent-dispatch/agent-binding.js";
 import { agentsOperatedBy } from "../agent-presence.js";
 import { wakeExternalAgent } from "../agent-dispatch/wake-external-agent.js";
@@ -724,13 +725,27 @@ async function wakeOnFreeMessage(p: {
  * would wake nobody. Its agent type is the one its last turn reported
  * (`runTurns`, the ledger `complete-run` keeps), else the kickoff's default
  * "meta" (`is-agent-executor.ts`), as the automatic continuation does.
+ *
+ * A run its AGENT holds (`playbook_runs.holder.kind = 'agent'`: an agent
+ * started the session on the playbook and works it, `starterHolder`) is that
+ * agent's, whatever the playbook's executor says: it is reached by its own
+ * reach (`resolveWakeTarget` over that one agent: pod → its type, dispatch →
+ * its binding) and a pull agent by nobody here, never by a Synap AI turn
+ * under another name. Live, session 5e2a465b (28 Nov 2026): the founder's
+ * answer on a "Run a wave" run held by a claude-web agent (pull, cannot be
+ * woken) woke a "meta" turn here; that turn broke and failed the agent's run
+ * (finding dd19a067). The answer stays on the slot for the agent's next pull.
  */
 export async function liveRunWakeTarget(
   sessionId: string,
   metadata: unknown
 ): Promise<WakeTarget | null> {
   const [run] = await db
-    .select({ id: playbookRuns.id, executor: playbookRuns.executor })
+    .select({
+      id: playbookRuns.id,
+      executor: playbookRuns.executor,
+      holder: playbookRuns.holder,
+    })
     .from(playbookRuns)
     .where(
       and(
@@ -741,6 +756,8 @@ export async function liveRunWakeTarget(
     .orderBy(desc(playbookRuns.startedAt))
     .limit(1);
   if (run?.executor !== "is-agent") return null;
+  const heldBy = agentHolderOf(run.holder);
+  if (heldBy) return resolveWakeTarget({ agentIds: [heldBy] });
   const turns = readRunTurns(metadata, run.id);
   const reported = [turns.firstTurn, ...turns.turns]
     .reverse()

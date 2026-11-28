@@ -36,6 +36,11 @@
  * names it (`findLiveRunOfSubject`); a race the read misses is refused by the
  * index on the status write, answered the same way.
  *
+ * WHO TAKES IT. The run's agent, when an agent held the stopped run
+ * (`holder.kind = 'agent'`, finding dd19a067): the new run is handed back to
+ * it, never given to Synap AI in its place. Otherwise the person's run choice
+ * (`resolveRunChoice`), as an accepted draft resolves it.
+ *
  * NOT RESTORED, said to the person: the owed slots the close retired stay
  * retired (the new turn asks again what it still needs), and the room
  * questions the close answered stay answered.
@@ -64,6 +69,8 @@ import {
 } from "@synap-core/types/focus-sessions";
 import { runStatusesIn } from "@synap-core/types/units";
 import { createLogger } from "@synap-core/core";
+import { TRPCError } from "@trpc/server";
+import { agentHolderOf } from "../runs/run-holder.js";
 import {
   grantWriteDenial,
   type GrantWriteInput,
@@ -155,7 +162,11 @@ export type ContinueRunResult =
       sessionId: string;
       /** The new run's id. */
       runId: string;
-      /** Its status after dispatch (`running`, or `failed` when it could not start). */
+      /**
+       * Its status after dispatch: `running`, `queued` (handed back to the
+       * pull agent that held the stopped run, waiting for its claim), or
+       * `failed` when it could not start.
+       */
       runStatus: string;
       at: { key: string; name: string } | null;
       /** The session was ended and is open again (its status before). */
@@ -399,7 +410,7 @@ export async function continueStoppedRun(params: {
     reopenedFrom = session.status;
   }
 
-  const warnings: string[] = [];
+  const warnings: string[] = [...plan.warnings];
   // The room line FIRST: the new turn reads it (where to pick up), as the
   // automatic continuation's notice does. A failed post is said, never fatal.
   if (session.channelId) {
@@ -491,7 +502,7 @@ function carriedParams(input: unknown): {
 async function planContinuation(
   session: FocusSession,
   stopped: PlaybookRun
-): Promise<{ dispatch: () => Promise<PlaybookRun> }> {
+): Promise<{ dispatch: () => Promise<PlaybookRun>; warnings: string[] }> {
   const [
     { resolveRunnablePlaybook },
     { resolveRunChoice, dispatchRunOnSession, runWorkOfSession },
@@ -503,17 +514,46 @@ async function planContinuation(
     playbookId: session.playbookId!,
     workspaceId: session.workspaceId ?? "",
   });
-  const { handOff, runOn, persona } = await resolveRunChoice({
-    userId: session.userId,
-    handToAgentId: null,
-    playbook,
-    work: runWorkOfSession(session),
-  });
+  const work = runWorkOfSession(session);
+  // The run its AGENT held goes on with that agent (finding dd19a067): handed
+  // back to it, so a pull agent finds it handed to it and the run waits for
+  // its claim, a dispatch agent gets it through its binding. Never a Synap AI
+  // turn in its place (live, session 5e2a465b: the founder's Continue on a
+  // claude-web agent's run started a "meta" turn, which broke and failed the
+  // run again). An agent that can no longer take it (paused, not theirs, run
+  // by the pod) leaves the person's run choice as it always was, and says so.
+  const heldBy = agentHolderOf(stopped.holder);
+  const warnings: string[] = [];
+  let choice: Awaited<ReturnType<typeof resolveRunChoice>> | null = null;
+  if (heldBy) {
+    try {
+      choice = await resolveRunChoice({
+        userId: session.userId,
+        handToAgentId: heldBy,
+        playbook,
+        work,
+      });
+    } catch (err) {
+      if (!(err instanceof TRPCError)) throw err;
+      warnings.push(
+        `${err.message} The run continues on its process's own runner instead.`
+      );
+    }
+  }
+  const { handOff, runOn, persona } =
+    choice ??
+    (await resolveRunChoice({
+      userId: session.userId,
+      handToAgentId: null,
+      playbook,
+      work,
+    }));
   const carried = carriedParams(stopped.input);
   type StageRunners = Parameters<
     typeof dispatchRunOnSession
   >[0]["stageRunners"];
   return {
+    warnings,
     dispatch: () =>
       dispatchRunOnSession({
         playbook,
