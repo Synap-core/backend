@@ -213,7 +213,7 @@ export interface SentenceTrigger {
   cronTime?: string; // "HH:mm" 24h
   cronDays?: number[]; // 0=Sun..6=Sat
   cronDayOfMonth?: number; // 1–28
-  cronTimezone?: string; // IANA, default "UTC"
+  cronTimezone?: string; // IANA; absent = the owner's zone, stamped at insert
 }
 
 /**
@@ -576,7 +576,10 @@ export function toBackendTrigger(
         // below reads `expression ?? cron` so both shapes still load. Do not
         // remove — it would orphan existing rows' round-trip.
         cron,
-        timezone: trigger.cronTimezone ?? "UTC",
+        // Absent (undefined, dropped from the stored JSON): the insert gives a
+        // new rule its owner's zone, and an edit keeps the row's
+        // (`withCronTimezone`, @synap/database).
+        timezone: trigger.cronTimezone,
       },
     };
   }

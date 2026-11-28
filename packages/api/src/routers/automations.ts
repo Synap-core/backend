@@ -106,6 +106,7 @@ import {
   ownerAndActor,
   insertAutomation,
   setAutomationStatus,
+  withCronTimezone,
 } from "@synap/database";
 import type {
   AutomationColumnsPatch,
@@ -701,7 +702,8 @@ function assertValidAudience(triggerConfig: unknown): void {
  * CREATE/UPDATE-DOOR GATE for a cron trigger's `timezone` — asked of the SAME
  * clock the scheduler fires with (`isCronTimezone` → `nextCronRunAt`), so the
  * door never stores a zone the scheduler would park as unschedulable. Absent =
- * UTC, every row written before zones were read.
+ * its owner's zone (UTC when they have set none), or the zone of the config an
+ * update replaces (`withCronTimezone`).
  */
 function assertValidCronTimezone(
   triggerType: string,
@@ -713,7 +715,7 @@ function assertValidCronTimezone(
   if (typeof timezone !== "string" || !isCronTimezone(timezone)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `Unknown time zone ${JSON.stringify(timezone)}: triggerConfig.timezone must be an IANA time zone name such as "Europe/Paris" or "UTC" (leave it out for UTC).`,
+      message: `Unknown time zone ${JSON.stringify(timezone)}: triggerConfig.timezone must be an IANA time zone name such as "Europe/Paris" or "UTC" (leave it out for the owner's time zone, UTC when they have set none; an update keeps the current one).`,
     });
   }
 }
@@ -2888,16 +2890,22 @@ export const automationsRouter = router({
       // A declared inbound webhook source binds AFTER the gate (an agent's
       // proposed change writes nothing): `webhookSource.name` → this space's
       // source of that name, when it exists (services/webhooks/
-      // inbound-source.ts). Before the version bump, which compares the
+      // inbound-source.ts). A cron config that names no zone keeps the row's
+      // (`withCronTimezone`). Before the version bump, which compares the
       // config as it will be stored.
       if (input.triggerConfig !== undefined) {
-        updates.triggerConfig = (
-          await bindDeclaredWebhookSource({
-            workspaceId: existing.workspaceId,
-            triggerType: input.triggerType ?? existing.triggerType,
-            triggerConfig: input.triggerConfig,
-          })
-        ).triggerConfig as AutomationTriggerConfig;
+        const triggerType = input.triggerType ?? existing.triggerType;
+        const { triggerConfig } = await bindDeclaredWebhookSource({
+          workspaceId: existing.workspaceId,
+          triggerType,
+          triggerConfig: input.triggerConfig,
+        });
+        updates.triggerConfig = await withCronTimezone(database, {
+          triggerType,
+          triggerConfig: triggerConfig as AutomationTriggerConfig,
+          ownerId: existing.createdBy,
+          replaces: existing.triggerConfig,
+        });
       }
 
       // Bump the monotonic definition version when a definition-affecting

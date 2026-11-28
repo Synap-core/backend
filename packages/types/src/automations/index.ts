@@ -259,6 +259,7 @@ export {
   matchCronRecurrence,
   cronRecurrence,
   cronWords,
+  OFFERED_ZONE_WORDS,
 } from "./cron-recurrence.js";
 export type { CronRecurrence } from "./cron-recurrence.js";
 export {
