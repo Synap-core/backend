@@ -3846,6 +3846,25 @@
                 "required": ["error"]
               }
             ]
+          },
+          "entities": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "matches": {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/FoundObject" }
+                  }
+                },
+                "required": ["matches"]
+              },
+              {
+                "type": "object",
+                "properties": { "error": { "type": "string" } },
+                "required": ["error"]
+              }
+            ]
           }
         },
         "required": ["intent", "lens", "coverage"]
@@ -28274,7 +28293,7 @@
       "get": {
         "tags": ["Knowledge"],
         "summary": "Find what is there for this: verbs, playbooks, spaces, objects",
-        "description": "The find door (the same service as MCP synap_find and tRPC knowledge.find): runnable capabilities, intents, playbooks, spaces, and the objects that can be opened (skills and rules, automations, sessions, goals, projects, views, documents), each object with its `open` link. A catalog absent from the answer was not searched; `matches: []` was searched and nothing fit; `error` means that catalog's read failed. To recall CONTENT (entities, runbooks, captures) use POST /knowledge/search. Requires hub-protocol.read.",
+        "description": "The find door (the same service as MCP synap_find and tRPC knowledge.find): runnable capabilities, intents, playbooks, spaces, and the objects that can be opened (skills and rules, automations, sessions, goals, projects, views, documents, entities), each object with its `open` link. A catalog absent from the answer was not searched; `matches: []` was searched and nothing fit; `error` means that catalog's read failed. To recall CONTENT (runbooks, captures, the Library) use POST /knowledge/search. Requires hub-protocol.read.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
