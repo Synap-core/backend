@@ -73,25 +73,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { getTableConfig } from "drizzle-orm/pg-core";
+import { allSchemaTables, pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { buildWorkGraph, WORK_GRAPH_APP_NODE_FIELDS } from "./work-graph.js";
 import { focusSessionsRouter } from "../../routers/focus-sessions.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  const sch = cfg.schema ? `"${cfg.schema}".` : "";
-  return `create table if not exists ${sch}"${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -161,19 +146,12 @@ const ids = (
 ) => new Set(nodes.filter((n) => n.inWindow === inWindow).map((n) => n.id));
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable => is(v, PgTable)
-  );
+  const tables = allSchemaTables();
   // Non-vacuity: the schema walk saw the tables this read joins.
   expect(tables.map((t) => getTableConfig(t).name)).toEqual(
     expect.arrayContaining(["focus_sessions", "links", "proposals"])
   );
-  for (const t of tables) {
-    const cfg = getTableConfig(t);
-    if (cfg.schema)
-      await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
-    await h.client!.exec(ddlFor(t));
-  }
+  for (const t of tables) await h.client!.exec(pgliteTableDdl(t));
   await session(S.workOpen, "active", {
     origin: "human",
     metadata: { note: "x".repeat(200) },

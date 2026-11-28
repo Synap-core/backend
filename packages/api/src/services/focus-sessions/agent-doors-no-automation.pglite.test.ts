@@ -77,10 +77,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { getTableConfig } from "drizzle-orm/pg-core";
+import { allSchemaTables, pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { OpenAPIHono } from "@hono/zod-openapi";
-import * as schema from "@synap/database/schema";
 import type { McpToolContext } from "../../routers/mcp/handlers/shared.js";
 import type {
   HubHono,
@@ -91,20 +90,6 @@ const { sessionHandlers } =
   await import("../../routers/mcp/handlers/session.js");
 const { registerFocusSessionsRoutes } =
   await import("../../routers/hub-protocol/rest/focus-sessions.js");
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  const sch = cfg.schema ? `"${cfg.schema}".` : "";
-  return `create table if not exists ${sch}"${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -153,19 +138,12 @@ async function session(
 }
 
 beforeAll(async () => {
-  const tables = Object.values(schema as Record<string, unknown>).filter(
-    (v): v is PgTable => is(v, PgTable)
-  );
+  const tables = allSchemaTables();
   // Non-vacuity: the schema walk saw the tables these reads join.
   expect(tables.map((t) => getTableConfig(t).name)).toEqual(
     expect.arrayContaining(["focus_sessions", "links", "proposals"])
   );
-  for (const t of tables) {
-    const cfg = getTableConfig(t);
-    if (cfg.schema)
-      await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
-    await h.client!.exec(ddlFor(t));
-  }
+  for (const t of tables) await h.client!.exec(pgliteTableDdl(t));
   await session(S.work, "active", { origin: "human" });
   await session(S.agentPlaybook, "active", {
     origin: "playbook",
