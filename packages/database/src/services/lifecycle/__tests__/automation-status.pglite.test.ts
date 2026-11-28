@@ -63,6 +63,11 @@ beforeAll(async () => {
     target_kind text NOT NULL, target_pattern text NOT NULL,
     verdict text NOT NULL, created_by text, revoked_at timestamptz
   );`);
+  // The insert reads the owner's zone for a cron row that names none
+  // (`withCronTimezone`): "u-person" has no row, so it is UTC.
+  await pg.exec(
+    `CREATE TABLE users (id text PRIMARY KEY, timezone text NOT NULL DEFAULT 'UTC');`
+  );
   db = drizzle(pg, { schema });
 }, 120_000);
 afterAll(async () => pg?.close());
