@@ -17,10 +17,11 @@
  * `apps/<app>/src` minus tests, declarations and build output.
  *
  * Ratchet: `read-patterns.allowlist.json` lists today's offenders per pattern
- * per file (count + reason), taken 2026-11-27 at main ac1ba6f0. A file above
- * its count, or a new file with a site, is RED. A file BELOW its count is red
- * too, until its entry is lowered or removed: each entry is tracked debt and
- * the totals only go down. Never raise a count or add a file to pass.
+ * per file (count, and a reason once reviewed), taken at main ac1ba6f0. A file
+ * above its count, or a new file with a site, is RED. A file BELOW its count
+ * (or with no site left) is a printed WARNING to lower or remove its entry,
+ * never red: two PRs that each remove a site in one file would otherwise eject
+ * each other from the merge queue. Never raise a count or add a file to pass.
  *
  * Escape hatch: a justified site carries `// read-guard: <reason>` on its line
  * or in the comment block right above it (above `.from(events)`, the selected
@@ -51,14 +52,43 @@ const ALLOWLIST = join(here, "read-patterns.allowlist.json");
 
 const keyOf = (abs: string) => relative(REPO, abs).split(sep).join("/");
 
+type AllowlistEntry = { count: number; reason?: string };
+
 type Allowlist = {
   taken: string;
   owner: string;
-  patterns: Record<
-    ReadPattern,
-    Record<string, { count: number; reason: string }>
-  >;
+  patterns: Record<ReadPattern, Record<string, AllowlistEntry>>;
 };
+
+/**
+ * The ratchet of one pattern: a file above its allowlisted count (or a new
+ * file with a site) is red; a file below it, or with no site left, is only a
+ * warning to lower or remove its entry.
+ */
+function ratchet(
+  listed: Record<string, AllowlistEntry>,
+  current: Record<string, number>
+): { red: string[]; warn: string[] } {
+  const red: string[] = [];
+  const warn: string[] = [];
+  for (const [file, n] of Object.entries(current)) {
+    const allowed = listed[file]?.count ?? 0;
+    if (n > allowed)
+      red.push(
+        `NEW ${file}: ${n} site(s), allowlist ${allowed}. Fix the read (see read-patterns.mjs for the fix of each pattern), or mark a justified one with \`// read-guard: <reason>\`. Never raise the allowlist.`
+      );
+    else if (n < allowed)
+      warn.push(
+        `FEWER ${file}: ${n} site(s), allowlist ${allowed}. Lower its "count" to ${n} in read-patterns.allowlist.json: the debt went down.`
+      );
+  }
+  for (const file of Object.keys(listed))
+    if (!(file in current))
+      warn.push(
+        `GONE ${file}: no site left. Remove its entry from read-patterns.allowlist.json.`
+      );
+  return { red, warn };
+}
 
 /** Sites of one pattern in a source text (the detector on a fixture). */
 const sitesIn = (src: string, pattern: ReadPattern) =>
@@ -484,29 +514,37 @@ describe("read-patterns: the scan reaches the tree (non-vacuity)", () => {
 
 // ── the ratchet, one test per pattern so a red names its pattern ───────────
 describe("read-patterns: no new slow read (per-file ratchet)", () => {
+  it("only a rise is red; a drop or a gone file is a warning", () => {
+    const listed = { "a.ts": { count: 2 }, "b.ts": { count: 1 } };
+    // Two PRs each removed a site of a.ts and the last of b.ts: never red.
+    expect(ratchet(listed, { "a.ts": 1 })).toEqual({
+      red: [],
+      warn: [
+        expect.stringMatching(/^FEWER a\.ts/),
+        expect.stringMatching(/^GONE b\.ts/),
+      ],
+    });
+    expect(ratchet(listed, { "a.ts": 2, "b.ts": 1 })).toEqual({
+      red: [],
+      warn: [],
+    });
+    const rose = ratchet(listed, { "a.ts": 3, "c.ts": 1 });
+    expect(rose.red).toEqual([
+      expect.stringMatching(/^NEW a\.ts: 3 site/),
+      expect.stringMatching(/^NEW c\.ts: 1 site/),
+    ]);
+  });
+
   it.each(PATTERNS)(
-    "%s: every file matches its allowlisted count",
+    "%s: no file is above its allowlisted count",
     (pattern) => {
-      const listed = allowlist.patterns[pattern];
-      const current = scan.counts[pattern];
-      const problems: string[] = [];
-      for (const [file, n] of Object.entries(current)) {
-        const allowed = listed[file]?.count ?? 0;
-        if (n > allowed)
-          problems.push(
-            `NEW ${file}: ${n} site(s), allowlist ${allowed}. Fix the read (see read-patterns.mjs for the fix of each pattern), or mark a justified one with \`// read-guard: <reason>\`. Never raise the allowlist.`
-          );
-        else if (n < allowed)
-          problems.push(
-            `FEWER ${file}: ${n} site(s), allowlist ${allowed}. Lower its "count" to ${n} in read-patterns.allowlist.json: the debt went down.`
-          );
-      }
-      for (const file of Object.keys(listed))
-        if (!(file in current))
-          problems.push(
-            `GONE ${file}: no site left. Remove its entry from read-patterns.allowlist.json.`
-          );
-      expect(problems, problems.join("\n")).toEqual([]);
+      const { red, warn } = ratchet(
+        allowlist.patterns[pattern],
+        scan.counts[pattern]
+      );
+      if (warn.length)
+        console.warn(`read-patterns ${pattern}:\n  ${warn.join("\n  ")}`);
+      expect(red, red.join("\n")).toEqual([]);
     }
   );
 
