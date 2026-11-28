@@ -3,8 +3,8 @@
  * 2026-11-27). An ingest-only run records itself in `automation_runs` (status,
  * steps, error) and mints NO focus session: there is nothing to react to,
  * nobody to ask and nothing to review, so a session (and its close event) was
- * pure weight. The GitHub dev-loop ingest alone minted ~12,000 run sessions a
- * week, 95% of every new session on the pod.
+ * pure weight. The GitHub dev-loop ingest alone minted most of the pod's new
+ * sessions.
  *
  * Decided ONLY from what the automation already declares, never its name:
  *   1. its data contract (`metadata.dataContract`, the one shape

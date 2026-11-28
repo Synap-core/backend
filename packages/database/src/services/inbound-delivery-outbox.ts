@@ -132,8 +132,9 @@ export async function settleInboundDelivery(
       dispatchedAt: outcome.complete ? sql`now()` : null,
       claimedUntil: outcome.complete
         ? null
-        : // Cap BEFORE the cast: `power(2, 31)::int` overflows (finding 5226a61b).
-          sql`now() + make_interval(secs => least(power(2, ${inboundDeliveries.attempts}), ${INBOUND_DELIVERY_MAX_BACKOFF_SECONDS})::int)`,
+        : // Cap BEFORE the cast: `power(2, 31)::int` overflows (finding 5226a61b),
+          // and cap the exponent: `power(2, 1024)` is a float8 overflow.
+          sql`now() + make_interval(secs => least(power(2, least(${inboundDeliveries.attempts}, 12)), ${INBOUND_DELIVERY_MAX_BACKOFF_SECONDS})::int)`,
     })
     .where(eq(inboundDeliveries.id, id));
 }

@@ -8,8 +8,9 @@
  *   - Hub REST `GET /focus-sessions` and `GET /focus-sessions/graph` (the
  *     routes, through a Hono app that sets the caller).
  * No `kind` named = every kind EXCEPT the sessions an automation opened
- * (`notAutomationSessionWhere`). A kind named (`all`, `run`), an
- * `automationId` or a subject brings them back.
+ * (`notAutomationSessionWhere`). A kind named (`all`, `run`), a flow
+ * (`playbookId`, `automationId`) or a subject brings them back; an empty
+ * `kind=` on the Hub list names no kind.
  *
  * Each fixture row rules a candidate rule OUT:
  *   - `agentPlaybook`: a session an agent STARTED on a playbook (origin
@@ -110,6 +111,8 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 const USER = "user-agent-doors";
 /** The automation DEFINITION two of the automation rows belong to. */
 const AUTO_DEF = randomUUID();
+/** The playbook an agent started one session on and an automation another. */
+const PB_DEF = randomUUID();
 
 const S = {
   work: randomUUID(),
@@ -166,7 +169,7 @@ beforeAll(async () => {
   await session(S.work, "active", { origin: "human" });
   await session(S.agentPlaybook, "active", {
     origin: "playbook",
-    playbookId: randomUUID(),
+    playbookId: PB_DEF,
     metadata: { clientKey: "conversation-1" },
   });
   await session(S.receipt, "active", {
@@ -187,7 +190,7 @@ beforeAll(async () => {
   });
   await session(S.autoPlaybook, "closed", {
     origin: "playbook",
-    playbookId: randomUUID(),
+    playbookId: PB_DEF,
     metadata: { automationRunId: randomUUID() },
   });
 }, 60_000);
@@ -278,8 +281,9 @@ describe("no kind named: every kind except what an automation opened", () => {
     );
   });
 
-  it("Hub REST GET /focus-sessions", async () => {
+  it("Hub REST GET /focus-sessions, an empty `kind=` included", async () => {
     expect(await hubList("")).toEqual(set(NOT_AUTOMATION));
+    expect(await hubList("&kind=")).toEqual(set(NOT_AUTOMATION));
   });
 
   it("MCP synap_get_work_graph", async () => {
@@ -314,5 +318,11 @@ describe("asking for them brings them back", () => {
       ofDef
     );
     expect(await hubList(`&automationId=${AUTO_DEF}`)).toEqual(ofDef);
+  });
+
+  it("a `playbookId` with no kind: every run of it, the automation's too", async () => {
+    const ofDef = set([S.agentPlaybook, S.autoPlaybook]);
+    expect(await mcpList({ status: "all", playbookId: PB_DEF })).toEqual(ofDef);
+    expect(await hubList(`&playbookId=${PB_DEF}`)).toEqual(ofDef);
   });
 });

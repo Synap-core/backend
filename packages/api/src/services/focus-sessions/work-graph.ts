@@ -500,8 +500,8 @@ export interface BuildWorkGraphInput {
    * Population of the WINDOW (far ends are any kind). ABSENT = the default
    * window: every kind EXCEPT the sessions an automation opened
    * (`notAutomationSessionWhere`, decision 90897bca, 27 Nov 2026; before it,
-   * 26 Nov, only the closed ones: one automation closing ~2,000 runs a day
-   * buried the map's other work under the ceiling). Named explicitly, `all`
+   * 26 Nov, only the closed ones: one automation's closed runs buried the
+   * map's other work under the ceiling). Named explicitly, `all`
    * included, the window keeps them, and so does a `subjectEntityId` (one
    * thing's workers' runs).
    */
