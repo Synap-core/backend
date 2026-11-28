@@ -20,7 +20,7 @@ import { SectionCard } from "../../components/section-card";
 import { ErrorBanner } from "./error-banner";
 
 /**
- * Pod-wide defaults applied to new workspaces (overridable in Studio).
+ * Pod-wide defaults applied to new workspaces (a space may override them).
  * Backed by `trpc.proactive.getPodDefaults` / `proactive.setPodDefaults`.
  * Edits are debounced via an explicit Save button so toggles don't fire
  * a mutation on every interaction.

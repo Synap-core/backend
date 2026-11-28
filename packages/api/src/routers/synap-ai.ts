@@ -7,8 +7,17 @@
  */
 import { router, protectedProcedure } from "../trpc.js";
 import { synapAiStatus } from "../services/synap-ai-ceiling.js";
+import { readActiveAiProvider } from "../services/playbooks/active-provider.js";
 
 export const synapAiRouter = router({
   /** `{ connected, paused, keyId, agentUserId, grants }`; makes the Synap AI key on first need, like the chat gate. */
   status: protectedProcedure.query(({ ctx }) => synapAiStatus(ctx.userId)),
+
+  /**
+   * The provider Synap AI runs on now for this person, outside any space: `{ providerId, name, key }` (`key`: whose
+   * key, person > pod, else Synap credits). The run choice's own read (`active-provider.ts`), never a second rule.
+   */
+  runsOn: protectedProcedure.query(({ ctx }) =>
+    readActiveAiProvider({ userId: ctx.userId, workspaceId: null })
+  ),
 });

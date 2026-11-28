@@ -315,6 +315,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action governanceRules.setPodSetting",
         "action governanceRules.setReversibleDefault",
         "action governanceRules.widenCell",
+        // Intelligence W2 (28 Nov 2026): a registered AI service turned on or off.
+        "action intelligenceRegistry.update",
         "action machines.setKeyTtl",
         "action machines.setRunsScripts",
         "action machines.setHostsServices",
