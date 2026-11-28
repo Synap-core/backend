@@ -586,14 +586,16 @@ describe("run policy survives a recompile", () => {
   });
 
   it("keeps the schedule's zone when a scope change re-creates the behaviour (decision 4dd3094e)", async () => {
-    // A rule made before 0464: its sentence names no zone, its automation was
-    // stamped "UTC". Re-created in another space, it must not move its hour
-    // to its owner's zone.
+    // Its sentence names no zone; its automation carries one (0464's "UTC",
+    // or a zone set on the automation). Re-created in another space, it keeps
+    // that zone, never its owner's. Europe/Paris: no default produces it, so
+    // only the carry can (with "UTC" stored, a compiler that still wrote its
+    // old "UTC" default passed by chance).
     automationRows = [
       {
         ...automationRows[0],
         workspaceId: "other-ws",
-        triggerConfig: { expression: "0 9 * * *", timezone: "UTC" },
+        triggerConfig: { expression: "0 9 * * *", timezone: "Europe/Paris" },
       },
     ];
     const result = await update({
@@ -611,7 +613,7 @@ describe("run policy survives a recompile", () => {
     const def = materializeCalls.at(-1)?.definition as Record<string, unknown>;
     expect(def.triggerConfig).toMatchObject({
       expression: "0 9 * * *",
-      timezone: "UTC",
+      timezone: "Europe/Paris",
     });
   });
 
