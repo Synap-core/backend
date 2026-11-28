@@ -264,6 +264,53 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
     expect(count.blocked + count.reviewLater).toBe(slots.length);
   });
 
+  it("a page bounded by `limit` classifies each of its slots as the whole read does", async () => {
+    const read = (limit: number) =>
+      listNeedsYouOwed({
+        userId: OWNER,
+        scope: resolveScope({}, { workspaceId: [] }),
+        limit,
+        now: NOW,
+      });
+    const whole = await read(100);
+    const classOf = new Map(
+      whole.map((s) => [`${s.sessionId}/${s.label}`, s.needsYouClass])
+    );
+    for (const limit of [1, 3, 5]) {
+      const page = await read(limit);
+      expect(page).toHaveLength(limit);
+      for (const s of page) {
+        expect(s.needsYouClass).toBe(classOf.get(`${s.sessionId}/${s.label}`));
+      }
+    }
+  });
+
+  it("chooses the page ONCE: the candidates' WHERE renders once, the clocks read the page", async () => {
+    const spy = vi.spyOn(h.client!, "query");
+    try {
+      await listNeedsYouOwed({
+        userId: OWNER,
+        scope: resolveScope({}, { workspaceId: [] }),
+        limit: 3,
+        now: NOW,
+      });
+      const owedRead = spy.mock.calls
+        .map((c) => String(c[0]))
+        .filter((text) => text.includes("ny_ev"));
+      expect(owedRead).toHaveLength(1);
+      const text = owedRead[0]!;
+      const count = (needle: string) => text.split(needle).length - 1;
+      // `owedSlotPrefilter`, one of the candidates' conditions: in the
+      // `ny_page` CTE only, never again in the clocks or the page.
+      expect(count(`@> '[{"owner": "human"}]'::jsonb`)).toBe(1);
+      expect(count(`with "ny_page" as`)).toBe(1);
+      // The events pass, the rooms pass and the page rows each read the CTE.
+      expect(count("SELECT ny_page.id FROM ny_page")).toBe(4);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("U1: the rows' unitFacts count the SAME headline, proposals included", async () => {
     const pending = (id: string, proposalType: string, data: unknown) =>
       q(
