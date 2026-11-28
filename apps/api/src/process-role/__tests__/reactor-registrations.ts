@@ -19,8 +19,13 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
 
-export const BACKEND_ROOT = resolve(__dirname, "../../../../..");
-const PACKAGES = join(BACKEND_ROOT, "packages");
+// Anchored on `packages/`, never on the repo root: CI's test selection
+// (scripts/ci/import-graph.mjs) reads a walking test helper as reading every
+// directory it evaluates, and a root would select its importers for EVERY
+// change (scripts/ci-changes.tripwire.test.ts row 1 caught it).
+const PACKAGES = resolve(__dirname, "../../../../../packages");
+/** `packages/<path>`, as the reports name a file. */
+const repoPath = (abs: string) => join("packages", relative(PACKAGES, abs));
 
 export interface ReactorRegistration {
   /** The reactor's `id` (what `getReactors()` returns at runtime). */
@@ -178,7 +183,7 @@ export function scanSource(
 export function scanReactorRegistrations(): ReactorScan {
   const roots = packageSourceRoots();
   const scan: ReactorScan = {
-    roots: roots.map((r) => relative(BACKEND_ROOT, r)),
+    roots: roots.map(repoPath),
     registrations: [],
     unresolved: [],
     fanOutHomes: [],
@@ -188,7 +193,7 @@ export function scanReactorRegistrations(): ReactorScan {
       const source = readFileSync(abs, "utf8");
       if (!source.includes("registerReactor") && !source.includes("fanOut"))
         continue;
-      const file = relative(BACKEND_ROOT, abs);
+      const file = repoPath(abs);
       const r = scanSource(source, file);
       scan.registrations.push(...r.registrations);
       scan.unresolved.push(...r.unresolved);

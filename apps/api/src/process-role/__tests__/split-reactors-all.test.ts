@@ -33,13 +33,18 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   registerCronSchedules: vi.fn(async () => undefined),
   startLocalSyncDriver: vi.fn(),
 }));
-vi.mock("../../startup-hooks.js", () => ({
+// Partial mocks: the starters import other members of these modules (the
+// IoC slots read `resolvePodUpdateSettings`), which stay real.
+vi.mock("../../startup-hooks.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   startupHooksSettled: new Promise<void>(() => undefined),
 }));
-vi.mock("../../pod-updates/index.js", () => ({
+vi.mock("../../pod-updates/index.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   readLastUpdate: vi.fn(async () => ({ read: "absent" })),
 }));
-vi.mock("../../status/heal-events.js", () => ({
+vi.mock("../../status/heal-events.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   startHealNoticeWatch: vi.fn(),
 }));
 
