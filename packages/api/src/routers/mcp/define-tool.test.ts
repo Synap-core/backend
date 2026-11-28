@@ -207,7 +207,7 @@ describe("what is derived from the definitions", () => {
       aliasOf: "synap_list_cells",
     });
     expect(exposure.synap_wait_for_answer!.cpOmit).toBeTruthy();
-    expect(exposure.synap_get_home!.cpOmit).toBeTruthy();
+    expect(exposure.synap_get_home!.cpOmit).toBeUndefined();
     expect(exposure.synap_run_playbook).toMatchObject({
       group: "build",
       aliasOf: "synap_start_session",

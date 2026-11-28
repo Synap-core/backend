@@ -3196,7 +3196,7 @@ export function toolDefinitions() {
       actsOnSession: true,
       access: fence.WRITE,
       cpOmit:
-        "Person-only on the pod; not exposed to connectors yet (founder, 17 Nov 2026).",
+        "Person-only: an agent key is refused (person_only), and the connector calls with its agent key (claude-web), so it cannot serve it.",
       annotations: {
         title: "Continue a stopped run",
         readOnlyHint: false,
@@ -3347,7 +3347,7 @@ export function toolDefinitions() {
       access: fence.READS("session", "channel", "proposal", "event", "link"),
       untimed: "long_poll",
       cpOmit:
-        "A long poll (up to 90 s): claude.ai times a connector call out before it ends; a connector agent reads answers through the session reads.",
+        "A long poll (up to 90 s): claude.ai times a connector tool call out before it ends, so the connector cannot serve it; a connector agent reads answers through the session reads.",
       annotations: {
         title: "Wait for the person's answer",
         // Not read-only: an agent's read stamps the "Picked up" receipt.
@@ -3634,8 +3634,6 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_get_home",
       group: "read",
-      cpOmit:
-        "Not on the connector before define-tool; adding it is a separate decision.",
       // Same doors as `GET /lifecycle/home` and `/lifecycle/moving` (HOMES).
       access: fence.HOMES,
       annotations: {
@@ -3734,8 +3732,6 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_inspect_surface",
       group: "build",
-      cpOmit:
-        "Not on the connector before define-tool; adding it is a separate decision.",
       // The surface inspect (`inspectSurface`, shared with
       // `GET /surfaces/inspect`): the cell type and the read log are read
       // outside the seams, so it declares what it reads.
@@ -6497,7 +6493,7 @@ export function toolDefinitions() {
         destructiveHint: false,
         openWorldHint: false,
       },
-      description: `Replace a whiteboard's whole saved content with a tldraw store. Governed. To rename a view or change its config use synap_update_view.`,
+      description: `Replace a whiteboard's whole saved content with a tldraw store. Governed. To add, move or remove shapes use synap_place_on_board. To rename a view or change its config use synap_update_view.`,
       input: z.object({
         viewId: z.string().describe("View UUID to update"),
         store: z
@@ -6523,8 +6519,6 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_place_on_board",
       group: "build",
-      cpOmit:
-        "Not on the connector before define-tool; adding it is a separate decision.",
       // The board write (`placeOnBoard`): through the gate on the board's own
       // room floor; it returns ids only. Same as Hub POST
       // /whiteboards/:viewId/placements (GATED_ELSEWHERE in the tripwire).
@@ -6598,7 +6592,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Edit a View or board you own: rename it and/or REPLACE its config. For a bento, read its config first (synap_list_views detail:'full'), change config.blocks and send the whole config back; each block is stored as {id, kind:'widget', widgetType, config, pos:{x,y,w,h}} (or kind 'view' + viewId, kind 'entity' + entityId), and every cell you add or change must come from synap_list_cells (blocks kept unchanged are not re-checked). The config is checked against the view's type and the cell catalog BEFORE anything is filed, so an error names each bad field or block and nothing is proposed. Governed: an agent's edit is a proposal — `proposed` is success.",
+        "Edit a View or board you own: rename it and/or REPLACE its config. For a bento, read its config first (synap_list_views detail:'full'), change config.blocks and send the whole config back; each block is stored as {id, kind:'widget', widgetType, config, pos:{x,y,w,h}} (or kind 'view' + viewId, kind 'entity' + entityId), and every cell you add or change must come from synap_list_cells (blocks kept unchanged are not re-checked). The config is checked against the view's type and the cell catalog BEFORE anything is filed, so an error names each bad field or block and nothing is proposed. Governed: an agent's edit is a proposal — `proposed` is success. Whiteboard shapes: synap_place_on_board.",
       input: z.object({
         viewId: z.string().describe("View UUID to edit"),
         name: z.string().optional().describe("New name (1-100 chars)."),
