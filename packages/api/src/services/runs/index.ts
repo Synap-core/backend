@@ -1957,7 +1957,7 @@ async function failingAutomationFlows(
     eq(other.automationId, automationRuns.automationId),
     runFloor(other.workspaceId, userId, workspaceId)
   );
-  const latest = drizzleSql<Date>`(${db
+  const latest = drizzleSql<string>`(${db
     .select({ startedAt: other.startedAt })
     .from(other)
     .where(sameFlow)
@@ -2008,7 +2008,7 @@ async function failingPlaybookFlows(
     eq(other.playbookId, playbookRuns.playbookId),
     runFloor(other.workspaceId, userId, workspaceId)
   );
-  const latest = drizzleSql<Date>`(${db
+  const latest = drizzleSql<string>`(${db
     .select({ startedAt: other.startedAt })
     .from(other)
     .where(sameFlow)
