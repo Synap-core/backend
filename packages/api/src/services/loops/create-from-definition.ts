@@ -7,13 +7,17 @@
  *   1. interpolates every `{{paramName}}` placeholder (the SAME shared
  *      `interpolateDeep` the capability applier uses — no copy),
  *   2. creates each playbook via the GOVERNED `playbooksRouter.create` caller
- *      (its schedule activators compile there). Captures `playbookIdByRef`,
+ *      (its schedule activators compile there; a `cron` trigger IS one, folded
+ *      into its playbook first — `withScheduleActivators`). Captures
+ *      `playbookIdByRef`,
  *   3. resolves each playbook's `grants` (template-local capability refs) into
  *      `playbook --grants--> {tool|skill|command}` link edges — reusing the SAME
  *      `createLinks` service the workspace materializer uses,
- *   4. creates each trigger via the GOVERNED `automationsRouter.create` caller —
- *      a trigger → single `playbook_run` flow node. The trigger's
- *      `playbookRef` resolves to the playbook id created in step 2.
+ *   4. creates each `event` / `manual` trigger via the GOVERNED
+ *      `automationsRouter.create` caller — a trigger → single `playbook_run`
+ *      flow node. The trigger's `playbookRef` resolves to the playbook id
+ *      created in step 2. A `cron` trigger creates no automation: a playbook
+ *      is scheduled ONE way, its `schedule` activator.
  *
  * ZERO duplicated insert/business logic — every playbook & automation flows
  * through the existing governed router callers, so governance
@@ -39,6 +43,7 @@ import { automationsRouter } from "../../routers/automations.js";
 import { createLinks } from "../links/links-service.js";
 import { playbookRunNodeLabel } from "@synap-core/types/automations";
 import { interpolateDeep } from "../_shared/interpolate.js";
+import { cronTriggerRefusal, withScheduleActivators } from "./cron-triggers.js";
 import type { Context } from "../../types/context.js";
 import type { PlaybookStageInput } from "../../schemas/playbook-stage.js";
 import type { PlaybookDefinition } from "../../schemas/playbook-definition.js";
@@ -93,9 +98,12 @@ export interface CreateLoopResult {
     }[];
     triggers: {
       name: string;
-      status: "created" | "proposed" | "skipped";
+      /** `folded`: a cron trigger, now its playbook's `schedule` activator. */
+      status: "created" | "proposed" | "skipped" | "folded";
       automationId: string | null;
       proposalId: string | null;
+      /** Why a "skipped" entry was skipped. Absent otherwise. */
+      reason?: string;
     }[];
   };
   proposals: string[];
@@ -161,21 +169,23 @@ export async function createLoopFromDefinition(
 
   const proposals: string[] = [];
 
-  // 1. Playbooks — through the GOVERNED playbooksRouter caller. The inline
-  //    `schedule` auto-materializes its backing cron automation in `create`.
+  // 1. Playbooks — through the GOVERNED playbooksRouter caller. Its schedule
+  //    activators (a cron trigger's among them) compile in `create`.
   const playbooksCaller = playbooksRouter.createCaller(ctx as never);
   const playbookIdByRef = new Map<string, string>();
   const createdPlaybooks: CreateLoopResult["created"]["playbooks"] = [];
   // Composition (base + overlay): flatten any `extends` overlay onto its base
   // (from def.basePlaybooks) BEFORE materialization. Bases are abstract and
   // never created; the applier only ever sees flat, concrete playbook defs.
-  const concretePlaybooks = resolveComposedPlaybooks(def);
+  const concretePlaybooks = resolveComposedPlaybooks(def).map((pb) =>
+    withScheduleActivators(pb, def.triggers ?? [])
+  );
   for (const pb of concretePlaybooks) {
     // Reuse-by-(workspaceId, name) BEFORE create — same dedup the graph-playbook
     // applier uses (package-apply-post-workspace). Without it every repeat door
     // (reconcileFromDefinition fires on each template version bump) would insert
-    // a duplicate playbook row AND a duplicate backing cron automation via
-    // `schedule` — a scheduled playbook would fire N times after N reconciles.
+    // a duplicate playbook row and compile its schedule activators twice — a
+    // scheduled playbook would fire N times after N reconciles.
     // Reuse still re-wires grants idempotently (createLinks is onConflict-safe).
     if (workspaceId) {
       const {
@@ -310,10 +320,32 @@ export async function createLoopFromDefinition(
   }
 
   // 2. Triggers — through the GOVERNED automationsRouter caller. Each trigger is
-  //    a trigger → single `playbook_run` node. Resolve playbookRef → id.
+  //    a trigger → single `playbook_run` node. Resolve playbookRef → id. A
+  //    cron trigger was folded into its playbook's activators in step 1.
   const automationsCaller = automationsRouter.createCaller(ctx as never);
   const createdTriggers: CreateLoopResult["created"]["triggers"] = [];
   for (const trig of def.triggers ?? []) {
+    if (trig.trigger.type === "cron") {
+      // Created or proposed: the activator rides in its definition.
+      const pbStatus = createdPlaybooks.find(
+        (p) => p.ref === trig.playbookRef
+      )?.status;
+      const refusal =
+        cronTriggerRefusal(trig) ??
+        (pbStatus === "reused"
+          ? "its playbook already exists: its own schedule activators stand"
+          : pbStatus === "created" || pbStatus === "proposed"
+            ? null
+            : "its playbook was not created");
+      createdTriggers.push({
+        name: trig.name,
+        status: refusal ? "skipped" : "folded",
+        automationId: null,
+        proposalId: null,
+        ...(refusal ? { reason: refusal } : {}),
+      });
+      continue;
+    }
     const playbookId = playbookIdByRef.get(trig.playbookRef);
     if (!playbookId) {
       // The referenced playbook was proposed (or unknown) — skip the trigger;
@@ -350,11 +382,9 @@ export async function createLoopFromDefinition(
 
     const triggerType = trig.trigger.type;
     const triggerConfig =
-      triggerType === "cron"
-        ? { expression: trig.trigger.cron ?? "" }
-        : triggerType === "event"
-          ? { eventPattern: trig.trigger.eventType ?? "" }
-          : {};
+      triggerType === "event"
+        ? { eventPattern: trig.trigger.eventType ?? "" }
+        : {};
 
     const result = await automationsCaller.create({
       workspaceId,

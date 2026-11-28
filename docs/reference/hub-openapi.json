@@ -22462,7 +22462,7 @@
       "post": {
         "tags": ["Loops"],
         "summary": "Apply a loop (autonomy) template",
-        "description": "Instantiates an autonomy loop ({playbooks · triggers}) from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each playbook/trigger is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). A playbook's inline `schedule` materializes its backing cron automation for free. Requires hub-protocol.write scope.",
+        "description": "Instantiates an autonomy loop ({playbooks · triggers}) from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each playbook/trigger is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). A playbook's schedule is a `schedule` activator (subjectProfile.activators); a `cron` trigger is folded into one (status `folded`), never a cron automation. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {

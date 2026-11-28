@@ -117,8 +117,8 @@ import {
 import { createRuleGoverned } from "../rules/create.js";
 import {
   LINK_ROLE,
-  clearDriverAutomation,
-  readScheduleDriver,
+  unlinkRetiredScheduleAutomation,
+  readRetiredScheduleAutomation,
   type ScheduleDriver,
 } from "./playbook-automation-links.js";
 import { linkRefsOf, resolveLinkedPlaybooks } from "./playbook-links.js";
@@ -1350,7 +1350,7 @@ async function readRetiredSchedule(
   process: PlaybookProcess
 ): Promise<RetiredSchedule | null> {
   if (pb.schedule === null || pb.schedule === undefined) return null;
-  const driver = await readScheduleDriver(db, pb.id);
+  const driver = await readRetiredScheduleAutomation(db, pb.id);
   const folded = scheduleActivatorOf(
     pb.schedule,
     process.profileSlug,
@@ -1422,7 +1422,7 @@ async function settleRetiredSchedule(
         to: "paused",
         set: { nextRunAt: null },
       });
-      await clearDriverAutomation(tx, pb.id);
+      await unlinkRetiredScheduleAutomation(tx, pb.id);
     }
     await tx
       .update(playbooks)

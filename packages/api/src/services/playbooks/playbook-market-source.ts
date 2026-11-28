@@ -55,6 +55,7 @@ import {
   type PackagePlaybookDefinition,
 } from "../../schemas/playbook-definition.js";
 import { foldProcessIntoSubjectProfile } from "../../schemas/playbook-process.js";
+import { foldScheduleInput } from "../../schemas/playbook-schedule.js";
 
 /** Definition fields the applier writes from the template — reconciled. */
 export const PLAYBOOK_MANAGED_FIELDS = [
@@ -80,7 +81,6 @@ export const PLAYBOOK_MANAGED_FIELDS = [
   // pods. Refs, never ids, so the declaration is the same on every pod.
   "guidance",
   "subjectProfile",
-  "schedule",
   "executor",
   "scope",
   // The tools it needs (0416) are part of what the step IS: a template
@@ -108,6 +108,9 @@ export const PLAYBOOK_MANAGED_FIELDS = [
  *                 (`foldProcessIntoSubjectProfile`), so a template change to
  *                 them reaches pods as a `subjectProfile` change. Listed here
  *                 only because they are not row fields of their own.
+ *  - `schedule` — RETIRED input: folded into a `schedule` activator inside
+ *                 `subjectProfile` (managed) by {@link projectPlaybookDefinition}
+ *                 through the write door's fold (`foldScheduleInput`).
  */
 export const PLAYBOOK_UNMANAGED_FIELDS = [
   "name",
@@ -117,6 +120,7 @@ export const PLAYBOOK_UNMANAGED_FIELDS = [
   "requiredIntents",
   "activators",
   "humanOnlyStatuses",
+  "schedule",
 ] as const satisfies ReadonlyArray<keyof PackagePlaybookDefinition>;
 
 export type PlaybookManagedField = (typeof PLAYBOOK_MANAGED_FIELDS)[number];
@@ -153,6 +157,17 @@ export function projectPlaybookDefinition<
     def as Parameters<typeof foldProcessIntoSubjectProfile>[0]
   );
   if (folded !== undefined) out.subjectProfile = folded;
+  // A RETIRED `schedule` rides there too, as the activator it says. One that
+  // cannot become one is passed on, so the create door refuses it out loud.
+  const schedule = (def as { schedule?: unknown }).schedule;
+  if (schedule) {
+    const sched = foldScheduleInput(
+      schedule,
+      out.subjectProfile ?? (def as { subjectProfile?: unknown }).subjectProfile
+    );
+    if ("error" in sched) out.schedule = schedule;
+    else out.subjectProfile = sched.subjectProfile;
+  }
   // The ONE tools list: a package's deprecated `requiredIntents`, its
   // `grants` names and its stages' `grants` fold into `tools`, so the create,
   // the stamped baseline and the reconcile's `desired` carry one field.

@@ -10,8 +10,10 @@
  * counted different automations depending on the carrier it read. Now:
  *   - every WRITER goes through this module or the join table directly;
  *   - every backend READER reads the join table only;
- *   - the driving automation (the one `flow_automation_id` named) is the join
- *     row with role `schedule` (a cron backing row) or `flow` (the canvas);
+ *   - the canvas flow (what `flow_automation_id` named) is the join row with
+ *     role `flow`. A schedule is an activator, never a driver: the role
+ *     `schedule` rows left by the retired column are read and unlinked only by
+ *     the boot fold (`readRetiredScheduleAutomation`), until the column drop;
  *   - a by-name `playbook_run` node is resolved to an id at save
  *     (`routers/automations.ts`, `injectPlaybookIdsFromNames`).
  *
@@ -25,7 +27,6 @@ import {
   asc,
   automations,
   eq,
-  inArray,
   playbookAutomations,
   playbooks,
   type getDb,
@@ -36,8 +37,6 @@ type Db = Awaited<ReturnType<typeof getDb>>;
 /** A transaction passes too: it is the same database surface. */
 type Writer = Pick<Db, "update" | "delete">;
 
-/** The role of the automation a retired `schedule` drove (folded into an activator; rows may remain). */
-export const SCHEDULE_ROLE = "schedule";
 /** The role of the automation a playbook canvas saved (rows may still exist; no door writes it any more). */
 export const FLOW_ROLE = "flow";
 /**
@@ -46,11 +45,8 @@ export const FLOW_ROLE = "flow";
  * other activators' automations carry `activator`.
  */
 export const LINK_ROLE = "link";
-/** The two roles `flow_automation_id` stood for: the playbook's driving automation. */
-export const DRIVER_ROLES: readonly string[] = [SCHEDULE_ROLE, FLOW_ROLE];
-
-/** The automation that drives a playbook (its schedule or canvas flow), or null. */
-export async function readDriverAutomationId(
+/** The automation a playbook canvas saved (role `flow`), or null. */
+export async function readFlowAutomationId(
   db: Pick<Db, "select">,
   playbookId: string
 ): Promise<string | null> {
@@ -60,13 +56,20 @@ export async function readDriverAutomationId(
     .where(
       and(
         eq(playbookAutomations.playbookId, playbookId),
-        inArray(playbookAutomations.role, [...DRIVER_ROLES])
+        eq(playbookAutomations.role, FLOW_ROLE)
       )
     )
     .orderBy(asc(playbookAutomations.createdAt))
     .limit(1);
   return row?.automationId ?? null;
 }
+
+/**
+ * The role-`schedule` join row the retired `playbooks.schedule` column left:
+ * its cron automation, read and unlinked ONLY by the boot fold
+ * (`playbook-activators.ts`). Both go with the column drop.
+ */
+const RETIRED_SCHEDULE_ROLE = "schedule";
 
 /** The automation a retired `schedule` drove, as the fold needs it. */
 export interface ScheduleDriver {
@@ -77,7 +80,7 @@ export interface ScheduleDriver {
 }
 
 /** The playbook's role-`schedule` automation, or null. */
-export async function readScheduleDriver(
+export async function readRetiredScheduleAutomation(
   db: Pick<Db, "select">,
   playbookId: string
 ): Promise<ScheduleDriver | null> {
@@ -96,7 +99,7 @@ export async function readScheduleDriver(
     .where(
       and(
         eq(playbookAutomations.playbookId, playbookId),
-        eq(playbookAutomations.role, SCHEDULE_ROLE)
+        eq(playbookAutomations.role, RETIRED_SCHEDULE_ROLE)
       )
     )
     .limit(1);
@@ -108,8 +111,8 @@ export async function readScheduleDriver(
     : null;
 }
 
-/** The playbook has no driving automation any more (its schedule was turned off). */
-export async function clearDriverAutomation(
+/** The retired schedule's automation is no longer the playbook's (the fold settled it). */
+export async function unlinkRetiredScheduleAutomation(
   db: Writer,
   playbookId: string
 ): Promise<void> {
@@ -118,7 +121,7 @@ export async function clearDriverAutomation(
     .where(
       and(
         eq(playbookAutomations.playbookId, playbookId),
-        inArray(playbookAutomations.role, [...DRIVER_ROLES])
+        eq(playbookAutomations.role, RETIRED_SCHEDULE_ROLE)
       )
     );
   // KEPT ONE RELEASE: the old browser reads it. Drop owed to W5.

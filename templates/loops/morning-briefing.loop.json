@@ -1,7 +1,7 @@
 {
   "key": "morning-briefing",
   "name": "Morning Briefing",
-  "description": "A daily proactive loop: an is-agent summarizes what changed since yesterday and what needs attention today, delivered to a channel on a cron schedule.",
+  "description": "A daily proactive loop: an is-agent summarizes what changed since yesterday and what needs attention today, delivered to a channel on its schedule activator (in its owner's time zone).",
   "params": [
     {
       "name": "cron",
@@ -19,20 +19,15 @@
       "goalTemplate": "Summarize what changed since yesterday and what needs attention today",
       "description": "Daily summary of recent changes and today's priorities.",
       "executor": "is-agent",
+      "subjectProfile": {
+        "activators": [{ "on": "schedule", "cron": "{{cron}}", "mode": "run" }]
+      },
       "channelSpec": {
         "type": "AGENT_COLLAB",
         "members": [],
         "aiReactionMode": "when_confident"
       },
       "expectedOutputs": [{ "kind": "report", "label": "Daily briefing" }]
-    }
-  ],
-  "triggers": [
-    {
-      "name": "Daily morning briefing",
-      "description": "Fires the briefing playbook on the configured cron.",
-      "trigger": { "type": "cron", "cron": "{{cron}}" },
-      "playbookRef": "briefing"
     }
   ]
 }

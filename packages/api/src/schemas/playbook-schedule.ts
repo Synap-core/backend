@@ -1,11 +1,13 @@
 /**
  * The RETIRED `schedule` input of a playbook (`{ cron, enabled, mode?,
- * handToAgentId? }`). A schedule is a `schedule` activator now: the input is
- * still accepted so older producers keep their schedule, and the activator
- * convergence folds it into one (`scheduleActivatorOf`) on the next pass —
- * it never drives an automation of its own.
+ * handToAgentId? }`). A schedule is a `schedule` activator: the write door
+ * folds this input into one (`foldScheduleInput`) and nothing writes the
+ * `playbooks.schedule` column any more. The input stays accepted so older
+ * producers (a pending proposal, an old package version) keep their schedule.
+ * A row still carrying the column is folded by the activator pass at boot
+ * (`playbook-activators.ts`) until the column is dropped.
  *
- * LOOSE object: unknown keys survive. `null` stays accepted (clears it).
+ * LOOSE object: unknown keys survive. `null` stays accepted (nothing to fold).
  */
 
 import { z } from "zod";
@@ -82,22 +84,41 @@ export function scheduleActivatorOf(
 }
 
 /**
- * Why the door refuses a retired `schedule` input, or null: one the activator
- * pass could not fold would sit stored and never fire, and one beside a
- * different declared schedule activator would be a second clock.
+ * The door's fold of a retired `schedule` input: the `subjectProfile` to store,
+ * its activators carrying the `schedule` activator the input says (appended
+ * unless that clock is declared already), or why it cannot become one (a cron
+ * the rule grammar cannot spell, a second clock beside a declared schedule
+ * activator, a pause of a declared one: its worker is paused instead).
  */
-export function retiredScheduleRefusal(
+export function foldScheduleInput(
   schedule: unknown,
   subjectProfile: unknown
-): string | null {
+): { subjectProfile: Record<string, unknown> | null } | { error: string } {
+  const stored = (subjectProfile as Record<string, unknown> | null) ?? null;
   const process = readPlaybookProcess(subjectProfile);
   const folded = scheduleActivatorOf(schedule, process.profileSlug);
-  if (!folded) return null;
-  if ("error" in folded) return folded.error;
+  if (!folded) return { subjectProfile: stored };
+  if ("error" in folded) return folded;
   const key = activatorKey(folded.activator);
-  return process.activators.some(
-    (a) => a.on === "schedule" && activatorKey(a) !== key
-  )
-    ? "this playbook declares its schedule as an activator: change its schedule activator instead of schedule"
-    : null;
+  if (process.activators.some((a) => activatorKey(a) === key)) {
+    return folded.activator.startsPaused
+      ? {
+          error:
+            "this schedule is declared as an activator: pause its worker instead of schedule.enabled",
+        }
+      : { subjectProfile: stored };
+  }
+  if (process.activators.some((a) => a.on === "schedule")) {
+    return {
+      error:
+        "this playbook declares its schedule as an activator: change its schedule activator instead of schedule",
+    };
+  }
+  const declared = Array.isArray(stored?.activators) ? stored.activators : [];
+  return {
+    subjectProfile: {
+      ...(stored ?? {}),
+      activators: [...declared, folded.activator],
+    },
+  };
 }
