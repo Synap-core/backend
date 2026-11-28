@@ -118,7 +118,9 @@ import { dirname, join, relative } from "node:path";
 // gained `getRequestGrant` / `runWithoutGrant`).
 // 40 → 39 on 2026-11-18 (backend#1130): `hub-protocol/_middleware/session.test.ts`
 // converted — the session middleware now imports `runWithNamedSession`.
-const BASELINE = 39;
+// 39 → 23 (backend#1368): sixteen files in packages/api spread the real module
+// through `databaseMock()` (`@synap/database/testing`) instead of replacing it.
+const BASELINE = 23;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC = join(here, "..");
