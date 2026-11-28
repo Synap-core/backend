@@ -153,10 +153,6 @@
         "count": 1,
         "reason": "not reviewed yet: cast the value with uuidFromTextSql, or mark the comparison with its reason"
       },
-      "packages/api/src/services/library/keep-alive.ts": {
-        "count": 1,
-        "reason": "not reviewed yet: cast the value with uuidFromTextSql, or mark the comparison with its reason"
-      },
       "packages/api/src/services/lifecycle/status-groups.ts": {
         "count": 2,
         "reason": "likely false positive: lastMove is a subquery alias, so ${lastMove.subjectId} is a column the scan reads as a value"
@@ -172,10 +168,6 @@
       "packages/api/src/services/signals/read-rule-runs.ts": {
         "count": 1,
         "reason": "the backend#1341 shape on automation_runs: review"
-      },
-      "packages/api/src/services/status/status-rollup.ts": {
-        "count": 1,
-        "reason": "not reviewed yet: cast the value with uuidFromTextSql, or mark the comparison with its reason"
       },
       "packages/database/src/conversions/engine.ts": {
         "count": 5,

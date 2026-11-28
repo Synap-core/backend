@@ -40,7 +40,12 @@ import { libraryPageHtmlKey } from "./page-html.js";
 import { LIBRARY_MEDIA_COPY_OF } from "../media-copy/media-copy-documents.js";
 import { rowsOf } from "../../utils/execute-rows.js";
 import { isArchivedOn, waitingInGroupSql } from "./read-model.js";
-import { db as defaultDb, podSettings, drizzleSql } from "@synap/database";
+import {
+  db as defaultDb,
+  podSettings,
+  drizzleSql,
+  uuidFromTextSql,
+} from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -347,7 +352,7 @@ export async function resurfaceCandidates(args: {
        AND (d.metadata #>> '{importCuration,builtAt}') IS NULL
        AND COALESCE((d.metadata #>> '{importCuration,seenAt}')::timestamptz, d.created_at)
            < ${unseen.toISOString()}::timestamptz
-      LEFT JOIN focus_sessions run ON run.id::text = d.metadata #>> '{intakeSource,sessionId}'
+      LEFT JOIN focus_sessions run ON run.id = ${uuidFromTextSql(drizzleSql`d.metadata #>> '{intakeSource,sessionId}'`)}
       WHERE run.project_id = cw.project_id
          OR strpos(lower(COALESCE(d.title, '')), lower(btrim(cw.name))) > 0
          OR strpos(lower(COALESCE(d.metadata #>> '{importRead,summary}', '')), lower(btrim(cw.name))) > 0

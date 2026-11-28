@@ -33,6 +33,7 @@ import {
   projectTracks,
   ProfileResolutionService,
   relations,
+  uuidFromTextSql,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import type { SQL } from "drizzle-orm";
@@ -869,7 +870,7 @@ export async function readScopeMoves(input: {
  * `links-type-ssot` tripwire's typed-reader scan.
  */
 function goalAdvancesWhere(workspaceId: string): SQL {
-  return drizzleSql`${projectTracks.id}::text IN (SELECT ${links.fromId} FROM ${links} WHERE ${and(
+  return drizzleSql`${projectTracks.id} IN (SELECT ${uuidFromTextSql(drizzleSql`${links.fromId}`)} FROM ${links} WHERE ${and(
     eq(links.linkType, "advances"),
     eq(links.fromType, "track"),
     eq(links.toType, "workspace"),
