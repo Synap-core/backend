@@ -10,4 +10,5 @@
 UPDATE "automations"
 SET "trigger_config" = "trigger_config" || '{"timezone": "UTC"}'::jsonb
 WHERE "trigger_type" = 'cron'
+  AND jsonb_typeof("trigger_config") = 'object'
   AND COALESCE(btrim("trigger_config"->>'timezone'), '') = '';

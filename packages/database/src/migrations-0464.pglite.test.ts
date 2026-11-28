@@ -2,7 +2,8 @@
  * REAL-POSTGRES (PGlite) test for migration 0464: a cron automation stored
  * with no zone (or a blank one) was read in UTC, and is stamped "UTC" so the
  * owner's-zone default (decision 4dd3094e) never moves its hour. A zone it
- * names, and every other trigger type, are kept as they are.
+ * names, a config that is not an object, and every other trigger type are
+ * kept as they are.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -20,7 +21,7 @@ const ROWS: Array<{
   id: string;
   triggerType: string;
   status: string;
-  config: Record<string, unknown>;
+  config: Record<string, unknown> | null;
 }> = [
   {
     id: "no-zone",
@@ -41,6 +42,13 @@ const ROWS: Array<{
     config: { expression: "50 6 * * *", timezone: null },
   },
   {
+    // Not an object: concatenating a zone would turn it into an array.
+    id: "json-null",
+    triggerType: "cron",
+    status: "error",
+    config: null,
+  },
+  {
     id: "paris",
     triggerType: "cron",
     status: "active",
@@ -56,10 +64,12 @@ const ROWS: Array<{
 
 let pg: PGlite;
 
-async function configs(): Promise<Record<string, Record<string, unknown>>> {
+async function configs(): Promise<
+  Record<string, Record<string, unknown> | null>
+> {
   const res = await pg.query<{
     id: string;
-    trigger_config: Record<string, unknown>;
+    trigger_config: Record<string, unknown> | null;
   }>(`SELECT id, trigger_config FROM automations ORDER BY id`);
   return Object.fromEntries(res.rows.map((r) => [r.id, r.trigger_config]));
 }
@@ -91,6 +101,7 @@ afterAll(async () => {
 const AFTER = {
   "blank-zone": { expression: "50 6 * * *", timezone: "UTC" },
   event: { eventPattern: "entity.create.completed" },
+  "json-null": null,
   "no-zone": { expression: "50 6 * * *", timezone: "UTC" },
   "null-zone": { expression: "50 6 * * *", timezone: "UTC" },
   paris: { expression: "50 6 * * *", timezone: "Europe/Paris" },

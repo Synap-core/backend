@@ -702,8 +702,8 @@ function assertValidAudience(triggerConfig: unknown): void {
  * CREATE/UPDATE-DOOR GATE for a cron trigger's `timezone` — asked of the SAME
  * clock the scheduler fires with (`isCronTimezone` → `nextCronRunAt`), so the
  * door never stores a zone the scheduler would park as unschedulable. Absent =
- * its owner's zone, or the zone of the config an update replaces
- * (`withCronTimezone`).
+ * its owner's zone (UTC when they have set none), or the zone of the config an
+ * update replaces (`withCronTimezone`).
  */
 function assertValidCronTimezone(
   triggerType: string,
@@ -715,7 +715,7 @@ function assertValidCronTimezone(
   if (typeof timezone !== "string" || !isCronTimezone(timezone)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `Unknown time zone ${JSON.stringify(timezone)}: triggerConfig.timezone must be an IANA time zone name such as "Europe/Paris" or "UTC" (leave it out for the owner's time zone; an update keeps the current one).`,
+      message: `Unknown time zone ${JSON.stringify(timezone)}: triggerConfig.timezone must be an IANA time zone name such as "Europe/Paris" or "UTC" (leave it out for the owner's time zone, UTC when they have set none; an update keeps the current one).`,
     });
   }
 }

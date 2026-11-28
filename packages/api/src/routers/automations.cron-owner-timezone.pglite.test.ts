@@ -58,12 +58,17 @@ import {
 } from "drizzle-orm/pg-core";
 import { is } from "drizzle-orm";
 import * as database from "@synap/database";
-import { automationsRouter } from "./automations.js";
+import {
+  automationsRouter,
+  materializeAutomationForPrincipal,
+} from "./automations.js";
 import type { Context } from "../types/context.js";
 
 // Asia/Kolkata: a zone no dev box or CI runner sits in, so the process clock
 // cannot pass by luck. 06:50 there is 01:20 UTC.
 const PERSON = "11111111-1111-4111-8111-111111111111";
+// The person's agent: agent users are created in UTC.
+const AGENT = "33333333-3333-4333-8333-333333333333";
 const STORED = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const NOW = new Date("2026-01-15T00:00:00Z");
 const BASIC =
@@ -128,6 +133,10 @@ beforeAll(async () => {
     `insert into users (id, email, user_type, timezone) values ($1, $2, 'human', 'Asia/Kolkata')`,
     [PERSON, `${PERSON}@pod.test`]
   );
+  await h.client!.query(
+    `insert into users (id, email, user_type, created_by_user_id, timezone) values ($1, $2, 'agent', $3, 'UTC')`,
+    [AGENT, `${AGENT}@pod.test`, PERSON]
+  );
 });
 
 beforeEach(async () => {
@@ -170,6 +179,30 @@ describe("a cron automation's zone", () => {
     expect(row.trigger_config.timezone).toBe("UTC");
     expect(new Date(row.next_run_at!).toISOString()).toBe(
       "2026-01-15T06:50:00.000Z"
+    );
+  });
+
+  it("an agent's automation runs in its person's zone, not the agent's", async () => {
+    // An approved agent create: the person owns it, the agent is its actor.
+    await materializeAutomationForPrincipal({
+      database: h.db as never,
+      createdBy: AGENT,
+      agentUserId: AGENT,
+      personApproved: true,
+      definition: {
+        name: "Agent's morning brief",
+        triggerType: "cron",
+        triggerConfig: { expression: "50 6 * * *" },
+        flowDefinition: FLOW,
+        status: "active",
+        source: "user",
+      },
+    });
+
+    const row = await rowNamed("Agent's morning brief");
+    expect(row.trigger_config.timezone).toBe("Asia/Kolkata");
+    expect(new Date(row.next_run_at!).toISOString()).toBe(
+      "2026-01-15T01:20:00.000Z"
     );
   });
 

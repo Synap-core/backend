@@ -3,8 +3,9 @@
  * validation. Every writer of a new automation reaches it: the api's
  * materialization door (`materializeAutomationForPrincipal`) and the template
  * reconcile. It decides the status the row is born with
- * (`statusAtCreate`), gives a cron row with no zone its owner's, stamps the
- * first cron slot of a live cron row, and converges a same-name clash on the surviving row (0230's unique index).
+ * (`statusAtCreate`), gives a cron row with no zone its owner's, stamps
+ * the first cron slot of a live cron row, and converges a same-name clash
+ * on the surviving row (0230's unique index).
  */
 import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -115,25 +116,26 @@ async function agentMayActivate(
 /**
  * A cron trigger's config with its zone: the one it names, else the zone of
  * the config it replaces, else its owner's (`personTimeZone`, the default a
- * schedule activator takes; decision 4dd3094e). An edit that leaves the zone
- * out never moves the hour. Other trigger types pass through.
+ * schedule activator takes, UTC when they have set none; decision 4dd3094e).
+ * An edit that leaves the zone out never moves the hour. Without `ownerId` it
+ * only carries the replaced zone, and the insert stamps the owner's. Other
+ * trigger types pass through.
  */
 export async function withCronTimezone<C>(
   db: DbHandle,
   input: {
     triggerType: string;
     triggerConfig: C;
-    ownerId: string;
+    ownerId?: string;
     replaces?: unknown;
   }
 ): Promise<C> {
   const config = input.triggerConfig;
   if (input.triggerType !== "cron" || zoneOf(config)) return config;
-  return {
-    ...config,
-    timezone:
-      zoneOf(input.replaces) ?? (await personTimeZone(db, input.ownerId)),
-  } as C;
+  const timezone =
+    zoneOf(input.replaces) ??
+    (input.ownerId ? await personTimeZone(db, input.ownerId) : undefined);
+  return timezone ? ({ ...config, timezone } as C) : config;
 }
 
 function zoneOf(config: unknown): string | undefined {
