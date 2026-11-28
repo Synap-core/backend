@@ -107,7 +107,6 @@ export function sharedOpenPrRead(reader: WaitingOnReader): {
       };
       return {
         read: (sessionIds) => {
-          if (!started) for (const id of sessionIds) asked.add(id);
           settle();
           return read(sessionIds);
         },

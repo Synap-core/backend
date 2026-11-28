@@ -4689,11 +4689,9 @@ _ue_source_build_allowed() { # [quiet] — cwd = deploy dir; quiet: decide only 
     return 1
 }
 
-# A host build is BOUNDED (decision ce5fb987, 2026-11-27): on the perso pod two
-# `docker build` clients had hung for 76 days and 39 hours before a person
-# killed them by hand, each one holding the update lock (deploy/update-lock.sh)
-# so no later update could run. SYNAP_BUILD_TIMEOUT_SEC (default 2400 s, 40 min
-# per image: a backend build took ~12 min on a loaded 4-CPU pod; the unattended
+# A host build is BOUNDED (decision ce5fb987): a hung `docker build` client
+# holds the update lock (deploy/update-lock.sh), so no later update can run.
+# SYNAP_BUILD_TIMEOUT_SEC (default 2400 s, 40 min per image; the unattended
 # unit allows 90 min in all) stops the client: TERM, then KILL 60 s later.
 # BuildKit cancels a build whose client has gone. The caller then resets the
 # build cache, as after any failed build. Without coreutils `timeout` (a macOS

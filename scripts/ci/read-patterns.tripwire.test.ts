@@ -414,7 +414,7 @@ const FIXED: Array<{
   {
     pattern: "events-unbounded",
     file: "packages/jobs/src/utils/playbook-scorecard.ts",
-    fixed: "drizzleSql`${events.timestamp} >= ${since.toISOString()}`",
+    fixed: "gte(events.timestamp, since)",
     regressed: "undefined",
   },
   {

@@ -30,7 +30,7 @@
  */
 
 /** Node types that neither write nor wait: control flow and reads. */
-export const INGEST_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
+const INGEST_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
   "trigger",
   "condition",
   "guard",
@@ -51,7 +51,7 @@ export const INGEST_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
  * already happened and never files a proposal (`record_observation`); a
  * `set_state` merges the automation's own watermark.
  */
-export const INGEST_ONLY_OUTPUT_TYPES: ReadonlySet<string> = new Set([
+const INGEST_ONLY_OUTPUT_TYPES: ReadonlySet<string> = new Set([
   "record_observation",
   "set_state",
 ]);

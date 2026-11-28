@@ -104,7 +104,8 @@ vi.mock("../services/outputs/landed-outputs.js", () => ({
   }),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import {
   focusSessions,
   notifications,
@@ -132,17 +133,6 @@ const USER = "user-1";
 const PROJECT = randomUUID();
 const S = randomUUID(); // owes the person a slot AND files a plan gate
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}${["created_at", "updated_at", "timestamp", "started_at"].includes(c.name) ? " default now()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -178,7 +168,7 @@ beforeAll(async () => {
     automationStepRuns,
     playbookRuns,
   ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,

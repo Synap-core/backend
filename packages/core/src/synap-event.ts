@@ -53,9 +53,9 @@ const SUBJECT_UUID = z.string().uuid();
  * row of its own, so its transition (`slot.transition.completed`) names it
  * `<session id>/<slot key>` (`slotSubjectId`, @synap-core/types/units), and
  * every reader parses that spelling (`status-floor.ts`, holds `slot:`). The
- * `events.subject_id` column is text. Every OTHER subject stays uuid-checked.
- * Until 27 Nov 2026 the uuid check refused every slot transition's log row,
- * so each one failed forever in the transition outbox (finding 5226a61b).
+ * `events.subject_id` column is text. Every OTHER subject stays uuid-checked:
+ * a refused slot transition would fail forever in the transition outbox
+ * (finding 5226a61b).
  */
 const SLOT_SUBJECT_TYPE = "slot";
 
