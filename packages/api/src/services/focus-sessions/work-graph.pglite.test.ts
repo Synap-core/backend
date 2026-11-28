@@ -1228,7 +1228,11 @@ describe("the Hub node: lean by default, what a pod app reads", () => {
       goal: long("State the end state."),
       category: "plan",
       criteria: [
-        { key: "c1", statement: "The end state is written.", check: { kind: "judge" } },
+        {
+          key: "c1",
+          statement: "The end state is written.",
+          check: { kind: "judge" },
+        },
       ],
       expectedOutputs: [{ key: "plan", label: "Plan", kind: "document" }],
     },
@@ -1253,13 +1257,28 @@ describe("the Hub node: lean by default, what a pod app reads", () => {
       status: "done",
       stageKey: "shape",
       why: "Two ways to ship.",
-      ask: { mode: "choose", prompt: "Which plan?", options: [{ label: "A", recommended: true }, { label: "B" }] },
-      answer: { text: long("The person's long answer."), messageId: null, answeredBy: HUB, answeredAt: "2026-11-01T00:00:00.000Z" },
+      ask: {
+        mode: "choose",
+        prompt: "Which plan?",
+        options: [{ label: "A", recommended: true }, { label: "B" }],
+      },
+      answer: {
+        text: long("The person's long answer."),
+        messageId: null,
+        answeredBy: HUB,
+        answeredAt: "2026-11-01T00:00:00.000Z",
+      },
       answerHistory: [{ text: long("An earlier answer.") }],
     },
   ];
   const criteria = [
-    { key: "c1", stageKey: "shape", label: "Written", statement: "The end state is written.", check: { kind: "judge", rubric: long("Grade it.") } },
+    {
+      key: "c1",
+      stageKey: "shape",
+      label: "Written",
+      statement: "The end state is written.",
+      check: { kind: "judge", rubric: long("Grade it.") },
+    },
   ];
   const metadata = {
     runTurns: { cost: { turns: 4, models: ["claude"], rawInputTokens: 1200 } },
@@ -1277,7 +1296,13 @@ describe("the Hub node: lean by default, what a pod app reads", () => {
         JSON.stringify(slots),
         JSON.stringify(criteria),
         JSON.stringify(stages),
-        JSON.stringify([{ stage: "shape", enteredAt: "2026-11-01T00:00:00.000Z", note: long("Moved.") }]),
+        JSON.stringify([
+          {
+            stage: "shape",
+            enteredAt: "2026-11-01T00:00:00.000Z",
+            note: long("Moved."),
+          },
+        ]),
         JSON.stringify({ summary: long("Verified."), closedNotDone: [] }),
         JSON.stringify(metadata),
       ]
@@ -1292,10 +1317,28 @@ describe("the Hub node: lean by default, what a pod app reads", () => {
 
     // The app node's fields, and the identity `PodFocusSession` types.
     for (const key of [
-      "id", "title", "goal", "status", "kind", "currentStage", "playbookId",
-      "parentSessionId", "nextMove", "unitFacts", "holder", "viewerRole",
-      "inWindow", "userId", "templateId", "channelId", "agentIds",
-      "startedAt", "createdAt", "updatedAt", "closedAt", "triage",
+      "id",
+      "title",
+      "goal",
+      "status",
+      "kind",
+      "currentStage",
+      "playbookId",
+      "parentSessionId",
+      "nextMove",
+      "unitFacts",
+      "holder",
+      "viewerRole",
+      "inWindow",
+      "userId",
+      "templateId",
+      "channelId",
+      "agentIds",
+      "startedAt",
+      "createdAt",
+      "updatedAt",
+      "closedAt",
+      "triage",
     ]) {
       expect(lean, key).toHaveProperty(key);
     }
@@ -1304,14 +1347,28 @@ describe("the Hub node: lean by default, what a pod app reads", () => {
     // Its slots: every key a reader places a run with, no answer, no evidence.
     const without = (list: unknown, keys: string[]) =>
       (list as Array<Record<string, unknown>>).map((row) =>
-        Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k)))
+        Object.fromEntries(
+          Object.entries(row).filter(([k]) => !keys.includes(k))
+        )
       );
     const leanSlots = lean.expectedOutputs as Array<Record<string, unknown>>;
     expect(leanSlots).toEqual(
-      without(full.expectedOutputs, ["answer", "answerHistory", "satisfiedByEvidence"])
+      without(full.expectedOutputs, [
+        "answer",
+        "answerHistory",
+        "satisfiedByEvidence",
+      ])
     );
     const pick = leanSlots.find((slot) => slot.key === "pick")!;
-    for (const key of ["label", "kind", "owner", "status", "stageKey", "why", "ask"]) {
+    for (const key of [
+      "label",
+      "kind",
+      "owner",
+      "status",
+      "stageKey",
+      "why",
+      "ask",
+    ]) {
       expect(pick, key).toHaveProperty(key);
     }
     for (const key of ["answer", "answerHistory"]) {
@@ -1325,7 +1382,13 @@ describe("the Hub node: lean by default, what a pod app reads", () => {
     expect((lean.criteria as unknown[]).length).toBe(1);
     expect(lean.metadata).toEqual({ runTurns: metadata.runTurns });
     // Left off: the row fields no reader takes from a graph node.
-    for (const key of ["stageHistory", "verificationReport", "verdict", "participants", "origin"]) {
+    for (const key of [
+      "stageHistory",
+      "verificationReport",
+      "verdict",
+      "participants",
+      "origin",
+    ]) {
       expect(lean, key).not.toHaveProperty(key);
     }
     // The bound: the lean node is under half the full one.

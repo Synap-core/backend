@@ -160,7 +160,9 @@ describe("Hub REST GET /focus-sessions/graph — `detail`", () => {
   it("no `detail` ⇒ lean: what a pod app reads, the heavy rest left off", async () => {
     const res = await buildTestApp(null).request(`/focus-sessions/graph`);
     expect(res.status).toBe(200);
-    const [lean] = ((await res.json()) as { nodes: Array<Record<string, unknown>> }).nodes;
+    const [lean] = (
+      (await res.json()) as { nodes: Array<Record<string, unknown>> }
+    ).nodes;
     expect(lean).toEqual({
       id: "s-1",
       title: "A run",
@@ -179,18 +181,24 @@ describe("Hub REST GET /focus-sessions/graph — `detail`", () => {
       criteria: [{ key: "c1", statement: "Written." }],
       metadata: { runTurns: { cost: { turns: 2 } } },
     });
-    const same = await buildTestApp(null).request(`/focus-sessions/graph?detail=lean`);
+    const same = await buildTestApp(null).request(
+      `/focus-sessions/graph?detail=lean`
+    );
     expect(((await same.json()) as { nodes: unknown[] }).nodes).toEqual([lean]);
   });
 
   it("`detail=full` ⇒ the whole row", async () => {
-    const res = await buildTestApp(null).request(`/focus-sessions/graph?detail=full`);
+    const res = await buildTestApp(null).request(
+      `/focus-sessions/graph?detail=full`
+    );
     expect(res.status).toBe(200);
     expect(((await res.json()) as { nodes: unknown[] }).nodes).toEqual([node]);
   });
 
   it("an unknown detail is a 400, no graph built", async () => {
-    const res = await buildTestApp(null).request(`/focus-sessions/graph?detail=all`);
+    const res = await buildTestApp(null).request(
+      `/focus-sessions/graph?detail=all`
+    );
     expect(res.status).toBe(400);
     expect(h.inputs).toEqual([]);
   });
