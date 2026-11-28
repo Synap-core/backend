@@ -29,7 +29,8 @@ import {
   focusSessions,
   proposals,
   messages,
-  channels,
+  chatTurns,
+  events,
   sessionStageRuns,
   lifecycleTransitionOutbox,
 } from "@synap/database/schema";
@@ -86,8 +87,10 @@ beforeAll(async () => {
   await h.client!.exec(ddlFor(focusSessions as unknown as PgTable));
   await h.client!.exec(ddlFor(proposals as unknown as PgTable));
   await h.client!.exec(ddlFor(messages as unknown as PgTable));
-  // A post in its own room is activity: SESSION_IS_STALE reads the room.
-  await h.client!.exec(ddlFor(channels as unknown as PgTable));
+  // Its agent's work is activity: SESSION_IS_STALE reads the needs-you
+  // Working clock (room posts, turns, proposals, events).
+  await h.client!.exec(ddlFor(chatTurns as unknown as PgTable));
+  await h.client!.exec(ddlFor(events as unknown as PgTable));
   // A step that waits keeps its session (0422): SESSION_IS_STALE reads it.
   await h.client!.exec(ddlFor(sessionStageRuns as unknown as PgTable));
   // A session paused on a wait hold keeps itself (SESSION_IS_STALE reads
@@ -192,10 +195,6 @@ describe("SESSION_IS_STALE", () => {
   async function quietWithRoom(): Promise<{ id: string; room: string }> {
     const id = await session({ metadata: {}, idleHours: 72 });
     const room = randomUUID();
-    await q(
-      `insert into channels (id, context_object_type, context_object_id) values ($1, 'focus_session', $2)`,
-      [room, id]
-    );
     await q(`update focus_sessions set channel_id = $1 where id = $2`, [
       room,
       id,
@@ -214,17 +213,16 @@ describe("SESSION_IS_STALE", () => {
       [randomUUID(), room, authorType, JSON.stringify(metadata), hoursAgo]
     );
 
-  it("never stales a session whose agent or person posted in its own room in the window (the run reaper's rule)", async () => {
+  it("never stales a session whose agent worked in the window (the run reaper's clock)", async () => {
     const agentPosted = await quietWithRoom();
     await post(agentPosted.room, 2, "ai_agent");
-    const personPosted = await quietWithRoom();
-    await post(personPosted.room, 2, "human");
     const ids = await staleIds();
     expect(ids).not.toContain(agentPosted.id);
-    expect(ids).not.toContain(personPosted.id);
   });
 
-  it("stales a quiet session whose room has only notices, a coordination post, or an old post", async () => {
+  it("stales a quiet session whose room has only a person's post, notices, a coordination post, or an old agent post", async () => {
+    const person = await quietWithRoom();
+    await post(person.room, 2, "human");
     const notices = await quietWithRoom();
     await post(notices.room, 2, "bot");
     const coordination = await quietWithRoom();
@@ -234,6 +232,7 @@ describe("SESSION_IS_STALE", () => {
     const old = await quietWithRoom();
     await post(old.room, 30, "ai_agent");
     const ids = await staleIds();
+    expect(ids).toContain(person.id);
     expect(ids).toContain(notices.id);
     expect(ids).toContain(coordination.id);
     expect(ids).toContain(old.id);

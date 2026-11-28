@@ -79,7 +79,9 @@ function sessionLedger(rows: Row[]) {
     chain[m] = vi.fn(() => chain);
   }
   chain.where = vi.fn((w: unknown) => {
-    captured.where = w;
+    // The ledger's own WHERE is the first one: the feed then reads its
+    // sessions' work clock in a second, separate select (W0-g).
+    if (captured.where === undefined) captured.where = w;
     return chain;
   });
   chain.limit = vi.fn(async () =>

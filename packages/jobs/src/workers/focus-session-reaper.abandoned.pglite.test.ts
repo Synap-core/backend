@@ -32,7 +32,6 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
   messages,
-  channels,
   events,
   proposals,
   chatTurns,
@@ -113,8 +112,6 @@ beforeAll(async () => {
   for (const t of [
     focusSessions,
     messages,
-    // A post in its own room is activity (the run reaper's rule).
-    channels,
     events,
     proposals,
     chatTurns,
@@ -173,10 +170,6 @@ describe("staleAbandonedAgentSessions", () => {
     const reporting = await session({ idleDays: OLD });
     await wrote(reporting, "agent");
     const room = randomUUID();
-    await q(
-      `insert into channels (id, context_object_type, context_object_id) values ($1, 'focus_session', $2)`,
-      [room, reporting]
-    );
     await q(`update focus_sessions set channel_id = $1 where id = $2`, [
       room,
       reporting,

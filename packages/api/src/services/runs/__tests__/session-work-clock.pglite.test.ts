@@ -1,13 +1,15 @@
 /**
- * The runs feed's `lastActivityAt` counts a post in the session's own room,
- * by the ONE rule the reapers read (`sessionRoomLastPostAt`, #1383, finding
- * c573d32d), on PGlite. A lane that only reports in its room never moves its
- * session's `updated_at`: the feed read it idle (diagnose's `idle` stall)
- * while the reaper, since #1383, read it worked.
+ * The runs feed's `lastActivityAt` reads the session's agent's own Working
+ * clock (`readSessionAgentWorkAt` → `sessionLastAgentWorkSql`, the needs-you
+ * rule's clock, the one the reapers read since W0-g), on PGlite. A lane that
+ * only reports in its room never moves its session's `updated_at`: the feed
+ * read it idle (diagnose's `idle` stall) while the reaper read it worked.
  *
- * Counts: a person's or an agent's post in the session's OWN room. Not: the
- * pod's own notices (`bot`), a coordination post from another session
- * (`sessionPost` stamp), a post in a room that is not the session's.
+ * Counts: its agent's evidence of work (an agent room post, turn, proposal or
+ * event). Not: a person's post, the pod's notices (`bot`), a coordination post
+ * another session sent (`sessionPost`). The clock is read APART from the
+ * list: a failed clock read leaves `lastActivityAt` unmeasured (`null`),
+ * never `updated_at` alone, and the list still renders.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -136,10 +138,8 @@ const minutesAgo = (d: Date | null) =>
   d === null ? null : Math.round((Date.now() - d.getTime()) / MIN);
 
 let reporting: string;
-let notices: string;
+let notAgent: string;
 let touched: string;
-let elsewhere: string;
-let runSession: string;
 let runId: string;
 
 beforeAll(async () => {
@@ -169,37 +169,27 @@ beforeAll(async () => {
   const a = await session(300);
   await post(a.room, 10, "ai_agent");
   reporting = a.id;
-  // Only the pod's notices and a lead's coordination post: not its activity.
+  // A person's post, the pod's notice and a lead's coordination post: none
+  // is this session's agent at work.
   const b = await session(300);
+  await post(b.room, 15, "human");
   await post(b.room, 10, "bot");
-  await post(b.room, 5, "human", { sessionPost: { from: randomUUID() } });
-  notices = b.id;
-  // Touched more recently than its last post: the touch wins.
+  await post(b.room, 5, "ai_agent", {
+    sessionPost: { intent: "fyi", from: { sessionId: randomUUID() } },
+  });
+  notAgent = b.id;
+  // Touched more recently than its agent's last post: the touch wins.
   const c = await session(60);
-  await post(c.room, 180, "human");
+  await post(c.room, 180, "ai_agent");
   touched = c.id;
-  // A post in another room (not this session's) is not its activity.
-  const d = await session(300);
-  const borrowed = randomUUID();
-  await q(
-    `insert into channels (id, context_object_type, context_object_id) values ($1, 'workspace', $2)`,
-    [borrowed, WS]
-  );
-  await q(`update focus_sessions set channel_id = $1 where id = $2`, [
-    borrowed,
-    d.id,
-  ]);
-  await post(borrowed, 10, "human");
-  elsewhere = d.id;
 
-  // A playbook run whose session a person posted in 20 min ago.
+  // A playbook run whose agent posted in its session's room 20 min ago.
   await q(
     `insert into playbooks (id, name, workspace_id) values ($1, 'Lane', $2)`,
     [PLAYBOOK, WS]
   );
   const e = await session(300);
-  await post(e.room, 20, "human");
-  runSession = e.id;
+  await post(e.room, 20, "ai_agent");
   runId = randomUUID();
   await q(
     `insert into playbook_runs (id, playbook_id, workspace_id, session_id, status, started_at)
@@ -212,28 +202,44 @@ beforeAll(async () => {
   ]);
 });
 
-describe("lastActivityAt counts a post in the session's own room", () => {
-  it("a session that only reports in its room is active at its last post", async () => {
-    const runs = await listRuns({ userId: OWNER, flowType: "session" });
-    const byId = new Map(runs.map((r) => [r.id, r]));
-    const at = byId.get(reporting)?.lastActivityAt ?? null;
+const sessionRuns = async () =>
+  new Map(
+    (await listRuns({ userId: OWNER, flowType: "session" })).map((r) => [
+      r.id,
+      r,
+    ])
+  );
+
+describe("lastActivityAt reads the agent's Working clock", () => {
+  it("a session whose agent only reports in its room is active at its last post", async () => {
+    const at = (await sessionRuns()).get(reporting)?.lastActivityAt ?? null;
     expect(at).toBeInstanceOf(Date);
     expect(minutesAgo(at)).toBe(10);
   });
 
-  it("ignores the pod's notices, another session's coordination post and another room", async () => {
-    const runs = await listRuns({ userId: OWNER, flowType: "session" });
-    const byId = new Map(runs.map((r) => [r.id, r]));
-    expect(minutesAgo(byId.get(notices)?.lastActivityAt ?? null)).toBe(300);
-    expect(minutesAgo(byId.get(elsewhere)?.lastActivityAt ?? null)).toBe(300);
-    // The later of the two signals: here the touch.
-    expect(minutesAgo(byId.get(touched)?.lastActivityAt ?? null)).toBe(60);
+  it("a person's post, a notice and another session's coordination post are not its agent at work", async () => {
+    const runs = await sessionRuns();
+    expect(minutesAgo(runs.get(notAgent)?.lastActivityAt ?? null)).toBe(300);
+    // The later of the two: here the touch.
+    expect(minutesAgo(runs.get(touched)?.lastActivityAt ?? null)).toBe(60);
   });
 
-  it("a playbook run reads its session's room the same way", async () => {
+  it("a playbook run reads its session's clock the same way", async () => {
     const runs = await listRuns({ userId: OWNER, flowType: "playbook" });
     const run = runs.find((r) => r.id === runId);
-    expect(run, `run of session ${runSession}`).toBeDefined();
+    expect(run).toBeDefined();
     expect(minutesAgo(run!.lastActivityAt)).toBe(20);
+  });
+
+  it("a FAILED clock read leaves lastActivityAt unmeasured, and the list still renders", async () => {
+    await h.client!.exec(`alter table chat_turns rename to chat_turns_gone`);
+    try {
+      const runs = await sessionRuns();
+      expect(runs.get(reporting)).toBeDefined();
+      expect(runs.get(reporting)?.lastActivityAt).toBeNull();
+      expect(runs.get(touched)?.lastActivityAt).toBeNull();
+    } finally {
+      await h.client!.exec(`alter table chat_turns_gone rename to chat_turns`);
+    }
   });
 });

@@ -15,8 +15,8 @@
  *
  * Staleness signal: `playbook_runs` has no `updatedAt`, so "actively worked" is
  * read off the linked focus_sessions.updatedAt (every real step touches it) —
- * the same activity signal `focus-session-reaper` keys on — OR a post by a
- * person or an agent in the session's own room (founder Q14, finding
+ * the same activity signal `focus-session-reaper` keys on — OR its agent's
+ * own evidence of work, the needs-you Working clock (founder Q14, finding
  * c573d32d: a lane that only posts in its room never moves `updatedAt`, and
  * was failed while it worked). A run older than the
  * threshold whose session is NO LONGER active/paused-and-fresh is presumed
@@ -70,7 +70,7 @@ import {
   stageRunAgentLiveWhere,
   setRunStatus,
   setSessionStatus,
-  sessionRoomPostedWithinHours,
+  sessionLastAgentWorkSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { WORK_CLOCK, workClockIn } from "@synap-core/types/work-clock";
@@ -195,18 +195,22 @@ const STALE_RUN_ERROR_MESSAGE =
 
 /**
  * A run is still being ACTIVELY WORKED (and must NOT be reaped) iff its session
- * is active/paused AND was touched within the window, or its ROOM was: a
- * person or an agent posted in it (founder Q14, finding c573d32d). An agent
- * that reports in its room every 20 minutes is working, although a room post
- * never moves the session's `updatedAt`. Referencing
+ * is active/paused AND was touched within the window, or its AGENT worked
+ * within it (founder Q14, finding c573d32d). An agent that reports in its room
+ * every 20 minutes is working, although a room post never moves the
+ * session's `updatedAt`. Referencing
  * `playbook_runs.session_id` correlates this to the UPDATE target. A run with a
  * null/terminal/stale/quiet session makes the EXISTS false → NOT EXISTS true →
  * reapable. Interval arithmetic in SQL (no bound Date param — postgres.js 3.4.8
  * crashes on Date binds on the pod image, same as automation-run-reaper).
  *
- * Which room post counts is ONE rule, `sessionRoomPostedWithinHours`
- * (@synap/database `session-room-activity.ts`), shared with the session
- * reaper and the runs feed's `lastActivityAt`.
+ * "Its agent worked" is the needs-you rule's Working clock,
+ * `sessionLastAgentWorkSql` (@synap/database `needs-you-predicate.ts`): an
+ * agent post in its room (not another session's coordination post), a chat
+ * turn, a proposal or an event an agent filed under it. The session reaper
+ * and the runs feed's `lastActivityAt` read the same clock. A person's post
+ * is not agent evidence; the asking itself is not work, and a session that
+ * asked waits on the person, which `sessionWaitsOnPersonWhere` already spares.
  */
 function sessionQuietFor(hours: number) {
   return drizzleSql`NOT EXISTS (
@@ -215,10 +219,10 @@ function sessionQuietFor(hours: number) {
     AND fs.status IN ('active', 'paused')
     AND (
       fs.updated_at > now() - (${hours}::int * interval '1 hour')
-      OR ${sessionRoomPostedWithinHours(
-        { id: drizzleSql`fs.id`, channelId: drizzleSql`fs.channel_id` },
-        hours
-      )}
+      OR coalesce(
+        ${sessionLastAgentWorkSql("fs")} > now() - (${hours}::int * interval '1 hour'),
+        false
+      )
     )
 )`;
 }

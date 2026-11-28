@@ -27,7 +27,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
-  channels,
+  chatTurns,
+  events,
   focusSessions,
   playbookRuns,
   messages,
@@ -104,8 +105,9 @@ const statusOf = async (id: string) =>
 
 beforeAll(async () => {
   for (const t of [
-    // The run reaper reads the session's room (a post is activity).
-    channels,
+    // The run reaper reads its agent's Working clock (turns, events).
+    chatTurns,
+    events,
     focusSessions,
     playbookRuns,
     messages,
