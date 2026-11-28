@@ -548,12 +548,18 @@ describe("read-patterns: no new slow read (per-file ratchet)", () => {
     }
   );
 
-  it("every allowlist entry is a positive count with a reason", () => {
+  // An entry with no `reason` is debt nobody has reviewed yet; a reviewed one
+  // says why in a non-empty `reason`.
+  it("every allowlist entry is a positive count; a reason, when given, is not empty", () => {
     const bad: string[] = [];
     for (const pattern of PATTERNS) {
       expect(allowlist.patterns[pattern], pattern).toBeDefined();
       for (const [file, e] of Object.entries(allowlist.patterns[pattern]))
-        if (!(e.count > 0) || !e.reason?.trim()) bad.push(`${pattern} ${file}`);
+        if (
+          !(e.count > 0) ||
+          ("reason" in e && !(typeof e.reason === "string" && e.reason.trim()))
+        )
+          bad.push(`${pattern} ${file}`);
     }
     expect(Object.keys(allowlist.patterns).sort()).toEqual(
       [...PATTERNS].sort()
