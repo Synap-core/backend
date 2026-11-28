@@ -361,12 +361,19 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     why: "emitSideEffects runs its reactors in the process that appends the event",
     async start() {
       const api = await import("@synap/api");
-      // IoC: fill the pod-wide proposal notification seam. `emitSideEffects`
-      // runs its reactors in THIS process, which is also the process that runs
-      // every pg-boss worker — so registering here is what lets a proposal filed
-      // by the @synap/jobs widen-lane scanner reach the pod owner + admins
-      // without jobs importing @synap/api. Registered before the boss branch:
-      // the registry is process-global, and `emitSideEffects` already no-ops
+      // Every reactor of every package registers HERE, in every role
+      // (finding 89d03b7b). `emitSideEffects` runs only the reactors
+      // registered in the process that emits: on a split pod the API emits
+      // the moves it makes and the worker the ones its jobs make, so a
+      // reactor registered in one process only is silently skipped in the
+      // other. The tripwire `background-starters-declare-role` derives every
+      // `registerReactor` call of packages/*/src and refuses one this
+      // starter does not reach; `__tests__/split-reactors-*.test.ts` boot
+      // each role and read the registry.
+      // IoC: fill the pod-wide proposal notification seam, so a proposal
+      // filed by a @synap/jobs writer reaches the pod owner + admins without
+      // jobs importing @synap/api. Registered before the boss branch: the
+      // registry is process-global, and `emitSideEffects` already no-ops
       // when pg-boss is unavailable (LOCAL_MODE).
       api.registerPodWideProposalReactor();
       // Same seam for session dependencies: the close door emits
@@ -409,6 +416,18 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Any entity create/update (applied, never proposed): copy the external
       // images it names into the pod — off the request path.
       api.registerEntityMediaCopyReactor();
+      // The reactors @synap/jobs owns: they only enqueue (the worker runs
+      // their jobs), and they must see the moves the API makes. Last, as
+      // when the pg-boss workers starter registered them, so `all` keeps its
+      // order.
+      const { registerHoldResumeReactor } =
+        await import("@synap/jobs/workers/hold-resume.js");
+      const { registerReactionsReactor } =
+        await import("@synap/jobs/workers/reactions.js");
+      // Every transition: the holds that wait on the thing that moved.
+      registerHoldResumeReactor();
+      // Every move some rule listens to: one reactions job.
+      registerReactionsReactor();
     },
   },
   {
