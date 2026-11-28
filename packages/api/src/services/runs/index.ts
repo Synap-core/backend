@@ -45,6 +45,8 @@ import {
   chatTurnEvents,
   ChatTurnStatus,
 } from "@synap/database";
+import { createLogger } from "@synap-core/core";
+import { readSessionAgentWorkAt } from "./session-work-clock.js";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { PROPOSAL_TRACK_RUN_WINDOW } from "@synap-core/types/proposals";
 import type { SQL } from "drizzle-orm";
@@ -127,6 +129,47 @@ import {
 } from "./capability-run-where.js";
 
 const CAPTURE_PROPOSAL_TYPE = "capture.graph";
+
+const logger = createLogger({ module: "runs" });
+
+/**
+ * `lastActivityAt` of the runs read off a session: the later of the session's
+ * `updated_at` (every real step touches it) and its agent's own Working clock
+ * (`readSessionAgentWorkAt`, the clock the reapers read: a lane that only
+ * reports in its room never moves `updated_at`, #1383). Read in ONE batched
+ * pass APART from the list's own select, so a failed clock read never fails
+ * the list. A failed read is UNMEASURED: `null` for those runs, never
+ * `updated_at` alone. A row whose session is not joined (`id` null: a
+ * colleague's run, decision D1) reads `null`, as before.
+ */
+async function sessionLastActivity(
+  sessions: ReadonlyArray<{ id: string | null; updatedAt: Date | null }>
+): Promise<(id: string | null) => Date | null> {
+  const ids = [
+    ...new Set(sessions.map((s) => s.id).filter((id): id is string => !!id)),
+  ];
+  const touched = new Map<string, Date | null>();
+  for (const s of sessions) if (s.id) touched.set(s.id, s.updatedAt);
+  let work: Map<string, Date | null>;
+  try {
+    work = await readSessionAgentWorkAt(ids);
+  } catch (err) {
+    logger.warn(
+      { err, sessions: ids.length },
+      "session work clock read failed: lastActivityAt unmeasured"
+    );
+    return () => null;
+  }
+  return (id) => {
+    if (!id) return null;
+    const times = [touched.get(id), work.get(id)].filter(
+      (t): t is Date => t instanceof Date
+    );
+    return times.length
+      ? new Date(Math.max(...times.map((t) => t.getTime())))
+      : null;
+  };
+}
 /* `CAPABILITY_RUN_PROPOSAL_TYPE` (the agnostic-capability last-mile executor's
  * `proposals.proposalType`) is imported from `../proposals/proposal-class.js` —
  * the module that classifies on it. A private copy here was one of four. */
@@ -485,10 +528,13 @@ async function listPlaybookRuns(
       subjectEntityId: runSubjectColumn(userId),
       projectId: focusSessions.projectId,
       // Progress signal: `playbook_runs` has no updated_at, so "actively
-      // worked" is read off the linked session — the SAME column
-      // `playbook-run-reaper` uses to decide a run is orphaned. One signal, two
-      // consumers (it reports, the reaper acts), never two definitions.
-      lastActivityAt: focusSessions.updatedAt,
+      // worked" is read off the linked session — the SAME signal
+      // `playbook-run-reaper` uses to decide a run is orphaned: its
+      // `updated_at`, or its agent's Working clock (`sessionLastActivity`,
+      // #1383). One signal, two consumers (it reports, the reaper acts),
+      // never two definitions. NULL when the session is not joined.
+      sessionId: focusSessions.id,
+      sessionUpdatedAt: focusSessions.updatedAt,
       replayOf: playbookRuns.replayOf,
       // NULL snapshot → NULL version (tolerant); ::int for a numeric field.
       definitionVersion: drizzleSql<
@@ -533,6 +579,9 @@ async function listPlaybookRuns(
     .orderBy(desc(playbookRuns.startedAt))
     .limit(limit);
 
+  const lastActivityOf = await sessionLastActivity(
+    rows.map((r) => ({ id: r.sessionId, updatedAt: r.sessionUpdatedAt }))
+  );
   return rows.map((r) => ({
     id: r.id,
     flowType: "playbook" as const,
@@ -541,7 +590,7 @@ async function listPlaybookRuns(
     status: runStatusOfPlaybookRun(r.status),
     startedAt: r.startedAt,
     completedAt: r.completedAt ?? null,
-    lastActivityAt: r.lastActivityAt ?? null,
+    lastActivityAt: lastActivityOf(r.sessionId),
     workspaceId: r.workspaceId ?? null,
     projectId: r.projectId ?? null,
     subjectEntityId: r.subjectEntityId ?? null,
@@ -1190,9 +1239,10 @@ async function listSessionRuns(
       projectId: focusSessions.projectId,
       subjectEntityId: focusSessions.subjectEntityId,
       channelId: focusSessions.channelId,
-      // Every real step on a session touches updated_at — this is the only
-      // minutes-scale "is it still moving?" signal a session ledger carries.
-      lastActivityAt: focusSessions.updatedAt,
+      // Every real step on a session touches updated_at; with its agent's
+      // Working clock (`sessionLastActivity`), the minutes-scale "is it still
+      // moving?" signal the session reaper reads.
+      sessionUpdatedAt: focusSessions.updatedAt,
     })
     .from(focusSessions)
     .leftJoin(playbookRuns, eq(playbookRuns.sessionId, focusSessions.id))
@@ -1245,6 +1295,9 @@ async function listSessionRuns(
     .orderBy(desc(focusSessions.startedAt))
     .limit(limit);
 
+  const lastActivityOf = await sessionLastActivity(
+    rows.map((r) => ({ id: r.id, updatedAt: r.sessionUpdatedAt }))
+  );
   return rows.map((r) => ({
     id: r.id,
     flowType: "session" as const,
@@ -1253,7 +1306,7 @@ async function listSessionRuns(
     status: runStatusOfSession(r.status),
     startedAt: r.startedAt,
     completedAt: r.closedAt ?? null,
-    lastActivityAt: r.lastActivityAt ?? null,
+    lastActivityAt: lastActivityOf(r.id),
     workspaceId: r.workspaceId ?? null,
     projectId: r.projectId ?? null,
     subjectEntityId: r.subjectEntityId ?? null,
@@ -1607,7 +1660,7 @@ export interface ListRunGroupsInput {
  * so it is never a failure: the breakers skip it, the worker mark reads it
  * `skipped`, and every count here keeps it apart from `failedCount`.
  */
-function budgetStopWhere(cols: {
+export function budgetStopWhere(cols: {
   status: AnyPgColumn;
   stopReason: AnyPgColumn;
 }): SQL {

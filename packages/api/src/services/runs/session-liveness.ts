@@ -54,9 +54,6 @@ import {
   messages,
   MessageAuthorType,
   proposals,
-  focusSessions,
-  sessionAgentEventClocks,
-  sessionLastAgentWorkSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type { SessionActivityLive } from "@synap-core/types/run-activity";
@@ -64,6 +61,7 @@ import type { ExpectedOutput } from "@synap/playbooks";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { isOwedSlot } from "../focus-sessions/owed-outputs.js";
+import { readSessionAgentWorkAt } from "./session-work-clock.js";
 
 const logger = createLogger({ module: "session-liveness" });
 
@@ -147,11 +145,6 @@ export async function loadSessionLiveness(
       sessions.map((s) => s.channelId).filter((c): c is string => !!c)
     ),
   ];
-
-  // The agent's own clock reads the page's agent events and room posts in ONE
-  // grouped pass, joined in: per row it decompressed the events hypertable,
-  // and walked a room many sessions share, once per session each.
-  const clocks = sessionAgentEventClocks("focus_sessions", ids);
 
   try {
     const [turnRows, runningRows, eventRows, proposalRows, noteRows, workRows] =
@@ -248,16 +241,7 @@ export async function loadSessionLiveness(
               )
               .groupBy(messages.channelId)
           : Promise.resolve([]),
-        db
-          .select({
-            sessionId: focusSessions.id,
-            at: sql<
-              Date | string | null
-            >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
-          })
-          .from(focusSessions)
-          .leftJoin(clocks.table, clocks.on)
-          .where(inArray(focusSessions.id, ids)),
+        readSessionAgentWorkAt(ids),
       ]);
 
     const byChannel = (rows: Array<{ channelId: string; at: unknown }>) =>
@@ -276,7 +260,6 @@ export async function loadSessionLiveness(
     const noteAt = byChannel(noteRows);
     const eventAt = bySession(eventRows);
     const proposalAt = bySession(proposalRows);
-    const workAt = bySession(workRows);
 
     for (const s of sessions) {
       const running = s.channelId
@@ -292,13 +275,12 @@ export async function loadSessionLiveness(
         newestAsk(s),
       ].filter((t): t is number => typeof t === "number");
       const last = candidates.length ? Math.max(...candidates) : null;
-      const work = workAt.get(s.id);
       out.set(s.id, {
         turnInFlight: !!running,
         turnId: running?.id ?? null,
         since: running?.startedAt ?? null,
         lastAt: last === null ? null : new Date(last),
-        lastAgentWorkAt: work == null ? null : new Date(work),
+        lastAgentWorkAt: workRows.get(s.id) ?? null,
       });
     }
   } catch (err) {
