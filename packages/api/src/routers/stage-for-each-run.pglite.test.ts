@@ -128,6 +128,8 @@ const REVIEW_CAPPED = randomUUID();
 const REVIEW_SEVEN = randomUUID();
 const REVIEW_USES = randomUUID();
 const ONE_AREA = randomUUID();
+/** An agent on a computer (its own door key: `pull`), as claude-web is. */
+const PULL_AGENT = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -275,6 +277,14 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human')`,
     [USER]
+  );
+  await q(
+    `insert into users (id, email, name, user_type, agent_type) values ($1, 'w@x.test', 'Claude (Web)', 'agent', 'claude-web')`,
+    [PULL_AGENT]
+  );
+  await q(
+    `insert into api_keys (id, user_id, key_type, linked_user_id) values ($1, $2, 'hub_inbound', $3)`,
+    [randomUUID(), PULL_AGENT, USER]
   );
   await q(`insert into workspaces (id, name) values ($1, 'Studio')`, [WS]);
   await q(
@@ -588,6 +598,43 @@ describe("the children close", () => {
     expect(turns).toHaveLength(1);
     // The turn answers the room line it was told in (the door reads it).
     expect(turns[0]!.userMessageId).toBeTruthy();
+  });
+
+  /**
+   * Finding dd19a067: the fan-out's end told the run's agent with a Synap AI
+   * turn whenever `runOn` named no agent, so a run HELD by a pull agent (one
+   * that started the session on the playbook) got a "meta" turn in its
+   * place. The holder is read: the room is told, no turn starts.
+   */
+  it("the fan-out ends on a run its pull agent holds: the room is told, no Synap AI turn starts", async () => {
+    const { sessionId, channelId } = await startParent(REVIEW, {
+      findingIds: ids(70),
+    });
+    await q(
+      `update playbook_runs set holder = $2::jsonb where session_id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          kind: "agent",
+          id: PULL_AGENT,
+          assignedAt: "2026-11-28T13:00:00.000Z",
+          claimedAt: "2026-11-28T13:00:00.000Z",
+        }),
+      ]
+    );
+    const kids = await children(sessionId);
+    for (const kid of kids) {
+      await endChild(kid.id, "closed");
+      await settleStageChild(kid.id);
+    }
+    expect(
+      (await systemLines(channelId)).some((l) =>
+        l.startsWith("Step Review is done")
+      )
+    ).toBe(true);
+    expect(
+      h.turns.filter((t) => String(t.content).startsWith("Step Review"))
+    ).toHaveLength(0);
   });
 
   it("one cancelled is skipped: the step is done without it and the part is listed", async () => {
