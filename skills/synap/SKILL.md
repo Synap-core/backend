@@ -2522,7 +2522,7 @@ Other subjects move through the same door and emit their own transition event, f
 
 ### Cron Expressions
 
-Standard 5-field cron (minute hour day month weekday), read in `triggerConfig.timezone` (an IANA zone such as `"Europe/Paris"`). Without a zone it runs in UTC, so the person's 9am needs their zone; an unknown zone is refused.
+Standard 5-field cron (minute hour day month weekday), read in `triggerConfig.timezone` (an IANA zone such as `"Europe/Paris"`). Without a zone it runs in the zone of the person it belongs to, and an edit that leaves the zone out keeps the one it has; an unknown zone is refused.
 
 - `"0 9 * * *"` — daily at 9am
 - `"0 9 * * MON"` — every Monday at 9am
