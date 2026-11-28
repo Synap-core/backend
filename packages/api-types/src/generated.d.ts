@@ -49811,9 +49811,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				defaults: {
-					chatModelId: string | null;
 					embeddingModelId: string | null;
-					reasoningModelId: string | null;
 					visionModelId: string | null;
 				};
 			};
@@ -50122,17 +50120,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		setPodDefaults: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				chatModelId?: string | null | undefined;
 				embeddingModelId?: string | null | undefined;
-				reasoningModelId?: string | null | undefined;
 				visionModelId?: string | null | undefined;
 			};
 			meta: object;
 			output: {
 				defaults: {
-					chatModelId?: string | null | undefined;
 					embeddingModelId?: string | null | undefined;
-					reasoningModelId?: string | null | undefined;
 					visionModelId?: string | null | undefined;
 				};
 			};

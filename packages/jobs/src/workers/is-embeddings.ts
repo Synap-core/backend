@@ -2,9 +2,16 @@
  * Embeddings through the IS (`/api/embeddings`, `/api/embeddings/batch`) — the
  * one door the embedding workers use, so per-customer provider config and
  * metering stay on the IS side.
+ *
+ * The pod's embedding model (`readPodEmbeddingModel`), when set, rides on every
+ * request as `model`: the IS runs it on the pod's own provider that lists it
+ * (BYOK). Unset ⇒ no `model`, the IS uses its default (the behaviour before).
  */
 
-import { resolveDefaultIntelligenceEndpoint } from "@synap/database";
+import {
+  readPodEmbeddingModel,
+  resolveDefaultIntelligenceEndpoint,
+} from "@synap/database";
 
 /** The IS refuses a batch above this (`embeddings-router.ts`). */
 export const EMBEDDINGS_BATCH_MAX = 100;
@@ -29,8 +36,17 @@ async function postEmbeddings(path: string, body: unknown): Promise<unknown> {
   return response.json();
 }
 
+/** `{ model }` when the pod chose one, else nothing (a failed read throws). */
+async function modelField(): Promise<{ model?: string }> {
+  const model = await readPodEmbeddingModel();
+  return model ? { model } : {};
+}
+
 export async function generateEmbedding(text: string): Promise<number[]> {
-  const data = await postEmbeddings("/api/embeddings", { text });
+  const data = await postEmbeddings("/api/embeddings", {
+    text,
+    ...(await modelField()),
+  });
   return (data as { embedding: number[] }).embedding;
 }
 
@@ -44,10 +60,12 @@ export async function generateEmbeddings(
 ): Promise<{ embeddings: number[][]; model: string | undefined }> {
   const embeddings: number[][] = [];
   let model: string | undefined;
+  const chosen = await modelField();
   for (let i = 0; i < texts.length; i += EMBEDDINGS_BATCH_MAX) {
     const chunk = texts.slice(i, i + EMBEDDINGS_BATCH_MAX);
     const data = (await postEmbeddings("/api/embeddings/batch", {
       texts: chunk,
+      ...chosen,
     })) as { embeddings?: number[][]; model?: unknown };
     if (
       !Array.isArray(data.embeddings) ||

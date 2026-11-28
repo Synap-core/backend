@@ -743,16 +743,18 @@ export class IntelligenceHubClient {
   }
 
   /**
-   * Generate embedding for text
+   * Generate embedding for text. `model` = the pod's embedding model
+   * (`readPodEmbeddingModel`), run by the IS on the pod's own provider; omit
+   * it to let the IS use its default.
    */
-  async generateEmbedding(text: string): Promise<number[]> {
+  async generateEmbedding(text: string, model?: string): Promise<number[]> {
     const response = await fetchWithTimeout(`${this.baseUrl}/api/embeddings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-API-Key": this.apiKey,
       },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, ...(model ? { model } : {}) }),
     });
 
     if (!response.ok) {

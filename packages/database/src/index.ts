@@ -253,6 +253,7 @@ export {
   resolveDefaultIntelligenceEndpoint,
   type IntelligenceEndpoint,
 } from "./utils/default-intelligence-endpoint.js";
+export { readPodEmbeddingModel } from "./utils/pod-embedding-model.js";
 // Explicit export for ensureDefaultWhiteboard to ensure TypeScript picks it up
 export {
   ensureDefaultWhiteboard,
