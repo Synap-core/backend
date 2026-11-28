@@ -410,6 +410,7 @@ export async function workspaceToPackageDefinition(opts: {
       executor: playbooksTable.executor,
       inputStrategy: playbooksTable.inputStrategy,
       channelSpec: playbooksTable.channelSpec,
+      schedule: playbooksTable.schedule,
       subjectProfile: playbooksTable.subjectProfile,
       status: playbooksTable.status,
       // The track-template half of a definition. Not selected before, so a
@@ -736,6 +737,7 @@ export interface ExportedPlaybookRow {
   executor: string;
   inputStrategy: unknown;
   channelSpec: unknown;
+  schedule: unknown;
   subjectProfile: unknown;
   status: string;
   scope: string | null;
@@ -799,6 +801,7 @@ export function playbookRowToPackagePlaybook(
     channelSpec: p.channelSpec as NonNullable<
       PackageDefinition["playbooks"]
     >[number]["channelSpec"],
+    schedule: p.schedule as { cron: string } | null,
     subjectProfile: subjectProfile as
       { profileSlug: string; filter?: Record<string, unknown> } | undefined,
     grants,
