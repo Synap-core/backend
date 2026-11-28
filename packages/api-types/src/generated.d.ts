@@ -49811,7 +49811,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				defaults: {
+					chatModelId: null;
 					embeddingModelId: string | null;
+					reasoningModelId: null;
 					visionModelId: string | null;
 				};
 			};

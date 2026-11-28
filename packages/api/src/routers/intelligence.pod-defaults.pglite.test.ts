@@ -119,7 +119,7 @@ describe("intelligence.setPodDefaults — patch, never replace (real door, PGlit
     await caller().setPodDefaults({
       embeddingModelId: "mine/text-embedding-3-small",
     });
-    expect((await caller().getPodDefaults()).defaults).toEqual({
+    expect((await caller().getPodDefaults()).defaults).toMatchObject({
       ...TIERS,
       embeddingModelId: "mine/text-embedding-3-small",
     });
@@ -137,13 +137,15 @@ describe("intelligence.setPodDefaults — patch, never replace (real door, PGlit
     expect(await storedEmbeddingModel()).toBe("mine/text-embedding-3-small");
   });
 
-  it("an old row's chat and reasoning defaults are not returned", async () => {
+  it("an old row's chat and reasoning defaults are answered as null, never the stored value", async () => {
     await h.client!.exec(
       `insert into pod_settings (settings) values ('{"intelligenceDefaults":{"chatModelId":"chat-x","reasoningModelId":"r-x","visionModelId":"vision-y"}}'::jsonb);`
     );
     expect((await caller().getPodDefaults()).defaults).toEqual({
       embeddingModelId: null,
       visionModelId: "vision-y",
+      chatModelId: null,
+      reasoningModelId: null,
     });
   });
 });

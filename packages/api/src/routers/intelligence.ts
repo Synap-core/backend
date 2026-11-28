@@ -1793,8 +1793,8 @@ export const intelligenceRouter = router({
    * Returns the pod-wide AI model defaults: the embedding model (run on the
    * pod's own provider that lists it, BYOK) and the preferred vision model.
    * null = the active IS chooses. Chat and reasoning defaults were dropped
-   * (founder, 28 Nov 2026): an old row may still hold them; they are not
-   * returned.
+   * (founder, 28 Nov 2026): an old row may still hold them; they are answered
+   * as null, never the stored value.
    *
    * Singleton-by-convention: reads the first row from pod_settings ordered by
    * created_at. If no row exists yet, returns the static default (all nulls).
@@ -1817,7 +1817,16 @@ export const intelligenceRouter = router({
       embeddingModelId: pick("embeddingModelId"),
       visionModelId: pick("visionModelId"),
     };
-    return { defaults };
+    return {
+      defaults: {
+        ...defaults,
+        // Dropped (founder, 28 Nov 2026): never stored or read again, always
+        // null. Kept in the answer only until pod admin's Intelligence page
+        // (W2) stops reading them; then these two lines go.
+        chatModelId: null,
+        reasoningModelId: null,
+      },
+    };
   }),
 
   /**
