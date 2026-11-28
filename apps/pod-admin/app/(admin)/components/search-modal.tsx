@@ -89,7 +89,6 @@ import {
 } from "../../../lib/console-nav";
 import { formatRelative } from "../../../lib/format";
 import {
-  FOUND_CATEGORIES,
   foundSecondary,
   isFoundCategory,
   type FoundCategory,
@@ -104,6 +103,15 @@ interface SearchModalProps {
 }
 
 type ResultCategory = SearchCategory | FoundCategory;
+
+interface SearchResult {
+  id: string;
+  category: ResultCategory;
+  primary: string;
+  secondary?: string;
+  /** Where to navigate on selection. */
+  href: string;
+}
 
 /** The catalogs asked of the find door, and the wire kinds each answers with. */
 const FIND_CATALOGS = [
@@ -220,7 +228,7 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
       ),
     [role]
   );
-  const can = (c: ResultCategory) => isOpen && reachable.includes(c);
+  const can = (c: SearchCategory) => isOpen && reachable.includes(c);
 
   // Reset internal state every time the modal opens — operators expect a
   // clean slate, not whatever they typed last time.
@@ -786,7 +794,7 @@ function SearchEmpty({
   categories,
 }: {
   hasQuery: boolean;
-  categories: ResultCategory[];
+  categories: SearchCategory[];
 }) {
   return (
     <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">

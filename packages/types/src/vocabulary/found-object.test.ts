@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resolveObjectNoun } from "./index.js";
 import {
   foundKindToken,
   foundObjectNoun,
@@ -36,7 +37,9 @@ describe("found object wording", () => {
     expect(foundObjectNoun({ kind: "goal", why: null })).toBe(
       foundObjectNoun({ kind: "track", why: null })
     );
-    expect(foundObjectNoun({ kind: "session", why: null })).toBe("Session");
+    expect(foundObjectNoun({ kind: "session", why: null })).toBe(
+      resolveObjectNoun("session")
+    );
   });
 
   it("joins noun and line, and drops what is missing", () => {
@@ -49,7 +52,7 @@ describe("found object wording", () => {
     ).toBe("Task · Q4 plan");
     expect(
       foundObjectSubtitle({ kind: "session", why: "Session, in_progress" })
-    ).toBe("Session");
+    ).toBe(resolveObjectNoun("session"));
     expect(foundObjectSubtitle({ kind: "entity", why: null })).toBe("");
   });
 });
