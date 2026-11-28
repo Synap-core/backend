@@ -3944,6 +3944,21 @@ export function resolveDoNotContactRefusal(params: {
 }
 
 /**
+ * A step of "Approve the plan" by the pod's answer for it
+ * (`proposals.approveSession`, `outcome`): `failed` is a step the pod refused,
+ * which stays pending ("Not approved"). ONE word for the desk and the phone.
+ * Any other outcome humanizes; none is "".
+ */
+export function resolvePlanStepOutcomeLabel(
+  outcome: string | null | undefined,
+  opts?: { locale?: Locale }
+): string {
+  if (!outcome) return "";
+  if (outcome.trim().toLowerCase() !== "failed") return humanizeToken(outcome);
+  return sentences(catalogLocaleOf(opts?.locale))("vocabulary.planStep.failed");
+}
+
+/**
  * Who holds a slot that was HANDED to an agent (`delegatedTo`, an agent TYPE
  * token) — past mood, because the hand-off already happened. ONE spelling for
  * the session page's outcome row, the hand-off toast and Relay's owed rows.

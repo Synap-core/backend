@@ -761,6 +761,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Les membres {objG, select, f {{objV, select, yes {de l’{obj}} other {de la {obj}}}} m {{objV, select, yes {de l’{obj}} other {du {obj}}}} other {de l’élément {Obj}}} décident",
   "vocabulary.membersDecide.unnamed": "Ses membres décident",
   "vocabulary.handedTo": "Confié à {name}",
+  "vocabulary.planStep.failed": "Non approuvée",
   "vocabulary.refusal.doNotContact":
     "Rien n’a été envoyé\u00a0: {name} ne doit pas être contacté.",
   "vocabulary.refusal.doNotContact.reason":
