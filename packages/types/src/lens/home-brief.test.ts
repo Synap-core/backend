@@ -123,4 +123,39 @@ describe("homeBrief — one sentence, every noun a door", () => {
   it("the project count alone neither makes it partial nor blocks the all-clear", () => {
     expect(brief({ projectsHeldUp: { count: null } }).answer).toBe("reassure");
   });
+
+  it("a PENDING count is left out WITHOUT the partial flag (rules out: pending = failed)", () => {
+    const b = brief({
+      produced: { count: 8 },
+      working: { count: null, pending: true },
+    });
+    expect(b.answer).toBe("brief");
+    expect(b.unknown).toBe(false);
+    expect(homeBriefText(b)).toBe(
+      "While you were away your agents finished 8 things."
+    );
+    // The same count FAILED is flagged (the two rules disagree here).
+    expect(
+      brief({ produced: { count: 8 }, working: { count: null } }).unknown
+    ).toBe(true);
+  });
+
+  it("the waiting clause waits for every count it names (rules out: 'wait on you', then 'holding up N projects')", () => {
+    const b = brief({
+      decisions: { count: 3 },
+      projectsHeldUp: { count: null, pending: true },
+    });
+    expect(b.clauses.map((c) => c.key)).toEqual([]);
+    // A FAILED project count still lets it speak, without the project link.
+    expect(
+      text({ decisions: { count: 3 }, projectsHeldUp: { count: null } })
+    ).toBe("3 decisions wait on you.");
+  });
+
+  it("nothing to say while a count is pending is 'unknown' but not failed, never REASSURE", () => {
+    const b = brief({ working: { count: null, pending: true } });
+    expect(b.answer).toBe("unknown");
+    expect(b.unknown).toBe(false);
+    expect(b.reassure).toBeNull();
+  });
 });
