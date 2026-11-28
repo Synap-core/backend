@@ -180,6 +180,55 @@ async function normalizeCatalogBody(
     Record<string, unknown>;
 }
 
+/**
+ * The catalog's own definition of `slug`, when the body a person approved IS
+ * that definition — else undefined. What decides it is the server's own read
+ * of the catalog (`resolveWorkspaceTemplate`: the pod's catalog cache, else
+ * the frozen bundle) compared by CONTENT with the body, both through the same
+ * normalization layer 2 applies and the same content hash the version stamp
+ * uses (`appliedPackageVersion`: `_meta` and the request-only fields are not
+ * content). Nothing the caller sends can make it true except the catalog's
+ * content itself: a label, a slug or a version claimed in `_meta` is not
+ * compared, and one changed field (an automation the agent added or edited)
+ * makes it false. A read that fails, or a body that does not parse, is "not
+ * the catalog's": the body keeps the agent's governance.
+ *
+ * Why it exists: a FRESH create (and a compose, and an unchanged space)
+ * never carries `layerOne.packageDefinition` — only a re-sync does — so an
+ * approved agent install of a catalog package ran layer 2 as the agent, and
+ * every catalog automation was refused as "AI-authored" for lacking the data
+ * contract an AI's own automation must declare (finding 15e7ba09). A catalog
+ * automation is the publisher's, not the agent's; the person approved it.
+ */
+async function approvedCatalogDefinition(
+  slug: string,
+  body: Record<string, unknown>
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const { resolveWorkspaceTemplate } =
+      await import("../capabilities/resolve-workspace-template.js");
+    const resolved = await resolveWorkspaceTemplate(slug);
+    if (!resolved) return undefined;
+    const catalog = resolved.packageDefinition as unknown as Record<
+      string,
+      unknown
+    >;
+    const [sent, own] = await Promise.all([
+      normalizeCatalogBody(body),
+      normalizeCatalogBody(catalog),
+    ]);
+    return appliedPackageVersion(sent) === appliedPackageVersion(own)
+      ? catalog
+      : undefined;
+  } catch (err) {
+    logger.warn(
+      { err, slug },
+      "template apply: could not compare the approved body with the catalog — it keeps the agent's governance"
+    );
+    return undefined;
+  }
+}
+
 /** Run layer 2 on a space. A throw is REPORTED, never thrown (decision 3). */
 async function applyLayerTwo(args: {
   workspaceId: string;
@@ -469,8 +518,13 @@ export async function applyTemplate(
       finished = await finish({ built: false });
     }
   } else {
-    const catalog = layerOne?.packageDefinition as
-      Record<string, unknown> | undefined;
+    // The catalog body: what a re-sync resolved, else — for an agent's
+    // APPROVED apply — the catalog's own definition when the approved body
+    // is exactly it (`approvedCatalogDefinition`).
+    const catalog = (layerOne?.packageDefinition ??
+      (actor.approved && actor.agentUserId && identity.packageSlug
+        ? await approvedCatalogDefinition(identity.packageSlug, callerBody)
+        : undefined)) as Record<string, unknown> | undefined;
     let body: (PackagePostWorkspaceBody & Record<string, unknown>) | null =
       callerBody;
     let posture: { agentUserId?: string } = {
