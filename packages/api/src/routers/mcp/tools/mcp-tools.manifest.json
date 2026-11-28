@@ -1742,7 +1742,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent session, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back 'deduped': continue it. DEFAULTS: your writes are grouped into this conversation's session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED, `adopted: true`); another conversation's session is joined only by passing its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject's kind; else the parent's; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates (suggestions); follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking. `offers` (suggestions) lists open goals, close sessions to continue, or homes. With a subject, the session's step IS the subject's status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes` for what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only the playbook inputs count, its goal and criteria are the playbook's. Outcomes, none to retry: \"draft\" (the person's draft until they accept; tell them), \"proposed\" (SUCCESS, pass on reviewUrl), \"blocked\" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), \"running\", \"already_running\" (`session` is the live run; startAnother only if asked), \"generated\" (pass on generated.reviewUrl), \"skipped\" (read `message`).",
+      "description": "Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent session, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back 'deduped': continue it. DEFAULTS: your writes are grouped into this conversation's session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED, `adopted: true`); another conversation's session is joined only by passing its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject's kind; else the parent's; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates (suggestions); follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent's. `offers` (suggestions) lists open goals, close sessions to continue, or homes. With a subject, the session's step IS the subject's status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes` for what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only the playbook inputs count, its goal and criteria are the playbook's. Outcomes, none to retry: \"draft\" (the person's draft until they accept; tell them), \"proposed\" (SUCCESS, pass on reviewUrl), \"blocked\" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), \"running\", \"already_running\" (`session` is the live run; startAnother only if asked), \"generated\" (pass on generated.reviewUrl), \"skipped\" (read `message`).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2182,7 +2182,7 @@
             ]
           },
           "hold": {
-            "description": "Required when the move pauses. Say what it waits on. on: person | agent | external | thing | decision | date | nobody. ref: who or what ('person:<id>', 'company:<id>', a label). reason: why. until: { date: ISO } resumes on that day; { moves: '<entity|track|focus_session>:<id>', to?: status or category } resumes when that thing moves; a dev fact: 'pr:<owner/name>#<n>' resumes when that pull request merges (to: 'closed' = when it is closed without merging; 'checks_failed' | 'checks_green' = when its required checks end red | green); 'main:<owner/name>' when that repo's main is green again; 'job:<devbox job name>' when that devbox job finishes (to: 'passed' | 'failed' = only that verdict); a wait on the person: 'answer:<session id>/<slot key or label>' resumes when the person answers that slot (of a session you own); 'proposal:<proposal id>' when that proposal (filed under a session you own) is no longer pending (to sleep until the person answers your ask). reviewBy: an ISO date to look again (14 days by default when nothing resumes it on a date). Leave it out when the move does not pause.",
+            "description": "Required when the move pauses. Say what it waits on. on: person | agent | external | thing | decision | date | nobody. ref: who or what ('person:<id>', 'company:<id>', a label). reason: why. until: { date: ISO } resumes on that day; { moves: '<entity|track|focus_session>:<id>', to?: status or category } resumes when that thing moves; a dev fact: 'pr:<owner/name>#<n>' resumes when that pull request merges (to: 'closed' = when it is closed without merging; 'checks_failed' | 'checks_green' = when its required checks end red | green); 'main:<owner/name>' when that repo's main is green again; 'job:<devbox job name>' when that devbox job finishes (to: 'passed' | 'failed' = only that verdict); a wait on the person: 'answer:<session id>/<slot key or label>' resumes when the person answers that slot (of a session you own); 'proposal:<proposal id>' when that proposal (filed under a session you own) is no longer pending (to sleep until the person answers your ask). reviewBy: an ISO date to look again (14 days by default when nothing resumes it on a date). Leave it out when the move does not pause. wake: true = wake its agent on resume.",
             "type": "object",
             "properties": {
               "on": {
@@ -2208,6 +2208,9 @@
               },
               "reviewBy": {
                 "type": ["string", "null"]
+              },
+              "wake": {
+                "type": ["boolean", "null"]
               }
             },
             "required": ["on"],
@@ -7966,7 +7969,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Replace a whiteboard's whole saved content with a tldraw store. Governed. To rename a view or change its config use synap_update_view.",
+      "description": "Replace a whiteboard's whole saved content with a tldraw store. Governed. To add, move or remove shapes use synap_place_on_board. To rename a view or change its config use synap_update_view.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8075,7 +8078,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Edit a View or board you own: rename it and/or REPLACE its config. For a bento, read its config first (synap_list_views detail:'full'), change config.blocks and send the whole config back; each block is stored as {id, kind:'widget', widgetType, config, pos:{x,y,w,h}} (or kind 'view' + viewId, kind 'entity' + entityId), and every cell you add or change must come from synap_list_cells (blocks kept unchanged are not re-checked). The config is checked against the view's type and the cell catalog BEFORE anything is filed, so an error names each bad field or block and nothing is proposed. Governed: an agent's edit is a proposal — `proposed` is success.",
+      "description": "Edit a View or board you own: rename it and/or REPLACE its config. For a bento, read its config first (synap_list_views detail:'full'), change config.blocks and send the whole config back; each block is stored as {id, kind:'widget', widgetType, config, pos:{x,y,w,h}} (or kind 'view' + viewId, kind 'entity' + entityId), and every cell you add or change must come from synap_list_cells (blocks kept unchanged are not re-checked). The config is checked against the view's type and the cell catalog BEFORE anything is filed, so an error names each bad field or block and nothing is proposed. Governed: an agent's edit is a proposal — `proposed` is success. Whiteboard shapes: synap_place_on_board.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -10145,7 +10148,7 @@
     },
     "synap_continue_session": {
       "group": "sessions",
-      "cpOmit": "Person-only on the pod; not exposed to connectors yet (founder, 17 Nov 2026)."
+      "cpOmit": "Person-only: an agent key is refused (person_only), and the connector calls with its agent key (claude-web), so it cannot serve it."
     },
     "synap_start_orchestrator": {
       "group": "sessions"
@@ -10158,7 +10161,7 @@
     },
     "synap_wait_for_answer": {
       "group": "entry",
-      "cpOmit": "A long poll (up to 90 s): claude.ai times a connector call out before it ends; a connector agent reads answers through the session reads."
+      "cpOmit": "A long poll (up to 90 s): claude.ai times a connector tool call out before it ends, so the connector cannot serve it; a connector agent reads answers through the session reads."
     },
     "synap_relay_answer": {
       "group": "entry"
@@ -10173,8 +10176,7 @@
       "group": "read"
     },
     "synap_get_home": {
-      "group": "read",
-      "cpOmit": "Not on the connector before define-tool; adding it is a separate decision."
+      "group": "read"
     },
     "synap_read_board": {
       "group": "read"
@@ -10183,8 +10185,7 @@
       "group": "build"
     },
     "synap_inspect_surface": {
-      "group": "build",
-      "cpOmit": "Not on the connector before define-tool; adding it is a separate decision."
+      "group": "build"
     },
     "synap_list_sessions": {
       "group": "sessions"
@@ -10365,8 +10366,7 @@
       "group": "build"
     },
     "synap_place_on_board": {
-      "group": "build",
-      "cpOmit": "Not on the connector before define-tool; adding it is a separate decision."
+      "group": "build"
     },
     "synap_update_view": {
       "group": "build"
