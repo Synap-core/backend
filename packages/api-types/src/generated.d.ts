@@ -23805,6 +23805,8 @@ export interface FoundObject {
 	open: string;
 	/** Skills and rules: the slug `synap_load_skill({ ref })` reads. */
 	ref?: string;
+	/** Entities only: the kind slug (`entities.type`), for the reader to name through the vocabulary. */
+	profileSlug?: string;
 	workspaceId: string | null;
 	score: number;
 	/** `score` ÷ the best score in THIS catalog's block. */

@@ -111,6 +111,8 @@ export interface FoundObject {
   open: string;
   /** Skills and rules: the slug `synap_load_skill({ ref })` reads. */
   ref?: string;
+  /** Entities only: the kind slug (`entities.type`), for the reader to name through the vocabulary. */
+  profileSlug?: string;
   workspaceId: string | null;
   score: number;
   /** `score` ÷ the best score in THIS catalog's block. */
@@ -138,6 +140,7 @@ interface Candidate {
   labels: string[];
   workspaceId: string | null;
   ref?: string;
+  profileSlug?: string;
 }
 
 function oneLine(text: string | null | undefined): string | null {
@@ -417,8 +420,9 @@ const readEntities: Reader = async (terms, userId) => {
     kind: "entity",
     id: r.id,
     title: r.title?.trim() || "Untitled",
-    why: oneLine(r.preview) ?? r.type,
+    why: oneLine(r.preview),
     labels: [r.type],
+    profileSlug: r.type,
     workspaceId: r.workspaceId ?? null,
   }));
 };
@@ -496,6 +500,7 @@ function rank(
     why: item.why,
     open: openLink(item.id),
     ...(item.ref ? { ref: item.ref } : {}),
+    ...(item.profileSlug ? { profileSlug: item.profileSlug } : {}),
     workspaceId: item.workspaceId,
     score,
     confidence: best > 0 ? Math.round((score / best) * 100) / 100 : 0,

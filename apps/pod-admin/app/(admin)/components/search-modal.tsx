@@ -9,7 +9,11 @@
  *   • Agents           → `trpc.system.listUsers({ type: "agent" })`
  *   • Trusted issuers  → `trpc.trustedIssuers.list`
  *   • API keys         → `trpc.apiKeys.adminListAll` (stub: surfaces names only)
- *   • Entities         → `trpc.entities.adminList` (SERVER-side `search`)
+ *   • Everything else  → `trpc.knowledge.find` (the ONE find door, the same one
+ *     the browser palette and `synap_find` use): entities, projects, goals,
+ *     sessions, documents, views, automations, rules and skills. SERVER-side,
+ *     floored per row by what the viewer may open, so a member searches them
+ *     too. Each row opens through `/open/<id>` (the pod names the kind).
  *   • Proposals        → `trpc.proposals.list` (reviewable scope, every status)
  *   • Audit events     → `trpc.system.listAuditLogs` (stub: most recent 25)
  *
@@ -43,11 +47,19 @@ import {
   CircleUser,
   ClipboardCheck,
   Database,
+  FileText,
+  FolderKanban,
   KeyRound,
   Laptop,
+  LayoutGrid,
   Mailbox,
+  ScrollText,
   Search,
   ShieldCheck,
+  Sparkles,
+  Target,
+  Workflow,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -62,7 +74,9 @@ import {
 } from "react";
 import {
   buildObjectActionTitle,
+  foundKindToken,
   resolveObjectNoun,
+  resolveObjectNounPlural,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import {
@@ -74,6 +88,12 @@ import {
   type SearchCategory,
 } from "../../../lib/console-nav";
 import { formatRelative } from "../../../lib/format";
+import {
+  FOUND_CATEGORIES,
+  foundSecondary,
+  isFoundCategory,
+  type FoundCategory,
+} from "../../../lib/search-found";
 import { keyHref } from "../keys/_lib/key-model";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleRole } from "./side-nav-role";
@@ -83,16 +103,33 @@ interface SearchModalProps {
   onClose: () => void;
 }
 
-type ResultCategory = SearchCategory;
+type ResultCategory = SearchCategory | FoundCategory;
 
-interface SearchResult {
-  id: string;
-  category: ResultCategory;
-  primary: string;
-  secondary?: string;
-  /** Where to navigate on selection. */
-  href: string;
-}
+/** The catalogs asked of the find door, and the wire kinds each answers with. */
+const FIND_CATALOGS = [
+  "entities",
+  "projects",
+  "goals",
+  "sessions",
+  "documents",
+  "views",
+  "automations",
+  "skills",
+] as const;
+/** The vocabulary token each catalog's rows are (a goal is the `track` kind). */
+const FIND_CATALOG_TOKEN: Record<(typeof FIND_CATALOGS)[number], string> = {
+  entities: "entity",
+  projects: "project",
+  goals: "track",
+  sessions: "session",
+  documents: "document",
+  views: "view",
+  automations: "automation",
+  skills: "skill",
+};
+const FIND_LIMIT_PER_CATALOG = 8;
+const FIND_MIN_CHARS = 2;
+const FIND_DEBOUNCE_MS = 250;
 
 // ─── Category presentation ──────────────────────────────────────────
 
@@ -106,10 +143,26 @@ const CATEGORY_ICON: Record<ResultCategory, LucideIcon> = {
   entity: Database,
   proposal: ClipboardCheck,
   audit: Mailbox,
+  project: FolderKanban,
+  goal: Target,
+  session: Workflow,
+  document: FileText,
+  view: LayoutGrid,
+  automation: Zap,
+  rule: ScrollText,
+  skill: Sparkles,
 };
 
 /** Group heading, row chip (the destination page's nav word) and icon. */
 function categoryMeta(category: ResultCategory) {
+  if (isFoundCategory(category)) {
+    const token = foundKindToken(category);
+    return {
+      label: resolveObjectNounPlural(token),
+      tab: resolveObjectNoun(token),
+      Icon: CATEGORY_ICON[category],
+    };
+  }
   const dest = SEARCH_DESTINATION[category];
   return {
     label: dest.label,
@@ -124,15 +177,25 @@ function categoryMeta(category: ResultCategory) {
 const PER_CATEGORY_WHEN_QUERIED = 8;
 const PER_CATEGORY_DEFAULT = 4;
 
+// What a person looks for first (their own objects) comes before the pod's
+// machinery (members, agents, keys, audit).
 const CATEGORY_ORDER: ResultCategory[] = [
   "workspace",
+  "entity",
+  "project",
+  "goal",
+  "session",
+  "document",
+  "view",
+  "automation",
+  "rule",
+  "skill",
+  "proposal",
   "person",
   "agent",
   "computer",
   "issuer",
   "api-key",
-  "entity",
-  "proposal",
   "audit",
 ];
 
@@ -150,8 +213,10 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
   // that lands on /forbidden is not a result.
   const reachable = useMemo(
     () =>
-      CATEGORY_ORDER.filter((c) =>
-        navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
+      CATEGORY_ORDER.filter(
+        (c): c is SearchCategory =>
+          !isFoundCategory(c) &&
+          navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
       ),
     [role]
   );
@@ -207,15 +272,30 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     staleTime: 30_000,
   });
 
-  // Entities are the pod's largest population, so this one filters SERVER-side
-  // (`adminList` takes `search`) instead of client-side like the rest.
-  const entitiesQuery = trpc.entities.adminList.useQuery(
+  // The find door: entities and every other object a person can open, found
+  // by their words, SERVER-side and floored per row (a member searches them
+  // too). Typing settles for a beat before the pod is asked.
+  const [settledQuery, setSettledQuery] = useState("");
+  useEffect(() => {
+    const text = query.trim();
+    if (text.length < FIND_MIN_CHARS) {
+      setSettledQuery("");
+      return;
+    }
+    const t = setTimeout(() => setSettledQuery(text), FIND_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [query]);
+  const findQuery = trpc.knowledge.find.useQuery(
     {
-      search: query.trim() || undefined,
-      limit: query.trim() ? PER_CATEGORY_WHEN_QUERIED : PER_CATEGORY_DEFAULT,
-      offset: 0,
+      query: settledQuery,
+      catalogs: [...FIND_CATALOGS],
+      limit: FIND_LIMIT_PER_CATALOG,
     },
-    { enabled: can("entity"), staleTime: 15_000 }
+    {
+      enabled: isOpen && settledQuery.length > 0,
+      staleTime: 15_000,
+      retry: 0,
+    }
   );
 
   // `workspaceId` OMITTED — the server then floors on the viewer's lens ∪ what
@@ -370,22 +450,31 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     }
     matches.push(...bucket);
 
-    // Entities — already filtered server-side, so no `q` test here. Kind
-    // labelled through the ONE vocabulary door, never the raw profile slug.
-    bucket = [];
-    const entityItems = entitiesQuery.data?.items ?? [];
-    for (const e of entityItems) {
-      const noun = resolveObjectNoun(e.profileSlug);
-      bucket.push({
-        id: e.id,
-        category: "entity",
-        primary: e.title ?? noun,
-        secondary: `${noun} · ${e.workspaceName ?? "Pod-wide"}`,
-        href: SEARCH_DESTINATION.entity.href(e.id),
-      });
-      if (bucket.length >= cap) break;
+    // Found objects — ranked and floored by the pod; this list only presents
+    // them. A kind is named through the ONE vocabulary door, never the raw
+    // wire token. Each opens through `/open/<id>`: the pod resolves the kind.
+    for (const catalog of FIND_CATALOGS) {
+      const block = findQuery.data?.[catalog];
+      if (!block || "error" in block) continue;
+      bucket = [];
+      for (const o of block.matches) {
+        const category: ResultCategory =
+          o.kind === "entity"
+            ? "entity"
+            : isFoundCategory(o.kind)
+              ? o.kind
+              : "entity";
+        bucket.push({
+          id: o.id,
+          category,
+          primary: o.title,
+          secondary: foundSecondary(o),
+          href: o.open,
+        });
+        if (bucket.length >= cap) break;
+      }
+      matches.push(...bucket);
     }
-    matches.push(...bucket);
 
     // Proposals — labelled via the ONE vocabulary door (never a bare UUID or
     // raw `proposalType`/`targetType` token).
@@ -445,10 +534,20 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     computersQuery.data,
     issuersQuery.data,
     apiKeysQuery.data,
-    entitiesQuery.data,
+    findQuery.data,
     proposalsQuery.data,
     auditQuery.data,
   ]);
+
+  // A catalog whose read failed is said, never folded into "no matches".
+  const failedFind = useMemo(() => {
+    if (!findQuery.data) return [] as string[];
+    return FIND_CATALOGS.filter((c) => {
+      const block = findQuery.data?.[c];
+      return !!block && "error" in block;
+    }).map((c) => resolveObjectNounPlural(FIND_CATALOG_TOKEN[c]));
+  }, [findQuery.data]);
+  const findFailed = findQuery.isError || failedFind.length > 0;
 
   // Group results for the visible list — order follows CATEGORY_ORDER so
   // the operator's eye walks down a stable shape.
@@ -586,6 +685,26 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
                 })
               )}
             </div>
+
+            {findFailed && (
+              <div
+                role="status"
+                className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[11px] text-foreground/75"
+              >
+                <span>
+                  {findQuery.isError
+                    ? "Couldn’t search your objects."
+                    : `Couldn’t search: ${failedFind.join(", ")}.`}
+                </span>
+                <button
+                  type="button"
+                  className="underline underline-offset-2"
+                  onClick={() => void findQuery.refetch()}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[10.5px] text-foreground/65">
               <span>

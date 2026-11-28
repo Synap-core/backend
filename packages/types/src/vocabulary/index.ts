@@ -4581,3 +4581,11 @@ function vocabularyT(locale: Locale): TFunction<VocabularyEn> {
   }
   return t;
 }
+
+export {
+  foundKindToken,
+  foundObjectNoun,
+  foundObjectProse,
+  foundObjectSubtitle,
+  type FoundObjectLike,
+} from "./found-object.js";

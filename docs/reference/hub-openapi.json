@@ -3859,6 +3859,7 @@
           "why": { "type": ["string", "null"] },
           "open": { "type": "string" },
           "ref": { "type": "string" },
+          "profileSlug": { "type": "string" },
           "workspaceId": { "type": ["string", "null"] },
           "score": { "type": "number" },
           "confidence": { "type": "number" },

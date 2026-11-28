@@ -65,6 +65,7 @@ const FoundObjectSchema = z
     why: z.string().nullable(),
     open: z.string(),
     ref: z.string().optional(),
+    profileSlug: z.string().optional(),
     workspaceId: z.string().nullable(),
     score: z.number(),
     confidence: z.number(),
