@@ -92,6 +92,15 @@ describe("embeddingModelChoiceProblem", () => {
 });
 
 describe("resolveEmbeddingModel", () => {
+  it("a bare legacy id whose own text has a slash resolves on the provider that lists it", () => {
+    // No provider is named "openai": the id is read as a bare model id.
+    const hosted = resolveEmbeddingModel("openai/text-embedding-3-small", [
+      provider(["openai/text-embedding-3-small"], { providerId: "openrouter" }),
+    ]);
+    expect(hosted?.provider.providerId).toBe("openrouter");
+    expect(hosted?.rawId).toBe("openai/text-embedding-3-small");
+  });
+
   it("names the provider and its own model id", () => {
     const rows = [
       provider(["openai/text-embedding-3-small"], { providerId: "openrouter" }),
