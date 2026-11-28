@@ -152,7 +152,7 @@ describe("the human door defaults to work, the agent doors to every kind but aut
     );
     expect(src).toContain('const kindRaw = kindParam ?? "all";');
     expect(src).toMatch(
-      /withoutAutomationSessions:\s*kindParam === undefined && !automationId && !subject,/
+      /withoutAutomationSessions:\s*kindParam === undefined && !playbookId && !automationId && !subject,/
     );
   });
 
@@ -163,7 +163,7 @@ describe("the human door defaults to work, the agent doors to every kind but aut
     );
     expect(src).toContain('const kindArg = kindNamed ?? "all";');
     expect(src).toMatch(
-      /withoutAutomationSessions:\s*kindNamed === undefined &&\s*!idArg\(args\.automationId\) &&\s*!subjectEntityId,/
+      /withoutAutomationSessions:\s*kindNamed === undefined &&\s*!idArg\(args\.playbookId\) &&\s*!idArg\(args\.automationId\) &&\s*!subjectEntityId,/
     );
   });
 });

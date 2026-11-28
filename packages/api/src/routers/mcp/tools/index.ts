@@ -3868,7 +3868,7 @@ export const tools = {
             playbookId: {
               type: "string",
               description:
-                "Optional: only runs of this playbook DEFINITION. The default leaves out the runs an automation started; kind 'run' or 'all' includes them.",
+                "Optional: only runs of this playbook DEFINITION, automation-started runs included.",
             },
             automationId: {
               type: "string",

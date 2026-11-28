@@ -983,8 +983,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         // (decision 90897bca), NOT the tRPC door's `work`: this is the
         // agent-facing door, and an agent listing sessions wants its own
         // write receipts and the playbook runs it opened — exactly the rows a
-        // person's work surface hides. `all` (or an `automationId`) brings the
-        // automation sessions back. Rows carry `kind` under every value.
+        // person's work surface hides. `all` (or a `playbookId`, an
+        // `automationId` or a subject) brings the automation sessions back.
+        // Rows carry `kind` under every value.
         kind: z.enum([...SESSION_KINDS, "all"]).optional(),
         // FLOW-DEFINITION filters — the same two the tRPC door carries, so a
         // detail surface narrows in SQL rather than paging and filtering.
@@ -1667,9 +1668,10 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       lensRaw === "default" || lensRaw === "triage" ? lensRaw : "all";
 
     // Population lens, same vocabulary as tRPC `focusSessions.list`, DIFFERENT
-    // default — see the OpenAPI note above. No kind named (and no automation
-    // or subject asked for) = no automation sessions (decision 90897bca).
-    const kindParam = c.req.query("kind");
+    // default — see the OpenAPI note above. No kind named (and no flow or
+    // subject asked for) = no automation sessions (decision 90897bca). An
+    // empty `kind=` names no kind, as on the graph door.
+    const kindParam = c.req.query("kind") || undefined;
     const kindRaw = kindParam ?? "all";
     const kind = (SESSION_KINDS as readonly string[]).includes(kindRaw)
       ? (kindRaw as (typeof SESSION_KINDS)[number])
@@ -1706,10 +1708,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         kind,
         flow: { playbookId, automationId },
         subject,
-        // Asking for automations: a kind, an automation, or a subject (its
-        // workers' runs are automation-opened), as `synap_list_sessions`.
+        // Asking for automations: a kind, a flow (a playbook's runs can be
+        // automation-opened), or a subject (its workers' runs are), as
+        // `synap_list_sessions`.
         withoutAutomationSessions:
-          kindParam === undefined && !automationId && !subject,
+          kindParam === undefined && !playbookId && !automationId && !subject,
       });
 
       const rows = await db
