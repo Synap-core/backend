@@ -734,7 +734,8 @@ export const focusSessionsRouter = router({
    * (`services/focus-sessions/work-graph.ts`). Same floor as `list` (owner,
    * plus the room roster on this human door), same WHERE, same row
    * projection, each node then narrowed to the fields the apps draw
-   * (`WORK_GRAPH_APP_NODE_FIELDS`; Hub REST and MCP `full` send it whole);
+   * (`WORK_GRAPH_APP_NODE_FIELDS`; Hub REST `detail=full` and MCP `full`
+   * send it whole);
    * edges flat. At most 500 window sessions, and `window` says
    * when it cut. Same defaults as `list`: `kind: "work"`, `lens: "default"`.
    * `trackId` narrows it to one goal's sessions, `rootSessionId` to one wave
