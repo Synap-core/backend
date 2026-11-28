@@ -535,18 +535,15 @@ describe("read-patterns: no new slow read (per-file ratchet)", () => {
     ]);
   });
 
-  it.each(PATTERNS)(
-    "%s: no file is above its allowlisted count",
-    (pattern) => {
-      const { red, warn } = ratchet(
-        allowlist.patterns[pattern],
-        scan.counts[pattern]
-      );
-      if (warn.length)
-        console.warn(`read-patterns ${pattern}:\n  ${warn.join("\n  ")}`);
-      expect(red, red.join("\n")).toEqual([]);
-    }
-  );
+  it.each(PATTERNS)("%s: no file is above its allowlisted count", (pattern) => {
+    const { red, warn } = ratchet(
+      allowlist.patterns[pattern],
+      scan.counts[pattern]
+    );
+    if (warn.length)
+      console.warn(`read-patterns ${pattern}:\n  ${warn.join("\n  ")}`);
+    expect(red, red.join("\n")).toEqual([]);
+  });
 
   // An entry with no `reason` is debt nobody has reviewed yet; a reviewed one
   // says why in a non-empty `reason`.
