@@ -2,9 +2,12 @@
  * Which embedding model a pod may choose (`intelligenceDefaults
  * .embeddingModelId`, written by `intelligence.setPodDefaults`).
  *
- * The chosen id is sent to the IS as `model` on every embedding request
- * (`readPodEmbeddingModel`, `@synap/database`), and the IS runs it on the pod's
- * own provider that lists it: bring your own key (founder, 28 Nov 2026).
+ * The id is `<providerId>/<model id>`, the format of every selectable model
+ * (`services/chat-turns/enabled-models.ts`; the pod admin picker saves it). A
+ * bare model id is also read, as the IS reads both (`findHostingProvider`).
+ * It is sent to the IS as `model` on every embedding request
+ * (`readPodEmbeddingModel`, `@synap/database`), and the IS runs it on that
+ * provider of the pod, with its key: bring your own key (founder, 28 Nov 2026).
  *
  * Two facts bound the choice:
  *   1. Every stored vector is `vector(1536)` (`entity_vectors`,
@@ -18,8 +21,8 @@
  * Decision (named, overridable): the smallest safe option is to REFUSE, at
  * save, any model whose vectors would not match the stored ones, rather than
  * re-index the pod. So today a pod may choose WHICH of its providers (which
- * key) runs `text-embedding-3-small`, under the id that provider lists (a
- * routing prefix such as `openai/` is allowed). Another model becomes
+ * key) runs `text-embedding-3-small` (a provider may list it as
+ * `openai/text-embedding-3-small`, as OpenRouter does). Another model becomes
  * choosable once a re-index exists that rebuilds every stored vector with it.
  */
 
@@ -80,6 +83,35 @@ export interface EmbeddingProviderRow {
 }
 
 /**
+ * The provider and its own model id that `modelId` names, the way the IS
+ * resolves it (`findHostingProvider`): `<providerId>/<model id>` first, then an
+ * exact model id on any provider. Only providers that are on and hold a key
+ * count. Undefined: none serves it.
+ */
+export function resolveEmbeddingModel(
+  modelId: string,
+  providers: readonly EmbeddingProviderRow[]
+): { provider: EmbeddingProviderRow; rawId: string } | undefined {
+  const id = modelId.trim();
+  const usable = providers.filter((p) => p.enabled && p.hasKey);
+  for (const provider of usable) {
+    const rawId = id.slice(provider.providerId.length + 1);
+    if (
+      id.startsWith(`${provider.providerId}/`) &&
+      provider.models.some((m) => m.id === rawId)
+    ) {
+      return { provider, rawId };
+    }
+  }
+  for (const provider of usable) {
+    if (provider.models.some((m) => m.id === id)) {
+      return { provider, rawId: id };
+    }
+  }
+  return undefined;
+}
+
+/**
  * Why `modelId` may not be the pod's embedding model, or null when it may.
  * Pure: the caller reads the provider rows.
  */
@@ -88,17 +120,15 @@ export function embeddingModelChoiceProblem(
   providers: readonly EmbeddingProviderRow[]
 ): EmbeddingModelProblem | null {
   const id = modelId.trim();
-  const served = providers.some(
-    (p) => p.enabled && p.hasKey && p.models.some((m) => m.id === id)
-  );
-  if (!served) {
+  const hosted = resolveEmbeddingModel(id, providers);
+  if (!hosted) {
     return {
       code: "EMBEDDING_MODEL_NOT_SERVED",
-      message: `No provider of this pod that is on and has a key lists the model "${id}". Add it to a provider's models first.`,
+      message: `No provider of this pod that is on and has a key offers the model "${id}". Add it to a provider's models first.`,
     };
   }
 
-  const bare = bareEmbeddingModelId(id);
+  const bare = bareEmbeddingModelId(hosted.rawId);
   if (bare === STORED_EMBEDDING_MODEL) return null;
 
   const dimensions = KNOWN_EMBEDDING_DIMENSIONS[bare];

@@ -117,11 +117,11 @@ describe("intelligence.setPodDefaults — patch, never replace (real door, PGlit
     await addProvider("mine", ["text-embedding-3-small"]);
     await caller().setPodDefaults(TIERS);
     await caller().setPodDefaults({
-      embeddingModelId: "text-embedding-3-small",
+      embeddingModelId: "mine/text-embedding-3-small",
     });
     expect((await caller().getPodDefaults()).defaults).toEqual({
       ...TIERS,
-      embeddingModelId: "text-embedding-3-small",
+      embeddingModelId: "mine/text-embedding-3-small",
     });
     expect(await storedVisionModel()).toBe("vision-y");
   });
@@ -129,12 +129,12 @@ describe("intelligence.setPodDefaults — patch, never replace (real door, PGlit
   it("an explicit null CLEARS that key without touching the others", async () => {
     await addProvider("mine", ["text-embedding-3-small"]);
     await caller().setPodDefaults({
-      embeddingModelId: "text-embedding-3-small",
+      embeddingModelId: "mine/text-embedding-3-small",
       visionModelId: "vision-y",
     });
     await caller().setPodDefaults({ visionModelId: null });
     expect(await storedVisionModel()).toBeUndefined();
-    expect(await storedEmbeddingModel()).toBe("text-embedding-3-small");
+    expect(await storedEmbeddingModel()).toBe("mine/text-embedding-3-small");
   });
 
   it("an old row's chat and reasoning defaults are not returned", async () => {
@@ -153,12 +153,14 @@ describe("intelligence.setPodDefaults — the embedding model (BYOK, real door, 
     await h.client!.exec(`delete from pod_settings; delete from ai_providers;`);
   });
 
-  it("saves text-embedding-3-small listed by the pod's own provider, and the embedding callers read it", async () => {
+  it("saves <providerId>/text-embedding-3-small of the pod's own provider, and the embedding callers read it", async () => {
     await addProvider("my-openrouter", ["openai/text-embedding-3-small"]);
     await caller().setPodDefaults({
-      embeddingModelId: "openai/text-embedding-3-small",
+      embeddingModelId: "my-openrouter/openai/text-embedding-3-small",
     });
-    expect(await storedEmbeddingModel()).toBe("openai/text-embedding-3-small");
+    expect(await storedEmbeddingModel()).toBe(
+      "my-openrouter/openai/text-embedding-3-small"
+    );
   });
 
   it("unset: the callers read no model (the IS default, as before)", async () => {
@@ -169,7 +171,9 @@ describe("intelligence.setPodDefaults — the embedding model (BYOK, real door, 
   it("refuses a model whose vectors are another size than the stored ones, and stores nothing", async () => {
     await addProvider("mine", ["text-embedding-3-large"]);
     await expect(
-      caller().setPodDefaults({ embeddingModelId: "text-embedding-3-large" })
+      caller().setPodDefaults({
+        embeddingModelId: "mine/text-embedding-3-large",
+      })
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
       message: expect.stringContaining("1536"),
@@ -180,9 +184,14 @@ describe("intelligence.setPodDefaults — the embedding model (BYOK, real door, 
   it("refuses a model no provider that is on and has a key lists", async () => {
     await addProvider("off", ["text-embedding-3-small"], { enabled: false });
     await addProvider("keyless", ["text-embedding-3-small"], { key: null });
-    await expect(
-      caller().setPodDefaults({ embeddingModelId: "text-embedding-3-small" })
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const embeddingModelId of [
+      "off/text-embedding-3-small",
+      "keyless/text-embedding-3-small",
+    ]) {
+      await expect(
+        caller().setPodDefaults({ embeddingModelId })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
     expect(await storedEmbeddingModel()).toBeUndefined();
   });
 });
