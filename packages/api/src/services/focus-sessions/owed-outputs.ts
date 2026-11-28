@@ -647,54 +647,73 @@ export async function listOwedSlots(
     );
   }
 
-  // The needs-you lens reads each session's agent evidence. Its `events`
-  // terms come from ONE grouped pass over the page's candidates (the same
-  // conditions), joined in: read per session, they decompressed the events
-  // hypertable once each (`sessionAgentEventClocks`).
-  const clocks = params.needsYouLens
-    ? sessionAgentEventClocks(
-        "focus_sessions",
+  // The needs-you lens reads each session's agent evidence from ONE grouped
+  // pass (`sessionAgentEventClocks`) over the PAGE, never per session (the
+  // events hypertable is not segmented by session) and never over every
+  // candidate. The page's ids are chosen ONCE, in a CTE with the page's own
+  // WHERE, order and limit (`ny_page`); the clocks and the page both read it.
+  const pageIds = params.needsYouLens
+    ? db.$with("ny_page").as(
         db
           .select({ id: focusSessions.id })
           .from(focusSessions)
           .where(and(...conditions))
-          .getSQL()
+          .orderBy(owedSlotOrder())
+          .limit(limit)
       )
     : undefined;
-  const page = db
-    .select({
-      id: focusSessions.id,
-      title: focusSessions.title,
-      goal: focusSessions.goal,
-      status: focusSessions.status,
-      workspaceId: focusSessions.workspaceId,
-      projectId: focusSessions.projectId,
-      subjectEntityId: focusSessions.subjectEntityId,
-      expectedOutputs: focusSessions.expectedOutputs,
-      ...(params.needsYouLens
-        ? {
-            isDraft: drizzleSql<boolean>`(${triagePendingWhere()})`,
-            startedAt: focusSessions.startedAt,
-            turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
-            lastAgentActivityAt: drizzleSql<
-              Date | string | null
-            >`${sessionLastAgentActivitySql("focus_sessions", clocks)}`,
-            lastAgentWorkAt: drizzleSql<
-              Date | string | null
-            >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
-          }
-        : {}),
-    })
-    .from(focusSessions)
-    .$dynamic();
-  const rows = await (clocks ? page.leftJoin(clocks.table, clocks.on) : page)
-    .where(and(...conditions))
-    // Oldest owed slot first, computed from the same predicate the WHERE uses.
-    // Rows are capped at `limit` because a session yields at least one slot, so
-    // `limit` rows can never yield fewer than `limit` slots when more exist —
-    // and the ones this cuts are, by this ordering, the NEWEST.
-    .orderBy(owedSlotOrder())
-    .limit(limit);
+  const clocks = pageIds
+    ? sessionAgentEventClocks(
+        "focus_sessions",
+        drizzleSql`SELECT ny_page.id FROM ny_page`
+      )
+    : undefined;
+  const fields = {
+    id: focusSessions.id,
+    title: focusSessions.title,
+    goal: focusSessions.goal,
+    status: focusSessions.status,
+    workspaceId: focusSessions.workspaceId,
+    projectId: focusSessions.projectId,
+    subjectEntityId: focusSessions.subjectEntityId,
+    expectedOutputs: focusSessions.expectedOutputs,
+    ...(params.needsYouLens
+      ? {
+          isDraft: drizzleSql<boolean>`(${triagePendingWhere()})`,
+          startedAt: focusSessions.startedAt,
+          turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
+          lastAgentActivityAt: drizzleSql<
+            Date | string | null
+          >`${sessionLastAgentActivitySql("focus_sessions", clocks)}`,
+          lastAgentWorkAt: drizzleSql<
+            Date | string | null
+          >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
+        }
+      : {}),
+  };
+  // Oldest owed slot first, computed from the same predicate the WHERE uses.
+  // Rows are capped at `limit` because a session yields at least one slot, so
+  // `limit` rows can never yield fewer than `limit` slots when more exist —
+  // and the ones this cuts are, by this ordering, the NEWEST.
+  const rows =
+    pageIds && clocks
+      ? await db
+          .with(pageIds)
+          .select(fields)
+          .from(focusSessions)
+          .leftJoin(clocks.table, clocks.on)
+          // The page IS `ny_page`: its rows already passed every condition.
+          .where(
+            drizzleSql`${focusSessions.id} IN (SELECT ny_page.id FROM ny_page)`
+          )
+          .orderBy(owedSlotOrder())
+          .limit(limit)
+      : await db
+          .select(fields)
+          .from(focusSessions)
+          .where(and(...conditions))
+          .orderBy(owedSlotOrder())
+          .limit(limit);
 
   // The needs-you rule reads whether the session blocks an open PR: one read
   // for the page, the same helper every other classifier calls (or the

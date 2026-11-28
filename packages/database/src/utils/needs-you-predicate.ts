@@ -118,9 +118,12 @@ export interface SessionAgentEventClocks {
 
 /**
  * {@link SessionAgentEventClocks} for the sessions aliased `s` whose ids are
- * `sessionIds`: a list, or a query selecting them (its SQL, e.g. a select
- * builder's `.getSQL()`: it is rendered inside `IN (...)`). Name the page's
- * candidates, not every session: the pass groups only those.
+ * `sessionIds`: a list, or SQL selecting them, rendered inside `IN (...)`
+ * THREE times (the events pass, the rooms pass, the page rows). So pass SQL
+ * that is cheap to repeat: a read of a CTE that holds the page's ids
+ * (`SELECT ny_page.id FROM ny_page`, `listOwedSlots`), never the candidates'
+ * whole query, which would run three times over every candidate. Name the
+ * page, not every session: the pass groups only those.
  */
 export function sessionAgentEventClocks(
   s: string,
