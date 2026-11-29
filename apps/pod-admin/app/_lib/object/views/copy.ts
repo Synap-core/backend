@@ -75,6 +75,15 @@ export const en = {
   "move.none": "Its person has no other computer to move it to.",
   "move.failed": "Couldn’t read the computers it can move to.",
   "move.retry": "Retry",
+  "move.taken":
+    "{holder} already runs on {computer} in this place. To free it, give one of them a job, or remove one of them. Disconnecting or pausing an agent doesn’t free its place.",
+  "move.takenJob":
+    "Another agent already has this job on {computer}. Choose another job.",
+  "move.job.label": "Its job on {computer}",
+  "move.job.placeholder": "e.g. CRM worker",
+  "move.job.action": "Give it this job and move it",
+  "move.holderJob": "Or give {holder} a job",
+  "move.openHolder": "Open {holder}",
   "rules.failed": "The automations around it couldn’t be read.",
   "rules.openProposal": "Open the proposal",
   "plan.title": "Steps",
@@ -195,6 +204,15 @@ export const fr: Catalog<typeof en> = {
   "move.none": "Son propriétaire n’a aucun autre ordinateur où le déplacer.",
   "move.failed": "Impossible de lire les ordinateurs où il peut aller.",
   "move.retry": "Réessayer",
+  "move.taken":
+    "{holder} tourne déjà sur {computer} à cette place. Pour la libérer, donnez un job à l’un des deux, ou supprimez l’un d’eux. Déconnecter ou mettre en pause un agent ne libère pas sa place.",
+  "move.takenJob":
+    "Un autre agent a déjà ce job sur {computer}. Choisissez un autre job.",
+  "move.job.label": "Son job sur {computer}",
+  "move.job.placeholder": "p. ex. Agent CRM",
+  "move.job.action": "Lui donner ce job et le déplacer",
+  "move.holderJob": "Ou donner un job à {holder}",
+  "move.openHolder": "Ouvrir {holder}",
   "rules.failed": "Les automatisations autour n’ont pas pu être lues.",
   "rules.openProposal": "Ouvrir la proposition",
   "plan.title": "Étapes",

@@ -27624,6 +27624,14 @@ export interface AgentMoveTargets {
 	computers: Array<{
 		id: string;
 		name: string;
+		/**
+		 * The agent already in its place there (same engine, OS user and job),
+		 * so a move there is refused (TAKEN) unless it takes a job; null = free.
+		 */
+		holder: {
+			id: string;
+			name: string | null;
+		} | null;
 	}>;
 }
 export type PresenceMode = "enforce" | "report";
@@ -32943,6 +32951,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				agentUserId: string;
 				computerId: string;
+				label?: string | null | undefined;
+				role?: string | undefined;
 			};
 			meta: object;
 			output: {
