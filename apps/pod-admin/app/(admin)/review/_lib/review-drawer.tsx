@@ -32,7 +32,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Spinner, Textarea, addToast } from "@heroui/react";
 import { Check, Info, X } from "lucide-react";
-import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
+import { AdminAdvancedPanel } from "../../../_lib/object/advanced-panel";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import {
@@ -759,7 +759,7 @@ function AgentConnectBody({
         </Alert>
       )}
       <AgentConnectDecision agent={agent} agentType={facts.agentType} />
-      <AdvancedPanel
+      <AdminAdvancedPanel
         ids={[
           { label: rt("detail.proposalId"), value: proposalId },
           { label: t("agent.keyId"), value: facts.keyId },
@@ -904,7 +904,7 @@ function IssuerBody({
           />
         </>
       )}
-      <AdvancedPanel
+      <AdminAdvancedPanel
         ids={[
           { label: t("issuer.id"), value: issuer.id },
           { label: t("issuer.url"), value: issuer.issuerUrl },
@@ -989,7 +989,7 @@ function AppRequestBody({
             minReason={3}
           />
         ) : null}
-        <AdvancedPanel
+        <AdminAdvancedPanel
           ids={[
             { label: t("app.requestId"), value: data.id },
             { label: t("app.appId"), value: data.clientId },
@@ -1043,7 +1043,7 @@ function AppRequestBody({
           minReason={3}
         />
       ) : null}
-      <AdvancedPanel
+      <AdminAdvancedPanel
         ids={[
           { label: t("app.requestId"), value: data.id },
           { label: t("app.appId"), value: data.clientId },
