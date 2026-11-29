@@ -179,6 +179,10 @@ export async function releaseHeldWorkerRuns(
           rootRunId: run!.id,
           chainAutomationIds: [automationId],
           ...(h.triggerEventId ? { triggerEventId: h.triggerEventId } : {}),
+          // The agent that asked for the held run keeps its rules (0466).
+          ...(h.requestedByAgentUserId
+            ? { requestedByAgentUserId: h.requestedByAgentUserId }
+            : {}),
         },
         producerAgentUserId: h.producerAgentUserId,
       });

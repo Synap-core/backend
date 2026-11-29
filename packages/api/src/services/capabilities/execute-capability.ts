@@ -472,8 +472,10 @@ export function skillRequiresTool(toolId: string) {
 export interface AutomationRunContext {
   /** The run's focus session (`openRunSession`). */
   sessionId: string;
-  /** The agent the run records for its writes (its session's `startedByAgentId`), or null. */
+  /** The agent the run's writes are judged as (`resolveAutomationPrincipal`), or null: the owner's rights. */
   agentUserId: string | null;
+  /** The agent that wrote the automation: attribution only (0466). */
+  authorAgentUserId?: string | null;
 }
 
 export async function executeCapability(input: {

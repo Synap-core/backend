@@ -153,6 +153,7 @@ const held = (subject: string) => ({
     subjectId: subject,
   },
   producerAgentUserId: "agent-1",
+  requestedByAgentUserId: null as string | null,
 });
 const PER_THING = {
   key: "enters_status:new",
@@ -185,6 +186,26 @@ describe("releaseHeldWorkerRuns", () => {
       automationId: a,
       producerAgentUserId: "agent-1",
     });
+  });
+
+  it("a held fire an agent asked for keeps that agent on its release (0466)", async () => {
+    const a = await automation(PER_THING);
+    h.pending = 0;
+    h.held = [
+      { ...held(T1), requestedByAgentUserId: "agent-2" },
+      { ...held(T2), requestedByAgentUserId: null },
+    ];
+    await releaseHeldWorkerRuns(a);
+    expect(h.sent).toHaveLength(2);
+    // The release re-asks with the marker, so the run stays under the
+    // automation's agent's rules (`resolveAutomationPrincipal`).
+    expect(h.sent[0]).toMatchObject({
+      automationContext: { requestedByAgentUserId: "agent-2" },
+    });
+    expect(
+      (h.sent[1] as { automationContext: Record<string, unknown> })
+        .automationContext.requestedByAgentUserId
+    ).toBeUndefined();
   });
 
   it("no room → nothing", async () => {

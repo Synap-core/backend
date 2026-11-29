@@ -30,28 +30,53 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
-const h = vi.hoisted(() => ({
-  client: null as null | {
-    exec: (sql: string) => Promise<unknown>;
-    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-  },
-  db: null as unknown,
-  sends: [] as Array<{ queue: string; payload: Record<string, unknown> }>,
-}));
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    sends: [] as Array<{ queue: string; payload: Record<string, unknown> }>,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
 
+// The database package's own modules (the proposal insert) read `db` from
+// client-pg, not the barrel.
+vi.mock("../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
   const { randomUUID: uuid } = await import("node:crypto");
-  const schema = await import("@synap/database/schema");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  h.db = drizzle(client, { schema });
+  const db = await h.init();
   return {
     ...actual,
-    db: h.db,
-    getDb: async () => h.db,
+    db,
+    getDb: async () => db,
     openRunSession: async () => ({ sessionId: uuid(), reused: false }),
   };
 });
@@ -102,6 +127,7 @@ import {
   automationDefinitionHash,
   buildStoredConstraints,
   declareLifecycle,
+  runInsideAutomationRun,
   runWithActingAgent,
 } from "@synap/database";
 import * as schema from "@synap/database/schema";
@@ -599,5 +625,67 @@ describe("an approved agent automation runs on its person's rights (97b7ecb9)", 
     // The hash of the definition the executor rebuilt (the agent's own value
     // was "sha256:forged").
     expect(row.approved_definition_hash).toBe(computedByAgent);
+  });
+  // ── The security review's must-fix cases ────────────────────────────────
+
+  it("(g) an automation run's own step reaching the update door as the owner approves nothing, and clears the approval it changes", async () => {
+    const id = await proposeAndApprove(PERSON);
+    // What a builtin `automation.update` step does inside a run: the owner's
+    // caller, no agent identity, inside the run (`handleAutomationExecute`).
+    await runInsideAutomationRun(() =>
+      caller(PERSON).update({ id, flowDefinition: flow({ stage: "lost" }) })
+    );
+    expect(await approval(id)).toMatchObject({
+      approved_by_user_id: null,
+      approved_definition_hash: null,
+    });
+
+    const runId = await triggerAndRun(id);
+    expect((await deal()).status).toBe("open");
+    expect(await pendingOfRun(runId)).toHaveLength(1);
+  });
+
+  it("(h) after an agent's applied flow edit, the owner's trigger-only edit or switch-on does not approve the unseen flow", async () => {
+    const id = await proposeAndApprove(PERSON);
+    await asAgent(AGENT, () =>
+      caller(PERSON, { agentUserId: AGENT } as Partial<Context>).update({
+        id,
+        flowDefinition: flow({ stage: "lost" }),
+      })
+    );
+    await caller(PERSON).update({ id, triggerConfig: { note: "later" } });
+    await caller(PERSON).pause({ id });
+    await caller(PERSON).activate({ id });
+
+    const runId = await triggerAndRun(id);
+    expect((await deal()).status).toBe("open");
+    expect(await pendingOfRun(runId)).toHaveLength(1);
+  });
+
+  it("(h') the owner's trigger-only edit carries a still-valid approval forward", async () => {
+    const id = await proposeAndApprove(PERSON);
+    await caller(PERSON).update({ id, triggerConfig: { note: "later" } });
+
+    const runId = await triggerAndRun(id);
+    expect((await deal()).status).toBe("won");
+    expect(await pendingOfRun(runId)).toEqual([]);
+  });
+
+  it("(i) an agent's applied edit of the run state (not hashed) clears the approval", async () => {
+    const id = await proposeAndApprove(PERSON);
+    await asAgent(AGENT, () =>
+      caller(PERSON, { agentUserId: AGENT } as Partial<Context>).update({
+        id,
+        state: { target: "elsewhere" },
+      })
+    );
+    expect(await approval(id)).toMatchObject({
+      approved_by_user_id: null,
+      approved_definition_hash: null,
+    });
+
+    const runId = await triggerAndRun(id);
+    expect((await deal()).status).toBe("open");
+    expect(await pendingOfRun(runId)).toHaveLength(1);
   });
 });

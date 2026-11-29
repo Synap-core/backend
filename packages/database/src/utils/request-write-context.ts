@@ -70,6 +70,8 @@ export interface RequestWriteContext {
   readonly apiKeyId?: string;
   /** W-B1 — the held-writes pack a person approved, whose writes now replay. */
   readonly heldWritesApprovedBy?: string;
+  /** 0466 — an automation run is executing: no person is present. */
+  readonly insideAutomationRun?: true;
   /** 0364 — the usage middleware's slot, filled by the key-auth doors below. */
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
@@ -98,6 +100,21 @@ const storage = new AsyncLocalStorage<RequestWriteContext>();
 /** Run `fn` with `patch` merged over the current store (nesting composes). */
 function runWithPatch<T>(patch: RequestWriteContext, fn: () => T): T {
   return storage.run({ ...storage.getStore(), ...patch }, fn);
+}
+
+/**
+ * Run `fn` as an automation run (0466): whatever it calls — a builtin verb
+ * that edits or switches on an automation, a router door replayed as the
+ * owner — runs for the owner with NO person present, so it can never stand
+ * for a person's approval (`isInsideAutomationRun`).
+ */
+export function runInsideAutomationRun<T>(fn: () => T): T {
+  return runWithPatch({ insideAutomationRun: true }, fn);
+}
+
+/** True while an automation run executes (see `runInsideAutomationRun`). */
+export function isInsideAutomationRun(): boolean {
+  return storage.getStore()?.insideAutomationRun === true;
 }
 
 /**

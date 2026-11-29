@@ -226,6 +226,11 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
       (f) => f.rel === "jobs/src/workers/automation-executor.ts"
     )!;
     expect(executor.src).toMatch(/resolveAutomationPrincipal\(db,/);
+    // ...and runs the flow as an automation run: no step inside it can stand
+    // for a person's approval (`isInsideAutomationRun`, security review A).
+    expect(executor.src).toMatch(
+      /runInsideAutomationRun\(\(\) =>\s*executeAutomationFlow\(/
+    );
   });
 
   it("A: no automation row's agent is read outside the resolver", () => {

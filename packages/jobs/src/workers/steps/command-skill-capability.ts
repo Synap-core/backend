@@ -134,7 +134,11 @@ export async function executeSkillNode(
     // CONFUSED-DEPUTY GUARD (see executeCommandStep) — the causal-chain producer.
     producerAgentUserId?: string | null;
     // The run (its session + the agent that authored the automation).
-    automationRun?: { sessionId: string; agentUserId: string | null } | null;
+    automationRun?: {
+      sessionId: string;
+      agentUserId: string | null;
+      authorAgentUserId?: string | null;
+    } | null;
   }
 ): Promise<unknown> {
   const skillId = data.skillId;
@@ -317,7 +321,11 @@ export async function executeCapabilityNode(
     triggerConnectionId?: string | null;
     // The run this step belongs to (its session + the agent it writes as),
     // handed to builtin verbs only — see `CapabilityExecutorInput.automationRun`.
-    automationRun?: { sessionId: string; agentUserId: string | null } | null;
+    automationRun?: {
+      sessionId: string;
+      agentUserId: string | null;
+      authorAgentUserId?: string | null;
+    } | null;
   }
 ): Promise<unknown> {
   let verbId = data.verbId;
@@ -413,7 +421,11 @@ async function runVerbOnRouter(
     workspaceId: string;
     ownerId: string;
     connectionSelector?: ReturnType<typeof resolveCapabilityConnectionSelector>;
-    automationRun?: { sessionId: string; agentUserId: string | null } | null;
+    automationRun?: {
+      sessionId: string;
+      agentUserId: string | null;
+      authorAgentUserId?: string | null;
+    } | null;
   }
 ): Promise<unknown> {
   // ── Canonical dispatch (SAME door as `case "skill"`) ──────────────

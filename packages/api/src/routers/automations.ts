@@ -102,6 +102,7 @@ import {
   capabilities,
   ChannelRepository,
   getActingAgentUserId,
+  isInsideAutomationRun,
   getRequestGrant,
   ownerAndActor,
   insertAutomation,
@@ -962,8 +963,33 @@ async function personWritingId(
   ctx: { userId?: string | null; agentUserId?: string | null },
   actingAgent?: string | null
 ): Promise<string | null> {
-  if (actingAgent || !ctx.userId) return null;
+  // An automation run's own step (a builtin `automation.update` reaching
+  // this door as the owner) is no person (security review A).
+  if (actingAgent || !ctx.userId || isInsideAutomationRun()) return null;
   return (await personIsApproving(ctx, ctx.userId)) ? ctx.userId : null;
+}
+
+/** The stored approval is the OWNER's and still matches the stored flow. */
+function approvalHolds(row: {
+  createdBy: string;
+  approvedByUserId: string | null;
+  approvedDefinitionHash: string | null;
+  flowDefinition: unknown;
+  triggerType: string;
+  triggerConfig: unknown;
+  workspaceId: string | null;
+}): boolean {
+  return (
+    row.approvedByUserId === row.createdBy &&
+    row.approvedDefinitionHash !== null &&
+    row.approvedDefinitionHash ===
+      automationDefinitionHash({
+        flowDefinition: row.flowDefinition,
+        triggerType: row.triggerType,
+        triggerConfig: row.triggerConfig,
+        workspaceId: row.workspaceId,
+      })
+  );
 }
 
 /** Why a status move wrote nothing: the row moved meanwhile, or it is archived. */
@@ -2708,6 +2734,8 @@ export const automationsRouter = router({
           triggerType: true,
           triggerConfig: true,
           metadata: true,
+          approvedByUserId: true,
+          approvedDefinitionHash: true,
         },
       });
       if (!existing) {
@@ -2974,28 +3002,43 @@ export const automationsRouter = router({
         );
       }
 
-      // The OWNER saving its definition, or switching it on, approves it as
-      // it will be stored (0466) — including when this request replays an
-      // agent's reviewed change (`automation/update`, `automation/activate`
-      // executors run as the approver). An agent's applied edit stamps
-      // nothing: the stored hash goes stale and its runs keep the agent's
-      // rules. Another member's write leaves the owner's approval as it is.
-      const savesDefinition =
+      // The person's approval of the exact flow (0466). The OWNER saving the
+      // flow itself approves it as it will be stored — also when this
+      // request replays an agent's reviewed change (`automation/update`, and
+      // `automation/activate` carrying an update, run as the approver). A
+      // trigger-only edit by the owner carries an approval forward only when
+      // it still holds for the stored flow: it never stamps a flow an agent
+      // changed that no person saw (security review B). Anyone else changing
+      // what runs (an agent's applied edit, an automation run's own step,
+      // another member; the flow, the trigger, `state` or `metadata`, which
+      // steer a run without being hashed) clears it (review C).
+      const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
+      const ownerWrites = writer !== null && writer === existing.createdBy;
+      const nextDefinition = {
+        flowDefinition: updates.flowDefinition ?? existing.flowDefinition,
+        triggerType: updates.triggerType ?? existing.triggerType,
+        triggerConfig: updates.triggerConfig ?? existing.triggerConfig,
+        workspaceId: existing.workspaceId,
+      };
+      const changesWhatRuns =
         input.flowDefinition !== undefined ||
         input.triggerType !== undefined ||
         input.triggerConfig !== undefined ||
-        input.status === "active";
-      if (savesDefinition) {
-        const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
-        if (writer && writer === existing.createdBy) {
-          updates.approvedByUserId = writer;
-          updates.approvedDefinitionHash = automationDefinitionHash({
-            flowDefinition: updates.flowDefinition ?? existing.flowDefinition,
-            triggerType: updates.triggerType ?? existing.triggerType,
-            triggerConfig: updates.triggerConfig ?? existing.triggerConfig,
-            workspaceId: existing.workspaceId,
-          });
-        }
+        input.state !== undefined ||
+        input.metadata !== undefined;
+      if (
+        ownerWrites &&
+        (input.flowDefinition !== undefined ||
+          ((input.triggerType !== undefined ||
+            input.triggerConfig !== undefined) &&
+            approvalHolds(existing)))
+      ) {
+        updates.approvedByUserId = writer;
+        updates.approvedDefinitionHash =
+          automationDefinitionHash(nextDefinition);
+      } else if (!ownerWrites && changesWhatRuns) {
+        updates.approvedByUserId = null;
+        updates.approvedDefinitionHash = null;
       }
 
       if (input.status !== undefined) {
@@ -3186,22 +3229,10 @@ export const automationsRouter = router({
           ? nextCronRunAtFor(existing.triggerConfig, new Date())
           : null;
 
-      // The OWNER switching it on (directly, or approving an agent's
-      // `automation/activate`) approves the definition as it stands (0466).
-      const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
-      const approval =
-        writer && writer === existing.createdBy
-          ? {
-              approvedByUserId: writer,
-              approvedDefinitionHash: automationDefinitionHash({
-                flowDefinition: existing.flowDefinition,
-                triggerType: existing.triggerType,
-                triggerConfig: existing.triggerConfig,
-                workspaceId: existing.workspaceId,
-              }),
-            }
-          : {};
-
+      // Switching it on approves no flow (0466, security review B): an
+      // activation card shows the switch, not the flow an agent may have
+      // changed. A person approves a flow by saving it, or by approving the
+      // agent's create or flow edit.
       const activated = await setAutomationStatus(database, {
         id: input.id,
         from: existing.status,
@@ -3209,7 +3240,6 @@ export const automationsRouter = router({
         set: {
           errorMessage: null,
           ...(nextRunAt ? { nextRunAt } : {}),
-          ...approval,
         },
       });
       if (activated.length === 0) {

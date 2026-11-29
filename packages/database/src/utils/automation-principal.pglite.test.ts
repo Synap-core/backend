@@ -233,6 +233,20 @@ describe("resolveAutomationPrincipal", () => {
     });
   });
 
+  it("a flow with an own `__proto__` key never hashes like one without it (security review D)", () => {
+    // JSON.parse (and a jsonb read) makes `__proto__` an own data key.
+    const plain = JSON.parse('{"data":{"x":1}}');
+    const smuggled = JSON.parse('{"data":{"x":1,"__proto__":{"evil":true}}}');
+    const hashOf = (flowDefinition: unknown) =>
+      automationDefinitionHash({
+        flowDefinition,
+        triggerType: "manual",
+        triggerConfig: {},
+        workspaceId: WS,
+      });
+    expect(hashOf(smuggled)).not.toBe(hashOf(plain));
+  });
+
   it("a failed read throws, never folds into the owner", async () => {
     const broken = {
       select: () => ({

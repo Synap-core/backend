@@ -54,6 +54,7 @@ import {
   AUTOMATION_OWNER_LEFT_SPACE,
   setAutomationStatus,
   resolveAutomationPrincipal,
+  runInsideAutomationRun,
 } from "@synap/database";
 import type {
   AutomationTriggerConfig,
@@ -550,7 +551,11 @@ async function executeAutomationFlow(params: {
   // the run's session). Absent when the run has no session of its own. The
   // agent it is judged as is the principal's (null: the owner's rights).
   const automationRun = runSessionId
-    ? { sessionId: runSessionId, agentUserId: principal.governedAgentUserId }
+    ? {
+        sessionId: runSessionId,
+        agentUserId: principal.governedAgentUserId,
+        authorAgentUserId: principal.authorAgentUserId,
+      }
     : null;
 
   const closeSessionIfOwned = async (): Promise<void> => {
@@ -1885,8 +1890,10 @@ async function executeAutomationFlow(params: {
                   automationId: targetId,
                   // A parent judged under an agent's rules (or asked for by
                   // one) hands that agent down: its payload steers the child,
-                  // so an approved child never runs on its owner's rights for
-                  // a flow no person approved (`resolveAutomationPrincipal`).
+                  // so an AGENT's approved child never runs on its owner's
+                  // rights for a parent flow no person approved
+                  // (`resolveAutomationPrincipal`). A person's own child
+                  // automation is judged as that person, as before 0466.
                   requestedByAgentUserId:
                     automationContext.requestedByAgentUserId ??
                     automationContext.actorAgentUserId ??
@@ -2445,16 +2452,20 @@ export async function handleAutomationExecute(job: {
   // never throws, so a suspended run should never reach here — the guard is
   // belt-and-suspenders and keeps this write idempotent under pg-boss retry).
   try {
-    await executeAutomationFlow({
-      automationId,
-      runId,
-      workspaceId,
-      ownerId: automation.createdBy,
-      payload: (run.triggerPayload as Record<string, unknown>) ?? {},
-      automationContext,
-      completedNodeIds,
-      producerAgentUserId,
-    });
+    // No person is present in a run (0466): a step that reaches a router door
+    // as the owner can never stand for the owner's approval.
+    await runInsideAutomationRun(() =>
+      executeAutomationFlow({
+        automationId,
+        runId,
+        workspaceId,
+        ownerId: automation.createdBy,
+        payload: (run.triggerPayload as Record<string, unknown>) ?? {},
+        automationContext,
+        completedNodeIds,
+        producerAgentUserId,
+      })
+    );
   } catch (err) {
     // A governance policy-block (or workflow-guard precondition halt) that escaped
     // the per-node catch is still a NON-PROCEED verdict, not a broken run — mark it
