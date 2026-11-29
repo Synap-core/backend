@@ -11,11 +11,14 @@ const { renderers, answered } = vi.hoisted(() => ({
     status: { bundle: null, defaults: {}, installed: [] } as unknown,
     modules: undefined as unknown,
     cell: undefined as unknown,
+    /** A failed read of the shared parts or of the cell's code. */
+    modulesError: null as unknown,
+    cellError: null as unknown,
   },
-  answered: (data: () => unknown) => ({
+  answered: (data: () => unknown, error: () => unknown = () => null) => ({
     useQuery: () => ({
       data: data(),
-      error: null,
+      error: error(),
       isLoading: false,
       refetch: () => {},
     }),
@@ -27,9 +30,14 @@ vi.mock("../../../lib/trpc", () => ({
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: answered(() => renderers.status),
-      hostModules: answered(() => renderers.modules),
+      hostModules: answered(
+        () => renderers.modules,
+        () => renderers.modulesError
+      ),
     },
-    widgetDefinitions: { get: answered(() => renderers.cell) },
+    widgetDefinitions: {
+      get: answered(() => renderers.cell, () => renderers.cellError),
+    },
     profiles: { getEffectiveRenderers: answered(() => undefined) },
     views: {
       get: {
@@ -381,6 +389,8 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
   });
   afterEach(() => {
     renderers.status = { bundle: null, defaults: {}, installed: [] };
+    renderers.modulesError = null;
+    renderers.cellError = null;
   });
 
   it("runs the board under the header in the module frame, with no hand-off card", () => {
@@ -417,6 +427,37 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     expect(out).not.toContain("<dl");
     // The frame runs once, under the bar.
     expect(out.indexOf("<iframe")).toBeGreaterThan(out.indexOf("</header>"));
+  });
+
+  it("a drawing that fails names its step, and the way to the app stays in the body", () => {
+    answer = view({ type: "board" });
+    renderers.cellError = {
+      data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
+    };
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    // Still the reader: the layout does not jump when a drawing fails.
+    expect(out).toContain('data-reader="fill"');
+    const body = out.slice(out.indexOf("</header>"));
+    expect(body).toContain("Couldn’t draw this view");
+    expect(body).toContain("Couldn’t load this renderer’s code.");
+    // The hand-off card's own door, under the failure, at every width.
+    expect(body).toContain("Open view in the app");
+    expect(body.indexOf("Couldn’t draw this view")).toBeLessThan(
+      body.indexOf("Open view in the app")
+    );
+  });
+
+  it("shared parts that fail to load keep the way to the app too", () => {
+    answer = view({ type: "board" });
+    renderers.modulesError = {
+      data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 },
+    };
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    const body = out.slice(out.indexOf("</header>"));
+    expect(body).toContain("Couldn’t load the renderer’s shared parts.");
+    expect(body).toContain("SERVICE_UNAVAILABLE");
+    expect(body).toContain("Open view in the app");
+    expect(body.match(/<iframe\b/gi) ?? []).toHaveLength(0);
   });
 
   it("an undrawn layout never opens the reader", () => {

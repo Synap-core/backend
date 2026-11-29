@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CELL_MODULE_FRAME_SANDBOX } from "@synap-core/types/cell-bridge";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 
 type Read = { isLoading?: boolean; error?: unknown; data?: unknown };
@@ -209,11 +210,14 @@ describe("RenderedObject — each state", () => {
     expect(reads.asked).toEqual([]);
   });
 
-  it("a cell whose source read failed is an error, not the card", () => {
+  it("a cell whose source read failed is an error first, the card (its door) under it", () => {
     reads.cell = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
     const out = draw();
     expect(out).toContain("Couldn’t draw this view");
-    expect(out).not.toContain("IDENTITY-CARD");
+    expect(out).toContain("Retry");
+    expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(
+      out.indexOf("IDENTITY-CARD")
+    );
   });
 
   it("the bundle's modules failing to read is an error with Retry", () => {
@@ -233,6 +237,84 @@ describe("RenderedObject — each state", () => {
     expect(out).not.toContain("Couldn’t draw");
     expect(out).not.toContain("Retry");
     expect(out).toContain("IDENTITY-CARD");
+  });
+});
+
+describe("a failed draw names its step and its cause (finding 43a76bdd)", () => {
+  const busy = { data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } };
+  /** What sits behind "Details", and only there. */
+  const details = (out: string) => out.slice(out.indexOf(">Details<"));
+
+  it("the renderer choice could not be read: that step, its code and status", () => {
+    reads.status = { error: busy };
+    const out = draw();
+    expect(out).toContain("Couldn’t draw this view");
+    expect(out).toContain("Couldn’t read which renderer draws this.");
+    expect(details(out)).toContain("INTERNAL_SERVER_ERROR");
+    expect(details(out)).toContain(">500<");
+  });
+
+  it("a status answer that is not a status says the answer was unusable", () => {
+    reads.status = { data: { nope: true } };
+    const out = draw();
+    expect(out).toContain("Couldn’t read which renderer draws this.");
+    expect(details(out)).toContain(
+      "The pod answered, but not in a shape this page can use."
+    );
+  });
+
+  it("the cell's code could not be read: that step, its code and status", () => {
+    reads.cell = { error: busy };
+    const out = draw();
+    expect(out).toContain("Couldn’t load this renderer’s code.");
+    expect(details(out)).toContain("INTERNAL_SERVER_ERROR");
+    expect(details(out)).toContain(">500<");
+  });
+
+  it("the shared parts could not be read: that step, with the card under it", () => {
+    reads.modules = {
+      error: { data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 } },
+    };
+    const out = draw();
+    expect(out).toContain("Couldn’t load the renderer’s shared parts.");
+    expect(details(out)).toContain("SERVICE_UNAVAILABLE");
+    expect(details(out)).toContain(">503<");
+    expect(out).toContain("Retry");
+    expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(
+      out.indexOf("IDENTITY-CARD")
+    );
+  });
+
+  it("shared parts that are not a usable set say so", () => {
+    reads.modules = { data: { notModified: false, setSha256: "s1" } };
+    const out = draw();
+    expect(out).toContain("Couldn’t load the renderer’s shared parts.");
+    expect(details(out)).toContain(
+      "The pod answered, but not in a shape this page can use."
+    );
+  });
+
+  it("the headline stays one plain line: no code before Details", () => {
+    reads.cell = { error: busy };
+    const out = draw();
+    const before = out.slice(0, out.indexOf(">Details<"));
+    expect(before).not.toContain("INTERNAL_SERVER_ERROR");
+    expect(before).not.toContain("500");
+  });
+
+  it("the step's words follow the locale", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      reads.cell = { error: busy };
+      const out = draw();
+      expect(out).toContain(
+        "Impossible de charger le code de ce moteur d’affichage."
+      );
+      expect(out).toContain(">Détails<");
+      expect(out).not.toContain("Couldn’t load this renderer’s code.");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 });
 

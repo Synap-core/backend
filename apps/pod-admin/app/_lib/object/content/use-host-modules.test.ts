@@ -11,8 +11,10 @@ vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 import {
   cachedHostModules,
   forgetHostModules,
+  HOST_MODULES_READ_RETRIES,
   hostModulesFromWire,
   hostModulesState,
+  retryHostModulesRead,
 } from "./use-host-modules";
 
 const MODULES = {
@@ -107,7 +109,11 @@ describe("hostModulesState", () => {
         data: undefined,
         retry,
       })
-    ).toEqual({ state: "failed", retry });
+    ).toEqual({
+      state: "failed",
+      failure: { step: "modules", code: "INTERNAL_SERVER_ERROR" },
+      retry,
+    });
     expect(
       hostModulesState(ok({ notModified: false, setSha256: "s1", modules: {} }))
         .state
@@ -119,5 +125,54 @@ describe("hostModulesState", () => {
     expect(
       hostModulesState({ isLoading: true, error: null, data: undefined })
     ).toEqual({ state: "loading" });
+  });
+
+  it("a failure carries its cause: the code and status, or an unusable answer", () => {
+    expect(
+      hostModulesState({
+        isLoading: false,
+        error: { data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 } },
+        data: undefined,
+      })
+    ).toEqual({
+      state: "failed",
+      failure: {
+        step: "modules",
+        code: "SERVICE_UNAVAILABLE",
+        httpStatus: 503,
+      },
+    });
+    for (const answer of [
+      null,
+      { notModified: false, setSha256: "s1", modules: {} },
+      { notModified: true, setSha256: "not-cached" },
+    ]) {
+      expect(hostModulesState(ok(answer))).toEqual({
+        state: "failed",
+        failure: { step: "modules", unusable: true },
+      });
+    }
+  });
+});
+
+describe("retryHostModulesRead — a transient failure is read again ONCE", () => {
+  const busy = { data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } };
+
+  it("one retry, named, never a loop", () => {
+    expect(HOST_MODULES_READ_RETRIES).toBe(1);
+    expect(retryHostModulesRead(0, busy)).toBe(true);
+    expect(retryHostModulesRead(1, busy)).toBe(false);
+    expect(retryHostModulesRead(5, busy)).toBe(false);
+  });
+
+  it("no answer at all (the network) is transient; a refusal is not", () => {
+    const timeout = { data: { code: "GATEWAY_TIMEOUT" } };
+    const noBundle = { data: { code: "NOT_FOUND" } };
+    const refused = { data: { code: "FORBIDDEN", httpStatus: 403 } };
+    expect(retryHostModulesRead(0, new Error("Failed to fetch"))).toBe(true);
+    expect(retryHostModulesRead(0, timeout)).toBe(true);
+    // No bundle on this pod: the same answer on every try, shown at once.
+    expect(retryHostModulesRead(0, noBundle)).toBe(false);
+    expect(retryHostModulesRead(0, refused)).toBe(false);
   });
 });
