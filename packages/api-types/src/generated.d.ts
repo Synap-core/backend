@@ -4360,6 +4360,8 @@ export type DeviceRecommendationReason =
  | "in-use"
 /** Only agents of other OS users match: they stay as they are. */
  | "other-seat"
+/** The person's agent of this engine runs on no computer: it moves here. */
+ | "computerless"
 /** Nothing on this computer matches. */
  | "new";
 /** Who filed it: a refusal the pod recorded, or the agent asking. */
@@ -20798,11 +20800,22 @@ export interface DeviceRequestView {
 		name: string;
 		/** Per row, what approving does on this computer by default (evidence). */
 		recommended: Array<{
-			action: "add" | "reconnect";
+			action: "add" | "move" | "reconnect";
 			agentId: string | null;
 			reason: DeviceRecommendationReason;
 			rowKey: string;
 		}>;
+	}>;
+	/**
+	 * Per row, the person's agent of that engine and job on NO computer: what
+	 * "Move your <engine> here" moves instead of adding a second agent.
+	 */
+	movable: Array<{
+		agentId: string;
+		agentType: string;
+		lastSeenAt: Date | null;
+		name: string;
+		rowKey: string;
 	}>;
 	/** Days the keys will last (computer override → pod default → 90). */
 	keyTtlDays: number;
@@ -27506,13 +27519,16 @@ export type AssignmentTarget = (typeof ASSIGNMENT_TARGETS)[number];
  */
 export type RouteRefusal = "not_member" | "not_owned" | "paused" | "wrong_reach";
 export interface HandoffComputer {
-	/** The computer's own principal; `null` when it is only a key label. */
+	/**
+	 * The computer's own principal. Always set since 29 Nov 2026: a key
+	 * label is no computer (it is the agent's `lastSeenOn`). Kept nullable
+	 * for the readers typed against the older shape.
+	 */
 	agentUserId: string | null;
 	name: string;
 	/**
 	 * Whose computer it is (`users.computer_belongs_to`, 0388): `person`,
-	 * `agent` or `shared`. `null` when the computer is only a key label (no
-	 * principal holds the fact).
+	 * `agent` or `shared`. `null` on a row written before 0388.
 	 */
 	belongsTo: ComputerBelongsTo | null;
 }
@@ -27522,7 +27538,15 @@ export interface HandoffAgent {
 	agentUserId: string;
 	name: string | null;
 	agentType: string | null;
+	/** The computer it runs on (`host_user_id`); null = it runs on none. */
 	computer: HandoffComputer | null;
+	/**
+	 * Where its key was last seen: the computer name that key carries
+	 * (`api_keys.instance_label`, without `.local`). Something a client sent,
+	 * not where it runs — never a computer of the roster. null = never seen,
+	 * or the key named no computer.
+	 */
+	lastSeenOn: string | null;
 	reach: AgentReach;
 	/** What `route()` admits when a hand-off NAMES this agent for you. */
 	canTakeYourWork: boolean;
@@ -27583,6 +27607,22 @@ export interface SetAgentJobResult {
 	role: string | null;
 	name: string;
 	seat: string | null;
+}
+/**
+ * The computers an agent may be moved onto, for a person who may move it
+ * (its owner or a pod admin): its person's computers, minus the one it is
+ * on. `null` = the agent is not one the caller may move.
+ */
+export interface AgentMoveTargets {
+	/** The computer it runs on now; null = none. */
+	current: {
+		id: string;
+		name: string;
+	} | null;
+	computers: Array<{
+		id: string;
+		name: string;
+	}>;
 }
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
@@ -32897,6 +32937,30 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				viewerCanDisconnect: boolean;
 			}[];
 		}>;
+		move: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string;
+				computerId: string;
+			};
+			meta: object;
+			output: {
+				agentUserId: string;
+				clippedKeys: number;
+				computer: {
+					id: string;
+					name: string;
+				};
+				fromComputerId: string | null;
+				moved: boolean;
+			};
+		}>;
+		moveTargets: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				agentUserId: string;
+			};
+			meta: object;
+			output: AgentMoveTargets;
+		}>;
 		remove: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId: string;
@@ -34003,7 +34067,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		decideDeviceRequest: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentActions?: {
-					action: "add" | "reconnect" | "skip";
+					action: "add" | "move" | "reconnect" | "skip";
 					agentId?: string | null | undefined;
 					agentType: string;
 					role?: string | null | undefined;
