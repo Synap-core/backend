@@ -382,6 +382,49 @@ describe("design.apply writes through the governed entity door", () => {
   });
 });
 
+describe("design.apply answers with the design's real link", () => {
+  // The address an agent hands a person is the pod's own public link, which
+  // sends a signed-in person to pod admin: never a Design app or devbox host
+  // (an agent once handed out the devbox address a skill had taught it).
+  it("applied, revised and created each carry `${PUBLIC_URL}/open/<designId>`", async () => {
+    const before = process.env.PUBLIC_URL;
+    process.env.PUBLIC_URL = "https://pod.example.com/";
+    try {
+      const applied = await applyDesign(ctx, {
+        designId: "d1",
+        baseUpdatedAt: UPDATED,
+        ops: [addText],
+      });
+      expect(applied).toMatchObject({
+        status: "applied",
+        link: "https://pod.example.com/open/d1",
+      });
+
+      h.designRows = [design({ "design-status": "approved" })];
+      const revised = await applyDesign(ctx, {
+        designId: "d1",
+        baseUpdatedAt: UPDATED,
+        ops: [addText],
+      });
+      expect(revised).toMatchObject({
+        status: "revised",
+        link: "https://pod.example.com/open/new-design",
+      });
+
+      const created = await applyDesign(ctx, {
+        ops: [{ op: "create_design", title: "Settings" }],
+      });
+      expect(created).toMatchObject({
+        status: "created",
+        link: "https://pod.example.com/open/new-design",
+      });
+    } finally {
+      if (before === undefined) delete process.env.PUBLIC_URL;
+      else process.env.PUBLIC_URL = before;
+    }
+  });
+});
+
 describe("no catalog installed: an error, never an empty catalog", () => {
   it("design.catalog and design.apply refuse, naming how to install it; design.read still reads, and says so", async () => {
     h.catalogRows = [];
