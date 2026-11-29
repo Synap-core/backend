@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const mocks = vi.hoisted(() => ({
   update: vi.fn(),
@@ -14,21 +15,24 @@ const mocks = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: { update: mocks.update },
-  chatTurns: {
-    id: "chat_turns.id",
-    status: "chat_turns.status",
-    startedAt: "chat_turns.started_at",
-    error: "chat_turns.error",
-    completedAt: "chat_turns.completed_at",
-  },
-  and: mocks.and,
-  eq: mocks.eq,
-  drizzleSql: mocks.drizzleSql,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { update: mocks.update },
+    chatTurns: {
+      id: "chat_turns.id",
+      status: "chat_turns.status",
+      startedAt: "chat_turns.started_at",
+      error: "chat_turns.error",
+      completedAt: "chat_turns.completed_at",
+    },
+    and: mocks.and,
+    eq: mocks.eq,
+    drizzleSql: mocks.drizzleSql,
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ debug: vi.fn(), error: vi.fn(), info: vi.fn() }),
 }));
 

@@ -17,6 +17,7 @@
  *   - a `replaces` link must NOT fire.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 const insertValues = vi.fn();
@@ -80,7 +81,8 @@ function readEqs(where: WhereFn): Record<string, unknown> {
 }
 
 vi.mock("@synap/events", () => ({ getBoss: () => ({ send: bossSend }) }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -88,81 +90,83 @@ vi.mock("@synap-core/core", () => ({
     debug: vi.fn(),
   }),
 }));
-vi.mock("@synap/database", () => ({
-  // The pod-wide branch answers to the event's PERSON (decision 782c862e):
-  // the event actor alone here, no person lookup consuming select results.
-  actorsOfSamePerson: async (_db: unknown, id: string) => [id],
-  personsOfOwners: async () => new Map(),
-  podWideAutomationAnswersTo: () => ({}),
-  db: {
-    query: {
-      focusSessions: {
-        findFirst: (args: {
-          where: WhereFn;
-          columns: Record<string, true>;
-        }) => {
-          if (!args.columns.projectId) return Promise.resolve(null);
-          const { id } = readEqs(args.where);
-          return Promise.resolve(
-            typeof id === "string" && id in sessionProject
-              ? { projectId: sessionProject[id] }
-              : null
-          );
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The pod-wide branch answers to the event's PERSON (decision 782c862e):
+    // the event actor alone here, no person lookup consuming select results.
+    actorsOfSamePerson: async (_db: unknown, id: string) => [id],
+    personsOfOwners: async () => new Map(),
+    podWideAutomationAnswersTo: () => ({}),
+    db: {
+      query: {
+        focusSessions: {
+          findFirst: (args: {
+            where: WhereFn;
+            columns: Record<string, true>;
+          }) => {
+            if (!args.columns.projectId) return Promise.resolve(null);
+            const { id } = readEqs(args.where);
+            return Promise.resolve(
+              typeof id === "string" && id in sessionProject
+                ? { projectId: sessionProject[id] }
+                : null
+            );
+          },
         },
-      },
-      links: { findMany: () => Promise.resolve([]) },
-      relations: {
-        findMany: (args: { where: WhereFn }) => {
-          relationsFindMany(args);
-          if (relationsThrows)
-            return Promise.reject(new Error("connection reset"));
-          const eqs = readEqs(args.where);
-          const targets = membership[eqs.sourceEntityId as string] ?? [];
-          // The predicate must name the membership edge, not any relation.
-          if (eqs.type !== "belongs_to_project") return Promise.resolve([]);
-          return Promise.resolve(targets.map((t) => ({ targetEntityId: t })));
+        links: { findMany: () => Promise.resolve([]) },
+        relations: {
+          findMany: (args: { where: WhereFn }) => {
+            relationsFindMany(args);
+            if (relationsThrows)
+              return Promise.reject(new Error("connection reset"));
+            const eqs = readEqs(args.where);
+            const targets = membership[eqs.sourceEntityId as string] ?? [];
+            // The predicate must name the membership edge, not any relation.
+            if (eqs.type !== "belongs_to_project") return Promise.resolve([]);
+            return Promise.resolve(targets.map((t) => ({ targetEntityId: t })));
+          },
         },
-      },
-      channels: {
-        findFirst: (args: { where: WhereFn }) => {
-          const { id } = readEqs(args.where);
-          return Promise.resolve(
-            typeof id === "string" && id in channelProject
-              ? { projectId: channelProject[id] }
-              : undefined
-          );
+        channels: {
+          findFirst: (args: { where: WhereFn }) => {
+            const { id } = readEqs(args.where);
+            return Promise.resolve(
+              typeof id === "string" && id in channelProject
+                ? { projectId: channelProject[id] }
+                : undefined
+            );
+          },
         },
+        proposals: { findFirst: () => Promise.resolve(undefined) },
       },
-      proposals: { findFirst: () => Promise.resolve(undefined) },
+      select: () => {
+        const result = selectResults[selectCall] ?? [];
+        selectCall += 1;
+        return makeThenable(result);
+      },
+      insert: () => makeThenable([{ id: "run-1" }]),
+      update: () => makeThenable(undefined),
     },
-    select: () => {
-      const result = selectResults[selectCall] ?? [];
-      selectCall += 1;
-      return makeThenable(result);
+    eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
+    and: (...args: unknown[]) => ({ op: "and", args }),
+    or: (...args: unknown[]) => ({ op: "or", args }),
+    isNull: (col: unknown) => ({ op: "isNull", col }),
+    inArray: (col: unknown, vals: unknown) => ({ op: "inArray", col, vals }),
+    drizzleSql: () => ({}),
+    automations: {
+      id: "id",
+      workspaceId: "workspace_id",
+      createdBy: "created_by",
+      runCount: 0,
     },
-    insert: () => makeThenable([{ id: "run-1" }]),
-    update: () => makeThenable(undefined),
-  },
-  eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
-  and: (...args: unknown[]) => ({ op: "and", args }),
-  or: (...args: unknown[]) => ({ op: "or", args }),
-  isNull: (col: unknown) => ({ op: "isNull", col }),
-  inArray: (col: unknown, vals: unknown) => ({ op: "inArray", col, vals }),
-  drizzleSql: () => ({}),
-  automations: {
-    id: "id",
-    workspaceId: "workspace_id",
-    createdBy: "created_by",
-    runCount: 0,
-  },
-  automationRuns: {},
-  automationClaims: { id: "id" },
-  playbookAutomations: {},
-  skills: {},
-  workspaceMembers: { workspaceId: "ws_member_workspace_id", userId: "uid" },
-  workspaces: { id: "ws_id", settings: "settings" },
-  BELONGS_TO_PROJECT: "belongs_to_project",
-}));
+    automationRuns: {},
+    automationClaims: { id: "id" },
+    playbookAutomations: {},
+    skills: {},
+    workspaceMembers: { workspaceId: "ws_member_workspace_id", userId: "uid" },
+    workspaces: { id: "ws_id", settings: "settings" },
+    BELONGS_TO_PROJECT: "belongs_to_project",
+  })
+);
 
 const { handleAutomationTriggerMatch } =
   await import("./automation-trigger-matcher.js");

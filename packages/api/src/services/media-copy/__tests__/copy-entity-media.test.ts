@@ -6,6 +6,7 @@
  * write, never on a proposal.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const state = vi.hoisted(() => ({
   row: undefined as Record<string, unknown> | undefined,
@@ -16,55 +17,60 @@ const state = vi.hoisted(() => ({
   dead: new Set<string>(),
 }));
 
-vi.mock("@synap/database", () => {
-  const chain = (result: () => unknown[]) => {
-    const c: Record<string, unknown> = {};
-    for (const m of ["from", "leftJoin", "where"]) c[m] = () => c;
-    c.limit = async () => result();
-    c.for = async () => result();
-    return c;
-  };
-  const tx = {
-    // The locked row: the test's systemData; properties default to the row's.
-    select: () =>
-      chain(() =>
-        state.locked
-          ? [
-              {
-                properties: state.row?.properties,
-                documentId: state.row?.documentId ?? null,
-                ...state.locked,
-              },
-            ]
-          : []
-      ),
-    update: () => ({
-      set: (v: unknown) => {
-        state.sets.push(v);
-        return { where: async () => undefined };
-      },
-    }),
-  };
-  return {
-    db: {
-      select: () => chain(() => (state.row ? [state.row] : [])),
-      transaction: async (fn: (t: typeof tx) => Promise<void>) => fn(tx),
-    },
-    eq: () => ({}),
-    and: () => ({}),
-    isNull: () => ({}),
-    drizzleSql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
-      sql: strings.join("?"),
-      values,
-    }),
-    entities: { systemData: "entities.system_data" },
-    profiles: {},
-    eventRepository: {},
-    EntityBodyService: class {
-      deleteBody = state.deleteBody;
-    },
-  };
-});
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      const chain = (result: () => unknown[]) => {
+        const c: Record<string, unknown> = {};
+        for (const m of ["from", "leftJoin", "where"]) c[m] = () => c;
+        c.limit = async () => result();
+        c.for = async () => result();
+        return c;
+      };
+      const tx = {
+        // The locked row: the test's systemData; properties default to the row's.
+        select: () =>
+          chain(() =>
+            state.locked
+              ? [
+                  {
+                    properties: state.row?.properties,
+                    documentId: state.row?.documentId ?? null,
+                    ...state.locked,
+                  },
+                ]
+              : []
+          ),
+        update: () => ({
+          set: (v: unknown) => {
+            state.sets.push(v);
+            return { where: async () => undefined };
+          },
+        }),
+      };
+      return {
+        db: {
+          select: () => chain(() => (state.row ? [state.row] : [])),
+          transaction: async (fn: (t: typeof tx) => Promise<void>) => fn(tx),
+        },
+        eq: () => ({}),
+        and: () => ({}),
+        isNull: () => ({}),
+        drizzleSql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
+          sql: strings.join("?"),
+          values,
+        }),
+        entities: { systemData: "entities.system_data" },
+        profiles: {},
+        eventRepository: {},
+        EntityBodyService: class {
+          deleteBody = state.deleteBody;
+        },
+      };
+    })()
+  )
+);
 // Copy-document liveness: every id is alive unless the test marks it dead.
 vi.mock("../live-documents.js", () => ({
   liveDocumentIds: async (ids: string[]) =>

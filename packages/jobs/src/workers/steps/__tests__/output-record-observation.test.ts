@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * The `record_observation` output step: an outside fact read off this run's
@@ -26,34 +27,36 @@ const { resolveDecisionMock, safePublicFetchMock, insertChannelMessageMock } =
     insertChannelMessageMock: vi.fn(async () => ({ id: "msg-1" })),
   }));
 
-vi.mock("@synap/database", () => ({
-  db: { select: vi.fn(), update: vi.fn(), insert: vi.fn() },
-  eq: vi.fn(),
-  and: vi.fn(),
-  or: vi.fn(),
-  isNull: vi.fn(),
-  desc: vi.fn(),
-  automations: {},
-  entities: {},
-  users: {},
-  channels: {},
-  notifications: {},
-  focusSessions: {},
-  playbookEnrollments: {},
-  relations: {},
-  drizzleSql: vi.fn(),
-  EntityRepository: class {},
-  EntityBodyService: class {},
-  materializeEntity: vi.fn(),
-  eventRepository: {},
-  insertChannelMessage: insertChannelMessageMock,
-  ChannelRepository: class {},
-  proposals: {},
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: vi.fn(),
-  automationStepRuns: {},
-  verifyPermission: vi.fn(),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { select: vi.fn(), update: vi.fn(), insert: vi.fn() },
+    eq: vi.fn(),
+    and: vi.fn(),
+    or: vi.fn(),
+    isNull: vi.fn(),
+    desc: vi.fn(),
+    automations: {},
+    entities: {},
+    users: {},
+    channels: {},
+    notifications: {},
+    focusSessions: {},
+    playbookEnrollments: {},
+    relations: {},
+    drizzleSql: vi.fn(),
+    EntityRepository: class {},
+    EntityBodyService: class {},
+    materializeEntity: vi.fn(),
+    eventRepository: {},
+    insertChannelMessage: insertChannelMessageMock,
+    ChannelRepository: class {},
+    proposals: {},
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: vi.fn(),
+    automationStepRuns: {},
+    verifyPermission: vi.fn(),
+  })
+);
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: resolveDecisionMock,
 }));
@@ -75,7 +78,8 @@ vi.mock("../../capability-dispatch.js", () => ({
 vi.mock("../../automation-executor-logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 

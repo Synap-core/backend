@@ -1,100 +1,109 @@
 import { describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Fully mock @synap/database so pure-helper unit tests never open a DB
  * connection. pickMergeWinner / buildPropertyUnion reimplemented here with the
  * same semantics as EntityMergeService (SSOT is unit-tested in @synap/database).
  */
-vi.mock("@synap/database", () => {
-  function isEmpty(value: unknown): boolean {
-    if (value === null || value === undefined) return true;
-    if (typeof value === "string" && value.trim() === "") return true;
-    return false;
-  }
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      function isEmpty(value: unknown): boolean {
+        if (value === null || value === undefined) return true;
+        if (typeof value === "string" && value.trim() === "") return true;
+        return false;
+      }
 
-  function countNonEmpty(props: Record<string, unknown>): number {
-    return Object.values(props).filter((v) => !isEmpty(v)).length;
-  }
+      function countNonEmpty(props: Record<string, unknown>): number {
+        return Object.values(props).filter((v) => !isEmpty(v)).length;
+      }
 
-  return {
-    db: {},
-    entities: {},
-    entityVectors: {},
-    proposals: {},
-    insertPendingProposal: vi.fn(async () => ({
-      proposal: { id: "proposal-1" },
-      deduped: false,
-    })),
-    eq: vi.fn(),
-    and: vi.fn(),
-    isNull: vi.fn(),
-    inArray: vi.fn(),
-    gte: vi.fn(),
-    lt: vi.fn(),
-    desc: vi.fn(),
-    drizzleSql: vi.fn(),
-    ProposalStatus: { PENDING: "pending" },
-    pickMergeWinner: (
-      a: {
-        id: string;
-        createdAt: Date;
-        properties: Record<string, unknown>;
-        title: string | null;
-      },
-      b: {
-        id: string;
-        createdAt: Date;
-        properties: Record<string, unknown>;
-        title: string | null;
-      }
-    ) => {
-      const ac = countNonEmpty(a.properties);
-      const bc = countNonEmpty(b.properties);
-      if (ac !== bc) {
-        return ac > bc
-          ? { winnerId: a.id, loserId: b.id, reason: "props" }
-          : { winnerId: b.id, loserId: a.id, reason: "props" };
-      }
-      if (a.createdAt.getTime() !== b.createdAt.getTime()) {
-        return a.createdAt.getTime() < b.createdAt.getTime()
-          ? { winnerId: a.id, loserId: b.id, reason: "older" }
-          : { winnerId: b.id, loserId: a.id, reason: "older" };
-      }
-      return a.id < b.id
-        ? { winnerId: a.id, loserId: b.id, reason: "id" }
-        : { winnerId: b.id, loserId: a.id, reason: "id" };
-    },
-    buildPropertyUnion: (
-      winnerProps: Record<string, unknown>,
-      loserProps: Record<string, unknown>
-    ) => {
-      const merged = { ...winnerProps };
-      const filled: string[] = [];
-      const conflicts: Array<{
-        key: string;
-        winnerValue: unknown;
-        loserValue: unknown;
-      }> = [];
-      for (const [key, loserValue] of Object.entries(loserProps)) {
-        if (isEmpty(loserValue)) continue;
-        const winnerValue = winnerProps[key];
-        if (isEmpty(winnerValue)) {
-          merged[key] = loserValue;
-          filled.push(key);
-        } else if (JSON.stringify(winnerValue) !== JSON.stringify(loserValue)) {
-          conflicts.push({ key, winnerValue, loserValue });
-        }
-      }
-      return { merged, filled, conflicts };
-    },
-  };
-});
+      return {
+        db: {},
+        entities: {},
+        entityVectors: {},
+        proposals: {},
+        insertPendingProposal: vi.fn(async () => ({
+          proposal: { id: "proposal-1" },
+          deduped: false,
+        })),
+        eq: vi.fn(),
+        and: vi.fn(),
+        isNull: vi.fn(),
+        inArray: vi.fn(),
+        gte: vi.fn(),
+        lt: vi.fn(),
+        desc: vi.fn(),
+        drizzleSql: vi.fn(),
+        ProposalStatus: { PENDING: "pending" },
+        pickMergeWinner: (
+          a: {
+            id: string;
+            createdAt: Date;
+            properties: Record<string, unknown>;
+            title: string | null;
+          },
+          b: {
+            id: string;
+            createdAt: Date;
+            properties: Record<string, unknown>;
+            title: string | null;
+          }
+        ) => {
+          const ac = countNonEmpty(a.properties);
+          const bc = countNonEmpty(b.properties);
+          if (ac !== bc) {
+            return ac > bc
+              ? { winnerId: a.id, loserId: b.id, reason: "props" }
+              : { winnerId: b.id, loserId: a.id, reason: "props" };
+          }
+          if (a.createdAt.getTime() !== b.createdAt.getTime()) {
+            return a.createdAt.getTime() < b.createdAt.getTime()
+              ? { winnerId: a.id, loserId: b.id, reason: "older" }
+              : { winnerId: b.id, loserId: a.id, reason: "older" };
+          }
+          return a.id < b.id
+            ? { winnerId: a.id, loserId: b.id, reason: "id" }
+            : { winnerId: b.id, loserId: a.id, reason: "id" };
+        },
+        buildPropertyUnion: (
+          winnerProps: Record<string, unknown>,
+          loserProps: Record<string, unknown>
+        ) => {
+          const merged = { ...winnerProps };
+          const filled: string[] = [];
+          const conflicts: Array<{
+            key: string;
+            winnerValue: unknown;
+            loserValue: unknown;
+          }> = [];
+          for (const [key, loserValue] of Object.entries(loserProps)) {
+            if (isEmpty(loserValue)) continue;
+            const winnerValue = winnerProps[key];
+            if (isEmpty(winnerValue)) {
+              merged[key] = loserValue;
+              filled.push(key);
+            } else if (
+              JSON.stringify(winnerValue) !== JSON.stringify(loserValue)
+            ) {
+              conflicts.push({ key, winnerValue, loserValue });
+            }
+          }
+          return { merged, filled, conflicts };
+        },
+      };
+    })()
+  )
+);
 
 vi.mock("@synap/events", () => ({
   emitSideEffects: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     debug: vi.fn(),
     info: vi.fn(),

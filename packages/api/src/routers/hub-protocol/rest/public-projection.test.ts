@@ -16,6 +16,7 @@
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -27,57 +28,62 @@ const { findFirstMock, limitMock, whereMock } = vi.hoisted(() => ({
   whereMock: vi.fn(),
 }));
 
-vi.mock("@synap/database", () => {
-  // A chainable select() builder whose terminal .limit() resolves mocked rows.
-  const makeSelectChain = () => {
-    const chain: Record<string, unknown> = {};
-    chain.from = () => chain;
-    chain.innerJoin = () => chain;
-    chain.where = whereMock;
-    return chain;
-  };
-  return {
-    db: {
-      query: { workspaces: { findFirst: findFirstMock } },
-      select: () => makeSelectChain(),
-    },
-    entities: {
-      id: "e.id",
-      title: "e.title",
-      preview: "e.preview",
-      properties: "e.props",
-      deletedAt: "e.deletedAt",
-      workspaceId: "e.ws",
-    },
-    entityFacets: {
-      workspaceId: "f.ws",
-      profileId: "f.pid",
-      entityId: "f.eid",
-      properties: "f.props",
-      deletedAt: "f.deletedAt",
-    },
-    profiles: {
-      id: "p.id",
-      slug: "p.slug",
-      scope: "p.scope",
-      roleCategory: "p.roleCategory",
-      workspaceId: "p.ws",
-    },
-    drizzleSql: (strings: TemplateStringsArray, ...v: unknown[]) => ({
-      op: "sql",
-      strings,
-      v,
-    }),
-    WORKSPACE_MEMBERSHIP_ROLE_CATEGORY: "workspace-membership",
-    workspaces: { id: "w.id" },
-    eq: (a: unknown, b: unknown) => ({ op: "eq", a, b }),
-    and: (...c: unknown[]) => ({ op: "and", c }),
-    or: (...c: unknown[]) => ({ op: "or", c }),
-    inArray: (a: unknown, b: unknown) => ({ op: "inArray", a, b }),
-    isNull: (a: unknown) => ({ op: "isNull", a }),
-    ilike: (a: unknown, b: unknown) => ({ op: "ilike", a, b }),
-  };
-});
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      // A chainable select() builder whose terminal .limit() resolves mocked rows.
+      const makeSelectChain = () => {
+        const chain: Record<string, unknown> = {};
+        chain.from = () => chain;
+        chain.innerJoin = () => chain;
+        chain.where = whereMock;
+        return chain;
+      };
+      return {
+        db: {
+          query: { workspaces: { findFirst: findFirstMock } },
+          select: () => makeSelectChain(),
+        },
+        entities: {
+          id: "e.id",
+          title: "e.title",
+          preview: "e.preview",
+          properties: "e.props",
+          deletedAt: "e.deletedAt",
+          workspaceId: "e.ws",
+        },
+        entityFacets: {
+          workspaceId: "f.ws",
+          profileId: "f.pid",
+          entityId: "f.eid",
+          properties: "f.props",
+          deletedAt: "f.deletedAt",
+        },
+        profiles: {
+          id: "p.id",
+          slug: "p.slug",
+          scope: "p.scope",
+          roleCategory: "p.roleCategory",
+          workspaceId: "p.ws",
+        },
+        drizzleSql: (strings: TemplateStringsArray, ...v: unknown[]) => ({
+          op: "sql",
+          strings,
+          v,
+        }),
+        WORKSPACE_MEMBERSHIP_ROLE_CATEGORY: "workspace-membership",
+        workspaces: { id: "w.id" },
+        eq: (a: unknown, b: unknown) => ({ op: "eq", a, b }),
+        and: (...c: unknown[]) => ({ op: "and", c }),
+        or: (...c: unknown[]) => ({ op: "or", c }),
+        inArray: (a: unknown, b: unknown) => ({ op: "inArray", a, b }),
+        isNull: (a: unknown) => ({ op: "isNull", a }),
+        ilike: (a: unknown, b: unknown) => ({ op: "ilike", a, b }),
+      };
+    })()
+  )
+);
 
 vi.mock("./_shared.js", () => ({
   // Considered fallback (total-mock-missing-export ratchet): `importOriginal`

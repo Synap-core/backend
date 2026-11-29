@@ -6,6 +6,7 @@
  * nothing and says why.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   rows: new Map<string, any>(),
@@ -15,19 +16,22 @@ const h = vi.hoisted(() => ({
   failOnce: new Set<string>(),
   queueDown: false,
 }));
-vi.mock("@synap/database", () => ({
-  db: {},
-  claimInboundDelivery: async (_db: unknown, id: string) =>
-    h.rows.get(id) ?? null,
-  settleInboundDelivery: async (_db: unknown, id: string, r: any) => {
-    h.settled.push({ id, ...r });
-    const row = h.rows.get(id);
-    if (row) row.delivered = r.delivered;
-  },
-  listDueInboundDeliveries: async () => [...h.rows.keys()],
-  pruneInboundDeliveries: async () => 0,
-}));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {},
+    claimInboundDelivery: async (_db: unknown, id: string) =>
+      h.rows.get(id) ?? null,
+    settleInboundDelivery: async (_db: unknown, id: string, r: any) => {
+      h.settled.push({ id, ...r });
+      const row = h.rows.get(id);
+      if (row) row.delivered = r.delivered;
+    },
+    listDueInboundDeliveries: async () => [...h.rows.keys()],
+    pruneInboundDeliveries: async () => 0,
+  })
+);
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("../side-effects.js", () => ({

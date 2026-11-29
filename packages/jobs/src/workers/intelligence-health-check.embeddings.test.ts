@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * PINS THE OPERATOR-ALERT CHAIN for degraded RECALL.
@@ -32,21 +33,24 @@ const mocks = vi.hoisted(() => ({
   and: vi.fn((...a: unknown[]) => ({ and: a })),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    query: { intelligenceServices: { findMany: mocks.findMany } },
-    update: mocks.update,
-  },
-  intelligenceServices: {
-    id: "id",
-    status: "status",
-    enabled: "enabled",
-  },
-  eq: mocks.eq,
-  and: mocks.and,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { intelligenceServices: { findMany: mocks.findMany } },
+      update: mocks.update,
+    },
+    intelligenceServices: {
+      id: "id",
+      status: "status",
+      enabled: "enabled",
+    },
+    eq: mocks.eq,
+    and: mocks.and,
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     debug: vi.fn(),
     warn: vi.fn(),

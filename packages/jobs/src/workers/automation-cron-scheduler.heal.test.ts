@@ -29,6 +29,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 const updateSet = vi.fn();
@@ -80,7 +81,8 @@ vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: bossSend }),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -89,37 +91,39 @@ vi.mock("@synap-core/core", () => ({
   }),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: (...args: unknown[]) => selectSpy(...args),
-    insert: () => makeThenable([{ id: "run-1" }]),
-    update: () => makeThenable(undefined),
-  },
-  // Operators return inspectable markers so the predicate SHAPE is assertable
-  // (same technique as automation-trigger-matcher.pod-wide.test.ts).
-  eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
-  and: (...args: unknown[]) => ({ op: "and", args }),
-  lte: (col: unknown, val: unknown) => ({ op: "lte", col, val }),
-  isNull: (col: unknown) => ({ op: "isNull", col }),
-  drizzleSql: () => ({}),
-  automations: {
-    id: "id",
-    status: "status",
-    triggerType: "trigger_type",
-    nextRunAt: "next_run_at",
-    triggerConfig: "trigger_config",
-    runCount: 0,
-  },
-  automationRuns: { id: "id" },
-  // The status door: recorded like a raw write, its CAS left to its own test.
-  setAutomationStatus: async (
-    _db: unknown,
-    input: { to: string; set?: Record<string, unknown> }
-  ) => {
-    updateSet({ ...input.set, status: input.to });
-    return [];
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: (...args: unknown[]) => selectSpy(...args),
+      insert: () => makeThenable([{ id: "run-1" }]),
+      update: () => makeThenable(undefined),
+    },
+    // Operators return inspectable markers so the predicate SHAPE is assertable
+    // (same technique as automation-trigger-matcher.pod-wide.test.ts).
+    eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
+    and: (...args: unknown[]) => ({ op: "and", args }),
+    lte: (col: unknown, val: unknown) => ({ op: "lte", col, val }),
+    isNull: (col: unknown) => ({ op: "isNull", col }),
+    drizzleSql: () => ({}),
+    automations: {
+      id: "id",
+      status: "status",
+      triggerType: "trigger_type",
+      nextRunAt: "next_run_at",
+      triggerConfig: "trigger_config",
+      runCount: 0,
+    },
+    automationRuns: { id: "id" },
+    // The status door: recorded like a raw write, its CAS left to its own test.
+    setAutomationStatus: async (
+      _db: unknown,
+      input: { to: string; set?: Record<string, unknown> }
+    ) => {
+      updateSet({ ...input.set, status: input.to });
+      return [];
+    },
+  })
+);
 
 const { handleAutomationCronScheduler } =
   await import("./automation-cron-scheduler.js");

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * onboarding-milestones sends the start's milestones to the CP (plan §5, A9).
@@ -24,27 +25,32 @@ const h = vi.hoisted(() => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("@synap/database", () => ({
-  readControlPlaneLink: async () => h.link,
-  readOnboardingMilestonesSharing: async () => h.sharing,
-  readOnboardingMilestoneFacts: async () => h.facts,
-  readOnboardingMilestonesSync: async () => h.sync,
-  recordOnboardingMilestonesSent: async (digest: string) => {
-    h.sent.push(digest);
-    h.sync = { digest };
-  },
-  podCpAuthHeaders: async (opts: unknown) => {
-    h.authCalls.push(opts);
-    return h.via === "pod-jwt"
-      ? {
-          via: "pod-jwt",
-          headers: { Authorization: "Bearer pod-signed" },
-          bearer: "pod-signed",
-        }
-      : { via: "internal-key", headers: { "X-Internal-Key": "fleet" } };
-  },
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    readControlPlaneLink: async () => h.link,
+    readOnboardingMilestonesSharing: async () => h.sharing,
+    readOnboardingMilestoneFacts: async () => h.facts,
+    readOnboardingMilestonesSync: async () => h.sync,
+    recordOnboardingMilestonesSent: async (digest: string) => {
+      h.sent.push(digest);
+      h.sync = { digest };
+    },
+    podCpAuthHeaders: async (opts: unknown) => {
+      h.authCalls.push(opts);
+      return h.via === "pod-jwt"
+        ? {
+            via: "pod-jwt",
+            headers: { Authorization: "Bearer pod-signed" },
+            bearer: "pod-signed",
+          }
+        : { via: "internal-key", headers: { "X-Internal-Key": "fleet" } };
+    },
+  })
+);
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
+  createLogger: () => h.logger,
 }));
-vi.mock("@synap-core/core", () => ({ createLogger: () => h.logger }));
 
 const fetchMock = vi.fn();
 
