@@ -69,10 +69,10 @@ export function typeOptions(
  * listed folded into that computer (the same machine, read once). A type:
  * every holder of it, and a hosted agent keeps its row under no computer.
  */
-export function shownHolders(
-  holders: readonly AccessMatrixHolder[],
+export function shownHolders<H extends AccessMatrixHolder>(
+  holders: readonly H[],
   type: HolderKind | null
-): AccessMatrixHolder[] {
+): H[] {
   if (type) return holders.filter((h) => h.kind === type);
   const computers = new Set(
     holders.filter((h) => h.kind === "computer").map((h) => h.id)
