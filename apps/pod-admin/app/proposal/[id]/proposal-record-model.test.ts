@@ -869,3 +869,52 @@ describe("proposedRecord — a card whose renderer is an HTML page", () => {
     expect(f.before).toMatchObject({ kind: "page", html: "<p>old</p>" });
   });
 });
+
+/*
+ * A playbook update listed every stage, four of seven word for word (proposal
+ * d254a96f, "Repo cleanup", founder 29 Nov 2026): a change to the same value
+ * is not a change.
+ */
+describe("proposedRecord — a change to the same value is not drawn", () => {
+  it("lists only the stages whose text changed", () => {
+    const record = proposedRecord({
+      action: "update",
+      targetName: "Repo cleanup",
+      kind: "playbook",
+      changes: [
+        {
+          path: "stages.scope",
+          label: "Scope the repo",
+          operation: "update",
+          before: "Read the repo's landing rule.",
+          after: "Read the repo's landing rule. Start from the finding.",
+        },
+        {
+          path: "stages.classify",
+          label: "Classify with evidence",
+          operation: "update",
+          before: "Run the classifier.",
+          after: "Run the classifier.",
+        },
+      ],
+    });
+    expect(record?.fields.map((f) => f.label)).toEqual(["Scope the repo"]);
+  });
+
+  it("a value set for the first time is still a change", () => {
+    const record = proposedRecord({
+      action: "update",
+      targetName: "Repo cleanup",
+      kind: "playbook",
+      changes: [
+        {
+          path: "description",
+          label: "Description",
+          operation: "update",
+          after: "Clean every branch.",
+        },
+      ],
+    });
+    expect(record?.fields.map((f) => f.label)).toEqual(["Description"]);
+  });
+});

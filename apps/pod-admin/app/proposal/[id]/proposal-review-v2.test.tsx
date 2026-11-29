@@ -1217,3 +1217,109 @@ describe("a lifecycle move reads as the move", () => {
     );
   });
 });
+
+/*
+ * Founder, 29 Nov 2026: a session update (the most common proposal) drew
+ * "Criteria" and "ExpectedOutputs" as raw arrays and "Complete output:
+ * pull-request". The row is a real `focus_session/update`'s shape.
+ */
+function sessionUpdate() {
+  const id = "2224a34e-2e05-4b09-9e13-adb611258a81";
+  const base = personCreate(null);
+  const was = {
+    criteria: [
+      { key: "kept", statement: "Typecheck passes", check: { kind: "judge" } },
+      {
+        key: "gone",
+        statement: "Screenshots attached",
+        check: { kind: "judge" },
+      },
+    ],
+    expectedOutputs: [{ key: "pull-request", label: "Backend PR #1420" }],
+  };
+  const payload = {
+    id,
+    sessionName: "Words lane: shared words follow-ups",
+    currentStage: "pr-opened",
+    completeOutput: "pull-request",
+    criteria: [
+      was.criteria[0],
+      {
+        key: "new",
+        statement: "The refused word lives in the vocabulary",
+        check: { kind: "judge" },
+      },
+    ],
+    expectedOutputs: [
+      {
+        key: "commit-browser-61dbf0a6",
+        kind: "commit",
+        label: "browser@61dbf0a6 refactor(settings): switch words",
+        ref: { url: "https://github.com/Synap-core/browser/commit/61dbf0a6" },
+      },
+    ],
+  };
+  return {
+    ...base,
+    targetType: "focus_session",
+    targetId: id,
+    targetName: "Words lane: shared words follow-ups",
+    proposalType: "update",
+    governanceReason: null,
+    before: was,
+    data: { data: payload, changeType: "update", targetType: "focus_session" },
+    request: {
+      targetType: "focus_session",
+      targetId: id,
+      changeType: "update",
+      data: payload,
+    },
+    review: {
+      changes: [
+        {
+          path: "criteria",
+          label: "Criteria",
+          operation: "update",
+          after: payload.criteria,
+        },
+        {
+          path: "expectedOutputs",
+          label: "ExpectedOutputs",
+          operation: "update",
+          after: payload.expectedOutputs,
+        },
+        {
+          path: "completeOutput",
+          label: "CompleteOutput",
+          operation: "update",
+          after: "pull-request",
+        },
+      ],
+    },
+  };
+}
+
+describe("a session update reads as what it changes", () => {
+  it("draws the step, what it marks done, the outputs and criteria it adds or drops", () => {
+    state.proposal = sessionUpdate();
+    const html = render();
+    const view = html.slice(html.indexOf("data-session-update"));
+    const seen = text(view);
+    expect(seen).toContain("Pr opened");
+    expect(seen).toContain("Backend PR #1420");
+    expect(view).toContain('data-session-output="commit-browser-61dbf0a6"');
+    expect(view).toContain(
+      'href="https://github.com/Synap-core/browser/commit/61dbf0a6"'
+    );
+    expect(view).toMatch(/data-session-criterion="new" data-change="added"/);
+    expect(view).toMatch(/data-session-criterion="gone" data-change="removed"/);
+    // The criterion kept as it was is counted, not repeated.
+    expect(view).not.toContain('data-session-criterion="kept"');
+    // Never the payload's machine words or a raw array.
+    const page = text(html);
+    expect(page).not.toMatch(
+      /ExpectedOutputs|CompleteOutput|pull-request|"key"/
+    );
+    expect(html).not.toContain("data-proposed-record");
+  });
+});
