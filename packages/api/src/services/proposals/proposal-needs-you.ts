@@ -89,7 +89,10 @@ export async function classifyPendingProposals(
   // The sessions' agent events, read in ONE grouped pass and joined in: read
   // per session they decompressed the events hypertable once each.
   const clocks = sessionAgentEventClocks("focus_sessions", sessionIds);
-  const [waits, sessions, snoozes] = await Promise.all([
+  // The open-PR fact needs only the ids, so it is read beside the rest (a
+  // shared read starts once every consumer asked: asking early starts it
+  // early).
+  const [waits, sessions, snoozes, blocking] = await Promise.all([
     resolveProposalWaits(pending, reader),
     sessionIds.length > 0
       ? db
@@ -130,13 +133,13 @@ export async function classifyPendingProposals(
       : Promise.resolve(
           [] as Array<{ proposalId: string; snoozedUntil: Date }>
         ),
+    opts.openPrSessionIds
+      ? Promise.resolve(opts.openPrSessionIds)
+      : opts.openPrRead
+        ? opts.openPrRead(sessionIds)
+        : sessionIdsBlockingOpenPr(reader, sessionIds),
   ]);
   const sessionOf = new Map(sessions.map((s) => [s.id, s]));
-  const blocking =
-    opts.openPrSessionIds ??
-    (await (opts.openPrRead
-      ? opts.openPrRead(sessionIds)
-      : sessionIdsBlockingOpenPr(reader, sessionIds)));
   const snoozedUntilOf = new Map(
     snoozes.map((s) => [s.proposalId, s.snoozedUntil])
   );

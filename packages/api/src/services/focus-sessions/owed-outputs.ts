@@ -715,49 +715,78 @@ export async function listOwedSlots(
           .orderBy(owedSlotOrder())
           .limit(limit);
 
+  // The page's slots, oldest first, given the sessions that hold an open PR.
+  // Which slots it holds and in which order never depend on that fact (it
+  // moves only a slot's class and its `blocksOpenPr`).
+  const pageOf = (blocking: ReadonlySet<string>): OwedSlot[] =>
+    rows
+      .flatMap((r) => {
+        const owed = projectOwedSlots(
+          { ...(r as OwedRow), blocksOpenPr: blocking.has(r.id) },
+          params.now
+        );
+        // The needs-you lens: on a DRAFT only the slots with an ask count
+        // (`ask` here is already `effectiveSlotAsk`, see `projectOwedSlots`).
+        return params.needsYouLens && (r as OwedRow).isDraft
+          ? owed.filter((s) => s.ask != null)
+          : owed;
+      })
+      .sort((a, b) =>
+        a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
+      )
+      .slice(0, limit);
+  const stamp = (slots: OwedSlot[]) =>
+    stampOwedSlots(userId, slots, {
+      // An option flag, absent = off (the truthiness the read always used).
+      blockedThings:
+        params.needsYouLens === true && !params.withoutBlockedThings,
+    });
+
   // The needs-you rule reads whether the session blocks an open PR: one read
   // for the page, the same helper every other classifier calls (or the
   // caller's shared read). A failed read THROWS: never "no open PR".
-  const blocking =
-    params.needsYouLens && !params.withoutOpenPrFact
-      ? params.openPrRead
-        ? await params.openPrRead(rows.map((r) => r.id))
-        : await (
-            await import("../dev-loop/open-pr-blocking.js")
-          ).sessionIdsBlockingOpenPr(
-            { userId },
-            rows.map((r) => r.id)
-          )
-      : new Set<string>();
-  const slots = rows
-    .flatMap((r) => {
-      const owed = projectOwedSlots(
-        { ...(r as OwedRow), blocksOpenPr: blocking.has(r.id) },
-        params.now
-      );
-      // The needs-you lens: on a DRAFT only the slots with an ask count
-      // (`ask` here is already `effectiveSlotAsk`, see `projectOwedSlots`).
-      return params.needsYouLens && (r as OwedRow).isDraft
-        ? owed.filter((s) => s.ask != null)
-        : owed;
-    })
-    .sort((a, b) =>
-      a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
-    )
-    .slice(0, limit);
-  // The thing each ask holds up, for the need-you card (plan e7f753db §9):
-  // one entity read for the page, under THIS reader's floor. Loaded lazily,
-  // like the names below, and only on the needs-you read.
-  const placed =
-    params.needsYouLens && !params.withoutBlockedThings
-      ? await (
-          await import("./blocked-things.js")
-        ).withBlockedThings(userId, slots)
-      : slots;
-  // "What I looked at": names resolved through THIS reader's access floor.
-  // Loaded lazily, and only when some slot carries provenance, so the access
-  // registry stays out of this read's import graph on the common path (and out
-  // of every suite that mocks `@synap/database` around it).
+  if (!params.needsYouLens || params.withoutOpenPrFact) {
+    return stamp(pageOf(new Set()));
+  }
+  const ids = rows.map((r) => r.id);
+  // The page's names and things need only which slots it holds, so they are
+  // read beside the open-PR read (a shared one waits for its other
+  // consumers), then laid onto the classified slots one for one.
+  const [blocking, stamped] = await Promise.all([
+    params.openPrRead
+      ? params.openPrRead(ids)
+      : import("../dev-loop/open-pr-blocking.js").then((m) =>
+          m.sessionIdsBlockingOpenPr({ userId }, ids)
+        ),
+    stamp(pageOf(new Set())),
+  ]);
+  // `stamped` was projected with no open PR: only the class and the flag move.
+  return pageOf(blocking).map((slot, i) => ({
+    ...stamped[i]!,
+    ...("needsYouClass" in slot ? { needsYouClass: slot.needsYouClass } : {}),
+    ...(slot.blocksOpenPr ? { blocksOpenPr: slot.blocksOpenPr } : {}),
+  }));
+}
+
+/**
+ * What the owed page shows beside each slot, read once for the page: the
+ * thing an ask holds up (plan e7f753db §9; one entity read under THIS
+ * reader's floor, needs-you only), the askers' names, and "What I looked at"
+ * (names through the reader's access floor). Each stamp maps the page one for
+ * one and touches only its own field. Loaded lazily, so the access registry
+ * stays out of this read's import graph on the common path (and out of every
+ * suite that mocks `@synap/database` around it).
+ */
+async function stampOwedSlots(
+  userId: string,
+  slots: OwedSlot[],
+  opts: { blockedThings: boolean }
+): Promise<OwedSlot[]> {
+  const placed = opts.blockedThings
+    ? await (
+        await import("./blocked-things.js")
+      ).withBlockedThings(userId, slots)
+    : slots;
   const named = await withAskerNames(placed);
   if (!named.some((s) => s.ask?.lookedAt?.length)) return named;
   const { resolveLookedAtForReader } = await import("./looked-at.js");
