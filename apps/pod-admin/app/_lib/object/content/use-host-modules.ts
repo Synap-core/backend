@@ -17,12 +17,18 @@
  *   ready    the modules, from this answer or the cache it confirmed
  *   none     the pod has no renderer bundle (NOT_FOUND `NO_RENDERER_BUNDLE`)
  *   failed   any other failure, or an answer that is not a usable set: a
- *            failed read is never "none"
+ *            failed read is never "none". It carries its cause (step
+ *            `modules`, `draw-failure.ts`)
+ *
+ * A failure that looks transient (no answer, a 5xx, a busy pod) is read
+ * again ONCE by itself before it shows (`HOST_MODULES_READ_RETRIES`); a
+ * refusal is the same on every try, so it shows at once.
  */
 
 import { useState } from "react";
 import type { CellFrameHostModules } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
+import { looksTransient, readFailure, type DrawFailure } from "./draw-failure";
 
 export interface HostModuleSet {
   setSha256: string;
@@ -34,7 +40,22 @@ export type HostModulesState =
   | { state: "loading" }
   | ({ state: "ready" } & HostModuleSet)
   | { state: "none" }
-  | { state: "failed"; retry?: () => void };
+  | { state: "failed"; failure: DrawFailure; retry?: () => void };
+
+/** How many times a transient failure of the read is tried again by itself. */
+export const HOST_MODULES_READ_RETRIES = 1;
+
+/**
+ * The read's `retry` (TanStack Query: `failureCount` is 0 at the first
+ * failure): again only while it looks transient, and at most
+ * `HOST_MODULES_READ_RETRIES` times. Never a loop.
+ */
+export function retryHostModulesRead(
+  failureCount: number,
+  error: unknown
+): boolean {
+  return failureCount < HOST_MODULES_READ_RETRIES && looksTransient(error);
+}
 
 /** The one set this page has read (module scope: shared by every frame). */
 let cached: HostModuleSet | null = null;
@@ -91,10 +112,13 @@ export function hostModulesFromWire(
   return out as CellFrameHostModules;
 }
 
+/** A failed read's `data`, as tRPC hands it: its code and HTTP status. */
+type ReadErrorData = { code?: string | null; httpStatus?: number | null };
+
 /** The read's own state, as `useQuery` hands it. */
 export interface HostModulesQuery {
   isLoading: boolean;
-  error: { data?: { code?: string | null } | null } | null | undefined;
+  error: { data?: ReadErrorData | null } | null | undefined;
   data: unknown;
   retry?: () => void;
 }
@@ -105,12 +129,16 @@ export interface HostModulesQuery {
  * it names the cached set.
  */
 export function hostModulesState(query: HostModulesQuery): HostModulesState {
-  const failed: HostModulesState = {
+  const failed = (failure: DrawFailure): HostModulesState => ({
     state: "failed",
+    failure,
     ...(query.retry ? { retry: query.retry } : {}),
-  };
+  });
+  const unusable = failed({ step: "modules", unusable: true });
   if (query.error) {
-    return query.error.data?.code === "NOT_FOUND" ? { state: "none" } : failed;
+    return query.error.data?.code === "NOT_FOUND"
+      ? { state: "none" }
+      : failed(readFailure("modules", query.error));
   }
   if (query.isLoading) return { state: "loading" };
   const answer = query.data as
@@ -122,14 +150,14 @@ export function hostModulesState(query: HostModulesQuery): HostModulesState {
       }
     | null
     | undefined;
-  if (!answer || typeof answer.setSha256 !== "string") return failed;
+  if (!answer || typeof answer.setSha256 !== "string") return unusable;
   if (answer.notModified === true) {
     return cached && cached.setSha256 === answer.setSha256
       ? { state: "ready", ...cached }
-      : failed;
+      : unusable;
   }
   const modules = hostModulesFromWire(answer.modules);
-  if (!modules) return failed;
+  if (!modules) return unusable;
   const kitExports = Array.isArray(answer.kitExports)
     ? answer.kitExports.filter((k): k is string => typeof k === "string")
     : [];
@@ -148,7 +176,7 @@ export function useHostModules(enabled = true): HostModulesState {
   const [known] = useState(() => cached?.setSha256);
   const query = trpc.renderers.hostModules.useQuery(
     known ? { knownSetSha256: known } : {},
-    { enabled, retry: false, staleTime: Infinity }
+    { enabled, retry: retryHostModulesRead, staleTime: Infinity }
   );
   if (!enabled) return { state: "loading" };
   return hostModulesState({

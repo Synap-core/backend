@@ -15,6 +15,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_REFUSED,
+  CELL_FRAME_MOUNT_TIMEOUT_MS,
+  CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
   buildCellModuleFrameCsp,
   type CellFrameHostModules,
@@ -31,10 +33,15 @@ vi.mock("../../../../lib/trpc", () => ({
 
 import {
   FRAME_INITIAL_HEIGHT,
+  FRAME_START_RETRIES,
+  FRAME_START_TIMEOUT_MS,
   ModuleFrame,
+  ModuleFrameEnd,
   ModuleSandbox,
   RendererSkeleton,
+  afterFrameStall,
   createModuleFrameHost,
+  moduleFrameFailure,
   moduleFrameStatusOf,
   observeNear,
   readsToRefresh,
@@ -318,6 +325,106 @@ describe("moduleFrameStatusOf — what a frame's status draws", () => {
         reason: "not-drawn",
       })
     ).toBe("not-drawn");
+  });
+});
+
+describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", () => {
+  const DOOR = <a href="/open/view/x">DOOR</a>;
+  const HANDOFF = <p>HANDOFF-CARD</p>;
+  /** What sits behind "Details", and only there. */
+  const details = (out: string) => out.slice(out.indexOf(">Details<"));
+
+  it("a cell that declines this object draws the page's own content, never a failure", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="not-drawn"
+        subject="view"
+        notDrawn={HANDOFF}
+        failedContent={HANDOFF}
+        door={DOOR}
+      />
+    );
+    expect(out).toBe("<p>HANDOFF-CARD</p>");
+  });
+
+  it("with no page content to show, a declined cell is one quiet line beside the door", () => {
+    const out = html(
+      <ModuleFrameEnd end="not-drawn" subject="view" door={DOOR} />
+    );
+    expect(out).toContain("This renderer doesn’t draw this.");
+    expect(out).toContain("DOOR");
+    expect(out).not.toContain("Couldn’t draw");
+    expect(out).not.toContain("Retry");
+  });
+
+  it("a frame that never started names the step, its wait and its tries", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "start", attempts: 2 }}
+        subject="view"
+        failedContent={HANDOFF}
+        door={DOOR}
+        onRetry={() => {}}
+      />
+    );
+    expect(out).toContain("Couldn’t draw this view");
+    expect(out).toContain("The renderer didn’t start within 20 seconds.");
+    expect(details(out)).toContain("Tries");
+    expect(details(out)).toContain(">2<");
+    expect(out).toContain("Retry");
+    expect(out).toContain("DOOR");
+    // The page's own content (its hand-off) stays, under the failure.
+    expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(
+      out.indexOf("HANDOFF-CARD")
+    );
+  });
+
+  it("a frame that stopped says so; its own words sit only behind Details", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "stopped", message: "rows is undefined" }}
+        subject="view"
+        onRetry={() => {}}
+      />
+    );
+    expect(out).toContain("The renderer stopped.");
+    expect(details(out)).toContain("rows is undefined");
+    expect(out.slice(0, out.indexOf(">Details<"))).not.toContain(
+      "rows is undefined"
+    );
+  });
+
+  it("moduleFrameFailure: a frame's error is step 'stopped' with its words", () => {
+    expect(moduleFrameFailure({ state: "error", message: "boom" })).toEqual({
+      step: "stopped",
+      message: "boom",
+    });
+    expect(moduleFrameFailure({ state: "ready" })).toBeNull();
+    expect(
+      moduleFrameFailure({
+        state: "error",
+        message: "Not a list",
+        reason: "not-drawn",
+      })
+    ).toBeNull();
+  });
+});
+
+describe("a frame that never starts is started again ONCE by itself", () => {
+  it("one start waits the ready and mount windows (20 s)", () => {
+    expect(FRAME_START_TIMEOUT_MS).toBe(
+      CELL_FRAME_READY_TIMEOUT_MS + CELL_FRAME_MOUNT_TIMEOUT_MS
+    );
+    expect(FRAME_START_TIMEOUT_MS).toBe(20_000);
+  });
+
+  it("restarts once, then fails: never a loop", () => {
+    expect(FRAME_START_RETRIES).toBe(1);
+    expect(afterFrameStall(0)).toBe("restart");
+    expect(afterFrameStall(1)).toBe("fail");
+    expect(afterFrameStall(7)).toBe("fail");
   });
 });
 
