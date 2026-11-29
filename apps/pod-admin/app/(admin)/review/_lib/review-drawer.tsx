@@ -88,7 +88,14 @@ export interface ReviewViewer {
   identity?: string;
 }
 
-type DrawerDetail = Exclude<ReviewDetail, { kind: "open" }>;
+/**
+ * What the drawer decides: everything but a door out ("open") and a request
+ * to widen a key, which its own page decides (`/access/requests/<id>`).
+ */
+export type DrawerDetail = Exclude<
+  ReviewDetail,
+  { kind: "open" | "access-request" }
+>;
 
 export interface OpenReview {
   detail: DrawerDetail;

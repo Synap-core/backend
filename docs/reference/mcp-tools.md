@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 133 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 134 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -125,6 +125,7 @@ The pod's MCP server lists 133 tools. A new agent key lists the `entry` tools; t
 | [`synap_find`](#synap_find)                                               | Find what can do this             | read         | yes       |
 | [`synap_list_capabilities`](#synap_list_capabilities)                     | List tools                        | capabilities | yes       |
 | [`synap_list_installations`](#synap_list_installations)                   | List installations                | capabilities | yes       |
+| [`synap_request_access`](#synap_request_access)                           | Request access                    | governance   | no        |
 | [`synap_request_installation`](#synap_request_installation)               | Request installation              | capabilities | no        |
 | [`synap_run_capability`](#synap_run_capability)                           | Run tool                          | capabilities | no        |
 | [`synap_create_verb`](#synap_create_verb)                                 | Create verb                       | capabilities | no        |
@@ -2057,6 +2058,18 @@ What is installed on the person's computers: one row per capability on a compute
 | `deviceId`       | string | no       | Or that computer's device id (devices[]).                                    |
 | `capabilityKey`  | string | no       | A capability's catalog slug, e.g. media-transcribe: which computers have it. |
 | `installationId` | string | no       | One installation: its snapshot and drift.                                    |
+
+## synap_request_access
+
+**Request access** · Group: `governance` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+
+Ask the person to widen YOUR OWN key when it was refused: name the missing permissions in the grant grammar (the refusal names them, e.g. 'agent.read'). Files ONE request for your key, or merges into the one already open (a refusal files it too). The person allows it with one approval, and this same key gets it: no new key, nothing to reconnect. `status`: filed | merged | unchanged (already asked) | held (your key already has it: the refusal was about a space, not a permission). Returns `requestId` and `reviewUrl`. Never full access ('*'). Then go on with other work; do not retry the refused call until it is allowed.
+
+| Parameter     | Type          | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| ------------- | ------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `permissions` | array<string> | yes      | The missing permissions, e.g. ['agent.read', 'tool.read'] (1-32).                                                                                                                                                                                                                                                                                         |
+| `reason`      | string        | no       | Why you need it, one line in the person's language: shown on the request.                                                                                                                                                                                                                                                                                 |
+| `sessionId`   | string        | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
 
 ## synap_request_installation
 

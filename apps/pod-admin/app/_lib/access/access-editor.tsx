@@ -12,6 +12,10 @@
  * proposed → "Sent for approval. Nothing has changed yet."; failed → the
  * dialog stays open and says nothing changed. The rules are the shared model
  * (`editorSummary` over `describeAccessChange`); this file only draws them.
+ *
+ * An access request's "Allow less…" (P3) opens the same dialog at the
+ * levels Allow would give (`initialLevels`) and saves through its own door
+ * (`submit`, `access.requests.allow`); everything else is unchanged.
  */
 
 import {
@@ -59,11 +63,21 @@ export interface AccessChangeOutcome {
   } | null;
 }
 
+/** What a caller's own save receives ("Allow less…" on an access request). */
+export interface AccessEditorSubmit {
+  /** Only the areas that differ from what it has now. */
+  readonly levels: Partial<Record<AccessAreaId, AreaLevel>>;
+  /** The computer's limit rises with it (the sentence above Save said so). */
+  readonly raiseComputer: boolean;
+}
+
 export function AccessEditor({
   reading,
   onClose,
   onSaved,
   onByKind,
+  initialLevels,
+  submit,
 }: {
   reading: AccessReadingLike;
   onClose: () => void;
@@ -71,37 +85,57 @@ export function AccessEditor({
   onSaved?: (outcome: AccessChangeOutcome) => void;
   /** "By kind…": the key editor's exact rows; absent = not offered. */
   onByKind?: () => void;
+  /** The levels the controls start at (absent = what it has now). */
+  initialLevels?: LevelMap;
+  /**
+   * Save through the caller's door instead of `access.change` (an access
+   * request's "Allow less…" saves through `access.requests.allow`).
+   */
+  submit?: (args: AccessEditorSubmit) => Promise<AccessChangeOutcome>;
 }) {
   const t = useT(ACCESS_CATALOGS);
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const change = useChangeAccess();
   const start = useMemo(() => startingLevels(reading), [reading]);
-  const [levels, setLevels] = useState<LevelMap>(start);
+  const [levels, setLevels] = useState<LevelMap>(initialLevels ?? start);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const pending = change.isPending || submitting;
   const summary = editorSummary(t, reading, levels, locale);
   const words = Object.fromEntries(
     AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
   ) as Record<AreaLevel, string>;
 
+  async function send(): Promise<AccessChangeOutcome> {
+    const raiseComputer = Object.keys(summary.raise).length > 0;
+    if (submit) {
+      setSubmitting(true);
+      try {
+        return await submit({ levels: summary.changed, raiseComputer });
+      } finally {
+        setSubmitting(false);
+      }
+    }
+    return change.mutateAsync({
+      holder: {
+        kind: reading.holder.kind as
+          "agent" | "computer" | "device" | "key" | "app" | "member",
+        id: reading.holder.id,
+      },
+      change: {
+        kind: "areas",
+        levels: summary.changed,
+        ...(raiseComputer ? { raiseComputer: true } : {}),
+      },
+    });
+  }
+
   async function save() {
-    if (!summary.canSave || change.isPending) return;
+    if (!summary.canSave || pending) return;
     setError(null);
     try {
-      const out = await change.mutateAsync({
-        holder: {
-          kind: reading.holder.kind as
-            "agent" | "computer" | "device" | "key" | "app" | "member",
-          id: reading.holder.id,
-        },
-        change: {
-          kind: "areas",
-          levels: summary.changed,
-          ...(Object.keys(summary.raise).length > 0
-            ? { raiseComputer: true }
-            : {}),
-        },
-      });
+      const out = await send();
       void utils.access.forHolder.invalidate();
       void utils.apiKeys.list.invalidate();
       void utils.apiKeys.adminListAll.invalidate();
@@ -247,7 +281,7 @@ export function AccessEditor({
                 size="md"
                 color="primary"
                 radius="md"
-                isLoading={change.isPending}
+                isLoading={pending}
                 onPress={() => void save()}
               >
                 {t("access.editor.save")}

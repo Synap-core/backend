@@ -7,7 +7,9 @@
  *  - the level words (None · See · Change · Full): the vocabulary's
  *    (`areaLevelLabel` / `resolveAccessLevelLabel`), one set everywhere;
  *  - holder, key, app and space names: content, shown as written;
- *  - status chips beyond the access state: `resolveStatusLabel`.
+ *  - status chips beyond the access state: `resolveStatusLabel` ("Waiting"
+ *    on an open request). An access request's "Allowed" and "Set aside" are
+ *    here until the vocabulary's status table names them (it has neither).
  *
  * DRAFT French ("vous"), awaiting the founder's review.
  */
@@ -104,6 +106,57 @@ export const en = {
   "access.editor.review": "Review",
   "access.editor.failed": "Couldn’t save. Nothing changed.",
   "access.editor.level": "{area} for {name}",
+
+  // "Refused lately" (P3, 2A): at the top of AccessPanel, only with refusals.
+  "access.panel.refused.title": "Refused lately",
+  "access.panel.refused.see": "Tried to see {things}",
+  "access.panel.refused.change": "Tried to change {things}",
+  "access.panel.refused.approve": "Tried to approve {things}",
+  "access.panel.refused.meta":
+    "{n, plural, one {Once} other {# times}}, last {when}",
+  "access.panel.refused.allow": "Allow",
+  "access.panel.refused.sent": "Sent for approval. Nothing has changed yet.",
+  "access.panel.refused.review": "Review",
+  "access.panel.refused.loadFailed": "Couldn’t read what it was refused.",
+
+  // An access request's Review page (P3, 5A), and its row in Requests.
+  "access.request.title.see": "{holder} needs to see {things}",
+  "access.request.title.change": "{holder} needs to change {things}",
+  "access.request.onKey": "On its key {key} · filed from its refusals",
+  "access.request.onKeyAsked": "On its key {key} · its agent asked",
+  "access.request.filed": "Filed {when}",
+  "access.request.change.title": "The change",
+  "access.request.why.title": "Why",
+  "access.request.why.refused":
+    "Refused {n, plural, one {once} other {# times}} since {since}, last {when}",
+  "access.request.why.asked": "Its agent asked: {reason}",
+  "access.request.why.filed": "Its agent asked for this.",
+  "access.request.effect.title": "What happens if you allow",
+  "access.request.effect.sameKey": "Its existing key gets this. No new key.",
+  "access.request.effect.agents":
+    "Agents on {computer} can then have at most this too.",
+  "access.request.allow": "Allow",
+  "access.request.allowOne": "Allow: {title}",
+  "access.request.allowLess": "Allow less…",
+  "access.request.notNow": "Not now",
+  "access.request.allowed": "Allowed",
+  "access.request.allowedBody": "Its key {key} has it now.",
+  "access.request.alreadyAllowed": "Already allowed",
+  "access.request.alreadyBody": "Its key already has all of it.",
+  "access.request.dismissed": "Set aside",
+  "access.request.dismissedBody":
+    "Not now. Its refusals won’t ask again for a week.",
+  "access.request.keyEnded": "Its key ended: this can’t be allowed.",
+  "access.request.proposed": "Sent for approval. Nothing has changed yet.",
+  "access.request.more": "and {n, plural, one {# more} other {# more}}",
+  "access.request.loading": "Reading the request",
+  "access.request.loadFailed": "Couldn’t read this request.",
+  "access.request.notFound.title": "No such request",
+  "access.request.notFound.body":
+    "It may be another person’s, or the link is wrong.",
+  "access.request.failed": "Couldn’t allow it. Nothing changed.",
+  "access.request.dismissFailed": "Couldn’t set it aside. Nothing changed.",
+
   "list.and": " and ",
   "list.comma": ", ",
 } as const;
@@ -192,6 +245,58 @@ export const fr: Catalog<typeof en> = {
   "access.editor.review": "Examiner",
   "access.editor.failed": "Échec de l’enregistrement. Rien n’a changé.",
   "access.editor.level": "{area} pour {name}",
+
+  "access.panel.refused.title": "Refusé récemment",
+  "access.panel.refused.see": "A essayé de voir : {things}",
+  "access.panel.refused.change": "A essayé de modifier : {things}",
+  "access.panel.refused.approve": "A essayé d’approuver : {things}",
+  "access.panel.refused.meta":
+    "{n, plural, one {Une fois} other {# fois}}, la dernière {when}",
+  "access.panel.refused.allow": "Autoriser",
+  "access.panel.refused.sent":
+    "Envoyé pour approbation. Rien n’a encore changé.",
+  "access.panel.refused.review": "Examiner",
+  "access.panel.refused.loadFailed": "Impossible de lire ses refus.",
+
+  "access.request.title.see": "{holder} doit pouvoir voir : {things}",
+  "access.request.title.change": "{holder} doit pouvoir modifier : {things}",
+  "access.request.onKey": "Sur sa clé {key} · créée à partir de ses refus",
+  "access.request.onKeyAsked": "Sur sa clé {key} · demandée par son agent",
+  "access.request.filed": "Créée {when}",
+  "access.request.change.title": "Le changement",
+  "access.request.why.title": "Pourquoi",
+  "access.request.why.refused":
+    "Refusé {n, plural, one {une fois} other {# fois}} depuis le {since}, la dernière {when}",
+  "access.request.why.asked": "Son agent a demandé : {reason}",
+  "access.request.why.filed": "Son agent a demandé cet accès.",
+  "access.request.effect.title": "Ce qui se passe si vous autorisez",
+  "access.request.effect.sameKey":
+    "Sa clé actuelle reçoit cet accès. Aucune nouvelle clé.",
+  "access.request.effect.agents":
+    "Les agents sur {computer} pourront alors avoir au plus cet accès.",
+  "access.request.allow": "Autoriser",
+  "access.request.allowOne": "Autoriser : {title}",
+  "access.request.allowLess": "Autoriser moins…",
+  "access.request.notNow": "Pas maintenant",
+  "access.request.allowed": "Autorisé",
+  "access.request.allowedBody": "Sa clé {key} a maintenant cet accès.",
+  "access.request.alreadyAllowed": "Déjà autorisé",
+  "access.request.alreadyBody": "Sa clé a déjà tout cet accès.",
+  "access.request.dismissed": "Mise de côté",
+  "access.request.dismissedBody":
+    "Pas maintenant. Ses refus ne la redemanderont pas avant une semaine.",
+  "access.request.keyEnded": "Sa clé a pris fin : impossible d’autoriser.",
+  "access.request.proposed": "Envoyé pour approbation. Rien n’a encore changé.",
+  "access.request.more": "et {n, plural, one {# autre} other {# autres}}",
+  "access.request.loading": "Lecture de la demande",
+  "access.request.loadFailed": "Impossible de lire cette demande.",
+  "access.request.notFound.title": "Demande introuvable",
+  "access.request.notFound.body":
+    "Elle appartient peut-être à une autre personne, ou le lien est erroné.",
+  "access.request.failed": "Échec de l’autorisation. Rien n’a changé.",
+  "access.request.dismissFailed":
+    "Impossible de la mettre de côté. Rien n’a changé.",
+
   "list.and": " et ",
   "list.comma": ", ",
 };

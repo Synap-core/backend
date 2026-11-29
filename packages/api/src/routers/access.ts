@@ -12,14 +12,23 @@
  *    what" (Access P4): the owner or a pod admin only, batched
  *    (`listHolderAccess`: one read per store, never one per holder).
  *
+ *  - `refused({holder})` (P3): "Refused lately", what the holder's keys were
+ *    refused in the last two weeks and still lack, each with its key's open
+ *    request (`services/access-requests/requests.ts`).
+ *  - `requests.list` / `requests.get` / `requests.allow` /
+ *    `requests.dismiss` (P3, founder decision 3): a refusal becomes ONE
+ *    request that widens the EXISTING key; its owner or any pod admin allows
+ *    it (through `change`'s facade) or dismisses it.
+ *
  * All are SESSION doors: a key or an agent never reads or reshapes access
  * here (`protectedProcedure` carries no key middleware, so none is
- * key-reachable; the S7 tripwire pins it). `change` widens credentials, so it
- * is a credential door with a proof of presence (`SENSITIVE_ACTIONS`). Every
- * reading is worded in the viewer's language (`viewerLocale`).
+ * key-reachable; the S7 tripwire pins it). An agent files a request through
+ * the MCP tool `synap_request_access`, never here. `change` and
+ * `requests.allow` widen credentials, so they are credential doors with a
+ * proof of presence (`SENSITIVE_ACTIONS`). Every reading is worded in the
+ * viewer's language (`viewerLocale`).
  */
 
-import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
   credentialProcedure,
@@ -36,26 +45,13 @@ import {
   viewerLocale,
 } from "../services/access-reading.js";
 import { changeHolderAccess } from "../services/access-change.js";
-
-const HolderRefSchema = z.object({
-  kind: z.enum(HOLDER_KINDS),
-  id: z.string().min(1).max(200),
-});
-
-const LevelSchema = z.enum(["none", "see", "change", "full"]);
-
-/** One level per area named; an area left out is left as it is. */
-const AreaLevelsSchema = z
-  .object({
-    records: LevelSchema.optional(),
-    content: LevelSchema.optional(),
-    work: LevelSchema.optional(),
-    activity: LevelSchema.optional(),
-    schema: LevelSchema.optional(),
-    agents: LevelSchema.optional(),
-    secrets: LevelSchema.optional(),
-  })
-  .strict();
+import { refusedLately } from "../services/access-requests/requests.js";
+import {
+  AreaLevelsSchema,
+  HolderRefSchema,
+  assertSignedIn,
+} from "./access-shared.js";
+import { accessRequestsRouter } from "./access-requests.js";
 
 const ChangeSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -69,21 +65,6 @@ const ChangeSchema = z.discriminatedUnion("kind", [
     raiseComputer: z.boolean().optional(),
   }),
 ]);
-
-/** A person signed in — never a key, an agent or the Hub door. */
-function assertSignedIn(ctx: {
-  session?: unknown;
-  keyType?: unknown;
-  agentUserId?: unknown;
-  isHubProtocol?: unknown;
-}): void {
-  if (!ctx.session || ctx.keyType || ctx.agentUserId || ctx.isHubProtocol) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Read and change access while signed in.",
-    });
-  }
-}
 
 export const accessRouter = router({
   /**
@@ -134,4 +115,19 @@ export const accessRouter = router({
         locale: await viewerLocale(ctx.userId),
       });
     }),
+
+  /**
+   * "Refused lately" (design 2A): what this holder's keys were refused in
+   * the last two weeks and still lack, newest first. A device reads its
+   * computer's keys. NOT_FOUND for anyone but its owner or a pod admin.
+   */
+  refused: protectedProcedure
+    .input(z.object({ holder: HolderRefSchema }))
+    .query(async ({ ctx, input }) => {
+      assertSignedIn(ctx);
+      return refusedLately({ holder: input.holder, viewerId: ctx.userId });
+    }),
+
+  /** Requests to widen an existing key (P3, design 5A): `access-requests.ts`. */
+  requests: accessRequestsRouter,
 });

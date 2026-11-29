@@ -44,6 +44,7 @@ import {
   toolCallRefusal,
   type McpCallPrincipal,
 } from "./call-fence.js";
+import { refusalWithRequest } from "./refusal-request.js";
 import {
   NO_UI_RENDERER,
   listUiResources,
@@ -378,7 +379,19 @@ export function createMCPServer(
         // A JSON-RPC error, as the HTTP door's 403 body used to carry.
         if (callPrincipal) {
           const refusal = toolCallRefusal(name, toolDefs, callPrincipal);
-          if (refusal) throw new McpError(MCP_CALL_REFUSED_CODE, refusal);
+          // Access P3: a missing permission is recorded and files the key's
+          // one request; the refusal then names it.
+          if (refusal)
+            throw new McpError(
+              MCP_CALL_REFUSED_CODE,
+              await refusalWithRequest({
+                refusal,
+                toolName: name,
+                toolDefs,
+                principal: callPrincipal,
+                keyId: toolAccessKeyId,
+              })
+            );
         }
         const userId =
           sessionUserId ?? process.env.MCP_USER_ID ?? "dev-placeholder";

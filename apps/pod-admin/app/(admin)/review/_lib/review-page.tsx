@@ -32,7 +32,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { TRPCClientError } from "@trpc/client";
 import { Alert, Button, Tab, Tabs, Textarea } from "@heroui/react";
 import { Check, SlidersHorizontal, X } from "lucide-react";
@@ -65,6 +65,7 @@ import {
 } from "@synap-core/types/proposals/review-package";
 import { resolveReviewGroupByLabel } from "@synap-core/types/vocabulary";
 import {
+  accessRequestPageOf,
   bookkeepingSuggestion,
   reviewRowMembers,
   type RowGroup,
@@ -101,6 +102,7 @@ import { showReviewOnboarding } from "./review-onboarding-model";
 import { HistoryList } from "../../history/_lib/history-list";
 import { useRequestContext } from "../../../_lib/request/use-request-context";
 import { reviewRowView, tileNoun } from "./review-row-view";
+import { useAllowRequestFromRow } from "../../../_lib/access/use-allow-request";
 import { SessionFilter } from "./review-session-filter";
 import { nextRowKey } from "./ask-detail";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -148,6 +150,7 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
   const reviewPrefs = useReviewPreferences();
   const groupBy = groupByOf(searchParams.get("group"), reviewPrefs.groupBy);
   const utils = trpc.useUtils();
+  const router = useRouter();
 
   // The pod narrows by session itself (`signals.list`'s session lens, the
   // proposals' `session_id`) — never a client filter over the pod-wide page.
@@ -380,6 +383,28 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
         )
       );
     }
+  }
+
+  // ── A request to widen a key (Access P3): its own page, or Allow inline ──
+  // Its page decides it (it says when a computer's limit must rise first);
+  // the row's Allow takes exactly what it asks, and a refusal that needs
+  // the page to say more (PRECONDITION_FAILED) opens the page instead.
+  const allowFromRow = useAllowRequestFromRow();
+  function openRow(row: ReviewRow) {
+    const page = accessRequestPageOf(row.detail);
+    if (page) {
+      router.push(page);
+      return;
+    }
+    const opened = openOf(row);
+    if (opened) setOpen(opened);
+  }
+  async function allowRow(row: ReviewRow) {
+    const id = accessRequestIdOf(row);
+    if (!id) return;
+    const out = await allowFromRow.allow(id);
+    if (out === "review") openRow(row);
+    else if (out === "done") refresh();
   }
 
   const suggestion =
@@ -674,18 +699,17 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
                     selectable={selectable}
                     selected={selected.has(row.key)}
                     onToggle={() => toggle(row.key)}
-                    onOpen={() => {
-                      const opened = openOf(row);
-                      if (opened) setOpen(opened);
-                    }}
+                    onOpen={() => openRow(row)}
                     onApprove={() => void approveRows([row])}
                     approving={busy}
+                    onAllow={() => void allowRow(row)}
+                    allowing={
+                      allowFromRow.busyId !== null &&
+                      allowFromRow.busyId === accessRequestIdOf(row)
+                    }
                   />
                 ),
-                open: (row) => {
-                  const opened = openOf(row);
-                  if (opened) setOpen(opened);
-                },
+                open: openRow,
                 keep: (picked) => void approveRows(picked),
                 busy,
                 renderInline: (row) => {
@@ -806,10 +830,16 @@ function alwaysRuleOf(group: RowGroup) {
     : null;
 }
 
+/** The access request a row stands for (Access P3), or null. */
+function accessRequestIdOf(row: ReviewRow): string | null {
+  return row.detail?.kind === "access-request" ? row.detail.requestId : null;
+}
+
 /** What a row opens beside the list, or null when its door leads elsewhere. */
 function openOf(row: ReviewRow): OpenReview | null {
   const detail = row.detail;
-  if (!detail || detail.kind === "open") return null;
+  if (!detail || detail.kind === "open" || detail.kind === "access-request")
+    return null;
   const view = reviewRowView(row);
   return {
     detail,
@@ -836,5 +866,7 @@ function detailKey(detail: Exclude<ReviewDetail, { kind: "open" }>): string {
       return `issuer:${detail.issuerId}`;
     case "app-request":
       return `app-request:${detail.requestId}`;
+    case "access-request":
+      return `access-request:${detail.requestId}`;
   }
 }

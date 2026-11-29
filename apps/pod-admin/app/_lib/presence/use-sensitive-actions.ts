@@ -122,6 +122,20 @@ export function useChangeAccess(
   );
 }
 
+/**
+ * `access.requests.allow` (Access P3): a refusal's request widens its
+ * EXISTING key ("Allow", or "Allow less…" with area levels).
+ */
+export function useAllowAccessRequest(
+  defaults?: ActionHandlers<typeof trpc.access.requests.allow.useMutation>
+) {
+  return useSensitiveAction(
+    "access.requests.allow",
+    trpc.access.requests.allow.useMutation(),
+    defaults
+  );
+}
+
 export function useConnectIntegration(
   defaults?: ActionHandlers<typeof trpc.apiKeys.connectIntegration.useMutation>
 ) {

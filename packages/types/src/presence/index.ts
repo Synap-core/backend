@@ -572,6 +572,8 @@ export const SENSITIVE_ACTIONS = {
   // What one holder can do, area by area (Access in pod admin P1): it writes
   // a key's grants, an agent's limits and keys, a computer's keys.
   "access.change": "setup",
+  // Allowing a refused key's request widens that key (Access P3).
+  "access.requests.allow": "setup",
   // A key or a client an app or AI service holds, or what it may do.
   "apps.issueKey": "setup",
   "apps.setWriteMode": "setup",
@@ -647,6 +649,7 @@ export const SENSITIVE_ACTION_TOKENS = {
   "apiKeys.createForWorkspace": { action: "create", objectKind: "api_key" },
   "apiKeys.setMachineDefaults": { action: "update", objectKind: "machine" },
   "access.change": { action: "update", objectKind: "api_key" },
+  "access.requests.allow": { action: "update", objectKind: "api_key" },
   "apps.issueKey": { action: "create", objectKind: "api_key" },
   "apps.setWriteMode": { action: "update", objectKind: "app" },
   "apps.updateAccess": { action: "update", objectKind: "app" },

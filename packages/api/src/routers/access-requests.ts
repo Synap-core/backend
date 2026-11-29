@@ -1,0 +1,83 @@
+/**
+ * `access.requests` — requests to widen an EXISTING key (Access P3, design
+ * 8a6437cb §5 variant 5A, founder decision 3 of 29 Nov 2026), mounted under
+ * `access` (`access.ts`):
+ *
+ *  - `list({status?})`: the requests the viewer decides: their own keys, and
+ *    every key for a pod admin (decision 2), newest first;
+ *  - `get({id})`: one request, with the change, why (its refusals) and what
+ *    Allow does (the preview, the computer's limit rising included);
+ *  - `allow({id, levels?, raiseComputer?})`: the key widens in place through
+ *    `access.change`'s facade (no new key); a credential door with a proof of
+ *    presence (`SENSITIVE_ACTIONS`);
+ *  - `dismiss({id})`: "Not now".
+ *
+ * SESSION doors only: a key or an agent files a request through the MCP tool
+ * `synap_request_access`, and never reads or decides one here.
+ */
+
+import { z } from "zod";
+import { credentialProcedure, protectedProcedure, router } from "../trpc.js";
+import { presenceInput } from "../utils/presence-input.js";
+import {
+  allowAccessRequest,
+  dismissAccessRequest,
+  getAccessRequest,
+  listAccessRequests,
+} from "../services/access-requests/requests.js";
+import { viewerLocale } from "../services/access-reading.js";
+import { AreaLevelsSchema, assertSignedIn } from "./access-shared.js";
+
+export const accessRequestsRouter = router({
+  /** The requests the viewer decides (their keys; every key for an admin). */
+  list: protectedProcedure
+    .input(z.object({ status: z.enum(["open", "all"]).optional() }).optional())
+    .query(async ({ ctx, input }) => {
+      assertSignedIn(ctx);
+      return listAccessRequests({
+        viewerId: ctx.userId,
+        status: input?.status,
+      });
+    }),
+
+  /** One request: the change, why (its refusals), and what Allow does. */
+  get: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      assertSignedIn(ctx);
+      return getAccessRequest({ id: input.id, viewerId: ctx.userId });
+    }),
+
+  /**
+   * Allow: the request's key widens in place (no new key). `levels` = "Allow
+   * less…" (area levels chosen in the editor); `raiseComputer` = the person
+   * saw that its computer's limit rises too.
+   */
+  allow: credentialProcedure
+    .input(presenceInput)
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        levels: AreaLevelsSchema.optional(),
+        raiseComputer: z.boolean().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedIn(ctx);
+      return allowAccessRequest({
+        id: input.id,
+        actorId: ctx.userId,
+        levels: input.levels,
+        raiseComputer: input.raiseComputer,
+        locale: await viewerLocale(ctx.userId),
+      });
+    }),
+
+  /** "Not now": closes it; a refusal does not re-file it for a week. */
+  dismiss: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      assertSignedIn(ctx);
+      return dismissAccessRequest({ id: input.id, actorId: ctx.userId });
+    }),
+});
