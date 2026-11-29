@@ -796,6 +796,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "user_id",
     addedBy: "0463_frame_drafts.sql",
   },
+  // Access P3: every grant refusal upserts here and files the key's one
+  // request; "Refused lately" and the requests read them.
+  {
+    table: "access_refusals",
+    column: "permissions_key",
+    addedBy: "0465_access_requests.sql",
+  },
+  {
+    table: "access_requests",
+    column: "status",
+    addedBy: "0465_access_requests.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {

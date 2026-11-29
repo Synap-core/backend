@@ -159,6 +159,7 @@ import {
   type ResolvedRef,
 } from "./proposal-record-model";
 import {
+  landedOnlySubject,
   reasonMark,
   reviewReadsWide,
   undoMark,
@@ -167,6 +168,8 @@ import {
   aboutObject,
 } from "./proposal-review-model";
 import { MadeSection } from "./MadeSection";
+import { StatusMoveRow } from "./StatusMoveRow";
+import { MOVE_SAYS_REASON, statusMoveView } from "./status-move-model";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
@@ -451,8 +454,14 @@ function Outcome({
   status,
   ended,
   left = [],
+  open = null,
 }: {
   status: string;
+  /**
+   * The one object it changed, when the header already names it: its door
+   * sits here instead of a "What it made" row repeating the name.
+   */
+  open?: { kind: string; id: string } | null;
   /** Why a withdrawn or expired request ended, and who (`proposalEndLine`). */
   ended?: ProposalEndLine | null;
   /** What a failed plan applied and could not roll back (`proposalItemsLeft`). */
@@ -479,8 +488,20 @@ function Outcome({
         {ended && left.length > 0 ? (
           <LeftInPlace items={left} />
         ) : (
-          <span className="text-[13px] leading-relaxed text-foreground/70">
+          <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-relaxed text-foreground/70">
             {t(o.messageKey)}
+            {open && (
+              <span data-outcome-open={open.id}>
+                <ExitLink
+                  exit={openIn({
+                    kind: "object",
+                    objectKind: open.kind,
+                    id: open.id,
+                  })}
+                  label={resolveActionLabel("open", "imperative")}
+                />
+              </span>
+            )}
           </span>
         )}
         {/* Where the decision is kept, said once it is made (it left the
@@ -1105,8 +1126,12 @@ export function ProposalReviewBody({
           proposalSubjectKind({ targetType: "surface" }, payload)
         )
       : null;
+  // A lifecycle move as the pod resolved it: from → to, in the kind's words.
+  const move = statusMoveView(
+    (p as { statusMove?: unknown }).statusMove ?? null
+  );
   const drafted: ProposedRecord[] =
-    appConnect || docChanges || deferredWrites || toolRun
+    appConnect || docChanges || deferredWrites || toolRun || move
       ? []
       : surfaceDraft
         ? [surfaceDraft]
@@ -1262,7 +1287,17 @@ export function ProposalReviewBody({
     governanceReason: p.governanceReason,
     reasoning: p.review.reasoning,
   });
-  const reason = reasonMark(p.governanceReason);
+  const governanceReason = reasonMark(p.governanceReason);
+  /* A move's pills already say what "Closes it" / "Reopens it" said: the
+     reason's sentence sits behind the pill, never a second mark. */
+  const moveSays =
+    move && p.governanceReason && MOVE_SAYS_REASON.has(p.governanceReason)
+      ? governanceReason
+      : null;
+  const reason = moveSays ? null : governanceReason;
+  /* Applied, and it landed only the object the header names: no "What it
+     made" section repeating it; the outcome carries its one door. */
+  const madeSubject = landedOnlySubject(p.landed, p.targetId ?? null);
   const reasonComputer = askingComputer(p);
   const undo = undoMark(p.revertable);
 
@@ -1381,6 +1416,11 @@ export function ProposalReviewBody({
                       locale
                     )}
                     left={proposalItemsLeft(p.data)}
+                    open={
+                      madeSubject
+                        ? { kind: madeSubject.openKind, id: madeSubject.id }
+                        : null
+                    }
                   />
                   {afterDecision}
                 </>
@@ -1408,7 +1448,7 @@ export function ProposalReviewBody({
           </>
         }
       >
-        <MadeSection landed={p.landed} />
+        {!madeSubject && <MadeSection landed={p.landed} />}
         {about && (
           <UpdatedDoor
             updated={about}
@@ -1451,6 +1491,8 @@ export function ProposalReviewBody({
               fallback={<DocumentChanges changes={docChanges} />}
             />
           </Section>
+        ) : move ? (
+          <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
         ) : toolRun ? (
           <>
             <ToolRunArguments

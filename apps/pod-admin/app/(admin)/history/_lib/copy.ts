@@ -18,6 +18,8 @@ export const en = {
   showAll: "{n, plural, one {Show # decision} other {Show all # decisions}}",
   showOlder: "Show older decisions",
   olderFailed: "Couldn’t load older decisions.",
+  refreshFailed:
+    "Couldn’t refresh the history. These are the decisions last read.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -33,4 +35,6 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Afficher la décision} other {Afficher les # décisions}}",
   showOlder: "Afficher les décisions plus anciennes",
   olderFailed: "Impossible de charger les décisions plus anciennes.",
+  refreshFailed:
+    "Impossible d’actualiser l’historique. Voici les dernières décisions lues.",
 };

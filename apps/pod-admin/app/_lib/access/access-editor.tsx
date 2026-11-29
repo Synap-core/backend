@@ -12,6 +12,10 @@
  * proposed → "Sent for approval. Nothing has changed yet."; failed → the
  * dialog stays open and says nothing changed. The rules are the shared model
  * (`editorSummary` over `describeAccessChange`); this file only draws them.
+ *
+ * An access request's "Allow less…" (P3) opens the same dialog at the
+ * levels Allow would give (`initialLevels`) and saves through its own door
+ * (`submit`, `access.requests.allow`); everything else is unchanged.
  */
 
 import {
@@ -24,7 +28,7 @@ import {
   addToast,
 } from "@heroui/react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ACCESS_AREAS,
   AREA_LEVELS,
@@ -59,49 +63,102 @@ export interface AccessChangeOutcome {
   } | null;
 }
 
+/** What a caller's own save receives ("Allow less…" on an access request). */
+export interface AccessEditorSubmit {
+  /** Only the areas that differ from what it has now. */
+  readonly levels: Partial<Record<AccessAreaId, AreaLevel>>;
+  /** The computer's limit rises with it (the sentence above Save said so). */
+  readonly raiseComputer: boolean;
+}
+
 export function AccessEditor({
   reading,
+  focusArea,
   onClose,
   onSaved,
   onByKind,
+  initialLevels,
+  submit,
 }: {
   reading: AccessReadingLike;
+  /**
+   * Open on this area (a "Who can do what" cell's Change): its row is
+   * scrolled into view, marked, and its level control takes the focus.
+   */
+  focusArea?: AccessAreaId;
   onClose: () => void;
   /** After a save (applied or proposed), with what the pod answered. */
   onSaved?: (outcome: AccessChangeOutcome) => void;
   /** "By kind…": the key editor's exact rows; absent = not offered. */
   onByKind?: () => void;
+  /** The levels the controls start at (absent = what it has now). */
+  initialLevels?: LevelMap;
+  /**
+   * Save through the caller's door instead of `access.change` (an access
+   * request's "Allow less…" saves through `access.requests.allow`).
+   */
+  submit?: (args: AccessEditorSubmit) => Promise<AccessChangeOutcome>;
 }) {
   const t = useT(ACCESS_CATALOGS);
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const change = useChangeAccess();
   const start = useMemo(() => startingLevels(reading), [reading]);
-  const [levels, setLevels] = useState<LevelMap>(start);
+  const [levels, setLevels] = useState<LevelMap>(initialLevels ?? start);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const pending = change.isPending || submitting;
   const summary = editorSummary(t, reading, levels, locale);
   const words = Object.fromEntries(
     AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
   ) as Record<AreaLevel, string>;
+  const focusedOnce = useRef(false);
+  // Once, when the asked row is in the page: after the dialog's own focus on
+  // open (react-aria focuses the dialog in an effect; two frames run after
+  // it), move to that row's chosen level, the way arrows then move it.
+  const focusRow = useCallback((li: HTMLLIElement | null) => {
+    if (!li || focusedOnce.current) return;
+    focusedOnce.current = true;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        li.scrollIntoView({ block: "center" });
+        const radio =
+          li.querySelector<HTMLInputElement>('input[type="radio"]:checked') ??
+          li.querySelector<HTMLInputElement>('input[type="radio"]');
+        radio?.focus({ preventScroll: true });
+      })
+    );
+  }, []);
+
+  async function send(): Promise<AccessChangeOutcome> {
+    const raiseComputer = Object.keys(summary.raise).length > 0;
+    if (submit) {
+      setSubmitting(true);
+      try {
+        return await submit({ levels: summary.changed, raiseComputer });
+      } finally {
+        setSubmitting(false);
+      }
+    }
+    return change.mutateAsync({
+      holder: {
+        kind: reading.holder.kind as
+          "agent" | "computer" | "device" | "key" | "app" | "member",
+        id: reading.holder.id,
+      },
+      change: {
+        kind: "areas",
+        levels: summary.changed,
+        ...(raiseComputer ? { raiseComputer: true } : {}),
+      },
+    });
+  }
 
   async function save() {
-    if (!summary.canSave || change.isPending) return;
+    if (!summary.canSave || pending) return;
     setError(null);
     try {
-      const out = await change.mutateAsync({
-        holder: {
-          kind: reading.holder.kind as
-            "agent" | "computer" | "device" | "key" | "app" | "member",
-          id: reading.holder.id,
-        },
-        change: {
-          kind: "areas",
-          levels: summary.changed,
-          ...(Object.keys(summary.raise).length > 0
-            ? { raiseComputer: true }
-            : {}),
-        },
-      });
+      const out = await send();
       void utils.access.forHolder.invalidate();
       void utils.apiKeys.list.invalidate();
       void utils.apiKeys.adminListAll.invalidate();
@@ -169,10 +226,15 @@ export function AccessEditor({
                   : null;
               const capped =
                 ceiling && cap && offered.length < AREA_LEVELS.length;
+              const asked = area.id === focusArea;
               return (
                 <li
                   key={area.id}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+                  ref={asked ? focusRow : undefined}
+                  data-asked-area={asked ? "" : undefined}
+                  className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-2${
+                    asked ? " -mx-2 rounded-md bg-primary/[0.06] px-2" : ""
+                  }`}
                 >
                   <span className="min-w-36 text-[13px] font-medium text-foreground">
                     {areaWord(t, area.id)}
@@ -247,7 +309,7 @@ export function AccessEditor({
                 size="md"
                 color="primary"
                 radius="md"
-                isLoading={change.isPending}
+                isLoading={pending}
                 onPress={() => void save()}
               >
                 {t("access.editor.save")}

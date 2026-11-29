@@ -57,6 +57,11 @@ import {
   type SurfaceRef,
   type SurfaceRow,
 } from "@synap-core/types/surfaces";
+import {
+  resolveEntityRendererOverride,
+  type AttachedLook,
+  type AttachedLooks,
+} from "@synap-core/types/renderer-resolution";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import { createLogger } from "@synap-core/core";
@@ -863,6 +868,94 @@ export async function readAttachedSurfaces(
 }
 
 // ── An object's own look (the aliased per-object renderer doors) ──────────
+
+/** The surface a row of the reader names, as the links graph stores it. */
+function surfaceOfRow(row: SurfaceRow): SurfaceRef {
+  if (row.body === "cell") return { type: "cell_instance", id: row.id };
+  if (row.body === "document" || row.body === "html") {
+    return { type: "document", id: row.id };
+  }
+  return { type: "view", id: row.id };
+}
+
+/** One attached row as a look; a cell carries its instance's props. */
+async function lookOfRow(
+  row: SurfaceRow | undefined
+): Promise<AttachedLook | null> {
+  if (!row) return null;
+  const surface = surfaceOfRow(row);
+  if (row.body !== "cell") return { surface, body: row.body, title: row.title };
+  // The reader already floored this instance for the reader.
+  const [instance] = await db
+    .select({ config: cellInstances.config })
+    .from(cellInstances)
+    .where(eq(cellInstances.id, row.id))
+    .limit(1);
+  return {
+    surface,
+    body: "cell",
+    ...(row.cellKey ? { cellKey: row.cellKey } : {}),
+    props: instance?.config ?? {},
+  };
+}
+
+/**
+ * ONE entity's own look per slot: the first surface attached to it in its
+ * `detail` and `card` slots, read by `readAttachedSurfaces` under the
+ * READER's floors. What `profiles.getEffectiveRenderers` answers as
+ * `attached` when the caller names the object, and what the one resolution
+ * (`resolveObjectRenderer`) reads ahead of the kind's binding (decision D2:
+ * the per-object look is the attached surface).
+ *
+ * An entity with no space could not have its legacy `systemData.renderer`
+ * folded into an attachment (a cell lives in a space; conversion
+ * `p3.surfaces.entity-renderer` counts and leaves it): that mirror is
+ * answered here as its detail look, with no surface, so the resolution still
+ * reads it in one place.
+ *
+ * Null when the entity is not one the reader can see, or the id is not an
+ * entity's: the answer then carries no looks.
+ */
+export async function readEntityLooks(
+  access: AccessContext,
+  entityId: string
+): Promise<AttachedLooks | null> {
+  if (!isLikelyUUID(entityId)) return null;
+  const entity = await scopedDb(access).findFirst<{
+    id: string;
+    workspaceId: string | null;
+    systemData: unknown;
+  }>(entities, {
+    where: eq(entities.id, entityId),
+    columns: { id: true, workspaceId: true, systemData: true },
+  });
+  if (!entity) return null;
+  const rows = await readAttachedSurfaces(access, {
+    kind: "entity",
+    id: entityId,
+  });
+  const [detail, card] = await Promise.all([
+    lookOfRow(rows.find((r) => r.slot === "detail")),
+    lookOfRow(rows.find((r) => r.slot === "card")),
+  ]);
+  const legacy = entity.workspaceId
+    ? null
+    : resolveEntityRendererOverride({ systemData: entity.systemData });
+  return {
+    "entity-detail":
+      detail ??
+      (legacy
+        ? {
+            surface: null,
+            body: "cell",
+            cellKey: legacy.cellKey,
+            props: legacy.props,
+            ...(legacy.title ? { title: legacy.title } : {}),
+          }
+        : null),
+    "entity-card": card,
+  };
+}
 
 /** The surfaces an object carries in `slot` (a slot holds one look). */
 export async function attachmentsInSlot(

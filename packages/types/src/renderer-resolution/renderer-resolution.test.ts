@@ -5,13 +5,17 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  ATTACHED_LOOKS_KEY,
   PREFER_LOCAL_FALLBACK_OVER_SYSTEM_DEFAULT,
   RENDERER_RESOLUTION_CASES,
   pickEffectiveRenderer,
+  readAttachedLooks,
   readBoundViewCellKey,
   rendererResolutionCaseArgs,
   resolveEntityRendererOverride,
   resolveObjectRenderer,
+  type AttachedLook,
+  type RendererResolutionCaseInput,
 } from "./index.js";
 
 describe("RENDERER_RESOLUTION_CASES", () => {
@@ -33,6 +37,7 @@ describe("RENDERER_RESOLUTION_CASES", () => {
     );
     expect([...vias].sort()).toEqual(
       [
+        "attached-surface",
         "binding",
         "builtin",
         "entity-override",
@@ -141,5 +146,200 @@ describe("the parts each host re-exports", () => {
     expect(
       readBoundViewCellKey({ rendererRef: { kind: "cell", cellKey: 3 } })
     ).toBe(undefined);
+  });
+});
+
+// ── The object's own look: the branches only this module pins ─────────────
+
+const ENTITY = "11111111-1111-4111-8111-111111111111";
+const VIEW_ID = "44444444-4444-4444-8444-444444444444";
+const DOC_ID = "55555555-5555-4555-8555-555555555555";
+const pageCell = {
+  key: "cell:acme:deal-page",
+  runtime: "frame" as const,
+  contentKind: "entity-detail",
+  viewTypes: [],
+};
+const cardCell = { ...pageCell, key: "cell:acme:deal-card" };
+const hostPage = { kind: "cell", cellKey: "entity-detail-deal", props: {} };
+const subject = (slot: "entity-card" | "entity-detail", systemData?: unknown) =>
+  ({
+    kind: "entity",
+    slot,
+    entityId: ENTITY,
+    profileSlug: "deal",
+    ...(systemData !== undefined ? { systemData } : {}),
+  }) as const;
+const binding = (slot: string, cellKey: string) => ({
+  [slot]: { kind: "cell", cellKey, props: {} },
+  sources: { [slot]: "workspace" },
+});
+const answered = (
+  looks: Record<string, AttachedLook | null>,
+  bound: Record<string, unknown> = {}
+) =>
+  ({
+    state: "ok",
+    result: {
+      ...bound,
+      [ATTACHED_LOOKS_KEY]: {
+        "entity-detail": null,
+        "entity-card": null,
+        ...looks,
+      },
+    },
+  }) as const;
+const resolve = (input: RendererResolutionCaseInput) =>
+  resolveObjectRenderer(rendererResolutionCaseArgs(input));
+
+describe("the object's own look (attached surfaces, decision D2)", () => {
+  it("page: an answer that carries the looks retires the legacy mirror", () => {
+    const input: RendererResolutionCaseInput = {
+      subject: subject("entity-detail", {
+        renderer: { kind: "cell", cellKey: cardCell.key },
+      }),
+      effective: answered({}, binding("entity-detail", pageCell.key)),
+      installed: [pageCell, cardCell],
+      localFallback: hostPage,
+    };
+    expect(resolve(input)).toEqual({
+      kind: "cell",
+      ref: { kind: "cell", cellKey: pageCell.key, props: {} },
+      via: "binding",
+      readFailed: false,
+    });
+    // The same entity with an answer that does not carry the looks (a host
+    // that did not name the object): the mirror still wins, as before.
+    expect(
+      resolve({
+        ...input,
+        effective: {
+          state: "ok",
+          result: binding("entity-detail", pageCell.key),
+        },
+      })
+    ).toMatchObject({ kind: "cell", via: "entity-override" });
+  });
+
+  it("page: an attached view opens the object on that surface, over the binding", () => {
+    const look: AttachedLook = {
+      surface: { type: "view", id: VIEW_ID },
+      body: "bento",
+      title: "Deal room",
+    };
+    expect(
+      resolve({
+        subject: subject("entity-detail"),
+        effective: answered(
+          { "entity-detail": look },
+          binding("entity-detail", pageCell.key)
+        ),
+        installed: [pageCell],
+        localFallback: hostPage,
+      })
+    ).toEqual({
+      kind: "surface",
+      surface: { type: "view", id: VIEW_ID },
+      body: "bento",
+      title: "Deal room",
+      via: "attached-surface",
+      readFailed: false,
+    });
+  });
+
+  it("page: an attached HTML page opens the object on that document", () => {
+    expect(
+      resolve({
+        subject: subject("entity-detail"),
+        effective: answered({
+          "entity-detail": {
+            surface: { type: "document", id: DOC_ID },
+            body: "html",
+          },
+        }),
+        installed: [],
+        localFallback: null,
+      })
+    ).toEqual({
+      kind: "surface",
+      surface: { type: "document", id: DOC_ID },
+      body: "html",
+      via: "attached-surface",
+      readFailed: false,
+    });
+  });
+
+  it("card: a view attached in the card slot is not a card: the kind decides", () => {
+    expect(
+      resolve({
+        subject: subject("entity-card"),
+        effective: answered(
+          {
+            "entity-card": {
+              surface: { type: "view", id: VIEW_ID },
+              body: "view",
+            },
+          },
+          binding("entity-card", cardCell.key)
+        ),
+        installed: [{ ...cardCell, contentKind: "entity-card" }],
+        selfKeys: ["__entity-block"],
+        localFallback: "builtin",
+      })
+    ).toMatchObject({ kind: "cell", via: "binding" });
+  });
+
+  it("a legacy look the pod folded in (no surface: an entity with no space) is the override", () => {
+    expect(
+      resolve({
+        subject: subject("entity-detail"),
+        effective: answered({
+          "entity-detail": {
+            surface: null,
+            body: "cell",
+            cellKey: pageCell.key,
+            props: { tone: "warm" },
+          },
+        }),
+        installed: [pageCell],
+        localFallback: hostPage,
+      })
+    ).toEqual({
+      kind: "cell",
+      ref: { kind: "cell", cellKey: pageCell.key, props: { tone: "warm" } },
+      via: "entity-override",
+      readFailed: false,
+    });
+  });
+
+  it("a failed read is not an answer: the legacy mirror still draws", () => {
+    expect(
+      resolve({
+        subject: subject("entity-detail", {
+          renderer: { kind: "cell", cellKey: pageCell.key },
+        }),
+        effective: { state: "failed" },
+        installed: [pageCell],
+        localFallback: hostPage,
+      })
+    ).toMatchObject({ kind: "cell", via: "entity-override" });
+  });
+
+  it("readAttachedLooks: only a well-formed answer counts", () => {
+    expect(readAttachedLooks(undefined)).toBe(null);
+    expect(readAttachedLooks({})).toBe(null);
+    expect(readAttachedLooks({ [ATTACHED_LOOKS_KEY]: null })).toBe(null);
+    expect(readAttachedLooks({ [ATTACHED_LOOKS_KEY]: {} })).toEqual({
+      "entity-detail": null,
+      "entity-card": null,
+    });
+    const looks = readAttachedLooks({
+      [ATTACHED_LOOKS_KEY]: {
+        // A cell with no key, and a view with no surface, are no look.
+        "entity-detail": { body: "cell", surface: null },
+        "entity-card": { body: "view", surface: { type: "view", id: "" } },
+      },
+    });
+    expect(looks).toEqual({ "entity-detail": null, "entity-card": null });
   });
 });

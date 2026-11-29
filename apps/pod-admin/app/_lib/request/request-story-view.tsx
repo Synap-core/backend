@@ -44,7 +44,6 @@ import {
   AppWindow,
   ArrowUpRight,
   ChevronRight,
-  Clock,
   RotateCw,
   UserRound,
 } from "lucide-react";
@@ -64,7 +63,12 @@ import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { statusPillFor } from "../../(admin)/components/status-tone";
-import { AgentMark, Pill, PersonAvatar } from "../object/provenance-chips";
+import {
+  AgentMark,
+  Pill,
+  PersonAvatar,
+  SplitPill,
+} from "../object/provenance-chips";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { MediaView } from "../media/media-view";
 import { kindIcon } from "../object/kind-icon";
@@ -221,78 +225,107 @@ export function RequestHead({
         className="flex flex-wrap items-center gap-1.5"
       >
         {status}
-        {agent && (
-          <Pill exit={doorExit(agent.door)}>
-            {agent.role === "agent" ? (
-              <AgentMark name={agent.name} />
-            ) : agent.role === "app" ? (
-              <AppWindow
-                aria-hidden
-                className="h-3.5 w-3.5 text-foreground/70"
-              />
-            ) : agent.role === "guest" ? (
-              <UserRound
-                aria-hidden
-                className="h-3.5 w-3.5 text-foreground/70"
-              />
-            ) : (
-              <PersonAvatar name={agent.name} />
-            )}
-            <span
-              data-head-part="agent"
-              className="truncate font-medium text-foreground"
-            >
-              {agent.role === "guest"
-                ? (proposalRequester({
-                    agentActorName: agent.name,
-                    actorKind: "guest",
-                  }) ?? agent.name)
-                : agent.name}
-            </span>
-          </Pill>
+        {/* Who acts and for whom read as ONE pill, each half its own door
+            (founder, 29 Nov 2026: a dual chip, not two equal ones). */}
+        {(agent || forWhom) && (
+          <SplitPill
+            label={t("head.label")}
+            parts={[
+              ...(agent
+                ? [
+                    {
+                      key: "agent",
+                      exit: doorExit(agent.door),
+                      children: (
+                        <>
+                          {agent.role === "agent" ? (
+                            <AgentMark name={agent.name} />
+                          ) : agent.role === "app" ? (
+                            <AppWindow
+                              aria-hidden
+                              className="h-3.5 w-3.5 text-foreground/70"
+                            />
+                          ) : agent.role === "guest" ? (
+                            <UserRound
+                              aria-hidden
+                              className="h-3.5 w-3.5 text-foreground/70"
+                            />
+                          ) : (
+                            <PersonAvatar name={agent.name} />
+                          )}
+                          <span
+                            data-head-part="agent"
+                            className="truncate font-medium text-foreground"
+                          >
+                            {agent.role === "guest"
+                              ? (proposalRequester({
+                                  agentActorName: agent.name,
+                                  actorKind: "guest",
+                                }) ?? agent.name)
+                              : agent.name}
+                          </span>
+                        </>
+                      ),
+                    },
+                  ]
+                : []),
+              ...(forWhom
+                ? [
+                    {
+                      key: "person",
+                      children: (
+                        <span
+                          data-head-part="person"
+                          className="flex items-center gap-1.5"
+                        >
+                          {forWhom.you ? (
+                            <span className="text-foreground/80">
+                              {t("head.forYou")}
+                            </span>
+                          ) : forWhom.name ? (
+                            <>
+                              <span className="text-foreground/70">
+                                {t("head.for")}
+                              </span>
+                              <PersonAvatar name={forWhom.name} />
+                              <span className="truncate">{forWhom.name}</span>
+                            </>
+                          ) : (
+                            <span className="text-foreground/75">
+                              {forWhom.text}
+                            </span>
+                          )}
+                        </span>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         )}
-        {forWhom && (
-          <Pill>
-            <span data-head-part="person" className="flex items-center gap-1.5">
-              {forWhom.you ? (
-                <span className="text-foreground/80">{t("head.forYou")}</span>
-              ) : forWhom.name ? (
-                <>
-                  <span className="text-foreground/70">{t("head.for")}</span>
-                  <PersonAvatar name={forWhom.name} />
-                  <span className="truncate">{forWhom.name}</span>
-                </>
-              ) : (
-                <span className="text-foreground/75">{forWhom.text}</span>
-              )}
-            </span>
-          </Pill>
-        )}
+        {/* The work it belongs to: the row's one accented door. */}
         {session && (
           <Pill
+            accent
             exit={doorExit(session.door)}
             title={resolveObjectNoun("session")}
           >
-            <SessionIcon
-              aria-hidden
-              className="h-3.5 w-3.5 text-foreground/70"
-            />
+            <SessionIcon aria-hidden className="h-3.5 w-3.5" />
             <span data-head-part="session" className="truncate">
               {session.title}
             </span>
           </Pill>
         )}
+        {/* When: a quiet fact, not a chip. */}
         {asked && (
-          <Pill>
-            <Clock aria-hidden className="h-3.5 w-3.5 text-foreground/70" />
-            <time
-              data-head-part="age"
-              dateTime={asked}
-              title={formatTimestamp(asked)}
-            >
-              {formatRelative(asked)}
-            </time>
-          </Pill>
+          <time
+            data-head-part="age"
+            dateTime={asked}
+            title={formatTimestamp(asked)}
+            className="px-1 text-[12px] text-foreground/55"
+          >
+            {formatRelative(asked)}
+          </time>
         )}
       </div>
       {extra}
@@ -795,7 +828,8 @@ export function RequestStoryView({
           {read.status === "error" && <StoryReadFailed retry={read.retry} />}
         </div>
         {footer}
-        {depth}
+        {/* Depth hugs the bar: it is last and quiet, not a section. */}
+        {depth && <div className="-mt-3">{depth}</div>}
       </div>
     );
   }
@@ -829,7 +863,7 @@ export function RequestStoryView({
         })}
       </ol>
       {footer}
-      {depth}
+      {depth && <div className="-mt-3">{depth}</div>}
     </div>
   );
 }

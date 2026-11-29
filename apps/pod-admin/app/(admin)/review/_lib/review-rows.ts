@@ -10,7 +10,9 @@
  *   Access  — who may act: `access-request` rows (a pending issuer, an app's
  *             origin) and proposal clusters of class `access` (an agent or
  *             app connecting, a role, a key). Decided one at a time, in the
- *             drawer: never inline, never batched.
+ *             drawer: never inline, never batched. One exception (Access P3):
+ *             a request to widen an existing key opens its own page and may
+ *             be allowed from the row (`inlineAllow`), still never batched.
  *   Changes — every other pending proposal cluster. Inline Approve only when
  *             the viewer may approve every member and it takes nothing away;
  *             batchable when the viewer may approve every member.
@@ -55,6 +57,7 @@ import {
 } from "../../../_lib/proposal-expiry";
 import { isUuid } from "../../../../lib/format";
 import { askSlotOf, askView, type AskSlot } from "./ask-detail";
+import { consolePath } from "@synap-core/types/console";
 import {
   proposalNeedsItsPage,
   proposalRequester,
@@ -145,6 +148,12 @@ export type ReviewDetail =
   | { kind: "issuer"; issuerId: string }
   | { kind: "app-request"; requestId: string }
   /**
+   * A request to widen an EXISTING key (Access P3): decided on its own
+   * Review page (`/access/requests/<id>`, `accessRequestPageOf`), never in
+   * the drawer.
+   */
+  | { kind: "access-request"; requestId: string }
+  /**
    * An agent's question on a session slot, answered in the detail. `slot` is
    * the question as it read when the row was built; the page hands the
    * detail the live one too, so it can tell the question changed.
@@ -210,6 +219,11 @@ export interface ReviewRow {
   detail: ReviewDetail | null;
   /** May be approved from the row itself. */
   inlineApprove: boolean;
+  /**
+   * An access request (P3) that may be allowed from the row: exactly what it
+   * asks; a computer's limit that must rise sends the person to its page.
+   */
+  inlineAllow: boolean;
   /** Every member proposal, when the row may join a batch; else null. */
   batchIds: string[] | null;
   /** Every id a `?focus=` may name this row by. */
@@ -338,12 +352,16 @@ function proposalRow(
       sample !== undefined &&
       !isRemoval(sample),
     batchIds: changes && approvable && !onItsPage ? members : null,
+    inlineAllow: false,
     ids: [s.id, ...(s.proposalIds ?? (sampleId ? [sampleId] : []))],
   };
 }
 
 function accessRow(s: ReviewSignal): RowShape {
   const target = s.target;
+  // A request to widen an existing key (P3): its own page decides it, and
+  // the row may allow exactly what it asks (never batched).
+  const widen = target?.kind === "access-request";
   return {
     nounKind: s.access?.subject ?? "application",
     // The asker is named in the title; the row says where it asks from.
@@ -356,11 +374,23 @@ function accessRow(s: ReviewSignal): RowShape {
         ? { kind: "issuer", issuerId: target.id }
         : target?.kind === "connection-request"
           ? { kind: "app-request", requestId: target.id }
-          : null,
+          : target?.kind === "access-request"
+            ? { kind: "access-request", requestId: target.id }
+            : null,
     inlineApprove: false,
+    inlineAllow: widen,
     batchIds: null,
     ids: [s.id, ...(target ? [target.id] : [])],
   };
+}
+
+/** The page a row's access request is decided on, or null for any other row. */
+export function accessRequestPageOf(
+  detail: ReviewDetail | null
+): string | null {
+  return detail?.kind === "access-request"
+    ? consolePath({ page: "accessRequest", id: detail.requestId })
+    : null;
 }
 
 function askRow(s: ReviewSignal, lens: LensRow): RowShape {
@@ -384,6 +414,7 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
         ? { kind: "open", door: lens.door }
         : null,
     inlineApprove: false,
+    inlineAllow: false,
     batchIds: null,
     ids: [s.id, ...(s.target ? [s.target.id] : [])],
   };
@@ -432,7 +463,9 @@ export function reviewRows(
     const expired = proposalLapsed(expiresAt, now);
     return {
       ...shape,
-      ...(expired ? { inlineApprove: false, batchIds: null } : {}),
+      ...(expired
+        ? { inlineApprove: false, inlineAllow: false, batchIds: null }
+        : {}),
       key: s.id,
       lens,
       group,

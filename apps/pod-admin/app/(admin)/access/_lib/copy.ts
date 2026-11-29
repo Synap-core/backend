@@ -25,6 +25,8 @@ export const en = {
   "view.whoCan": "Who can…",
   "filter.type": "Type",
   "filter.anyType": "All",
+  "filter.space": "Space",
+  "filter.anySpace": "All",
 
   // Holder types: the groups and the Type chip's values.
   "kind.computer": "Computers",
@@ -56,6 +58,7 @@ export const en = {
   "state.clear": "Show everyone",
 
   // The Why drawer (a cell).
+  "why.inSpace": "{area}, in {space}",
   "why.level": "Level",
   "why.where": "Where",
   "why.from": "From",
@@ -91,6 +94,8 @@ export const fr: Catalog<typeof en> = {
   "view.whoCan": "Qui peut…",
   "filter.type": "Type",
   "filter.anyType": "Tous",
+  "filter.space": "Espace",
+  "filter.anySpace": "Tous",
 
   "kind.computer": "Ordinateurs",
   "kind.agent": "Agents",
@@ -118,6 +123,7 @@ export const fr: Catalog<typeof en> = {
   "state.noMatch": "Personne ne correspond à ce filtre.",
   "state.clear": "Afficher tout le monde",
 
+  "why.inSpace": "{area}, dans {space}",
   "why.level": "Niveau",
   "why.where": "Où",
   "why.from": "Via",

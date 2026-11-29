@@ -15,6 +15,8 @@ import {
   holderHref,
   readQuestion,
   shownHolders,
+  spaceOf,
+  spaceOptions,
   toggleFolded,
   typeOf,
   typeOptions,
@@ -107,6 +109,80 @@ describe("the Type chip", () => {
     ]);
     expect(typeOf("app")).toBe("app");
     expect(typeOf("nope")).toBeNull();
+  });
+
+  it("counts within the chosen space, and keeps a type the space empties", () => {
+    const inBuilder = shownHolders(SPACED, null, "builder");
+    expect(
+      typeOptions(t, SPACED, inBuilder).map((o) => [o.id, o.count])
+    ).toEqual([
+      ["key", 2],
+      ["member", 0],
+    ]);
+  });
+});
+
+const BUILDER = { kind: "spaces" as const, ids: ["builder"] as [string] };
+const BRAND = { kind: "spaces" as const, ids: ["brand"] as [string] };
+/** A holder whose Records holds in these places at this level. */
+function inPlaces(
+  kind: AccessMatrixHolder["kind"],
+  id: string,
+  level: AreaLevel,
+  places: AccessMatrixHolder["areas"][number]["places"]
+): AccessMatrixHolder {
+  const h = holder(kind, id, { records: level });
+  return {
+    ...h,
+    areas: h.areas.map((a) => (a.area === "records" ? { ...a, places } : a)),
+  };
+}
+const SPACED = [
+  inPlaces("key", "builder-key", "change", [BUILDER]),
+  inPlaces("key", "everywhere", "see", [{ kind: "unbounded" }]),
+  inPlaces("member", "lea", "change", [BRAND]),
+];
+const SPACES = [
+  { id: "brand", name: "Brand" },
+  { id: "builder", name: "Builder" },
+  { id: "empty", name: "Archive" },
+];
+
+describe("the Space chip", () => {
+  it("offers every space by name, counted by the holders that reach it", () => {
+    expect(spaceOptions(SPACES, SPACED)).toEqual([
+      { id: "empty", label: "Archive", count: 1 },
+      { id: "brand", label: "Brand", count: 2 },
+      { id: "builder", label: "Builder", count: 2 },
+    ]);
+  });
+
+  it("reads the space from the address; an unknown one is every space", () => {
+    expect(spaceOf("builder", SPACES)).toBe("builder");
+    expect(spaceOf("gone", SPACES)).toBeNull();
+    expect(spaceOf(null, SPACES)).toBeNull();
+  });
+
+  it("a space keeps the holders that reach it, each cell at its level there", () => {
+    const shown = shownHolders(SPACED, null, "brand");
+    expect(shown.map((h) => h.id)).toEqual(["everywhere", "lea"]);
+    const rows = gridRows(t, shown, new Set());
+    const lea = rows.find((r) => r.holder?.id === "lea")!;
+    expect(lea.cells!.records).toMatchObject({ level: "change" });
+    // With a type too: both filters hold.
+    expect(shownHolders(SPACED, "key", "builder").map((h) => h.id)).toEqual([
+      "builder-key",
+      "everywhere",
+    ]);
+  });
+
+  it("Who can… answers within the space", () => {
+    const q = {
+      level: "change" as const,
+      ask: { kind: "area" as const, area: "records" as const },
+    };
+    const rows = whoCanRows(shownHolders(SPACED, null, "builder"), q);
+    expect(rows.map((r) => r.holder.id)).toEqual(["builder-key"]);
   });
 });
 

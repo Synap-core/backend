@@ -490,8 +490,12 @@ describe.each([
     expect(head).toContain(`href="/open/session/${SESSION_ID}"`);
     // The absolute date rides on the relative one, for hover.
     expect(head).toMatch(
-      /<time data-head-part="age" dateTime="[^"]+" title="[^"]+">1d ago<\/time>/
+      /<time data-head-part="age" dateTime="[^"]+" title="[^"]+"[^>]*>1d ago<\/time>/
     );
+    // Who acts and for whom are ONE split pill (founder, 29 Nov 2026).
+    const split = head.slice(head.indexOf("data-split-pill"));
+    expect(split).toMatch(/data-head-part="agent"/);
+    expect(split).toMatch(/data-head-part="person"/);
     // At the top: before what is decided.
     expect(html.indexOf("data-story-head")).toBeLessThan(
       html.indexOf('data-story-node="now"')

@@ -129,6 +129,7 @@ import {
   type LandedNeedSignalInput,
   type PendingAppRequestSignalInput,
   type PendingKeyRequestSignalInput,
+  type OpenAccessWidenSignalInput,
   type PendingIssuerSignalInput,
   type Signal,
   type ConvertibleGoalsSignalInput,
@@ -136,11 +137,13 @@ import {
   type StatusBanner,
 } from "../services/signals/needs-you-union.js";
 import {
+  ACCESS_REQUEST_SCAN_LIMIT,
   listPendingAppRequests,
   listPendingKeyRequests,
   listPendingIssuers,
   podAdminCheck,
 } from "../services/signals/access-requests.js";
+import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
 import { listBrokenConnections } from "../services/signals/broken-connections.js";
 import { listLandedNeedsPerson } from "../services/signals/landed-needs.js";
 import { listOpenSpaceInvites } from "../services/signals/space-invites.js";
@@ -648,13 +651,32 @@ async function readAttention(
           ? await listPendingAppRequests({ isAdmin })
           : { rows: [], truncated: false }
     ),
+    // The person's own key requests, and (Access P3) the open requests to
+    // widen an existing key they decide: their own keys, every key for a pod
+    // admin. One half: both are asks about a key.
     half(
       "key-requests",
-      { rows: [] as PendingKeyRequestSignalInput[], truncated: false },
-      async () =>
-        readsAccess
-          ? await listPendingKeyRequests({ personUserId: userId })
-          : { rows: [], truncated: false }
+      {
+        rows: [] as PendingKeyRequestSignalInput[],
+        widen: [] as OpenAccessWidenSignalInput[],
+        truncated: false,
+      },
+      async () => {
+        if (!readsAccess) return { rows: [], widen: [], truncated: false };
+        const [keys, widen] = await Promise.all([
+          listPendingKeyRequests({ personUserId: userId }),
+          listOpenAccessRequestRows({
+            viewerId: userId,
+            isAdmin,
+            limit: ACCESS_REQUEST_SCAN_LIMIT + 1,
+          }),
+        ]);
+        return {
+          rows: keys.rows,
+          widen: widen.slice(0, ACCESS_REQUEST_SCAN_LIMIT),
+          truncated: keys.truncated || widen.length > ACCESS_REQUEST_SCAN_LIMIT,
+        };
+      }
     ),
     // The person's own tools that need a sign-in again: the pod's connection
     // health (`secrets.connection_state`), read for its owner on the same
@@ -759,6 +781,7 @@ async function readAttention(
       issuers: issuers.value.rows,
       applications: appRequests.value.rows,
       keys: keyRequestRows.value.rows,
+      widen: keyRequestRows.value.widen,
       connections: brokenConnections.value.rows,
       landed: landedNeeds.value.rows,
     },
@@ -1736,6 +1759,7 @@ function narrowAttention(
             issuers: [],
             applications: [],
             keys: [],
+            widen: [],
             connections: [],
             landed: [],
           },

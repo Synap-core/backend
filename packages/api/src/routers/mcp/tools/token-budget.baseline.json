@@ -93,6 +93,7 @@
     "synap_relay_answer": 2478,
     "synap_remember_fact": 1836,
     "synap_reopen_track": 1847,
+    "synap_request_access": 1394,
     "synap_request_deploy_approval": 2434,
     "synap_request_installation": 2515,
     "synap_request_upload": 997,

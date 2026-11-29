@@ -16,8 +16,9 @@
  *    After widening it, the one-time offer to give its agents the same.
  *  - Change (owner or pod admin) opens the dialog; an app's opens its page;
  *    anyone else reads why they cannot. Ended: no Change.
- *  - "Refused lately" is lane P3 (it needs the refusal record): left out,
- *    never an empty section.
+ *  - "Refused lately" (P3) sits on top, only when its keys were refused
+ *    (`refused-lately.tsx`): its rows' Allow is then the section's primary,
+ *    so Change steps down to a secondary.
  * States: loading = a skeleton of the rows; failed = the failure with Retry,
  * never "can't touch anything".
  */
@@ -40,6 +41,7 @@ import { StatusPill } from "../../(admin)/components/status-pill";
 import { useChangeAccess } from "../presence/use-sensitive-actions";
 import { ACCESS_CATALOGS } from "./copy";
 import { AccessEditor, type AccessChangeOutcome } from "./access-editor";
+import { RefusedLately, useRefusedLately } from "./refused-lately";
 import { notTheirs, useHolderAccess, type HolderRef } from "./access-summary";
 import {
   panelView,
@@ -70,15 +72,18 @@ export function AccessPanel({
 }) {
   const t = useT(ACCESS_CATALOGS);
   const read = useHolderAccess(holder);
+  const refused = useRefusedLately(holder);
   const [editing, setEditing] = useState(false);
   const [rewiden, setRewiden] = useState<AccessChangeOutcome["rewiden"]>(null);
 
   const reading = read.data as AccessReadingLike | undefined;
   const chip = reading ? stateChip(t, reading.state) : null;
+  // One primary per section: with refusals listed, their Allow is it.
+  const refusalsShown = (refused.data?.length ?? 0) > 0;
   const action =
     reading && reading.changeDoor === "editor" && reading.mayChange ? (
       <Button
-        size="md"
+        size={refusalsShown ? "sm" : "md"}
         radius="md"
         variant="flat"
         onPress={() => setEditing(true)}
@@ -112,6 +117,7 @@ export function AccessPanel({
         />
       ) : (
         <div className="flex flex-col gap-3">
+          {reading.state === "ended" ? null : <RefusedLately read={refused} />}
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {chip ? <StatusPill kind={chip.kind} label={chip.label} /> : null}
             <p className="min-w-0 text-[12.5px] text-foreground/80">

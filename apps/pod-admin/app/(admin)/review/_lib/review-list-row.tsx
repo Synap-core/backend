@@ -20,6 +20,7 @@ import {
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { RequestRowLines } from "../../../_lib/request/request-row-lines";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
+import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { exitOf, type ReviewRow } from "./review-rows";
 import { reviewRowView } from "./review-row-view";
@@ -66,6 +67,8 @@ export function ReviewListRow({
   onOpen,
   onApprove,
   approving,
+  onAllow,
+  allowing = false,
   showPackage = false,
 }: {
   row: ReviewRow;
@@ -79,8 +82,12 @@ export function ReviewListRow({
   onOpen: () => void;
   onApprove: () => void;
   approving: boolean;
+  /** Allow an access request from the row (Access P3, `inlineAllow`). */
+  onAllow?: () => void;
+  allowing?: boolean;
 }) {
   const t = useT(REQUEST_CATALOGS);
+  const ta = useT(ACCESS_CATALOGS);
   const view = reviewRowView(row, { showPackage });
   const exit = row.detail?.kind === "open" ? exitOf(row.detail) : null;
   const opensHere = view.action !== null && view.action.kind !== "exit";
@@ -158,8 +165,22 @@ export function ReviewListRow({
           }
         />
       </div>
-      {(view.inlineApprove || exit) && (
+      {(view.inlineApprove || (view.inlineAllow && onAllow) || exit) && (
         <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+          {view.inlineAllow && onAllow && (
+            <Button
+              size="sm"
+              variant="flat"
+              color="primary"
+              radius="md"
+              className="h-7 min-w-0 px-2.5 text-[12px]"
+              isLoading={allowing}
+              onPress={onAllow}
+              aria-label={ta("access.request.allowOne", { title: row.title })}
+            >
+              {ta("access.request.allow")}
+            </Button>
+          )}
           {view.inlineApprove && (
             <Button
               size="sm"

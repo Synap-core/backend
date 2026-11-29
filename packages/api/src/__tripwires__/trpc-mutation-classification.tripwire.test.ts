@@ -148,6 +148,21 @@ describe("tripwire: every key-reachable tRPC mutation is classified (S7)", () =>
     expect(live.queries.has("access.list")).toBe(false);
     expect(live.mutations.has("access.change")).toBe(false);
     expect("access.change" in TRPC_KEY_MUTATION_DOORS).toBe(false);
+    // Access P3: the requests are decided by a person, never by a key (an
+    // agent files one through the MCP tool `synap_request_access`).
+    for (const q of [
+      "access.refused",
+      "access.requests.list",
+      "access.requests.get",
+    ]) {
+      expect(served.has(q)).toBe(true);
+      expect(live.queries.has(q)).toBe(false);
+    }
+    for (const m of ["access.requests.allow", "access.requests.dismiss"]) {
+      expect(served.has(m)).toBe(true);
+      expect(live.mutations.has(m)).toBe(false);
+      expect(m in TRPC_KEY_MUTATION_DOORS).toBe(false);
+    }
   });
 
   it("every seamed query is a live key-reachable query", () => {

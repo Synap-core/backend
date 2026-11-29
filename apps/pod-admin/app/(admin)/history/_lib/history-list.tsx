@@ -7,7 +7,13 @@
  *
  * Bounded (ui-composition §4): the first rows, then "Show all" for what the
  * read holds, then older decisions page by page (the pod's cursor). Loading,
- * empty and failed are three states; a failed read keeps its Retry.
+ * empty and failed are three states; a failed read keeps its Retry, and a
+ * failed refresh says so above the rows it last read.
+ *
+ * Every hook runs before the first early return: Next's `useRouter` holds a
+ * `useMemo`, so calling it only once rows exist changed the hook count
+ * between the loading and the loaded render and crashed the page (React
+ * #310) for anyone with history.
  *
  * Every row is a door: on `/history` to the decision's own page and its
  * receipt; inside Review (`onOpen`) to Review's drawer.
@@ -57,6 +63,7 @@ export function HistoryList({
     if (list.isError) redirectToLoginIfUnauthorized(list.error);
   }, [list.isError, list.error]);
   const [showAll, setShowAll] = useState(false);
+  const router = useRouter();
 
   const rows = useMemo(
     () => historyRows((list.data?.pages ?? []).flatMap((p) => p.items)),
@@ -77,7 +84,6 @@ export function HistoryList({
     return <ResourceRowEmpty message={t("empty")} />;
 
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const router = useRouter();
   const open = (id: string) => {
     const row = byId.get(id);
     if (!row) return;
@@ -86,6 +92,13 @@ export function HistoryList({
   };
   return (
     <div>
+      {list.isRefetchError && (
+        // A refresh failed: the rows below are the last read, not the pod now.
+        <ResourceRowError
+          message={t("refreshFailed")}
+          onRetry={() => void list.refetch()}
+        />
+      )}
       <div className="-mx-2">
         <TimelineList
           entries={entries}

@@ -422,3 +422,60 @@ describe("resolveHolderAccess — areas and sources", () => {
     expect(h.areas.every((a) => a.level === "none")).toBe(true);
   });
 });
+
+describe("areaLevels — the level in each place", () => {
+  it("names each place at the level the scopes reaching it give", () => {
+    const areas = areaLevels({
+      holder: "key",
+      layers: [
+        {
+          source: KEY,
+          scopes: [
+            { permissions: ["entity", "facet"], workspaceIds: ["ws-a"] },
+            { permissions: ["entity.read", "facet.read"] },
+          ],
+        },
+      ],
+    });
+    const records = areas.find((a) => a.area === "records")!;
+    expect(records.level).toBe("change");
+    expect(records.placeLevels).toEqual([
+      {
+        place: { kind: "spaces", ids: ["ws-a"] },
+        level: "change",
+        partial: false,
+      },
+      { place: { kind: "unbounded" }, level: "see", partial: false },
+    ]);
+    // In step with `places`, and empty at None.
+    expect(records.placeLevels!.map((p) => p.place)).toEqual(records.places);
+    const secrets = areas.find((a) => a.area === "secrets")!;
+    expect(secrets.placeLevels).toEqual([]);
+  });
+
+  it("two scopes on one place read as their union", () => {
+    const areas = areaLevels({
+      holder: "key",
+      layers: [
+        {
+          source: KEY,
+          scopes: [
+            { permissions: ["entity.read"], workspaceIds: ["ws-a"] },
+            { permissions: ["facet.read"], workspaceIds: ["ws-a"] },
+          ],
+        },
+      ],
+    });
+    const records = areas.find((a) => a.area === "records")!;
+    expect(records.placeLevels).toEqual([
+      {
+        place: { kind: "spaces", ids: ["ws-a"] },
+        level: records.level,
+        partial: records.partial,
+      },
+    ]);
+    // Alone, entity.read is only some of Records; with facet.read, all of See.
+    expect(records.level).toBe("see");
+    expect(records.partial).toBe(false);
+  });
+});

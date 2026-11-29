@@ -340,12 +340,13 @@ function approvedCreate() {
 }
 
 describe("an approved Create document", () => {
-  it("names what was created in its Made row and links to the document page", () => {
+  it("opens what was created from the outcome, never a Made row repeating the title", () => {
+    // Founder, 29 Nov 2026: the header names it; "What it made" said it again.
     state.proposal = approvedCreate();
     const html = render();
-    const row = html.slice(html.indexOf("data-made-object"));
-    expect(text(row)).toMatch(/Launch plan\s*Created/);
-    expect(row).toContain(`href="/open/document/${ids.NEW}"`);
+    expect(html).not.toContain("data-made-object");
+    const door = html.slice(html.indexOf("data-outcome-open"));
+    expect(door).toContain(`href="/open/document/${ids.NEW}"`);
   });
 
   it("labels the next proposal as the queue's, apart from this one", () => {
@@ -575,7 +576,7 @@ describe("the door to the object an update changes", () => {
     expect(text(door)).not.toContain("Lean report");
   });
 
-  it("an approved one opens the document from its Made row", () => {
+  it("an approved one opens the document from the outcome", () => {
     state.proposal = {
       ...documentUpdate("approved", { stamped: true }),
       landed: [
@@ -591,8 +592,9 @@ describe("the door to the object an update changes", () => {
     state.document = liveDocument("html", PAGE_AFTER);
     const html = render();
     expect(html).not.toContain("data-updated-object");
-    const row = html.slice(html.indexOf("data-made-object"));
-    expect(row).toContain(`href="/open/document/${ids.DOC}"`);
+    expect(html).not.toContain("data-made-object");
+    const door = html.slice(html.indexOf("data-outcome-open"));
+    expect(door).toContain(`href="/open/document/${ids.DOC}"`);
   });
 
   it("an entity update is named by its profile's noun, never its table", () => {

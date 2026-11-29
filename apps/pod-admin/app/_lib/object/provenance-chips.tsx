@@ -25,6 +25,15 @@ const PILL =
   "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-foreground/[0.04] px-2.5 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
 const PILL_DOOR =
   "transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+/**
+ * The accented door: the one chip on a row that opens the WORK (a request's
+ * session), set apart from who and when (founder, 29 Nov 2026: "all the chips
+ * are similar … create priority on the chips").
+ */
+const PILL_ACCENT =
+  "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-primary/[0.08] px-2.5 text-[12.5px] text-primary ring-1 ring-inset ring-primary/25";
+const PILL_ACCENT_DOOR =
+  "transition-colors hover:bg-primary/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /**
  * One provenance chip. With an exit it is a door to that object's own page
@@ -34,21 +43,26 @@ const PILL_DOOR =
 export function Pill({
   exit,
   title,
+  accent = false,
   children,
 }: {
   exit?: Exit;
   title?: string;
+  /** The row's one accented door (a request's session). */
+  accent?: boolean;
   children: ReactNode;
 }) {
+  const base = accent ? PILL_ACCENT : PILL;
+  const door = accent ? PILL_ACCENT_DOOR : PILL_DOOR;
   if (!exit) {
     return (
-      <span className={PILL} title={title}>
+      <span className={base} title={title}>
         {children}
       </span>
     );
   }
   return (
-    <DoorPill exit={exit} title={title}>
+    <DoorPill exit={exit} title={title} base={base} door={door}>
       {children}
     </DoorPill>
   );
@@ -57,10 +71,14 @@ export function Pill({
 function DoorPill({
   exit,
   title,
+  base,
+  door,
   children,
 }: {
   exit: Exit;
   title?: string;
+  base: string;
+  door: string;
   children: ReactNode;
 }) {
   const placed = usePlacedExit(exit);
@@ -68,7 +86,7 @@ function DoorPill({
   const href = rowHref(placed);
   if (href === null) {
     return (
-      <span className={PILL} title={title}>
+      <span className={base} title={title}>
         {children}
       </span>
     );
@@ -80,12 +98,74 @@ function DoorPill({
         {...externalProps(href)}
         onClick={open.onOpen}
         title={title}
-        className={`${PILL} ${PILL_DOOR}`}
+        className={`${base} ${door}`}
       >
         {children}
       </a>
       {open.offer}
     </>
+  );
+}
+
+const SEGMENT =
+  "inline-flex h-full min-w-0 items-center gap-1.5 px-2.5 first:rounded-l-full last:rounded-r-full";
+
+/**
+ * One segment of a split pill: a door when it has an exit the device can
+ * follow, else a mark. Same placement rules as a pill.
+ */
+function PillSegment({ exit, children }: { exit?: Exit; children: ReactNode }) {
+  if (!exit) return <span className={SEGMENT}>{children}</span>;
+  return <DoorSegment exit={exit}>{children}</DoorSegment>;
+}
+
+function DoorSegment({ exit, children }: { exit: Exit; children: ReactNode }) {
+  const placed = usePlacedExit(exit);
+  const open = useAppOpenAttempt(placed);
+  const href = rowHref(placed);
+  if (href === null) return <span className={SEGMENT}>{children}</span>;
+  return (
+    <>
+      <a
+        href={href}
+        {...externalProps(href)}
+        onClick={open.onOpen}
+        className={`${SEGMENT} ${PILL_DOOR}`}
+      >
+        {children}
+      </a>
+      {open.offer}
+    </>
+  );
+}
+
+/**
+ * Two facts that read as ONE: "Claude (Web) | for Antoine Servant" — who acts
+ * and for whom, in one pill with a hairline between, each segment its own
+ * door (founder, 29 Nov 2026: "the agent … along with the user it is for …
+ * merged into … a dual chip").
+ */
+export function SplitPill({
+  parts,
+  label,
+}: {
+  parts: ReadonlyArray<{ key: string; exit?: Exit; children: ReactNode }>;
+  /** The group's accessible name. */
+  label?: string;
+}) {
+  return (
+    <span
+      role="group"
+      aria-label={label}
+      data-split-pill=""
+      className="inline-flex h-7 max-w-full items-center divide-x divide-foreground/10 rounded-full bg-foreground/[0.04] text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10"
+    >
+      {parts.map((part) => (
+        <PillSegment key={part.key} exit={part.exit}>
+          {part.children}
+        </PillSegment>
+      ))}
+    </span>
   );
 }
 

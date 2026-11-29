@@ -15,6 +15,13 @@
  *                           area a subject belongs to) reaches the asked
  *                           level, widest first.
  *
+ * Both take `{ spaceId }` (the page's Space chip): only the holders whose
+ * access reaches that space, each area at the level it holds THERE
+ * (`withinSpace`). "In every space" (anywhere, or an app's pod-wide read)
+ * reaches every space; named spaces reach only themselves; named projects
+ * reach every space but only some of it (a project's rows can sit in any
+ * space, decision 51ad8d1e F3).
+ *
  * A subject's answer is the answer of its AREA: a holder that holds only
  * some of the area (`partial`) is listed with `partial: true` — it may or may
  * not reach that one subject, and the surface says "only some", never a yes.
@@ -29,9 +36,10 @@ import {
   type AccessAreaId,
   type AccessSource,
   type AreaLevel,
+  type AreaPlaceLevel,
 } from "./access-areas.js";
 import type { HolderKind } from "./holder.js";
-import type { Place } from "./reach.js";
+import { assertNeverPlace, type Place } from "./reach.js";
 
 /** One area of one holder, as the pod reads it (`AreaAccess`). */
 export interface AccessMatrixArea {
@@ -39,6 +47,8 @@ export interface AccessMatrixArea {
   readonly level: AreaLevel;
   readonly partial: boolean;
   readonly places: readonly Place[];
+  /** The level in each place (`AreaAccess.placeLevels`); absent = `level` in each. */
+  readonly placeLevels?: readonly AreaPlaceLevel[];
   readonly source: AccessSource | null;
   readonly clippedBy: {
     readonly source: AccessSource;
@@ -103,6 +113,101 @@ export const MATRIX_HOLDER_ORDER: readonly HolderKind[] = [
   "member",
 ];
 
+// ─── One space ───────────────────────────────────────────────────────────
+
+/** How much of one space a place reaches: all of it, only some, or none. */
+export type SpaceReach = "all" | "some" | "none";
+
+/**
+ * Does a place reach a space? Anywhere and the pod (an app's pod-wide read):
+ * all of every space. Named spaces: all of each one named. Named projects:
+ * only some of any space (a project's rows can sit in any space and a space
+ * holds rows of no project: decision 51ad8d1e F3).
+ */
+export function placeReachInSpace(place: Place, spaceId: string): SpaceReach {
+  switch (place.kind) {
+    case "pod":
+    case "unbounded":
+      return "all";
+    case "spaces":
+      return place.ids.includes(spaceId) ? "all" : "none";
+    case "projects":
+      return "some";
+    default:
+      return assertNeverPlace(place);
+  }
+}
+
+/**
+ * One area as it holds IN one space: the widest level among the places that
+ * reach it, and only those places. It is `partial` unless one of the places
+ * at that level reaches all of the space with all of the area (two partial
+ * places may hold all of it together: the reading says "only some", never a
+ * yes it cannot prove). A ceiling stays named while it holds the area below
+ * what its own sources want.
+ */
+export function areaInSpace<A extends AccessMatrixArea>(
+  a: A,
+  spaceId: string
+): A {
+  const perPlace: readonly AreaPlaceLevel[] =
+    a.placeLevels ??
+    a.places.map((place) => ({ place, level: a.level, partial: a.partial }));
+  const reaching = perPlace
+    .map((p) => ({ ...p, reach: placeReachInSpace(p.place, spaceId) }))
+    .filter((p) => p.reach !== "none" && p.level !== "none");
+  let level: AreaLevel = "none";
+  for (const p of reaching) if (levelAbove(p.level, level)) level = p.level;
+  const top = reaching.filter((p) => p.level === level);
+  const partial =
+    level !== "none" && !top.some((p) => p.reach === "all" && !p.partial);
+  const clippedBy =
+    a.clippedBy && levelAbove(a.clippedBy.wanted, level) ? a.clippedBy : null;
+  return {
+    ...a,
+    level,
+    partial,
+    places: reaching.map((p) => p.place),
+    placeLevels: reaching.map((p) => ({
+      place: p.place,
+      level: p.level,
+      partial: p.partial,
+    })),
+    source: level === "none" && !clippedBy ? null : a.source,
+    clippedBy,
+  };
+}
+
+/**
+ * A holder as it stands in one space, or null when its access does not reach
+ * it. An ended holder reaches nothing. A holder with an area the pod could
+ * not read stays (that area may reach the space: never shown as "no").
+ */
+export function holderInSpace<H extends AccessMatrixHolder>(
+  h: H,
+  spaceId: string
+): H | null {
+  if (h.state === "ended") return null;
+  const areas = h.areas.map((a) => areaInSpace(a, spaceId));
+  const unread = ACCESS_AREAS.some(
+    (x) => !h.areas.some((a) => a.area === x.id)
+  );
+  if (!unread && areas.every((a) => a.level === "none")) return null;
+  return { ...h, areas };
+}
+
+/** The holders that reach a space, each at its level there; null = all, as read. */
+export function withinSpace<H extends AccessMatrixHolder>(
+  holders: readonly H[],
+  spaceId: string | null
+): H[] {
+  if (spaceId === null) return [...holders];
+  return holders.flatMap((h) => {
+    const s = holderInSpace(h, spaceId);
+    return s ? [s] : [];
+  });
+}
+
 const byName = (a: AccessMatrixHolder, b: AccessMatrixHolder) =>
   a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 
@@ -123,14 +228,22 @@ const row = (
   parentId: string | null
 ): AccessMatrixRow => ({ holder, depth, parentId, cells: cellsOf(holder) });
 
+/** What both readings take: the Space chip's space; absent/null = every space. */
+export interface AccessMatrixOptions {
+  readonly spaceId?: string | null;
+}
+
 /**
  * The matrix of holders × areas. A hosted agent sits under its computer
  * (when that computer is a holder here); an agent whose computer is not
  * listed stays in the agents' group. Rows are by name inside each group.
+ * With a space: only the holders that reach it, at their level there.
  */
 export function accessMatrix(
-  holders: readonly AccessMatrixHolder[]
+  all: readonly AccessMatrixHolder[],
+  opts: AccessMatrixOptions = {}
 ): AccessMatrix {
+  const holders = withinSpace(all, opts.spaceId ?? null);
   const computers = holders.filter((h) => h.kind === "computer").sort(byName);
   const computerIds = new Set(computers.map((c) => c.id));
   const hosted = (computerId: string) =>
@@ -203,12 +316,13 @@ export function whoCanArea(query: WhoCanQuery): AccessAreaId | null {
  */
 export function whoCan(
   holders: readonly AccessMatrixHolder[],
-  query: WhoCanQuery
+  query: WhoCanQuery,
+  opts: AccessMatrixOptions = {}
 ): WhoCanRow[] {
   const area = whoCanArea(query);
   if (area === null) return [];
   const out: WhoCanRow[] = [];
-  for (const h of holders) {
+  for (const h of withinSpace(holders, opts.spaceId ?? null)) {
     if (h.state === "ended") continue;
     const a = h.areas.find((x) => x.area === area);
     if (!a || levelAbove(query.level, a.level)) continue;
