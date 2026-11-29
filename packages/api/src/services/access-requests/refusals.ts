@@ -13,7 +13,7 @@
  *  - `fileAccessRequest`: the ONE writer of `access_requests`. At most one
  *    open request per key; a new permission merges into it; a permission the
  *    key already holds is never asked; a refusal does not re-file what the
- *    person dismissed in the last {@link DISMISS_QUIET_MS} ("Not now"), while
+ *    person dismissed in the last {@link NOT_NOW_HOLD_MS} ("Not now"), while
  *    the agent asking explicitly always files.
  */
 
@@ -45,7 +45,7 @@ import {
 /** One write per key and permission set per window; refusals between are counted. */
 export const REFUSAL_WINDOW_MS = 10_000;
 /** A dismissed request is not re-filed by a refusal for a week ("Not now"). */
-export const DISMISS_QUIET_MS = 7 * 24 * 3_600_000;
+export const NOT_NOW_HOLD_MS = 7 * 24 * 3_600_000;
 /** How long the MCP door waits for the request id before answering without it. */
 export const REFUSAL_WAIT_MS = 400;
 /** The in-memory window's size before it forgets its oldest entries. */
@@ -295,7 +295,7 @@ export async function fileAccessRequest(args: {
         and(
           eq(accessRequests.apiKeyId, args.keyId),
           eq(accessRequests.status, "dismissed"),
-          gt(accessRequests.decidedAt, new Date(now - DISMISS_QUIET_MS))
+          gt(accessRequests.decidedAt, new Date(now - NOT_NOW_HOLD_MS))
         )
       )
       .orderBy(desc(accessRequests.decidedAt))
