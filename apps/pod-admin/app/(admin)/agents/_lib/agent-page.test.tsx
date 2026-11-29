@@ -170,6 +170,49 @@ describe("/agents/[id] — the agent's page in the console", () => {
   });
 });
 
+// 29 Nov 2026 (no more duplicate agents): its owner moves the SAME agent to
+// another of their computers from its page.
+describe("/agents/[id] — Move to a computer", () => {
+  const asOwner = () => {
+    answer();
+    h.failed.clear();
+    h.answers.set("users.me", { id: OWNER });
+  };
+
+  it("its owner sees where it runs and the computers it can move to", () => {
+    asOwner();
+    h.answers.set("agentUsers.moveTargets", {
+      current: { id: COMPUTER, name: "Build box" },
+      computers: [{ id: OTHER, name: "MacBook-Pro" }],
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(html).toContain('data-testid="agent-move"');
+    expect(text(html)).toContain("Runs on Build box.");
+    expect(text(html)).toContain("Move to a computer");
+  });
+
+  it("a failed read says so with a retry, never 'runs on no computer'", () => {
+    asOwner();
+    h.failed.add("agentUsers.moveTargets");
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page).toContain("Couldn’t read the computers it can move to.");
+    expect(page).not.toContain("Runs on no computer.");
+    h.failed.clear();
+  });
+
+  it("is offered to a pod admin who does not own it (the console is pod-admin only)", () => {
+    answer();
+    h.failed.clear();
+    h.answers.set("agentUsers.moveTargets", {
+      current: null,
+      computers: [{ id: COMPUTER, name: "Build box" }],
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(html).toContain('data-testid="agent-move"');
+    expect(text(html)).toContain("Runs on no computer.");
+  });
+});
+
 describe("/agents/[id] — What it may do (lane W3)", () => {
   const TOOL = "66666666-6666-4666-8666-666666666666";
   const approval = (over: Record<string, unknown>) => ({

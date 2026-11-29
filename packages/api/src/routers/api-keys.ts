@@ -870,8 +870,9 @@ export const apiKeysRouter = router({
         /** How the ADDED agents' writes land (0394); omitted = ask-first. A reconnect keeps its own (D6). */
         agentWriteMode: z.enum(AGENT_WRITE_MODES).nullish(),
         /**
-         * Per row (0395): add, reconnect ONE agent of the reused computer, or
-         * skip. Omitted (an older surface): the pod's recommendation by evidence.
+         * Per row (0395): add, reconnect ONE agent of the reused computer,
+         * move the person's agent that runs on no computer here, or skip.
+         * Omitted (an older surface): the pod's recommendation by evidence.
          */
         agentActions: z
           .array(
@@ -882,7 +883,7 @@ export const apiKeysRouter = router({
                 .refine(isAgentRoleSlug, "a job slug: a-z, 0-9 and dashes")
                 .nullish(),
               roleLabel: z.string().trim().min(1).max(80).nullish(),
-              action: z.enum(["add", "reconnect", "skip"]),
+              action: z.enum(["add", "reconnect", "move", "skip"]),
               agentId: z.string().min(1).max(64).nullish(),
               writeMode: z.enum(AGENT_WRITE_MODES).nullish(),
             })

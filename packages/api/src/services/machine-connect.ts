@@ -411,10 +411,23 @@ export interface DeviceRequestView {
     /** Per row, what approving does on this computer by default (evidence). */
     recommended: Array<{
       rowKey: string;
-      action: "add" | "reconnect";
+      action: "add" | "reconnect" | "move";
       agentId: string | null;
       reason: DeviceRecommendationReason;
     }>;
+  }>;
+  /**
+   * Per row, the person's agent of that engine and job on NO computer: what
+   * "Move your <engine> here" moves instead of adding a second agent.
+   * Optional in the type: a reader built against an older pod (and the
+   * app's sample world) has none; this pod always serves it.
+   */
+  movable?: Array<{
+    rowKey: string;
+    agentId: string;
+    name: string;
+    agentType: string;
+    lastSeenAt: Date | null;
   }>;
   /** Days the keys will last (computer override → pod default → 90). */
   keyTtlDays: number;
@@ -484,6 +497,7 @@ export async function getDeviceRequest(args: {
   const hosted = await hostedAgentsOf(reusable.map((r) => r.id));
   const rows = rowsOf(row);
   const now = Date.now();
+  const movable = await movableAgentsFor(args.personId, rows);
   return {
     requestId: row.id,
     status: viewStatus(row),
@@ -530,8 +544,16 @@ export async function getDeviceRequest(args: {
           heldKeyIds: (row.held ?? []).map((k) => k.keyId),
           agents: hosted.filter((a) => a.hostUserId === r.id),
           now,
+          movable: movableOf(movable, rw),
         }),
       })),
+    })),
+    movable: movable.map((m) => ({
+      rowKey: m.rowKey,
+      agentId: m.id,
+      name: m.name?.trim() || agentTypeName(m.agentType),
+      agentType: m.agentType,
+      lastSeenAt: m.lastSeenAt,
     })),
     keyTtlDays: await resolveMachineKeyTtlDays(null),
     accessName: AI_PRESET_NAME,
@@ -544,6 +566,58 @@ export async function getDeviceRequest(args: {
       name: agentTypeName(rw.agentType),
     })),
   };
+}
+
+type MovableAgent = {
+  rowKey: string;
+  id: string;
+  name: string | null;
+  agentType: string;
+  role: string | null;
+  lastSeenAt: Date | null;
+};
+
+/**
+ * Per row, the person's OLDEST agent of that engine and job that runs on no
+ * computer (`computerlessAgentsOf`, the move door's own finder): what the
+ * device flow moves onto the computer instead of adding a second agent.
+ * Each agent answers one row at most.
+ */
+async function movableAgentsFor(
+  personId: string,
+  rows: ReadonlyArray<{ agentType: string; role: string | null }>
+): Promise<MovableAgent[]> {
+  if (rows.length === 0) return [];
+  // Imported at call time: the move door reads machine-roster, which reads
+  // this file.
+  const { computerlessAgentsOf } = await import("./agent-move.js");
+  const candidates = await computerlessAgentsOf({
+    creatorId: personId,
+    agentTypes: [...new Set(rows.map((r) => r.agentType))],
+  });
+  const taken = new Set<string>();
+  const out: MovableAgent[] = [];
+  for (const r of rows) {
+    const hit = candidates.find(
+      (c) =>
+        !taken.has(c.id) &&
+        c.agentType === r.agentType &&
+        (c.role ?? null) === (r.role ?? null)
+    );
+    if (!hit) continue;
+    taken.add(hit.id);
+    out.push({ ...hit, rowKey: rowKey(r.agentType, r.role) });
+  }
+  return out;
+}
+
+/** The movable agent answering one row, if any. */
+function movableOf(
+  movable: readonly MovableAgent[],
+  row: { agentType: string; role: string | null }
+): MovableAgent | null {
+  const key = rowKey(row.agentType, row.role);
+  return movable.find((m) => m.rowKey === key) ?? null;
 }
 
 /**
@@ -693,27 +767,36 @@ async function resolveAgentActions(args: {
   if (!args.actions) {
     const heldKeyIds = (row.held ?? []).map((k) => k.keyId);
     const now = Date.now();
-    return rowsOf(row)
-      .filter((r) => args.keptEngines.includes(r.agentType))
-      .map((r) => {
-        const rec = args.reuseComputerId
-          ? recommendRowAction({
-              row: r,
-              seat: row.seat,
-              heldKeyIds,
-              agents: hosted,
-              now,
-            })
+    const kept = rowsOf(row).filter((r) =>
+      args.keptEngines.includes(r.agentType)
+    );
+    const movable = await movableAgentsFor(args.personId, kept);
+    return kept.map((r) => {
+      const move = movableOf(movable, r);
+      const rec = args.reuseComputerId
+        ? recommendRowAction({
+            row: r,
+            seat: row.seat,
+            heldKeyIds,
+            agents: hosted,
+            now,
+            movable: move,
+          })
+        : move
+          ? { action: "move" as const, agentId: move.id }
           : { action: "add" as const, agentId: null };
-        return {
-          agentType: r.agentType,
-          role: r.role,
-          roleLabel: r.roleLabel,
-          action: rec.action,
-          agentId: rec.action === "reconnect" ? rec.agentId : null,
-          writeMode: null,
-        };
-      });
+      return {
+        agentType: r.agentType,
+        role: r.role,
+        roleLabel: r.roleLabel,
+        action: rec.action,
+        agentId:
+          rec.action === "reconnect" || rec.action === "move"
+            ? rec.agentId
+            : null,
+        writeMode: null,
+      };
+    });
   }
   if (args.actions.length > DEVICE_MAX_AGENTS)
     throw new TRPCError({
@@ -745,6 +828,35 @@ async function resolveAgentActions(args: {
         role: target.role,
         roleLabel: null,
         action: "reconnect",
+        agentId: target.id,
+        writeMode: a.writeMode ?? null,
+      });
+      continue;
+    }
+    if (a.action === "move") {
+      // Only the person's agent of this engine on NO computer moves here;
+      // none named: the oldest one of the row's engine and job.
+      const { computerlessAgentsOf } = await import("./agent-move.js");
+      const candidates = await computerlessAgentsOf({
+        creatorId: args.personId,
+        agentTypes: [a.agentType],
+      });
+      const target = a.agentId
+        ? candidates.find((c) => c.id === a.agentId)
+        : candidates.find((c) => (c.role ?? null) === (a.role ?? null));
+      if (!target)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "That agent is not one of yours that runs on no computer. Choose it again.",
+        });
+      if (reconnected.has(target.id)) continue;
+      reconnected.add(target.id);
+      out.push({
+        agentType: a.agentType,
+        role: target.role,
+        roleLabel: null,
+        action: "move",
         agentId: target.id,
         writeMode: a.writeMode ?? null,
       });
@@ -1365,8 +1477,22 @@ async function mintForApprovedRequest(
   const showSeat = await computerHasManySeats(machineId, row.seat);
   for (const action of storedActionsOf(row)) {
     if (action.action === "skip") continue;
-    const target =
-      action.action === "reconnect"
+    // A move brings the person's agent on no computer here FIRST (the one
+    // re-host door), then keys it like a reconnect. If it cannot move any
+    // more (moved elsewhere, its place taken since the person approved), the
+    // row falls back to an add — the terminal still gets a working agent.
+    const moved =
+      action.action === "move"
+        ? await moveTarget({ machineId, approverId, action, seat: row.seat })
+        : null;
+    const kind: "add" | "reconnect" | "move" = moved
+      ? "move"
+      : action.action === "reconnect"
+        ? "reconnect"
+        : "add";
+    const target = moved
+      ? moved
+      : kind === "reconnect"
         ? await reconnectTarget({
             machineId,
             approverId,
@@ -1411,12 +1537,12 @@ async function mintForApprovedRequest(
       keyName: `${shown} Hub Key`,
       keyDescription: `Hub Protocol key for ${shown}`,
       // Posture FIRST — before this agent's key exists. An added agent takes
-      // the person's choice; a reconnected one keeps its own unless the
-      // person changed it (D6).
+      // the person's choice; a reconnected or moved one keeps its own unless
+      // the person changed it (D6).
       onAgentUserResolved: async (agentUserId) => {
         if (target.agentId && agentUserId !== target.agentId)
           throw new Error("Reconnect resolved a different agent");
-        if (action.action === "add")
+        if (kind === "add")
           return agentPostureAtConnect(
             agentUserId,
             approverId,
@@ -1441,7 +1567,9 @@ async function mintForApprovedRequest(
       displayName: shown,
       role: target.role,
       seat: target.seat,
-      action: action.action === "add" ? "added" : "reconnected",
+      // The wire keeps two words: a moved agent is an existing agent with a
+      // new key, which is what "reconnected" tells the CLI.
+      action: kind === "add" ? "added" : "reconnected",
       apiKey: provisioned.plainKey,
       keyId: provisioned.keyId,
       expiresAt: provisioned.apiKey.expiresAt?.toISOString() ?? null,
@@ -1587,6 +1715,53 @@ async function reconnectTarget(args: {
     }
   }
   return { seat, role: agent.role, agentId: agent.id };
+}
+
+type MovedTarget = {
+  seat: string | null;
+  role: string | null;
+  agentId: string;
+};
+
+/**
+ * A "move" row at collect: the person's agent on no computer moves onto this
+ * one (`moveAgentToComputer`, the one re-host door), then is keyed like a
+ * reconnect (and claims this OS user, as a reconnect does). Moved under the
+ * computer-less rule only: an agent that went onto another computer since
+ * the person approved is not taken from it. Null = it cannot move any more;
+ * the caller adds instead.
+ */
+async function moveTarget(args: {
+  machineId: string;
+  approverId: string;
+  action: DeviceStoredAgentAction;
+  seat: string | null;
+}): Promise<MovedTarget | null> {
+  if (!args.action.agentId) return null;
+  const { moveAgentToComputer } = await import("./agent-move.js");
+  const moved = await moveAgentToComputer({
+    machineUserId: args.machineId,
+    agentUserId: args.action.agentId,
+    agentType: args.action.agentType,
+    door: { kind: "computer" },
+  });
+  if (!moved.ok) {
+    logger.warn(
+      {
+        machineId: args.machineId,
+        agentUserId: args.action.agentId,
+        code: moved.code,
+      },
+      "device flow: the agent to move could not move; adding instead"
+    );
+    return null;
+  }
+  return reconnectTarget({
+    machineId: args.machineId,
+    approverId: args.approverId,
+    action: { ...args.action, agentId: moved.agentUserId },
+    seat: args.seat,
+  });
 }
 
 // ── Whose computer it is ────────────────────────────────────────────────────
