@@ -4018,6 +4018,22 @@ export function resolveJobsStartedHereLabel(
   });
 }
 
+/** The four levels of access a holder has in one area (`@synap-core/types/grants`). */
+export type AccessLevelWord = "none" | "see" | "change" | "full";
+
+/**
+ * A level's ONE word, on every access screen (founder, 29 Nov 2026): the
+ * segment of the level control, the mark beside an area, the summary.
+ * None · See · Change · Full ("Full" = changing, deleting and approving in
+ * that area; the red "Full access" chip is only for everything).
+ */
+export function resolveAccessLevelLabel(
+  level: AccessLevelWord,
+  locale?: Locale
+): string {
+  return sentences(catalogLocaleOf(locale))(`vocabulary.accessLevel.${level}`);
+}
+
 // ─── The one-line aim of a sitting (decision D3, 2026-10-23) ────────────────
 
 /**

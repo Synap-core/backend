@@ -21,6 +21,9 @@
  *  - `access-model` — per tier, what and where; the ONE access sentence.
  *  - `app-access` — an app connection's v2 access (what + where), its lift
  *                 from the old pairs, and the grant scopes it makes.
+ *  - `access-areas` — areas (Records … Secrets) at None / See / Change /
+ *                 Full, each with its source; the ceiling clip; a change in words.
+ *  - `permission-label` — one permission in words (consent, editor, refusals).
  *
  * Pure and dependency-free: browser, Electron, landing, Node and CLI.
  */
@@ -44,3 +47,5 @@ export * from "./access-model.js";
 export * from "./access-ask.js";
 export * from "./app-access.js";
 export * from "./app-access-consent.js";
+export * from "./access-areas.js";
+export * from "./permission-label.js";
