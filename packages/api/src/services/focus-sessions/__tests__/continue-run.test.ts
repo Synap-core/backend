@@ -329,7 +329,8 @@ describe("continueStoppedRun — a person continues a stopped run", () => {
     expect(result).toMatchObject({
       ok: true,
       runStatus: "queued",
-      warnings: [],
+      // The reply says who it waits for.
+      warnings: ["Waiting for Claude (Web) to pick it up."],
     });
     expect(h.choices).toEqual([AGENT]);
     expect(h.dispatched).toHaveLength(1);
@@ -339,7 +340,13 @@ describe("continueStoppedRun — a person continues a stopped run", () => {
     });
   });
 
-  it("a run its agent held, the agent refused now (paused): the person's run choice as before, and the reply says why", async () => {
+  /**
+   * DEFAULT (lead, W0b review of backend#1401; the founder may override it):
+   * the agent that held the run can no longer take it (paused, no longer the
+   * person's). Continue REFUSES with the reason and writes nothing; Synap AI
+   * never takes the run silently in that agent's place.
+   */
+  it("NEGATIVE: a run its agent held, the agent refused now (paused): Continue refuses with the reason, nothing written, no Synap AI run", async () => {
     const AGENT = "99999999-9999-4999-8999-999999999999";
     h.refusedAgent = AGENT;
     h.run = run({ holder: { kind: "agent", id: AGENT } });
@@ -347,12 +354,14 @@ describe("continueStoppedRun — a person continues a stopped run", () => {
       sessionId: SESSION,
       userId: "user-1",
     });
-    expect(result).toMatchObject({ ok: true, runStatus: "running" });
-    expect(h.choices).toEqual([AGENT, null]);
-    expect(h.dispatched[0]).toMatchObject({ handOff: null });
-    expect((result as { warnings: string[] }).warnings).toEqual([
-      expect.stringContaining("is paused"),
-    ]);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "agent_unavailable",
+      message: expect.stringContaining("is paused"),
+    });
+    // Asked once, for the agent: never again with nobody named (Synap AI).
+    expect(h.choices).toEqual([AGENT]);
+    nothingWritten();
   });
 
   it("a run Synap AI held asks the person's run choice with nobody named, as before", async () => {

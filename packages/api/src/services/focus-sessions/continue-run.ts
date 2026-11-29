@@ -38,8 +38,10 @@
  *
  * WHO TAKES IT. The run's agent, when an agent held the stopped run
  * (`holder.kind = 'agent'`, finding dd19a067): the new run is handed back to
- * it, never given to Synap AI in its place. Otherwise the person's run choice
- * (`resolveRunChoice`), as an accepted draft resolves it.
+ * it, never given to Synap AI in its place; when that agent cannot take it
+ * (paused, no longer the person's) the door refuses (`agent_unavailable`).
+ * Otherwise the person's run choice (`resolveRunChoice`), as an accepted
+ * draft resolves it.
  *
  * NOT RESTORED, said to the person: the owed slots the close retired stay
  * retired (the new turn asks again what it still needs), and the room
@@ -181,7 +183,9 @@ export type ContinueRunResult =
         | "nothing_to_continue"
         | "already_running"
         | "conflict"
-        | "denied";
+        | "denied"
+        /** The agent that held the stopped run cannot take it again (paused, no longer the person's). */
+        | "agent_unavailable";
       message: string;
       liveSessionId?: string;
     };
@@ -355,6 +359,7 @@ export async function continueStoppedRun(params: {
   // Resolved BEFORE anything is written: a playbook that can no longer run
   // (retired, gone) throws here and the session stays as it was.
   const plan = await planContinuation(session, run);
+  if ("refused" in plan) return plan.refused;
 
   // An ended session opens again, compare-and-set from the status read.
   let reopenedFrom: string | null = null;
@@ -410,7 +415,7 @@ export async function continueStoppedRun(params: {
     reopenedFrom = session.status;
   }
 
-  const warnings: string[] = [...plan.warnings];
+  const warnings: string[] = [];
   // The room line FIRST: the new turn reads it (where to pick up), as the
   // automatic continuation's notice does. A failed post is said, never fatal.
   if (session.channelId) {
@@ -446,6 +451,9 @@ export async function continueStoppedRun(params: {
   }
 
   const next = await plan.dispatch();
+  if (plan.handedTo && next.status === "queued") {
+    warnings.push(`Waiting for ${plan.handedTo} to pick it up.`);
+  }
   return {
     ok: true,
     sessionId,
@@ -502,7 +510,14 @@ function carriedParams(input: unknown): {
 async function planContinuation(
   session: FocusSession,
   stopped: PlaybookRun
-): Promise<{ dispatch: () => Promise<PlaybookRun>; warnings: string[] }> {
+): Promise<
+  | {
+      dispatch: () => Promise<PlaybookRun>;
+      /** The agent's name when the run is handed back to the agent that held it. */
+      handedTo: string | null;
+    }
+  | { refused: ContinueRefusal }
+> {
   const [
     { resolveRunnablePlaybook },
     { resolveRunChoice, dispatchRunOnSession, runWorkOfSession },
@@ -520,40 +535,36 @@ async function planContinuation(
   // its claim, a dispatch agent gets it through its binding. Never a Synap AI
   // turn in its place (live, session 5e2a465b: the founder's Continue on a
   // claude-web agent's run started a "meta" turn, which broke and failed the
-  // run again). An agent that can no longer take it (paused, not theirs, run
-  // by the pod) leaves the person's run choice as it always was, and says so.
+  // run again). DEFAULT (lead, W0b review; the founder may override it): an
+  // agent that can no longer take it (paused, no longer the person's, run by
+  // the pod) REFUSES the Continue with the reason; Synap AI never takes the
+  // run silently in that agent's place.
   const heldBy = agentHolderOf(stopped.holder);
-  const warnings: string[] = [];
-  let choice: Awaited<ReturnType<typeof resolveRunChoice>> | null = null;
-  if (heldBy) {
-    try {
-      choice = await resolveRunChoice({
-        userId: session.userId,
-        handToAgentId: heldBy,
-        playbook,
-        work,
-      });
-    } catch (err) {
-      if (!(err instanceof TRPCError)) throw err;
-      warnings.push(
-        `${err.message} The run continues on its process's own runner instead.`
-      );
-    }
-  }
-  const { handOff, runOn, persona } =
-    choice ??
-    (await resolveRunChoice({
+  let choice: Awaited<ReturnType<typeof resolveRunChoice>>;
+  try {
+    choice = await resolveRunChoice({
       userId: session.userId,
-      handToAgentId: null,
+      handToAgentId: heldBy,
       playbook,
       work,
-    }));
+    });
+  } catch (err) {
+    if (!heldBy || !(err instanceof TRPCError)) throw err;
+    return {
+      refused: {
+        ok: false,
+        reason: "agent_unavailable",
+        message: `${err.message} The run stays stopped, and Synap AI does not take it in that agent's place: resume the agent, then continue.`,
+      },
+    };
+  }
+  const { handOff, runOn, persona } = choice;
   const carried = carriedParams(stopped.input);
   type StageRunners = Parameters<
     typeof dispatchRunOnSession
   >[0]["stageRunners"];
   return {
-    warnings,
+    handedTo: handOff ? handOff.name?.trim() || "its agent" : null,
     dispatch: () =>
       dispatchRunOnSession({
         playbook,

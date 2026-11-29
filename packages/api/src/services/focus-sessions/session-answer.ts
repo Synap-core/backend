@@ -132,7 +132,7 @@ import {
 import { findNewestSlotThreadSeed } from "./slot-thread.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import { readRunTurns, runTurnForAnswer } from "../runs/run-turn-end.js";
-import { agentHolderOf } from "../runs/run-holder.js";
+import { runWorkerOf } from "../runs/run-holder.js";
 import { resolveAgentReach } from "../agent-dispatch/agent-binding.js";
 import { agentsOperatedBy } from "../agent-presence.js";
 import { wakeExternalAgent } from "../agent-dispatch/wake-external-agent.js";
@@ -704,7 +704,7 @@ async function wakeOnFreeMessage(p: {
     if (row?.status !== "active") return false;
     const target =
       (await resolveWakeTarget({ agentIds: row.agentIds ?? [] })) ??
-      (await liveRunWakeTarget(p.sessionId, row.metadata));
+      sendableWakeTarget(await liveRunWakeTarget(p.sessionId, row.metadata));
     if (!target) return false;
     if (!(await takeMessageWakeWindow(p.sessionId, new Date()))) return false;
     return await wake({ ...p, target, freeMessage: true });
@@ -718,33 +718,48 @@ async function wakeOnFreeMessage(p: {
 }
 
 /**
- * The run's own runner, when the roster names nobody the pod can reach: the
- * session's newest LIVE run on Synap AI (`is-agent`). A run the person starts
- * from an app has an empty roster (`executeSingleRun`: no starting agent, no
- * hand-off), so without this the person's message in their own run's room
- * would wake nobody. Its agent type is the one its last turn reported
- * (`runTurns`, the ledger `complete-run` keeps), else the kickoff's default
- * "meta" (`is-agent-executor.ts`), as the automatic continuation does.
+ * The live run's own worker, as a wake target: who `liveRunWakeTarget` names.
+ * `pull` is an agent the pod reaches only through its room (its note there is
+ * its doorbell): never an IS turn, never a binding `send`.
+ */
+export type RunWakeTarget = WakeTarget | { reach: "pull"; agentUserId: string };
+
+/** A run target as an IS turn or binding `send` can use it: a pull agent is nobody here. */
+export function sendableWakeTarget(t: RunWakeTarget | null): WakeTarget | null {
+  return t && t.reach !== "pull" ? t : null;
+}
+
+/**
+ * The run's own worker, when the roster names nobody the pod can reach: who
+ * works the session's newest LIVE run now (`runWorkerOf`, the holder first).
+ * A run the person starts from an app has an empty roster (`executeSingleRun`:
+ * no starting agent, no hand-off), so without this the person's message in
+ * their own run's room would wake nobody.
+ *   - Synap AI: an IS turn, with the agent type its last turn reported
+ *     (`runTurns`, the ledger `complete-run` keeps), else the kickoff's
+ *     default "meta" (`is-agent-executor.ts`), as the automatic continuation
+ *     does.
+ *   - An agent: by its own reach (`resolveAgentReach`): pod → an IS turn of its
+ *     type (else the reported type, else "meta"); dispatch → its binding;
+ *     pull → `{reach:'pull'}`, roster or not: its room is how it is reached.
+ *   - Anyone else (an agent not named yet, a person, nobody): `null`.
  *
- * A run its AGENT holds (`playbook_runs.holder.kind = 'agent'`: an agent
- * started the session on the playbook and works it, `starterHolder`) is that
- * agent's, whatever the playbook's executor says: it is reached by its own
- * reach (`resolveWakeTarget` over that one agent: pod → its type, dispatch →
- * its binding) and a pull agent by nobody here, never by a Synap AI turn
- * under another name. Live, session 5e2a465b (28 Nov 2026): the founder's
- * answer on a "Run a wave" run held by a claude-web agent (pull, cannot be
- * woken) woke a "meta" turn here; that turn broke and failed the agent's run
- * (finding dd19a067). The answer stays on the slot for the agent's next pull.
+ * The holder counts (finding dd19a067): live, session 5e2a465b (28 Nov
+ * 2026), the founder's answer on a "Run a wave" run (executor is-agent) held
+ * by the claude-web agent that started it (pull, cannot be woken) woke a
+ * "meta" turn here, read off the executor alone; that turn broke and failed
+ * the agent's run. The answer stays on the slot for the agent's next pull.
  */
 export async function liveRunWakeTarget(
   sessionId: string,
   metadata: unknown
-): Promise<WakeTarget | null> {
+): Promise<RunWakeTarget | null> {
   const [run] = await db
     .select({
       id: playbookRuns.id,
       executor: playbookRuns.executor,
       holder: playbookRuns.holder,
+      runOn: playbookRuns.runOn,
     })
     .from(playbookRuns)
     .where(
@@ -755,14 +770,31 @@ export async function liveRunWakeTarget(
     )
     .orderBy(desc(playbookRuns.startedAt))
     .limit(1);
-  if (run?.executor !== "is-agent") return null;
-  const heldBy = agentHolderOf(run.holder);
-  if (heldBy) return resolveWakeTarget({ agentIds: [heldBy] });
-  const turns = readRunTurns(metadata, run.id);
-  const reported = [turns.firstTurn, ...turns.turns]
-    .reverse()
-    .find((t) => t?.agentType?.trim())?.agentType;
-  return { reach: "pod", agentType: reported?.trim() || "meta" };
+  if (!run) return null;
+  const worker = runWorkerOf(run);
+  if (worker.kind === "none") return null;
+  const reportedType = (): string => {
+    const turns = readRunTurns(metadata, run.id);
+    const reported = [turns.firstTurn, ...turns.turns]
+      .reverse()
+      .find((t) => t?.agentType?.trim())?.agentType;
+    return reported?.trim() || "meta";
+  };
+  if (worker.kind === "synap_ai") {
+    return { reach: "pod", agentType: reportedType() };
+  }
+  const agentUserId = worker.agentUserId;
+  const reach = await resolveAgentReach(agentUserId);
+  if (reach === "pull") return { reach: "pull", agentUserId };
+  const [agent] = await db
+    .select({ agentType: users.agentType })
+    .from(users)
+    .where(eq(users.id, agentUserId))
+    .limit(1);
+  const agentType = agent?.agentType?.trim() || null;
+  return reach === "dispatch"
+    ? { reach, agentUserId, agentType }
+    : { reach: "pod", agentType: agentType ?? reportedType() };
 }
 
 /**
@@ -801,7 +833,9 @@ async function answerWakeTarget(p: {
     .where(eq(focusSessions.id, p.session.id))
     .limit(1);
   if (row?.status !== "active") return null;
-  return liveRunWakeTarget(p.session.id, row.metadata);
+  return sendableWakeTarget(
+    await liveRunWakeTarget(p.session.id, row.metadata)
+  );
 }
 
 /** An answer's wake opens the window too: the messages right after it are read by that turn. */

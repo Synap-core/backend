@@ -546,6 +546,66 @@ describe("the child closes", () => {
     expect(run!.status).not.toBe("failed");
   });
 
+  /**
+   * Review of backend#1401: the holder wins over `runOn`. Hand-offs rewrite
+   * `holder` and never `runOn` (`run-blocked-ask.ts` hands a run to Synap AI
+   * by setting holder synap_ai + executor is-agent), so a run whose `runOn`
+   * still names the agent it started with is Synap AI's once handed to it,
+   * and is owed its turn. An agent not named yet (holder agent, id null) is
+   * nobody: the room is told, no turn starts.
+   */
+  it("cancelled on a run handed to Synap AI (runOn still names its first agent): Synap AI gets its turn", async () => {
+    const { sessionId, entered } = await startParent(PARENT);
+    await q(
+      `update playbook_runs set run_on = $2::jsonb, holder = $3::jsonb where session_id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          executor: "external-agent",
+          agentUserId: PULL_AGENT,
+          via: "named",
+          passedOver: null,
+        }),
+        JSON.stringify({
+          kind: "synap_ai",
+          id: null,
+          assignedAt: "2026-11-28T13:00:00.000Z",
+          claimedAt: null,
+        }),
+      ]
+    );
+    const childId = entered.stageRun!.childSessionId!;
+    await endChild(childId, "cancelled", false);
+    await settleStageChild(childId);
+    expect(h.turns).toHaveLength(1);
+    expect(h.turns[0]).toMatchObject({ agentType: "meta" });
+  });
+
+  it("cancelled on a run waiting for an agent not named yet (holder agent, id null): no Synap AI turn", async () => {
+    const { sessionId, channelId, entered } = await startParent(PARENT);
+    await q(
+      `update playbook_runs set holder = $2::jsonb where session_id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          kind: "agent",
+          id: null,
+          assignedAt: "2026-11-28T13:00:00.000Z",
+          claimedAt: null,
+        }),
+      ]
+    );
+    const childId = entered.stageRun!.childSessionId!;
+    await endChild(childId, "cancelled", false);
+    await settleStageChild(childId);
+    expect(h.turns).toHaveLength(0);
+    expect(
+      (await systemLines(channelId)).some((l) =>
+        l.includes("was cancelled without delivering")
+      )
+    ).toBe(true);
+  });
+
   it("cancelled, the step declares onFail: the run goes back there and stops waiting", async () => {
     const { sessionId, entered } = await startParent(PARENT_ON_FAIL);
     const childId = entered.stageRun!.childSessionId!;

@@ -72,11 +72,11 @@ import {
   mapStageChildParams,
   resumeParent,
   roomLine,
-  runAgentOf,
   tellRunAgent,
   type SettleStageChildResult,
 } from "./stage-child.js";
 import { CLOSED_WITH_WORK_OPEN, type StageOf } from "./stage-of.js";
+import { runWorkerOf, type RunWorker } from "../runs/run-holder.js";
 
 const logger = createLogger({ module: "playbooks/stage-for-each" });
 
@@ -862,6 +862,7 @@ async function finishIfAllEnded(
       definitionSnapshot: playbookRuns.definitionSnapshot,
       runOn: playbookRuns.runOn,
       holder: playbookRuns.holder,
+      executor: playbookRuns.executor,
     })
     .from(playbookRuns)
     .where(eq(playbookRuns.sessionId, parent.id))
@@ -879,8 +880,8 @@ async function finishIfAllEnded(
   const stage = stages[index];
   const stageName = stage ? nameOf(stage) : row.stageKey;
   const failed = failedParts(fanOut);
-  // An agent-held run is its agent's, never a Synap AI turn (finding dd19a067).
-  const runAgent = run ? runAgentOf(run) : null;
+  // Who works the run now, the holder first (finding dd19a067).
+  const worker: RunWorker = run ? runWorkerOf(run) : { kind: "none" };
 
   // What the step declared, still owed on the parent: the run's agent makes
   // it from the children's results; the pod does not guess which child's is it.
@@ -957,7 +958,7 @@ async function finishIfAllEnded(
                 : "The run moved meanwhile: pick up from where it is.";
   await tellRunAgent(
     parent,
-    runAgent,
+    worker,
     [head, then, "", ...(await joinLines(fanOut))].join("\n"),
     `stage-for-each:${stageRunId}:done`
   );

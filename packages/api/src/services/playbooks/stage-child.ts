@@ -45,8 +45,7 @@ import {
   entities,
 } from "@synap/database";
 import { sessionStageRuns } from "@synap/database/schema";
-import type { RunOn } from "@synap-core/types/agents";
-import { agentHolderOf } from "../runs/run-holder.js";
+import { runWorkerOf, type RunWorker } from "../runs/run-holder.js";
 import { sessionClosedAs } from "@synap-core/types/focus-sessions";
 import { closedNotDoneRecordedSql } from "../focus-sessions/session-closed-as.js";
 import {
@@ -399,45 +398,35 @@ export async function startStageChild(p: {
 }
 
 /**
- * The agent the parent run is with: the one it was handed to (`runOn`), else
- * the agent that holds it (`holder`, an agent that started the session on the
- * playbook). `null` = a Synap AI run (or a person's).
- *
- * The holder counts (finding dd19a067): on 28 Nov 2026 four step children of
- * runs held by a claude-web agent (pull, cannot be woken) were cancelled; with
- * only `runOn` read, each parent looked like a Synap AI run and got a "meta"
- * turn, which broke and failed the agent's run 5 s later.
- */
-export function runAgentOf(run: {
-  runOn: unknown;
-  holder: unknown;
-}): string | null {
-  return (run.runOn as RunOn | null)?.agentUserId ?? agentHolderOf(run.holder);
-}
-
-/**
- * Tell the parent run's agent about its step: a room line always; an agent
+ * Tell the parent run's agent about its step: a room line always; then, by
+ * who works the run now ({@link runWorkerOf}, the holder first): an agent
  * bound for dispatch through its binding (the one send door); a Synap AI run
- * gets one turn. A pull agent finds it in the room and its orient.
- * `runAgent` is {@link runAgentOf}: an agent-held run is never a Synap AI run.
+ * one turn; anyone else (a pull agent, which finds it in the room and its
+ * orient; an agent not named yet; a person; nobody) nothing more.
+ *
+ * A positive allowlist (finding dd19a067): on 28 Nov 2026 four step children
+ * of runs HELD by a claude-web agent (pull, cannot be woken) were cancelled;
+ * only `runOn` was read, so each parent looked like a Synap AI run and got a
+ * "meta" turn, which broke and failed the agent's run 5 s later.
  */
 export async function tellRunAgent(
   parent: { id: string; userId: string; channelId: string | null },
-  runAgent: string | null,
+  worker: RunWorker,
   content: string,
   key: string
 ): Promise<void> {
   const messageId = await roomLine(parent, content, key);
   try {
-    if (runAgent) {
+    if (worker.kind === "none") return;
+    if (worker.kind === "agent") {
       const { resolveAgentReach } =
         await import("../agent-dispatch/agent-binding.js");
-      if ((await resolveAgentReach(runAgent)) !== "dispatch") return;
+      if ((await resolveAgentReach(worker.agentUserId)) !== "dispatch") return;
       const { wakeExternalAgent } =
         await import("../agent-dispatch/wake-external-agent.js");
       await wakeExternalAgent({
         sessionId: parent.id,
-        agentUserId: runAgent,
+        agentUserId: worker.agentUserId,
         kind: "message",
         text: content,
         idempotencyKey: key,
@@ -612,6 +601,7 @@ async function settleStageChildUnsafe(
       definitionSnapshot: playbookRuns.definitionSnapshot,
       runOn: playbookRuns.runOn,
       holder: playbookRuns.holder,
+      executor: playbookRuns.executor,
     })
     .from(playbookRuns)
     .where(
@@ -625,7 +615,7 @@ async function settleStageChildUnsafe(
   const stages = stagesOf(run?.definitionSnapshot);
   const index = stages.findIndex((s) => s.key === stageOf.stageKey);
   const stage = stages[index];
-  const runAgent = run ? runAgentOf(run) : null;
+  const worker: RunWorker = run ? runWorkerOf(run) : { kind: "none" };
   const stageName = stage ? nameOf(stage) : stageOf.stageKey;
   const childName = child.title ?? child.goal ?? "its run";
   const key = `stage-child:${stageOf.stageRunId}:settled`;
@@ -674,7 +664,7 @@ async function settleStageChildUnsafe(
     }
     await tellRunAgent(
       parent,
-      runAgent,
+      worker,
       `Step ${stageName}'s run "${childName}" was ${endedText} without delivering. This run waits until it is re-planned: run the step again, or drop the wait on that run and move on.`,
       key
     );
@@ -740,7 +730,7 @@ async function settleStageChildUnsafe(
         : "the run moved meanwhile: pick up from where it is.";
   await tellRunAgent(
     parent,
-    runAgent,
+    worker,
     `Step ${stageName}'s run "${childName}" is done${satisfied.length > 0 ? ` (delivered ${satisfied.join(", ")})` : ""}; ${why}`,
     key
   );

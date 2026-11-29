@@ -454,6 +454,40 @@ describe("wakeSessionHolder, the door", () => {
     expect(h.triggers[0]).toMatchObject({ agentType: "meta" });
   });
 
+  /**
+   * Review of backend#1401: the run's pull agent is reached through its room
+   * even when it is NOT on the session's roster; before, the door fell to the
+   * roster check and dropped the hold resume as "no agent".
+   */
+  it("a run held by a pull agent that is not on the roster is still reached by the room note (dd19a067)", async () => {
+    const { wakeSessionHolder } = await door();
+    const s = await session([]);
+    await q(
+      `insert into playbook_runs (id, playbook_id, session_id, executor, status, input, created_by, started_at, holder)
+       values ($1, $2, $3, 'is-agent', 'running', '{}'::jsonb, $4, now(), $5::jsonb)`,
+      [
+        randomUUID(),
+        randomUUID(),
+        s.sessionId,
+        OWNER,
+        JSON.stringify({
+          kind: "agent",
+          id: PULL_AGENT,
+          assignedAt: "2026-11-27T02:43:02.980Z",
+          claimedAt: "2026-11-27T02:43:02.980Z",
+        }),
+      ]
+    );
+    const r = await wakeSessionHolder({
+      sessionId: s.sessionId,
+      reason: "The thing it waited on moved.",
+      idempotencyKey: `t:${randomUUID()}`,
+    });
+    expect(r).toMatchObject({ status: "woken", reach: "pull" });
+    expect(h.triggers).toHaveLength(0);
+    expect(await roomOf(s.channelId)).toHaveLength(1);
+  });
+
   it("holds a burst past the cap: three wakes per session in the window, not four", async () => {
     const { wakeSessionHolder } = await door();
     const { sessionId, channelId } = await session();
