@@ -27,9 +27,21 @@
  * nothing reads a queued run as done.
  */
 
-import { and, desc, eq, inArray, lt, ne, type SQL } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "@synap/database";
 import {
+  cpCatalogCache,
   HOST_JOB_STATUSES,
   hostJobs,
   installations,
@@ -46,6 +58,7 @@ import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   normalizeRecipeValues,
+  recipeEffect,
   type Recipe,
 } from "@synap-core/types/capability-manifest";
 import { listPersonsComputers } from "../installations/request-installation.js";
@@ -58,9 +71,13 @@ import {
   HOSTED_VERB_INPUT_URL_SECONDS,
   inputFileName,
   manifestRecipes,
+  READ_RECIPE_OPEN_RUNS_MAX,
+  recipeFingerprint,
+  recipeReadVerdict,
   recipeValuesProblem,
   RUN_RECIPE_VERB,
   RUNNABLE_HEALTH,
+  type RecipeReadRefusal,
   type RecipeRunCandidate,
 } from "./hosted-verb-rules.js";
 import { rankByTerms } from "../../utils/term-match.js";
@@ -123,6 +140,13 @@ export interface QueueRecipeRunInput {
   values: Record<string, unknown>;
   /** A computer as the caller names it ("mac", its name or id). */
   computer?: string | null;
+  /**
+   * Set when the run was let through WITHOUT the person's approval because
+   * it is a read (`recipeRunRead`): the fingerprint of the recipe that was
+   * checked. The recipe queued must be that one, or nothing is queued: a
+   * recipe the person updated in between is checked again by asking again.
+   */
+  expectRecipe?: string | null;
 }
 
 export type QueueRecipeRunResult =
@@ -323,6 +347,13 @@ export async function queueRecipeRun(
   const planned = await planRecipeRun(input);
   if (!planned.ok) return planned;
   const { candidate, computer, recipe, values, workspaceId } = planned.plan;
+  if (input.expectRecipe && recipeFingerprint(recipe) !== input.expectRecipe) {
+    return {
+      ok: false,
+      code: "RECIPE_CHANGED",
+      error: `“${recipe.name}” (${input.capabilityKey}) on ${computer.name} changed after it was checked as a read, so it was not queued: run it again.`,
+    };
+  }
 
   const [job] = await db
     .insert(hostJobs)
@@ -340,6 +371,9 @@ export async function queueRecipeRun(
         op: "verb",
         capabilityKey: input.capabilityKey,
         recipe: recipe.name,
+        // What the approved recipe declares, for the runner (which may
+        // confine a read) and for the read ceiling (`recipeRunRead`).
+        ...(recipeEffect(recipe) === "read" ? { effect: "read" } : {}),
       },
       parameters: values,
     })
@@ -361,6 +395,102 @@ export async function queueRecipeRun(
       recipe: recipe.name,
       message: `Queued ${label} to run on ${computer.name}. It starts when ${computer.name} picks it up; its log and files come back on the run (host job ${job!.id}).`,
     },
+  };
+}
+
+// ── Reads: an agent's run that needs nobody's approval ─────────────────────
+
+/** A run older than this is not counted as open by the read ceiling (a stalled run is never stored). */
+const READ_RECIPE_OPEN_WINDOW_MS = 2 * 60 * 60 * 1000;
+
+/** What `recipeRunRead` answers: run it now (this recipe, on this computer), or ask. */
+export type RecipeRunRead =
+  | { read: true; fingerprint: string; computerId: string }
+  | { read: false; why: RecipeReadRefusal };
+
+/**
+ * Synap's own catalog recipe of this name for this capability, or null: the
+ * OFFICIAL source's cached row only (a source the person added is never read
+ * here), never a retired one, never a live fetch.
+ */
+async function officialRecipe(
+  capabilityKey: string,
+  name: string
+): Promise<Recipe | null> {
+  const [{ officialCatalogCondition }, { capabilityElementOf }] =
+    await Promise.all([
+      import("../capabilities/catalog-cache-query.js"),
+      import("../capabilities/package-element.js"),
+    ]);
+  const [row] = await db
+    .select({
+      definition: cpCatalogCache.definition,
+      retiredAt: cpCatalogCache.retiredAt,
+    })
+    .from(cpCatalogCache)
+    .where(
+      and(
+        officialCatalogCondition(),
+        eq(cpCatalogCache.kind, "capability"),
+        eq(cpCatalogCache.slug, capabilityKey)
+      )
+    )
+    .limit(1);
+  if (!row?.definition || row.retiredAt) return null;
+  const element = capabilityElementOf(row.definition);
+  if (!element || typeof element !== "object") return null;
+  return (
+    manifestRecipes(element as Record<string, unknown>).find(
+      (r) => r.name === name
+    ) ?? null
+  );
+}
+
+/**
+ * May this AGENT's run, as planned (`planRecipeRun`), run at once without the
+ * person's approval? The one rule is `recipeReadVerdict`; this reads what it
+ * needs: Synap's catalog recipe, and the agent's read runs still open. A
+ * recipe that does not declare a read is answered without a read.
+ *
+ * The answer pins what was checked: the computer, and the recipe's
+ * fingerprint, which the queue checks again (`expectRecipe`).
+ */
+export async function recipeRunRead(input: {
+  plan: RecipeRunPlan;
+  capabilityKey: string;
+  userId: string;
+  agentUserId: string;
+}): Promise<RecipeRunRead> {
+  const { recipe, values, computer } = input.plan;
+  if (recipeEffect(recipe) !== "read")
+    return { read: false, why: "declared-write" };
+  const official = await officialRecipe(input.capabilityKey, recipe.name);
+  const open = await db
+    .select({ id: hostJobs.id })
+    .from(hostJobs)
+    .where(
+      and(
+        eq(hostJobs.userId, input.userId),
+        eq(hostJobs.agentUserId, input.agentUserId),
+        eq(hostJobs.kind, "verb"),
+        isNull(hostJobs.proposalId),
+        inArray(hostJobs.status, ["queued", "leased", "running"]),
+        sql`${hostJobs.spec}->>'effect' = 'read'`,
+        gt(hostJobs.queuedAt, new Date(Date.now() - READ_RECIPE_OPEN_WINDOW_MS))
+      )
+    )
+    .limit(READ_RECIPE_OPEN_RUNS_MAX);
+  const verdict = recipeReadVerdict({
+    recipe,
+    values,
+    official,
+    openReadRuns: open.length,
+  });
+  if (!verdict.read) return verdict;
+  return {
+    read: true,
+    fingerprint: recipeFingerprint(recipe),
+    computerId: computer.id,
   };
 }
 

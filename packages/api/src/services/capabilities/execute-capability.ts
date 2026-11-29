@@ -139,8 +139,10 @@ import {
   BUILTIN_VERBS,
   DE_ESCALATION_BUILTIN_VERBS,
   READ_ONLY_BUILTIN_VERBS,
+  readRecipeRunAtAsk,
   resolveBuiltinParamAliases,
 } from "./builtin-verbs.js";
+import { RUN_RECIPE_VERB } from "../host-jobs/hosted-verb-rules.js";
 import { filingRefusalOf } from "../proposals/can-apply.js";
 import { declaredReadOnly } from "./capability-drift.js";
 import { declaredProposeOnly } from "@synap-core/types/proposals";
@@ -677,7 +679,30 @@ export async function executeCapability(input: {
         })
       : { ok: true as const, parameters: input.parameters };
   if (!aliased.ok) return { kind: "error", message: aliased.error };
-  const parameters = aliased.parameters;
+
+  // A READ RECIPE (founder, 30 Nov 2026: "all read only search should runs
+  // freely, don't hardcode only for sound"). `computer.run_recipe` is one
+  // builtin for every recipe, so its effect is the RECIPE's: an agent's run
+  // of a recipe whose APPROVED copy is Synap's catalog recipe declaring
+  // `effect: "read"` runs at once (`recipeReadVerdict` says when; a write, an
+  // undeclared recipe, a copy from another source, a run carrying pod files
+  // and one past the read ceiling all ask as before). The run is pinned to
+  // the computer that was checked, and the queue refuses any other recipe
+  // than the one checked (`readRecipe.fingerprint`). Agents only: a person's
+  // own run is governed as before.
+  const readRecipe =
+    skillRow.kind === "builtin" &&
+    skillRow.name === RUN_RECIPE_VERB &&
+    input.agentUserId
+      ? await readRecipeRunAtAsk(aliased.parameters ?? {}, {
+          userId,
+          workspaceId,
+          agentUserId: input.agentUserId,
+        })
+      : null;
+  const parameters = readRecipe
+    ? { ...aliased.parameters, computer: readRecipe.computerId }
+    : aliased.parameters;
 
   // A read-only BUILTIN verb is not a mutation — mark the gate `readOnly` so it
   // auto-runs (no grant, no propose) once it clears the approval gate; its scope
@@ -707,6 +732,7 @@ export async function executeCapability(input: {
   // (ticket 68aeb326). Origin trust still applies there.
   const autoRuns =
     readOnly ||
+    readRecipe !== null ||
     (skillRow.kind === "builtin" &&
       DE_ESCALATION_BUILTIN_VERBS.has(skillRow.name));
 
@@ -1128,6 +1154,7 @@ export async function executeCapability(input: {
         sessionId: input.sessionId ?? null,
         observability: input.observability ?? "full",
         automationRun: input.automationRun ?? null,
+        readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
       }),
       skillRow,
       userId,
@@ -1143,6 +1170,7 @@ export async function executeCapability(input: {
     agentUserId: input.agentUserId ?? null,
     sessionId: input.sessionId ?? null,
     automationRun: input.automationRun ?? null,
+    readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
   });
   const metered = {
     metadata: skillRow.metadata,
@@ -1511,6 +1539,8 @@ async function runDirectWriteVerbOnce(opts: {
   sessionId?: string | null;
   observability: "full" | "mirror";
   automationRun?: AutomationRunContext | null;
+  /** A read recipe run let through without approval (`readRecipeRunAtAsk`). */
+  readRecipe?: { fingerprint: string } | null;
 }): Promise<ExecuteCapabilityResult> {
   const key = resolveWriteIdempotencyKey(
     opts.idempotencyKey,
@@ -1634,6 +1664,7 @@ async function runDirectWriteVerbOnce(opts: {
     agentUserId: opts.agentUserId,
     sessionId: opts.sessionId ?? null,
     automationRun: opts.automationRun ?? null,
+    readRecipe: opts.readRecipe ?? null,
   });
   const metered = {
     metadata: opts.skillRow.metadata,
@@ -2135,6 +2166,12 @@ async function runResolvedSkillInner(
     /** The automation run this is a step of (builtin handlers only; never a gate). */
     automationRun?: AutomationRunContext | null;
     /**
+     * `computer.run_recipe` let through as a read (`readRecipeRunAtAsk`): the
+     * fingerprint of the recipe checked, which the queue requires. Builtin
+     * handlers only; never a gate input.
+     */
+    readRecipe?: { fingerprint: string } | null;
+    /**
      * A SELF-GATED builtin run past an outer `propose` verdict: the handler
      * must file its own review (`mustPropose`). Set ONLY by
      * `runSelfGatedBuiltin`; never a gate input.
@@ -2246,6 +2283,7 @@ async function runResolvedSkillInner(
         agentUserId: ctx.agentUserId ?? null,
         sessionId: ctx.sessionId ?? null,
         ...(ctx.automationRun ? { automationRun: ctx.automationRun } : {}),
+        ...(ctx.readRecipe ? { readRecipe: ctx.readRecipe } : {}),
         ...(ctx.selfGate
           ? {
               mustPropose: true,

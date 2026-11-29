@@ -140,17 +140,17 @@ describe("executeCapability: a recipe run that cannot apply is refused when it i
     });
     expect(h.proposals).toHaveLength(0);
     // The plan read the run as the approval reads it: the person, the space,
-    // the tool, the recipe, the values as sent.
-    expect(h.planned).toEqual([
-      expect.objectContaining({
-        userId: "user-1",
-        workspaceId: WS,
-        capabilityKey: "media-ffmpeg",
-        recipe: "range-cut",
-        values: { start: "0", end: 7 },
-        computer: null,
-      }),
-    ]);
+    // the tool, the recipe, the values as sent. Twice: is it a read that runs
+    // at once (`readRecipeRunAtAsk`), then can it apply (the filing check).
+    const asApproval = expect.objectContaining({
+      userId: "user-1",
+      workspaceId: WS,
+      capabilityKey: "media-ffmpeg",
+      recipe: "range-cut",
+      values: { start: "0", end: 7 },
+      computer: null,
+    });
+    expect(h.planned).toEqual([asApproval, asApproval]);
   });
 
   it("a value that does not fill the recipe (3a1876af) is refused, NO proposal", async () => {
@@ -180,7 +180,8 @@ describe("executeCapability: a recipe run that cannot apply is refused when it i
     };
     expect(await fileIt()).toMatchObject({ kind: "proposed" });
     expect(h.proposals).toHaveLength(1);
-    expect(h.planned).toHaveLength(1);
+    // The read check failed too, and answered "not a read": it asks.
+    expect(h.planned).toHaveLength(2);
   });
 
   it("a run that can apply is filed, its payload intact", async () => {
