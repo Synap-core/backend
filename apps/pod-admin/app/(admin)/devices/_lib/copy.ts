@@ -75,6 +75,18 @@ export const en = {
   "obj.belongsUnset": "Not set yet. Choose one.",
   "obj.agentsTitle": "Agents on this computer",
   "obj.showAllAgents": "Show all {n} agents",
+  "access.title": "What it can do",
+  "access.hint":
+    "Each key on this computer and what it may do. An agent’s key never goes beyond the computer’s.",
+  "access.ownKey": "Its own key",
+  "access.unread": "Couldn’t read what this key may do.",
+  "access.change": "Change",
+  "access.loading": "Loading what its keys may do",
+  "access.loadFailed": "Couldn’t load what its keys may do.",
+  "access.retry": "Retry",
+  "access.full": "Full access",
+  "access.nothing": "No access",
+  "access.ended": "Ended",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -143,6 +155,18 @@ export const fr: Catalog<typeof en> = {
   "obj.belongsUnset": "Pas encore défini. Choisissez-en un.",
   "obj.agentsTitle": "Agents sur cet ordinateur",
   "obj.showAllAgents": "Voir les {n} agents",
+  "access.title": "Ce qu’il peut faire",
+  "access.hint":
+    "Chaque clé de cet ordinateur et ce qu’elle peut faire. La clé d’un agent ne va jamais au-delà de celle de l’ordinateur.",
+  "access.ownKey": "Sa propre clé",
+  "access.unread": "Impossible de lire ce que cette clé peut faire.",
+  "access.change": "Modifier",
+  "access.loading": "Chargement de ce que ses clés peuvent faire",
+  "access.loadFailed": "Impossible de charger ce que ses clés peuvent faire.",
+  "access.retry": "Réessayer",
+  "access.full": "Accès complet",
+  "access.nothing": "Aucun accès",
+  "access.ended": "Terminé",
 };
 
 /** The words' translator, in the ambient catalog locale. */

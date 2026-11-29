@@ -25,12 +25,13 @@ const decide = accessFamily("decide");
 const none: GrantDraft = { permissions: [] };
 
 describe("ACCESS_FAMILIES", () => {
-  it("are Records, Content, Work, Activity, Decide, in that order", () => {
+  it("are Records, Content, Work, Activity, Agents and tools, Decide, in that order", () => {
     expect(ACCESS_FAMILIES.map((f) => f.label)).toEqual([
       "Records",
       "Content",
       "Work",
       "Activity",
+      "Agents and tools",
       "Decide",
     ]);
   });

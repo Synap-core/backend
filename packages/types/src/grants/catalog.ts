@@ -48,9 +48,9 @@ export interface GrantSubjectSpec {
 /**
  * The subjects a selector offers, in display order. The set is the read
  * subjects the access layer knows (`api/src/access/grant-read.ts`
- * GRANT_READ_SPECS) that a person would plausibly hand to an app or an AI;
- * the actions are the writes each one has a governed door for. Internal
- * subjects (vault, apiKey, preference, …) are deliberately absent — they are
+ * GRANT_READ_SPECS) that a person would plausibly hand to an app, an AI or a
+ * machine; the actions are the writes each one has a governed door for.
+ * Credential subjects (vault, apiKey, …) are deliberately absent — they are
  * granted only by an explicit pattern, never by a checkbox.
  */
 export const GRANT_SUBJECT_CATALOG: readonly GrantSubjectSpec[] = [
@@ -69,6 +69,24 @@ export const GRANT_SUBJECT_CATALOG: readonly GrantSubjectSpec[] = [
   // subject's canonical order (`normalizeGrantPermissions` sorts by catalog
   // index). Display order is the sections' (`sections.ts`, group Activity).
   { subject: "event", actions: ["read", "create"], noun: "activity" },
+  // What a person gives a machine or an agent (Access in pod admin P0, 29
+  // Nov 2026: a computer's worker needs `agent.read` and `tool.read`, and the
+  // key editor had no checkbox for them). Appended after `event`, so no
+  // subject above moved in the canonical order. Each read is a
+  // GRANT_READ_SPECS subject; each write is a door that checks it
+  // (`agent.update`: agent-users; `preference.update`: notif-center; tool,
+  // skill and facet: their governed doors). Display order is the sections'
+  // (group "Agents and tools"; a role on a record under Records).
+  { subject: "agent", actions: ["read", "update"] },
+  { subject: "skill", actions: GRANT_ACTIONS, noun: "agent_skill" },
+  { subject: "tool", actions: GRANT_ACTIONS },
+  // Installing runs through `installation.request`, a gate verb the grant
+  // never widens to (presets.ts): read only.
+  { subject: "installation", actions: ["read"] },
+  { subject: "preference", actions: ["read", "update"] },
+  // A role on a record: `facet.attach` / `facet.detach` are the door's
+  // spelling of create / delete (`grantPlainAction`).
+  { subject: "facet", actions: GRANT_ACTIONS, noun: "role" },
 ];
 
 /**
@@ -117,22 +135,13 @@ export function grantSubjectSpec(
 }
 
 /**
- * The vocabulary key of a subject the catalog does not offer, when that is not
- * the subject itself. A facet is a ROLE to the person ("Users see Role, not
- * Facet"); granted by an explicit pattern (`facet.create`), it still reads as
- * one.
+ * The vocabulary key a subject is named by: `event` → `activity`, `facet` →
+ * `role` (a facet is a ROLE to the person, "Users see Role, not Facet"),
+ * `skill` → `agent_skill` ("Skills": the `skill` kind and the `tool` subject
+ * both read "Tools").
  */
-const UNOFFERED_SUBJECT_NOUNS: Readonly<Record<string, string>> = {
-  facet: "role",
-};
-
-/** The vocabulary key a subject is named by (`event` → `activity`). */
 export function grantSubjectNoun(subject: string): string {
-  return (
-    grantSubjectSpec(subject)?.noun ??
-    UNOFFERED_SUBJECT_NOUNS[subject] ??
-    subject
-  );
+  return grantSubjectSpec(subject)?.noun ?? subject;
 }
 
 /**

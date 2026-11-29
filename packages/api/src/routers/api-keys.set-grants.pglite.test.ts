@@ -280,6 +280,105 @@ describe("apiKeys.setGrants", () => {
     });
   });
 
+  // Founder decision 2 (29 Nov 2026): the owner AND every pod admin may widen
+  // or narrow any holder's access. "Pod admin" is THE pod-admin check
+  // (`isPodAdmin`: owner/admin of the `pod-admin` space), the one that gates
+  // the Keys page these keys are changed from.
+  describe("a pod admin", () => {
+    const ADMIN = "pod-admin-person";
+    const MEMBER = "plain-member";
+    const COMPUTER = "computer-user";
+
+    beforeAll(async () => {
+      const ws = randomUUID();
+      await h.client!.query(
+        `insert into workspaces (id, owner_id, name, system_slug, workspace_type)
+         values ($1, $2, 'Pod admin', 'pod-admin', 'team')`,
+        [ws, ADMIN]
+      );
+      await h.client!.query(
+        `insert into workspace_members (workspace_id, user_id, role)
+         values ($1, $2, 'admin'), ($1, $3, 'editor')`,
+        [ws, ADMIN, MEMBER]
+      );
+    });
+
+    /** A member's computer key: held by the computer, acting for HUMAN. */
+    async function addComputerKey(): Promise<string> {
+      const id = randomUUID();
+      await h.client!.query(
+        `insert into api_keys
+           (id, user_id, linked_user_id, key_name, key_prefix, key_hash,
+            key_type, scope, is_active, usage_count, created_at)
+         values ($1, $2, $3, 'Mac', 'synap_user_', $4, 'user_pat',
+            '{hub-protocol.read}', true, 0, now())`,
+        [id, COMPUTER, HUMAN, `hash-${id}`]
+      );
+      await repo().attach({
+        ...grantInput(id, ["entity.note.read"]),
+        principalUserId: COMPUTER,
+      });
+      return id;
+    }
+
+    it("changes a member's machine key: its worker can now read agents and tools", async () => {
+      const id = await addComputerKey();
+      const res = await asUser(ADMIN).setGrants({
+        keyId: id,
+        grants: [
+          { permissions: ["entity.note.read", "agent.read", "tool.read"] },
+        ],
+      });
+      expect(res.status).toBe("updated");
+      const scopes = (await repo().resolveForKey(id))!.scopes;
+      expect(scopes.map((s) => [...s.permissions].sort())).toEqual([
+        ["agent.read", "entity.note.read", "tool.read"],
+      ]);
+    });
+
+    it("a member who is not a pod admin cannot change another member's key", async () => {
+      const id = await addComputerKey();
+      await expect(
+        asUser(MEMBER).setGrants({
+          keyId: id,
+          grants: [{ permissions: ["*"] }],
+        })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect((await repo().resolveForKey(id))?.scopes[0].permissions).toEqual([
+        "entity.note.read",
+      ]);
+    });
+
+    it("a key caller is still refused, an admin's key or an agent's", async () => {
+      const id = await addComputerKey();
+      await expect(
+        asUser(ADMIN, { keyType: "user_pat" }).setGrants({
+          keyId: id,
+          grants: [{ permissions: ["*"] }],
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        asUser(ADMIN, { agentUserId: "some-agent" }).setGrants({
+          keyId: id,
+          grants: [{ permissions: ["*"] }],
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect((await repo().resolveForKey(id))?.scopes[0].permissions).toEqual([
+        "entity.note.read",
+      ]);
+    });
+
+    it("an app's key is still changed on the app's page, even by an admin", async () => {
+      const id = await addKey();
+      await repo().attach(
+        grantInput(id, ["entity.note.read"], "app_0123456789abcdef")
+      );
+      await expect(
+        asUser(ADMIN).setGrants({ keyId: id, grants: [{ permissions: ["*"] }] })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+  });
+
   it("the key list names who holds each key — the door to its holder page", async () => {
     const id = await addKey();
     const row = (await asOwner().list()).find((k) => k.id === id);
