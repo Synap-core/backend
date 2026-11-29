@@ -21006,6 +21006,25 @@ export interface AccessReading {
 	readonly mayChange: boolean;
 	readonly changeDoor: AccessChangeDoor;
 }
+/** One holder of the pod and what it can do, for the global page. */
+export interface AccessListHolder {
+	readonly kind: AccessHolderKind;
+	readonly id: string;
+	readonly name: string;
+	readonly state: HolderAccess["state"];
+	readonly sentence: string;
+	readonly areas: readonly AreaAccess[];
+	/** A hosted agent's computer, a device's machine user; else null. */
+	readonly computerId: string | null;
+}
+export interface AccessList {
+	readonly holders: readonly AccessListHolder[];
+	/** The pod's spaces by name, for "in Sales" beside an area. */
+	readonly spaces: readonly {
+		readonly id: string;
+		readonly name: string;
+	}[];
+}
 export type AreaLevelInput = Partial<Record<AccessAreaId, AreaLevel>>;
 export interface AccessChangeResult {
 	readonly status: "applied" | "proposed";
@@ -31950,6 +31969,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: AccessReading;
+		}>;
+		list: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				kind?: "agent" | "app" | "computer" | "device" | "key" | "member" | undefined;
+			} | undefined;
+			meta: object;
+			output: AccessList;
 		}>;
 	}>>;
 	activity: import("@trpc/server").TRPCBuiltRouter<{
