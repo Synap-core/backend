@@ -23676,6 +23676,46 @@ export type UsedWorkspaceRef = {
 	id: string;
 	name: string;
 };
+/** One installed cell, as the host's registry knows it. */
+export interface InstalledRenderer {
+	key: string;
+	/** `frame` = sandboxed; `direct` = runs in the host's own tree. */
+	runtime: "direct" | "frame";
+	/** The slot the cell is made for (`entity-card`, `entity-detail`, `collection`, …). */
+	contentKind: string | null;
+	/** The view types a view renderer declares. */
+	viewTypes: readonly string[];
+}
+/** An attached surface as the links graph stores it (`ATTACHABLE_SURFACE_TYPES`). */
+export interface AttachedSurfaceRef {
+	type: "cell_instance" | "document" | "view";
+	id: string;
+}
+/**
+ * One object's own look in one slot: the surface attached to it there.
+ * `body` is the surface body (`cell`, `view`, `bento`, `whiteboard`,
+ * `document`, `html`); a cell carries its type key and its instance's props.
+ * `surface` is null only for a look the pod could not fold into an
+ * attachment (an entity with no space keeps its legacy `systemData.renderer`,
+ * a cell lives in a space): the pod answers it here so the mirror is still
+ * read in one place.
+ */
+export interface AttachedLook {
+	surface: AttachedSurfaceRef | null;
+	body: string;
+	cellKey?: string;
+	props?: Record<string, unknown>;
+	title?: string;
+}
+/**
+ * What `profiles.getEffectiveRenderers` answers as `attached` when the host
+ * names the object (`subjectId`): its look per slot, null when nothing is
+ * attached there.
+ */
+export interface AttachedLooks {
+	"entity-detail": AttachedLook | null;
+	"entity-card": AttachedLook | null;
+}
 /** A relation row as the relation readers return it — plus the dependency marker. */
 export type RelationReadRow = typeof relations.$inferSelect & {
 	/** 0301: the relation id this dependency was migrated from, if any. */
@@ -27707,16 +27747,6 @@ export interface ApplyGovConfigChangeResult {
 	rows: number;
 	ids: string[];
 	subject: SettingsUpdateProposalData["store"];
-}
-/** One installed cell, as the host's registry knows it. */
-export interface InstalledRenderer {
-	key: string;
-	/** `frame` = sandboxed; `direct` = runs in the host's own tree. */
-	runtime: "direct" | "frame";
-	/** The slot the cell is made for (`entity-card`, `entity-detail`, `collection`, …). */
-	contentKind: string | null;
-	/** The view types a view renderer declares. */
-	viewTypes: readonly string[];
 }
 export interface RendererStatus {
 	bundle: {
@@ -57684,6 +57714,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				attached: AttachedLooks | null;
 				collection: RendererRef | null;
 				"entity-card": RendererRef | null;
 				"entity-detail": RendererRef | null;
