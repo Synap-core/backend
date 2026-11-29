@@ -468,8 +468,11 @@ describe("an approved agent automation runs on its person's rights (97b7ecb9)", 
       })
     );
     expect(edited.status).toBe("updated");
-    // The approval is the person's old one: the edit could not re-stamp it.
-    expect((await approval(id)).approved_by_user_id).toBe(PERSON);
+    // The edit could not re-stamp the approval: it cleared it.
+    expect(await approval(id)).toMatchObject({
+      approved_by_user_id: null,
+      approved_definition_hash: null,
+    });
 
     const runId = await triggerAndRun(id);
 
