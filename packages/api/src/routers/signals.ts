@@ -722,13 +722,23 @@ async function readAttention(
   ]);
 
   const allNotifications = notifs.value;
-  // Containers, cluster session names — through the session READ floor.
-  const [containers, clusterSessions] = await Promise.all([
+  // Containers, cluster session names — through the session READ floor —
+  // and the clusters' open-PR fact: each needs only the halves above.
+  // Sessions that hold an open PR: a cluster filed in one blocks it (owed
+  // slots carry the fact from the same read). Answered by the one read above
+  // (the clusters' sessions are the classified rows'). Unmeasured stays
+  // `undefined`, and a failed read is a named failure, never "no open PR".
+  const [containers, clusterSessions, openPrSessions] = await Promise.all([
     settle("notifications", new Map<string, NotificationContainer>(), () =>
       resolveNotificationContainers(allNotifications, reader)
     ),
     settle("proposals", new Map(), () =>
       readClusterSessions(groups.value.groups, reader)
+    ),
+    settle("proposals", new Set<string>(), () =>
+      openPr.read(
+        groups.value.groups.flatMap((g) => (g.sessionId ? [g.sessionId] : []))
+      )
     ),
   ]);
   const notifications = allNotifications.filter((r) =>
@@ -747,16 +757,6 @@ async function readAttention(
       sessionsWithOwedSlot(userId, pointerIds)
     ),
   ]);
-
-  // Sessions that hold an open PR: a cluster filed in one blocks it (owed
-  // slots carry the fact from the same read). Answered by the one read above
-  // (the clusters' sessions are the classified rows'). Unmeasured stays
-  // `undefined`, and a failed read is a named failure, never "no open PR".
-  const openPrSessions = await settle("proposals", new Set<string>(), () =>
-    openPr.read(
-      groups.value.groups.flatMap((g) => (g.sessionId ? [g.sessionId] : []))
-    )
-  );
 
   const draftAsks = drafts.value as {
     slots: OwedSlotSignalInput[];

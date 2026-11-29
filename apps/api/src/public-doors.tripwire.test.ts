@@ -713,8 +713,10 @@ describe("public doors — no layer keeps its own list", () => {
       (m) => m[1]
     );
     expect(uses.length).toBeGreaterThan(3); // non-vacuity
-    expect(uses[0]).toBe("publicDoorTransport");
-    expect(uses[1]).toBe("podEdgeCorsMiddleware");
+    // Only the response compression is outside it: it answers nothing itself.
+    expect(uses[0]).toBe("responseCompression");
+    expect(uses[1]).toBe("publicDoorTransport");
+    expect(uses[2]).toBe("podEdgeCorsMiddleware");
     expect(uses).toContain("httpCacheHeadersMiddleware");
   });
 });
