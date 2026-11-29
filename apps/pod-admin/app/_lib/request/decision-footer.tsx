@@ -21,6 +21,26 @@ import { proposalPageT } from "../../proposal/[id]/copy";
 import { STORY_FOOTER } from "./request-story-view";
 
 /**
+ * The decision bar pinned to the window's bottom on a receiver card's page
+ * (`ReceiverShell` with `pinsBar`, its `CardBody` at `px-7`): the verbs stay
+ * in reach under a long review (a 106-record capture read 34,545 px). It
+ * spans the card body's padding, on the card's own surface (`STORY_FOOTER`'s
+ * `bg-content1`), so nothing scrolls visibly beneath it and it never runs
+ * past the card's edge. Pass it, with `sticky`, as `DecisionFooter`'s
+ * `className`. One spelling for every Review page that draws the bar: a
+ * proposal, an access request.
+ */
+export const DECISION_BAR_PIN = "bottom-0 -mx-7 px-7 py-3";
+
+/**
+ * One size for every verb in a decision bar: HeroUI's default size with the
+ * 44px touch target, the primary filled, the others bordered. A secondary
+ * verb drawn smaller than the primary reads as a different kind of control
+ * (founder, 29 Nov 2026: "three buttons are different size").
+ */
+export const DECISION_VERB = "min-h-11 px-3 sm:px-4";
+
+/**
  * Where a control's verbs go: the bar's verb row, when a host draws the bar.
  * A control whose verb needs its own state (an ask's Give, holding the
  * picked secret and how long) draws it through `InDecisionBar`; it lands in

@@ -88,12 +88,12 @@ describe("requestView — the Review page (5A)", () => {
   it("the Mac example: who needs what, on which key, why, and what Allow does", () => {
     const v = requestView(t, mac(), "en", NOW);
     expect(v.title.text).toBe(
-      `Mac needs to see ${noun("agent.read")} and ${noun("tool.read")}`
+      `Mac asks to see ${noun("agent.read")} and ${noun("tool.read")}`
     );
     // The holder's name is the title's door.
     expect(v.title.before).toBe("");
     expect(v.title.after).toBe(
-      ` needs to see ${noun("agent.read")} and ${noun("tool.read")}`
+      ` asks to see ${noun("agent.read")} and ${noun("tool.read")}`
     );
     expect(v.holder).toEqual({ name: "Mac", href: computerHref("m1") });
     expect(v.onKey).toEqual({
@@ -111,16 +111,19 @@ describe("requestView — the Review page (5A)", () => {
       ["agent.read", "◔", areaLevelLabel("see", "en")],
       ["tool.read", "◔", areaLevelLabel("see", "en")],
     ]);
-    expect(v.more).toBeNull();
+    expect(v.shown).toBe(2);
+    expect(v.showAll).toBeNull();
     expect(v.why).toEqual([
       `Refused 21 times since ${formatAbsoluteDate(SINCE, NOW, { locale: "en" })}, last ${formatRelative(TWO_H_AGO, NOW, { locale: "en" })}`,
     ]);
-    expect(v.effect[0]).toBe("Its existing key gets this. No new key.");
-    // A computer's key: its agents can then have at most this too.
-    expect(v.effect[1]).toBe("Agents on Mac can then have at most this too.");
-    expect(v.effect).toContain("Mac will also see Agents and tools.");
-    // The editor's "same key" line is said once, in the request's words.
-    expect(v.effect).not.toContain("Same key, nothing else changes.");
+    expect(v.quote).toBeNull();
+    // A computer's key: its agents can then have at most this too. The area
+    // altitude ("Mac will also see Agents and tools.") only repeats the
+    // change above, coarser: not said. "Same key" is said once.
+    expect(v.effect).toEqual([
+      "Its existing key gets this. No new key.",
+      "Agents on Mac can then have at most this too.",
+    ]);
     expect(v.outcome).toBeNull();
     expect(v.actions).toEqual({ allow: true, allowLess: true, notNow: true });
     expect(v.raiseComputer).toBe(false);
@@ -238,7 +241,7 @@ describe("requestView — the Review page (5A)", () => {
     ).toBe("ended");
   });
 
-  it("lines are capped at 5, then 'and N more'", () => {
+  it("the change shows 5 lines, then a 'Show all N' door to every line", () => {
     const many = requestLines([
       "entity.k1.read",
       "entity.k2.read",
@@ -249,11 +252,78 @@ describe("requestView — the Review page (5A)", () => {
       "entity.k7.read",
     ]);
     const v = requestView(t, mac({ lines: many }), "en", NOW);
-    expect(v.lines).toHaveLength(REQUEST_LINES_SHOWN);
-    expect(v.more).toBe("and 2 more");
+    // Every line is in the view; the page shows the first 5.
+    expect(v.lines).toHaveLength(7);
+    expect(v.shown).toBe(REQUEST_LINES_SHOWN);
+    expect(v.showAll).toBe("Show all 7");
+    expect(requestView(tf, mac({ lines: many }), "fr", NOW).showAll).toBe(
+      "Tout afficher (7)"
+    );
   });
 
-  it("a change title, the agent's own words, and 'its agent asked'", () => {
+  it("the title says each level for what needs it, never 'change' for reads", () => {
+    // The dogfooded request (29 Nov 2026): mostly reads, one change.
+    const v = requestView(
+      t,
+      mac({
+        lines: requestLines([
+          "entity.k1.read",
+          "entity.k2.read",
+          "entity.k3.read",
+          "entity.k4.read",
+          "agent.update",
+        ]),
+      }),
+      "en",
+      NOW
+    );
+    expect(v.title.text).toBe(
+      `Mac asks to see ${noun("entity.k1.read")}, ${noun("entity.k2.read")}, ${noun("entity.k3.read")} and 1 more, and to change ${noun("agent.update")}`
+    );
+    // Words from the vocabulary, never a raw permission.
+    expect(v.title.text).not.toMatch(/\.(read|update)\b/);
+  });
+
+  it("the title names every level a request needs, in level order", () => {
+    const v = requestView(
+      t,
+      mac({
+        lines: requestLines([
+          "entity.k3.delete",
+          "tool.update",
+          "entity.k1.read",
+        ]),
+      }),
+      "en",
+      NOW
+    );
+    expect(v.title.text).toBe(
+      `Mac asks to see ${noun("entity.k1.read")}, to change ${noun("tool.update")}, and for full access to ${noun("entity.k3.delete")}`
+    );
+    const nounFr = (p: string) =>
+      nounInSentence(lineNoun(requestLines([p])[0]!, "fr"));
+    const f = requestView(
+      tf,
+      mac({ lines: requestLines(["tool.update", "entity.k1.read"]) }),
+      "fr",
+      NOW
+    );
+    expect(f.title.text).toBe(
+      `Mac demande à voir : ${nounFr("entity.k1.read")}, et à modifier : ${nounFr("tool.update")}`
+    );
+  });
+
+  it("only changes: one clause", () => {
+    const v = requestView(
+      t,
+      mac({ lines: requestLines(["tool.update"]) }),
+      "en",
+      NOW
+    );
+    expect(v.title.text).toBe(`Mac asks to change ${noun("tool.update")}`);
+  });
+
+  it("the agent's own words are a quote; 'its agent asked' names the key", () => {
     const v = requestView(
       t,
       mac({
@@ -265,14 +335,46 @@ describe("requestView — the Review page (5A)", () => {
       "en",
       NOW
     );
-    expect(v.title.text.startsWith("Mac needs to change ")).toBe(true);
+    expect(v.title.text).toBe(
+      `Mac asks to see ${noun("agent.read")}, and to change ${noun("tool.update")}`
+    );
     expect(v.onKey.text).toBe("On its key Mac worker · its agent asked");
-    expect(v.why).toEqual(["Its agent asked: To list the tools before a run"]);
+    // Its words are a quote under who said them, not run into a sentence.
+    expect(v.why).toEqual([]);
+    expect(v.quote).toEqual({
+      by: "Its agent asked",
+      text: "“To list the tools before a run”",
+    });
+    const f = requestView(
+      tf,
+      mac({
+        filedBy: "agent",
+        reason: "  Lister les outils  ",
+        refusals: null,
+      }),
+      "fr",
+      NOW
+    );
+    expect(f.quote).toEqual({
+      by: "Son agent a demandé",
+      text: "« Lister les outils »",
+    });
+  });
+
+  it("no refusals and no words: it says its agent asked, with no quote", () => {
+    const v = requestView(
+      t,
+      mac({ filedBy: "agent", reason: "  ", refusals: null }),
+      "en",
+      NOW
+    );
+    expect(v.why).toEqual(["Its agent asked for this."]);
+    expect(v.quote).toBeNull();
   });
 
   it("speaks French", () => {
     const v = requestView(tf, mac(), "fr", NOW);
-    expect(v.title.text.startsWith("Mac doit pouvoir voir : ")).toBe(true);
+    expect(v.title.text.startsWith("Mac demande à voir : ")).toBe(true);
     expect(v.effect[0]).toBe(
       "Sa clé actuelle reçoit cet accès. Aucune nouvelle clé."
     );

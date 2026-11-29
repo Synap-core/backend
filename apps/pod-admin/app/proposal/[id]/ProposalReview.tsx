@@ -7,6 +7,7 @@ import { openIn } from "../../../lib/open-in";
 import { ExitLink } from "../../../lib/exit-link";
 import { statusPillFor } from "../../(admin)/components/status-tone";
 import { StoryStatusMark } from "../../_lib/request/request-story-view";
+import { DECISION_BAR_PIN } from "../../_lib/request/decision-footer";
 import { trpc } from "../../../lib/trpc";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
@@ -197,12 +198,3 @@ export function ProposalReview({
     true
   );
 }
-
-/**
- * The decision bar pinned to the window's bottom: Approve and Refuse stay in
- * reach under a long review (a 106-record capture read 34,545 px). The
- * story's own footer, spanning the card body's padding, on the card's own
- * surface (`STORY_FOOTER`'s `bg-content1`), so nothing scrolls visibly
- * beneath it and it never runs past the card's edge.
- */
-const DECISION_BAR_PIN = "bottom-0 -mx-7 px-7 py-3";

@@ -120,8 +120,13 @@ export const en = {
   "access.panel.refused.loadFailed": "Couldn’t read what it was refused.",
 
   // An access request's Review page (P3, 5A), and its row in Requests.
-  "access.request.title.see": "{holder} needs to see {things}",
-  "access.request.title.change": "{holder} needs to change {things}",
+  // The title: one clause per level its lines need, in level order
+  // ("Mac asks to see notes and tasks, and to change skills").
+  "access.request.title": "{holder} asks {clauses}",
+  "access.request.title.see": "to see {things}",
+  "access.request.title.change": "to change {things}",
+  "access.request.title.full": "for full access to {things}",
+  "access.request.title.and": ", and ",
   "access.request.onKey": "On its key {key} · filed from its refusals",
   "access.request.onKeyAsked": "On its key {key} · its agent asked",
   "access.request.filed": "Filed {when}",
@@ -129,7 +134,8 @@ export const en = {
   "access.request.why.title": "Why",
   "access.request.why.refused":
     "Refused {n, plural, one {once} other {# times}} since {since}, last {when}",
-  "access.request.why.asked": "Its agent asked: {reason}",
+  "access.request.why.askedBy": "Its agent asked",
+  "access.request.why.quote": "“{reason}”",
   "access.request.why.filed": "Its agent asked for this.",
   "access.request.effect.title": "What happens if you allow",
   "access.request.effect.sameKey": "Its existing key gets this. No new key.",
@@ -258,8 +264,11 @@ export const fr: Catalog<typeof en> = {
   "access.panel.refused.review": "Examiner",
   "access.panel.refused.loadFailed": "Impossible de lire ses refus.",
 
-  "access.request.title.see": "{holder} doit pouvoir voir : {things}",
-  "access.request.title.change": "{holder} doit pouvoir modifier : {things}",
+  "access.request.title": "{holder} demande {clauses}",
+  "access.request.title.see": "à voir : {things}",
+  "access.request.title.change": "à modifier : {things}",
+  "access.request.title.full": "un accès total à : {things}",
+  "access.request.title.and": ", et ",
   "access.request.onKey": "Sur sa clé {key} · créée à partir de ses refus",
   "access.request.onKeyAsked": "Sur sa clé {key} · demandée par son agent",
   "access.request.filed": "Créée {when}",
@@ -267,7 +276,8 @@ export const fr: Catalog<typeof en> = {
   "access.request.why.title": "Pourquoi",
   "access.request.why.refused":
     "Refusé {n, plural, one {une fois} other {# fois}} depuis le {since}, la dernière {when}",
-  "access.request.why.asked": "Son agent a demandé : {reason}",
+  "access.request.why.askedBy": "Son agent a demandé",
+  "access.request.why.quote": "« {reason} »",
   "access.request.why.filed": "Son agent a demandé cet accès.",
   "access.request.effect.title": "Ce qui se passe si vous autorisez",
   "access.request.effect.sameKey":
