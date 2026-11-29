@@ -190,8 +190,8 @@ export async function reviewQueueApproval(params: {
     // `isPartiallyApprovedData`, and re-deriving that JSONB shape in SQL to
     // avoid the fetch would be the second copy of the rule this codebase keeps
     // paying for. So the rule stays in JS, and the read carries ONLY the key
-    // it reads, in the stored shape (the whole `data` was ~15 MB for 2,000
-    // rows on a live pod, read on every Home open).
+    // it reads, in the stored shape (the whole `data` was megabytes on a live
+    // pod, read on every Home open).
     db
       .select({
         status: proposals.status,

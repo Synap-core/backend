@@ -3839,7 +3839,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: only runs of this playbook DEFINITION. The default leaves out the runs an automation started; kind 'run' or 'all' includes them."
+            "Optional: only runs of this playbook DEFINITION, automation-started runs included."
           ),
         automationId: z
           .string()
@@ -7028,7 +7028,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What can do this, what already says how, and where does it belong? ONE call searches runnable verbs (with argument schemas), the intent axis, playbooks, spaces (with the kinds to write there) and every object you can open by its words: skills and rules (`ref` for synap_load_skill), automations, sessions, goals, projects, views, documents (by title). Each object row has an `open` link. An absent block was not searched; `matches: []` = searched, nothing fit; `error` = that read failed. Matching is lexical, so a miss is never proof of absence: read `coverage`, and `noConfidentMatch` for the escalation ladder. Run a hit with synap_run_capability (verbId) or synap_start_session (templateId = playbook id, launch: true).",
+        "What can do this, what already says how, and where does it belong? ONE call searches runnable verbs (with argument schemas), the intent axis, playbooks, spaces (with the kinds to write there) and every object you can open by its words: skills and rules (`ref` for synap_load_skill), automations, sessions, goals, projects, views, documents, entities (by title). Each object row has an `open` link. An absent block was not searched; `matches: []` = searched, nothing fit; `error` = that read failed. Matching is lexical, so a miss is never proof of absence: read `coverage`, and `noConfidentMatch` for the escalation ladder. Run a hit with synap_run_capability (verbId) or synap_start_session (templateId = playbook id, launch: true).",
       input: z.object({
         intent: z
           .string()

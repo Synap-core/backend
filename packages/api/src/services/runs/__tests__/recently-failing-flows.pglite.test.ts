@@ -48,7 +48,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   workspaces,
   workspaceMembers,
@@ -62,44 +63,6 @@ import {
   projectMembers,
 } from "@synap/database/schema";
 import { listRecentlyFailingFlows, listRunGroups } from "../index.js";
-
-type ColumnLike = {
-  name: string;
-  hasDefault: boolean;
-  default: unknown;
-  getSQLType(): string;
-};
-
-/** DDL derived from the REAL Drizzle config (no NOT NULLs, no FKs). */
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
-    const raw = c.getSQLType();
-    const isArray = raw.endsWith("[]");
-    const base = raw.replace(/\[\]$/, "").replace(/\(.*\)/, "");
-    const type =
-      /^(text|uuid|jsonb|boolean|integer|timestamp with time zone|timestamp)$/.test(
-        base
-      )
-        ? base
-        : "text";
-    let def = "";
-    if (c.hasDefault) {
-      const d = c.default;
-      if (isArray) def = " default '{}'";
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (typeof d === "string")
-        def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (d && typeof d === "object" && !("queryChunks" in d))
-        def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-      else if (type === "uuid") def = " default gen_random_uuid()";
-      else if (type.startsWith("timestamp")) def = " default now()";
-    }
-    return `"${c.name}" ${type}${isArray ? "[]" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const USER = "user-failing";
 const MY_WS = randomUUID();
@@ -160,7 +123,7 @@ beforeAll(async () => {
     users,
     projectMembers,
   ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
   // A KNOWN principal: an unknown one reads no pod-level row.
   await h.client!.exec(

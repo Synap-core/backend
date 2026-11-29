@@ -94,6 +94,7 @@ const rows = {
     goal: randomUUID(),
     view: randomUUID(),
     document: randomUUID(),
+    entity: randomUUID(),
   },
   B: {
     automation: randomUUID(),
@@ -102,6 +103,7 @@ const rows = {
     goal: randomUUID(),
     view: randomUUID(),
     document: randomUUID(),
+    entity: randomUUID(),
   },
 };
 const SKILL = randomUUID();
@@ -183,6 +185,10 @@ beforeAll(async () => {
       `insert into documents (id, user_id, workspace_id, title, type, deleted_at) values ($1, $2, $3, $4, 'markdown', null)`,
       [r.document, OWNER, ws, `${tag} deploy notes`]
     );
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, preview) values ($1, $2, $3, 'note', $4, 'Deploy checklist')`,
+      [r.entity, OWNER, ws, `${tag} deploy retro`]
+    );
   }
   await q(
     `insert into skills (id, workspace_id, user_id, kind, scope, name, slug, description, status, approved, tags, topics) values
@@ -225,6 +231,7 @@ const SPACE_A_KEY = scope(
     "track.read",
     "view.read",
     "document.read",
+    "entity.read",
     "skill.read",
   ],
   [WS_A]
@@ -298,6 +305,7 @@ describe("synap_find object catalogs under a key's grant", () => {
     expect(matchIds(r.sessions)).toEqual([]);
     expect(matchIds(r.views)).toEqual([]);
     expect(matchIds(r.documents)).toEqual([]);
+    expect(matchIds(r.entities)).toEqual([]);
     // Non-vacuity: the subject it DOES hold is still read, in both spaces.
     expect(matchIds(r.automations).sort()).toEqual(
       [rows.A.automation, rows.B.automation].sort()

@@ -13,7 +13,10 @@
  *
  * "Last agent activity" is measured from agent EVIDENCE only, never
  * `focus_sessions.updated_at` (any unrelated write moves it):
- *   - an agent post in the session's room (`messages`, `ai_agent`);
+ *   - an agent post in the session's room (`messages`, `ai_agent`), except a
+ *     coordination post another session sent into it (`sessionPost` stamp,
+ *     {@link notCoordinationPost}): a lead writing to a lane says nothing
+ *     about the lane's own agent;
  *   - a chat turn in that room (`chat_turns.updated_at`, moved on every frame);
  *   - a proposal an agent filed under the session (`proposals.agent_user_id`);
  *   - an agent-attributed event on the session (`events.agent_user_id`), which
@@ -47,6 +50,7 @@ import {
   NEEDS_YOU_WORKING_WINDOW_MS,
 } from "@synap-core/types/needs-you/rule";
 import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
+import { SESSION_POST_META_KEY } from "@synap-core/types/agents";
 import { MessageAuthorType } from "../schema/messages.js";
 import { owedSlotPredicateIn } from "./owed-slot-predicate.js";
 import { awaitedGatePendingIn } from "./awaited-gate-wait.js";
@@ -58,6 +62,17 @@ function literals(values: readonly string[]): SQL {
 const ENDED_STATUSES = literals(NEEDS_YOU_ENDED_SESSION_STATUSES);
 const AGENT_FILED_CAUSES = literals(NEEDS_YOU_AGENT_FILED_CAUSES);
 const ASKING_EVENTS = literals(NEEDS_YOU_ASKING_EVENT_TYPES);
+
+/**
+ * SQL boolean: the message aliased `m` is not a coordination post from
+ * another session (`metadata.sessionPost`, `post_message` with
+ * `toSessionId`). Every agent-post term below reads it, so no reader of the
+ * clocks (needs-you, the reapers, the runs feed) counts a lead's note to a
+ * lane as the lane's agent at work (W0-g, #1383's narrowing made canonical).
+ */
+function notCoordinationPost(m: string): SQL {
+  return drizzleSql`(${drizzleSql.raw(m)}.metadata -> ${SESSION_POST_META_KEY}::text) IS NULL`;
+}
 
 /** A session alias the caller's FROM names (`focus_sessions`, `owing`, …). */
 function col(alias: string, column: string): SQL {
@@ -103,9 +118,12 @@ export interface SessionAgentEventClocks {
 
 /**
  * {@link SessionAgentEventClocks} for the sessions aliased `s` whose ids are
- * `sessionIds`: a list, or a query selecting them (its SQL, e.g. a select
- * builder's `.getSQL()`: it is rendered inside `IN (...)`). Name the page's
- * candidates, not every session: the pass groups only those.
+ * `sessionIds`: a list, or SQL selecting them, rendered inside `IN (...)`
+ * THREE times (the events pass, the rooms pass, the page rows). So pass SQL
+ * that is cheap to repeat: a read of a CTE that holds the page's ids
+ * (`SELECT ny_page.id FROM ny_page`, `listOwedSlots`), never the candidates'
+ * whole query, which would run three times over every candidate. Name the
+ * page, not every session: the pass groups only those.
  */
 export function sessionAgentEventClocks(
   s: string,
@@ -146,6 +164,7 @@ export function sessionAgentEventClocks(
                    FILTER (WHERE (ny_ev_mm.metadata->'roomPost'->>'kind') IS DISTINCT FROM ${NEEDS_YOU_QUESTION_POST_KIND}) AS work_post_at
             FROM messages ny_ev_mm
            WHERE ny_ev_mm.author_type = ${MessageAuthorType.AI_AGENT}
+             AND ${notCoordinationPost("ny_ev_mm")}
              AND ny_ev_mm.channel_id IN (
                SELECT ny_ev_c.channel_id FROM focus_sessions ny_ev_c
                 WHERE ny_ev_c.id IN (${ids()})
@@ -198,7 +217,8 @@ export function sessionLastAgentMarkSql(s: string, clocks?: EventClocks): SQL {
       clocks?.post ??
       drizzleSql`(SELECT max(ny_m.timestamp) FROM messages ny_m
        WHERE ny_m.channel_id = ${col(s, "channel_id")}
-         AND ny_m.author_type = ${MessageAuthorType.AI_AGENT})`
+         AND ny_m.author_type = ${MessageAuthorType.AI_AGENT}
+         AND ${notCoordinationPost("ny_m")})`
     },
     ${sessionLastAgentWriteSql(s, clocks)}
   )`;
@@ -232,6 +252,7 @@ export function sessionLastAgentWorkSql(s: string, clocks?: EventClocks): SQL {
       drizzleSql`(SELECT max(ny_wm.timestamp) FROM messages ny_wm
        WHERE ny_wm.channel_id = ${col(s, "channel_id")}
          AND ny_wm.author_type = ${MessageAuthorType.AI_AGENT}
+         AND ${notCoordinationPost("ny_wm")}
          AND (ny_wm.metadata->'roomPost'->>'kind') IS DISTINCT FROM ${NEEDS_YOU_QUESTION_POST_KIND})`
     },
     (SELECT max(ny_wt.updated_at) FROM chat_turns ny_wt

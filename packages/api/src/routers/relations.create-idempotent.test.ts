@@ -107,9 +107,15 @@ describe.skipIf(!dbAvailable)(
           .values({ id, email, userType: "human" })
           .onConflictDoNothing();
       }
-      await db
-        .insert(workspaces)
-        .values({ id: WS, name: "Relation Idempotency WS", ownerId: USER });
+      // The name is per run, like the ids: `workspaces_active_name_unique`
+      // (0308) is pod-wide, so a fixed name left by a run whose cleanup lost the
+      // race (a beforeAll that timed out keeps inserting after afterAll ran)
+      // made the ratchet's same-database retry fail on 23505 (main red 212fc51f).
+      await db.insert(workspaces).values({
+        id: WS,
+        name: `Relation Idempotency WS ${WS}`,
+        ownerId: USER,
+      });
       await db.insert(workspaceMembers).values({
         id: randomUUID(),
         workspaceId: WS,

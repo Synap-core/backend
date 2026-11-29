@@ -287,7 +287,8 @@ describe("an ingest-only automation run mints no session", () => {
     const a = await automation(contract("ingest"), BROKEN_OBSERVATION);
     const r = await run(a);
 
-    await execute(a, r).catch(() => undefined);
+    // A failed step ends the run as `failed`; the job itself does not throw.
+    await expect(execute(a, r)).resolves.toBeUndefined();
 
     const row = await runRow(r);
     expect(row.status).toBe("failed");

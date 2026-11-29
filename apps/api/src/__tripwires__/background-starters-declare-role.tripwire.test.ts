@@ -15,11 +15,24 @@
  *     `setInterval`/`setTimeout`, or a module-level `void <call>`. Allowed:
  *     a call whose first argument is the HTTP `app` (a route mount, e.g.
  *     registerInviteBounce(app)) and the runner `startBackground` itself.
- *  B. every side-effect reactor packages/api exports (`register*Reactor`) is
- *     registered by the table's reactors starter: a new reactor is wired once,
- *     in the starter that runs in both processes.
- * Non-vacuity: the scanner sees a literal sample of each starter shape, and
- * the scans found the runner call, the route mounts and ≥ 9 reactors.
+ *  B. every side-effect reactor of every package is registered in EVERY
+ *     process role (finding 89d03b7b). `fanOutSideEffects` runs only the
+ *     reactors registered in the process that emits, and both processes of a
+ *     split pod emit: the hold-resume and reactions reactors were registered
+ *     with the pg-boss workers only, so an entity moved through the API woke
+ *     no hold and fired no reaction. The set is DERIVED
+ *     (`process-role/__tests__/reactor-registrations.ts`): every
+ *     `registerReactor(<x>)` call in `packages/<any>/src`, resolved to its
+ *     reactor id and the function that makes it. Each such function must be
+ *     called by the side-effect-reactors starter, that starter must run in
+ *     every role a starter names, and a call at module level may only sit
+ *     in the module that defines `fanOutSideEffects` (loaded wherever a
+ *     fan-out can run). Reachability at runtime is the
+ *     `process-role/__tests__/split-reactors-*.test.ts` files: they boot each
+ *     role and read the registry.
+ * Non-vacuity: the scanner sees a literal sample of each starter shape and of
+ * each reactor registration shape, and the scans found the runner call, the
+ * route mounts, ≥ 20 reactors in ≥ 3 packages, hold-resume and reactions.
  *
  * NOT covered: a starter hidden in a module index.ts imports (module-level
  * code of an imported file runs in every role: e.g. the per-process cache GC
@@ -28,13 +41,18 @@
  * a renamed alias, and whether a row's roles are RIGHT (the role switch test,
  * process-role/background-starters.test.ts, pins those).
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { stripComments } from "../../../../scripts/strip-comments.mjs";
+import {
+  scanReactorRegistrations,
+  scanSource,
+} from "../process-role/__tests__/reactor-registrations.js";
+import { BACKGROUND_STARTERS } from "../process-role/background-starters.js";
 
 const SRC = resolve(__dirname, "..");
-const PKG_API_SRC = resolve(__dirname, "../../../../packages/api/src");
 const INDEX = join(SRC, "index.ts");
 const STARTERS = join(SRC, "process-role/background-starters.ts");
 
@@ -92,18 +110,6 @@ function starterCalls(source: string, file = "x.ts"): Hit[] {
   return hits;
 }
 
-function walk(dir: string, out: string[] = []): string[] {
-  for (const e of readdirSync(dir)) {
-    const p = join(dir, e);
-    if (statSync(p).isDirectory()) {
-      if (e === "node_modules" || e === "__tests__" || e === "__tripwires__")
-        continue;
-      walk(p, out);
-    } else if (p.endsWith(".ts") && !/\.(test|spec)\.ts$/.test(p)) out.push(p);
-  }
-  return out;
-}
-
 describe("background starters declare their process role", () => {
   it("the scanner sees each starter shape (non-vacuity)", () => {
     const sample = [
@@ -140,26 +146,83 @@ describe("background starters declare their process role", () => {
     ).toEqual([]);
   });
 
-  it("B: every register*Reactor of packages/api is registered by the reactors starter", () => {
-    const reactors = new Set<string>();
-    for (const f of walk(PKG_API_SRC)) {
-      for (const m of readFileSync(f, "utf8").matchAll(
-        /^export (?:async )?function (register\w+Reactor)\s*\(/gm
-      )) {
-        reactors.add(m[1]!);
-      }
+  it("B: the reactor scan sees each registration shape (non-vacuity)", () => {
+    const sample = [
+      'const a: Reactor = { id: "in-fn", handler: async () => undefined };',
+      'const b = { id: "module-level", handler: async () => undefined } satisfies Reactor;',
+      "export function registerAReactor(): void { registerReactor(a); }",
+      "registerReactor(b);",
+      "export const registerLater = () => events.registerReactor(a);",
+      "registerReactor(makeReactor());",
+      "// registerReactor(a); a comment never counts",
+    ].join("\n");
+    const r = scanSource(sample, "sample.ts");
+    expect(r.registrations.map((x) => [x.id, x.registeredBy])).toEqual([
+      ["in-fn", "registerAReactor"],
+      ["module-level", null],
+      ["in-fn", "registerLater"],
+    ]);
+    expect(r.unresolved.map((x) => x.text)).toEqual([
+      "registerReactor(makeReactor())",
+    ]);
+  });
+
+  it("B: every reactor of every package is registered in every process role", () => {
+    const scan = scanReactorRegistrations();
+    expect(
+      scan.unresolved,
+      "a registerReactor call the scan cannot resolve (register a same-file const with a literal id, from a named function)"
+    ).toEqual([]);
+    const ids = scan.registrations.map((r) => r.id);
+    expect(ids.length).toBeGreaterThanOrEqual(20);
+    expect(ids).toContain("hold-resume");
+    expect(ids).toContain("reactions");
+    const packages = new Set(
+      scan.registrations.map((r) => r.file.split("/").slice(0, 2).join("/"))
+    );
+    expect(packages.size, [...packages].join(", ")).toBeGreaterThanOrEqual(3);
+
+    // The starter that registers them runs in every role any starter names.
+    const reactorsStarter = BACKGROUND_STARTERS.find(
+      (s) => s.key === "side-effect-reactors"
+    );
+    expect(reactorsStarter).toBeDefined();
+    const roles = new Set(BACKGROUND_STARTERS.flatMap((s) => [...s.runsIn]));
+    expect(roles.size).toBeGreaterThanOrEqual(3);
+    for (const role of roles) {
+      expect(reactorsStarter!.runsIn, role).toContain(role);
     }
-    expect(reactors.size).toBeGreaterThanOrEqual(9);
-    const starters = readFileSync(STARTERS, "utf8");
+
+    // A module-level registration runs wherever its module loads: only the
+    // fan-out's own module is loaded in every process that can fan out.
+    expect(scan.fanOutHomes).toHaveLength(1);
+    const moduleLevel = scan.registrations.filter((r) => !r.registeredBy);
+    expect(moduleLevel.length).toBeGreaterThan(0);
+    expect(
+      moduleLevel
+        .filter((r) => r.file !== scan.fanOutHomes[0])
+        .map((r) => `${r.file}:${r.line} ${r.id}`),
+      "a reactor registered at module level outside the fan-out's module: wrap it in a register function the side-effect-reactors starter calls"
+    ).toEqual([]);
+
+    // Every function that registers a reactor is called by that starter.
+    // Comments stripped: a registrar named in prose is not a call.
+    const starters = stripComments(readFileSync(STARTERS, "utf8"), "ts");
     const block = starters.slice(
       starters.indexOf('key: "side-effect-reactors"'),
       starters.indexOf('key: "local-sync-driver"')
     );
     expect(block.length).toBeGreaterThan(100);
-    const missing = [...reactors].filter((r) => !block.includes(`api.${r}()`));
+    const missing = scan.registrations
+      .filter(
+        (r) =>
+          r.registeredBy &&
+          !new RegExp(`\\b${r.registeredBy}\\(\\)`).test(block)
+      )
+      .map((r) => `${r.registeredBy} (${r.file}:${r.line}, reactor ${r.id})`);
     expect(
-      missing,
-      "reactors exported by packages/api but not registered by the side-effect-reactors starter"
+      [...new Set(missing)],
+      "reactors registered outside the side-effect-reactors starter: a process role that does not run their registrar never runs them"
     ).toEqual([]);
   });
 });

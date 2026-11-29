@@ -134,7 +134,9 @@ export async function settleTransitionOutbox(
         : // Cap BEFORE the cast: `power(2, 31)::int` overflows, the settle
           // fails, and the row comes back every lease instead of every hour
           // (finding 5226a61b: 400 such rows starved the sweep for 10 days).
-          sql`now() + make_interval(secs => least(power(2, ${lifecycleTransitionOutbox.attempts}), ${TRANSITION_OUTBOX_MAX_BACKOFF_SECONDS})::int)`,
+          // Cap the exponent too: `power(2, 1024)` is a float8 overflow, and
+          // every lease adds an attempt (2^12 = 4096 is past the ceiling).
+          sql`now() + make_interval(secs => least(power(2, least(${lifecycleTransitionOutbox.attempts}, 12)), ${TRANSITION_OUTBOX_MAX_BACKOFF_SECONDS})::int)`,
     })
     .where(eq(lifecycleTransitionOutbox.transitionId, transitionId));
 }

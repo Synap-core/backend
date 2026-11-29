@@ -15,8 +15,8 @@
  *
  * Staleness signal: `playbook_runs` has no `updatedAt`, so "actively worked" is
  * read off the linked focus_sessions.updatedAt (every real step touches it) —
- * the same activity signal `focus-session-reaper` keys on — OR a post by a
- * person or an agent in the session's own room (founder Q14, finding
+ * the same activity signal `focus-session-reaper` keys on — OR its agent's
+ * own evidence of work, the needs-you Working clock (founder Q14, finding
  * c573d32d: a lane that only posts in its room never moves `updatedAt`, and
  * was failed while it worked). A run older than the
  * threshold whose session is NO LONGER active/paused-and-fresh is presumed
@@ -70,18 +70,13 @@ import {
   stageRunAgentLiveWhere,
   setRunStatus,
   setSessionStatus,
-  MessageAuthorType,
+  sessionLastAgentWorkSql,
 } from "@synap/database";
-import { SESSION_ROOM_CONTEXT_TYPE } from "@synap/database/channel-visibility";
 import { createLogger } from "@synap-core/core";
 import { WORK_CLOCK, workClockIn } from "@synap-core/types/work-clock";
 import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
 import type { RunHolder } from "@synap-core/types/units";
-import {
-  passedOverLine,
-  SESSION_POST_META_KEY,
-  type RunOn,
-} from "@synap-core/types/agents";
+import { passedOverLine, type RunOn } from "@synap-core/types/agents";
 import { a2aiTurnPendingIn } from "./a2ai-response-trigger.js";
 import { closeSessionViaDoor } from "../utils/session-close.js";
 import { settleParentAutomationRunFromChild } from "../utils/automation-parent-settle.js";
@@ -200,25 +195,22 @@ const STALE_RUN_ERROR_MESSAGE =
 
 /**
  * A run is still being ACTIVELY WORKED (and must NOT be reaped) iff its session
- * is active/paused AND was touched within the window, or its ROOM was: a
- * person or an agent posted in it (founder Q14, finding c573d32d). An agent
- * that reports in its room every 20 minutes is working, although a room post
- * never moves the session's `updatedAt`. Referencing
+ * is active/paused AND was touched within the window, or its AGENT worked
+ * within it (founder Q14, finding c573d32d). An agent that reports in its room
+ * every 20 minutes is working, although a room post never moves the
+ * session's `updatedAt`. Referencing
  * `playbook_runs.session_id` correlates this to the UPDATE target. A run with a
  * null/terminal/stale/quiet session makes the EXISTS false → NOT EXISTS true →
  * reapable. Interval arithmetic in SQL (no bound Date param — postgres.js 3.4.8
  * crashes on Date binds on the pod image, same as automation-run-reaper).
  *
- * The room post that counts is narrow, so a dead run is never kept alive by
- * someone else's words:
- *   • the session's OWN room (`contextObjectType = 'focus_session'`, its id):
- *     a borrowed channel other work also posts in is not its activity;
- *   • written by a person or an agent: the pod's own notices (`bot`: recall,
- *     dispatch, run summaries, status notices) are not;
- *   • not a coordination post from another session (`sessionPost` stamp): a
- *     lead writing to a lane says nothing about the lane's agent;
- *   • not deleted, not ephemeral.
- * Read on `messages_channel_timestamp_idx` (channel_id, timestamp).
+ * "Its agent worked" is the needs-you rule's Working clock,
+ * `sessionLastAgentWorkSql` (@synap/database `needs-you-predicate.ts`): an
+ * agent post in its room (not another session's coordination post), a chat
+ * turn, a proposal or an event an agent filed under it. The session reaper
+ * and the runs feed's `lastActivityAt` read the same clock. A person's post
+ * is not agent evidence; the asking itself is not work, and a session that
+ * asked waits on the person, which `sessionWaitsOnPersonWhere` already spares.
  */
 function sessionQuietFor(hours: number) {
   return drizzleSql`NOT EXISTS (
@@ -227,17 +219,9 @@ function sessionQuietFor(hours: number) {
     AND fs.status IN ('active', 'paused')
     AND (
       fs.updated_at > now() - (${hours}::int * interval '1 hour')
-      OR EXISTS (
-        SELECT 1 FROM channels room
-        JOIN messages m ON m.channel_id = room.id
-        WHERE room.id = fs.channel_id
-          AND room.context_object_type = ${SESSION_ROOM_CONTEXT_TYPE}
-          AND room.context_object_id = fs.id
-          AND m.timestamp > now() - (${hours}::int * interval '1 hour')
-          AND m.author_type IN (${MessageAuthorType.HUMAN}, ${MessageAuthorType.AI_AGENT})
-          AND m.deleted_at IS NULL
-          AND m.ephemeral IS NOT TRUE
-          AND (m.metadata -> ${SESSION_POST_META_KEY}::text) IS NULL
+      OR coalesce(
+        ${sessionLastAgentWorkSql("fs")} > now() - (${hours}::int * interval '1 hour'),
+        false
       )
     )
 )`;

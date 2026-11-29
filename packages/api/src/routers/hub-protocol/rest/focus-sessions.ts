@@ -100,8 +100,11 @@ import {
 import { sessionListConditions } from "../../../services/focus-sessions/session-list-conditions.js";
 import {
   buildWorkGraph,
+  toWorkGraphHubNode,
   WORK_GRAPH_EDGE_KINDS,
+  WORK_GRAPH_HUB_DETAILS,
   WORK_GRAPH_MAX_WINDOW_HOURS,
+  type WorkGraphHubDetail,
 } from "../../../services/focus-sessions/work-graph.js";
 import { listNeedsYouOwed } from "../../../services/signals/needs-you-owed.js";
 import { sessionStarterNames } from "../../../services/focus-sessions/draft-asks.js";
@@ -285,6 +288,8 @@ const WorkGraphWireSchema = z.object({
   /** A list row (`focusSessions.list({ nextMove: true })`'s projection) + `inWindow`. */
   nodes: z.array(
     FocusSessionWireSchema.extend({
+      /** Only with `detail=full`. */
+      verificationReport: z.unknown().nullable().optional(),
       parentSessionId: z.string().nullable(),
       triage: z.unknown(),
       kind: z.enum(SESSION_KINDS),
@@ -983,8 +988,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         // (decision 90897bca), NOT the tRPC door's `work`: this is the
         // agent-facing door, and an agent listing sessions wants its own
         // write receipts and the playbook runs it opened — exactly the rows a
-        // person's work surface hides. `all` (or an `automationId`) brings the
-        // automation sessions back. Rows carry `kind` under every value.
+        // person's work surface hides. `all` (or a `playbookId`, an
+        // `automationId` or a subject) brings the automation sessions back.
+        // Rows carry `kind` under every value.
         kind: z.enum([...SESSION_KINDS, "all"]).optional(),
         // FLOW-DEFINITION filters — the same two the tRPC door carries, so a
         // detail surface narrows in SQL rather than paging and filtering.
@@ -1044,7 +1050,13 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "edges between them; `window.omittedByGrant` counts the sessions it " +
       "does not cover, and the parts that read past its grant (next move, " +
       "interactions, waits on an output, PR facts, goals; holder without " +
-      "`agent.read`) are `unavailable` with a reason saying they were withheld.",
+      "`agent.read`) are `unavailable` with a reason saying they were withheld. " +
+      "`detail=lean` (the default) sends each node as a pod app reads it: " +
+      "the list row without `stageHistory`, `verificationReport`, `verdict`, " +
+      "`participants`, `origin` and `oneLivePerSubject`, its slots without " +
+      "`answer`, `answerHistory` and `satisfiedByEvidence`, its criteria " +
+      "without `check`, and only `runTurns` of its `metadata`; " +
+      "`detail=full` sends the whole row.",
     request: {
       query: z.object({
         workspaceId: uuidQueryParam.optional(),
@@ -1063,6 +1075,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         rootSessionId: uuidQueryParam.optional(),
         playbookId: uuidQueryParam.optional(),
         subjectEntityId: uuidQueryParam.optional(),
+        // `lean` (default): each node as a pod app reads it; `full`: the row.
+        detail: z.enum(WORK_GRAPH_HUB_DETAILS).optional(),
       }),
     },
     responses: {
@@ -1667,9 +1681,10 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       lensRaw === "default" || lensRaw === "triage" ? lensRaw : "all";
 
     // Population lens, same vocabulary as tRPC `focusSessions.list`, DIFFERENT
-    // default — see the OpenAPI note above. No kind named (and no automation
-    // or subject asked for) = no automation sessions (decision 90897bca).
-    const kindParam = c.req.query("kind");
+    // default — see the OpenAPI note above. No kind named (and no flow or
+    // subject asked for) = no automation sessions (decision 90897bca). An
+    // empty `kind=` names no kind, as on the graph door.
+    const kindParam = c.req.query("kind") || undefined;
     const kindRaw = kindParam ?? "all";
     const kind = (SESSION_KINDS as readonly string[]).includes(kindRaw)
       ? (kindRaw as (typeof SESSION_KINDS)[number])
@@ -1706,10 +1721,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         kind,
         flow: { playbookId, automationId },
         subject,
-        // Asking for automations: a kind, an automation, or a subject (its
-        // workers' runs are automation-opened), as `synap_list_sessions`.
+        // Asking for automations: a kind, a flow (a playbook's runs can be
+        // automation-opened), or a subject (its workers' runs are), as
+        // `synap_list_sessions`.
         withoutAutomationSessions:
-          kindParam === undefined && !automationId && !subject,
+          kindParam === undefined && !playbookId && !automationId && !subject,
       });
 
       const rows = await db
@@ -1733,7 +1749,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
   });
 
   /**
-   * GET /focus-sessions/graph?workspaceId=&projectId=&windowHours=&kind=&lens=&trackId=&rootSessionId=&playbookId=&subjectEntityId=
+   * GET /focus-sessions/graph?workspaceId=&projectId=&windowHours=&kind=&lens=&trackId=&rootSessionId=&playbookId=&subjectEntityId=&detail=
    *
    * The work graph (`buildWorkGraph`); `trackId` narrows it to one goal,
    * `rootSessionId` to one wave (one or the other). STATIC, so it is registered before
@@ -1820,6 +1836,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     if (trackId && rootSessionId) {
       return c.json({ error: "Pass trackId or rootSessionId, not both." }, 400);
     }
+    const detailRaw = c.req.query("detail") || "lean";
+    if (!(WORK_GRAPH_HUB_DETAILS as readonly string[]).includes(detailRaw)) {
+      return c.json(
+        {
+          error: `Unknown detail '${detailRaw}'. Valid: ${WORK_GRAPH_HUB_DETAILS.join(", ")}.`,
+        },
+        400
+      );
+    }
+    const detail = detailRaw as WorkGraphHubDetail;
     const playbookId = c.req.query("playbookId") || undefined;
     const subjectEntityId = c.req.query("subjectEntityId") || undefined;
     for (const [name, value] of [
@@ -1855,7 +1881,13 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         playbookId,
         subjectEntityId,
       });
-      return c.json(graph);
+      // Lean by default: what a pod app reads of each node
+      // (`toWorkGraphHubNode`); `detail=full` sends the whole row.
+      return c.json(
+        detail === "full"
+          ? graph
+          : { ...graph, nodes: graph.nodes.map(toWorkGraphHubNode) }
+      );
     } catch (err) {
       logger.error({ err }, "focus-sessions.graph failed");
       return c.json(

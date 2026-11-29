@@ -1,7 +1,7 @@
 /**
  * The OBJECT catalogs of `findByIntent` — the things a person or an agent can
  * OPEN, found by their words: instruction skills and rules, automations,
- * sessions, goals, projects, saved views and documents.
+ * sessions, goals, projects, saved views, documents and entities (the pod's records, by title).
  *
  * `find-intent.ts` answered "what can DO this" (runnable verbs, the intent
  * axis, playbooks, spaces). Every other object that says HOW something is done
@@ -49,6 +49,8 @@ import {
   ne,
   automations,
   documents,
+  entities,
+  listableEntityWhere,
   focusSessions,
   projects,
   projectTracks,
@@ -82,6 +84,7 @@ export const OBJECT_CATALOGS = [
   "projects",
   "views",
   "documents",
+  "entities",
 ] as const;
 export type ObjectCatalog = (typeof OBJECT_CATALOGS)[number];
 
@@ -94,7 +97,8 @@ export type FoundObjectKind =
   | "goal"
   | "project"
   | "view"
-  | "document";
+  | "document"
+  | "entity";
 
 /** One object the query's words landed on, with how to open it. */
 export interface FoundObject {
@@ -107,6 +111,8 @@ export interface FoundObject {
   open: string;
   /** Skills and rules: the slug `synap_load_skill({ ref })` reads. */
   ref?: string;
+  /** Entities only: the kind slug (`entities.type`), for the reader to name through the vocabulary. */
+  profileSlug?: string;
   workspaceId: string | null;
   score: number;
   /** `score` ÷ the best score in THIS catalog's block. */
@@ -134,6 +140,7 @@ interface Candidate {
   labels: string[];
   workspaceId: string | null;
   ref?: string;
+  profileSlug?: string;
 }
 
 function oneLine(text: string | null | undefined): string | null {
@@ -376,6 +383,50 @@ const readDocuments: Reader = async (terms, userId) => {
   }));
 };
 
+/**
+ * Entities: the pod's own records (notes, tasks, people, deals…) by title.
+ * Floored by the `entity` probe's predicate (`resolveObjectKind`), so a hit is
+ * always openable, AND bounded by the key's grant (`grantReadPredicate`) and
+ * the listing rule (`listableEntityWhere`: probe and demo rows are never hits).
+ * `why` names the kind (`entities.type`) and the preview, one line.
+ */
+const readEntities: Reader = async (terms, userId) => {
+  const m = lexical(terms, {
+    primary: [drizzleSql`${entities.title}`],
+    secondary: drizzleSql`ARRAY[${entities.type}]::text[]`,
+    tertiary: drizzleSql`${entities.preview}`,
+  });
+  const rows = await db
+    .select({
+      id: entities.id,
+      title: entities.title,
+      type: entities.type,
+      preview: entities.preview,
+      workspaceId: entities.workspaceId,
+    })
+    .from(entities)
+    .where(
+      and(
+        isNull(entities.deletedAt),
+        ownerPrivateVisibleWhere(entities.workspaceId, entities.userId, userId),
+        grantReadPredicate(entities),
+        listableEntityWhere(),
+        m.where
+      )
+    )
+    .orderBy(desc(m.order), desc(entities.updatedAt))
+    .limit(CANDIDATE_CAP);
+  return rows.map((r) => ({
+    kind: "entity",
+    id: r.id,
+    title: r.title?.trim() || "Untitled",
+    why: oneLine(r.preview),
+    labels: [r.type],
+    profileSlug: r.type,
+    workspaceId: r.workspaceId ?? null,
+  }));
+};
+
 /** Instruction skills and rules: the skills door, unchanged. */
 function readSkills(query: string, workspaceId: string | null): Reader {
   return async (_terms, userId) => {
@@ -423,6 +474,8 @@ function readerFor(
       return readViews;
     case "documents":
       return readDocuments;
+    case "entities":
+      return readEntities;
   }
 }
 
@@ -447,6 +500,7 @@ function rank(
     why: item.why,
     open: openLink(item.id),
     ...(item.ref ? { ref: item.ref } : {}),
+    ...(item.profileSlug ? { profileSlug: item.profileSlug } : {}),
     workspaceId: item.workspaceId,
     score,
     confidence: best > 0 ? Math.round((score / best) * 100) / 100 : 0,

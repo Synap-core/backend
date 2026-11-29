@@ -30,6 +30,7 @@ import {
   and,
   asc,
   eq,
+  gte,
   inArray,
   drizzleSql,
   focusSessions,
@@ -398,7 +399,7 @@ async function countCloseEvents(
           events.subjectId,
           sessions.map((s) => s.id)
         ),
-        drizzleSql`${events.timestamp} >= ${since.toISOString()}`
+        gte(events.timestamp, since)
       )
     )
     .groupBy(events.subjectId);

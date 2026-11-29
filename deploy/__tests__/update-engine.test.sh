@@ -26,7 +26,8 @@
 #   source      --from-source --dev-host         → synap-dev/* only, never ghcr
 #   sourcepod   --from-source typed on a pod (no --dev-host) → builds, with one warning
 #   sourcepull* --from-source of a commit CI released → pulls that release, never builds;
-#               SYNAP_SOURCE_PULL_FIRST=0 → builds (decision ce5fb987)
+#               SYNAP_SOURCE_PULL_FIRST=0 → builds (decision ce5fb987); an untracked
+#               file is named and ignored; an unreachable registry is named as such
 #   sourceslow  a build past SYNAP_BUILD_TIMEOUT_SEC is stopped, the update aborted
 #   traefik     SYNAP_EDGE=traefik               → caddy never touched, every service up
 #   eve-unpinned / port80 / skip-edge             → edge refusals + eve pin
@@ -82,6 +83,8 @@ case "$url" in */health)
   case "${FAKE_EDGE:-ok}" in down) code=000 ;; http-only) case "$url" in https:*) code=000 ;; esac ;; esac
   [ -n "$w" ] && printf '%s' "$code"; [ "$code" = 200 ]; exit $? ;;
 esac
+# FAKE_REL_DOWN=1: the release registry cannot be reached (DNS), as curl says it.
+[ -n "${FAKE_REL_DOWN:-}" ] && { echo "curl: (6) Could not resolve host: rel.test" >&2; exit 6; }
 src="$FAKE_REL/${url#https://rel.test/}"
 [ -f "$src" ] || exit 22
 cp "$src" "$out"
@@ -959,6 +962,24 @@ echo "# a local edit" >> "$REPO/apps/pod-admin/Dockerfile"
 SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
 [ "$rc" = 0 ] && [ "$(grep -c '^build ' "$FAKE/log")" = 2 ] && grep -q "has local changes" "$S/out" \
   && ok "sourcepulldirty: a checkout with local changes builds (no release holds them), and says why" || { bad "sourcepulldirty: rc=$rc builds=$(grep -c '^build ' "$FAKE/log")"; show; }
+
+# An untracked file is not in the commit: the release is still pulled, and the
+# run says the file was left out.
+setup sourcepulluntracked r1; source_fixture sourcepulluntracked
+PULL_ID="main-${LOCAL_SHA:0:7}"
+NEW_SHA="$LOCAL_SHA" publish "$PULL_ID" 0012_new.sql bundle
+echo "scratch" > "$REPO/notes-untracked.txt"
+NEW_SHA="$LOCAL_SHA" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$PULL_ID" ] && ! grep -q '^build ' "$FAKE/log" \
+  && grep -qE "untracked files in the checkout are not in any release and are ignored for this check: .*notes-untracked\.txt" "$S/out" \
+  && ok "sourcepulluntracked: an untracked file does not block the pull, and is named as ignored" || { bad "sourcepulluntracked: rc=$rc current=$(cur_id)"; show; }
+
+# A registry that cannot be reached is not "no release published yet".
+setup sourcepullnet r1; source_fixture sourcepullnet
+FAKE_REL_DOWN=1 SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+grep -q "BUILDING THE IMAGES ON THIS HOST: could not reach the release registry: curl: (6) Could not resolve host: rel.test" "$S/out" \
+  && ! grep -q "no release main-" "$S/out" \
+  && ok "sourcepullnet: an unreachable registry is named as such, not as a missing release" || { bad "sourcepullnet: rc=$rc"; show; }
 
 # ── 6e. a host build is bounded (decision ce5fb987) ──────────────────────────
 # Two `docker build` clients hung on perso for 76 days and 39 hours, holding the

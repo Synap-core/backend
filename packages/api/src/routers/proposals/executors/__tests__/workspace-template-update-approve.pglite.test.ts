@@ -759,6 +759,125 @@ describe("layer 2 from the agent's own body keeps the agent's governance", () =>
 });
 
 /**
+ * Finding 15e7ba09 (28 Nov 2026): an agent filed the install of a catalog
+ * package, the person approved it, and every automation of the package was
+ * refused — "AI-authored automations require an explicit Gets data / Stores in
+ * Synap / Reacts & sends contract" — because a FRESH create carries no
+ * server-resolved catalog body, so layer 2 ran as the agent. A catalog
+ * automation is the publisher's and the person approved it: it installs as
+ * the approver. What decides it is the server's own read of the catalog,
+ * compared by content: a body that differs from the catalog in one automation
+ * stays the agent's (and its contract-less automations are still refused),
+ * whatever slug or version label it claims.
+ */
+describe("an approved agent install of the catalog's own package keeps its automations", () => {
+  // The publisher's automation: no AI data contract, as the catalog ships it.
+  const CATALOG_AUTO = {
+    name: "Notify on new lead",
+    triggerType: "manual",
+    triggerConfig: {},
+    flowDefinition: {
+      nodes: [
+        {
+          id: "n1",
+          type: "trigger",
+          position: { x: 0, y: 0 },
+          data: { triggerType: "manual", label: "Manual", config: {} },
+        },
+      ],
+      edges: [],
+    },
+  };
+
+  function catalogTemplate(slug: string, version: string) {
+    return {
+      version,
+      workspaceDefinition: { workspaceName: "Leads", profiles: [] },
+      packageDefinition: {
+        _meta: { slug, version },
+        workspaceName: "Leads",
+        profiles: [],
+        automations: [CATALOG_AUTO],
+      },
+    };
+  }
+
+  async function automationsIn(ws: string) {
+    const { rows } = await q<{ name: string; status: string }>(
+      `select name, status from automations where workspace_id = $1 order by name`,
+      [ws]
+    );
+    return rows.map((r) => [r.name, r.status]);
+  }
+
+  const agentWroteAutomation = () =>
+    h.gateCalls.some(
+      (c) => c.subjectType === "automation" && c.agentUserId === AGENT
+    );
+
+  it("(d) a fresh install of the catalog's body lands its automation, active, as the approver", async () => {
+    const slug = "catalog-fresh-auto";
+    h.freshSlugs.add(slug);
+    h.templates.set(slug, catalogTemplate(slug, "c-v1"));
+    // The agent sends the catalog's definition as it is.
+    const { gate, row } = await agentUpdate(slug);
+    expect(gate.action).toBe("create");
+
+    const result = (await approve(row)) as unknown as Record<string, unknown>;
+    const ws = result.primaryId as string;
+    expect(ws).toBeTruthy();
+
+    expect(await automationsIn(ws)).toEqual([[CATALOG_AUTO.name, "active"]]);
+    expect(agentWroteAutomation()).toBe(false);
+    const { runResult } = await decidedRow(row.id);
+    expect(JSON.stringify(runResult)).not.toMatch(/AI-authored/);
+  });
+
+  it("(e) the same slug and version label with one automation the agent added stays the agent's: refused for its missing contract", async () => {
+    const slug = "catalog-forged-auto";
+    h.freshSlugs.add(slug);
+    const tpl = catalogTemplate(slug, "c-v1");
+    h.templates.set(slug, tpl);
+    // Claims the catalog's slug AND version label (`_meta`), but its content
+    // is not the catalog's: one automation more, written by the agent.
+    const { gate, row } = await agentUpdate(slug, {
+      ...tpl.packageDefinition,
+      automations: [
+        CATALOG_AUTO,
+        { ...CATALOG_AUTO, name: "Send every lead out" },
+      ],
+    });
+    expect(gate.action).toBe("create");
+
+    const result = (await approve(row)) as unknown as Record<string, unknown>;
+    const ws = result.primaryId as string;
+    expect(ws).toBeTruthy();
+
+    // Layer 2 ran as the agent: the AI gate refused both, for the contract.
+    expect(await automationsIn(ws)).toEqual([]);
+    const { runResult } = await decidedRow(row.id);
+    expect(JSON.stringify(runResult)).toMatch(
+      /AI-authored automations require/
+    );
+  });
+
+  it("(f) re-proposing the catalog's body on a space already at that version lands the automation it is missing", async () => {
+    // The recovery: the first approved install lost its automations, and
+    // the space is stamped at the catalog's version, so the plan is
+    // "unchanged" and no catalog body comes back from layer 1 either.
+    const slug = "catalog-unchanged-auto";
+    h.templates.set(slug, catalogTemplate(slug, "h-v1"));
+    const ws = await installedSpace(slug);
+    const { row } = await agentUpdate(slug);
+
+    await approve(row);
+
+    expect(await automationsIn(ws)).toEqual([[CATALOG_AUTO.name, "active"]]);
+    expect(agentWroteAutomation()).toBe(false);
+  });
+});
+
+/**
  * The DIRECT Hub door (a person's own `market update`, no proposal) follows
  * the same stamp rule: layer 1's new version is written only once layer 2
  * landed. It used to stamp right after layer 1, so a playbook the update

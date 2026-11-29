@@ -15,6 +15,10 @@
  *   - a clause whose count is ZERO is dropped — never "0 decisions";
  *   - a count that is UNKNOWN (a failed read, `null`) is dropped too, but the
  *     brief says so (`unknown`): a partly failed brief is not a calm one;
+ *   - a count still PENDING (its read in flight) is dropped without that
+ *     flag: the brief is drawn clause by clause as the reads land, and only
+ *     a failed read marks it partial. "Waits on you" / "holding up N
+ *     projects" waits for every count it names, so it is said once;
  *   - every count known and zero ⇒ REASSURE ("All clear");
  *   - a capped count reads "N+" (its `floor`), and is plural;
  *   - "holding up N projects" only when the project count is known and > 0 —
@@ -28,6 +32,11 @@ export interface HomeBriefCount {
   count: number | null;
   /** `count` is a lower bound (a capped read) — it reads "N+". */
   floor?: boolean;
+  /**
+   * The read is still in flight (`count` is null): its clause is left out
+   * and the brief is NOT marked partial — pending is not failed.
+   */
+  pending?: boolean;
 }
 
 export interface HomeBriefInput {
@@ -74,11 +83,12 @@ export interface HomeBriefClause {
 export interface HomeBrief {
   /**
    * `brief` — at least one clause; `reassure` — every count known and zero;
-   * `unknown` — nothing to say and at least one count unread (never calm).
+   * `unknown` — nothing to say and at least one count unread (never calm):
+   * failed (`unknown: true`) or still pending (`unknown: false`).
    */
   answer: "brief" | "reassure" | "unknown";
   clauses: HomeBriefClause[];
-  /** At least one count was unread: the host marks the brief as partial. */
+  /** At least one count FAILED: the host marks the brief as partial. A pending count never sets it. */
   unknown: boolean;
   /** The REASSURE words (only when `answer` is `reassure`). */
   reassure: string | null;
@@ -91,6 +101,9 @@ const known = (c: HomeBriefCount): c is { count: number; floor?: boolean } =>
   typeof c.count === "number" && Number.isFinite(c.count);
 const positive = (c: HomeBriefCount): c is { count: number; floor?: boolean } =>
   known(c) && c.count > 0;
+/** A count whose read failed (unread and not pending). */
+const failedRead = (c: HomeBriefCount): boolean =>
+  !known(c) && c.pending !== true;
 
 /** "3", "100+" — the one floor formatter (`formatFloorCount`). */
 function num(c: { count: number; floor?: boolean }): string {
@@ -146,7 +159,13 @@ export function homeBrief(input: HomeBriefInput): HomeBrief {
       door: { kind: "inbox", bucket: "question" },
     });
   }
-  if (waiting.length > 0) {
+  // The waiting clause names three counts: said once, when none is pending.
+  const waitingPending = [
+    input.decisions,
+    input.questions,
+    input.projectsHeldUp,
+  ].some((c) => c.pending === true);
+  if (waiting.length > 0 && !waitingPending) {
     // One waiting thing in total, exactly ⇒ singular verb.
     const decisionsN = positive(input.decisions) ? input.decisions : null;
     const questionsN = positive(input.questions) ? input.questions : null;
@@ -205,9 +224,9 @@ export function homeBrief(input: HomeBriefInput): HomeBrief {
   ];
   // The project count only qualifies the waiting clause; on its own it
   // neither makes the brief partial nor blocks the all-clear.
-  const unknown = counts.some((c) => !known(c));
+  const unknown = counts.some(failedRead);
   const answer: HomeBrief["answer"] =
-    clauses.length > 0 ? "brief" : unknown ? "unknown" : "reassure";
+    clauses.length > 0 ? "brief" : counts.every(known) ? "reassure" : "unknown";
   return {
     answer,
     clauses,

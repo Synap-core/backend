@@ -431,7 +431,11 @@ export async function queueReceiptReactions(proposalId: string): Promise<void> {
 
 let registered = false;
 
-/** Register the reactor; called once where the workers register. */
+/**
+ * Register the reactor. Called by apps/api's side-effect-reactors starter, in
+ * EVERY process role: the reactor runs where the move is appended, and an
+ * API-only process appends moves too. Idempotent.
+ */
 export function registerReactionsReactor(): void {
   if (registered) return;
   registered = true;

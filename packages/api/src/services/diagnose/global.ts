@@ -665,13 +665,10 @@ async function readCapabilityVerbPosture(
  * Each agent's pending count with its REAL cap, not the base constant.
  *
  * `agentProposalCap` applies the trust multiplier (a proven agent — >=100
- * recent proposals at >=95% approve rate — earns 3x). Hardcoding
- * `AGENT_PENDING_PROPOSAL_CAP` here made this door announce "1 agent(s) hit the
- * daily proposal cap" for an agent sitting at 13/30, while `diagnose(agentId)`
- * correctly reported `cap: 30, atOrOverCap: false` from the same numbers. A
- * health door raising a FALSE alarm is worse than the silent drop this section
- * previously had: it sends the user to investigate a block that is not
- * happening. One resolver, both surfaces.
+ * recent proposals at >=95% approve rate — earns 3x); the base constant
+ * `AGENT_PENDING_PROPOSAL_CAP` would announce a cap hit for an agent well under
+ * its real cap, a false alarm that sends the user after a block that is not
+ * happening. One resolver, both surfaces (`diagnose(agentId)` uses it too).
  */
 function withAgentCaps(
   rows: ReadonlyArray<{ agentId: string | null; pendingCount: number }>
@@ -831,11 +828,8 @@ export async function diagnoseGlobal(params: {
           // (utils/permission-check.ts) counts ONLY still-PENDING proposals —
           // the review queue the budget protects. An approved / rejected /
           // auto-approved row never sits in that queue, so none of them may be
-          // counted here; counting anything wider made the display announce a
-          // cap hit the enforcer was never enforcing. This is the FOURTH time
-          // in this area that two queries answering one question diverged
-          // (broken createdBy pair; hardcoded base cap; counter vs gate
-          // population; now display vs enforcer). Pinned by
+          // counted here: anything wider announces a cap hit the enforcer
+          // never enforces. Pinned by
           // `__tripwires__/diagnose-surface-parity.test.ts`.
           eq(proposals.status, ProposalStatus.PENDING)
         )

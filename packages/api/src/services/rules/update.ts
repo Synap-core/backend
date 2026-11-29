@@ -65,6 +65,7 @@ import {
   and,
   inArray,
   setAutomationStatus,
+  withCronTimezone,
 } from "@synap/database";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 import {
@@ -424,10 +425,14 @@ export async function updateRuleGoverned(
     // so the compiler never emits it, and `automations.update` REPLACES
     // `triggerConfig` wholesale. Without this carry, re-saving a rule from the
     // composer silently dropped its daily cap (the Rules page "≤ N a day").
-    const triggerConfig = withRunPolicy(
-      compiled.trigger.triggerConfig,
-      (reusable ?? owned[0])?.triggerConfig
-    );
+    const replaced = (reusable ?? owned[0])?.triggerConfig;
+    // A schedule that names no zone keeps the zone of the behaviour it
+    // replaces, also when a scope change re-creates it (decision 4dd3094e).
+    const triggerConfig = await withCronTimezone(db, {
+      triggerType: compiled.trigger.triggerType,
+      triggerConfig: withRunPolicy(compiled.trigger.triggerConfig, replaced),
+      replaces: replaced,
+    });
     // Any owned automation we are NOT reusing is retired — including one left
     // in the wrong workspace by a scope change, which `automations.update`
     // cannot move.

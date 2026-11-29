@@ -4689,11 +4689,9 @@ _ue_source_build_allowed() { # [quiet] — cwd = deploy dir; quiet: decide only 
     return 1
 }
 
-# A host build is BOUNDED (decision ce5fb987, 2026-11-27): on the perso pod two
-# `docker build` clients had hung for 76 days and 39 hours before a person
-# killed them by hand, each one holding the update lock (deploy/update-lock.sh)
-# so no later update could run. SYNAP_BUILD_TIMEOUT_SEC (default 2400 s, 40 min
-# per image: a backend build took ~12 min on a loaded 4-CPU pod; the unattended
+# A host build is BOUNDED (decision ce5fb987): a hung `docker build` client
+# holds the update lock (deploy/update-lock.sh), so no later update can run.
+# SYNAP_BUILD_TIMEOUT_SEC (default 2400 s, 40 min per image; the unattended
 # unit allows 90 min in all) stops the client: TERM, then KILL 60 s later.
 # BuildKit cancels a build whose client has gone. The caller then resets the
 # build cache, as after any failed build. Without coreutils `timeout` (a macOS
@@ -4723,7 +4721,7 @@ _ue_docker_build() { # <label> <docker build args...>
 # host testing the build itself.
 # Sets UE_PULL_ID on a match (0); 1 = build, with UE_PULL_MISS saying why.
 _ue_source_release_for_checkout() { # cwd = deploy dir
-    local repo_root sha id tmp got=""
+    local repo_root sha id tmp got="" err rc=0 untracked
     UE_PULL_ID=""; UE_PULL_MISS=""
     case "${SYNAP_SOURCE_PULL_FIRST:-$(_ue_env_get SYNAP_SOURCE_PULL_FIRST)}" in
         0|false) UE_PULL_MISS="SYNAP_SOURCE_PULL_FIRST is off: this host always builds"; return 1 ;;
@@ -4734,15 +4732,26 @@ _ue_source_release_for_checkout() { # cwd = deploy dir
     if [ -n "$(git -C "$repo_root" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
         UE_PULL_MISS="the checkout at ${sha:0:12} has local changes, which no published release holds"; return 1
     fi
+    # Untracked files are not part of the commit, so they do not decide: a pod's
+    # deploy dir collects runtime files. Say they are left out of the release.
+    untracked="$(git -C "$repo_root" ls-files --others --exclude-standard 2>/dev/null | head -5 | tr '\n' ' ')"
+    [ -n "$untracked" ] && _ue_warn "untracked files in the checkout are not in any release and are ignored for this check: ${untracked% }"
     id="main-${sha:0:7}"
     tmp="$(mktemp)"
-    _ue_fetch "$(_ue_manifest_url "$id")" "$tmp" >/dev/null 2>&1 && got="$(jq -r '.gitSha // empty' "$tmp" 2>/dev/null || true)"
+    err="$(_ue_fetch "$(_ue_manifest_url "$id")" "$tmp" 2>&1 >/dev/null)" || rc=$?
+    [ "$rc" = 0 ] && got="$(jq -r '.gitSha // empty' "$tmp" 2>/dev/null || true)"
     rm -f "$tmp"
-    if [ "$got" = "$sha" ]; then UE_PULL_ID="$id"; return 0; fi
-    if [ -n "$got" ]; then
+    if [ "$rc" = 0 ] && [ "$got" = "$sha" ]; then UE_PULL_ID="$id"; return 0; fi
+    err="$(printf '%s' "$err" | tail -1)"
+    if [ "$rc" = 0 ] && [ -n "$got" ]; then
         UE_PULL_MISS="release ${id} is commit ${got:0:12}, not this checkout's ${sha:0:12}"
-    else
+    elif [ "$rc" = 0 ]; then
+        UE_PULL_MISS="the manifest of release ${id} names no commit (unreadable)"
+    elif [ "$rc" = 22 ] && { [ -z "$err" ] || [[ "$err" == *404* ]]; }; then
+        # curl -f exit 22 = the registry answered with an HTTP error; 404 = not published.
         UE_PULL_MISS="no release ${id} is published for commit ${sha:0:12} yet (CI publishes one for each main commit whose post-merge run is all green, about 30 min after the merge)"
+    else
+        UE_PULL_MISS="could not reach the release registry: ${err:-curl exit ${rc}}"
     fi
     return 1
 }

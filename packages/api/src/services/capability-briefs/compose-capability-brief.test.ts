@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const { mockDbSelect, mockDryRun, mockGetEffectiveAiPosture } = vi.hoisted(
   () => ({
@@ -16,28 +17,27 @@ const { mockDbSelect, mockDryRun, mockGetEffectiveAiPosture } = vi.hoisted(
   })
 );
 
-// The composer reads tool facts from the definitions (`define-tool.ts`),
-// whose modules need the rest of the package: only what it calls is mocked.
-vi.mock("@synap/database", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/database")>()),
-  db: { select: mockDbSelect },
-  skills: {
-    slug: "slug",
-    description: "description",
-    body: "body",
-    teachesTools: "teachesTools",
-    alwaysOn: "alwaysOn",
-    kind: "kind",
-    workspaceId: "workspaceId",
-    status: "status",
-    approved: "approved",
-  },
-  ProfileResolutionService: class {
-    getEffectiveAiPosture(...args: unknown[]) {
-      return mockGetEffectiveAiPosture(...args);
-    }
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { select: mockDbSelect },
+    skills: {
+      slug: "slug",
+      description: "description",
+      body: "body",
+      teachesTools: "teachesTools",
+      alwaysOn: "alwaysOn",
+      kind: "kind",
+      workspaceId: "workspaceId",
+      status: "status",
+      approved: "approved",
+    },
+    ProfileResolutionService: class {
+      getEffectiveAiPosture(...args: unknown[]) {
+        return mockGetEffectiveAiPosture(...args);
+      }
+    },
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   dryRunAgentGovernanceDecision: (...args: unknown[]) => mockDryRun(...args),

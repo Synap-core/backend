@@ -594,6 +594,12 @@ const OBJECT_SCORING: Record<ObjectCatalog, ScaleNote> = {
     scale: OBJECT_SCALE,
     note: OBJECT_NOTE,
   },
+  entities: {
+    ranker:
+      "rankByTerms over the best-matching entities you can open (title / kind / preview), never probe or demo rows",
+    scale: OBJECT_SCALE,
+    note: `Each row carries \`profileSlug\`, the entity's kind. By TITLE, kind and preview only: a body's text is synap_ask's. ${OBJECT_NOTE}`,
+  },
 };
 
 /** The action with its `description` left out: it is `whenToUse`, sent once. */
