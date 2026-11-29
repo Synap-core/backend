@@ -626,15 +626,8 @@ export async function applyPackagePostWorkspace(
   // ── Automations ─────────────────────────────────────────────────────────
   if (body.automations?.length) {
     const { automationsRouter } = await import("../routers/automations.js");
-    const {
-      db,
-      and,
-      or,
-      eq,
-      isNull,
-      drizzleSql,
-      automations: automationsTable,
-    } = await import("@synap/database");
+    const { findTemplateAutomationRow } =
+      await import("./automations/template-automation-row.js");
     const { withoutServerOwnedAutomationMetadata, stampInstalledByPackage } =
       await import("./automations/server-metadata.js");
     const caller = automationsRouter.createCaller(ctx as never);
@@ -651,26 +644,9 @@ export async function applyPackagePostWorkspace(
         metadata: withoutServerOwnedAutomationMetadata(definition.metadata),
       };
       try {
-        const [existing] = await db
-          .select({
-            id: automationsTable.id,
-            metadata: automationsTable.metadata,
-          })
-          .from(automationsTable)
-          .where(
-            and(
-              a.key
-                ? or(
-                    eq(automationsTable.name, a.name),
-                    drizzleSql`${automationsTable.metadata}->>'templateKey' = ${a.key}`
-                  )
-                : eq(automationsTable.name, a.name),
-              workspaceId
-                ? eq(automationsTable.workspaceId, workspaceId)
-                : isNull(automationsTable.workspaceId)
-            )
-          )
-          .limit(1);
+        // The ONE lookup a space update's preview reads too
+        // (`findTemplateAutomationRow`): the row this apply overwrites.
+        const existing = await findTemplateAutomationRow(workspaceId, a);
         if (existing) {
           // Template definitions are declarative ownership, not a one-time
           // seed. Reconcile refreshes the same workflow row so a pod never

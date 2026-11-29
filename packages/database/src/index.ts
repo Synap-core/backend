@@ -383,6 +383,7 @@ export {
 } from "./utils/seed-refs.js";
 export {
   reconcileWorkspaceFromDefinition,
+  nextWorkspaceCapabilities,
   type ReconcileOptions,
   type ReconcileReport,
   type InstallLayerReport,
