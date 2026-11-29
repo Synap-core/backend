@@ -1,0 +1,256 @@
+{
+  "numTotalTests": 3377,
+  "numPassedTests": 3357,
+  "testResults": [
+    {
+      "name": "/home/runner/work/backend/backend/apps/pod-admin/__tripwires__/cross-repo-parity.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "failed",
+          "failureMessages": [
+            "AssertionError: expected false to be true // Object.is equality\n    at /home/runner/work/backend/backend/apps/pod-admin/__tripwires__/cross-repo-parity.test.ts:75:41"
+          ]
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/apps/pod-admin/__tripwires__/exit-door.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "AssertionError: expected false to be true // Object.is equality\n    at /home/runner/work/backend/backend/apps/pod-admin/__tripwires__/exit-door.test.ts:281:41"
+          ]
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    }
+  ]
+}

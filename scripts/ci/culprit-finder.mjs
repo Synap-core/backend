@@ -26,6 +26,10 @@
  * post    main's own finder: checks the bisect result against the plan, then
  *         verdict() and postVerdict().
  * sweep   every 10 min: revertDecision() (THE REVERT RULE), then openRevert().
+ * rerun   part of `name`, before anyone is named: rerunDecision() (THE
+ *         RE-RUN RULE). A red that no commit of the range can reach is
+ *         re-run ONCE, whole, by red-main.yml's `rerun` job; nothing is named
+ *         and no record is written for that attempt (no record: no revert).
  *
  * A verdict is posted as a comment on each culprit PR (once per culprit
  * merge: a hidden marker carries its files and when it was first named), a
@@ -52,6 +56,7 @@ import {
   loadGraph,
   packageOf,
   selectPackageTier,
+  selectTier,
   workspacePackages,
 } from "./affected.mjs";
 import {
@@ -661,6 +666,100 @@ export function revertDecision(input) {
   return { revert: r.length === 0, hold, reasons: r };
 }
 
+/**
+ * THE RE-RUN RULE (founder, 29 Nov 2026, lane R): may this red push run of
+ * main be re-run ONCE, every job (not --failed), before a culprit is named?
+ * 28 Nov: main 212fc51f stayed red 6.5 h on one sick runner; a "Re-run failed
+ * jobs" re-judged the same shard artifacts and proved nothing (pod knowledge
+ * d2324d1d); the culprit finder named the range's only PR (#1371) "high",
+ * as a one-commit range names its commit without asking whether it reaches
+ * the file. Pure. Input:
+ *   attempt     the run's run_attempt
+ *   headIsMain  the red commit is still main's head (a newer push's run
+ *               measures main anyway; a re-run of an older run would also
+ *               queue in ci.yml's main concurrency group beside it)
+ *   failing     failingFiles() of the run's failed jobs
+ *   silentJobs  failed jobs that name no file
+ *   candidates  the range's commits [{ sha, pr, files }] (files null: unread)
+ *   tier        selectTier(the range's changed files) — the PR tier's own
+ *               import-graph selection (scripts/ci/affected.mjs) — or null
+ *               when it could not be computed
+ * It re-runs only when ALL hold: attempt 1; the red commit is main's head;
+ * the run names at least one failing file and every one is a test-ratchet
+ * new failure (a lint, type, fixed or stale-baseline red is not the
+ * environment's); no failed job is silent; every commit's diff is read; and
+ * the range's diff selects none of the failing files (scope `selected`, the
+ * file not in its tests; a full-suite change reaches every file). The
+ * range's diff contains the push's, so a file it cannot reach the push
+ * cannot either. Anything unread or unknown: no re-run, the usual naming.
+ * Never on a pull request (nameRun refuses a run that is not a push of main).
+ * Returns { rerun, reasons }.
+ */
+export function rerunDecision({
+  attempt,
+  headIsMain,
+  failing = [],
+  silentJobs = [],
+  candidates = [],
+  tier = null,
+}) {
+  const r = [];
+  if (attempt !== 1)
+    r.push(`attempt ${attempt ?? "unknown"}: a run is re-run at most once`);
+  if (!headIsMain)
+    r.push("the red commit is no longer main's head (or main was not read)");
+  if (failing.length === 0) r.push("the red run names no failing file");
+  const notTest = failing.filter((f) => f.kind !== "test");
+  if (notTest.length)
+    r.push(
+      `${notTest.length} failing file(s) are not a test new failure (${notTest
+        .slice(0, 3)
+        .map((f) => `${f.file}: ${f.kind}`)
+        .join(", ")})`
+    );
+  if (silentJobs.length)
+    r.push(`${silentJobs.join(", ")} failed and named no file`);
+  const unread = candidates.filter((c) => c.files == null);
+  if (unread.length)
+    r.push(
+      `the diff of ${unread.map((c) => (c.pr ? `#${c.pr}` : short(c.sha))).join(", ")} is not read`
+    );
+  if (r.length) return { rerun: false, reasons: r };
+  if (!tier)
+    return { rerun: false, reasons: ["the import graph was not read"] };
+  if (tier.scope !== "selected")
+    return {
+      rerun: false,
+      reasons: [
+        `the range's diff runs the full suite (${tier.why?.[0] ?? tier.scope})`,
+      ],
+    };
+  const selected = new Set(tier.tests ?? []);
+  const reached = failing.filter((f) => selected.has(f.file));
+  if (reached.length)
+    return {
+      rerun: false,
+      reasons: [
+        `the range's diff reaches ${reached.map((f) => f.file).join(", ")} (import graph)`,
+      ],
+    };
+  return { rerun: true, reasons: [] };
+}
+
+/** The text a re-run posts (the name job's summary, the rerun job's note). */
+export function rerunText({ plan, candidates }) {
+  return [
+    `### Red main: auto re-run of \`${short(plan.redSha)}\``,
+    "",
+    `Run ${plan.runUrl} (attempt 1) failed only on test file(s) that no commit since the last all-green main can reach through the import graph (scripts/ci/affected.mjs selectTier, the PR tier's selection):`,
+    ...plan.failing.map((f) => `- \`${f.file}\``),
+    "",
+    `Range: ${plan.lastGreen ? `\`${short(plan.lastGreen)}..${short(plan.redSha)}\`` : "no all-green main in range"} (${candidates.map((c) => (c.pr ? `#${c.pr}` : short(c.sha))).join(", ")}).`,
+    "",
+    "Every job of the run is re-run ONCE (attempt 2; never again). Nobody is named and no culprit record is written for attempt 1, so nothing is reverted meanwhile. A red attempt 2 is named as usual (culprit-finder.mjs THE RE-RUN RULE).",
+  ].join("\n");
+}
+
 // ── text ────────────────────────────────────────────────────────────────────
 
 /** The hidden marker of a bot comment, and its parse. */
@@ -1093,6 +1192,7 @@ export function nameRun({
     repo,
     runId: Number(runId),
     runUrl: run.html_url,
+    runAttempt: run.run_attempt ?? null,
     redSha,
     lastGreen: range.lastGreen,
     failing,
@@ -1626,6 +1726,44 @@ export async function openRevert({
 
 // ── driver ──────────────────────────────────────────────────────────────────
 
+/** rerunDecision() with its reads: main's head and the import graph. */
+function rerunOf({ gh, repo, plan, candidates, root, log }) {
+  const input = {
+    attempt: plan.runAttempt,
+    headIsMain: true,
+    failing: plan.failing,
+    silentJobs: plan.silentJobs,
+    candidates,
+  };
+  const cheap = rerunDecision({
+    ...input,
+    tier: { scope: "selected", tests: [] },
+  });
+  if (!cheap.rerun) return cheap;
+  let head = null;
+  try {
+    head = gh.rest(`repos/${repo}/branches/main`)?.commit?.sha ?? null;
+  } catch (e) {
+    log(
+      `::warning::main's head could not be read (${e.message}): no auto re-run`
+    );
+  }
+  let tier = null;
+  if (head === plan.redSha)
+    try {
+      const g = loadGraph(root, isTripwire);
+      tier = selectTier(
+        [...new Set(candidates.flatMap((c) => c.files ?? []))].sort(),
+        g
+      );
+    } catch (e) {
+      log(
+        `::warning::the import graph could not be read (${e.message}): no auto re-run`
+      );
+    }
+  return rerunDecision({ ...input, headIsMain: head === plan.redSha, tier });
+}
+
 export async function main({
   argv = process.argv.slice(2),
   env = process.env,
@@ -1661,6 +1799,24 @@ export async function main({
       log,
       readVerdict,
     });
+    // THE RE-RUN RULE, before anyone is named: the cheap facts first; the
+    // main head and the import graph only when they could allow it.
+    const rr = rerunOf({ gh, repo, plan, candidates, root, log });
+    if (rr.rerun) {
+      const text = rerunText({ plan, candidates });
+      log(text);
+      if (env.GITHUB_STEP_SUMMARY)
+        appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n`);
+      if (dryRun) log("dry run: the rerun job is not asked to re-run");
+      else {
+        out("rerun", "true");
+        out("rerun_run", String(plan.runId));
+        out("rerun_sha", plan.redSha);
+        out("rerun_text", text);
+      }
+      return { plan, rerun: true };
+    }
+    log(`no auto re-run: ${rr.reasons.join("; ")}`);
     if (toBisect.length) {
       log(`bisect: ${toBisect.map((f) => f.file).join(", ")}`);
       out("bisect", "true");
