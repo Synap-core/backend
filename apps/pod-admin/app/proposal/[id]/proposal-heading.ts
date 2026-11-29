@@ -12,6 +12,15 @@
  * (`describeDevDeployProposal`) — it read "Approve deploy Session …"; every
  * other proposal is its imperative verb + noun (`buildObjectActionTitle`),
  * never the raw `proposalType` token.
+ *
+ * The object is named and kinded by the ONE subject derivation
+ * (`proposalSubjectName`, `proposalSubjectKind`): a surface proposal reads
+ * "Create Document "X"", never `Create Surface "Create Document "X""`, and an
+ * automation archive names its automation (founder, 29 Nov 2026).
+ *
+ * `title` is the page header's words: the header draws the object's kind as
+ * its glyph, so a named object reads "<verb> "<name>"" (the kind said once,
+ * by the icon). With no name the kind stays written, the only identity left.
  */
 
 import {
@@ -24,9 +33,16 @@ import { describeVerbRunProposal } from "@synap-core/types/proposals/capability-
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import { proposalPageT } from "./copy";
 import { reviewToolRun } from "./tool-run-model";
+import {
+  proposalSubjectKind,
+  proposalSubjectName,
+} from "./proposal-subject-kind";
 
 export interface ProposalHeading {
+  /** What approving does, as a sentence: the verb, the kind and the name. */
   heading: string;
+  /** The header's words beside the object's glyph: no kind when it is named. */
+  title: string;
   /** Present only for a readable app/connect request — its lines replace the raw payload. */
   appConnect: AppConnectSummary | null;
 }
@@ -34,7 +50,10 @@ export interface ProposalHeading {
 export function proposalHeading(
   p: {
     targetType?: string | null;
+    targetId?: string | null;
     targetName?: string | null;
+    /** The pod's resolved refs (`objectRefs`): a name the row did not store. */
+    objectRefs?: unknown;
     proposalType?: string | null;
     /** The agent that filed it, as the pod resolved its name. */
     agentActorName?: string | null;
@@ -64,22 +83,34 @@ export function proposalHeading(
         })
       : toolRun.action
     : null;
+  const action = String(p.proposalType ?? "change");
+  const name = proposalSubjectName(p, payload);
+  const kind = p.targetType
+    ? proposalSubjectKind({ targetType: String(p.targetType) }, payload)
+    : "";
+  const special =
+    appConnect?.title ??
+    heldWrites?.title ??
+    // A ship verb names its act ("Merge app-bases#12 into main at
+    // a524c103"), before the generic "<action> · <tool>" of a tool run.
+    describeVerbRunProposal({ proposalType: p.proposalType, data: payload })
+      ?.title ??
+    toolRunTitle ??
+    describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
+      ?.title ??
+    null;
+  const heading =
+    special ??
+    buildObjectActionTitle({
+      action,
+      objectKind: kind,
+      objectName: name ?? undefined,
+    });
   return {
     appConnect,
-    heading:
-      appConnect?.title ??
-      heldWrites?.title ??
-      // A ship verb names its act ("Merge app-bases#12 into main at
-      // a524c103"), before the generic "<action> · <tool>" of a tool run.
-      describeVerbRunProposal({ proposalType: p.proposalType, data: payload })
-        ?.title ??
-      toolRunTitle ??
-      describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
-        ?.title ??
-      buildObjectActionTitle({
-        action: String(p.proposalType ?? "change"),
-        objectKind: String(p.targetType ?? ""),
-        objectName: p.targetName ? String(p.targetName) : undefined,
-      }),
+    heading,
+    title:
+      special ??
+      (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };
 }

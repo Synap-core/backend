@@ -152,6 +152,9 @@ import {
   graphRecords,
   proposedEntityMedia,
   proposedRecord,
+  recordHasContent,
+  surfaceCreateRecord,
+  withoutSelfRefs,
   type ProposedRecord,
   type ResolvedRef,
 } from "./proposal-record-model";
@@ -1082,39 +1085,6 @@ export function ProposalReviewBody({
   const edges = graphItems.flatMap((item) =>
     item.shape === "edge" ? [item.edge] : []
   );
-  const records: ProposedRecord[] =
-    appConnect || docChanges || deferredWrites || toolRun
-      ? []
-      : graph
-        ? reviewGraph
-          ? graphItems.flatMap((item) =>
-              item.shape === "record" ? [item.record] : []
-            )
-          : graphRecords(payload, defs.definitionsFor)
-        : turnsOn
-          ? turnOnRecords(turnsOn)
-          : (() => {
-              const record = proposedRecord({
-                changes: (
-                  p.review as { changes?: readonly ProposalChangeInput[] }
-                ).changes,
-                action,
-                targetName: p.targetName ? String(p.targetName) : null,
-                kind:
-                  p.targetType === "entity"
-                    ? defs.targetKind
-                    : p.targetType
-                      ? String(p.targetType)
-                      : null,
-                // A facet's entity is read for its noun, not its fields.
-                definitions:
-                  createKind || p.targetType === "entity"
-                    ? defs.definitions
-                    : undefined,
-                objectRefs,
-              });
-              return record ? [record] : [];
-            })();
   // An entity create carrying an upload: the reviewer sees the image itself.
   const recordMedia =
     !graph && action === "create" && p.targetType === "entity"
@@ -1126,6 +1096,61 @@ export function ProposalReviewBody({
         (payload as { properties?: Record<string, unknown> | null }).properties
       )
     : undefined;
+  // A surface create carrying its body's text is read as the document it
+  // makes, not as its request's plumbing.
+  const surfaceDraft =
+    !graph && p.targetType === "surface" && action === "create"
+      ? surfaceCreateRecord(
+          payload,
+          proposalSubjectKind({ targetType: "surface" }, payload)
+        )
+      : null;
+  const drafted: ProposedRecord[] =
+    appConnect || docChanges || deferredWrites || toolRun
+      ? []
+      : surfaceDraft
+        ? [surfaceDraft]
+        : graph
+          ? reviewGraph
+            ? graphItems.flatMap((item) =>
+                item.shape === "record" ? [item.record] : []
+              )
+            : graphRecords(payload, defs.definitionsFor)
+          : turnsOn
+            ? turnOnRecords(turnsOn)
+            : (() => {
+                const record = proposedRecord({
+                  changes: (
+                    p.review as { changes?: readonly ProposalChangeInput[] }
+                  ).changes,
+                  action,
+                  targetName: p.targetName ? String(p.targetName) : null,
+                  kind:
+                    p.targetType === "entity"
+                      ? defs.targetKind
+                      : p.targetType
+                        ? String(p.targetType)
+                        : null,
+                  // A facet's entity is read for its noun, not its fields.
+                  definitions:
+                    createKind || p.targetType === "entity"
+                      ? defs.definitions
+                      : undefined,
+                  objectRefs,
+                });
+                return record ? [record] : [];
+              })();
+  /* ONE object is drawn on the page's own surface, never a card inside the
+     card (page-grammar §8; founder, 29 Nov 2026): the header names it and
+     draws its kind, so it loses its box and heading, and a field that only
+     points back at it is dropped. Several objects keep one section each. */
+  const singleObject = !graph && drafted.length === 1;
+  const records: ProposedRecord[] = singleObject
+    ? drafted
+        .map((r) => withoutSelfRefs(r, p.targetId ?? null))
+        // An upload alone is still something to see.
+        .filter((r) => recordHasContent(r) || !!recordMedia)
+    : drafted;
 
   /* The twin(s) the pod's duplicate door found, read with the ONE derivation.
      `duplicateCheck` rides the TOP of the stored payload (`p.data`), beside
@@ -1469,6 +1494,7 @@ export function ProposalReviewBody({
                       record={record}
                       media={recordMedia}
                       mediaAlt={recordMediaAlt}
+                      inline={singleObject}
                     >
                       {twinsUnderCard && (
                         <div className="border-t border-foreground/[0.06] pt-3">

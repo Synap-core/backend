@@ -28,6 +28,11 @@ const h = vi.hoisted(() => ({
   installInputs: [] as Array<Record<string, unknown>>,
   connectInputs: [] as Array<Record<string, unknown>>,
   designInputs: [] as Array<Record<string, unknown>>,
+  retireInputs: [] as Array<Record<string, unknown>>,
+  retireAnswer: { status: "proposed", proposalId: "inner-proposal" } as Record<
+    string,
+    unknown
+  >,
   gateDecision: {
     decision: "propose",
     reasonCode: "APP_OUTWARD_INTENT",
@@ -114,6 +119,24 @@ vi.mock("../services/designs/design-door.js", () => ({
       : { status: "applied", designId: "d1" };
   },
 }));
+// The retire doors file a PENDING retire proposal under EVERY verdict and have
+// no execute branch (their filing runs for real on PGlite in
+// `services/pod-hygiene/__tests__/retire-*.pglite.test.ts`). The probe is that
+// the router's propose door was reached with the request, and nothing else.
+const retireRouter = (door: string) => ({
+  createCaller: () => ({
+    proposeRetire: async (input: Record<string, unknown>) => {
+      h.retireInputs.push({ door, ...input });
+      return h.retireAnswer;
+    },
+  }),
+});
+vi.mock("../routers/profiles.js", () => ({
+  profilesRouter: retireRouter("profile"),
+}));
+vi.mock("../routers/property-defs.js", () => ({
+  propertyDefsRouter: retireRouter("property_def"),
+}));
 vi.mock("../services/capabilities/market-sources.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   resolveMarketSource: async () => ({ official: true }),
@@ -139,7 +162,12 @@ const { BUILTIN_VERBS } =
 /** Per verb: params that reach its inner gate, and what proves it got `mustPropose`. */
 const PROBES: Record<
   string,
-  { params: Record<string, unknown>; innerGateSaw: () => unknown }
+  {
+    params: Record<string, unknown>;
+    innerGateSaw: () => unknown;
+    /** The acting space, for a verb that requires one. */
+    workspaceId?: string;
+  }
 > = {
   "messaging.send": {
     params: { channelId: CHANNEL, content: "hello" },
@@ -169,6 +197,19 @@ const PROBES: Record<
     },
     innerGateSaw: () => h.designInputs.at(-1)?.mustPropose,
   },
+  // Decision 0653dca7: a capability.run in front of a retire door was a
+  // second approval that retired nothing.
+  "profile.propose_retire": {
+    params: { profileId: "55555555-5555-4555-8555-555555555555" },
+    workspaceId: "33333333-3333-4333-8333-333333333333",
+    innerGateSaw: () =>
+      h.retireInputs.length === 1 && h.retireInputs[0]!.door === "profile",
+  },
+  "property_def.propose_retire": {
+    params: { propertyDefId: "66666666-6666-4666-8666-666666666666" },
+    innerGateSaw: () =>
+      h.retireInputs.length === 1 && h.retireInputs[0]!.door === "property_def",
+  },
 };
 
 beforeEach(() => {
@@ -176,6 +217,8 @@ beforeEach(() => {
   h.installInputs.length = 0;
   h.connectInputs.length = 0;
   h.designInputs.length = 0;
+  h.retireInputs.length = 0;
+  h.retireAnswer = { status: "proposed", proposalId: "inner-proposal" };
   h.capabilityProposals.length = 0;
   h.gateDecision = { decision: "propose", reasonCode: "APP_OUTWARD_INTENT" };
 });
@@ -191,6 +234,15 @@ describe("every self-gated builtin verb hands mustPropose to its inner gate", ()
     // Decision abaaa696: a generic capability.run would store the call's
     // parameters and its approval would write the run result to recall.
     expect(SELF_GATED_BUILTIN_VERBS.has("inbound_source.connect")).toBe(true);
+  });
+
+  it("the retire doors are self-gated: one approval retires, never two", () => {
+    // Decision 0653dca7 (founder, 29 Nov 2026): "Propose retire" asked to
+    // approve a run whose approval filed a second retire proposal.
+    expect(SELF_GATED_BUILTIN_VERBS.has("profile.propose_retire")).toBe(true);
+    expect(SELF_GATED_BUILTIN_VERBS.has("property_def.propose_retire")).toBe(
+      true
+    );
   });
 
   it("design.apply is self-gated: one entity proposal carries the design's diff", () => {
@@ -216,7 +268,7 @@ describe("every self-gated builtin verb hands mustPropose to its inner gate", ()
       const probe = PROBES[verb]!;
       await BUILTIN_VERBS[verb]!(probe.params, {
         userId: "owner-1",
-        workspaceId: null,
+        workspaceId: probe.workspaceId ?? null,
         mustPropose: true,
       });
       expect(probe.innerGateSaw()).toBe(true);
@@ -241,7 +293,7 @@ describe("the outer door hands a propose verdict down, never a capability run", 
       const out = await executeCapability({
         verbId: verb,
         parameters: PROBES[verb]!.params,
-        workspaceId: null,
+        workspaceId: PROBES[verb]!.workspaceId ?? null,
         userId: "owner-1",
       });
       expect(out).toMatchObject({
@@ -273,5 +325,54 @@ describe("the outer door hands a propose verdict down, never a capability run", 
     });
     expect(out.kind).toBe("dry-run");
     expect(h.sendInputs).toHaveLength(0);
+  });
+});
+
+/*
+ * A retire door's other answers reach the agent as what they are (decision
+ * 0653dca7): the review already waiting IS the answer, and a refusal is a
+ * failed run carrying its reasons, never "did not file its review".
+ */
+describe("a retire door's other answers, past a propose verdict", () => {
+  const run = () => {
+    h.skillRow = {
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "profile.propose_retire",
+      approved: true,
+      userId: "owner-1",
+      kind: "builtin",
+      providerSpec: null,
+      parameters: null,
+      metadata: null,
+    };
+    return executeCapability({
+      verbId: "profile.propose_retire",
+      parameters: PROBES["profile.propose_retire"]!.params,
+      workspaceId: PROBES["profile.propose_retire"]!.workspaceId ?? null,
+      userId: "owner-1",
+    });
+  };
+
+  it("a retire already waiting is returned as the review, not a second one", async () => {
+    h.retireAnswer = { status: "already_pending", proposalId: "waiting-one" };
+    await expect(run()).resolves.toMatchObject({
+      kind: "proposed",
+      proposalId: "waiting-one",
+    });
+    expect(h.capabilityProposals).toHaveLength(0);
+  });
+
+  it("a kind still in use is a failed run that says why, and names the merge", async () => {
+    h.retireAnswer = {
+      status: "refused",
+      reasons: ["3 records still use it"],
+      mergeProposalId: "merge-1",
+    };
+    const out = await run();
+    expect(out.kind).toBe("error");
+    const message = (out as { message: string }).message;
+    expect(message).toContain("3 records still use it");
+    expect(message).toContain("merge-1");
+    expect(h.capabilityProposals).toHaveLength(0);
   });
 });
