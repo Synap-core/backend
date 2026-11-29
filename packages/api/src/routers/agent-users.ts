@@ -61,12 +61,7 @@ import {
   type AgentDirection,
 } from "@synap-core/types/agents";
 import { AccessContext, scopedDb } from "../access/index.js";
-import {
-  InvalidPermissionError,
-  MAX_GRANT_PERMISSIONS,
-  agentKeyGrantPermissions,
-  parsePermission,
-} from "@synap-core/types/grants";
+import { assertAgentCapabilities } from "../services/agent-capabilities-check.js";
 import {
   AGENT_PUSH_DAILY_LIMIT_MAX,
   normalizeAgentPushDailyLimit,
@@ -373,28 +368,6 @@ async function applyAskFirstScope(input: {
       scope: { kind: "workspace", workspaceId },
     });
   }
-}
-
-/**
- * Capabilities are the agent's key grant (`agentKeyGrantPermissions`), so they
- * must be grant patterns and fit one grant. `*.*` is the legacy full-access
- * spelling and stays accepted. 400 before anything is written or proposed.
- */
-function assertAgentCapabilities(capabilities: readonly string[]): void {
-  const patterns = capabilities.filter((c) => c.trim() !== "*.*");
-  try {
-    for (const p of patterns) parsePermission(p);
-  } catch (err) {
-    if (err instanceof InvalidPermissionError)
-      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
-    throw err;
-  }
-  const count = agentKeyGrantPermissions(capabilities).permissions.length;
-  if (count > MAX_GRANT_PERMISSIONS)
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `These limits come to ${count} separate permissions; an agent holds at most ${MAX_GRANT_PERMISSIONS}. Tick a broader row instead of many single ones.`,
-    });
 }
 
 export const agentUsersRouter = router({

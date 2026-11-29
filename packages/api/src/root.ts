@@ -10,6 +10,7 @@ import { suggestionsRouter } from "./routers/suggestions.js";
 import { systemRouter } from "./routers/system.js";
 import { hubRouter } from "./routers/hub.js";
 import { apiKeysRouter } from "./routers/api-keys.js";
+import { accessRouter } from "./routers/access.js";
 import { grantRolesRouter } from "./routers/grant-roles.js";
 import { appsRouter } from "./routers/apps.js";
 import { healthRouter } from "./routers/health.js";
@@ -135,6 +136,8 @@ export const coreRouter = router({
   system: systemRouter,
   hub: hubRouter,
   apiKeys: apiKeysRouter,
+  // What one holder can do, read and changed in one place (Access P1).
+  access: accessRouter,
   grantRoles: grantRolesRouter,
   apps: appsRouter,
   health: healthRouter,
