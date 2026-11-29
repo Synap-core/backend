@@ -162,8 +162,17 @@ export async function handleChatStream<E extends Env>(
   // BEFORE a turn is reserved, so a refusal leaves no turn row. The request's `agentOverrides` REPLACES what the IS would
   // read itself, so the person's other overrides ride along and only `modelOverride` is set; a failed read is never sent
   // as "no overrides" (`agentOverridesForTurn` → undefined): the turn is refused rather than run on a wrong config.
+  // With no `model`, the stored overrides ride as they are (model: person > space > pod default); a failed read is then
+  // omitted and the turn runs, as on every other turn path.
+  const agentType = input.agentType ?? "meta";
   let turnOverrides: Awaited<ReturnType<typeof agentOverridesForTurn>>;
-  if (input.model) {
+  if (!input.model) {
+    turnOverrides = await agentOverridesForTurn({
+      userId,
+      workspaceId: resolvedWorkspaceId,
+      agentType,
+    });
+  } else {
     let enabled: Awaited<ReturnType<typeof listEnabledModels>>;
     try {
       enabled = await listEnabledModels();
@@ -186,7 +195,7 @@ export async function handleChatStream<E extends Env>(
     turnOverrides = await agentOverridesForTurn({
       userId,
       workspaceId: resolvedWorkspaceId,
-      agentType: input.agentType ?? "meta",
+      agentType,
     });
     if (turnOverrides === undefined) {
       return c.json({ error: "Could not read this agent's settings" }, 503);
@@ -383,7 +392,7 @@ export async function handleChatStream<E extends Env>(
     userId,
     agentUserId: actingAgentUserId,
     workspaceId: resolvedWorkspaceId,
-    agentType: input.agentType ?? "meta",
+    agentType,
     ...getPodCallback(),
     stream: true,
     ...(input.model
@@ -398,7 +407,9 @@ export async function handleChatStream<E extends Env>(
             modelOverride: input.model,
           },
         }
-      : {}),
+      : turnOverrides !== undefined
+        ? { agentOverrides: turnOverrides }
+        : {}),
   };
 
   // The turn's delegation headers. An app's token throws when it cannot be
