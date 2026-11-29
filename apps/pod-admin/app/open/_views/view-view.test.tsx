@@ -36,7 +36,10 @@ vi.mock("../../../lib/trpc", () => ({
       ),
     },
     widgetDefinitions: {
-      get: answered(() => renderers.cell, () => renderers.cellError),
+      get: answered(
+        () => renderers.cell,
+        () => renderers.cellError
+      ),
     },
     profiles: { getEffectiveRenderers: answered(() => undefined) },
     views: {
