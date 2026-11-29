@@ -1759,6 +1759,7 @@ function narrowAttention(
             issuers: [],
             applications: [],
             keys: [],
+            widen: [],
             connections: [],
             landed: [],
           },
