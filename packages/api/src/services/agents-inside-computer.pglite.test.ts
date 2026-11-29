@@ -573,12 +573,18 @@ describe("6. move your agent here", () => {
     expect(row!.host_user_id).toBeNull();
     return made.agentUserId;
   };
-  const ofType = (agentType: string) =>
-    q<{ id: string; host_user_id: string | null }>(
+  /** This engine's agents of the person on `computer`, and on none. */
+  const ofType = async (agentType: string, computer: string) => {
+    const rows = await q<{ id: string; host_user_id: string | null }>(
       `select id, host_user_id from users
         where created_by_user_id = $1 and agent_type = $2`,
       [HUMAN, agentType]
     );
+    return {
+      onIt: rows.filter((r) => r.host_user_id === computer).map((r) => r.id),
+      onNone: rows.filter((r) => r.host_user_id === null).map((r) => r.id),
+    };
+  };
 
   it("a new computer recommends moving it, and the page's default moves the SAME agent", async () => {
     const codex = await computerless("codex");
@@ -597,9 +603,10 @@ describe("6. move your agent here", () => {
       agentUserId: codex,
       action: "reconnected",
     });
-    expect(await ofType("codex")).toEqual([
-      { id: codex, host_user_id: body.computer.id },
-    ]);
+    expect(await ofType("codex", body.computer.id)).toEqual({
+      onIt: [codex],
+      onNone: [],
+    });
   });
 
   it("an older page (no per-row decision) gets the same move from the pod", async () => {
@@ -614,9 +621,10 @@ describe("6. move your agent here", () => {
     });
     const body = await collect(res.device_code);
     expect(body.agents[0]!.agentUserId).toBe(cursor);
-    expect(await ofType("cursor")).toEqual([
-      { id: cursor, host_user_id: body.computer.id },
-    ]);
+    expect(await ofType("cursor", body.computer.id)).toEqual({
+      onIt: [cursor],
+      onNone: [],
+    });
   });
 
   it("a move naming an agent that is not the person's, on no computer, is refused", async () => {
