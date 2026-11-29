@@ -588,6 +588,11 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
         : change.operation === "update"
           ? "change"
           : "add";
+    // A "change" to the same value is not a change: a playbook update listed
+    // every stage, four of seven word for word (founder, 29 Nov 2026).
+    if (fieldOp === "change" && sameValue(change.before, change.after)) {
+      continue;
+    }
     // A rewritten text reads as the whole text with its changes in place,
     // never two whole copies: a skill's code line by line, its instructions,
     // and any long text (a goal, a description, a note's body) as prose.
@@ -811,4 +816,14 @@ export function withoutSelfRefs(
 /** Whether an inline record has anything left to draw (fields or a body). */
 export function recordHasContent(record: ProposedRecord): boolean {
   return record.fields.length > 0 || record.body !== undefined;
+}
+
+/** Two stored values are the same (deep, as the pod serialised them). */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === undefined || b === undefined) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
 }

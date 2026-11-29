@@ -169,6 +169,8 @@ import {
 } from "./proposal-review-model";
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
+import { SessionUpdateView } from "./SessionUpdateView";
+import { SESSION_UPDATE_KEYS, sessionUpdateView } from "./session-update-model";
 import { MOVE_SAYS_REASON, statusMoveView } from "./status-move-model";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
@@ -1170,10 +1172,28 @@ export function ProposalReviewBody({
      draws its kind, so it loses its box and heading, and a field that only
      points back at it is dropped. Several objects keep one section each. */
   const singleObject = !graph && drafted.length === 1;
+  /* A session update read as what it changes on the session (its step, the
+     outputs it marks done, the outputs and criteria it adds or rewrites),
+     never "ExpectedOutputs" as a raw array; the fields it does not own stay
+     plain fields below it. */
+  const sessionUpdate =
+    p.targetType === "focus_session" && action === "update"
+      ? sessionUpdateView(payload, (p as { before?: unknown }).before ?? null)
+      : null;
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
         // An upload alone is still something to see.
+        .map((r) =>
+          sessionUpdate
+            ? {
+                ...r,
+                fields: r.fields.filter(
+                  (f) => !SESSION_UPDATE_KEYS.has(f.key.split(".")[0] ?? "")
+                ),
+              }
+            : r
+        )
         .filter((r) => recordHasContent(r) || !!recordMedia)
     : drafted;
 
@@ -1457,6 +1477,7 @@ export function ProposalReviewBody({
         )}
 
         {/* The change first. */}
+        {sessionUpdate && <SessionUpdateView view={sessionUpdate} />}
         {appConnect ? (
           <Section label={pt("review.asksFor")}>
             {/* The ONE access sentence: what approving lets it do, as its

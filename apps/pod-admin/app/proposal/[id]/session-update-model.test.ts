@@ -1,0 +1,103 @@
+/**
+ * A session update read as what it changes (founder, 29 Nov 2026: the page
+ * drew "Criteria" and "ExpectedOutputs" as raw arrays). Shapes are the pod's
+ * real `focus_session/update` rows (proposals bcd7fd67, 54e757ea): the patch
+ * as `request.data`, the session as it was as the row's `before`.
+ */
+import { describe, expect, it } from "vitest";
+import { sessionUpdateView } from "./session-update-model";
+
+const C = (key: string, statement: string) => ({
+  key,
+  statement,
+  check: { kind: "judge" },
+});
+
+describe("sessionUpdateView", () => {
+  it("criteria are replaced wholesale: added, rewritten, dropped, unchanged counted", () => {
+    const v = sessionUpdateView(
+      {
+        id: "s1",
+        criteria: [
+          C("kept", "Typecheck passes"),
+          C("rewritten", "Each slice gated once, at the pushed sha"),
+          C("new", "The refused word lives in the vocabulary"),
+        ],
+      },
+      {
+        criteria: [
+          C("kept", "Typecheck passes"),
+          C("rewritten", "Each slice gated"),
+          C("gone", "Screenshots attached"),
+        ],
+        expectedOutputs: [],
+      }
+    )!;
+    expect(v.criteria).toEqual([
+      {
+        key: "rewritten",
+        statement: "Each slice gated once, at the pushed sha",
+        was: "Each slice gated",
+        change: "changed",
+      },
+      {
+        key: "new",
+        statement: "The refused word lives in the vocabulary",
+        change: "added",
+      },
+      { key: "gone", statement: "Screenshots attached", change: "removed" },
+    ]);
+    expect(v.criteriaUnchanged).toBe(1);
+  });
+
+  it("outputs are upserted: a new key is added, the same one unchanged is not drawn", () => {
+    const commit = {
+      key: "commit-browser-61dbf0a6",
+      kind: "commit",
+      label: "browser@61dbf0a6 refactor(settings): switch words",
+      ref: { url: "https://github.com/Synap-core/browser/commit/61dbf0a6" },
+    };
+    const v = sessionUpdateView(
+      { expectedOutputs: [commit, { key: "pr", label: "Backend PR" }] },
+      { expectedOutputs: [{ key: "pr", label: "Backend PR" }] }
+    )!;
+    expect(v.outputs).toEqual([
+      {
+        key: "commit-browser-61dbf0a6",
+        label: commit.label,
+        kind: "commit",
+        href: commit.ref.url,
+        change: "added",
+      },
+    ]);
+  });
+
+  it("names the step and the output it marks done in words, never their keys", () => {
+    const v = sessionUpdateView(
+      { currentStage: "pr-opened", completeOutput: "pull-request" },
+      {
+        expectedOutputs: [{ key: "pull-request", label: "Backend PR #1420" }],
+      }
+    )!;
+    expect(v.stage).toBe("Pr opened");
+    expect(v.completes).toEqual(["Backend PR #1420"]);
+    // A key the session never listed still reads as words.
+    expect(
+      sessionUpdateView({ completeOutput: "pull-request" }, null)!.completes
+    ).toEqual(["Pull request"]);
+  });
+
+  it("a patch that restates every criterion still owns them: no raw array falls through", () => {
+    const v = sessionUpdateView(
+      { criteria: [C("a", "One")] },
+      { criteria: [C("a", "One")] }
+    );
+    expect(v?.criteria).toEqual([]);
+    expect(v?.criteriaUnchanged).toBe(1);
+  });
+
+  it("nothing it owns: null", () => {
+    expect(sessionUpdateView({ id: "s1", sessionName: "x" }, null)).toBeNull();
+    expect(sessionUpdateView(null, null)).toBeNull();
+  });
+});
