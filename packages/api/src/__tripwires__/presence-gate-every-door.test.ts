@@ -346,7 +346,7 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
     "agentUsers.move":
-      "only narrows: moves an agent onto one of its person's computers and clips its keys to that computer's reach (never widens a grant)",
+      "only narrows: moves an agent onto one of its person's computers and clips its keys to that computer's reach (never widens a grant); a job given with it is a label, the Job door's (agentUsers.setJob, owner only)",
     "govConfig.revoke": "only takes power away",
     "focusSessions.grantCapability":
       "a tool for ONE session room; an AI's grant routes to a proposal (checkPermissionOrPropose)",

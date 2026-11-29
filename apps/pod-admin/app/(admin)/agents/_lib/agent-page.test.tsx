@@ -60,6 +60,7 @@ vi.mock("../../../_lib/object/use-reauth", () => ({
 }));
 
 import AgentPage from "../[id]/page";
+import { AgentMoveTaken } from "../../../_lib/object/views/agent-move";
 
 const OWNER = "22222222-2222-4222-8222-222222222222";
 const COMPUTER = "33333333-3333-4333-8333-333333333333";
@@ -210,6 +211,51 @@ describe("/agents/[id] — Move to a computer", () => {
     const html = renderToStaticMarkup(<AgentPage />);
     expect(html).toContain('data-testid="agent-move"');
     expect(text(html)).toContain("Runs on no computer.");
+  });
+
+  // The founder's dead end (29 Nov 2026): "Retire it" freed nothing, and a
+  // computer-less agent had no Job section. A held place shows the way out.
+  const HOLDER = {
+    id: "77777777-7777-4777-8777-777777777777",
+    name: "Claude Code",
+  };
+  const taken = (mayGiveJob: boolean) =>
+    renderToStaticMarkup(
+      <AgentMoveTaken
+        holder={HOLDER}
+        computerName="MacBook-Pro"
+        mayGiveJob={mayGiveJob}
+        jobLabel=""
+        onJobLabel={() => undefined}
+        pending={false}
+        error={null}
+        onGiveJob={() => undefined}
+      />
+    );
+
+  it("a held place says what frees it, and its owner gives it a job and moves it", () => {
+    const html = taken(true);
+    const page = text(html);
+    expect(page).toContain(
+      "Claude Code already runs on MacBook-Pro in this place. To free it, give one of them a job, or remove one of them."
+    );
+    expect(page).toContain("doesn’t free its place");
+    expect(page).not.toMatch(/retire/i);
+    expect(page).toContain("Its job on MacBook-Pro");
+    expect(page).toContain("Same agent and key: nothing is reconnected.");
+    expect(page).toContain("Give it this job and move it");
+    // Or give the holder a job, on its own page's Job section.
+    expect(html).toContain(`href="/agents/${HOLDER.id}#job"`);
+    expect(page).toContain("Or give Claude Code a job");
+  });
+
+  it("a pod admin who does not own it opens the holder, with no job to give", () => {
+    const html = taken(false);
+    const page = text(html);
+    expect(page).not.toContain("Give it this job and move it");
+    expect(page).not.toContain("Its job on");
+    expect(html).toContain(`href="/agents/${HOLDER.id}"`);
+    expect(page).toContain("Open Claude Code");
   });
 });
 

@@ -1000,12 +1000,13 @@ export function AgentObject({
           />
         )}
         {/* Which computer it runs on, and moving it to another — its owner
-            or a pod admin. Never the pod's own agent, nor one reached
-            through the Synap account (it runs on no computer by design). */}
+            or a pod admin (a job with the move: its owner only). Never the
+            pod's own agent, nor one reached through the Synap account (it
+            runs on no computer by design). */}
         {view.mark.kind !== "builtIn" &&
           !viaSynapAccount(row) &&
           (view.ownedByViewer || viewerIsPodAdmin) && (
-            <AgentMove agentUserId={row.id} />
+            <AgentMove agentUserId={row.id} mayGiveJob={view.ownedByViewer} />
           )}
         <AgentActions
           view={view}

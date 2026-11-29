@@ -56,6 +56,7 @@ import { assertCanManageRule } from "./governance-rules.js";
 import {
   AGENT_WRITE_MODE_LINE,
   MACHINE_AGENT_TYPE,
+  isAgentRoleSlug,
   resolveAgentDirection,
   resolveAgentWriteMode,
   type AgentDirection,
@@ -1435,12 +1436,28 @@ export const agentUsersRouter = router({
    * person is present, so the move applies at once. It rewrites the agent's
    * key grants (the clip), so a Synap app's device token needs a fresh
    * sign-in (`credentialProcedure`).
+   *
+   * `role` (+ `label`): a job it takes in the same write (the Job door's
+   * slug and name; its owner only), so a place its plain agent cannot take
+   * (another agent of its engine already runs there: CONFLICT,
+   * `AGENT_MOVE_TAKEN`) is taken under that job. A refused move leaves its
+   * job as it was.
    */
   move: credentialProcedure
     .input(
       z.object({
         agentUserId: z.string().uuid(),
         computerId: z.string().uuid(),
+        role: z
+          .string()
+          .trim()
+          .max(63)
+          .refine((v) => isAgentRoleSlug(v), {
+            message:
+              "A job is lowercase letters, digits and dashes (e.g. crm-worker).",
+          })
+          .optional(),
+        label: z.string().trim().max(80).nullish(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1452,11 +1469,16 @@ export const agentUsersRouter = router({
         machineUserId: input.computerId,
         agentUserId: input.agentUserId,
         door: { kind: "person", callerId: ctx.userId },
+        job: input.role
+          ? { role: input.role, label: input.label ?? null }
+          : null,
       });
       if (!moved.ok)
         throw new TRPCError({
           code: AGENT_MOVE_TRPC_CODE[moved.code],
           message: moved.message,
+          // The page tells a held place from any other refusal by code.
+          cause: { reasonCode: `AGENT_MOVE_${moved.code}` },
         });
       return {
         agentUserId: moved.agentUserId,
