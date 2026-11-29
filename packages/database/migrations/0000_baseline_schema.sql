@@ -2653,6 +2653,9 @@ ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "metadata" jsonb DEFAULT '{}'
 ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "version" integer NOT NULL DEFAULT 1;  -- 0198 (workflow-definition versioning)
+-- 0466: the person who approved this exact definition, and its content hash.
+ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "approved_by_user_id" text;
+ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "approved_definition_hash" text;
 
 CREATE INDEX IF NOT EXISTS "automations_workspace_id_idx"
   ON "automations" ("workspace_id");

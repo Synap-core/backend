@@ -36046,6 +36046,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				agentUserId: string | null;
+				approvedByUserId: string | null;
+				approvedDefinitionHash: string | null;
 				createdAt: Date;
 				createdBy: string;
 				description: string | null;
@@ -36140,6 +36142,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				automations: {
 					agentUserId: string | null;
+					approvedByUserId: string | null;
+					approvedDefinitionHash: string | null;
 					createdAt: Date;
 					createdBy: string;
 					description: string | null;
@@ -36184,6 +36188,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				automations: {
 					agentUserId: string | null;
+					approvedByUserId: string | null;
+					approvedDefinitionHash: string | null;
 					createdAt: Date;
 					createdBy: string;
 					description: string | null;

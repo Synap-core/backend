@@ -263,6 +263,8 @@ export interface HeldWorkerRun {
   triggerPayload: Record<string, unknown>;
   /** The agent that produced the held trigger, carried to the release. */
   producerAgentUserId: string | null;
+  /** The agent that asked for the held run (0466), carried to the release. */
+  requestedByAgentUserId: string | null;
 }
 
 /** The step-output marker of a held fire (`steps/playbook-run.ts`, jobs). */
@@ -289,6 +291,9 @@ export async function listHeldWorkerRuns(
       producer: sql<
         string | null
       >`${automationStepRuns.output}->>'producerAgentUserId'`,
+      requestedBy: sql<
+        string | null
+      >`${automationStepRuns.output}->>'requestedByAgentUserId'`,
     })
     .from(automationStepRuns)
     .innerJoin(automationRuns, eq(automationRuns.id, automationStepRuns.runId))
@@ -314,5 +319,6 @@ export async function listHeldWorkerRuns(
     triggerEventId: r.triggerEventId ?? null,
     triggerPayload: (r.triggerPayload ?? {}) as Record<string, unknown>,
     producerAgentUserId: r.producer ?? null,
+    requestedByAgentUserId: r.requestedBy ?? null,
   }));
 }

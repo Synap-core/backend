@@ -175,7 +175,12 @@ export interface BuiltinVerbContext {
    * with the identity and run session decision D4 judges. Every other verb is
    * unchanged by it, and the capability gate never sees it.
    */
-  automationRun?: { sessionId: string; agentUserId: string | null } | null;
+  automationRun?: {
+    sessionId: string;
+    agentUserId: string | null;
+    /** The agent that wrote the automation: attribution only (0466). */
+    authorAgentUserId?: string | null;
+  } | null;
   /**
    * SELF-GATED verbs only (`SELF_GATED_BUILTIN_VERBS`, execute-capability.ts):
    * the outer capability gate decided this run needs the person's review and
@@ -3564,8 +3569,13 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     });
   }
   // An automation's send is the automation's agent drafting: propose, never
-  // send as the owner (design §4).
-  const agentUserId = ctx.agentUserId ?? ctx.automationRun?.agentUserId ?? null;
+  // send as the owner (design §4). The drafting agent is the automation's
+  // author, also when its owner's approval judges the run (0466).
+  const agentUserId =
+    ctx.agentUserId ??
+    ctx.automationRun?.authorAgentUserId ??
+    ctx.automationRun?.agentUserId ??
+    null;
   const mustPropose = ctx.mustPropose === true || !!ctx.automationRun;
 
   let channelId = input.channelId ?? null;

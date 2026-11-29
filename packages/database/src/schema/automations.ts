@@ -210,6 +210,16 @@ export const automations = pgTable(
     // Distinct from the legacy free-form metadata.version bag.
     version: integer("version").notNull().default(1),
 
+    // The person's approval of THIS definition (0466, finding 97b7ecb9): who
+    // approved it (a person, never an agent) and the content hash of what they
+    // approved (`automationDefinitionHash`). A run of exactly that flow is
+    // judged on its owner's rights (`resolveAutomationPrincipal`); an agent's
+    // later edit leaves the hash stale, so the run falls back to the agent's
+    // rules. Written only by `insertAutomation` (`approvedBy`) and the
+    // automations router's person-only update / activate; never from input.
+    approvedByUserId: text("approved_by_user_id"),
+    approvedDefinitionHash: text("approved_definition_hash"),
+
     // Execution stats
     lastRunAt: timestamp("last_run_at", { mode: "date", withTimezone: true }),
     nextRunAt: timestamp("next_run_at", { mode: "date", withTimezone: true }),

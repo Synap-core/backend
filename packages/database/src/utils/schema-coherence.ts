@@ -1341,6 +1341,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "agent_user_id",
     addedBy: "0442_owner_actor_columns.sql",
   },
+  // The person's approval of an automation's exact flow (0466): every run
+  // reads it to decide whose rights judge its writes.
+  {
+    table: "automations",
+    column: "approved_by_user_id",
+    addedBy: "0466_automation_person_approval.sql",
+  },
+  {
+    table: "automations",
+    column: "approved_definition_hash",
+    addedBy: "0466_automation_person_approval.sql",
+  },
   {
     table: "tools",
     column: "agent_user_id",
