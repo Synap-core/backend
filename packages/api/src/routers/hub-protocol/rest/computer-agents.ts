@@ -28,7 +28,7 @@
  */
 
 import { z } from "@hono/zod-openapi";
-import { refuseStaleDeviceSession, type HubHono } from "./_shared.js";
+import { hasScope, refuseStaleDeviceSession, type HubHono } from "./_shared.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { resolveComputerSelf } from "./computer-report.js";
@@ -125,6 +125,17 @@ export function registerComputerAgentsRoutes(app: HubHono): void {
   app.post("/computers/me/agents/move", async (c) => {
     const stale = refuseStaleDeviceSession(c);
     if (stale) return stale;
+    // The key's scope first, as every sibling route (resolveComputerSelf
+    // checks it again, with the computer).
+    const scopes = (c.get("scopes") as string[] | undefined) ?? [];
+    if (!hasScope(scopes, "hub-protocol.write"))
+      return c.json(
+        {
+          code: "SCOPE_REQUIRED",
+          error: "Insufficient scope: hub-protocol.write required",
+        },
+        403
+      );
     const who = await resolveComputerSelf(c);
     if (!who.ok)
       return c.json({ code: who.code, error: who.error }, who.status);

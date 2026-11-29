@@ -1432,9 +1432,11 @@ export const agentUsersRouter = router({
    * computer is refused by name (CONFLICT). PERSON-ONLY, signed in: every
    * key is refused (a computer binds a computer-less agent through its own
    * door, `POST /computers/me/agents/move`). Its owner or a pod admin; the
-   * person is present, so the move applies at once.
+   * person is present, so the move applies at once. It rewrites the agent's
+   * key grants (the clip), so a Synap app's device token needs a fresh
+   * sign-in (`credentialProcedure`).
    */
-  move: protectedProcedure
+  move: credentialProcedure
     .input(
       z.object({
         agentUserId: z.string().uuid(),

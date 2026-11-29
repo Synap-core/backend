@@ -200,11 +200,16 @@ describe("/agents/[id] — Move to a computer", () => {
     h.failed.clear();
   });
 
-  it("is not offered to a viewer who is neither its owner nor a pod admin", () => {
+  it("is offered to a pod admin who does not own it (the console is pod-admin only)", () => {
     answer();
     h.failed.clear();
+    h.answers.set("agentUsers.moveTargets", {
+      current: null,
+      computers: [{ id: COMPUTER, name: "Build box" }],
+    });
     const html = renderToStaticMarkup(<AgentPage />);
-    expect(html).not.toContain('data-testid="agent-move"');
+    expect(html).toContain('data-testid="agent-move"');
+    expect(text(html)).toContain("Runs on no computer.");
   });
 });
 
