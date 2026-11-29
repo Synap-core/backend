@@ -86,6 +86,7 @@ import {
   focusSessions,
   playbooks,
   skills,
+  automations,
   ChannelMemberKind,
   ProposalStatus,
 } from "@synap/database/schema";
@@ -3490,6 +3491,13 @@ export function buildProposalSummary(
     const name = payloadName(data.name);
     return name ? `Add ${noun} "${name}"` : `Add a ${noun}`;
   }
+  // A surface create or attach: the door wrote its own sentence in `title`
+  // (`Create Document "X"`, naming what the reviewer gets: a document, a
+  // view), never wrapped in the plumbing word "Surface" (founder, 29 Nov 2026).
+  if (subjectType === "surface") {
+    const sentence = payloadName(data.title);
+    if (sentence) return sentence;
+  }
   // An agent's Library organisation (`library/organize`): the door wrote the
   // one-line summary from the ops and the names it resolved.
   if (
@@ -5483,6 +5491,37 @@ export async function resolveProposalTargetName(
         { err, targetId },
         "resolveProposalTargetName: skill name lookup failed"
       );
+    }
+  }
+  // A surface proposal's `title` is the door's SENTENCE (`Create Document
+  // "X"`), never the object's name: read as the name it was wrapped again,
+  // `Create Surface "Create Document "X""` (founder, 29 Nov 2026). Its object
+  // is named by `name` (create: the body's title; attach: the surface's).
+  if (subjectType === "surface") {
+    return stringField(data, "name") ?? stringField(data, "label");
+  }
+  // An automation is named by its CURRENT name: its archive, activate and
+  // update payloads carry only `automationId` (an update's patch sits in
+  // `update`), so the review page titled it "Untitled" (29 Nov 2026).
+  if (subjectType === "automation") {
+    const automationId = isLikelyUUID(targetId)
+      ? targetId
+      : stringField(data, "automationId");
+    if (automationId && isLikelyUUID(automationId)) {
+      try {
+        const [row] = await db
+          .select({ name: automations.name })
+          .from(automations)
+          .where(eq(automations.id, automationId))
+          .limit(1);
+        if (row?.name) return row.name;
+      } catch (err) {
+        // Title only, as for a skill above: never blocks the proposal.
+        logger.warn(
+          { err, targetId },
+          "resolveProposalTargetName: automation name lookup failed"
+        );
+      }
     }
   }
   const inline =
