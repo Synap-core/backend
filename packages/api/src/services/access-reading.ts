@@ -30,6 +30,7 @@ import {
   GrantRepository,
   inArray,
   isNull,
+  membershipHolderIds,
   type KeyReach,
 } from "@synap/database";
 import {
@@ -53,6 +54,8 @@ import {
   type HolderAccess,
   type HolderKeyInput,
   type KeyAccess,
+  parsePlace,
+  placeSpaceIds,
   type KeyAccessGrant,
 } from "@synap-core/types/grants";
 import { getPodAdminRole, isPodAdmin } from "../utils/workspace-role.js";
@@ -317,7 +320,7 @@ async function memberGrants(userId: string): Promise<{
       role: workspaceMembers.role,
     })
     .from(workspaceMembers)
-    .where(eq(workspaceMembers.userId, userId));
+    .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
   const below = (level: AreaLevel) =>
     setAreaLevels(
       [],
@@ -621,7 +624,7 @@ export async function loadHolderAccess(
       if (!person || person.userType === "agent") throw notFound("Member");
       const { grants, source } = await memberGrants(person.id);
       const spaceIds = [
-        ...new Set(grants.flatMap((g) => g.workspaceIds ?? [])),
+        ...new Set(grants.flatMap((g) => placeSpaceIds(parsePlace(g, "key")))),
       ];
       const names = spaceIds.length
         ? Object.fromEntries(

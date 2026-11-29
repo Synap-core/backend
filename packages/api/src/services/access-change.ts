@@ -101,14 +101,14 @@ function toGrantInput(
 ): GrantInput {
   const list = (v: readonly string[] | null | undefined) =>
     v && v.length > 0 ? [...v] : undefined;
-  const workspaceIds = list(g.workspaceIds);
-  const projectIds = list(g.projectIds);
-  const entityIds = list(g.entityIds);
+  const spaces = list(g.workspaceIds);
+  const projects = list(g.projectIds);
+  const objects = list(g.entityIds);
   return {
     permissions: [...permissions],
-    ...(workspaceIds ? { workspaceIds } : {}),
-    ...(projectIds ? { projectIds } : {}),
-    ...(entityIds ? { entityIds } : {}),
+    ...(spaces ? { workspaceIds: spaces } : {}),
+    ...(projects ? { projectIds: projects } : {}),
+    ...(objects ? { entityIds: objects } : {}),
     ...(g.label ? { label: g.label } : {}),
     ...(g.roleId ? { roleId: g.roleId } : {}),
   };
