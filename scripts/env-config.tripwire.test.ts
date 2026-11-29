@@ -179,6 +179,26 @@ const READ_SAMPLES: [string, string, Record<string, number>][] = [
     "export const f = (i: number) => process.env[`CUSTOM_${i}_URL`];",
     { "<dynamic>": 1 },
   ],
+  [
+    "other spellings of process.env",
+    'export const a = globalThis.process.env.FOO_MS; export const b = process["env"].BAR_MAX; export const c = process?.env.BAZ_ON;',
+    { FOO_MS: 1, BAR_MAX: 1, BAZ_ON: 1 },
+  ],
+  [
+    "an env bound by destructuring process",
+    "const { env } = process; export const a = env.FOO_MS;",
+    { FOO_MS: 1 },
+  ],
+  [
+    "a compound assignment reads the value",
+    'process.env.FOO_MS ||= "5"; process.env.BAR_MAX ??= "1";',
+    { FOO_MS: 1, BAR_MAX: 1 },
+  ],
+  [
+    "a rest element and an enumeration are <dynamic>",
+    "const { FOO_MS, ...others } = process.env; export const all = Object.entries(process.env);",
+    { FOO_MS: 1, "<dynamic>": 2 },
+  ],
 ];
 
 /** Code that must NOT count (each one a near-miss the detector avoids). */
@@ -240,10 +260,11 @@ describe("behaviour is not read from the environment (per-file, per-name ratchet
   }
 
   it("scans a plausible number of files and finds real reads (non-vacuity)", () => {
-    // 2026-11-29: 3,225 files, 633 reads of 264 names, 66 counted in 25 files.
+    // 2026-11-29: 3,225 files, 633 reads of 264 names, 67 counted in 26 files.
+    // No floor on the COUNTED reads: their target is 0 (the end-to-end test
+    // below proves a counted read is seen); these floors are on all reads.
     expect(scan.files).toBeGreaterThan(2500);
     expect(scan.total).toBeGreaterThan(400);
-    expect(countedTotal).toBeGreaterThan(30);
     expect(scan.roots).toContain("apps/api/src");
     expect(scan.roots).toContain("packages/core/src");
     expect(scan.roots).not.toContain("packages/test-e2e/src");
@@ -261,40 +282,26 @@ describe("behaviour is not read from the environment (per-file, per-name ratchet
     ).toBeGreaterThan(20);
   });
 
-  it("sees a real read in every class, by the form it takes (non-vacuity)", () => {
-    const counted = (f: string, n: string) => scan.counted.get(f)?.[n] ?? 0;
-    // Counted product behaviour, one per read form. When migrated (the goal),
-    // pin the next ones from the baseline.
-    expect(
-      counted("packages/core/src/config.ts", "AI_PROVIDER")
-    ).toBeGreaterThan(0); // property
-    expect(
-      counted(
-        "packages/jobs/src/workers/chat-turn-reaper.ts",
-        "CHAT_TURN_STUCK_HOURS"
-      )
-    ).toBe(1); // `env` alias
-    expect(
-      counted(
-        "packages/api/src/services/skills/runner/index.ts",
-        "SKILL_RUNNER_QUEUE_MAX"
-      )
-    ).toBe(1); // local helper
-    expect(
-      counted(
-        "packages/api/src/services/library/read-budget.ts",
-        "SYNAP_LIBRARY_READ_AI_PER_DAY"
-      )
-    ).toBe(1); // imported helper
-    expect(
-      counted(
-        "packages/intelligence-client/src/is-call-budget.ts",
-        "SYNAP_IS_AGENT_TURN_TIMEOUT_MS"
-      )
-    ).toBe(1); // const map
-    expect(
-      counted("packages/api/src/routers/external/openai-compat.ts", "<dynamic>")
-    ).toBeGreaterThan(0);
+  it("sees a real read of every form in code that stays (non-vacuity)", () => {
+    // Pinned on reads that STAY in the env, so a migration slice never has to
+    // touch this test. One per read form.
+    const at = (name: string, file: string) =>
+      expect(scan.sites[name] ?? [], `${name} in ${file}`).toContain(file);
+    expect(scan.reads.NODE_ENV ?? 0).toBeGreaterThan(10); // property
+    at(
+      "SYNAP_SHARED_CLIENT_IP",
+      "apps/api/src/middleware/rate-limit-classes.ts"
+    ); // `env` alias
+    at(
+      "SKILL_RUNNER_PROCESSES",
+      "packages/api/src/services/skills/runner/index.ts"
+    ); // local helper
+    at("RATE_LIMIT_AI_MAX", "apps/api/src/middleware/rate-limit-classes.ts"); // helper + loop over a const array
+    at("SYNAP_PROCESS_ROLE", "packages/events/src/process-role.ts"); // index through a const
+    at("KRATOS_SECRETS_CIPHER", "apps/api/src/startup-hooks.ts"); // .filter over a const array
+    at("PATH", "packages/api/src/routers/hub-protocol/rest/commands.ts"); // for...of a const array
+    // The one cross-file helper today; a new exported helper is RED here so
+    // a person checks its callers are followed.
     expect(scan.exportedHelpers).toEqual({
       "packages/shared-utils/src/env-int.ts": ["envInt"],
     });
@@ -308,14 +315,17 @@ describe("behaviour is not read from the environment (per-file, per-name ratchet
         Object.keys(scan.allowed[cls] ?? {}).length,
         `${cls} sees no read: the scan or the class is broken`
       ).toBeGreaterThan(0);
-    expect(scan.sites.JWT_SECRET?.length ?? 0).toBeGreaterThan(0);
-    expect(scan.sites.DATABASE_URL?.length ?? 0).toBeGreaterThan(0);
-    expect(scan.sites.SYNAP_PROCESS_ROLE).toContain(
-      "packages/events/src/process-role.ts"
-    );
-    expect(scan.sites.RATE_LIMIT_AI_MAX).toContain(
-      "apps/api/src/middleware/rate-limit-classes.ts"
-    );
+  });
+
+  it("reports a helper exported by a list or by default", () => {
+    const fn = "function readKnob(n: string) { return process.env[n]; }\n";
+    expect(
+      countEnvReads("s.ts", `${fn}export { readKnob as knob };`).exportedHelpers
+    ).toEqual({ knob: 0 });
+    expect(
+      countEnvReads("s.ts", `${fn}export default readKnob;`).exportedHelpers
+    ).toEqual({ default: 0 });
+    expect(countEnvReads("s.ts", fn).exportedHelpers).toEqual({});
   });
 
   for (const [what, src, want] of READ_SAMPLES)

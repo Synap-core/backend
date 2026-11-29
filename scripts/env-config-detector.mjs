@@ -13,7 +13,9 @@
  * WHAT IT READS: the TypeScript AST of each file (comments never count).
  * An env READ is any of:
  *  - `process.env.NAME`, `process.env["NAME"]`, `"NAME" in process.env`,
- *    `const { NAME } = process.env`;
+ *    `const { NAME } = process.env` (a `...rest` there is `<dynamic>`), with
+ *    `process.env` also spelled `process?.env`, `process["env"]`,
+ *    `globalThis.process.env` or a local bound by `const { env } = process`;
  *  - the same on an ENV ALIAS: a parameter whose default is `process.env`,
  *    a parameter typed `...ProcessEnv`, a parameter named `env` typed
  *    `Record<string, string | undefined>` (the injectable-env convention:
@@ -22,15 +24,18 @@
  *    const, a const object's property, every value of a const object or
  *    array it indexes or iterates, a `.map((n) => ...)` over a const array).
  *    What does not resolve counts as `<dynamic>`, so hiding a name never
- *    hides the read;
+ *    hides the read; `Object.keys|values|entries(process.env)` is
+ *    `<dynamic>` too;
  *  - a call of an ENV HELPER: a function that indexes the env with one of its
  *    own parameters (`intFromEnv(name)`, `positiveIntEnv(name)`,
  *    `budget(key)`, `envInt(env, name)`), or forwards one to another helper;
  *    each call counts the name it passes, the helper's own read counts
- *    nothing. Helpers are DERIVED, never listed; an exported helper is
- *    followed into every scanned file that imports it by name (`envInt` of
- *    `@synap/shared-utils` today).
- * Writes (`process.env.X = ...`, `delete process.env.X`) are not reads.
+ *    nothing. Helpers are DERIVED, never listed; a helper exported (by
+ *    modifier or by `export { f as g }`) is followed into every scanned file
+ *    that imports it by name (`envInt` of `@synap/shared-utils` today), and
+ *    the tripwire pins the set of exported helpers, so a new one is reviewed.
+ * Plain writes (`process.env.X = ...`, `delete process.env.X`) are not reads;
+ * `||=`, `??=` and `+=` are (they read the value first).
  *
  * WHAT COUNTS: a read whose name is in no ALLOW class below, or `<dynamic>`.
  * The classes are what STAYS in the env, each with its reason:
@@ -48,17 +53,29 @@
  *    reason per class; the tripwire turns a name read nowhere, listed twice
  *    or already schema-infra RED, so the list cannot rot.
  *
- * DOES NOT SEE (stated, measured 2026-11-29 at main b502b3c9): a whole
- * `process.env` handed to a function under a parameter that is not an alias
- * (none today: every receiver is typed `ProcessEnv` or named `env` and typed
- * `Record<string, string | undefined>`); a helper imported under a namespace
- * (`import * as u` then `u.envInt(...)`, none today); a name read from a
- * config object (`config.ai.model`) counts once where
- * `packages/core/src/config.ts` reads it, never at the use site; a value the
- * code caches at boot is counted like a value read per call (the inventory
- * document says which is which). A dynamic read counts once per name it
- * resolves to. Granularity is the (file, name) count: one read swapped for
- * another of the same name in the same file at a flat count stays green.
+ * DOES NOT SEE (stated, measured 2026-11-29 at main b502b3c9; a review
+ * grepped each form and found none in the scanned code today):
+ *  - a whole `process.env` handed to a function under a parameter that is
+ *    not an alias (another name, `NodeJS.Dict`, a destructured parameter, a
+ *    class field): every receiver today is typed `ProcessEnv` or named `env`
+ *    and typed `Record<string, string | undefined>`;
+ *  - a helper that is a class method or an object property: its own read is
+ *    `<dynamic>` and its calls count nothing (in a file with no `<dynamic>`
+ *    ceiling the new read is red; in `openai-compat.ts`, which has one, a new
+ *    one could hide);
+ *  - a helper imported under a namespace (`import * as u`) or as a default
+ *    import (a default-exported helper still shows in the exported set);
+ *  - `{ ...process.env }` (the copy handed to a child process), not counted;
+ *  - a nearer `const` does not shadow an outer function's parameter of the
+ *    same name; a key list imported from another file makes
+ *    `process.env[KEY]` `<dynamic>` (a pure refactor can turn it red);
+ *  - a name read from a config object (`config.ai.model`) counts once where
+ *    `packages/core/src/config.ts` reads it, never at the use site; a value
+ *    the code caches at boot is counted like a value read per call (the
+ *    inventory document says which is which).
+ * A dynamic read counts once per name it resolves to. Granularity is the
+ * (file, name) count: one read swapped for another of the same name in the
+ * same file at a flat count stays green.
  *
  * Self-contained apart from `typescript` (node: imports otherwise).
  */
@@ -68,8 +85,11 @@ import ts from "typescript";
 
 /**
  * Where the pod's runtime code lives, relative to the backend root:
- * `packages/<name>/src` for every package (DERIVED by listing `packages/`)
- * plus `apps/api/src`. A package joins the scan by existing.
+ * `packages/<name>/src` and `apps/<name>/src`, DERIVED by listing both
+ * folders: a package or app joins the scan by existing. Today that is 26
+ * packages and `apps/api/src`; `apps/pod-admin` has no `src` (a Next app with
+ * its own build-time env, out of scope here), nor do `packages/*\/scripts`
+ * (operator scripts outside the runtime). Only `.ts`/`.tsx` files are read.
  */
 export const EXCLUDED_PACKAGES = {
   "test-e2e":
@@ -77,17 +97,19 @@ export const EXCLUDED_PACKAGES = {
 };
 
 export function listRoots(repo) {
-  const pk = join(repo, "packages");
-  const roots = readdirSync(pk, { withFileTypes: true })
-    .filter(
-      (e) =>
+  const roots = [];
+  for (const top of ["packages", "apps"]) {
+    const dir = join(repo, top);
+    if (!existsSync(dir)) continue;
+    for (const e of readdirSync(dir, { withFileTypes: true }))
+      if (
         e.isDirectory() &&
-        !Object.hasOwn(EXCLUDED_PACKAGES, e.name) &&
-        existsSync(join(pk, e.name, "src"))
-    )
-    .map((e) => `packages/${e.name}/src`)
-    .sort();
-  return [...roots, "apps/api/src"];
+        !(top === "packages" && Object.hasOwn(EXCLUDED_PACKAGES, e.name)) &&
+        existsSync(join(dir, e.name, "src"))
+      )
+        roots.push(`${top}/${e.name}/src`);
+  }
+  return roots.sort();
 }
 
 const SKIP_DIRS = new Set([
@@ -217,12 +239,11 @@ export const ALLOW_CLASSES = {
     ],
   },
   topology: {
-    why: "deploy topology: which process this is, who it runs as and what it runs with; a setting cannot start, split or resize a container or a pool",
+    why: "deploy topology: which process this is, who it runs as, which runtime architecture it starts with and how big its pools are; a setting cannot start, split or resize a container or a pool",
     names: [
       "DB_DIALECT",
       "DB_IDLE_TIMEOUT",
       "DB_POOL_SIZE",
-      "ENABLE_OAUTH2",
       "LOCAL_MODE",
       "MCP_USER_ID",
       "PGBOSS_POOL_SIZE",
@@ -294,7 +315,7 @@ export const ALLOW_CLASSES = {
     ],
   },
   "security-floor": {
-    why: "a trust anchor or an operator floor a pod admin must not move from inside the pod (a stolen admin session could): it only ever tightens what the pod allows",
+    why: "a trust anchor or an escape hatch only the host's operator sets (signature checks, legacy plaintext, the pod shell, insecure dev transports): a pod admin, or a stolen admin session, must never move it from inside the pod",
     names: [
       "ALLOW_INSECURE_YJS",
       "SKIP_SECRET_VALIDATION",
@@ -364,15 +385,34 @@ const unwrap = (n) => {
   return n;
 };
 
-const isProcessEnv = (n) => {
+/** `process` or `globalThis.process`. */
+const isProcess = (n) => {
   n = unwrap(n);
+  if (!n) return false;
+  if (ts.isIdentifier(n)) return n.text === "process";
   return (
-    n &&
     ts.isPropertyAccessExpression(n) &&
     ts.isIdentifier(n.expression) &&
-    n.expression.text === "process" &&
-    n.name.text === "env"
+    n.expression.text === "globalThis" &&
+    n.name.text === "process"
   );
+};
+
+/** `process.env`, `process?.env`, `process["env"]`, `globalThis.process.env`. */
+const isProcessEnv = (n) => {
+  n = unwrap(n);
+  if (!n) return false;
+  if (ts.isPropertyAccessExpression(n))
+    return n.name.text === "env" && isProcess(n.expression);
+  if (ts.isElementAccessExpression(n)) {
+    const a = unwrap(n.argumentExpression);
+    return (
+      (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a)) &&
+      a.text === "env" &&
+      isProcess(n.expression)
+    );
+  }
+  return false;
 };
 
 const ITER_METHODS = new Set([
@@ -415,6 +455,26 @@ function fnName(fn) {
   return null;
 }
 
+/** Local name -> the names a file exports it under (`export { a as b }`, `export default a`). */
+function exportListNames(sf) {
+  const out = new Map();
+  const push = (local, exported) =>
+    out.set(local, [...(out.get(local) ?? []), exported]);
+  for (const st of sf.statements) {
+    if (
+      ts.isExportDeclaration(st) &&
+      !st.moduleSpecifier &&
+      st.exportClause &&
+      ts.isNamedExports(st.exportClause)
+    )
+      for (const el of st.exportClause.elements)
+        push((el.propertyName ?? el.name).text, el.name.text);
+    else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression))
+      push(st.expression.text, "default");
+  }
+  return out;
+}
+
 function isExported(fn) {
   const decl = ts.isFunctionDeclaration(fn) ? fn : fn.parent?.parent?.parent; // arrow -> VariableDeclaration -> List -> Statement
   return !!(
@@ -440,7 +500,20 @@ export function countEnvReads(fileName, text, external = new Map()) {
 
   // Every variable declaration, by name; `declOf` picks the one in scope.
   const declsByName = new Map();
+  const envBindings = new Set(); // `const { env } = process` (file-wide)
   const collect = (n) => {
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isObjectBindingPattern(n.name) &&
+      n.initializer &&
+      isProcess(n.initializer)
+    )
+      for (const el of n.name.elements)
+        if (
+          ts.isIdentifier(el.name) &&
+          (el.propertyName ?? el.name).getText(sf) === "env"
+        )
+          envBindings.add(el.name.text);
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
       const list = declsByName.get(n.name.text) ?? [];
       list.push(n);
@@ -611,17 +684,20 @@ export function countEnvReads(fileName, text, external = new Map()) {
 
   const isEnvObj = (n) => {
     n = unwrap(n);
-    return isProcessEnv(n) || (ts.isIdentifier(n) && isAlias(n));
+    return (
+      isProcessEnv(n) ||
+      (ts.isIdentifier(n) && (envBindings.has(n.text) || isAlias(n)))
+    );
   };
 
+  /** A plain write (`=`, `delete`); `||=`, `??=`, `+=` read the value too. */
   const isWriteTarget = (n) => {
     const p = n.parent;
     if (ts.isDeleteExpression(p)) return true;
     return (
       ts.isBinaryExpression(p) &&
       p.left === n &&
-      p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      p.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      p.operatorToken.kind === ts.SyntaxKind.EqualsToken
     );
   };
 
@@ -644,6 +720,7 @@ export function countEnvReads(fileName, text, external = new Map()) {
   // fixpoint, so `videoMax(name)` -> `envInt(env, name)` is a helper too).
   const helperFns = new Set();
   const exportedHelpers = {};
+  const exportList = exportListNames(sf);
   const markHelper = (arg) => {
     const { fn, index } = paramOf(arg);
     const name = fnName(fn);
@@ -651,6 +728,8 @@ export function countEnvReads(fileName, text, external = new Map()) {
     helpers.set(name, index);
     helperFns.add(fn);
     if (isExported(fn)) exportedHelpers[name] = index;
+    for (const exported of exportList.get(name) ?? [])
+      exportedHelpers[exported] = index;
     return true;
   };
   for (let changed = true, round = 0; changed && round < 6; round++) {
@@ -700,7 +779,10 @@ export function countEnvReads(fileName, text, external = new Map()) {
     ) {
       for (const el of n.name.elements) {
         const key = el.propertyName ?? el.name;
-        if (ts.isIdentifier(key) || ts.isStringLiteral(key)) add([key.text]);
+        if (el.dotDotDotToken)
+          add(["<dynamic>"]); // `...rest` takes every other name
+        else if (ts.isIdentifier(key) || ts.isStringLiteral(key))
+          add([key.text]);
         else add(["<dynamic>"]);
       }
     } else if (
@@ -710,6 +792,16 @@ export function countEnvReads(fileName, text, external = new Map()) {
     ) {
       const r = resolve(n.left);
       add(Array.isArray(r) ? r : ["<dynamic>"]);
+    } else if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      ts.isIdentifier(n.expression.expression) &&
+      n.expression.expression.text === "Object" &&
+      ["keys", "values", "entries"].includes(n.expression.name.text) &&
+      n.arguments[0] &&
+      isEnvObj(n.arguments[0])
+    ) {
+      add(["<dynamic>"]); // enumerating the env hides which names it reads
     } else if (
       ts.isCallExpression(n) &&
       ts.isIdentifier(n.expression) &&

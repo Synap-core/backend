@@ -2,7 +2,7 @@
   "generated": "2026-11-29",
   "how": "Per-file, per-name ceilings of product behaviour read from environment variables (scripts/env-config.tripwire.test.ts). A ceiling only falls; a (file, name) not listed is at 0. Move the value to pod_settings (env as a floor) and lower with ENV_CONFIG_UPDATE=1 (it never raises). Never hand-raise. Taken at main b502b3c99a, nothing migrated.",
   "label": "Product behaviour still read from the environment: move each to pod_settings with the env as a floor (founder, 29 Nov 2026: configurable without reloading the backend). Target total: 0.",
-  "total": 66,
+  "total": 67,
   "files": {
     "apps/api/src/startup-hooks.ts": {
       "N8N_EVENT_TYPES": 1
@@ -65,6 +65,9 @@
     },
     "packages/api/src/utils/hub-protocol-rate-limit.ts": {
       "RATE_LIMIT_MCP_MAX": 1
+    },
+    "packages/auth/src/ory-kratos.ts": {
+      "ENABLE_OAUTH2": 1
     },
     "packages/core/src/config.ts": {
       "AI_PROVIDER": 4,
