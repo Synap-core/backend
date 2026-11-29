@@ -758,3 +758,57 @@ export function documentReading(content: string): {
     hasMore: preview.truncated,
   };
 }
+
+/**
+ * A surface create that carries its body's text (a document's markdown, an
+ * HTML artifact's page), read as the object it makes: the document itself,
+ * named and kinded by the page header. Its diff listed the request's plumbing
+ * instead ("Body: document", "Spec: Content, Workspace ID", "Anchor: Job"),
+ * under a heading that repeated the title (founder, 29 Nov 2026). Null when
+ * the payload carries no text (a view, a cell): those keep the pod's diff.
+ */
+export function surfaceCreateRecord(
+  payload: unknown,
+  kind: string | null
+): ProposedRecord | null {
+  if (!payload || typeof payload !== "object") return null;
+  const { name, spec } = payload as { name?: unknown; spec?: unknown };
+  const content =
+    spec && typeof spec === "object"
+      ? (spec as { content?: unknown }).content
+      : undefined;
+  if (typeof content !== "string" || !content.trim()) return null;
+  return {
+    ref: "single",
+    title: typeof name === "string" && name.trim() ? name.trim() : null,
+    kind,
+    op: "create",
+    fields: [],
+    body: content,
+  };
+}
+
+/**
+ * A record without the fields that only point back at the object the
+ * proposal is about (`targetId`): an automation archive's "Automation ID →
+ * Generate report" named the automation a second time under its own title.
+ */
+export function withoutSelfRefs(
+  record: ProposedRecord,
+  targetId: string | null | undefined
+): ProposedRecord {
+  if (!targetId) return record;
+  const pointsHome = (v: RecordValue | null | undefined) =>
+    v?.kind === "ref" && v.id === targetId;
+  const fields = record.fields.filter(
+    (f) => !(pointsHome(f.after) || pointsHome(f.before))
+  );
+  return fields.length === record.fields.length
+    ? record
+    : { ...record, fields };
+}
+
+/** Whether an inline record has anything left to draw (fields or a body). */
+export function recordHasContent(record: ProposedRecord): boolean {
+  return record.fields.length > 0 || record.body !== undefined;
+}

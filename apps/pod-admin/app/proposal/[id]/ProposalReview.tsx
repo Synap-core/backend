@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { CardBody, CardHeader, Spinner } from "@heroui/react";
-import { ShieldCheck } from "lucide-react";
+import { resolveProposalAction } from "@synap-core/types/proposals";
 import { openIn } from "../../../lib/open-in";
 import { ExitLink } from "../../../lib/exit-link";
 import { statusPillFor } from "../../(admin)/components/status-tone";
@@ -11,6 +11,9 @@ import { trpc } from "../../../lib/trpc";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { proposalHeading } from "./proposal-heading";
+import { proposalSubjectKind } from "./proposal-subject-kind";
+import { changeBadge } from "./proposal-review-model";
+import { ProposalMark } from "./ProposalMark";
 import {
   isActionable,
   ProposalReviewBody,
@@ -124,26 +127,36 @@ export function ProposalReview({
      `p.proposalType` verbatim, so the highest-stakes page in the product, the
      one a stranger reaches from an email, greeted them with `entity.create`.
      That exact leak is named in .claude/rules/vocabulary.md. */
-  const { heading } = proposalHeading(p, p.request.data ?? p.data);
+  const payload = p.request.data ?? p.data;
+  // The header names the object once: its glyph says the kind, the badge the
+  // change, the title the verb and the name (founder, 29 Nov 2026).
+  const { title } = proposalHeading(p, payload);
+  const subjectKind = proposalSubjectKind(
+    { targetType: String(p.targetType ?? "") },
+    payload
+  );
+  const badge = changeBadge(
+    resolveProposalAction({ proposalType: p.proposalType, data: p.data })
+  );
 
   return shell(
     <>
-      <CardHeader className="flex items-start justify-between gap-3 px-7 pb-0 pt-7">
-        <div className="flex min-w-0 items-start gap-3">
-          <span
-            aria-hidden
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-inset ring-primary/20"
-          >
-            <ShieldCheck className="h-5 w-5" strokeWidth={2} />
-          </span>
+      {/* One row, centred on one line: the mark, the title, the status. */}
+      <CardHeader className="flex items-center justify-between gap-3 px-7 pb-0 pt-7">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <ProposalMark kind={subjectKind} badge={badge} />
           <h1 className="min-w-0 break-words font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
-            {heading}
+            {title}
           </h1>
         </div>
         {/* The one status door (`statusPillFor`): the tone every console
             pill and app chip paints `status` with, never a table of this
             page's own (it painted `rejected` red, `approval_failed` amber). */}
-        {statusPill && <StoryStatusMark status={status} at={statusAt} />}
+        {statusPill && (
+          <span className="shrink-0">
+            <StoryStatusMark status={status} at={statusAt} />
+          </span>
+        )}
       </CardHeader>
 
       {/* Clips nothing, so the decision bar pins to the window. */}

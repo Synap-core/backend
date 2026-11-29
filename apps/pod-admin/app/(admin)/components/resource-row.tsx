@@ -178,15 +178,19 @@ export function ResourceRowEmpty({
 
 export function ResourceRowError({
   message,
+  hint,
   onRetry,
 }: {
   message: string;
+  /** Under the message, before Retry: what failed, in quieter words. */
+  hint?: ReactNode;
   onRetry?: () => void;
 }) {
   const t = useT(CATALOGS);
   return (
     <div className="flex flex-col items-center gap-2 px-3 py-8">
       <p className="text-[12.5px] text-status-down">{message}</p>
+      {hint}
       {onRetry && (
         <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
           {t("retry")}

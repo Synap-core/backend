@@ -558,12 +558,16 @@ async function gate(
 /** What the gate and the approval read: the edge and its metadata. */
 function attachData(
   title: string,
+  name: string | null,
   anchor: SurfaceAnchor,
   surface: SurfaceRef,
   meta: { slot?: string | null; label?: string | null; position?: number }
 ): Record<string, unknown> {
   return {
     title,
+    // The surface's own name: what the proposal is titled by (`title` is the
+    // door's sentence, never a name: `resolveProposalTargetName`).
+    ...(name ? { name } : {}),
     anchor,
     surface,
     ...(meta.slot ? { slot: meta.slot } : {}),
@@ -594,16 +598,17 @@ export async function attachSurface(
     actor.userId
   );
   if (!("ok" in valid)) return valid;
+  const name = await surfaceTitle(input.surface);
   const title = buildObjectActionTitle({
     action: "attach",
     objectKind: input.surface.type,
-    objectName: await surfaceTitle(input.surface),
+    objectName: name,
   });
   const g = await gate(
     actor,
     "attach",
     valid.workspaceId,
-    attachData(title, input.anchor, input.surface, input)
+    attachData(title, name, input.anchor, input.surface, input)
   );
   if (!g.go) return g.result;
   const written = await insertAttachment({
@@ -646,16 +651,17 @@ export async function detachSurface(
     .limit(1);
   // Nothing to take off: no proposal for a no-op.
   if (!existing) return { status: "absent" };
+  const name = await surfaceTitle(input.surface);
   const title = buildObjectActionTitle({
     action: "detach",
     objectKind: input.surface.type,
-    objectName: await surfaceTitle(input.surface),
+    objectName: name,
   });
   const g = await gate(
     actor,
     "detach",
     valid.workspaceId,
-    attachData(title, input.anchor, input.surface, {})
+    attachData(title, name, input.anchor, input.surface, {})
   );
   if (!g.go) return g.result as SurfaceDenied | DetachSurfaceResult;
   const removed = await deleteAttachment({

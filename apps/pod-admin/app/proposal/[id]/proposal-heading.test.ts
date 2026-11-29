@@ -195,3 +195,75 @@ describe("the card of a v2 app approval (W3d contract v1.2)", () => {
     expect(text).toContain("Launch");
   });
 });
+
+/*
+ * Founder dogfood, 29 Nov 2026 (decision 7d6a2dcf): the header draws the
+ * object's kind as its glyph, so its title is the verb and the name; the
+ * sentence (`heading`) keeps the kind for the places with no glyph.
+ */
+describe("the heading names the object once", () => {
+  it("a surface create says what it makes, by the payload's name", () => {
+    const h = proposalHeading(
+      {
+        targetType: "surface",
+        // The sentence a row filed before the backend fix stored as its name.
+        targetName:
+          'Create Document "Content Studio audit + shared read layer plan"',
+        proposalType: "create",
+      },
+      {
+        title:
+          'Create Document "Content Studio audit + shared read layer plan"',
+        name: "Content Studio audit + shared read layer plan",
+        body: "document",
+      }
+    );
+    expect(h.heading).toBe(
+      'Create Document "Content Studio audit + shared read layer plan"'
+    );
+    expect(h.title).toBe(
+      'Create "Content Studio audit + shared read layer plan"'
+    );
+    expect(h.heading).not.toMatch(/Surface/);
+  });
+
+  it("an automation archive names its automation from the pod's ref", () => {
+    const id = "4f0c2a1e-1d2b-4c3d-8e9f-0a1b2c3d4e5f";
+    const h = proposalHeading(
+      {
+        targetType: "automation",
+        targetId: id,
+        targetName: null,
+        proposalType: "archive",
+        objectRefs: {
+          automationId: { id, kind: "automation", name: "Generate report" },
+        },
+      },
+      { automationId: id }
+    );
+    expect(h.title).toBe('Archive "Generate report"');
+    expect(h.heading).toBe('Archive Automation "Generate report"');
+  });
+
+  it("with no name the kind stays written: the only identity left", () => {
+    const h = proposalHeading(
+      { targetType: "automation", targetName: null, proposalType: "archive" },
+      {}
+    );
+    expect(h.title).toBe("Archive Automation");
+    expect(h.title).toBe(h.heading);
+  });
+
+  it("a special heading (a tool run) is its own title", () => {
+    const h = proposalHeading(
+      {
+        targetType: "capability",
+        targetName: null,
+        proposalType: "capability.run",
+        review: { toolRun: { action: "Create server", parameters: [] } },
+      },
+      {}
+    );
+    expect(h.title).toBe("Create server");
+  });
+});

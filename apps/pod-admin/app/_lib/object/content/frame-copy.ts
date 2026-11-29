@@ -36,6 +36,23 @@ export const en = {
   "renderer.notInstalled": "Synap’s renderers aren’t on this pod.",
   "renderer.failed":
     "{subject, select, view {Couldn’t draw this view} entity {Couldn’t draw this record} other {Couldn’t draw this}}",
+  // Which step of a draw failed (`draw-failure.ts`): one quiet line under
+  // `renderer.failed`; the pod's code, status or the frame's words go in
+  // Details, never in the line.
+  "renderer.failed.step.resolve": "Couldn’t read which renderer draws this.",
+  "renderer.failed.step.cell": "Couldn’t load this renderer’s code.",
+  "renderer.failed.step.modules": "Couldn’t load the renderer’s shared parts.",
+  "renderer.failed.step.start":
+    "The renderer didn’t start within {seconds} seconds.",
+  "renderer.failed.step.stopped": "The renderer stopped.",
+  "renderer.failed.details": "Details",
+  "renderer.failed.detail.code": "Error code",
+  "renderer.failed.detail.status": "HTTP status",
+  "renderer.failed.detail.message": "Its message",
+  "renderer.failed.detail.attempts": "Tries",
+  "renderer.failed.detail.unusable":
+    "The pod answered, but not in a shape this page can use.",
+  "renderer.declined.line": "This renderer doesn’t draw this.",
   "renderer.partly": "Showing the default: couldn’t read this kind’s choice.",
   "renderer.needsKit": "This needs parts this pod doesn’t have.",
   "renderer.refused.mark": "Not drawn",
@@ -72,6 +89,23 @@ export const fr: Catalog<typeof en> = {
     "Les moteurs d’affichage de Synap ne sont pas sur ce pod.",
   "renderer.failed":
     "{subject, select, view {Impossible d’afficher cette vue} entity {Impossible d’afficher cette fiche} other {Impossible d’afficher cet élément}}",
+  "renderer.failed.step.resolve":
+    "Impossible de savoir quel moteur d’affichage dessine cet élément.",
+  "renderer.failed.step.cell":
+    "Impossible de charger le code de ce moteur d’affichage.",
+  "renderer.failed.step.modules":
+    "Impossible de charger les parties communes du moteur d’affichage.",
+  "renderer.failed.step.start":
+    "Le moteur d’affichage n’a pas démarré en {seconds} secondes.",
+  "renderer.failed.step.stopped": "Le moteur d’affichage s’est arrêté.",
+  "renderer.failed.details": "Détails",
+  "renderer.failed.detail.code": "Code d’erreur",
+  "renderer.failed.detail.status": "Statut HTTP",
+  "renderer.failed.detail.message": "Son message",
+  "renderer.failed.detail.attempts": "Essais",
+  "renderer.failed.detail.unusable":
+    "Le pod a répondu, mais sous une forme que cette page ne peut pas utiliser.",
+  "renderer.declined.line": "Ce moteur d’affichage ne dessine pas cet élément.",
   "renderer.partly":
     "Affichage par défaut : le choix de ce type n’a pas pu être lu.",
   "renderer.needsKit":

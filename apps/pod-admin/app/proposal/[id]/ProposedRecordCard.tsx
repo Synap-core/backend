@@ -275,9 +275,18 @@ export function ProposedRecordCard({
   record,
   media,
   mediaAlt,
+  inline = false,
   children,
 }: {
   record: ProposedRecord;
+  /**
+   * The record IS the proposal's one object: drawn on the page's own surface,
+   * with no box and no heading of its own, since the page header already
+   * names it and draws its kind (page-grammar §8, "One surface per level";
+   * founder, 29 Nov 2026: a card inside the card repeated the title). Several
+   * records keep one section each, so a reader can tell them apart.
+   */
+  inline?: boolean;
   /** The record's image (an upload waiting for approval), drawn as a thumbnail. */
   media?: MediaRef | null;
   /** The image's name for someone who cannot see it (`mediaAlt`). */
@@ -295,30 +304,38 @@ export function ProposedRecordCard({
 
   return (
     <section
-      aria-label={title}
+      // Inline, the page's own heading names it: no second (or "Untitled") name.
+      aria-label={inline ? undefined : title}
       data-proposed-record={record.ref}
-      className="flex flex-col gap-3 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
+      data-record-inline={inline ? "" : undefined}
+      className={
+        inline
+          ? "flex flex-col gap-3"
+          : "flex flex-col gap-3 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
+      }
     >
-      <header className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
-        <h2
-          className={`min-w-0 break-words font-heading text-[17px] font-medium leading-snug text-foreground ${
-            record.op === "delete"
-              ? "line-through decoration-foreground/40"
-              : ""
-          }`}
-        >
-          {title}
-        </h2>
-        {record.kind && KindIcon && (
-          <span
-            data-record-kind=""
-            className="inline-flex items-center gap-1 text-[12px] text-foreground/70"
+      {!inline && (
+        <header className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <h2
+            className={`min-w-0 break-words font-heading text-[17px] font-medium leading-snug text-foreground ${
+              record.op === "delete"
+                ? "line-through decoration-foreground/40"
+                : ""
+            }`}
           >
-            <KindIcon aria-hidden className="h-3.5 w-3.5" />
-            {kindLabel(record.kind)}
-          </span>
-        )}
-      </header>
+            {title}
+          </h2>
+          {record.kind && KindIcon && (
+            <span
+              data-record-kind=""
+              className="inline-flex items-center gap-1 text-[12px] text-foreground/70"
+            >
+              <KindIcon aria-hidden className="h-3.5 w-3.5" />
+              {kindLabel(record.kind)}
+            </span>
+          )}
+        </header>
+      )}
       {media && (
         <MediaView
           media={media}

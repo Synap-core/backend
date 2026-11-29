@@ -11,6 +11,13 @@
  * admin also reads there, in one line, that the renderers are not on this
  * pod. `views.get` re-checks access server-side; the frame reads through
  * the same floored doors.
+ *
+ * A drawing that fails (its code, the shared parts, a frame that never
+ * starts or stops) stays in the reader: `drawn` is what the resolution
+ * picked, so the layout does not jump when a frame fails late. The failure
+ * names its step, and the hand-off card sits under it, so the way to the app
+ * is on the page at every width (finding 43a76bdd). A cell that declines
+ * this view draws the hand-off card alone, never a failure.
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
