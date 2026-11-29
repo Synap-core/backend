@@ -41,6 +41,7 @@ import {
   setSessionStatus,
   onlyOpenPullRequestsWhere,
   sessionLastAgentWorkSql,
+  sessionHeldOnAiWhere,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -215,6 +216,10 @@ export const SESSION_IS_STALE = and(
   // for an orchestrator's plan-approval, asleep on its own ask) is waiting,
   // not idle.
   drizzleSql`NOT ${focusSessionHoldWaitsWhere()}`,
+  // A session held on AI (its run's AI turn was refused: out of credits, the
+  // AI budget paused...) waits for AI to come back, not idle: a payer's wait
+  // has no end the pod sets (founder decision 3, AI credits wave).
+  drizzleSql`NOT ${sessionHeldOnAiWhere(focusSessions.id)}`,
   // An open import waits on the person (curating can take days): its
   // `importCuration.phase` is the liveness signal, not `updatedAt`. A LIBRARY
   // run ("Kept from <device>, <day>") is not a curation: it is done once its
