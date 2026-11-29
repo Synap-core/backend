@@ -27622,8 +27622,6 @@ export interface AgentMoveTargets {
 		name: string;
 	} | null;
 	computers: Array<{
-		id: string;
-		name: string;
 		/**
 		 * The agent already in its place there (same engine, OS user and job),
 		 * so a move there is refused (TAKEN) unless it takes a job; null = free.
@@ -27632,6 +27630,8 @@ export interface AgentMoveTargets {
 			id: string;
 			name: string | null;
 		} | null;
+		id: string;
+		name: string;
 	}>;
 }
 export type PresenceMode = "enforce" | "report";
