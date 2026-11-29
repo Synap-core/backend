@@ -133,16 +133,19 @@ describe("tripwire: every key-reachable tRPC mutation is classified (S7)", () =>
     ).toEqual([]);
   });
 
-  it("the access doors are SESSION doors: served, and never key-reachable (Access P1)", () => {
-    // `access.forHolder` reads and `access.change` reshapes any holder's
-    // access: a key or an agent never reaches them, so they need no row here
-    // and must never gain the key middleware.
+  it("the access doors are SESSION doors: served, and never key-reachable (Access P1, P4)", () => {
+    // `access.forHolder` reads, `access.list` reads every holder's and
+    // `access.change` reshapes any holder's access: a key or an agent never
+    // reaches them, so they need no row here and must never gain the key
+    // middleware.
     const served = new Set(
       procs(coreRouter as unknown as AnyRouter).map(([n]) => n)
     );
     expect(served.has("access.forHolder")).toBe(true);
     expect(served.has("access.change")).toBe(true);
+    expect(served.has("access.list")).toBe(true);
     expect(live.queries.has("access.forHolder")).toBe(false);
+    expect(live.queries.has("access.list")).toBe(false);
     expect(live.mutations.has("access.change")).toBe(false);
     expect("access.change" in TRPC_KEY_MUTATION_DOORS).toBe(false);
     // Access P3: the requests are decided by a person, never by a key (an

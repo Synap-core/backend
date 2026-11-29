@@ -25,6 +25,7 @@ import {
   getAccessRequest,
   listAccessRequests,
 } from "../services/access-requests/requests.js";
+import { viewerLocale } from "../services/access-reading.js";
 import { AreaLevelsSchema, assertSignedIn } from "./access-shared.js";
 
 export const accessRequestsRouter = router({
@@ -68,6 +69,7 @@ export const accessRequestsRouter = router({
         actorId: ctx.userId,
         levels: input.levels,
         raiseComputer: input.raiseComputer,
+        locale: await viewerLocale(ctx.userId),
       });
     }),
 

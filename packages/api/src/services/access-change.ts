@@ -48,6 +48,7 @@ import {
   type AreaLevel,
   type KeyAccessGrant,
 } from "@synap-core/types/grants";
+import type { Locale } from "@synap-core/types/i18n";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { assertAgentCapabilities } from "./agent-capabilities-check.js";
 import { applyAgentCapabilities } from "./agent-identity-service.js";
@@ -215,6 +216,8 @@ export async function changeHolderAccess(args: {
   change: AccessChangeInput;
   actorId: string;
   now?: number;
+  /** The actor's language, for the reading returned after the change. */
+  locale?: Locale;
 }): Promise<AccessChangeResult> {
   const now = args.now ?? Date.now();
   const { actorId, change } = args;
@@ -390,7 +393,8 @@ export async function changeHolderAccess(args: {
     }
   }
 
-  const after = (await loadHolderAccess(args.ref, actorId, now)).reading;
+  const after = (await loadHolderAccess(args.ref, actorId, now, args.locale))
+    .reading;
   return {
     status: "applied",
     proposalId: null,

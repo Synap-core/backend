@@ -405,17 +405,6 @@ export interface ReconsentView {
 	/** The v2 pre-fill, clamped to what the person may give now. */
 	readonly proposed: NamedAppAccess;
 }
-/** One requested permission, as the Review page and "Refused lately" draw it. */
-export interface RequestLine {
-	readonly permission: string;
-	/** The area it belongs to; null = a subject no area names. */
-	readonly area: AccessAreaId | null;
-	/** The level it needs in that area: see (a read), change, full (delete, a gate verb). */
-	readonly level: Exclude<AreaLevel, "none">;
-	/** Its subject and kind, for a surface to name ("Agents", "Notes"). */
-	readonly subject: string;
-	readonly kind: string | null;
-}
 declare const PROVIDE_SECRET_USES: readonly [
 	"once",
 	"session"
@@ -4349,257 +4338,6 @@ export type DeviceRecommendationReason =
  | "other-seat"
 /** Nothing on this computer matches. */
  | "new";
-/** Who filed it: a refusal the pod recorded, or the agent asking. */
-export type AccessRequestFiledBy = "agent" | "refusal";
-declare const accessRequests: import("drizzle-orm/pg-core").PgTableWithColumns<{
-	columns: {
-		apiKeyId: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgUUID";
-			data: string;
-			dataType: "string";
-			driverParam: string;
-			enumValues: undefined;
-			generated: undefined;
-			hasDefault: false;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "api_key_id";
-			notNull: true;
-			tableName: "access_requests";
-		}, {}, {}>;
-		createdAt: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgTimestamp";
-			data: Date;
-			dataType: "date";
-			driverParam: string;
-			enumValues: undefined;
-			generated: undefined;
-			hasDefault: true;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "created_at";
-			notNull: true;
-			tableName: "access_requests";
-		}, {}, {}>;
-		decidedAt: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgTimestamp";
-			data: Date;
-			dataType: "date";
-			driverParam: string;
-			enumValues: undefined;
-			generated: undefined;
-			hasDefault: false;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "decided_at";
-			notNull: false;
-			tableName: "access_requests";
-		}, {}, {}>;
-		decidedByUserId: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgText";
-			data: string;
-			dataType: "string";
-			driverParam: string;
-			enumValues: [
-				string,
-				...string[]
-			];
-			generated: undefined;
-			hasDefault: false;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "decided_by_user_id";
-			notNull: false;
-			tableName: "access_requests";
-		}, {}, {}>;
-		filedBy: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgText";
-			data: AccessRequestFiledBy;
-			dataType: "string";
-			driverParam: string;
-			enumValues: [
-				string,
-				...string[]
-			];
-			generated: undefined;
-			hasDefault: true;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "filed_by";
-			notNull: true;
-			tableName: "access_requests";
-		}, {}, {
-			$type: AccessRequestFiledBy;
-		}>;
-		id: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgUUID";
-			data: string;
-			dataType: "string";
-			driverParam: string;
-			enumValues: undefined;
-			generated: undefined;
-			hasDefault: true;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: true;
-			name: "id";
-			notNull: true;
-			tableName: "access_requests";
-		}, {}, {}>;
-		permissions: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: import("drizzle-orm").Column<{
-				baseColumn: never;
-				columnType: "PgText";
-				data: string;
-				dataType: "string";
-				driverParam: string;
-				enumValues: [
-					string,
-					...string[]
-				];
-				generated: undefined;
-				hasDefault: false;
-				hasRuntimeDefault: false;
-				identity: undefined;
-				isAutoincrement: false;
-				isPrimaryKey: false;
-				name: "permissions";
-				notNull: false;
-				tableName: "access_requests";
-			}, {}, {}>;
-			columnType: "PgArray";
-			data: string[];
-			dataType: "array";
-			driverParam: string | string[];
-			enumValues: [
-				string,
-				...string[]
-			];
-			generated: undefined;
-			hasDefault: true;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "permissions";
-			notNull: true;
-			tableName: "access_requests";
-		}, {}, {
-			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
-				columnType: "PgText";
-				data: string;
-				dataType: "string";
-				driverParam: string;
-				enumValues: [
-					string,
-					...string[]
-				];
-				name: "permissions";
-			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
-			size: undefined;
-		}>;
-		reason: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgText";
-			data: string;
-			dataType: "string";
-			driverParam: string;
-			enumValues: [
-				string,
-				...string[]
-			];
-			generated: undefined;
-			hasDefault: false;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "reason";
-			notNull: false;
-			tableName: "access_requests";
-		}, {}, {}>;
-		status: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgText";
-			data: "allowed" | "dismissed" | "open";
-			dataType: "string";
-			driverParam: string;
-			enumValues: [
-				string,
-				...string[]
-			];
-			generated: undefined;
-			hasDefault: true;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "status";
-			notNull: true;
-			tableName: "access_requests";
-		}, {}, {
-			$type: "allowed" | "dismissed" | "open";
-		}>;
-		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgTimestamp";
-			data: Date;
-			dataType: "date";
-			driverParam: string;
-			enumValues: undefined;
-			generated: undefined;
-			hasDefault: true;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "updated_at";
-			notNull: true;
-			tableName: "access_requests";
-		}, {}, {}>;
-		userId: import("drizzle-orm/pg-core").PgColumn<{
-			baseColumn: never;
-			columnType: "PgText";
-			data: string;
-			dataType: "string";
-			driverParam: string;
-			enumValues: [
-				string,
-				...string[]
-			];
-			generated: undefined;
-			hasDefault: false;
-			hasRuntimeDefault: false;
-			identity: undefined;
-			isAutoincrement: false;
-			isPrimaryKey: false;
-			name: "user_id";
-			notNull: true;
-			tableName: "access_requests";
-		}, {}, {}>;
-	};
-	dialect: "pg";
-	name: "access_requests";
-	schema: undefined;
-}>;
-export type AccessRequestRow = typeof accessRequests.$inferSelect;
 /** One `synap_requests` entry that lists its kinds (F4), as declared. */
 export interface RequestedKindGroup {
 	/** The every-kind permission it names (`entity.read`, `entity.create`…). */
@@ -21268,6 +21006,25 @@ export interface AccessReading {
 	readonly mayChange: boolean;
 	readonly changeDoor: AccessChangeDoor;
 }
+/** One holder of the pod and what it can do, for the global page. */
+export interface AccessListHolder {
+	readonly kind: AccessHolderKind;
+	readonly id: string;
+	readonly name: string;
+	readonly state: HolderAccess["state"];
+	readonly sentence: string;
+	readonly areas: readonly AreaAccess[];
+	/** A hosted agent's computer, a device's machine user; else null. */
+	readonly computerId: string | null;
+}
+export interface AccessList {
+	readonly holders: readonly AccessListHolder[];
+	/** The pod's spaces by name, for "in Sales" beside an area. */
+	readonly spaces: readonly {
+		readonly id: string;
+		readonly name: string;
+	}[];
+}
 export type AreaLevelInput = Partial<Record<AccessAreaId, AreaLevel>>;
 export interface AccessChangeResult {
 	readonly status: "applied" | "proposed";
@@ -21289,84 +21046,6 @@ export interface AccessChangeResult {
 	} | null;
 	/** The reading after the change (before it, when proposed). */
 	readonly access: AccessReading;
-}
-/** The key's principal, as the holder a surface opens. */
-export interface AccessRequestHolder {
-	readonly kind: "agent" | "computer" | "member";
-	readonly id: string;
-	readonly name: string;
-}
-/** What Allow would do, said before it is done. */
-export interface AccessRequestPreview {
-	/** The editor's change keys (`access.editor.change.*`), ceiling included. */
-	readonly described: readonly AccessChangeLine[];
-	/** The computer's limit that must rise with it; null = it already allows. */
-	readonly ceilingRaise: {
-		readonly computer: AccessSource;
-		readonly levels: AreaLevelInput;
-	} | null;
-	/** The key's areas after Allow ("Allow less…" starts from these). */
-	readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
-}
-export interface AccessRequestView {
-	readonly id: string;
-	readonly status: AccessRequestRow["status"];
-	readonly filedBy: AccessRequestRow["filedBy"];
-	/** The agent's own words (content). */
-	readonly reason: string | null;
-	readonly createdAt: string;
-	readonly updatedAt: string;
-	readonly decidedAt: string | null;
-	readonly key: {
-		/** Revoked, switched off or expired: it cannot be allowed. */
-		readonly ended: boolean;
-		readonly id: string;
-		readonly name: string;
-	};
-	readonly holder: AccessRequestHolder;
-	/** What it asks, each with its area and level. */
-	readonly lines: readonly RequestLine[];
-	/** What the key still lacks of it now (empty = already allowed). */
-	readonly missing: readonly string[];
-	/** Its evidence: the refusals of these permissions on this key. */
-	readonly refusals: {
-		readonly count: number;
-		readonly doors: readonly string[];
-		readonly firstSeenAt: string;
-		readonly lastSeenAt: string;
-	} | null;
-	/** null when there is nothing to allow (ended, already allowed, decided). */
-	readonly preview: AccessRequestPreview | null;
-}
-export interface AllowAccessRequestResult {
-	/** applied: the key widened; already: it held it all; proposed: nothing changed yet. */
-	readonly status: "already" | "applied" | "proposed";
-	readonly change: AccessChangeResult | null;
-	readonly request: AccessRequestView;
-}
-/** One line of "Refused lately". */
-export interface RefusedLatelyRow {
-	readonly id: string;
-	readonly key: {
-		readonly id: string;
-		readonly name: string;
-	};
-	readonly lines: readonly RequestLine[];
-	/** What the key still lacks of it (a refusal since allowed is not listed). */
-	readonly missing: readonly string[];
-	readonly count: number;
-	readonly firstSeenAt: string;
-	readonly lastSeenAt: string;
-	readonly door: string;
-	/** The key's open request, the row's Allow and its door; null = none open. */
-	readonly requestId: string | null;
-}
-/** An open request as a needs-you row reads it (no per-row reading). */
-export interface OpenAccessRequestRow {
-	readonly id: string;
-	readonly keyName: string;
-	readonly holderName: string | null;
-	readonly updatedAt: Date;
 }
 export interface QueueHealth {
 	failed: number;
@@ -32291,115 +31970,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: AccessReading;
 		}>;
-		refused: import("@trpc/server").TRPCQueryProcedure<{
+		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
-				holder: {
-					id: string;
-					kind: "agent" | "app" | "computer" | "device" | "key" | "member";
-				};
-			};
+				kind?: "agent" | "app" | "computer" | "device" | "key" | "member" | undefined;
+			} | undefined;
 			meta: object;
-			output: RefusedLatelyRow[];
+			output: AccessList;
 		}>;
-		requests: import("@trpc/server").TRPCBuiltRouter<{
-			ctx: Context;
-			errorShape: {
-				code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
-				data: {
-					candidates?: {
-						id: string;
-						title: string | null;
-						type: string;
-					}[] | undefined;
-					captureQuestionStatus?: string | undefined;
-					causeUrl?: string | undefined;
-					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
-					currentStatus?: string | null;
-					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
-					expectedStatus?: string | null;
-					fieldErrors?: FieldErrors;
-					httpStatus: number;
-					opRef?: string | undefined;
-					path?: string;
-					pendingProposalId?: string | undefined;
-					proposalId?: string | undefined;
-					reasonCode?: string;
-					stack?: string;
-				};
-				message: string;
-			};
-			meta: object;
-			transformer: true;
-		}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-			allow: import("@trpc/server").TRPCMutationProcedure<{
-				input: {
-					id: string;
-					levels?: {
-						activity?: "change" | "full" | "none" | "see" | undefined;
-						agents?: "change" | "full" | "none" | "see" | undefined;
-						content?: "change" | "full" | "none" | "see" | undefined;
-						records?: "change" | "full" | "none" | "see" | undefined;
-						schema?: "change" | "full" | "none" | "see" | undefined;
-						secrets?: "change" | "full" | "none" | "see" | undefined;
-						work?: "change" | "full" | "none" | "see" | undefined;
-					} | undefined;
-					presence?: {
-						challengeId: string;
-						keyId: string;
-						kind: "device_key";
-						signature: string;
-					} | {
-						challengeId: string;
-						credential: {
-							authenticatorAttachment?: string | null | undefined;
-							clientExtensionResults?: Record<string, unknown> | undefined;
-							id: string;
-							rawId: string;
-							response: {
-								authenticatorData: string;
-								clientDataJSON: string;
-								signature: string;
-								userHandle?: string | null | undefined;
-							};
-							type: "public-key";
-						};
-						kind: "passkey";
-					} | {
-						challengeId: string;
-						code: string;
-						kind: "totp";
-					} | {
-						challengeId: string;
-						code: string;
-						kind: "recovery_code";
-					} | undefined;
-					raiseComputer?: boolean | undefined;
-				};
-				meta: object;
-				output: AllowAccessRequestResult;
-			}>;
-			dismiss: import("@trpc/server").TRPCMutationProcedure<{
-				input: {
-					id: string;
-				};
-				meta: object;
-				output: AccessRequestView;
-			}>;
-			get: import("@trpc/server").TRPCQueryProcedure<{
-				input: {
-					id: string;
-				};
-				meta: object;
-				output: AccessRequestView;
-			}>;
-			list: import("@trpc/server").TRPCQueryProcedure<{
-				input: {
-					status?: "all" | "open" | undefined;
-				} | undefined;
-				meta: object;
-				output: AccessRequestView[];
-			}>;
-		}>>;
 	}>>;
 	activity: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
@@ -56375,7 +55952,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -61562,7 +61139,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						issuers: PendingIssuerSignalInput[];
 						keys: PendingKeyRequestSignalInput[];
 						landed: LandedNeedSignalInput[];
-						widen: OpenAccessRequestRow[];
 					};
 					accessRequestsTruncated: boolean;
 					allNotifications: (NotificationSignalInput & {

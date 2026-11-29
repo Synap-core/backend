@@ -104,6 +104,36 @@ export async function getPodAdminRole(
 }
 
 /**
+ * Every pod admin's role in ONE read (the batched twin of
+ * {@link getPodAdminRole}, same rule: owner or admin of the live `pod-admin`
+ * system workspace) — for a door that reads many people at once ("Who can do
+ * what", `access.list`). A person absent from the map is not a pod admin; a
+ * FAILED read throws.
+ */
+export async function podAdminRolesOf(): Promise<Map<string, PodAdminRole>> {
+  const out = new Map<string, PodAdminRole>();
+  const podAdminWorkspace = await db.query.workspaces.findFirst({
+    where: and(
+      eq(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG),
+      isNull(workspaces.archivedAt)
+    ),
+    columns: { id: true },
+  });
+  if (!podAdminWorkspace) return out;
+  const rows = await db
+    .select({ userId: workspaceMembers.userId, role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
+        inArray(workspaceMembers.role, [...POD_ADMIN_ROLES])
+      )
+    );
+  for (const r of rows) out.set(r.userId, r.role as PodAdminRole);
+  return out;
+}
+
+/**
  * Does `target`'s pod-admin role outrank `actor`'s? The owner outranks an
  * admin, an admin outranks everyone else. A pod admin may not act on the
  * account of someone above them (e.g. unlink the owner's sign-in).

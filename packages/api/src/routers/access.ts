@@ -8,6 +8,9 @@
  *  - `change({holder, change})`: ONE facade over the writers that already
  *    exist (`services/access-change.ts`): a key's grants, an agent's limits
  *    and keys, a computer's keys; an app is changed on its own page.
+ *  - `list({kind?})`: EVERY holder of the pod and its areas, for "Who can do
+ *    what" (Access P4): the owner or a pod admin only, batched
+ *    (`listHolderAccess`: one read per store, never one per holder).
  *
  *  - `refused({holder})` (P3): "Refused lately", what the holder's keys were
  *    refused in the last two weeks and still lack, each with its key's open
@@ -22,14 +25,25 @@
  * key-reachable; the S7 tripwire pins it). An agent files a request through
  * the MCP tool `synap_request_access`, never here. `change` and
  * `requests.allow` widen credentials, so they are credential doors with a
- * proof of presence (`SENSITIVE_ACTIONS`).
+ * proof of presence (`SENSITIVE_ACTIONS`). Every reading is worded in the
+ * viewer's language (`viewerLocale`).
  */
 
 import { z } from "zod";
-import { credentialProcedure, protectedProcedure, router } from "../trpc.js";
+import {
+  credentialProcedure,
+  podAdminProcedure,
+  protectedProcedure,
+  router,
+} from "../trpc.js";
 import { presenceInput } from "../utils/presence-input.js";
 import { GrantInputSchema } from "../services/key-grant.js";
-import { loadHolderAccess } from "../services/access-reading.js";
+import {
+  HOLDER_KINDS,
+  listHolderAccess,
+  loadHolderAccess,
+  viewerLocale,
+} from "../services/access-reading.js";
 import { changeHolderAccess } from "../services/access-change.js";
 import { refusedLately } from "../services/access-requests/requests.js";
 import {
@@ -63,7 +77,24 @@ export const accessRouter = router({
     .input(HolderRefSchema)
     .query(async ({ ctx, input }) => {
       assertSignedIn(ctx);
-      return (await loadHolderAccess(input, ctx.userId)).reading;
+      const locale = await viewerLocale(ctx.userId);
+      return (await loadHolderAccess(input, ctx.userId, Date.now(), locale))
+        .reading;
+    }),
+
+  /**
+   * Every holder of the pod (agents, computers, devices through their
+   * computer, people's keys, apps, members) with every area at None / See /
+   * Change / Full and its source: the rows of "Who can do what". `kind`
+   * narrows to one type. The owner or a pod admin only (FORBIDDEN otherwise);
+   * signed in, never a key or an agent.
+   */
+  list: podAdminProcedure
+    .input(z.object({ kind: z.enum(HOLDER_KINDS).optional() }).optional())
+    .query(async ({ ctx, input }) => {
+      assertSignedIn(ctx);
+      const locale = await viewerLocale(ctx.userId);
+      return listHolderAccess({ kind: input?.kind }, locale);
     }),
 
   /**
@@ -81,6 +112,7 @@ export const accessRouter = router({
         ref: input.holder,
         change: input.change,
         actorId: ctx.userId,
+        locale: await viewerLocale(ctx.userId),
       });
     }),
 

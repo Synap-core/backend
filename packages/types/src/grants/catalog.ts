@@ -19,6 +19,7 @@ import {
   resolveEventFamilyLabel,
   resolveObjectNounPlural,
 } from "../vocabulary/index.js";
+import type { Locale } from "../i18n/locale.js";
 import { OBSERVATION_NAMESPACES } from "../events/unified.js";
 import {
   GRANT_ACTIONS,
@@ -121,10 +122,11 @@ export function grantQualifierValues(subject: string): readonly string[] {
 export function grantQualifierLabel(
   subject: string,
   qualifier: string,
-  name?: string | null
+  name?: string | null,
+  locale?: Locale
 ): string {
   if (subject === "event") return resolveEventFamilyLabel(qualifier);
-  return grantKindLabel(qualifier, name);
+  return grantKindLabel(qualifier, name, locale);
 }
 
 /** The catalog entry for a subject, or undefined when it is not offered. */
@@ -165,13 +167,22 @@ export function grantPlainAction(
 }
 
 /** "Documents", "Entities", "Activity" — the plural noun, from the vocabulary. */
-export function grantSubjectLabel(subject: string): string {
-  return resolveObjectNounPlural(grantSubjectNoun(subject));
+export function grantSubjectLabel(subject: string, locale?: Locale): string {
+  return locale
+    ? resolveObjectNounPlural(grantSubjectNoun(subject), locale)
+    : resolveObjectNounPlural(grantSubjectNoun(subject));
 }
 
 /** A kind row's label: the pod's own name for it, else the vocabulary noun. */
-export function grantKindLabel(kind: string, name?: string | null): string {
-  return name?.trim() ? name : resolveObjectNounPlural(kind);
+export function grantKindLabel(
+  kind: string,
+  name?: string | null,
+  locale?: Locale
+): string {
+  if (name?.trim()) return name;
+  return locale
+    ? resolveObjectNounPlural(kind, locale)
+    : resolveObjectNounPlural(kind);
 }
 
 /** "Read", "Create" — the imperative verb, from the vocabulary. */

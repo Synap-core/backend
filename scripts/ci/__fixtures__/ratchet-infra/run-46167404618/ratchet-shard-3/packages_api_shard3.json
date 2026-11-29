@@ -1,0 +1,49 @@
+{
+  "numTotalTests": 6926,
+  "numPassedTests": 6912,
+  "testResults": [
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/__tripwires__/property-label-mirror-drift.test.ts",
+      "status": "failed",
+      "message": "Cannot find package '@synap-core/types/property-render' imported from '/home/runner/work/backend/synap-app/packages/headless/src/property-renderer/utils/fieldFormatters.ts'",
+      "assertionResults": [
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        }
+      ]
+    }
+  ]
+}

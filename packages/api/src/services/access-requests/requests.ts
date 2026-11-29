@@ -357,6 +357,8 @@ export async function allowAccessRequest(args: {
   levels?: AreaLevelInput;
   raiseComputer?: boolean;
   now?: number;
+  /** The actor's language, for the reading the change returns. */
+  locale?: Parameters<typeof changeHolderAccess>[0]["locale"];
 }): Promise<AllowAccessRequestResult> {
   const now = args.now ?? Date.now();
   const row = await requestRow(args.id);
@@ -379,6 +381,7 @@ export async function allowAccessRequest(args: {
       },
       actorId: args.actorId,
       now,
+      locale: args.locale,
     });
   } else {
     if (before.missing.length === 0) {
@@ -404,6 +407,7 @@ export async function allowAccessRequest(args: {
       },
       actorId: args.actorId,
       now,
+      locale: args.locale,
     });
   }
   if (change.status === "applied")

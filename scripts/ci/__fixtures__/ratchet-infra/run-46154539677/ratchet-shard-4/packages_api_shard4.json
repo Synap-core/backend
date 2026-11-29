@@ -1,0 +1,43 @@
+{
+  "numTotalTests": 7135,
+  "numPassedTests": 7125,
+  "testResults": [
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/services/discover/space-brief.templates.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: Cannot find package '@synap-core/types/automations' imported from '/home/runner/work/backend/synap-app/packages/workspace-templates/src/validate-flow.ts'\n    at reviveInvokeError (file:///home/runner/work/backend/backend/node_modules/.pnpm/vite@7.3.1_@types+node@20.19.28_jiti@2.6.1_lightningc"
+          ]
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: Cannot find package '@synap-core/types/automations' imported from '/home/runner/work/backend/synap-app/packages/workspace-templates/src/validate-flow.ts'\n    at reviveInvokeError (file:///home/runner/work/backend/backend/node_modules/.pnpm/vite@7.3.1_@types+node@20.19.28_jiti@2.6.1_lightningc"
+          ]
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: Cannot find package '@synap-core/types/automations' imported from '/home/runner/work/backend/synap-app/packages/workspace-templates/src/validate-flow.ts'\n    at reviveInvokeError (file:///home/runner/work/backend/backend/node_modules/.pnpm/vite@7.3.1_@types+node@20.19.28_jiti@2.6.1_lightningc"
+          ]
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: Cannot find package '@synap-core/types/automations' imported from '/home/runner/work/backend/synap-app/packages/workspace-templates/src/validate-flow.ts'\n    at reviveInvokeError (file:///home/runner/work/backend/backend/node_modules/.pnpm/vite@7.3.1_@types+node@20.19.28_jiti@2.6.1_lightningc"
+          ]
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: Cannot find package '@synap-core/types/automations' imported from '/home/runner/work/backend/synap-app/packages/workspace-templates/src/validate-flow.ts'\n    at reviveInvokeError (file:///home/runner/work/backend/backend/node_modules/.pnpm/vite@7.3.1_@types+node@20.19.28_jiti@2.6.1_lightningc"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -20,6 +20,15 @@
  * acts for, an agent's or computer's creator, an app's owner, a device's
  * owner, a member themself for reading) and every pod admin. Anyone else
  * learns nothing (NOT_FOUND), the rule of `apiKeys.setGrants`.
+ *
+ * `listHolderAccess` (Access P4, "Who can do what"): EVERY holder of the pod
+ * in one read, for its owner or a pod admin only. Batched: one read per
+ * store (users, keys, grants, apps, devices, spaces, memberships), then the
+ * same pure reading per holder, never a query per holder.
+ *
+ * Every reading is worded in the viewer's language (`users.locale`,
+ * `viewerLocale`): the sentence is the vocabulary's catalog, never English
+ * spliced here.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -37,11 +46,13 @@ import {
   apiKeys,
   apps,
   devices,
+  podMembers,
   users,
   workspaceMembers,
   workspaces,
 } from "@synap/database/schema";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
+import { resolveLocale, type Locale } from "@synap-core/types/i18n";
 import {
   ACCESS_AREAS,
   AREA_LEVELS,
@@ -58,7 +69,11 @@ import {
   placeSpaceIds,
   type KeyAccessGrant,
 } from "@synap-core/types/grants";
-import { getPodAdminRole, isPodAdmin } from "../utils/workspace-role.js";
+import {
+  getPodAdminRole,
+  isPodAdmin,
+  podAdminRolesOf,
+} from "../utils/workspace-role.js";
 import { liveGrantsOfPrincipal } from "./key-grant.js";
 
 export const HOLDER_KINDS = [
@@ -222,34 +237,50 @@ async function appOfAgent(agentUserId: string) {
 
 // ─── Per holder ──────────────────────────────────────────────────────────
 
-/** An agent: its limits ∩ its live keys ∩ its computer. */
-async function agentAccess(agent: UserRow, now: number) {
-  const keys = await keysOfUser(agent.id);
-  const reach = await reachOf(keys.map((k) => k.id));
-  const host = agent.hostUserId ? await userById(agent.hostUserId) : undefined;
-  const ceiling = host ? await computerCeiling(host) : null;
-  const name = agent.name ?? "Agent";
-  const access = resolveHolderAccess({
+type ReachOf = (keyId: string) => KeyReach;
+type Ceiling = { source: AccessSource; grants: KeyAccessGrant[] };
+
+/** An agent's reading from its loaded keys and its computer's limit (pure). */
+function agentHolderOf(
+  agent: UserRow,
+  keys: readonly KeyRow[],
+  reach: ReachOf,
+  ceiling: Ceiling | null,
+  now: number,
+  locale?: Locale
+): HolderAccess {
+  return resolveHolderAccess({
     kind: "agent",
     id: agent.id,
-    name,
+    name: agent.name ?? "Agent",
     limits: { source: "capabilities", capabilities: capabilitiesOf(agent) },
     keys: keys.map((k) => keyInput(k, reach(k.id))),
     ceiling,
     now,
+    locale,
   });
+}
+
+/** An agent: its limits ∩ its live keys ∩ its computer. */
+async function agentAccess(agent: UserRow, now: number, locale?: Locale) {
+  const keys = await keysOfUser(agent.id);
+  const reach = await reachOf(keys.map((k) => k.id));
+  const host = agent.hostUserId ? await userById(agent.hostUserId) : undefined;
+  const ceiling = host ? await computerCeiling(host) : null;
+  const access = agentHolderOf(agent, keys, reach, ceiling, now, locale);
   return { access, ceiling, host: host ?? null, keys };
 }
 
-/** A computer: the union of its own live keys' grants. */
-async function computerAccess(
+/** A computer's reading from its loaded keys: their live grants' union (pure). */
+function computerHolderOf(
   machine: UserRow,
+  keys: readonly KeyRow[],
+  reach: ReachOf,
   kind: "computer" | "device",
   name: string,
-  now: number
-) {
-  const keys = await keysOfUser(machine.id);
-  const reach = await reachOf(keys.map((k) => k.id));
+  now: number,
+  locale?: Locale
+): { access: HolderAccess; source: AccessSource } {
   const live = keys.filter((k) => keyIsLive(k, now));
   const grants = live.flatMap((k) =>
     reach(k.id).access === "granted"
@@ -275,13 +306,31 @@ async function computerAccess(
     },
     source: first ? { kind: "key", id: first.id, name: first.keyName } : source,
     now,
+    locale,
   });
-  return { access: holder, keys, source };
+  return { access: holder, source };
+}
+
+/** A computer: the union of its own live keys' grants. */
+async function computerAccess(
+  machine: UserRow,
+  kind: "computer" | "device",
+  name: string,
+  now: number,
+  locale?: Locale
+) {
+  const keys = await keysOfUser(machine.id);
+  const reach = await reachOf(keys.map((k) => k.id));
+  return {
+    ...computerHolderOf(machine, keys, reach, kind, name, now, locale),
+    keys,
+  };
 }
 
 async function hostedAgents(
   machine: UserRow,
-  now: number
+  now: number,
+  locale?: Locale
 ): Promise<{ agents: HostedAgentSummary[]; total: number }> {
   const rows = await db
     .select()
@@ -290,7 +339,7 @@ async function hostedAgents(
   const shown = rows.slice(0, HOSTED_AGENTS_SHOWN);
   const agents: HostedAgentSummary[] = [];
   for (const a of shown) {
-    const { access } = await agentAccess(a, now);
+    const { access } = await agentAccess(a, now, locale);
     agents.push({
       id: a.id,
       name: a.name ?? "Agent",
@@ -309,11 +358,7 @@ async function memberGrants(userId: string): Promise<{
   source: AccessSource;
 }> {
   const podRole = await getPodAdminRole(userId);
-  if (podRole)
-    return {
-      grants: [{ permissions: ["*"], expiresAt: null }],
-      source: { kind: "role", role: podRole, id: null, name: podRole },
-    };
+  if (podRole) return memberGrantsOf(podRole, []);
   const rows = await db
     .select({
       workspaceId: workspaceMembers.workspaceId,
@@ -321,6 +366,23 @@ async function memberGrants(userId: string): Promise<{
     })
     .from(workspaceMembers)
     .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
+  return memberGrantsOf(null, rows);
+}
+
+/**
+ * A member's grants from their pod-admin role (Full everywhere) or their
+ * space roles (viewer → See, editor → Change, admin/owner → Full; every area
+ * but Secrets below Full). Pure.
+ */
+function memberGrantsOf(
+  podRole: string | null,
+  rows: readonly { workspaceId: string; role: string }[]
+): { grants: KeyAccessGrant[]; source: AccessSource } {
+  if (podRole)
+    return {
+      grants: [{ permissions: ["*"], expiresAt: null }],
+      source: { kind: "role", role: podRole, id: null, name: podRole },
+    };
   const below = (level: AreaLevel) =>
     setAreaLevels(
       [],
@@ -378,7 +440,8 @@ export interface LoadedHolder {
 export async function loadHolderAccess(
   ref: AccessHolderRef,
   viewerId: string,
-  now: number = Date.now()
+  now: number = Date.now(),
+  locale?: Locale
 ): Promise<LoadedHolder> {
   switch (ref.kind) {
     case "key": {
@@ -411,6 +474,7 @@ export async function loadHolderAccess(
         revokedAt: key.revokedAt ?? (key.isActive ? null : new Date(0)),
         ceiling,
         now,
+        locale,
       });
       const app = holderUser ? await appOfAgent(holderUser.id) : null;
       const changeDoor: AccessChangeDoor =
@@ -458,7 +522,11 @@ export async function loadHolderAccess(
         throw notFound("Agent");
       const own = agent.createdByUserId === viewerId;
       if (!own && !(await viewerIsAdmin(viewerId))) throw notFound("Agent");
-      const { access, ceiling, host, keys } = await agentAccess(agent, now);
+      const { access, ceiling, host, keys } = await agentAccess(
+        agent,
+        now,
+        locale
+      );
       const app = await appOfAgent(agent.id);
       return {
         reading: {
@@ -517,6 +585,7 @@ export async function loadHolderAccess(
             name,
             limits: { source: "grants", access: "ungranted", grants: [] },
             now,
+            locale,
           });
           return {
             reading: {
@@ -547,9 +616,10 @@ export async function loadHolderAccess(
         machine,
         ref.kind,
         name,
-        now
+        now,
+        locale
       );
-      const { agents, total } = await hostedAgents(machine, now);
+      const { agents, total } = await hostedAgents(machine, now, locale);
       return {
         reading: {
           holder: { kind: ref.kind, id: ref.id, name },
@@ -599,6 +669,7 @@ export async function loadHolderAccess(
         },
         revokedAt: app.revokedAt ?? null,
         now,
+        locale,
       });
       return {
         reading: {
@@ -649,6 +720,7 @@ export async function loadHolderAccess(
         source,
         workspaceNames: names,
         now,
+        locale,
       });
       return {
         reading: {
@@ -667,6 +739,290 @@ export async function loadHolderAccess(
       };
     }
   }
+}
+
+// ─── Every holder: "Who can do what" (Access P4) ─────────────────────────
+
+/** One holder of the pod and what it can do, for the global page. */
+export interface AccessListHolder {
+  readonly kind: AccessHolderKind;
+  readonly id: string;
+  readonly name: string;
+  readonly state: HolderAccess["state"];
+  readonly sentence: string;
+  readonly areas: readonly AreaAccess[];
+  /** A hosted agent's computer, a device's machine user; else null. */
+  readonly computerId: string | null;
+}
+
+export interface AccessList {
+  readonly holders: readonly AccessListHolder[];
+  /** The pod's spaces by name, for "in Sales" beside an area. */
+  readonly spaces: readonly { readonly id: string; readonly name: string }[];
+}
+
+/** The viewer's language (`users.locale`); English when unset or unread. */
+export async function viewerLocale(viewerId: string): Promise<Locale> {
+  const [row] = await db
+    .select({ locale: users.locale })
+    .from(users)
+    .where(eq(users.id, viewerId))
+    .limit(1);
+  return resolveLocale(row?.locale ? [row.locale] : []);
+}
+
+function entry(
+  kind: AccessHolderKind,
+  id: string,
+  name: string,
+  access: HolderAccess,
+  computerId: string | null = null
+): AccessListHolder {
+  return {
+    kind,
+    id,
+    name,
+    state: access.state,
+    sentence: access.sentence,
+    areas: access.areas,
+    computerId,
+  };
+}
+
+/**
+ * EVERY holder of the pod and what it can do (the door checks the caller is
+ * the owner or a pod admin): agents (an app's own agent reads as its app),
+ * computers, devices (each through its computer), people's keys (an agent's
+ * or a computer's keys read inside it), apps and members. One read per store,
+ * then the same pure reading `forHolder` gives each one.
+ */
+export async function listHolderAccess(
+  opts: { readonly kind?: AccessHolderKind } = {},
+  locale?: Locale,
+  now: number = Date.now()
+): Promise<AccessList> {
+  const want = (k: AccessHolderKind) => !opts.kind || opts.kind === k;
+  const [allUsers, allKeys, appRows, deviceRows, spaceRows, memberRows, roles] =
+    await Promise.all([
+      db.select().from(users),
+      db.select().from(apiKeys),
+      db
+        .select({
+          publicId: apps.publicId,
+          name: apps.name,
+          agentUserId: apps.agentUserId,
+          revokedAt: apps.revokedAt,
+        })
+        .from(apps)
+        .where(isNull(apps.removedAt)),
+      db
+        .select({
+          id: devices.id,
+          name: devices.name,
+          principalUserId: devices.principalUserId,
+        })
+        .from(devices)
+        .where(isNull(devices.retiredAt)),
+      db.select({ id: workspaces.id, name: workspaces.name }).from(workspaces),
+      db
+        .select({
+          userId: workspaceMembers.userId,
+          workspaceId: workspaceMembers.workspaceId,
+          role: workspaceMembers.role,
+        })
+        .from(workspaceMembers),
+      podAdminRolesOf(),
+    ]);
+  const people = await db
+    .select({ userId: podMembers.userId })
+    .from(podMembers)
+    .where(isNull(podMembers.removedAt));
+  const reach = await reachOf(allKeys.map((k) => k.id));
+
+  const userOf = new Map(allUsers.map((u) => [u.id, u]));
+  const keysOf = new Map<string, KeyRow[]>();
+  for (const k of allKeys)
+    keysOf.set(k.userId, [...(keysOf.get(k.userId) ?? []), k]);
+  const appAgents = new Set(
+    appRows.map((a) => a.agentUserId).filter((id): id is string => !!id)
+  );
+  const isMachine = (u: UserRow | undefined) =>
+    !!u && u.agentType === MACHINE_AGENT_TYPE;
+
+  // A computer's limit: its live keys' grants (`liveGrantsOfPrincipal`, read
+  // from the loaded keys).
+  const ceilings = new Map<string, Ceiling>();
+  const ceilingOf = (host: UserRow): Ceiling => {
+    let c = ceilings.get(host.id);
+    if (!c) {
+      const grants = (keysOf.get(host.id) ?? [])
+        .filter((k) => keyIsLive(k, now))
+        .flatMap((k) =>
+          reach(k.id).access === "granted"
+            ? (reach(k.id).grants as KeyAccessGrant[])
+            : []
+        );
+      c = {
+        source: {
+          kind: "computer",
+          id: host.id,
+          name: host.name ?? "Computer",
+        },
+        grants,
+      };
+      ceilings.set(host.id, c);
+    }
+    return c;
+  };
+
+  const holders: AccessListHolder[] = [];
+  for (const u of allUsers) {
+    if (u.userType !== "agent") continue;
+    if (isMachine(u)) {
+      if (!want("computer")) continue;
+      const name = u.name ?? "Computer";
+      const { access } = computerHolderOf(
+        u,
+        keysOf.get(u.id) ?? [],
+        reach,
+        "computer",
+        name,
+        now,
+        locale
+      );
+      holders.push(entry("computer", u.id, name, access));
+      continue;
+    }
+    if (!want("agent") || appAgents.has(u.id)) continue;
+    const host = u.hostUserId ? userOf.get(u.hostUserId) : undefined;
+    const access = agentHolderOf(
+      u,
+      keysOf.get(u.id) ?? [],
+      reach,
+      host ? ceilingOf(host) : null,
+      now,
+      locale
+    );
+    holders.push(
+      entry("agent", u.id, u.name ?? "Agent", access, host?.id ?? null)
+    );
+  }
+
+  if (want("device"))
+    for (const d of deviceRows) {
+      const machine = d.principalUserId
+        ? userOf.get(d.principalUserId)
+        : undefined;
+      if (!machine) {
+        // A device with no runner never holds a key: it can do nothing.
+        const nothing = resolveHolderAccess({
+          kind: "device",
+          id: d.id,
+          name: d.name,
+          limits: { source: "grants", access: "ungranted", grants: [] },
+          now,
+          locale,
+        });
+        holders.push(entry("device", d.id, d.name, nothing));
+        continue;
+      }
+      const { access } = computerHolderOf(
+        machine,
+        keysOf.get(machine.id) ?? [],
+        reach,
+        "device",
+        d.name,
+        now,
+        locale
+      );
+      holders.push(entry("device", d.id, d.name, access, machine.id));
+    }
+
+  if (want("key"))
+    for (const k of allKeys) {
+      // A person's key; an agent's, a computer's or an app's reads inside it.
+      if (k.revokedAt || userOf.get(k.userId)?.userType !== "human") continue;
+      const r = reach(k.id);
+      const access = resolveHolderAccess({
+        kind: "key",
+        id: k.id,
+        name: k.keyName,
+        limits: {
+          source: "grants",
+          access: r.access as KeyAccess,
+          grants: r.grants as KeyAccessGrant[],
+        },
+        expiresAt: k.expiresAt ?? null,
+        lastUsedAt: k.lastUsedAt ?? null,
+        revokedAt: k.isActive ? null : new Date(0),
+        now,
+        locale,
+      });
+      holders.push(entry("key", k.id, k.keyName, access));
+    }
+
+  if (want("app"))
+    for (const app of appRows) {
+      const keys = app.agentUserId ? (keysOf.get(app.agentUserId) ?? []) : [];
+      const grants = keys
+        .filter((k) => keyIsLive(k, now))
+        .flatMap((k) =>
+          reach(k.id).access === "granted"
+            ? (reach(k.id).grants as KeyAccessGrant[])
+            : []
+        );
+      const access = resolveHolderAccess({
+        kind: "app",
+        id: app.publicId,
+        name: app.name,
+        limits: {
+          source: "grants",
+          access: app.revokedAt
+            ? "ended"
+            : grants.length > 0
+              ? "granted"
+              : "ungranted",
+          grants,
+        },
+        revokedAt: app.revokedAt ?? null,
+        now,
+        locale,
+      });
+      holders.push(entry("app", app.publicId, app.name, access));
+    }
+
+  const spaceNames = Object.fromEntries(spaceRows.map((w) => [w.id, w.name]));
+  if (want("member")) {
+    const rolesOf = new Map<string, { workspaceId: string; role: string }[]>();
+    for (const m of memberRows)
+      rolesOf.set(m.userId, [...(rolesOf.get(m.userId) ?? []), m]);
+    for (const { userId } of people) {
+      const person = userOf.get(userId);
+      if (!person || person.userType === "agent") continue;
+      const { grants, source } = memberGrantsOf(
+        roles.get(userId) ?? null,
+        rolesOf.get(userId) ?? []
+      );
+      const name = person.name ?? person.email ?? "Member";
+      const access = resolveHolderAccess({
+        kind: "member",
+        id: person.id,
+        name,
+        limits: {
+          source: "grants",
+          access: grants.length > 0 ? "granted" : "ungranted",
+          grants,
+        },
+        source,
+        workspaceNames: spaceNames,
+        now,
+        locale,
+      });
+      holders.push(entry("member", person.id, name, access));
+    }
+  }
+
+  return { holders, spaces: spaceRows };
 }
 
 /** Every level, lowest first (re-exported for the door's input schema). */
