@@ -28621,7 +28621,11 @@ export type ContinueRunResult = {
 	reopenedFrom: string | null;
 	/** The new run's id. */
 	runId: string;
-	/** Its status after dispatch (`running`, or `failed` when it could not start). */
+	/**
+	 * Its status after dispatch: `running`, `queued` (handed back to the
+	 * pull agent that held the stopped run, waiting for its claim), or
+	 * `failed` when it could not start.
+	 */
 	runStatus: string;
 	sessionId: string;
 	warnings: string[];
