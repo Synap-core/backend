@@ -252,7 +252,9 @@ vi.mock("../../connectors/external-dispatch.js", async (importOriginal) => ({
         return {
           success: false,
           status: 502,
-          error: `Bad gateway while saving the hook with secret ${hook.secret}`,
+          // The bare value, as an echo would carry it: no "secret" word
+          // before it for the pattern redactor to catch.
+          error: `Bad gateway (hook ${hook.id} config ${hook.secret} not confirmed)`,
         };
       }
       // Worst case: the answer echoes the secret it was sent.
