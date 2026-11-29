@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { UnmodeledProperty } from "@synap/database";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
+import { COUNT_MAX_PROFILE_SLUGS } from "../list-door-limits.js";
 import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import {
   actingAgentUserId,
@@ -47,9 +48,6 @@ import {
   moveHoldArgs,
   moveHoldInputShape,
 } from "../../services/lifecycle/hold-input.js";
-
-/** At most this many kinds or roles in one `countEntities` call. */
-export const COUNT_MAX_PROFILE_SLUGS = 20;
 
 export const entitiesRouter = router({
   /**

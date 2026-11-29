@@ -72,6 +72,7 @@ import {
   proposals,
 } from "@synap/database/schema";
 import { scopedDb, AccessContext } from "../access/index.js";
+import { RELATIONS_LIST_MAX_SOURCE_IDS } from "./list-door-limits.js";
 import { entityLensWhere } from "../access/entity-read-floor.js";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
@@ -424,9 +425,6 @@ async function readEntityDependencyRelations(
     input.direction
   ).slice(0, input.limit);
 }
-
-/** At most this many source things in one `list({ sourceIds })`. */
-export const RELATIONS_LIST_MAX_SOURCE_IDS = 200;
 
 export const relationsRouter = router({
   /**

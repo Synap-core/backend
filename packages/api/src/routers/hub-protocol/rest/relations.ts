@@ -26,7 +26,7 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
-import { RELATIONS_LIST_MAX_SOURCE_IDS } from "../../relations.js";
+import { RELATIONS_LIST_MAX_SOURCE_IDS } from "../../list-door-limits.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
 
 /** `limit` / `offset` of GET /relations; absent keeps the tRPC defaults. */

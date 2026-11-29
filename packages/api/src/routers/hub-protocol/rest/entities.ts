@@ -81,7 +81,7 @@ import {
   titleSourceFromProperties,
 } from "../write-receipt.js";
 import { createHubProtocolCallerContext } from "../utils.js";
-import { COUNT_MAX_PROFILE_SLUGS } from "../entities.js";
+import { COUNT_MAX_PROFILE_SLUGS } from "../../list-door-limits.js";
 import {
   retrieve,
   hybridRecall,

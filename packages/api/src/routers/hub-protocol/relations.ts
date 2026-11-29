@@ -14,10 +14,8 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
-import {
-  RELATIONS_LIST_MAX_SOURCE_IDS,
-  relationsRouter as regularRelationsRouter,
-} from "../relations.js";
+import { relationsRouter as regularRelationsRouter } from "../relations.js";
+import { RELATIONS_LIST_MAX_SOURCE_IDS } from "../list-door-limits.js";
 import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
 
