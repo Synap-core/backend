@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Regression lock: an inbound webhook must resolve the tool row whose SECRET
@@ -8,13 +9,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const findMany = vi.fn();
 
-vi.mock("@synap/database", () => ({
-  db: { query: { tools: { findMany: (...a: unknown[]) => findMany(...a) } } },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { query: { tools: { findMany: (...a: unknown[]) => findMany(...a) } } },
+  })
+);
 vi.mock("@synap/database/schema", () => ({
   tools: { name: "name" },
 }));
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("drizzle-orm")>()),
   eq: (a: unknown, b: unknown) => ({ a, b }),
 }));
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import { computeProposalFingerprint } from "./fingerprint.js";
 
 /**
@@ -30,64 +31,72 @@ const {
   mockResolvePodOwner: vi.fn(),
 }));
 
-vi.mock("@synap/database", () => {
-  const TABLES = {
-    proposals: { __key: "proposals" as const },
-    messages: { __key: "messages" as const },
-    channels: { __key: "channels" as const },
-    configSettings: { __key: "configSettings" as const },
-    proposalClusterMutes: { __key: "proposalClusterMutes" as const },
-  };
-
-  function shift(key: string): unknown[] {
-    const q = queues[key as keyof typeof queues];
-    if (!q || q.length === 0) {
-      throw new Error(
-        `recommend-tighten-posture.test mock: no queued response for table "${key}"`
-      );
-    }
-    return q.shift()!;
-  }
-
-  const select = vi.fn(() => ({
-    from: (table: { __key: string }) => {
-      const builder: Record<string, unknown> = {
-        innerJoin: () => builder,
-        where: () => builder,
-        orderBy: () => builder,
-        limit: () => Promise.resolve(shift(table.__key)),
-        then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
-          Promise.resolve(shift(table.__key)).then(res, rej),
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      const TABLES = {
+        proposals: { __key: "proposals" as const },
+        messages: { __key: "messages" as const },
+        channels: { __key: "channels" as const },
+        configSettings: { __key: "configSettings" as const },
+        proposalClusterMutes: { __key: "proposalClusterMutes" as const },
       };
-      return builder;
-    },
-  }));
 
-  return {
-    db: { select },
-    and: vi.fn((...c: unknown[]) => ({ and: c })),
-    eq: vi.fn((a: unknown, b: unknown) => ({ eq: [a, b] })),
-    desc: vi.fn((a: unknown) => ({ desc: a })),
-    isNull: vi.fn((a: unknown) => ({ isNull: a })),
-    isNotNull: vi.fn((a: unknown) => ({ isNotNull: a })),
-    inArray: vi.fn((a: unknown, b: unknown) => ({ inArray: [a, b] })),
-    proposals: TABLES.proposals,
-    messages: TABLES.messages,
-    channels: TABLES.channels,
-    configSettings: TABLES.configSettings,
-    proposalClusterMutes: TABLES.proposalClusterMutes,
-    GUIDELINE_KEY: "guideline",
-    insertPendingProposal: mockInsertPendingProposal,
-    ProposalStatus: {
-      PENDING: "pending",
-      APPROVED: "approved",
-      REJECTED: "rejected",
-      AUTO_APPROVED: "auto_approved",
-    },
-  };
-});
+      function shift(key: string): unknown[] {
+        const q = queues[key as keyof typeof queues];
+        if (!q || q.length === 0) {
+          throw new Error(
+            `recommend-tighten-posture.test mock: no queued response for table "${key}"`
+          );
+        }
+        return q.shift()!;
+      }
 
-vi.mock("@synap-core/core", () => ({
+      const select = vi.fn(() => ({
+        from: (table: { __key: string }) => {
+          const builder: Record<string, unknown> = {
+            innerJoin: () => builder,
+            where: () => builder,
+            orderBy: () => builder,
+            limit: () => Promise.resolve(shift(table.__key)),
+            then: (
+              res: (v: unknown) => unknown,
+              rej: (e: unknown) => unknown
+            ) => Promise.resolve(shift(table.__key)).then(res, rej),
+          };
+          return builder;
+        },
+      }));
+
+      return {
+        db: { select },
+        and: vi.fn((...c: unknown[]) => ({ and: c })),
+        eq: vi.fn((a: unknown, b: unknown) => ({ eq: [a, b] })),
+        desc: vi.fn((a: unknown) => ({ desc: a })),
+        isNull: vi.fn((a: unknown) => ({ isNull: a })),
+        isNotNull: vi.fn((a: unknown) => ({ isNotNull: a })),
+        inArray: vi.fn((a: unknown, b: unknown) => ({ inArray: [a, b] })),
+        proposals: TABLES.proposals,
+        messages: TABLES.messages,
+        channels: TABLES.channels,
+        configSettings: TABLES.configSettings,
+        proposalClusterMutes: TABLES.proposalClusterMutes,
+        GUIDELINE_KEY: "guideline",
+        insertPendingProposal: mockInsertPendingProposal,
+        ProposalStatus: {
+          PENDING: "pending",
+          APPROVED: "approved",
+          REJECTED: "rejected",
+          AUTO_APPROVED: "auto_approved",
+        },
+      };
+    })()
+  )
+);
+
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

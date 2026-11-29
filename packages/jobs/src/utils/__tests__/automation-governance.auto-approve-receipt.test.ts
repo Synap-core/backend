@@ -16,6 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const {
   verifyPermissionMock,
@@ -46,36 +47,38 @@ const {
   probeRowsMock: { rows: [] as Array<Record<string, unknown>> },
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    // The ONLY select this door makes with the ladder mocked out is the
-    // receipt's own existence probe.
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => ({
-          limit: vi.fn(async () => probeRowsMock.rows),
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      // The ONLY select this door makes with the ladder mocked out is the
+      // receipt's own existence probe.
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(async () => probeRowsMock.rows),
+          })),
         })),
       })),
-    })),
-    insert: vi.fn(() => ({
-      values: vi.fn(async (v: unknown) => insertValuesMock(v)),
-    })),
-  },
-  eq: vi.fn(),
-  and: vi.fn((...c: unknown[]) => ({ and: c })),
-  users: { id: "users.id" },
-  workspaces: { id: "workspaces.id" },
-  proposals: { id: "id", targetType: "targetType", targetId: "targetId" },
-  verifyPermission: verifyPermissionMock,
-  ProposalStatus: { PENDING: "pending", AUTO_APPROVED: "auto_approved" },
-  insertPendingProposal: insertPendingProposalMock,
-  deriveProposalProjectId: deriveProjectIdMock,
-  // The receipt spreads the calling key's attribution (0346). A run executes
-  // outside any key request, so the real door returns `{}` here; without this
-  // export the spread throws inside the receipt's fail-open catch and NO row is
-  // filed.
-  callingKeyAttribution: vi.fn(() => ({})),
-}));
+      insert: vi.fn(() => ({
+        values: vi.fn(async (v: unknown) => insertValuesMock(v)),
+      })),
+    },
+    eq: vi.fn(),
+    and: vi.fn((...c: unknown[]) => ({ and: c })),
+    users: { id: "users.id" },
+    workspaces: { id: "workspaces.id" },
+    proposals: { id: "id", targetType: "targetType", targetId: "targetId" },
+    verifyPermission: verifyPermissionMock,
+    ProposalStatus: { PENDING: "pending", AUTO_APPROVED: "auto_approved" },
+    insertPendingProposal: insertPendingProposalMock,
+    deriveProposalProjectId: deriveProjectIdMock,
+    // The receipt spreads the calling key's attribution (0346). A run executes
+    // outside any key request, so the real door returns `{}` here; without this
+    // export the spread throws inside the receipt's fail-open catch and NO row is
+    // filed.
+    callingKeyAttribution: vi.fn(() => ({})),
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: resolveGovernanceMock,
@@ -85,10 +88,12 @@ vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
 vi.mock("../realtime-broadcast.js", () => ({
   broadcastNotification: vi.fn(async () => undefined),
 }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 

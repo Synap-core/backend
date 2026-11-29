@@ -10,6 +10,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // `vi.hoisted` so the capture spies exist before the hoisted vi.mock factory runs.
 const { findFirstMock, mergeSettingsMock } = vi.hoisted(() => ({
@@ -17,18 +18,21 @@ const { findFirstMock, mergeSettingsMock } = vi.hoisted(() => ({
   mergeSettingsMock: vi.fn(),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: { query: { workspaces: { findFirst: findFirstMock } } },
-  getDb: vi.fn(async () => ({})),
-  workspaces: { id: "w.id" },
-  eq: (a: unknown, b: unknown) => ({ op: "eq", a, b }),
-  eventRepository: {},
-  WorkspaceRepository: class {
-    mergeSettings = mergeSettingsMock;
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { query: { workspaces: { findFirst: findFirstMock } } },
+    getDb: vi.fn(async () => ({})),
+    workspaces: { id: "w.id" },
+    eq: (a: unknown, b: unknown) => ({ op: "eq", a, b }),
+    eventRepository: {},
+    WorkspaceRepository: class {
+      mergeSettings = mergeSettingsMock;
+    },
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

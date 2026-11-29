@@ -120,7 +120,9 @@ import { dirname, join, relative } from "node:path";
 // converted — the session middleware now imports `runWithNamedSession`.
 // 39 → 23 (backend#1368): sixteen files in packages/api spread the real module
 // through `databaseMock()` (`@synap/database/testing`) instead of replacing it.
-const BASELINE = 23;
+// 23 → 6 (backend#1368 and the follow-ups): `databaseMock()` / an inline
+// `importOriginal` spread replaced the rest.
+const BASELINE = 6;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC = join(here, "..");
@@ -162,12 +164,21 @@ describe("tripwire: @synap/database total-mock ratchet", () => {
   it("does not exceed the pinned baseline of total vi.mock replacements", () => {
     const offenders = totalMockFiles();
 
-    // Sanity floor — a broken regex/walk that matches nothing would pass
-    // vacuously and stop guarding anything.
+    // Non-vacuity: the regex must still see a literal sample of what it hunts.
+    // The samples are built from pieces so this file does not itself match.
+    // (A count floor used to sit here; it fired when the debt was paid down,
+    // which is the outcome this ratchet exists to reach.)
+    const mockOf = (factory: string) =>
+      `vi.mock("@synap/` + `database", ${factory}`;
     expect(
-      offenders.length,
-      "totalMockFiles() found suspiciously few matches — the scan is probably broken, not the codebase fixed"
-    ).toBeGreaterThan(10);
+      TOTAL_MOCK_RE.test(mockOf("() => ({ getDb }));")) &&
+        TOTAL_MOCK_RE.test(mockOf("async () => {")) &&
+        !TOTAL_MOCK_RE.test(
+          mockOf("(importOriginal) => databaseMock(importOriginal, {}));")
+        ),
+      "TOTAL_MOCK_RE no longer separates a total mock from the databaseMock() form: the scan is broken"
+    ).toBe(true);
+    expect(walk(SRC).length).toBeGreaterThan(100);
 
     if (offenders.length > BASELINE) {
       const newOffenders = offenders.slice(BASELINE); // informational only, list below is exhaustive
