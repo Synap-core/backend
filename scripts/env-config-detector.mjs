@@ -618,19 +618,19 @@ export function countEnvReads(fileName, text, external = new Map()) {
       ) {
         if (ts.isForOfStatement(loop))
           return resolve(loop.expression, depth + 1);
-        const obj = objectOf(loop.expression, depth);
+        const obj = objectOf(loop.expression);
         return obj ? obj.keys : null;
       }
       return d.initializer ? resolve(d.initializer, depth + 1) : null;
     }
     if (ts.isPropertyAccessExpression(e)) {
-      const obj = objectOf(e.expression, depth);
+      const obj = objectOf(e.expression);
       const prop = obj?.props.get(e.name.text);
       return prop ? resolve(prop, depth + 1) : null;
     }
     if (ts.isElementAccessExpression(e)) {
       const arg = unwrap(e.argumentExpression);
-      const obj = objectOf(e.expression, depth);
+      const obj = objectOf(e.expression);
       if (obj) {
         if (ts.isStringLiteral(arg) && obj.props.has(arg.text))
           return resolve(obj.props.get(arg.text), depth + 1);
@@ -649,7 +649,7 @@ export function countEnvReads(fileName, text, external = new Map()) {
   };
 
   /** A const object literal behind an expression: its props by key. */
-  const objectOf = (e, depth) => {
+  const objectOf = (e) => {
     e = unwrap(e);
     if (ts.isIdentifier(e)) {
       const d = declOf(e.text, e);
@@ -920,8 +920,8 @@ export function scanEnvConfig(repo, opts = {}) {
       const c = countEnvReads(f, texts[i], external);
       for (const [name, index] of Object.entries(c.exportedHelpers)) {
         external.set(name, index);
-        (exportedHelpers[rels[i]] ??= []).includes(name) ||
-          exportedHelpers[rels[i]].push(name);
+        const list = (exportedHelpers[rels[i]] ??= []);
+        if (!list.includes(name)) list.push(name);
       }
     });
   }
