@@ -16,6 +16,12 @@
  * The localhost:1025 default is a catch-all that swallows mail without
  * delivering it. Users hit this when CP didn't pass --smtp-uri at provision
  * time, which makes password reset and Kratos recovery emails silently fail.
+ *
+ * An UNSET or empty value is that same catch-all (contract b64cc9f4, Pod item
+ * 5): compose hands Kratos `COURIER_SMTP_CONNECTION_URI:
+ * ${SMTP_CONNECTION_URI:-smtp://localhost:1025/}` and this container
+ * `${SMTP_CONNECTION_URI:-}`, so "unset here" means "localhost there". Saying
+ * so lets the provider's mail relay configure a fresh pod.
  */
 export function courierStatus(): {
   status: "configured" | "catchall" | "unknown";
@@ -24,9 +30,9 @@ export function courierStatus(): {
   // they actually configured the relay they think they did (e.g. resend.com).
   scheme: string | null;
 } {
-  const uri = process.env.SMTP_CONNECTION_URI;
+  const uri = process.env.SMTP_CONNECTION_URI?.trim();
   if (!uri) {
-    return { status: "unknown", host: null, scheme: null };
+    return { status: "catchall", host: null, scheme: null };
   }
   let host: string | null = null;
   let scheme: string | null = null;

@@ -97,6 +97,19 @@ export const RECOVERY_NO_DOORS_COPY = {
   body: "Ask whoever runs your pod to reset it.",
 } as const;
 
+/**
+ * No door above, but Synap Cloud sign-in works here (contract b64cc9f4, Pod
+ * item 6): lead with it. An account with no password yet may set its first
+ * one from a Synap Cloud sign-in; the server command waits behind a quiet
+ * disclosure for whoever runs the pod.
+ */
+export const RECOVERY_CLOUD_FIRST_COPY = {
+  title: "Continue with Synap Cloud, then set a password in Security",
+  body: "If your account here has no password yet, sign in with Synap Cloud and set one in Security.",
+  action: "Continue with Synap Cloud",
+  operatorDisclosure: "Run this pod’s server yourself?",
+} as const;
+
 /** The operator's break-glass, run on the pod's server. */
 export function operatorResetCommand(email: string): string {
   const who = email.trim() || "<email>";
