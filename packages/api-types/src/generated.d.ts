@@ -28633,7 +28633,9 @@ export type ContinueRunResult = {
 	liveSessionId?: string;
 	message: string;
 	ok: false;
-	reason: "already_running" | "conflict" | "denied" | "not_found" | "nothing_to_continue" | "person_only";
+	reason: "already_running" | "conflict" | "denied" | "not_found" | "nothing_to_continue" | "person_only"
+	/** The agent that held the stopped run cannot take it again (paused, no longer the person's). */
+	 | "agent_unavailable";
 };
 export type OrchestratedChildOutcome = {
 	/** `paused`: held on the yes. `already_paused`: keeps its own hold. `moved`: it changed status meanwhile, not held. `ended`: closed since; neither linked nor held. */
