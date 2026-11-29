@@ -24,7 +24,7 @@ import {
   addToast,
 } from "@heroui/react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ACCESS_AREAS,
   AREA_LEVELS,
@@ -61,11 +61,17 @@ export interface AccessChangeOutcome {
 
 export function AccessEditor({
   reading,
+  focusArea,
   onClose,
   onSaved,
   onByKind,
 }: {
   reading: AccessReadingLike;
+  /**
+   * Open on this area (a "Who can do what" cell's Change): its row is
+   * scrolled into view, marked, and its level control takes the focus.
+   */
+  focusArea?: AccessAreaId;
   onClose: () => void;
   /** After a save (applied or proposed), with what the pod answered. */
   onSaved?: (outcome: AccessChangeOutcome) => void;
@@ -83,6 +89,23 @@ export function AccessEditor({
   const words = Object.fromEntries(
     AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
   ) as Record<AreaLevel, string>;
+  const focusedOnce = useRef(false);
+  // Once, when the asked row is in the page: after the dialog's own focus on
+  // open (react-aria focuses the dialog in an effect; two frames run after
+  // it), move to that row's chosen level, the way arrows then move it.
+  const focusRow = useCallback((li: HTMLLIElement | null) => {
+    if (!li || focusedOnce.current) return;
+    focusedOnce.current = true;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        li.scrollIntoView({ block: "center" });
+        const radio =
+          li.querySelector<HTMLInputElement>('input[type="radio"]:checked') ??
+          li.querySelector<HTMLInputElement>('input[type="radio"]');
+        radio?.focus({ preventScroll: true });
+      })
+    );
+  }, []);
 
   async function save() {
     if (!summary.canSave || change.isPending) return;
@@ -169,10 +192,15 @@ export function AccessEditor({
                   : null;
               const capped =
                 ceiling && cap && offered.length < AREA_LEVELS.length;
+              const asked = area.id === focusArea;
               return (
                 <li
                   key={area.id}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+                  ref={asked ? focusRow : undefined}
+                  data-asked-area={asked ? "" : undefined}
+                  className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-2${
+                    asked ? " -mx-2 rounded-md bg-primary/[0.06] px-2" : ""
+                  }`}
                 >
                   <span className="min-w-36 text-[13px] font-medium text-foreground">
                     {areaWord(t, area.id)}

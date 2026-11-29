@@ -1,17 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
   ACCESS_AREAS,
+  levelAbove,
   type AccessAreaId,
   type AccessSource,
   type AreaLevel,
 } from "./access-areas.js";
 import {
   accessMatrix,
+  holderInSpace,
+  placeReachInSpace,
   whoCan,
   whoCanArea,
+  withinSpace,
   type AccessMatrixHolder,
 } from "./access-matrix.js";
 import { resolveHolderAccess } from "./holder.js";
+import type { Place } from "./reach.js";
 
 const MAC: AccessSource = { kind: "computer", id: "mac", name: "Mac" };
 const KEY: AccessSource = { kind: "key", id: "k", name: "devbox worker" };
@@ -165,5 +170,190 @@ describe("whoCan", () => {
   it("a subject no area names: nobody", () => {
     expect(whoCanArea({ level: "see", subject: "nope" })).toBeNull();
     expect(whoCan(holders, { level: "see", subject: "nope" })).toEqual([]);
+  });
+});
+
+describe("one space (the Space chip)", () => {
+  const BUILDER = { kind: "spaces" as const, ids: ["builder"] as [string] };
+  const BRAND = { kind: "spaces" as const, ids: ["brand"] as [string] };
+  const PROJECT = { kind: "projects" as const, ids: ["launch"] as [string] };
+  const ANYWHERE = { kind: "unbounded" as const };
+
+  /** A holder whose Records holds at these levels in these places. */
+  function placed(
+    id: string,
+    records: { place: Place; level: AreaLevel; partial?: boolean }[],
+    extra: Partial<AccessMatrixHolder> = {}
+  ): AccessMatrixHolder {
+    const base = holder("key", id, {}, extra);
+    const top = records.reduce<AreaLevel>(
+      (lo, r) => (levelAbove(r.level, lo) ? r.level : lo),
+      "none"
+    );
+    return {
+      ...base,
+      areas: base.areas.map((a) =>
+        a.area === "records"
+          ? {
+              ...a,
+              level: top,
+              places: records.map((r) => r.place),
+              placeLevels: records.map((r) => ({
+                place: r.place,
+                level: r.level,
+                partial: r.partial ?? false,
+              })),
+              source: top === "none" ? null : KEY,
+            }
+          : a
+      ),
+    };
+  }
+
+  it("a place reaches a space: everywhere all, its own spaces all, a project only some", () => {
+    expect(placeReachInSpace(ANYWHERE, "builder")).toBe("all");
+    expect(placeReachInSpace({ kind: "pod" }, "builder")).toBe("all");
+    expect(placeReachInSpace(BUILDER, "builder")).toBe("all");
+    expect(placeReachInSpace(BUILDER, "brand")).toBe("none");
+    expect(placeReachInSpace(PROJECT, "brand")).toBe("some");
+  });
+
+  it("a cell reads its level in the space: Change in Builder, See elsewhere", () => {
+    const h = placed("lea", [
+      { place: BUILDER, level: "change" },
+      { place: ANYWHERE, level: "see" },
+    ]);
+    const records = (s: string) =>
+      holderInSpace(h, s)!.areas.find((a) => a.area === "records")!;
+    expect(records("builder")).toMatchObject({
+      level: "change",
+      partial: false,
+      places: [BUILDER, ANYWHERE],
+      source: KEY,
+    });
+    expect(records("brand")).toMatchObject({
+      level: "see",
+      partial: false,
+      places: [ANYWHERE],
+    });
+  });
+
+  it("keeps only the holders that reach the space; everywhere reaches every space", () => {
+    const pod = [
+      placed("builder-only", [{ place: BUILDER, level: "change" }]),
+      placed("brand-only", [{ place: BRAND, level: "see" }]),
+      placed("everywhere", [{ place: ANYWHERE, level: "see" }]),
+      placed("nothing", []),
+      placed("ended", [{ place: ANYWHERE, level: "see" }], { state: "ended" }),
+    ];
+    expect(withinSpace(pod, "builder").map((h) => h.id)).toEqual([
+      "builder-only",
+      "everywhere",
+    ]);
+    expect(withinSpace(pod, "brand").map((h) => h.id)).toEqual([
+      "brand-only",
+      "everywhere",
+    ]);
+    // No space: everyone, as read.
+    expect(withinSpace(pod, null)).toEqual(pod);
+  });
+
+  it("a project reaches every space but only some of it", () => {
+    const h = placed("launch-key", [{ place: PROJECT, level: "change" }]);
+    const records = holderInSpace(h, "brand")!.areas.find(
+      (a) => a.area === "records"
+    )!;
+    expect(records).toMatchObject({ level: "change", partial: true });
+  });
+
+  it("partial unless a place at the top level holds all of the space and area", () => {
+    const h = placed("mixed", [
+      { place: PROJECT, level: "change" },
+      { place: BUILDER, level: "change", partial: true },
+      { place: ANYWHERE, level: "see" },
+    ]);
+    const inBuilder = holderInSpace(h, "builder")!.areas.find(
+      (a) => a.area === "records"
+    )!;
+    expect(inBuilder).toMatchObject({ level: "change", partial: true });
+    const whole = placed("whole", [
+      { place: PROJECT, level: "change" },
+      { place: BUILDER, level: "change" },
+    ]);
+    expect(
+      holderInSpace(whole, "builder")!.areas.find((a) => a.area === "records")
+    ).toMatchObject({ level: "change", partial: false });
+  });
+
+  it("an area the pod could not read keeps its holder (never a quiet no)", () => {
+    const base = placed("half-read", [{ place: BRAND, level: "see" }]);
+    const unread = {
+      ...base,
+      areas: base.areas.filter((a) => a.area !== "secrets"),
+    };
+    const kept = holderInSpace(unread, "builder");
+    expect(kept).not.toBeNull();
+    expect(
+      accessMatrix([unread], { spaceId: "builder" }).groups[0]!.rows[0]!.cells
+        .secrets
+    ).toEqual({ area: "secrets", unread: true });
+  });
+
+  it("a reading without per-place levels reads each place at the area's level", () => {
+    const h = holder("key", "old-reading", { records: "change" });
+    const records = holderInSpace(h, "brand")!.areas.find(
+      (a) => a.area === "records"
+    )!;
+    expect(records).toMatchObject({ level: "change", partial: false });
+  });
+
+  it("a ceiling stays named while it holds the area below its own in the space", () => {
+    const base = placed("claude-code", [{ place: BUILDER, level: "see" }]);
+    const clipped: AccessMatrixHolder = {
+      ...base,
+      areas: base.areas.map((a) =>
+        a.area === "records"
+          ? { ...a, source: MAC, clippedBy: { source: MAC, wanted: "change" } }
+          : a
+      ),
+    };
+    const inBuilder = holderInSpace(clipped, "builder")!.areas.find(
+      (a) => a.area === "records"
+    )!;
+    expect(inBuilder).toMatchObject({
+      level: "see",
+      source: MAC,
+      clippedBy: { source: MAC, wanted: "change" },
+    });
+  });
+
+  it("the matrix and Who can… read the same space", () => {
+    const pod = [
+      placed("lea", [
+        { place: BUILDER, level: "change" },
+        { place: ANYWHERE, level: "see" },
+      ]),
+      placed("brand-site", [{ place: BRAND, level: "change" }]),
+    ];
+    const m = accessMatrix(pod, { spaceId: "brand" });
+    expect(
+      m.groups[0]!.rows.map((r) => [
+        r.holder.id,
+        (r.cells.records as { level: AreaLevel }).level,
+      ])
+    ).toEqual([
+      ["brand-site", "change"],
+      ["lea", "see"],
+    ]);
+    expect(
+      whoCan(
+        pod,
+        { level: "change", area: "records" },
+        { spaceId: "brand" }
+      ).map((r) => r.holder.id)
+    ).toEqual(["brand-site"]);
+    expect(
+      whoCan(pod, { level: "change", area: "records" }).map((r) => r.holder.id)
+    ).toEqual(["brand-site", "lea"]);
   });
 });

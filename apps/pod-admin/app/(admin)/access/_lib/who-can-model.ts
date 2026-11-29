@@ -4,8 +4,10 @@
  * shared model (`@synap-core/types/grants`: `accessMatrix`, `whoCan`,
  * `accessLevelMark`) read from `access.list`; this file only shapes it for
  * the console: the grid's rows (groups that fold, hosted agents under their
- * computer), each cell's mark and words, the Type chip's values, the doors,
- * and the Who can… question read from the address.
+ * computer), each cell's mark and words, the Type and Space chips' values,
+ * the doors, and the Who can… question read from the address. A space
+ * chosen keeps the holders whose access reaches it, each cell at its level
+ * there (`withinSpace`).
  */
 
 import {
@@ -15,6 +17,7 @@ import {
   accessMatrix,
   areaLevelLabel,
   whoCan,
+  withinSpace,
   type AccessAreaId,
   type AccessLevelMark,
   type AccessMatrixCell,
@@ -38,6 +41,7 @@ export const VIEW_PARAM = "view";
 export const TYPE_PARAM = "type";
 export const LEVEL_PARAM = "level";
 export const ASK_PARAM = "ask";
+export const SPACE_PARAM = "space";
 
 /** Groups that open folded (design 4A: Keys and Members start folded). */
 export const FOLDED_AT_START: readonly HolderKind[] = ["key", "member"];
@@ -52,24 +56,65 @@ export function typeOf(raw: string | null): HolderKind | null {
   return MATRIX_HOLDER_ORDER.find((k) => k === raw) ?? null;
 }
 
-/** The Type chip's values: only the types the pod has, with their counts. */
+/**
+ * The Type chip's values: only the types the pod has, each counted among
+ * `counted` (the holders the Space chip leaves; default all of them).
+ */
 export function typeOptions(
   t: WhoCanT,
-  holders: readonly AccessMatrixHolder[]
+  holders: readonly AccessMatrixHolder[],
+  counted: readonly AccessMatrixHolder[] = holders
 ): { id: HolderKind; label: string; count: number }[] {
-  return MATRIX_HOLDER_ORDER.map((kind) => ({
+  return MATRIX_HOLDER_ORDER.filter((kind) =>
+    holders.some((h) => h.kind === kind)
+  ).map((kind) => ({
     id: kind,
     label: kindWord(t, kind),
-    count: holders.filter((h) => h.kind === kind).length,
-  })).filter((o) => o.count > 0);
+    count: counted.filter((h) => h.kind === kind).length,
+  }));
+}
+
+/** The space in the address, or null (every space; an unknown id too). */
+export function spaceOf(
+  raw: string | null,
+  spaces: readonly { readonly id: string }[]
+): string | null {
+  return spaces.find((s) => s.id === raw)?.id ?? null;
+}
+
+/**
+ * The Space chip's values: every space of the pod (names are content, as
+ * written), by name, each counted by the holders whose access reaches it
+ * ("in every space" reaches each one).
+ */
+export function spaceOptions(
+  spaces: readonly { readonly id: string; readonly name: string }[],
+  holders: readonly AccessMatrixHolder[]
+): { id: string; label: string; count: number }[] {
+  return [...spaces]
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    .map((s) => ({
+      id: s.id,
+      label: s.name,
+      count: withinSpace(holders, s.id).length,
+    }));
 }
 
 /**
  * The holders a type shows. All: every holder, a device whose computer is
  * listed folded into that computer (the same machine, read once). A type:
  * every holder of it, and a hosted agent keeps its row under no computer.
+ * A space: only those whose access reaches it, at their level there.
  */
 export function shownHolders<H extends AccessMatrixHolder>(
+  holders: readonly H[],
+  type: HolderKind | null,
+  spaceId: string | null = null
+): H[] {
+  return withinSpace(ofType(holders, type), spaceId);
+}
+
+function ofType<H extends AccessMatrixHolder>(
   holders: readonly H[],
   type: HolderKind | null
 ): H[] {
