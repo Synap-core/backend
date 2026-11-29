@@ -18,8 +18,11 @@
  *                  card or detail): the page's OWN content, swapped only
  *                  once a cell is ready, so a pod with no bundle never sees a
  *                  skeleton at all
- *   failed         `ResourceRowError` with Try again, beside the page's door;
- *                  for a record, its own content with one quiet line
+ *   failed         the failure (`DrawFailed`): its headline, the STEP that
+ *                  failed and its cause behind Details (`draw-failure.ts`),
+ *                  Try again, and the page's own content under it so its
+ *                  door stays. A record whose renderer could not even be
+ *                  chosen: its own content with one quiet line
  *   partly read    the bindings read failed (`readFailed`): one quiet line,
  *                  "Showing the default", never an error above a drawn cell
  *   not installed  the page's own content; `fallback` is told, so a view's
@@ -27,21 +30,22 @@
  *   refused        the cell needs the network or a module the bundle lacks
  *                  (`ModuleFrame`'s own state)
  *   not drawn      the cell says it does not draw this object: the page's
- *                  own content, as with no renderer
+ *                  own content, as with no renderer, never a failure
  */
 
 import { useMemo, type ReactNode } from "react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../../lib/trpc";
-import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
+import { readFailure, type DrawFailure } from "./draw-failure";
 import {
   HIDDEN_CODES,
   moduleCellSource,
   type ModuleCellSource,
 } from "./markdown-model";
 import {
+  DrawFailed,
   ModuleFrame,
   RendererSkeleton,
   useFocusAfterRetry,
@@ -79,25 +83,39 @@ function PartlyRead() {
   );
 }
 
-/** An error with Retry, the door beside it; focus returns to it after Retry. */
+/**
+ * A failed draw with its step and cause and Retry, the door beside it; focus
+ * returns to it after Retry. `content` (the page's own) sits under it.
+ */
 function FailedWithDoor({
-  message,
+  subject,
+  failure,
   retry,
   door,
+  content,
 }: {
-  message: string;
+  subject: RendererWordSubject;
+  failure: DrawFailure;
   retry?: () => void;
   door?: ReactNode;
+  content?: ReactNode;
 }) {
   const area = useFocusAfterRetry<HTMLDivElement>();
   return (
-    <div
-      ref={area.ref}
-      tabIndex={-1}
-      className="flex flex-col items-center gap-1 rounded-lg focus:outline-none"
-    >
-      <ResourceRowError message={message} onRetry={area.retrying(retry)} />
-      {door}
+    <div className="flex flex-col gap-3">
+      <div
+        ref={area.ref}
+        tabIndex={-1}
+        className="flex flex-col items-center gap-1 rounded-lg focus:outline-none"
+      >
+        <DrawFailed
+          subject={subject}
+          failure={failure}
+          onRetry={area.retrying(retry)}
+        />
+        {door}
+      </div>
+      {content}
     </div>
   );
 }
@@ -113,6 +131,7 @@ export function ModuleCell({
   subject = "cell",
   cover,
   notDrawn,
+  failedContent,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -127,18 +146,21 @@ export function ModuleCell({
   cover?: ReactNode;
   /** The page's own content, when the cell says it does not draw this object. */
   notDrawn?: ReactNode;
+  /** Under a failed draw: the page's own content, so its door stays. */
+  failedContent?: ReactNode;
 }) {
   const modules = useHostModules();
-  const t = frameT();
   switch (modules.state) {
     case "loading":
       return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
     case "failed":
       return (
         <FailedWithDoor
-          message={t("renderer.failed", { subject })}
+          subject={subject}
+          failure={modules.failure}
           retry={modules.retry}
           door={door}
+          content={failedContent}
         />
       );
     case "none":
@@ -160,6 +182,7 @@ export function ModuleCell({
           subject={subject}
           cover={cover}
           notDrawn={notDrawn}
+          failedContent={failedContent}
         />
       );
   }
@@ -168,7 +191,8 @@ export function ModuleCell({
 /**
  * One cell by its type key, read on the viewer's own floor. A cell that is
  * not a module frame cell (or not visible) draws `fallback`; a failed read is
- * an error with Try again, never the fallback.
+ * an error with Try again and its cause, never the fallback alone: the
+ * fallback sits under it, so the page's door stays.
  */
 export function CellByKey({
   cellKey,
@@ -198,15 +222,16 @@ export function CellByKey({
     { retry: false }
   );
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
-  const t = frameT();
   if (query.error) {
     const code = query.error.data?.code;
     if (code && HIDDEN_CODES.has(code)) return <>{fallback}</>;
     return (
       <FailedWithDoor
-        message={t("renderer.failed", { subject })}
+        subject={subject}
+        failure={readFailure("cell", query.error)}
         retry={() => void query.refetch()}
         door={footer}
+        content={fallback}
       />
     );
   }
@@ -225,6 +250,7 @@ export function CellByKey({
         subject={subject}
         cover={cover}
         notDrawn={fallback}
+        failedContent={fallback}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}
@@ -292,7 +318,6 @@ export function RenderedObject({
   drawnFooter?: ReactNode;
 }) {
   const state = useObjectRenderer(subject, { workspaceId });
-  const t = frameT();
   const words: RendererWordSubject =
     subject.kind === "view" ? "view" : "entity";
   const own = (notInstalled: boolean): ReactNode =>
@@ -317,13 +342,12 @@ export function RenderedObject({
       );
     }
     return (
-      <div className="flex flex-col gap-3">
-        <FailedWithDoor
-          message={t("renderer.failed", { subject: words })}
-          retry={state.retry}
-        />
-        {own(false)}
-      </div>
+      <FailedWithDoor
+        subject={words}
+        failure={state.failure}
+        retry={state.retry}
+        content={own(false)}
+      />
     );
   }
   const { resolution, status } = state;

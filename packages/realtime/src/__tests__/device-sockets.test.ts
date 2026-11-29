@@ -10,8 +10,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
-vi.mock("@synap/database", () => ({ db: {} }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, { db: {} })
+);
 vi.mock("@synap/database/person-devices", () => ({
   liveDeviceIds: vi.fn(),
 }));

@@ -262,14 +262,23 @@ beforeEach(() => {
 });
 
 describe("a Create document request, pending", () => {
-  it("draws the title, a Document mark and the body as markdown, not raw text", () => {
+  it("names it once in the header, with the document's glyph, and draws the body as markdown inline", () => {
     const content = longBody();
     expect(content.length).toBeGreaterThan(5000);
     state.proposal = documentCreate("pending", content);
     const html = render();
+    // The header: the document's glyph with an add badge, the verb and the
+    // name; never the kind written beside the name (founder, 29 Nov 2026).
+    expect(html).toContain('data-proposal-mark="document"');
+    expect(html).toContain('data-change-badge="add"');
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Create "Launch plan"');
+    // One object: on the page's own surface, no box and no second heading.
     const card = html.slice(html.indexOf("data-proposed-record"));
-    expect(card).toContain("Launch plan");
-    expect(card).toContain("data-record-kind");
+    expect(card).toContain("data-record-inline");
+    expect(card).not.toContain("data-record-kind");
+    expect(card).not.toMatch(/<h2[^>]*>Launch plan<\/h2>/);
     // The preview is rendered markdown: a heading element and list items.
     const body = card.slice(
       card.indexOf('data-proposed-document-body="preview"')

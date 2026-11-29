@@ -472,12 +472,19 @@ describe("a capture graph with a twin", () => {
 });
 
 describe("the record card", () => {
-  it("the record's name is the heading and its kind a mark — not rows", () => {
+  it("one record is named once, by the page header, and drawn without a box", () => {
     state.proposal = personCreate(null);
     const html = render();
+    // The header carries the name and, by its glyph, the kind.
+    expect(html).toContain('data-proposal-mark="person"');
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Create "Ada Lovelace"');
+    // No card inside the card: no second heading, no second kind mark.
     const card = html.slice(html.indexOf("data-proposed-record"));
-    expect(card).toMatch(/<h2[^>]*>Ada Lovelace<\/h2>/);
-    expect(card).toContain("data-record-kind");
+    expect(card).toContain("data-record-inline");
+    expect(card).not.toMatch(/<h2[^>]*>Ada Lovelace<\/h2>/);
+    expect(card).not.toContain("data-record-kind");
     expect(html).not.toContain('data-record-field="title"');
     expect(html).not.toContain('data-record-field="profileSlug"');
   });
@@ -1054,5 +1061,65 @@ describe("the decision bar on a phone: one row of verbs, nothing else", () => {
     const member = recordedIn(render());
     expect(text(member)).toContain("Recorded in the Audit log");
     expect(member).not.toContain('href="/audit"');
+  });
+});
+
+/*
+ * Founder dogfood, 29 Nov 2026: "Archive Automation" over an "Untitled ·
+ * Automation" card whose one field named the automation ("Automation ID →
+ * Generate report"): the kind written four times, the name hidden in a field.
+ * The row is that proposal's shape: no stored name, the pod's ref to it.
+ */
+function automationArchive() {
+  const id = "4f0c2a1e-1d2b-4c3d-8e9f-0a1b2c3d4e5f";
+  const base = personCreate(null);
+  return {
+    ...base,
+    targetType: "automation",
+    targetId: id,
+    targetName: null,
+    proposalType: "archive",
+    revertable: false,
+    data: {
+      data: { automationId: id },
+      changeType: "archive",
+      targetType: "automation",
+    },
+    request: {
+      targetType: "automation",
+      targetId: id,
+      changeType: "archive",
+      data: { automationId: id },
+    },
+    review: {
+      changes: [
+        {
+          path: "automationId",
+          label: "Automation ID",
+          operation: "create",
+          after: id,
+        },
+      ],
+    },
+    objectRefs: {
+      automationId: { id, kind: "automation", name: "Generate report" },
+    },
+  };
+}
+
+describe("an automation archive names its automation once", () => {
+  it("the header names it by the pod's ref; no card repeats it", () => {
+    state.proposal = automationArchive();
+    const html = render();
+    expect(html).toContain('data-proposal-mark="automation"');
+    expect(html).toContain('data-change-badge="archive"');
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Archive "Generate report"');
+    const page = text(html);
+    expect(page).not.toMatch(/Untitled/);
+    expect(page).not.toMatch(/Archive Automation/);
+    // The only field pointed back at the automation: nothing left to box.
+    expect(html).not.toContain("data-proposed-record");
   });
 });
