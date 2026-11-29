@@ -418,16 +418,32 @@ describe("synap_request_access and the refused MCP read", () => {
       principal
     );
     expect(refusal).toContain("synap_request_access");
-    const said = await refusalWithRequest({
-      refusal: refusal!,
-      toolName: "synap_list_installations",
-      toolDefs,
-      principal,
-      keyId: w.macKey,
-    });
+    // The refusal also names the request's review page, built like
+    // `synap_request_access`'s `reviewUrl`, so the agent has a link to hand.
+    const envKeys = ["PUBLIC_URL", "POD_ADMIN_URL", "POD_ADMIN_DOMAIN"];
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    for (const k of envKeys) delete process.env[k];
+    process.env.PUBLIC_URL = "https://alice.pod.synap.live";
+    let said = "";
+    try {
+      said = await refusalWithRequest({
+        refusal: refusal!,
+        toolName: "synap_list_installations",
+        toolDefs,
+        principal,
+        keyId: w.macKey,
+      });
+    } finally {
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
     const [open] = await openRequests(w.macKey);
     expect(open!.permissions).toEqual(["installation.read"]);
-    expect(said).toContain(`Filed a request: ${open!.id}`);
+    expect(said).toContain(
+      `Filed a request: ${open!.id}. The person allows it with one approval at https://admin.alice.pod.synap.live/access/requests/${open!.id}, and this same key gets it (no new key).`
+    );
     expect(said).toContain("'installation.read'");
   });
 });

@@ -1837,21 +1837,25 @@ function readDoorMissing(
  * {@link GRANT_DOOR_UNSUPPORTED}.
  *
  * Access P3 (founder decision 3): the refusal files ONE request that widens
- * this key. When the door knows its id (`filedRequestId`) it says so; else it
- * points at `synap_request_access`, never only at "the person can add it".
+ * this key. When the door knows its id (`filedRequestId`) it says so, with
+ * the request's review page in pod admin (`reviewUrl`) when the pod has one,
+ * so the agent can hand the person a link; else it points at
+ * `synap_request_access`, never only at "the person can add it".
  */
 export function mcpToolRefusal(
   toolName: string,
   readOnly: boolean | undefined,
   grant: KeyGrant,
-  filedRequestId?: string | null
+  filedRequestId?: string | null,
+  reviewUrl?: string | null
 ): string {
   const missing = mcpToolMissingPermissions(toolName, readOnly, grant);
   if (!missing) return GRANT_DOOR_UNSUPPORTED;
   const them = missing.length > 1 ? "them" : "it";
   const needs = `This key's grant does not let it call ${toolName}: it needs ${missing.map((p) => `'${p}'`).join(" and ")}.`;
+  const where = reviewUrl ? ` at ${reviewUrl}` : "";
   return filedRequestId
-    ? `${needs} Filed a request: ${filedRequestId}. The person allows it with one approval, and this same key gets ${them} (no new key). Nothing was read.`
+    ? `${needs} Filed a request: ${filedRequestId}. The person allows it with one approval${where}, and this same key gets ${them} (no new key). Nothing was read.`
     : `${needs} Ask for ${them} with synap_request_access: one approval from the person widens this same key. Nothing was read.`;
 }
 
