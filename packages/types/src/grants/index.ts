@@ -24,6 +24,8 @@
  *  - `access-areas` — areas (Records … Secrets) at None / See / Change /
  *                 Full, each with its source; the ceiling clip; a change in words.
  *  - `permission-label` — one permission in words (consent, editor, refusals).
+ *  - `access-request` — a refusal as ONE request that widens the existing key:
+ *                 its permissions, its lines per area, Allow's grants.
  *
  * Pure and dependency-free: browser, Electron, landing, Node and CLI.
  */
@@ -49,3 +51,4 @@ export * from "./app-access.js";
 export * from "./app-access-consent.js";
 export * from "./access-areas.js";
 export * from "./permission-label.js";
+export * from "./access-request.js";

@@ -9,10 +9,20 @@
  *    exist (`services/access-change.ts`): a key's grants, an agent's limits
  *    and keys, a computer's keys; an app is changed on its own page.
  *
- * Both are SESSION doors: a key or an agent never reads or reshapes access
- * here (`protectedProcedure` carries no key middleware, so neither is
- * key-reachable; the S7 tripwire pins it). `change` widens credentials, so it
- * is a credential door with a proof of presence (`SENSITIVE_ACTIONS`).
+ *  - `refused({holder})` (P3): "Refused lately", what the holder's keys were
+ *    refused in the last two weeks and still lack, each with its key's open
+ *    request (`services/access-requests/requests.ts`).
+ *  - `requests.list` / `requests.get` / `requests.allow` /
+ *    `requests.dismiss` (P3, founder decision 3): a refusal becomes ONE
+ *    request that widens the EXISTING key; its owner or any pod admin allows
+ *    it (through `change`'s facade) or dismisses it.
+ *
+ * All are SESSION doors: a key or an agent never reads or reshapes access
+ * here (`protectedProcedure` carries no key middleware, so none is
+ * key-reachable; the S7 tripwire pins it). An agent files a request through
+ * the MCP tool `synap_request_access`, never here. `change` and
+ * `requests.allow` widen credentials, so they are credential doors with a
+ * proof of presence (`SENSITIVE_ACTIONS`).
  */
 
 import { TRPCError } from "@trpc/server";
@@ -22,6 +32,13 @@ import { presenceInput } from "../utils/presence-input.js";
 import { GrantInputSchema } from "../services/key-grant.js";
 import { HOLDER_KINDS, loadHolderAccess } from "../services/access-reading.js";
 import { changeHolderAccess } from "../services/access-change.js";
+import {
+  allowAccessRequest,
+  dismissAccessRequest,
+  getAccessRequest,
+  listAccessRequests,
+  refusedLately,
+} from "../services/access-requests/requests.js";
 
 const HolderRefSchema = z.object({
   kind: z.enum(HOLDER_KINDS),
@@ -102,4 +119,72 @@ export const accessRouter = router({
         actorId: ctx.userId,
       });
     }),
+
+  /**
+   * "Refused lately" (design 2A): what this holder's keys were refused in
+   * the last two weeks and still lack, newest first. A device reads its
+   * computer's keys. NOT_FOUND for anyone but its owner or a pod admin.
+   */
+  refused: protectedProcedure
+    .input(z.object({ holder: HolderRefSchema }))
+    .query(async ({ ctx, input }) => {
+      assertSignedIn(ctx);
+      return refusedLately({ holder: input.holder, viewerId: ctx.userId });
+    }),
+
+  /** Requests to widen an existing key (P3, design 5A). */
+  requests: router({
+    /** The requests the viewer decides (their keys; every key for an admin). */
+    list: protectedProcedure
+      .input(
+        z.object({ status: z.enum(["open", "all"]).optional() }).optional()
+      )
+      .query(async ({ ctx, input }) => {
+        assertSignedIn(ctx);
+        return listAccessRequests({
+          viewerId: ctx.userId,
+          status: input?.status,
+        });
+      }),
+
+    /** One request: the change, why (its refusals), and what Allow does. */
+    get: protectedProcedure
+      .input(z.object({ id: z.string().uuid() }))
+      .query(async ({ ctx, input }) => {
+        assertSignedIn(ctx);
+        return getAccessRequest({ id: input.id, viewerId: ctx.userId });
+      }),
+
+    /**
+     * Allow: the request's key widens in place (no new key). `levels` =
+     * "Allow less…" (area levels chosen in the editor); `raiseComputer` =
+     * the person saw that its computer's limit rises too.
+     */
+    allow: credentialProcedure
+      .input(presenceInput)
+      .input(
+        z.object({
+          id: z.string().uuid(),
+          levels: AreaLevelsSchema.optional(),
+          raiseComputer: z.boolean().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        assertSignedIn(ctx);
+        return allowAccessRequest({
+          id: input.id,
+          actorId: ctx.userId,
+          levels: input.levels,
+          raiseComputer: input.raiseComputer,
+        });
+      }),
+
+    /** "Not now": closes it; a refusal does not re-file it for a week. */
+    dismiss: protectedProcedure
+      .input(z.object({ id: z.string().uuid() }))
+      .mutation(async ({ ctx, input }) => {
+        assertSignedIn(ctx);
+        return dismissAccessRequest({ id: input.id, actorId: ctx.userId });
+      }),
+  }),
 });

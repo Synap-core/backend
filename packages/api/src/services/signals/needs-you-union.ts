@@ -1753,6 +1753,21 @@ export interface PendingKeyRequestSignalInput {
 }
 
 /**
+ * An open request to widen an EXISTING key (Access P3), as
+ * `listOpenAccessRequestRows` reads it: for the key's owner, or every one for
+ * a pod admin.
+ */
+export interface OpenAccessWidenSignalInput {
+  id: string;
+  /** The key it widens ("Mac worker"). */
+  keyName: string;
+  /** Who was refused: the key's holder (the computer, the agent). */
+  holderName: string | null;
+  /** When it last changed (filed, or merged with a new refusal). */
+  updatedAt: Date;
+}
+
+/**
  * One of the person's tools whose connections ALL need a sign-in again, as
  * `listBrokenConnections` reads it (`broken-connections.ts`).
  */
@@ -1786,6 +1801,8 @@ export interface AccessRequestsInput {
   applications: readonly PendingAppRequestSignalInput[];
   /** The viewer's own key requests (absent = none read). */
   keys?: readonly PendingKeyRequestSignalInput[];
+  /** Open requests to widen a key the viewer decides (absent = none read). */
+  widen?: readonly OpenAccessWidenSignalInput[];
   /** The viewer's own broken tool connections (absent = none read). */
   connections?: readonly BrokenConnectionSignalInput[];
   /** What the viewer's recent approvals landed that only they can take on (absent = none read). */
@@ -1905,6 +1922,32 @@ export function signalFromKeyRequest(
 }
 
 /**
+ * An open request to widen an EXISTING key (Access P3) → one row: 'Widen
+ * access for API key "Mac worker"', asked by the holder named in
+ * `access.from`. Its door is the request's Review page
+ * (`/access/requests/<id>`, `accessRequestConsoleTarget`); it waits until
+ * someone decides it (no lifetime).
+ */
+export function signalFromAccessWiden(
+  row: OpenAccessWidenSignalInput,
+  now: Date = new Date()
+): Signal {
+  return accessRequestSignal({
+    id: `access:widen:${row.id}`,
+    target: { kind: "access-request", id: row.id },
+    access: {
+      subject: "api_key",
+      name: row.keyName,
+      from: row.holderName?.trim() ?? "",
+    },
+    occurredAt: row.updatedAt,
+    lifetimeHours: null,
+    now,
+    action: "widen_scopes",
+  });
+}
+
+/**
  * A broken tool connection → one row: "Reconnect Tool "Gmail"". Nothing to
  * decide, one act owed (wait kind `access`, the person's ball), so it stays
  * until the person signs in again — the pod clears `needs_reauth` on the next
@@ -1962,6 +2005,7 @@ export function signalsFromAccessRequests(
     ...input.issuers.map((r) => signalFromPendingIssuer(r, now)),
     ...input.applications.map((r) => signalFromAppRequest(r, now)),
     ...(input.keys ?? []).map((r) => signalFromKeyRequest(r, now)),
+    ...(input.widen ?? []).map((r) => signalFromAccessWiden(r, now)),
     ...(input.connections ?? []).map((r) => signalFromBrokenConnection(r, now)),
     ...(input.landed ?? []).map((r) => signalFromLandedNeed(r, now)),
   ];

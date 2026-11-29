@@ -95,7 +95,7 @@ export interface AccessChangeResult {
 }
 
 /** A stored grant as the writer's input (no empty or null narrowing). */
-function toGrantInput(
+export function toGrantInput(
   g: KeyAccessGrant,
   permissions: readonly string[]
 ): GrantInput {
@@ -114,7 +114,9 @@ function toGrantInput(
   };
 }
 
-async function liveGrantsOf(keyId: string): Promise<KeyAccessGrant[] | null> {
+export async function liveGrantsOf(
+  keyId: string
+): Promise<KeyAccessGrant[] | null> {
   const reach = (await new GrantRepository(db).reachForKeys([keyId])).get(
     keyId
   );

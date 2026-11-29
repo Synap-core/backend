@@ -7364,6 +7364,34 @@ export const tools = {
         },
       },
       {
+        name: "synap_request_access",
+        annotations: {
+          title: "Request access",
+          readOnlyHint: false,
+          destructiveHint: false,
+          openWorldHint: false,
+        },
+        description:
+          "Ask the person to widen YOUR OWN key when it was refused: name the missing permissions in the grant grammar (the refusal names them, e.g. 'agent.read'). Files ONE request for your key, or merges into the one already open (a refusal files it too). The person allows it with one approval, and this same key gets it: no new key, nothing to reconnect. `status`: filed | merged | unchanged (already asked) | held (your key already has it: the refusal was about a space, not a permission). Returns `requestId` and `reviewUrl`. Never full access ('*'). Then go on with other work; do not retry the refused call until it is allowed.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            permissions: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "The missing permissions, e.g. ['agent.read', 'tool.read'] (1-32).",
+            },
+            reason: {
+              type: "string",
+              description:
+                "Why you need it, one line in the person's language: shown on the request.",
+            },
+          },
+          required: ["permissions"],
+        },
+      },
+      {
         name: "synap_request_installation",
         annotations: {
           title: "Request installation",
