@@ -1620,6 +1620,28 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "informational",
   },
   {
+    // Contract b64cc9f4, Pod item 4: the provider this pod federates with
+    // ("Synap Cloud", the pod's `cp` sign-in) asked for a one-time link to
+    // set or reset the person's password (`POST /api/federation/account-
+    // access`, allowed only while the owner's Cloud trust is "sign in and
+    // recover"). Every device hears it, so a link nobody asked for is seen
+    // while it works. Token from `notifyProviderAccountLink`: `intent`
+    // (setup | recover). The link itself is never in a notification.
+    type: "security.provider_link_issued",
+    category: "system",
+    label: "Password link from Synap Cloud",
+    icon: "shield-alert",
+    priority: "high",
+    messageSyntax: "icu",
+    titleTemplate:
+      "{intent, select, setup {Synap Cloud sent you a link to set your password} other {Synap Cloud sent you a link to reset your password}}",
+    bodyTemplate:
+      "It works once, for 15 minutes. If it wasn’t you, turn off recovery by Synap Cloud in pod admin, Security.",
+    defaultChannels: ["in_app", "os"],
+    ttl: 0,
+    needsYou: "informational",
+  },
+  {
     // W3 slice 3: a pod admin switched the proof of presence OFF (back to
     // report mode, which needed their own proof). Every pod admin hears it.
     type: "security.presence_mode_changed",

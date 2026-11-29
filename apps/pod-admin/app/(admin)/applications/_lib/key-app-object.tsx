@@ -31,7 +31,6 @@ import type { ObjectFrame } from "../../../_lib/object/views/object-frame";
 import { SubjectActivity } from "../../../_lib/object/subject-activity";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import type { DangerAction } from "../../../_lib/object/danger-zone";
-import { ResourceRowEmpty } from "../../components/resource-row";
 import { personName, statePill } from "./app-inventory";
 import {
   CopyableId,
@@ -40,6 +39,7 @@ import {
   appFailure,
 } from "./app-object-parts";
 import { SectionCard } from "../../components/section-card";
+import { AccessPanel } from "../../../_lib/access/access-panel";
 import { appActivityLine } from "./app-activity";
 import { ViaChip } from "./via-chip";
 
@@ -197,34 +197,14 @@ export function KeyAppObject({
               />
             </SectionCard>
 
-            <SectionCard
+            {/* What it can do (Access P1, 2A): the app's areas with where
+                each comes from (the app's ask); its access is changed on its
+                own page, within what it asked. */}
+            <AccessPanel
+              holder={{ kind: "app", id: publicId }}
               variant="flat"
-              title="What it can reach"
-              hint={app.revoked_at ? undefined : access.sentence}
+              appPageHref={`/apps/${encodeURIComponent(publicId)}`}
             >
-              {app.revoked_at ? (
-                <ResourceRowEmpty message="Nothing. Revoking an app revokes its key, so nothing it held works any more." />
-              ) : access.lines.length === 0 ? (
-                <ResourceRowEmpty message="No access yet. Nothing has been approved for it." />
-              ) : (
-                <ul className="flex flex-col gap-2">
-                  {access.lines.map((line, i) => (
-                    <li
-                      key={i}
-                      className="rounded-lg px-3 py-2 ring-1 ring-inset ring-foreground/10"
-                    >
-                      <p className="text-[13px] text-foreground/85">
-                        {line.summary.what}
-                      </p>
-                      <p className="mt-0.5 text-[11.5px] text-foreground/65">
-                        {line.summary.where.length > 0
-                          ? line.summary.where.join(" · ")
-                          : "Anywhere"}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              )}
               {asked && (
                 <div className="rounded-lg bg-status-stale/10 px-3 py-2 ring-1 ring-inset ring-status-stale/30">
                   <p className="text-[12.5px] font-medium text-foreground">
@@ -242,7 +222,7 @@ export function KeyAppObject({
                   </ul>
                 </div>
               )}
-            </SectionCard>
+            </AccessPanel>
 
             <SectionCard
               variant="flat"

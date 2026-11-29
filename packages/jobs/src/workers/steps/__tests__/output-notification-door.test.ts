@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * `notification` output node — the LAST of three jobs-side `db.insert(notifications)`
@@ -13,33 +14,35 @@ const { createNotificationViaServiceMock, dbInsertMock } = vi.hoisted(() => ({
   dbInsertMock: vi.fn(),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: { select: vi.fn(), update: vi.fn(), insert: dbInsertMock },
-  eq: vi.fn(),
-  and: vi.fn(),
-  or: vi.fn(),
-  isNull: vi.fn(),
-  desc: vi.fn(),
-  automations: {},
-  entities: {},
-  users: {},
-  channels: {},
-  focusSessions: {},
-  playbookEnrollments: {},
-  relations: {},
-  drizzleSql: vi.fn(),
-  EntityRepository: class {},
-  EntityBodyService: class {},
-  materializeEntity: vi.fn(),
-  eventRepository: {},
-  insertChannelMessage: vi.fn(),
-  ChannelRepository: class {},
-  proposals: {},
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: vi.fn(),
-  automationStepRuns: {},
-  verifyPermission: vi.fn(),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { select: vi.fn(), update: vi.fn(), insert: dbInsertMock },
+    eq: vi.fn(),
+    and: vi.fn(),
+    or: vi.fn(),
+    isNull: vi.fn(),
+    desc: vi.fn(),
+    automations: {},
+    entities: {},
+    users: {},
+    channels: {},
+    focusSessions: {},
+    playbookEnrollments: {},
+    relations: {},
+    drizzleSql: vi.fn(),
+    EntityRepository: class {},
+    EntityBodyService: class {},
+    materializeEntity: vi.fn(),
+    eventRepository: {},
+    insertChannelMessage: vi.fn(),
+    ChannelRepository: class {},
+    proposals: {},
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: vi.fn(),
+    automationStepRuns: {},
+    verifyPermission: vi.fn(),
+  })
+);
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: vi.fn(async () => ({
     decision: "not-agent" as const,
@@ -63,7 +66,8 @@ vi.mock("../../capability-dispatch.js", () => ({
 vi.mock("../../automation-executor-logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 vi.mock("../../../utils/notification-creator.js", () => ({

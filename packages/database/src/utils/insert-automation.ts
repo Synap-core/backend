@@ -15,6 +15,8 @@ import {
 import { nextCronRunAtFor } from "@synap/shared-utils";
 import { AGENT_BUILDS_STRUCTURE_CLASS_PATTERN } from "@synap/governance-policy";
 import { automations } from "../schema/automations.js";
+import { automationDefinitionHash } from "./automation-principal.js";
+import { approvesNoDefinition } from "./request-write-context.js";
 import { isUniqueViolation } from "./pg-errors.js";
 import { personTimeZone } from "./person-time-zone.js";
 import { readPodClassDefault } from "./reversible-default.js";
@@ -56,12 +58,27 @@ async function findNonArchivedAutomationByName(
 export interface InsertAutomationInput {
   values: Omit<
     typeof automations.$inferInsert,
-    "id" | "status" | "nextRunAt" | "createdBy" | "agentUserId"
+    | "id"
+    | "status"
+    | "nextRunAt"
+    | "createdBy"
+    | "agentUserId"
+    | "approvedByUserId"
+    | "approvedDefinitionHash"
   >;
   /** The status the author asked for; absent = none stated. */
   requested?: AutomationStatusValue | undefined;
   /** A person approved this exact definition. */
   personApproved: boolean;
+  /**
+   * The PERSON who approved this exact definition (an approval of an agent's
+   * create), or who wrote it themselves. Stamped with the hash of the row as
+   * stored (`approved_definition_hash`, 0466), so a run of exactly this flow
+   * is judged on the owner's rights (`resolveAutomationPrincipal`). The
+   * caller proves it is a person (`personIsApproving`); never an agent id,
+   * never a value from input.
+   */
+  approvedBy?: string | null | undefined;
   /** Never an agent as the owner (`ownerAndActor`). */
   owner: { ownerId: string; agentUserId: string | null };
   /** Converge retries on a caller-owned id (proposal target, rule id). */
@@ -182,6 +199,18 @@ export async function insertAutomation(
         agentUserId: input.owner.agentUserId,
         status,
         ...(nextRunAt ? { nextRunAt } : {}),
+        // An automation run is no person: nothing it creates is approved.
+        ...(input.approvedBy && !approvesNoDefinition()
+          ? {
+              approvedByUserId: input.approvedBy,
+              approvedDefinitionHash: automationDefinitionHash({
+                flowDefinition: input.values.flowDefinition,
+                triggerType: input.values.triggerType,
+                triggerConfig,
+                workspaceId: input.values.workspaceId,
+              }),
+            }
+          : {}),
       })
       // A retry on the same stable id finds its row already there.
       .onConflictDoNothing({ target: automations.id })

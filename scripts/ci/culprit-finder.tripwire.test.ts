@@ -48,6 +48,7 @@ import {
   recordText,
   revertBranch,
   revertDecision,
+  rerunDecision,
   trustedBisect,
   verdict,
   // @ts-expect-error — plain ESM script, no declarations
@@ -1680,7 +1681,7 @@ describe("the wire and the workflow", () => {
 
   it("the merge bot app's secrets: only in jobs of environment ci-bots; the probe job holds no token and no pod secret", () => {
     const jobs = [...jobsText.matchAll(/\n {2}([a-z-]+):\n/g)].map((m) => m[1]);
-    expect(jobs).toEqual(["name", "bisect", "post", "sweep"]); // non-vacuity: every job is looked at
+    expect(jobs).toEqual(["name", "rerun", "bisect", "post", "sweep"]); // non-vacuity: every job is looked at
     for (const name of jobs) {
       const body = job(name);
       if (/SYNAP_MERGE_BOT_/.test(body))
@@ -1733,5 +1734,280 @@ describe("the wire and the workflow", () => {
   it("a revert branch jumps as a main-red fix (merge-bot.mjs, backend#508: /^fix\\/main-red-/)", () => {
     expect(revertBranch(467, PR[467].mergeSha)).toMatch(FIX_BRANCH_RE);
     expect(revertBranch(467, PR[467].mergeSha)).toMatch(/^fix\/main-red-/);
+  });
+});
+
+// ── THE RE-RUN RULE (lane R, 29 Nov 2026) ────────────────────────────────────
+// Main 212fc51f (run 46167404618) went red on ONE file, on a sick runner; the
+// finder named the range's only PR, #1371. The judge's real log is the fixture.
+const INCIDENT = {
+  redSha: "212fc51f21b69463499b7d32f531b04f153e3d7c",
+  lastGreen: "960a8ff683abb986cf23538db1da4b6d000e40c1",
+  file: "packages/api/src/routers/relations.create-idempotent.test.ts",
+  log: readFileSync(
+    join(
+      REPO,
+      "scripts/ci/__fixtures__/ratchet-infra/full-suite-46167404618-a1.txt"
+    ),
+    "utf8"
+  ),
+};
+// What #1371 changed besides one packages/api file (its CI tooling): a diff
+// the import graph cannot take to a router test.
+const TOOLING = [
+  "scripts/ci/read-patterns.allowlist.json",
+  "scripts/ci/read-patterns.d.mts",
+  "scripts/ci/read-patterns.mjs",
+  "scripts/ci/read-patterns.tripwire.test.ts",
+];
+
+describe("rerunDecision: re-run a red no commit can reach, once", () => {
+  const failing = [{ file: INCIDENT.file, kind: "test" }];
+  const candidates = [{ sha: INCIDENT.redSha, pr: 1371, files: TOOLING }];
+  const unreached = {
+    scope: "selected",
+    tests: ["scripts/ci/read-patterns.tripwire.test.ts"],
+  };
+  const base = {
+    attempt: 1,
+    headIsMain: true,
+    failing,
+    silentJobs: [],
+    candidates,
+    tier: unreached,
+  };
+
+  it("the real incident's log names exactly the one new failure (the input the rule reads)", () => {
+    expect(failingFiles(INCIDENT.log)).toEqual(failing);
+  });
+
+  it("attempt 1, main's head, only test new failures, a diff that reaches none of them: re-run", () => {
+    expect(rerunDecision(base)).toEqual({ rerun: true, reasons: [] });
+  });
+
+  it.each([
+    [
+      "attempt 2 (never a loop)",
+      { attempt: 2 },
+      /attempt 2: a run is re-run at most once/,
+    ],
+    ["an unknown attempt", { attempt: undefined }, /attempt unknown/],
+    ["main moved on", { headIsMain: false }, /no longer main's head/],
+    ["no failing file", { failing: [] }, /names no failing file/],
+    [
+      "a lint red beside it",
+      { failing: [...failing, { file: "a.ts", kind: "lint" }] },
+      /not a test new failure \(a\.ts: lint\)/,
+    ],
+    [
+      "a stale-baseline red",
+      { failing: [{ file: INCIDENT.file, kind: "stale" }] },
+      /not a test new failure/,
+    ],
+    [
+      "a silent failed job",
+      { silentJobs: ["API e2e"] },
+      /API e2e failed and named no file/,
+    ],
+    [
+      "an unread diff",
+      { candidates: [{ sha: INCIDENT.redSha, pr: 1371, files: null }] },
+      /the diff of #1371 is not read/,
+    ],
+    ["no import graph", { tier: null }, /the import graph was not read/],
+    [
+      "a full-suite diff",
+      { tier: { scope: "full", tests: [], why: ["full suite: package.json"] } },
+      /runs the full suite \(full suite: package\.json\)/,
+    ],
+    [
+      "a diff that reaches the file",
+      { tier: { scope: "selected", tests: [INCIDENT.file] } },
+      /reaches packages\/api\/src\/routers\/relations\.create-idempotent\.test\.ts/,
+    ],
+  ])("%s: no re-run", (_n, over, why) => {
+    const d = rerunDecision({ ...base, ...over });
+    expect(d.rerun).toBe(false);
+    expect(d.reasons.join("; ")).toMatch(why);
+  });
+});
+
+/** The name flow of the incident, with a chosen attempt, diff and main head. */
+function incidentWorld({
+  attempt,
+  files,
+  head = INCIDENT.redSha,
+}: {
+  attempt: number;
+  files: string[];
+  head?: string;
+}) {
+  const comments: any[] = [];
+  const gh = fakeGitHub([
+    [
+      /^GET repos\/o\/r\/actions\/runs\/46167404618$/,
+      () => ({
+        event: "push",
+        head_branch: "main",
+        head_sha: INCIDENT.redSha,
+        html_url: "https://ci/46167404618",
+        run_attempt: attempt,
+      }),
+    ],
+    [
+      /^GET repos\/o\/r\/actions\/runs\/46167404618\/jobs/,
+      () => ({
+        jobs: [
+          { id: 141062797761, name: "Full suite", conclusion: "failure" },
+          { id: 2, name: "Full suite (shard 2/4)", conclusion: "success" },
+        ],
+      }),
+    ],
+    [
+      /^GET repos\/o\/r\/actions\/jobs\/141062797761\/logs$/,
+      () => INCIDENT.log,
+    ],
+    [
+      /^GET repos\/o\/r\/pulls\/1371\/files/,
+      () => files.map((f) => ({ filename: f, status: "modified" })),
+    ],
+    [/^GET repos\/o\/r\/branches\/main$/, () => ({ commit: { sha: head } })],
+    [/^GET repos\/o\/r\/issues\/1371\/comments/, () => comments],
+    [
+      /^POST repos\/o\/r\/issues\/1371\/comments$/,
+      (_m, c) => (
+        comments.push({
+          body: c.body.body,
+          created_at: "2026-11-28T17:47:00Z",
+        }),
+        {}
+      ),
+    ],
+    [
+      /^GET repos\/o\/r\/pulls\/1371$/,
+      () => ({
+        number: 1371,
+        title: "ci(tripwires): read patterns",
+        head: { ref: "ci/read-pattern-tripwires" },
+        body: "x",
+        merged_at: "2026-11-28T16:51:00Z",
+        merge_commit_sha: INCIDENT.redSha,
+        html_url: "https://gh/1371",
+      }),
+    ],
+    [/^POST repos\/o\/r\/check-runs$/, () => ({})],
+  ]);
+  const sh = (cmd: string, args: string[]) =>
+    cmd === "git" && args[0] === "log"
+      ? {
+          code: 0,
+          out: `${INCIDENT.redSha}\tMerge pull request #1371 from Synap-core/ci/read-pattern-tripwires\n${INCIDENT.lastGreen}\tMerge pull request #1370 from x/y\n`,
+        }
+      : { code: 1, out: "unexpected" };
+  return { gh, sh, comments };
+}
+
+describe("end to end: the re-run rule in the name flow (real import graph, real incident log)", () => {
+  const go = async (w: ReturnType<typeof incidentWorld>) => {
+    const dir = mkdtempSync(join(tmpdir(), "rerun-"));
+    const output = join(dir, "out");
+    writeFileSync(output, "");
+    const r: any = await main({
+      argv: ["name"],
+      env: {
+        GITHUB_REPOSITORY: "o/r",
+        RUN_ID: "46167404618",
+        GITHUB_OUTPUT: output,
+      },
+      gh: w.gh,
+      sh: w.sh,
+      now: Date.parse("2026-11-28T17:46:30Z"),
+      log: () => {},
+      root: REPO,
+      readVerdict: (c: string) => ({
+        verdict: c === INCIDENT.lastGreen ? "pass" : "fail",
+      }),
+    });
+    const out = readFileSync(output, "utf8");
+    rmSync(dir, { recursive: true, force: true });
+    const posted = w.gh.calls.filter((c) => c.method === "POST");
+    return { r, out, posted };
+  };
+
+  it("attempt 1, a tooling diff the graph cannot take to the file: asks for the re-run, names nobody, writes no record", async () => {
+    const { r, out, posted } = await go(
+      incidentWorld({ attempt: 1, files: TOOLING })
+    );
+    expect(r.rerun).toBe(true);
+    expect(out).toContain("rerun<<__CULPRIT__\ntrue\n");
+    expect(out).toContain("rerun_run<<__CULPRIT__\n46167404618\n");
+    expect(out).toContain(`rerun_sha<<__CULPRIT__\n${INCIDENT.redSha}\n`);
+    expect(out).toContain(INCIDENT.file);
+    expect(posted, "no comment, no record check run").toEqual([]);
+  }, 60_000);
+
+  it("attempt 2 of the same red: no re-run; the usual naming (comment and record)", async () => {
+    const { r, out, posted } = await go(
+      incidentWorld({ attempt: 2, files: TOOLING })
+    );
+    expect(r.rerun).toBeUndefined();
+    expect(out).not.toContain("rerun<<");
+    expect(posted.map((c) => c.path)).toEqual([
+      "repos/o/r/issues/1371/comments",
+      "repos/o/r/check-runs",
+    ]);
+  }, 60_000);
+
+  it("a diff that changes the failing test itself: no re-run (the graph reaches it)", async () => {
+    const { r, out } = await go(
+      incidentWorld({ attempt: 1, files: [...TOOLING, INCIDENT.file] })
+    );
+    expect(r.rerun).toBeUndefined();
+    expect(out).not.toContain("rerun<<");
+  }, 60_000);
+
+  it("main moved on since the red commit: no re-run (its newer run measures main)", async () => {
+    const { r } = await go(
+      incidentWorld({ attempt: 1, files: TOOLING, head: INCIDENT.lastGreen })
+    );
+    expect(r.rerun).toBeUndefined();
+  }, 60_000);
+});
+
+describe("red-main.yml: the re-run job", () => {
+  const wf = readFileSync(join(REPO, RECORD_WORKFLOW), "utf8");
+  const block =
+    /\n {2}rerun:\n([\s\S]*?)(?=\n {2}[a-z-]+:\n)/.exec(
+      wf.slice(wf.indexOf("\njobs:\n"))
+    )?.[1] ?? "";
+
+  it("runs only on the name job's re-run output, holds actions: write and checks: write only, checks nothing out", () => {
+    expect(block).toContain("needs: name");
+    expect(block).toContain("if: ${{ needs.name.outputs.rerun == 'true' }}");
+    expect(block).toMatch(
+      /\n {4}permissions:\n(?: {6}#.*\n)* {6}actions: write\n(?: {6}#.*\n)* {6}checks: write\n(?! {6}\w)/
+    );
+    for (const s of [
+      "actions/checkout",
+      "secrets.",
+      "node scripts",
+      "environment:",
+    ])
+      expect(block, s).not.toContain(s);
+  });
+
+  it("refuses a run past attempt 1, re-runs every job (not --failed), notes it on the red commit", () => {
+    expect(block).toContain('[ "$attempt" != "1" ]');
+    expect(block).toContain(
+      'gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun"'
+    );
+    expect(block).not.toContain("rerun-failed-jobs");
+    expect(block).toContain('-f name="Red main: auto re-run"');
+    expect(block).not.toContain(RECORD_CHECK); // never a record the sweep would read
+  });
+
+  it("the name job exports what the re-run job reads", () => {
+    for (const o of ["rerun", "rerun_run", "rerun_sha", "rerun_text"])
+      expect(wf).toContain(`${o}: \${{ steps.name.outputs.${o} }}`);
   });
 });

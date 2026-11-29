@@ -247,6 +247,11 @@ export const CONSOLE_OBJECT_PAGES = {
   connectionRequest: { audience: "admin" },
   /** A key request is decided by its own person, admin or not. */
   keyRequest: { audience: "member" },
+  /**
+   * A request to widen an EXISTING key (Access P3): decided by the key's
+   * owner or a pod admin, so a member opens their own.
+   */
+  accessRequest: { audience: "member" },
 } as const satisfies Record<string, { audience: ConsoleAudience }>;
 
 export type ConsoleTarget =
@@ -259,7 +264,8 @@ export type ConsoleTarget =
   | { page: "space"; id: string }
   | { page: "application"; via: ConsoleAppVia; id: string }
   | { page: "connectionRequest"; id: string }
-  | { page: "keyRequest"; id: string };
+  | { page: "keyRequest"; id: string }
+  | { page: "accessRequest"; id: string };
 
 // ─── The origin ──────────────────────────────────────────────────────────────
 
@@ -341,6 +347,10 @@ export function consolePath(target: ConsoleTarget): string | null {
       const id = nonEmpty(t.id);
       return id ? `/keys/requests/${encodeURIComponent(id)}` : null;
     }
+    case "accessRequest": {
+      const id = nonEmpty(t.id);
+      return id ? `/access/requests/${encodeURIComponent(id)}` : null;
+    }
   }
   if (!isPageId(t.page)) return null;
   const page: ConsolePage = CONSOLE_PAGES[t.page];
@@ -389,6 +399,9 @@ export function accessRequestConsoleTarget(
   if (target.kind === "key-request") {
     return { page: "keyRequest", id: target.id };
   }
+  if (target.kind === "access-request") {
+    return { page: "accessRequest", id: target.id };
+  }
   return null;
 }
 
@@ -420,7 +433,8 @@ export function consoleVerb(target: ConsoleTarget): ConsoleVerb {
   if (
     target.page === "review" ||
     target.page === "connectionRequest" ||
-    target.page === "keyRequest"
+    target.page === "keyRequest" ||
+    target.page === "accessRequest"
   ) {
     return "review";
   }

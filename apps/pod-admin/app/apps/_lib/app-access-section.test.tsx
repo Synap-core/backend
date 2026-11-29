@@ -116,9 +116,11 @@ describe("the app page's access lines", () => {
     expect(out).toContain('data-line="can"');
     expect(out).toContain('data-line="in"');
     expect(out).toContain('data-line="write"');
-    expect(out.match(/>Change</g)).toHaveLength(3);
+    // Three Change doors, and the "It can" line's level word: an Edit row
+    // says Change (None / See / Change / Full, the Access P4 sweep).
+    expect(out.match(/>Change</g)).toHaveLength(4);
     expect(out).toContain('href="/open/workspace/w-content"');
-    expect(out).toMatch(/View<\/span> documents/);
+    expect(out).toMatch(/See<\/span> documents/);
     expect(out).toContain("A change applies now");
   });
 

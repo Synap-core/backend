@@ -148,7 +148,7 @@ export async function handleChatStream<E extends Env>(
     );
   }
 
-  // An app's turn runs through the person's connected Synap AI (the grant they set once on the Keys page): not
+  // An app's turn runs through the person's connected Synap AI (the grant they set once on its Your AI tab): not
   // connected (or paused) is refused BEFORE the turn starts, with the page where they connect it.
   if (appGrant) {
     const gate = await synapAiGate(

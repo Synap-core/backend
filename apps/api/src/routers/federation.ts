@@ -10,7 +10,11 @@ import { z } from "zod";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import jwt from "jsonwebtoken";
 import { createLogger } from "@synap-core/core";
-import { authMiddleware, attachOidcCredentialToIdentity } from "@synap/auth";
+import {
+  authMiddleware,
+  attachOidcCredentialToIdentity,
+  recordBootstrapPasswordFingerprint,
+} from "@synap/auth";
 import {
   activateFederatedMember,
   assertFederatedAccessTarget,
@@ -55,7 +59,11 @@ import {
   type VerifiedRequesterAccount,
 } from "@synap/api";
 import { configuredPodAdminBase } from "../pod-admin-config.js";
-import { readCloudSignInSettings, readCloudTrust } from "../cloud-trust.js";
+import {
+  readCloudSignInSettings,
+  readCloudTrust,
+  writeCloudTrustIfUnset,
+} from "../cloud-trust.js";
 
 const logger = createLogger({ module: "federation" });
 export const federationRouter = new Hono();
@@ -194,6 +202,12 @@ const bootstrapClaimsSchema = z.object({
   type: z.literal("federated_assertion"),
   purpose: z.literal("initial-owner-bootstrap"),
   commandId: z.string().min(1).max(512),
+  /**
+   * The owner's recovery choice the pod starts with (contract b64cc9f4, Pod
+   * item 3), written only when no Cloud trust is stored. Optional: an
+   * issuer that predates it sends none and the pod keeps its default.
+   */
+  cloudTrust: z.enum(["sign_in", "sign_in_recovery"]).optional(),
 });
 
 /**
@@ -992,9 +1006,26 @@ async function resolveOrCreateKratosIdentity(input: {
   const identity = (await created.json().catch(() => null)) as {
     id?: unknown;
   } | null;
-  return typeof identity?.id === "string"
-    ? { status: "resolved", identityId: identity.id, created: true }
-    : { status: "failed" };
+  if (typeof identity?.id !== "string") return { status: "failed" };
+  // Nobody knows the random password above: fingerprint it now so the pod
+  // never counts it as a way in until a person sets one (contract b64cc9f4,
+  // Pod item 2, `passwordNeverSet` in @synap/auth). Best-effort: without the
+  // fingerprint the identity falls back to the rule's timestamp layer.
+  try {
+    const recorded = await recordBootstrapPasswordFingerprint(identity.id);
+    if (!recorded.ok) {
+      logger.warn(
+        { kratosIdentityId: identity.id, reason: recorded.reason },
+        "Could not record the bootstrap password fingerprint"
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err, kratosIdentityId: identity.id },
+      "Could not record the bootstrap password fingerprint"
+    );
+  }
+  return { status: "resolved", identityId: identity.id, created: true };
 }
 
 /**
@@ -2193,6 +2224,27 @@ federationRouter.post("/bootstrap", async (c) => {
     }))
   ) {
     return c.json({ error: "Could not approve bootstrap issuer" }, 409);
+  }
+
+  // The owner's recovery choice, only where none is stored (never overrides
+  // the owner; an assertion without it changes nothing). The owner is bound
+  // either way: a failed write is logged, and Security still shows and sets
+  // the choice.
+  if (claims.data.cloudTrust) {
+    try {
+      const written = await writeCloudTrustIfUnset(claims.data.cloudTrust);
+      logger.info(
+        { cloudTrust: claims.data.cloudTrust, written },
+        written
+          ? "Bootstrap set the owner's Cloud trust"
+          : "Bootstrap left the stored Cloud trust as it was"
+      );
+    } catch (err) {
+      logger.error(
+        { err, cloudTrust: claims.data.cloudTrust },
+        "Bootstrap could not write the owner's Cloud trust"
+      );
+    }
   }
 
   const access = await readPodUserAccess(seeded.userId);

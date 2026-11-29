@@ -31,7 +31,7 @@ export const en = {
     "This key belongs to an app. Change its access on the app’s page.",
   "edit.appOpen": "Open the app",
   "edit.notYours":
-    "Only the person this key belongs to can change what it may do.",
+    "Only the person this key belongs to, or a pod admin, can change what it may do.",
   "edit.whoFailed": "Couldn’t check whether you may change this key.",
   "edit.agentKeys": "Open its keys",
   "status.noAccess": "No access",
@@ -64,7 +64,7 @@ export const fr: Catalog<typeof en> = {
     "Cette clé appartient à une application. Modifiez son accès sur la page de l’application.",
   "edit.appOpen": "Ouvrir l’application",
   "edit.notYours":
-    "Seule la personne à qui appartient cette clé peut modifier ce qu’elle peut faire.",
+    "Seule la personne à qui appartient cette clé, ou un administrateur du pod, peut modifier ce qu’elle peut faire.",
   "edit.whoFailed": "Impossible de vérifier si vous pouvez modifier cette clé.",
   "edit.agentKeys": "Ouvrir ses clés",
   "status.noAccess": "Aucun accès",

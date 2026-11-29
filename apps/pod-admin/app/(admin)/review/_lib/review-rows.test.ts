@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  accessRequestPageOf,
   agentGroups,
   batchOf,
   bookkeepingSuggestion,
@@ -152,6 +153,50 @@ describe("reviewRows", () => {
     expect(row!.detail).toEqual({ kind: "app-request", requestId: "r1" });
     expect(row!.nounKind).toBe("application");
     expect(row!.expiresAt).toBe("2026-10-12T10:30:00.000Z");
+  });
+
+  it("a request to widen a key opens its own page and may be allowed from the row, never batched (Access P3)", () => {
+    const widen = sig({
+      id: "access:widen:w1",
+      kind: "access-request",
+      class: "access",
+      title: 'Widen access for API key "Mac worker"',
+      target: { kind: "access-request", id: "w1" },
+      access: { subject: "api_key", name: "Mac worker", from: "Mac" },
+      lifetimeHours: null,
+    });
+    const [row] = reviewRows([widen], new Map());
+    expect(row).toMatchObject({
+      group: "access",
+      nounKind: "api_key",
+      where: "Mac",
+      detail: { kind: "access-request", requestId: "w1" },
+      inlineApprove: false,
+      inlineAllow: true,
+      batchIds: null,
+      expiresAt: null,
+    });
+    expect(row!.ids).toEqual(["access:widen:w1", "w1"]);
+    expect(accessRequestPageOf(row!.detail)).toBe("/access/requests/w1");
+    // No other row is allowed inline, and no other detail opens that page.
+    const others = reviewRows(
+      [issuer, appRequest, cluster("c1"), ask],
+      new Map([facts("c1-p1")])
+    );
+    expect(others.map((r) => r.inlineAllow)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(others.map((r) => accessRequestPageOf(r.detail))).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    // Never swept into a batch.
+    expect(keepAllOf([row!]).rows).toEqual([]);
   });
 
   it("a change whose moment passed is history: no inline Approve, no batch", () => {

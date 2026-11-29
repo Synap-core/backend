@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import { computeProposalFingerprint } from "./fingerprint.js";
 
 /**
@@ -42,72 +43,79 @@ const {
   };
 });
 
-vi.mock("@synap/database", () => {
-  const TABLES = {
-    users: { __key: "users" as const },
-    proposals: { __key: "proposals" as const },
-    governanceRules: { __key: "governanceRules" as const },
-    proposalClusterMutes: { __key: "proposalClusterMutes" as const },
-  };
-
-  function shift(key: string): unknown[] {
-    const q = queues[key as keyof typeof queues];
-    callCounts[key] = (callCounts[key] ?? 0) + 1;
-    if (!q || q.length === 0) {
-      throw new Error(
-        `recommend-tighten.test mock: no queued response left for table "${key}" — ` +
-          `either the code made an unexpected extra DB call, or the test under-queued it.`
-      );
-    }
-    return q.shift()!;
-  }
-
-  const select = vi.fn(() => ({
-    from: (table: { __key: string }) => {
-      const builder: {
-        where: (...args: unknown[]) => typeof builder;
-        orderBy: (...args: unknown[]) => typeof builder;
-        limit: (...args: unknown[]) => Promise<unknown[]>;
-        then: (
-          res: (v: unknown) => unknown,
-          rej: (e: unknown) => unknown
-        ) => Promise<unknown>;
-      } = {
-        where: (..._args: unknown[]) => builder,
-        orderBy: (..._args: unknown[]) => builder,
-        limit: (..._args: unknown[]) => Promise.resolve(shift(table.__key)),
-        then: (res, rej) => Promise.resolve(shift(table.__key)).then(res, rej),
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      const TABLES = {
+        users: { __key: "users" as const },
+        proposals: { __key: "proposals" as const },
+        governanceRules: { __key: "governanceRules" as const },
+        proposalClusterMutes: { __key: "proposalClusterMutes" as const },
       };
-      return builder;
-    },
-  }));
 
-  return {
-    db: { select },
-    and: vi.fn((...conds: unknown[]) => ({ and: conds })),
-    notAnAppAgent: vi.fn((col: unknown) => ({ notAnAppAgent: col })),
-    eq: vi.fn((a: unknown, b: unknown) => ({ eq: [a, b] })),
-    desc: vi.fn((a: unknown) => ({ desc: a })),
-    isNull: vi.fn((a: unknown) => ({ isNull: a })),
-    inArray: vi.fn((a: unknown, b: unknown) => ({ inArray: [a, b] })),
-    users: TABLES.users,
-    proposals: TABLES.proposals,
-    governanceRules: TABLES.governanceRules,
-    proposalClusterMutes: TABLES.proposalClusterMutes,
-    insertPendingProposal: mockInsertPendingProposal,
-    ProposalStatus: {
-      PENDING: "pending",
-      APPROVED: "approved",
-      REJECTED: "rejected",
-      AUTO_APPROVED: "auto_approved",
-      REVERTED: "reverted",
-      APPROVAL_FAILED: "approval_failed",
-      WITHDRAWN: "withdrawn",
-    },
-  };
-});
+      function shift(key: string): unknown[] {
+        const q = queues[key as keyof typeof queues];
+        callCounts[key] = (callCounts[key] ?? 0) + 1;
+        if (!q || q.length === 0) {
+          throw new Error(
+            `recommend-tighten.test mock: no queued response left for table "${key}" — ` +
+              `either the code made an unexpected extra DB call, or the test under-queued it.`
+          );
+        }
+        return q.shift()!;
+      }
 
-vi.mock("@synap-core/core", () => ({
+      const select = vi.fn(() => ({
+        from: (table: { __key: string }) => {
+          const builder: {
+            where: (...args: unknown[]) => typeof builder;
+            orderBy: (...args: unknown[]) => typeof builder;
+            limit: (...args: unknown[]) => Promise<unknown[]>;
+            then: (
+              res: (v: unknown) => unknown,
+              rej: (e: unknown) => unknown
+            ) => Promise<unknown>;
+          } = {
+            where: (..._args: unknown[]) => builder,
+            orderBy: (..._args: unknown[]) => builder,
+            limit: (..._args: unknown[]) => Promise.resolve(shift(table.__key)),
+            then: (res, rej) =>
+              Promise.resolve(shift(table.__key)).then(res, rej),
+          };
+          return builder;
+        },
+      }));
+
+      return {
+        db: { select },
+        and: vi.fn((...conds: unknown[]) => ({ and: conds })),
+        notAnAppAgent: vi.fn((col: unknown) => ({ notAnAppAgent: col })),
+        eq: vi.fn((a: unknown, b: unknown) => ({ eq: [a, b] })),
+        desc: vi.fn((a: unknown) => ({ desc: a })),
+        isNull: vi.fn((a: unknown) => ({ isNull: a })),
+        inArray: vi.fn((a: unknown, b: unknown) => ({ inArray: [a, b] })),
+        users: TABLES.users,
+        proposals: TABLES.proposals,
+        governanceRules: TABLES.governanceRules,
+        proposalClusterMutes: TABLES.proposalClusterMutes,
+        insertPendingProposal: mockInsertPendingProposal,
+        ProposalStatus: {
+          PENDING: "pending",
+          APPROVED: "approved",
+          REJECTED: "rejected",
+          AUTO_APPROVED: "auto_approved",
+          REVERTED: "reverted",
+          APPROVAL_FAILED: "approval_failed",
+          WITHDRAWN: "withdrawn",
+        },
+      };
+    })()
+  )
+);
+
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),

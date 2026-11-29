@@ -3,12 +3,12 @@
  * read back out of PGlite with every @synap/database table.
  *
  * Pinned:
- *   - an agent's computer is its `host_user_id` machine, and that beats the
- *     label on its key; an agent with no machine falls back to its last-seen
- *     key's `instance_label`; with neither, no computer;
+ *   - an agent's computer is its `host_user_id` machine, and only that; the
+ *     label of its last-seen key is its `lastSeenOn` (without `.local`),
+ *     never a computer (29 Nov 2026);
  *   - machines are not agent rows; they are listed under `computers` — only
- *     YOURS (a teammate's "devbox" never answers "my devbox"), and a key
- *     label that carries one of your machines' names folds into it;
+ *     YOURS (a teammate's "devbox" never answers "my devbox"), and never a
+ *     key label;
  *   - app agents are not listed;
  *   - paused is said, and a paused agent cannot take your work;
  *   - live: a pull agent inside `PULL_LIVE_WINDOW_MS`, not outside it; a
@@ -90,7 +90,7 @@ const DEVBOX = randomUUID();
 const THEIR_DEVBOX = randomUUID();
 /** On DEVBOX, seen a minute ago — its key still says "MacBook" (minted there). */
 const ON_DEVBOX = randomUUID();
-/** No machine; its key says "MacBook-Pro"; seen two hours ago. */
+/** No machine; its key says "MacBook-Pro.local"; seen two hours ago. */
 const ON_LABEL = randomUUID();
 /** No machine; its key label is "Devbox" — the person's devbox by name. */
 const ON_LABEL_DEVBOX = randomUUID();
@@ -208,7 +208,7 @@ beforeAll(async () => {
     ON_LABEL,
     OWNER,
     ago(2 * 3_600_000),
-    "MacBook-Pro",
+    "MacBook-Pro.local",
     ago(2 * 3_600_000)
   );
   await key(
@@ -326,19 +326,22 @@ describe("readAgentsForHandoff — which computer", () => {
       name: "devbox",
       belongsTo: "agent",
     });
+    // Where its key was last seen is said apart, never as its computer.
+    expect(row(ON_DEVBOX).lastSeenOn).toBe("MacBook");
   });
 
-  it("an agent with no machine falls back to its last-seen key's label", () => {
-    // A key label is no computer of record: nobody holds whose it is.
-    expect(row(ON_LABEL).computer).toEqual({
-      agentUserId: null,
-      name: "MacBook-Pro",
-      belongsTo: null,
-    });
+  it("an agent with no machine has no computer: its key's label is where it was last seen", () => {
+    // A key label is no computer of record (29 Nov 2026), and one Mac is one
+    // name: "MacBook-Pro.local" reads "MacBook-Pro".
+    expect(row(ON_LABEL).computer).toBeNull();
+    expect(row(ON_LABEL).lastSeenOn).toBe("MacBook-Pro");
+    expect(row(ON_LABEL_DEVBOX).computer).toBeNull();
+    expect(row(ON_LABEL_DEVBOX).lastSeenOn).toBe("Devbox");
   });
 
   it("an agent with neither has no computer", () => {
     expect(row(NEVER).computer).toBeNull();
+    expect(row(NEVER).lastSeenOn).toBeNull();
     expect(row(NEVER).lastSeenAt).toBeNull();
   });
 
@@ -353,30 +356,27 @@ describe("readAgentsForHandoff — which computer", () => {
     );
   });
 
-  it("computers are YOURS: your machine (with the label that names it folded in) and your agents' labels", () => {
-    const byName = Object.fromEntries(
-      roster.computers.map((c) => [c.name, c] as const)
-    );
-    // ON_DEVBOX (host) + ON_LABEL_DEVBOX (label "Devbox") — one devbox, yours.
-    expect(byName.devbox).toEqual({
-      agentUserId: DEVBOX,
-      name: "devbox",
-      belongsTo: "agent",
-      agents: 2,
-    });
-    // ON_LABEL + PAUSED both last seen on "MacBook-Pro".
-    expect(byName["MacBook-Pro"]).toEqual({
-      agentUserId: null,
-      name: "MacBook-Pro",
-      belongsTo: null,
-      agents: 2,
-    });
+  it("computers are YOURS and only machines: a key label is never a computer row", () => {
+    // ON_DEVBOX runs on devbox; ON_LABEL_DEVBOX's key only SAYS "Devbox".
+    expect(roster.computers).toEqual([
+      {
+        agentUserId: DEVBOX,
+        name: "devbox",
+        belongsTo: "agent",
+        agents: 1,
+      },
+    ]);
+    // Every row has a principal: no `agentUserId: null` row any more.
+    expect(roster.computers.every((c) => c.agentUserId !== null)).toBe(true);
     // The teammate's devbox and laptop never answer "my devbox".
     expect(roster.computers.map((c) => c.agentUserId)).not.toContain(
       THEIR_DEVBOX
     );
-    expect(byName["their-laptop"]).toBeUndefined();
-    expect(roster.computers).toHaveLength(2);
+    expect(
+      roster.computers.some(
+        (c) => c.name === "MacBook-Pro" || c.name === "their-laptop"
+      )
+    ).toBe(false);
   });
 
   it("two of your computers with one name stay two (the person picks); others' labels never count", async () => {

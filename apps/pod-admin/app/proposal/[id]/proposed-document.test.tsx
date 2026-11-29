@@ -262,14 +262,23 @@ beforeEach(() => {
 });
 
 describe("a Create document request, pending", () => {
-  it("draws the title, a Document mark and the body as markdown, not raw text", () => {
+  it("names it once in the header, with the document's glyph, and draws the body as markdown inline", () => {
     const content = longBody();
     expect(content.length).toBeGreaterThan(5000);
     state.proposal = documentCreate("pending", content);
     const html = render();
+    // The header: the document's glyph with an add badge, the verb and the
+    // name; never the kind written beside the name (founder, 29 Nov 2026).
+    expect(html).toContain('data-proposal-mark="document"');
+    expect(html).toContain('data-change-badge="add"');
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Create "Launch plan"');
+    // One object: on the page's own surface, no box and no second heading.
     const card = html.slice(html.indexOf("data-proposed-record"));
-    expect(card).toContain("Launch plan");
-    expect(card).toContain("data-record-kind");
+    expect(card).toContain("data-record-inline");
+    expect(card).not.toContain("data-record-kind");
+    expect(card).not.toMatch(/<h2[^>]*>Launch plan<\/h2>/);
     // The preview is rendered markdown: a heading element and list items.
     const body = card.slice(
       card.indexOf('data-proposed-document-body="preview"')
@@ -331,12 +340,13 @@ function approvedCreate() {
 }
 
 describe("an approved Create document", () => {
-  it("names what was created in its Made row and links to the document page", () => {
+  it("opens what was created from the outcome, never a Made row repeating the title", () => {
+    // Founder, 29 Nov 2026: the header names it; "What it made" said it again.
     state.proposal = approvedCreate();
     const html = render();
-    const row = html.slice(html.indexOf("data-made-object"));
-    expect(text(row)).toMatch(/Launch plan\s*Created/);
-    expect(row).toContain(`href="/open/document/${ids.NEW}"`);
+    expect(html).not.toContain("data-made-object");
+    const door = html.slice(html.indexOf("data-outcome-open"));
+    expect(door).toContain(`href="/open/document/${ids.NEW}"`);
   });
 
   it("labels the next proposal as the queue's, apart from this one", () => {
@@ -566,7 +576,7 @@ describe("the door to the object an update changes", () => {
     expect(text(door)).not.toContain("Lean report");
   });
 
-  it("an approved one opens the document from its Made row", () => {
+  it("an approved one opens the document from the outcome", () => {
     state.proposal = {
       ...documentUpdate("approved", { stamped: true }),
       landed: [
@@ -582,8 +592,9 @@ describe("the door to the object an update changes", () => {
     state.document = liveDocument("html", PAGE_AFTER);
     const html = render();
     expect(html).not.toContain("data-updated-object");
-    const row = html.slice(html.indexOf("data-made-object"));
-    expect(row).toContain(`href="/open/document/${ids.DOC}"`);
+    expect(html).not.toContain("data-made-object");
+    const door = html.slice(html.indexOf("data-outcome-open"));
+    expect(door).toContain(`href="/open/document/${ids.DOC}"`);
   });
 
   it("an entity update is named by its profile's noun, never its table", () => {

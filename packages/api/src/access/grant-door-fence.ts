@@ -523,6 +523,11 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // ANDed inside that floor (only narrow); `includeWorkspace` names only the
   // spaces of the rows returned (entities.filters-space-names.pglite.test.ts).
   /^\/entities\/?$/,
+  // The count door (`entities.countEntities` → `entities.count`): the SAME
+  // WHERE as the list (`entityListConditions`: the seamed floor, the grant
+  // ANDed, the filters), with no row read — it counts only what the list door
+  // above would return to this key.
+  /^\/entities\/counts\/?$/,
   // `GET /search` (`search.search`): the same floor as the list door's `q`. Typesense ranks what the PERSON may see, then
   // for a fenced grant the page's entity hits are re-read through the entity read floor and EVERY other hit (documents,
   // views, channels, agents) is dropped (`withinGrantSearchHits`, finding cce86e6b), so a scoped key gets only entity
@@ -1542,6 +1547,7 @@ export const WRITE: McpToolDoor = { bound: "write" };
 /** tRPC QUERIES (by procedure path) that read only through a seam. */
 export const GRANT_SAFE_TRPC_QUERIES: ReadonlySet<string> = new Set([
   "entities.getEntities",
+  "entities.countEntities",
   "documents.getDocument",
   "relations.listRelations",
   "relations.listRelationsPodWide",
@@ -1584,16 +1590,42 @@ function readDoorMissing(
  * fix was one permission on the key (`synap_list_installations` and
  * `installation.read`, finding 92708a1e). Any other refusal keeps
  * {@link GRANT_DOOR_UNSUPPORTED}.
+ *
+ * Access P3 (founder decision 3): the refusal files ONE request that widens
+ * this key. When the door knows its id (`filedRequestId`) it says so, with
+ * the request's review page in pod admin (`reviewUrl`) when the pod has one,
+ * so the agent can hand the person a link; else it points at
+ * `synap_request_access`, never only at "the person can add it".
  */
 export function mcpToolRefusal(
   toolName: string,
   door: McpToolDoor | undefined,
-  grant: KeyGrant
+  grant: KeyGrant,
+  filedRequestId?: string | null,
+  reviewUrl?: string | null
 ): string {
+  const missing = mcpToolMissingPermissions(door, grant);
+  if (!missing) return GRANT_DOOR_UNSUPPORTED;
+  const them = missing.length > 1 ? "them" : "it";
+  const needs = `This key's grant does not let it call ${toolName}: it needs ${missing.map((p) => `'${p}'`).join(" and ")}.`;
+  const where = reviewUrl ? ` at ${reviewUrl}` : "";
+  return filedRequestId
+    ? `${needs} Filed a request: ${filedRequestId}. The person allows it with one approval${where}, and this same key gets ${them} (no new key). Nothing was read.`
+    : `${needs} Ask for ${them} with synap_request_access: one approval from the person widens this same key. Nothing was read.`;
+}
+
+/**
+ * The permissions this key lacks for this tool, or null when no permission
+ * would open it (a door that is not one of a missing permission). What the
+ * refusal names and what the pod records as the refusal (Access P3).
+ */
+export function mcpToolMissingPermissions(
+  door: McpToolDoor | undefined,
+  grant: KeyGrant
+): string[] | null {
   const missing =
     door && door.bound !== "write" ? readDoorMissing(door, grant) : null;
-  if (!missing || missing.length === 0) return GRANT_DOOR_UNSUPPORTED;
-  return `This key's grant does not let it call ${toolName}: it needs ${missing.map((p) => `'${p}'`).join(" and ")}. The person can add ${missing.length > 1 ? "them" : "it"} to this key's permissions, or give it a key that has ${missing.length > 1 ? "them" : "it"}. Nothing was read.`;
+  return missing && missing.length > 0 ? missing : null;
 }
 
 /**

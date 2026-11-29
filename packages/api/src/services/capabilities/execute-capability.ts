@@ -472,8 +472,10 @@ export function skillRequiresTool(toolId: string) {
 export interface AutomationRunContext {
   /** The run's focus session (`openRunSession`). */
   sessionId: string;
-  /** The agent the run records for its writes (its session's `startedByAgentId`), or null. */
+  /** The agent the run's writes are judged as (`resolveAutomationPrincipal`), or null: the owner's rights. */
   agentUserId: string | null;
+  /** The agent that wrote the automation: attribution only (0466). */
+  authorAgentUserId?: string | null;
 }
 
 export async function executeCapability(input: {
@@ -1224,6 +1226,13 @@ export async function executeCapability(input: {
  *   capability.run proposal would have been a second gate in front of it,
  *   showing the ops instead of the design, and replayed as the approver.
  *
+ *   profile.propose_retire / property_def.propose_retire → the retire
+ *   doors (`proposeProfileRetire`, `proposePropertyDefRetire`): they file a
+ *   PENDING retire proposal under EVERY verdict and have no execute branch.
+ *   A capability.run proposal in front of them was a second approval that
+ *   retired nothing: the founder approved "Propose retire" and got a second
+ *   proposal to approve (decision 0653dca7, 29 Nov 2026).
+ *
  * Tighten-only: only a `propose` verdict is handed down (a deny stays a deny,
  * a dry-run a dry-run, an unattended run with no review surface is refused
  * as before), and the handler's grant check still runs before anything. A
@@ -1236,6 +1245,8 @@ export const SELF_GATED_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   "market.install",
   "inbound_source.connect",
   "design.apply",
+  "profile.propose_retire",
+  "property_def.propose_retire",
 ]);
 
 function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
@@ -1258,6 +1269,9 @@ async function runSelfGatedBuiltin(
     proposalId?: unknown;
     error?: unknown;
     success?: unknown;
+    status?: unknown;
+    reasons?: unknown;
+    mergeProposalId?: unknown;
   };
   if (isProposedEnvelope(ran.result) && typeof result.proposalId === "string") {
     return {
@@ -1265,6 +1279,39 @@ async function runSelfGatedBuiltin(
       proposalId: result.proposalId,
       reviewUrl: openLink(result.proposalId),
       ackState: "proposed",
+    };
+  }
+  // A retire door answers with the review that already waits for the same
+  // thing: that review is the answer, not a second one.
+  if (
+    result.status === "already_pending" &&
+    typeof result.proposalId === "string"
+  ) {
+    return {
+      kind: "proposed",
+      proposalId: result.proposalId,
+      reviewUrl: openLink(result.proposalId),
+      ackState: "proposed",
+    };
+  }
+  // Nothing to review: the kind is already retired. Said as the run it is:
+  // its result carries `status: "already_retired"`, nothing was written.
+  if (result.status === "already_retired") {
+    return { ...ran, ackState: "applied" as const };
+  }
+  // A retire door's own refusal (the kind or field is still in use), with its
+  // reasons; a kind's refusal may have filed a merge to review instead.
+  if (result.status === "refused") {
+    const reasons = Array.isArray(result.reasons)
+      ? result.reasons.filter((r): r is string => typeof r === "string")
+      : [];
+    const merge =
+      typeof result.mergeProposalId === "string"
+        ? ` A merge was proposed instead: ${openLink(result.mergeProposalId)}`
+        : "";
+    return {
+      kind: "error",
+      message: `Not retired: ${reasons.join("; ") || "it is still in use"}.${merge}`,
     };
   }
   // The verb's own refusal (the key's grant does not reach this send). It is a

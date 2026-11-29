@@ -1,0 +1,93 @@
+"use client";
+
+/**
+ * Allow an access request from a ROW (Access P3): a Requests row and a
+ * "Refused lately" row. Exactly what the request asks, never a computer's
+ * limit raised unseen: when the pod answers PRECONDITION_FAILED (the limit
+ * must rise, or the key ended), nothing changed and the caller sends the
+ * person to the Review page, which says it first (`allowRefusal`).
+ *
+ * Through the proof of presence (`useAllowAccessRequest`). Its receipts:
+ * "Allowed", "Already allowed", or "Sent for approval. Nothing has changed
+ * yet." with the door to the proposal; a failure says nothing changed.
+ */
+
+import { useState } from "react";
+import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
+import { navHref } from "../../../lib/console-nav";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { trpc } from "../../../lib/trpc";
+import { useAllowAccessRequest } from "../presence/use-sensitive-actions";
+import {
+  failureReceipt,
+  type DecisionError,
+} from "../receipt/decision-receipt";
+import { showReceipt } from "../receipt/decision-receipt-toast";
+import { ACCESS_CATALOGS } from "./copy";
+import { allowAnswerOf, allowRefusal } from "./request-view";
+
+/** What a row's Allow came to: done (said in a receipt), or the page must say more. */
+export type RowAllowOutcome = "done" | "review" | "failed";
+
+export function useAllowRequestFromRow() {
+  const t = useT(ACCESS_CATALOGS);
+  const utils = trpc.useUtils();
+  const allowDoor = useAllowAccessRequest();
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function allow(
+    id: string,
+    words?: { proposed?: string }
+  ): Promise<RowAllowOutcome> {
+    setBusyId(id);
+    try {
+      const out = await allowDoor.mutateAsync({ id });
+      const answer = allowAnswerOf(out);
+      const proposalId = out.change?.proposalId ?? null;
+      showReceipt(
+        answer === "proposed"
+          ? {
+              title: words?.proposed ?? t("access.request.proposed"),
+              tone: "default",
+              undo: false,
+              ...(proposalId
+                ? {
+                    action: {
+                      label: t("access.editor.review"),
+                      href: navHref("review", { focus: proposalId }),
+                    },
+                  }
+                : {}),
+            }
+          : {
+              title:
+                answer === "already"
+                  ? t("access.request.alreadyAllowed")
+                  : t("access.request.allowed"),
+              description:
+                answer === "already"
+                  ? t("access.request.alreadyBody")
+                  : t("access.request.allowedBody", {
+                      key: out.request.key.name,
+                    }),
+              tone: "success",
+              undo: false,
+            }
+      );
+      void utils.access.invalidate();
+      void utils.signals.invalidate();
+      void utils.apiKeys.list.invalidate();
+      return "done";
+    } catch (err) {
+      const e = err as DecisionError;
+      if (redirectToLoginIfUnauthorized(e)) return "failed";
+      if (allowRefusal(e) === "review") return "review";
+      showReceipt(failureReceipt(t("access.request.failed"), e));
+      return "failed";
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return { allow, busyId };
+}

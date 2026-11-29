@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 133 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 135 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -102,6 +102,7 @@ The pod's MCP server lists 133 tools. A new agent key lists the `entry` tools; t
 | [`synap_archive_workspace`](#synap_archive_workspace)                     | Archive space                     | spaces       | no        |
 | [`synap_retire_workspace`](#synap_retire_workspace)                       | Move space off a retired template | spaces       | no        |
 | [`synap_update_workspace`](#synap_update_workspace)                       | Rename space                      | spaces       | no        |
+| [`synap_apply_package_update`](#synap_apply_package_update)               | Update installed package          | spaces       | no        |
 | [`synap_set_start_page`](#synap_set_start_page)                           | Set space start page              | build        | no        |
 | [`synap_update_space_brief`](#synap_update_space_brief)                   | Edit space brief                  | spaces       | no        |
 | [`synap_move_entities`](#synap_move_entities)                             | Move entities to space            | data         | no        |
@@ -125,6 +126,7 @@ The pod's MCP server lists 133 tools. A new agent key lists the `entry` tools; t
 | [`synap_find`](#synap_find)                                               | Find what can do this             | read         | yes       |
 | [`synap_list_capabilities`](#synap_list_capabilities)                     | List tools                        | capabilities | yes       |
 | [`synap_list_installations`](#synap_list_installations)                   | List installations                | capabilities | yes       |
+| [`synap_request_access`](#synap_request_access)                           | Request access                    | governance   | no        |
 | [`synap_request_installation`](#synap_request_installation)               | Request installation              | capabilities | no        |
 | [`synap_run_capability`](#synap_run_capability)                           | Run tool                          | capabilities | no        |
 | [`synap_create_verb`](#synap_create_verb)                                 | Create verb                       | capabilities | no        |
@@ -252,7 +254,7 @@ Read ONE proposal in full — the door for "why did my write not land?". Returns
 
 **Template health** · Group: `read` · readOnlyHint: true · openWorldHint: false
 
-See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (no longer in the catalog) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is `synap templates update <slug>`: run with an agent key it becomes a proposal the person approves, and data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.
+See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (no longer in the catalog) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is synap_apply_package_update (CLI: `synap templates update <slug>`): an agent's call becomes a proposal the person approves; data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.
 
 | Parameter     | Type    | Required | Description                                                                                                            |
 | ------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -1713,6 +1715,19 @@ Rename or re-describe an existing Space (the user's word for a workspace; settin
 | `description` | string | no       |                                                                                                                                                                                                                                                                                                                                                           |
 | `sessionId`   | string | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
 
+## synap_apply_package_update
+
+**Update installed package** · Group: `spaces` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+
+Update an installed package (a space's template, a capability, a view, skill or automation) to the catalog's current version: the same door as `synap templates update <slug>`. For an agent it files ONE proposal the person approves (`proposed` is success, with `proposalIds`); nothing changes before. A space update's card lists what changes on THAT space: kinds, fields, views and links added, template automations overwritten, space capabilities removed, playbook edits kept. Refused with `code` and `error`: NOT_INSTALLED, ALREADY_CURRENT, CANNOT_COMPARE, VERSION_MOVED (pass the catalog's version, or omit it), NOT_IN_SPACE, NEEDS_PERSON (changes existing records: `reviewUrl`), CHOICES_NEEDED, CONFLICT (an update of this space already waits on the person). Pod admins only. Check first with synap_template_health.
+
+| Parameter         | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| ----------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `slug`            | string | yes      | The installed package's catalog slug (synap_template_health `packageSlug`).                                                                                                                                                                                                                                                                               |
+| `expectedVersion` | string | no       | The catalog version you read (`latestVersion`, e.g. h-67b981a2d6ab). Omitted: the catalog's current one.                                                                                                                                                                                                                                                  |
+| `workspaceId`     | string | no       | Optional: the space you mean; refused if the package is not updated there.                                                                                                                                                                                                                                                                                |
+| `sessionId`       | string | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
 ## synap_set_start_page
 
 **Set space start page** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
@@ -2064,6 +2079,18 @@ What is installed on the person's computers: one row per capability on a compute
 | `deviceId`       | string | no       | Or that computer's device id (devices[]).                                    |
 | `capabilityKey`  | string | no       | A capability's catalog slug, e.g. media-transcribe: which computers have it. |
 | `installationId` | string | no       | One installation: its snapshot and drift.                                    |
+
+## synap_request_access
+
+**Request access** · Group: `governance` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+
+Ask the person to widen YOUR OWN key when it was refused: name the missing permissions in the grant grammar (the refusal names them, e.g. 'agent.read'). Files ONE request for your key, or merges into the one already open (a refusal files it too). The person allows it with one approval, and this same key gets it: no new key, nothing to reconnect. `status`: filed | merged | unchanged (already asked) | held (your key already has it: the refusal was about a space, not a permission). Returns `requestId` and `reviewUrl`. Never full access ('*'). Then go on with other work; do not retry the refused call until it is allowed.
+
+| Parameter     | Type          | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| ------------- | ------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `permissions` | array<string> | yes      | The missing permissions, e.g. ['agent.read', 'tool.read'] (1-32).                                                                                                                                                                                                                                                                                         |
+| `reason`      | string        | no       | Why you need it, one line in the person's language: shown on the request.                                                                                                                                                                                                                                                                                 |
+| `sessionId`   | string        | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
 
 ## synap_request_installation
 

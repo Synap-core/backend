@@ -52,6 +52,12 @@ declare const SESSION_CLOSE_OUTCOMES: readonly [
 	"not_done"
 ];
 export type SessionClosedAs = (typeof SESSION_CLOSE_OUTCOMES)[number];
+declare const GRANT_ACTIONS: readonly [
+	"read",
+	"create",
+	"update",
+	"delete"
+];
 export interface GrantScope {
 	/** Permission patterns (see the grammar above). */
 	permissions: readonly string[];
@@ -69,6 +75,8 @@ export interface GrantScope {
 	 */
 	clientId?: string | null;
 }
+/** One of the four verbs a grant UI offers. */
+export type GrantAction = (typeof GRANT_ACTIONS)[number];
 export interface GrantDraft {
 	/** Permission patterns, `<subject>[.<kind>].<action>`. */
 	readonly permissions: readonly string[];
@@ -82,6 +90,74 @@ export interface GrantDraft {
 	readonly expiresInDays?: number | null;
 	/** What the person calls it ("Portfolio site"); a stored grant may have none. */
 	readonly label?: string | null;
+}
+export type GrantLifetime = {
+	readonly days: number;
+	readonly isDefault: boolean;
+	readonly kind: "days";
+} | {
+	readonly kind: "never";
+};
+export interface GrantSummaryRow {
+	/** Stable React key: `subject` or `subject.kind`. */
+	readonly key: string;
+	readonly subject: string;
+	/**
+	 * null = the subject's own row when it is not kind-qualified (`event`'s is
+	 * every family); `*` = every kind; else a kind slug or an activity family.
+	 */
+	readonly kind: string | null;
+	readonly label: string;
+	/** Catalog actions granted (a kind row lists only what "every kind" does not). */
+	readonly actions: readonly GrantAction[];
+	/** The bare subject/kind pattern: read, create, update and delete it. */
+	readonly all: boolean;
+	/**
+	 * `all` rows only: what that means, in words — "Read, create, update and
+	 * delete". null when the row grants only the actions it lists.
+	 */
+	readonly everything: string | null;
+	/** Gate verbs this row's patterns NAME (`proposal.approve` → `approve`). */
+	readonly gates: readonly string[];
+}
+export interface GrantSummary {
+	/** `*` — explicit full access, approving included. Rows are empty then. */
+	readonly full: boolean;
+	readonly rows: readonly GrantSummaryRow[];
+	/** Valid patterns the catalog has no row for (`vault.redeem`), verbatim. */
+	readonly other: readonly string[];
+	/** Patterns the mint door would refuse, verbatim. */
+	readonly invalid: readonly string[];
+	/** null = any workspace. */
+	readonly workspaceIds: readonly string[] | null;
+	/** null = no project narrowing. */
+	readonly projectIds: readonly string[] | null;
+	/** null = no object pinning; else how many objects it is pinned to. */
+	readonly entityCount: number | null;
+	/** The draft's lifetime — `never` too when `expiresAt` is null. */
+	readonly lifetime: GrantLifetime;
+	/**
+	 * What it may do: "Read Entities, Documents; Create Notes; Approve
+	 * Proposals" / "Full access, approving included".
+	 */
+	readonly what: string;
+	/** Narrowing, one part each: "1 Space", "2 Projects". Empty = anywhere. */
+	readonly where: readonly string[];
+	/**
+	 * When it stops working: the key's real expiry when `expiresAt` was given
+	 * ("Until 12 Jan 2027" / "Never expires" / "Expired"), else the draft's
+	 * lifetime ("90 days" / "Never expires").
+	 */
+	readonly when: string;
+	/** `expiresAt` was given and has passed. */
+	readonly expired: boolean;
+	/** One line: what · where · when. */
+	readonly sentence: string;
+}
+export interface KeyAccessLine {
+	/** What the person called this grant, when they did. */
+	readonly label: string | null;
+	readonly summary: GrantSummary;
 }
 /** Where a grant (or one request) reaches. */
 export type Place = {
@@ -101,6 +177,168 @@ export type Place = {
 	];
 	readonly kind: "projects";
 };
+/** How much a holder may do in one area. */
+export type AreaLevel = "change" | "full" | "none" | "see";
+export type AccessAreaId = "activity" | "agents" | "content" | "records" | "schema" | "secrets" | "work";
+/**
+ * Where a holder's access comes from. Every source is a door: a surface
+ * opens the key, the agent, the computer, the app or the member it names.
+ */
+export type AccessSource = {
+	readonly id: string;
+	readonly kind: "key";
+	readonly name: string;
+}
+/** An agent's own limits (its capabilities): what its writes may touch. */
+ | {
+	readonly id: string;
+	readonly kind: "limits";
+	readonly name: string;
+}
+/** A computer's limit on the agents it hosts (its own keys' reach). */
+ | {
+	readonly id: string;
+	readonly kind: "computer";
+	readonly name: string;
+}
+/** What an app asked for and was given. */
+ | {
+	readonly id: string;
+	readonly kind: "app";
+	readonly name: string;
+}
+/** A member's role on the pod or in a space. */
+ | {
+	readonly id: string | null;
+	readonly kind: "role";
+	readonly name: string;
+	readonly role: string;
+};
+/** One place an area holds in, at the level the scopes reaching it give. */
+export interface AreaPlaceLevel {
+	readonly place: Place;
+	readonly level: AreaLevel;
+	readonly partial: boolean;
+}
+/** One area of a holder's access, with where it comes from. */
+export interface AreaAccess {
+	readonly area: AccessAreaId;
+	readonly label: string;
+	readonly level: AreaLevel;
+	readonly partial: boolean;
+	/** Where it holds (each place a contributing scope reaches); [] at None. */
+	readonly places: readonly Place[];
+	/**
+	 * The level it holds in each of `places` (same order): the union of the
+	 * scopes that reach that place. What one space shows (`areaInSpace`).
+	 * Absent on a reading made before it existed: every place then reads at
+	 * `level`.
+	 */
+	readonly placeLevels?: readonly AreaPlaceLevel[];
+	/** The source that gives (or holds) this level; null when nothing gives any. */
+	readonly source: AccessSource | null;
+	/**
+	 * Set when a CEILING (a computer's limit) holds it below what its own
+	 * sources allow: the level they would give, and the ceiling's source.
+	 */
+	readonly clippedBy: {
+		readonly source: AccessSource;
+		readonly wanted: AreaLevel;
+	} | null;
+}
+/**
+ * One line of the sentence above Save, as a catalog KEY and its params (a
+ * surface words it; `areas` are area ids it names through its own catalog).
+ * Keys are the design's `access.editor.change.*` keys.
+ */
+export type AccessChangeLine = {
+	readonly key: "none";
+} | {
+	readonly areas: readonly AccessAreaId[];
+	readonly key: "addChange" | "addFull" | "addSee" | "loseChange" | "loseFull" | "loseSee";
+} | {
+	readonly areas: readonly AccessAreaId[];
+	/** The computer whose limit rises. */
+	readonly computer: AccessSource;
+	readonly key: "ceiling";
+	readonly level: AreaLevel;
+} | {
+	readonly key: "where";
+} | {
+	readonly key: "sameKey";
+};
+/** One place of a tier, in words. */
+export interface TierPlace {
+	/** "notes and people" / "everything". */
+	readonly what: string;
+	/** The place as a chip: "Everywhere in your pod", "Sales and Finance". */
+	readonly where: string;
+	readonly place: Place;
+}
+export interface HolderAccess {
+	readonly state: "ended" | "full" | "limited" | "nothing";
+	/** The header sentence: "Reads everything, changes Notes in Sales. Asks you first." */
+	readonly sentence: string;
+	/** "Everything", "Nothing" or the labels ("Notes, Documents"). change/approve null = it cannot. */
+	readonly tiers: {
+		readonly approve: string | null;
+		readonly change: string | null;
+		readonly read: string;
+	};
+	readonly danger: {
+		readonly approves: boolean;
+		readonly deletes: boolean;
+		readonly full: boolean;
+	};
+	/**
+	 * Per tier, where it holds and what there (`describeAccess`): the reads it
+	 * has pod-wide get their own place, never folded into the spaces of its
+	 * changes. Empty = the tier is empty. Each place is the parsed `Place`.
+	 */
+	readonly places: {
+		readonly approve: readonly TierPlace[];
+		readonly change: readonly TierPlace[];
+		readonly read: readonly TierPlace[];
+	};
+	/** Per grant (key/app: describeKeyAccess lines; agent: its ceiling). Empty once ended. */
+	readonly lines: readonly HolderLine[];
+	/**
+	 * Per area: None / See / Change / Full, where, and from which source
+	 * (`areaLevels`). Every area is listed, None included; all None once ended.
+	 */
+	readonly areas: readonly AreaAccess[];
+	readonly where: {
+		readonly anywhere: boolean;
+		/** The projects it is narrowed to (none = no project narrowing). */
+		readonly projectIds: readonly string[];
+		readonly spaces: readonly {
+			id: string;
+			name: string;
+		}[];
+	};
+	readonly lifetime: {
+		readonly expired: boolean;
+		readonly expiresAt: Date | null;
+		readonly when: string;
+	};
+	/**
+	 * null = the holder has no posture (a person's own key); 'unread' = not
+	 * read. `where` null = everywhere, else the spaces it holds in ("Sales and
+	 * Finance", "3 spaces").
+	 */
+	readonly posture: {
+		mode: "ask" | "auto";
+		where: string | null;
+	} | "unread" | null;
+	/** Patterns no catalog row names (vault.redeem, apiKey.*), for "Tools and secrets". */
+	readonly other: readonly string[];
+	/** What GrantSelector edits: agent → its capabilities; one grant → it; else null. */
+	readonly draft: GrantDraft | null;
+}
+/** One line of what it may do, and the source it comes from. */
+export interface HolderLine extends KeyAccessLine {
+	readonly source: AccessSource | null;
+}
 export interface KeyDraft {
 	/** What the person calls it. Required. */
 	readonly name: string;
@@ -179,6 +417,17 @@ export interface ReconsentView {
 	readonly was: readonly ReconsentWas[];
 	/** The v2 pre-fill, clamped to what the person may give now. */
 	readonly proposed: NamedAppAccess;
+}
+/** One requested permission, as the Review page and "Refused lately" draw it. */
+export interface RequestLine {
+	readonly permission: string;
+	/** The area it belongs to; null = a subject no area names. */
+	readonly area: AccessAreaId | null;
+	/** The level it needs in that area: see (a read), change, full (delete, a gate verb). */
+	readonly level: Exclude<AreaLevel, "none">;
+	/** Its subject and kind, for a surface to name ("Agents", "Notes"). */
+	readonly subject: string;
+	readonly kind: string | null;
 }
 declare const PROVIDE_SECRET_USES: readonly [
 	"once",
@@ -4111,8 +4360,261 @@ export type DeviceRecommendationReason =
  | "in-use"
 /** Only agents of other OS users match: they stay as they are. */
  | "other-seat"
+/** The person's agent of this engine runs on no computer: it moves here. */
+ | "computerless"
 /** Nothing on this computer matches. */
  | "new";
+/** Who filed it: a refusal the pod recorded, or the agent asking. */
+export type AccessRequestFiledBy = "agent" | "refusal";
+declare const accessRequests: import("drizzle-orm/pg-core").PgTableWithColumns<{
+	columns: {
+		apiKeyId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "api_key_id";
+			notNull: true;
+			tableName: "access_requests";
+		}, {}, {}>;
+		createdAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "created_at";
+			notNull: true;
+			tableName: "access_requests";
+		}, {}, {}>;
+		decidedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "decided_at";
+			notNull: false;
+			tableName: "access_requests";
+		}, {}, {}>;
+		decidedByUserId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "decided_by_user_id";
+			notNull: false;
+			tableName: "access_requests";
+		}, {}, {}>;
+		filedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: AccessRequestFiledBy;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "filed_by";
+			notNull: true;
+			tableName: "access_requests";
+		}, {}, {
+			$type: AccessRequestFiledBy;
+		}>;
+		id: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: true;
+			name: "id";
+			notNull: true;
+			tableName: "access_requests";
+		}, {}, {}>;
+		permissions: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgText";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: [
+					string,
+					...string[]
+				];
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "permissions";
+				notNull: false;
+				tableName: "access_requests";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "permissions";
+			notNull: true;
+			tableName: "access_requests";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgText";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: [
+					string,
+					...string[]
+				];
+				name: "permissions";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
+		reason: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "reason";
+			notNull: false;
+			tableName: "access_requests";
+		}, {}, {}>;
+		status: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "allowed" | "dismissed" | "open";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "status";
+			notNull: true;
+			tableName: "access_requests";
+		}, {}, {
+			$type: "allowed" | "dismissed" | "open";
+		}>;
+		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "updated_at";
+			notNull: true;
+			tableName: "access_requests";
+		}, {}, {}>;
+		userId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "user_id";
+			notNull: true;
+			tableName: "access_requests";
+		}, {}, {}>;
+	};
+	dialect: "pg";
+	name: "access_requests";
+	schema: undefined;
+}>;
+export type AccessRequestRow = typeof accessRequests.$inferSelect;
 /** One `synap_requests` entry that lists its kinds (F4), as declared. */
 export interface RequestedKindGroup {
 	/** The every-kind permission it names (`entity.read`, `entity.create`…). */
@@ -11222,6 +11724,15 @@ declare const PROPOSAL_LANDED_KINDS: readonly [
 	"cell"
 ];
 export type ProposalLandedKind = (typeof PROPOSAL_LANDED_KINDS)[number];
+/**
+ * How the pod answered one step of "Approve the plan"
+ * (`proposals.approveSession`, each item's `outcome`): `applied`, `queued`
+ * (a large plan handed to the background job), `failed` (refused, or it
+ * threw: the step stays pending) or `not_attempted` (an earlier step did not
+ * apply, or is still being applied). The ONE spelling the router, headless
+ * and the vocabulary read.
+ */
+export type PlanStepOutcome = "applied" | "failed" | "not_attempted" | "queued";
 declare const PROPOSAL_SOURCES: readonly [
 	"user",
 	"ai",
@@ -20289,11 +20800,24 @@ export interface DeviceRequestView {
 		name: string;
 		/** Per row, what approving does on this computer by default (evidence). */
 		recommended: Array<{
-			action: "add" | "reconnect";
+			action: "add" | "move" | "reconnect";
 			agentId: string | null;
 			reason: DeviceRecommendationReason;
 			rowKey: string;
 		}>;
+	}>;
+	/**
+	 * Per row, the person's agent of that engine and job on NO computer: what
+	 * "Move your <engine> here" moves instead of adding a second agent.
+	 * Optional in the type: a reader built against an older pod (and the
+	 * app's sample world) has none; this pod always serves it.
+	 */
+	movable?: Array<{
+		agentId: string;
+		agentType: string;
+		lastSeenAt: Date | null;
+		name: string;
+		rowKey: string;
 	}>;
 	/** Days the keys will last (computer override → pod default → 90). */
 	keyTtlDays: number;
@@ -20714,6 +21238,182 @@ export interface KeyHolder {
 	name: string | null;
 	/** An app holder's `public_id` — what its console page is keyed by. */
 	appId?: string;
+}
+declare const HOLDER_KINDS: readonly [
+	"agent",
+	"computer",
+	"device",
+	"key",
+	"app",
+	"member"
+];
+export type AccessHolderKind = (typeof HOLDER_KINDS)[number];
+/** How a surface changes this holder's access. */
+export type AccessChangeDoor = 
+/** The Change dialog (`access.change`). */
+"editor"
+/** An app's access is changed on the app's page (`apps.updateAccess`). */
+ | "app-page"
+/** Nothing to change here: ended, a device with no runner, a member's role. */
+ | "none";
+export interface AccessReadingLine {
+	readonly label: string | null;
+	readonly sentence: string;
+	readonly source: AccessSource | null;
+}
+export interface HostedAgentSummary {
+	readonly id: string;
+	readonly name: string;
+	readonly state: HolderAccess["state"];
+	readonly sentence: string;
+	/** Areas this computer holds it below what its own sources allow. */
+	readonly held: number;
+}
+export interface AccessReading {
+	readonly holder: {
+		readonly id: string;
+		readonly kind: AccessHolderKind;
+		readonly name: string;
+	};
+	readonly state: HolderAccess["state"];
+	readonly sentence: string;
+	readonly areas: readonly AreaAccess[];
+	readonly where: HolderAccess["where"];
+	readonly lines: readonly AccessReadingLine[];
+	/** A hosted agent's (or its key's) computer: its limit, per area. */
+	readonly ceiling: {
+		readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
+		readonly source: AccessSource;
+	} | null;
+	/** A computer or device: the most its agents can have, and who they are. */
+	readonly hosted: {
+		readonly agents: readonly HostedAgentSummary[];
+		readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
+		readonly source: AccessSource;
+		readonly total: number;
+	} | null;
+	/** The viewer may change it (owner or pod admin). */
+	readonly mayChange: boolean;
+	readonly changeDoor: AccessChangeDoor;
+}
+/** One holder of the pod and what it can do, for the global page. */
+export interface AccessListHolder {
+	readonly kind: AccessHolderKind;
+	readonly id: string;
+	readonly name: string;
+	readonly state: HolderAccess["state"];
+	readonly sentence: string;
+	readonly areas: readonly AreaAccess[];
+	/** A hosted agent's computer, a device's machine user; else null. */
+	readonly computerId: string | null;
+}
+export interface AccessList {
+	readonly holders: readonly AccessListHolder[];
+	/** The pod's spaces by name, for "in Sales" beside an area. */
+	readonly spaces: readonly {
+		readonly id: string;
+		readonly name: string;
+	}[];
+}
+export type AreaLevelInput = Partial<Record<AccessAreaId, AreaLevel>>;
+export interface AccessChangeResult {
+	readonly status: "applied" | "proposed";
+	readonly proposalId: string | null;
+	/** What it changed (or, proposed, what approving will change), in keys. */
+	readonly described: readonly AccessChangeLine[];
+	/** The computer's limit that rose in the same save. */
+	readonly ceilingRaised: {
+		readonly computer: AccessSource;
+		readonly levels: AreaLevelInput;
+	} | null;
+	/** A widened computer: its agents held back in those areas, to offer once. */
+	readonly rewiden: {
+		readonly agents: readonly {
+			readonly id: string;
+			readonly name: string;
+		}[];
+		readonly levels: AreaLevelInput;
+	} | null;
+	/** The reading after the change (before it, when proposed). */
+	readonly access: AccessReading;
+}
+/** The key's principal, as the holder a surface opens. */
+export interface AccessRequestHolder {
+	readonly kind: "agent" | "computer" | "member";
+	readonly id: string;
+	readonly name: string;
+}
+/** What Allow would do, said before it is done. */
+export interface AccessRequestPreview {
+	/** The editor's change keys (`access.editor.change.*`), ceiling included. */
+	readonly described: readonly AccessChangeLine[];
+	/** The computer's limit that must rise with it; null = it already allows. */
+	readonly ceilingRaise: {
+		readonly computer: AccessSource;
+		readonly levels: AreaLevelInput;
+	} | null;
+	/** The key's areas after Allow ("Allow less…" starts from these). */
+	readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
+}
+export interface AccessRequestView {
+	readonly id: string;
+	readonly status: AccessRequestRow["status"];
+	readonly filedBy: AccessRequestRow["filedBy"];
+	/** The agent's own words (content). */
+	readonly reason: string | null;
+	readonly createdAt: string;
+	readonly updatedAt: string;
+	readonly decidedAt: string | null;
+	readonly key: {
+		/** Revoked, switched off or expired: it cannot be allowed. */
+		readonly ended: boolean;
+		readonly id: string;
+		readonly name: string;
+	};
+	readonly holder: AccessRequestHolder;
+	/** What it asks, each with its area and level. */
+	readonly lines: readonly RequestLine[];
+	/** What the key still lacks of it now (empty = already allowed). */
+	readonly missing: readonly string[];
+	/** Its evidence: the refusals of these permissions on this key. */
+	readonly refusals: {
+		readonly count: number;
+		readonly doors: readonly string[];
+		readonly firstSeenAt: string;
+		readonly lastSeenAt: string;
+	} | null;
+	/** null when there is nothing to allow (ended, already allowed, decided). */
+	readonly preview: AccessRequestPreview | null;
+}
+export interface AllowAccessRequestResult {
+	/** applied: the key widened; already: it held it all; proposed: nothing changed yet. */
+	readonly status: "already" | "applied" | "proposed";
+	readonly change: AccessChangeResult | null;
+	readonly request: AccessRequestView;
+}
+/** One line of "Refused lately". */
+export interface RefusedLatelyRow {
+	readonly id: string;
+	readonly key: {
+		readonly id: string;
+		readonly name: string;
+	};
+	readonly lines: readonly RequestLine[];
+	/** What the key still lacks of it (a refusal since allowed is not listed). */
+	readonly missing: readonly string[];
+	readonly count: number;
+	readonly firstSeenAt: string;
+	readonly lastSeenAt: string;
+	readonly door: string;
+	/** The key's open request, the row's Allow and its door; null = none open. */
+	readonly requestId: string | null;
+}
+/** An open request as a needs-you row reads it (no per-row reading). */
+export interface OpenAccessRequestRow {
+	readonly id: string;
+	readonly keyName: string;
+	readonly holderName: string | null;
+	readonly updatedAt: Date;
 }
 export interface QueueHealth {
 	failed: number;
@@ -22991,6 +23691,46 @@ export type UsedWorkspaceRef = {
 	id: string;
 	name: string;
 };
+/** One installed cell, as the host's registry knows it. */
+export interface InstalledRenderer {
+	key: string;
+	/** `frame` = sandboxed; `direct` = runs in the host's own tree. */
+	runtime: "direct" | "frame";
+	/** The slot the cell is made for (`entity-card`, `entity-detail`, `collection`, …). */
+	contentKind: string | null;
+	/** The view types a view renderer declares. */
+	viewTypes: readonly string[];
+}
+/** An attached surface as the links graph stores it (`ATTACHABLE_SURFACE_TYPES`). */
+export interface AttachedSurfaceRef {
+	type: "cell_instance" | "document" | "view";
+	id: string;
+}
+/**
+ * One object's own look in one slot: the surface attached to it there.
+ * `body` is the surface body (`cell`, `view`, `bento`, `whiteboard`,
+ * `document`, `html`); a cell carries its type key and its instance's props.
+ * `surface` is null only for a look the pod could not fold into an
+ * attachment (an entity with no space keeps its legacy `systemData.renderer`,
+ * a cell lives in a space): the pod answers it here so the mirror is still
+ * read in one place.
+ */
+export interface AttachedLook {
+	surface: AttachedSurfaceRef | null;
+	body: string;
+	cellKey?: string;
+	props?: Record<string, unknown>;
+	title?: string;
+}
+/**
+ * What `profiles.getEffectiveRenderers` answers as `attached` when the host
+ * names the object (`subjectId`): its look per slot, null when nothing is
+ * attached there.
+ */
+export interface AttachedLooks {
+	"entity-detail": AttachedLook | null;
+	"entity-card": AttachedLook | null;
+}
 /** A relation row as the relation readers return it — plus the dependency marker. */
 export type RelationReadRow = typeof relations.$inferSelect & {
 	/** 0301: the relation id this dependency was migrated from, if any. */
@@ -26781,13 +27521,16 @@ export type AssignmentTarget = (typeof ASSIGNMENT_TARGETS)[number];
  */
 export type RouteRefusal = "not_member" | "not_owned" | "paused" | "wrong_reach";
 export interface HandoffComputer {
-	/** The computer's own principal; `null` when it is only a key label. */
+	/**
+	 * The computer's own principal. Always set since 29 Nov 2026: a key
+	 * label is no computer (it is the agent's `lastSeenOn`). Kept nullable
+	 * for the readers typed against the older shape.
+	 */
 	agentUserId: string | null;
 	name: string;
 	/**
 	 * Whose computer it is (`users.computer_belongs_to`, 0388): `person`,
-	 * `agent` or `shared`. `null` when the computer is only a key label (no
-	 * principal holds the fact).
+	 * `agent` or `shared`. `null` on a row written before 0388.
 	 */
 	belongsTo: ComputerBelongsTo | null;
 }
@@ -26797,7 +27540,15 @@ export interface HandoffAgent {
 	agentUserId: string;
 	name: string | null;
 	agentType: string | null;
+	/** The computer it runs on (`host_user_id`); null = it runs on none. */
 	computer: HandoffComputer | null;
+	/**
+	 * Where its key was last seen: the computer name that key carries
+	 * (`api_keys.instance_label`, without `.local`). Something a client sent,
+	 * not where it runs — never a computer of the roster. null = never seen,
+	 * or the key named no computer.
+	 */
+	lastSeenOn: string | null;
 	reach: AgentReach;
 	/** What `route()` admits when a hand-off NAMES this agent for you. */
 	canTakeYourWork: boolean;
@@ -26858,6 +27609,30 @@ export interface SetAgentJobResult {
 	role: string | null;
 	name: string;
 	seat: string | null;
+}
+/**
+ * The computers an agent may be moved onto, for a person who may move it
+ * (its owner or a pod admin): its person's computers, minus the one it is
+ * on. `null` = the agent is not one the caller may move.
+ */
+export interface AgentMoveTargets {
+	/** The computer it runs on now; null = none. */
+	current: {
+		id: string;
+		name: string;
+	} | null;
+	computers: Array<{
+		/**
+		 * The agent already in its place there (same engine, OS user and job),
+		 * so a move there is refused (TAKEN) unless it takes a job; null = free.
+		 */
+		holder: {
+			id: string;
+			name: string | null;
+		} | null;
+		id: string;
+		name: string;
+	}>;
 }
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
@@ -27022,16 +27797,6 @@ export interface ApplyGovConfigChangeResult {
 	rows: number;
 	ids: string[];
 	subject: SettingsUpdateProposalData["store"];
-}
-/** One installed cell, as the host's registry knows it. */
-export interface InstalledRenderer {
-	key: string;
-	/** `frame` = sandboxed; `direct` = runs in the host's own tree. */
-	runtime: "direct" | "frame";
-	/** The slot the cell is made for (`entity-card`, `entity-detail`, `collection`, …). */
-	contentKind: string | null;
-	/** The view types a view renderer declares. */
-	viewTypes: readonly string[];
 }
 export interface RendererStatus {
 	bundle: {
@@ -27900,6 +28665,17 @@ export interface ReactionEvent {
 	/** the fan-out */
 	reactions: Reaction[];
 }
+export interface SelectableModel {
+	/** `<providerId>/<model id>`: what a turn's `model` carries. */
+	id: string;
+	/** The model's own id at its provider (what a person reads). */
+	label: string;
+	providerId: string;
+	providerName: string;
+	tier: AiProviderModelEntry["tier"] | null;
+	/** The head of the pod's cascade: first model of the first enabled provider. */
+	isDefault: boolean;
+}
 export interface ISProviderProbe {
 	ok: boolean;
 	models: string[];
@@ -28625,7 +29401,11 @@ export type ContinueRunResult = {
 	reopenedFrom: string | null;
 	/** The new run's id. */
 	runId: string;
-	/** Its status after dispatch (`running`, or `failed` when it could not start). */
+	/**
+	 * Its status after dispatch: `running`, `queued` (handed back to the
+	 * pull agent that held the stopped run, waiting for its claim), or
+	 * `failed` when it could not start.
+	 */
 	runStatus: string;
 	sessionId: string;
 	warnings: string[];
@@ -28633,7 +29413,9 @@ export type ContinueRunResult = {
 	liveSessionId?: string;
 	message: string;
 	ok: false;
-	reason: "already_running" | "conflict" | "denied" | "not_found" | "nothing_to_continue" | "person_only";
+	reason: "already_running" | "conflict" | "denied" | "not_found" | "nothing_to_continue" | "person_only"
+	/** The agent that held the stopped run cannot take it again (paused, no longer the person's). */
+	 | "agent_unavailable";
 };
 export type OrchestratedChildOutcome = {
 	/** `paused`: held on the yes. `already_paused`: keeps its own hold. `moved`: it changed status meanwhile, not held. `ended`: closed since; neither linked nor held. */
@@ -31519,6 +32301,225 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	meta: object;
 	transformer: true;
 }, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+	access: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		change: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				change: {
+					kind: "areas";
+					levels: {
+						activity?: "change" | "full" | "none" | "see" | undefined;
+						agents?: "change" | "full" | "none" | "see" | undefined;
+						content?: "change" | "full" | "none" | "see" | undefined;
+						records?: "change" | "full" | "none" | "see" | undefined;
+						schema?: "change" | "full" | "none" | "see" | undefined;
+						secrets?: "change" | "full" | "none" | "see" | undefined;
+						work?: "change" | "full" | "none" | "see" | undefined;
+					};
+					raiseComputer?: boolean | undefined;
+				} | {
+					grants: {
+						entityIds?: string[] | undefined;
+						label?: string | undefined;
+						permissions: string[];
+						projectIds?: string[] | undefined;
+						roleId?: string | undefined;
+						workspaceIds?: string[] | undefined;
+					}[];
+					kind: "grants";
+					raiseComputer?: boolean | undefined;
+				};
+				holder: {
+					id: string;
+					kind: "agent" | "app" | "computer" | "device" | "key" | "member";
+				};
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: AccessChangeResult;
+		}>;
+		forHolder: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+				kind: "agent" | "app" | "computer" | "device" | "key" | "member";
+			};
+			meta: object;
+			output: AccessReading;
+		}>;
+		list: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				kind?: "agent" | "app" | "computer" | "device" | "key" | "member" | undefined;
+			} | undefined;
+			meta: object;
+			output: AccessList;
+		}>;
+		refused: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				holder: {
+					id: string;
+					kind: "agent" | "app" | "computer" | "device" | "key" | "member";
+				};
+			};
+			meta: object;
+			output: RefusedLatelyRow[];
+		}>;
+		requests: import("@trpc/server").TRPCBuiltRouter<{
+			ctx: Context;
+			errorShape: {
+				code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+				data: {
+					candidates?: {
+						id: string;
+						title: string | null;
+						type: string;
+					}[] | undefined;
+					captureQuestionStatus?: string | undefined;
+					causeUrl?: string | undefined;
+					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+					currentStatus?: string | null;
+					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+					expectedStatus?: string | null;
+					fieldErrors?: FieldErrors;
+					httpStatus: number;
+					opRef?: string | undefined;
+					path?: string;
+					pendingProposalId?: string | undefined;
+					proposalId?: string | undefined;
+					reasonCode?: string;
+					stack?: string;
+				};
+				message: string;
+			};
+			meta: object;
+			transformer: true;
+		}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+			allow: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					id: string;
+					levels?: {
+						activity?: "change" | "full" | "none" | "see" | undefined;
+						agents?: "change" | "full" | "none" | "see" | undefined;
+						content?: "change" | "full" | "none" | "see" | undefined;
+						records?: "change" | "full" | "none" | "see" | undefined;
+						schema?: "change" | "full" | "none" | "see" | undefined;
+						secrets?: "change" | "full" | "none" | "see" | undefined;
+						work?: "change" | "full" | "none" | "see" | undefined;
+					} | undefined;
+					presence?: {
+						challengeId: string;
+						keyId: string;
+						kind: "device_key";
+						signature: string;
+					} | {
+						challengeId: string;
+						credential: {
+							authenticatorAttachment?: string | null | undefined;
+							clientExtensionResults?: Record<string, unknown> | undefined;
+							id: string;
+							rawId: string;
+							response: {
+								authenticatorData: string;
+								clientDataJSON: string;
+								signature: string;
+								userHandle?: string | null | undefined;
+							};
+							type: "public-key";
+						};
+						kind: "passkey";
+					} | {
+						challengeId: string;
+						code: string;
+						kind: "totp";
+					} | {
+						challengeId: string;
+						code: string;
+						kind: "recovery_code";
+					} | undefined;
+					raiseComputer?: boolean | undefined;
+				};
+				meta: object;
+				output: AllowAccessRequestResult;
+			}>;
+			dismiss: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					id: string;
+				};
+				meta: object;
+				output: AccessRequestView;
+			}>;
+			get: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					id: string;
+				};
+				meta: object;
+				output: AccessRequestView;
+			}>;
+			list: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					status?: "all" | "open" | undefined;
+				} | undefined;
+				meta: object;
+				output: AccessRequestView[];
+			}>;
+		}>>;
+	}>>;
 	activity: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -31945,6 +32946,32 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				servedAt: string | null;
 				viewerCanDisconnect: boolean;
 			}[];
+		}>;
+		move: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string;
+				computerId: string;
+				label?: string | null | undefined;
+				role?: string | undefined;
+			};
+			meta: object;
+			output: {
+				agentUserId: string;
+				clippedKeys: number;
+				computer: {
+					id: string;
+					name: string;
+				};
+				fromComputerId: string | null;
+				moved: boolean;
+			};
+		}>;
+		moveTargets: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				agentUserId: string;
+			};
+			meta: object;
+			output: AgentMoveTargets;
 		}>;
 		remove: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -32533,6 +33560,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				ok: boolean;
 			};
 		}>;
+		selectable: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: SelectableModel[];
+		}>;
 		sync: import("@trpc/server").TRPCMutationProcedure<{
 			input: void;
 			meta: object;
@@ -33047,7 +34079,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		decideDeviceRequest: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentActions?: {
-					action: "add" | "reconnect" | "skip";
+					action: "add" | "move" | "reconnect" | "skip";
 					agentId?: string | null | undefined;
 					agentType: string;
 					role?: string | null | undefined;
@@ -35024,6 +36056,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				agentUserId: string | null;
+				approvedByUserId: string | null;
+				approvedDefinitionHash: string | null;
 				createdAt: Date;
 				createdBy: string;
 				description: string | null;
@@ -35118,6 +36152,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				automations: {
 					agentUserId: string | null;
+					approvedByUserId: string | null;
+					approvedDefinitionHash: string | null;
 					createdAt: Date;
 					createdBy: string;
 					description: string | null;
@@ -35162,6 +36198,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				automations: {
 					agentUserId: string | null;
+					approvedByUserId: string | null;
+					approvedDefinitionHash: string | null;
 					createdAt: Date;
 					createdBy: string;
 					description: string | null;
@@ -41165,6 +42203,31 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 				profilesCreated: number;
 				skipped: number;
+			};
+		}>;
+		count: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				createdAfter?: unknown;
+				createdBefore?: unknown;
+				facetProfileId?: string | undefined;
+				facetSlug?: string | undefined;
+				filters?: unknown[] | undefined;
+				globalOnly?: boolean | undefined;
+				includeDescendants?: boolean | undefined;
+				includeNever?: boolean | undefined;
+				includePodWide?: boolean | undefined;
+				lastInteractionAfter?: unknown;
+				lastInteractionBefore?: unknown;
+				profileSlug?: string | undefined;
+				projectId?: string | undefined;
+				projectWithinWorkspace?: boolean | undefined;
+				sourceProposalId?: string | undefined;
+				withoutProject?: boolean | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				total: number;
 			};
 		}>;
 		countByProfile: import("@trpc/server").TRPCQueryProcedure<{
@@ -55488,7 +56551,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -56733,6 +57796,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				attached: AttachedLooks | null;
 				collection: RendererRef | null;
 				"entity-card": RendererRef | null;
 				"entity-detail": RendererRef | null;
@@ -57993,7 +59057,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
-					outcome?: "applied" | "failed" | "not_attempted" | "queued";
+					outcome?: PlanStepOutcome;
 					proposalId: string;
 					queued?: true;
 					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
@@ -58065,7 +59129,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
-					outcome?: "applied" | "failed" | "not_attempted" | "queued";
+					outcome?: PlanStepOutcome;
 					proposalId: string;
 					queued?: true;
 					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
@@ -59166,6 +60230,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				limit?: number | undefined;
 				offset?: number | undefined;
+				sourceIds?: string[] | undefined;
 				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -60675,6 +61740,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						issuers: PendingIssuerSignalInput[];
 						keys: PendingKeyRequestSignalInput[];
 						landed: LandedNeedSignalInput[];
+						widen: OpenAccessRequestRow[];
 					};
 					accessRequestsTruncated: boolean;
 					allNotifications: (NotificationSignalInput & {
@@ -62151,6 +63217,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		runsOn: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: RunChoiceProvider;
+		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;

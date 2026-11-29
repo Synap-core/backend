@@ -395,6 +395,8 @@ vi.mock("../../../../lib/trpc", async () => ({
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      // An admin reader is offered the rule menus (`AlwaysApproveMenu`).
+      setActionMode: { useMutation: () => ({ mutate() {}, isPending: false }) },
     },
   },
 }));
@@ -404,6 +406,8 @@ import { en as REQUEST_EN } from "../../../_lib/request/copy";
 import { en as PAGE_EN } from "../../../proposal/[id]/copy";
 import { ProposalReview } from "../../../proposal/[id]/ProposalReview";
 import { ProposalReviewBody } from "../../../proposal/[id]/ProposalReviewCard";
+import { ConsoleRoleProvider } from "../../components/side-nav-role";
+import type { ConsoleRole } from "../../../../lib/route-policy";
 
 /** Visible text only — attributes and tags stripped. */
 const text = (html: string) =>
@@ -419,7 +423,10 @@ const count = (haystack: string, needle: RegExp) =>
 
 /** The fixture's state, laid back after every test (S13: never a reset on a test's last line). */
 const DEFAULTS = { ...state };
+/** Who is reading: a member (the provider's own default) unless a test says admin. */
+const viewer: { role: ConsoleRole } = { role: "member" };
 afterEach(() => {
+  viewer.role = "member";
   Object.assign(state, DEFAULTS);
   state.needsYouCalls = [];
 });
@@ -431,25 +438,29 @@ const REFUSE = `${resolveActionLabel("reject", "imperative")}…`;
 
 const dock = (identity = READER) =>
   renderToStaticMarkup(
-    <ReviewDock
-      open={{
-        detail: { kind: "proposal", proposalId: PROPOSAL_ID },
-        title: `Update "${NAME}"`,
-      }}
-      viewer={{ identity, podHost: "pod.example.test" }}
-      onClose={() => {}}
-      liveAsk={null}
-      onAskSettled={() => {}}
-    />
+    <ConsoleRoleProvider role={viewer.role}>
+      <ReviewDock
+        open={{
+          detail: { kind: "proposal", proposalId: PROPOSAL_ID },
+          title: `Update "${NAME}"`,
+        }}
+        viewer={{ identity, podHost: "pod.example.test" }}
+        onClose={() => {}}
+        liveAsk={null}
+        onAskSettled={() => {}}
+      />
+    </ConsoleRoleProvider>
   );
 
 const page = (identity = READER) =>
   renderToStaticMarkup(
-    <ProposalReview
-      proposalId={PROPOSAL_ID}
-      podHost="pod.example.test"
-      identity={identity}
-    />
+    <ConsoleRoleProvider role={viewer.role}>
+      <ProposalReview
+        proposalId={PROPOSAL_ID}
+        podHost="pod.example.test"
+        identity={identity}
+      />
+    </ConsoleRoleProvider>
   );
 
 /** The request's one head: its row of chips, up to what is decided. */
@@ -463,7 +474,15 @@ describe.each([
   ["the Review dock", dock],
   ["the /proposal page", page],
 ])("%s — one of each", (_host, render) => {
+  it("a member sees no Advanced: no ids, no raw request", () => {
+    // The provider's own default is "member": the reader here is one.
+    const html = render();
+    expect(count(text(html), /\bAdvanced\b/)).toBe(0);
+    expect(html).not.toMatch(/Proposal ID/i);
+  });
+
   it("exactly ONE Advanced, and no second raw-request disclosure", () => {
+    viewer.role = "admin";
     const seen = text(render());
     expect(count(seen, /\bAdvanced\b/)).toBe(1);
     expect(seen).not.toMatch(/raw request/i);
@@ -490,8 +509,12 @@ describe.each([
     expect(head).toContain(`href="/open/session/${SESSION_ID}"`);
     // The absolute date rides on the relative one, for hover.
     expect(head).toMatch(
-      /<time data-head-part="age" dateTime="[^"]+" title="[^"]+">1d ago<\/time>/
+      /<time data-head-part="age" dateTime="[^"]+" title="[^"]+"[^>]*>1d ago<\/time>/
     );
+    // Who acts and for whom are ONE split pill (founder, 29 Nov 2026).
+    const split = head.slice(head.indexOf("data-split-pill"));
+    expect(split).toMatch(/data-head-part="agent"/);
+    expect(split).toMatch(/data-head-part="person"/);
     // At the top: before what is decided.
     expect(html.indexOf("data-story-head")).toBeLessThan(
       html.indexOf('data-story-node="now"')
@@ -528,6 +551,7 @@ describe.each([
   // Founder, 17 Nov 2026, on a phone: the bar holds the verbs and nothing
   // else; "Can't be undone" is said on the first press of Approve.
   it("the decision bar: the verbs, and no sentence", () => {
+    viewer.role = "admin";
     const html = render();
     expect(count(html, /data-review-decision/)).toBe(1);
     const at = html.indexOf("data-review-decision");
@@ -581,6 +605,7 @@ describe.each([
   ["the /proposal page", () => page()],
 ])("%s — the request as one story", (_host, render) => {
   it("Before holds who asked; Now the change, why and what holds; Next follows; the bar, then depth, then Advanced", () => {
+    viewer.role = "admin";
     const html = render();
     const before = at(html, 'data-story-node="before"');
     const head = at(html, "data-story-head");

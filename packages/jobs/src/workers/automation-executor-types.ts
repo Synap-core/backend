@@ -36,11 +36,26 @@ export interface ExecutionPayload {
      *  existing active session) — only the owner closes it at genuine finish. */
     focusSessionOwned?: boolean;
     /**
-     * The automation's authoring agent (`agent_user_id`), set by the executor
-     * from the row, never from the payload. The run executes as the owner;
-     * its governed writes are judged by this agent's ladder.
+     * The agent whose ladder judges this run's governed writes, set by the
+     * executor from `resolveAutomationPrincipal` (never from the payload): the
+     * automation's authoring agent, or null when the run is judged on its
+     * owner's rights (a person's own automation, or the exact flow its owner
+     * approved, 0466). The run always executes as the owner.
      */
     actorAgentUserId?: string | null;
+    /**
+     * The agent that wrote the automation (`agent_user_id`), for ATTRIBUTION
+     * only (the run session's agent, a created row's provenance). Set by the
+     * executor from `resolveAutomationPrincipal`; never read for governance.
+     */
+    authorAgentUserId?: string | null;
+    /**
+     * An agent asked for this run: `automations.trigger` called with an
+     * acting agent, or a parent flow (`sub_automation`) judged under an
+     * agent's rules. Keeps the run under its automation's agent's rules even
+     * when a person approved its flow. Server-written only.
+     */
+    requestedByAgentUserId?: string | null;
   };
   /** For delay resumption: skip nodes that were already executed */
   completedNodeIds?: string[];

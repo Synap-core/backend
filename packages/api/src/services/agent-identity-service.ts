@@ -39,7 +39,7 @@ import type { SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { randomUUID } from "crypto";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
-import { SYNAP_ACCOUNT_KEY_ORIGIN } from "./synap-account-client.js";
+import { computerlessAgentsOf, moveAgentToComputer } from "./agent-move.js";
 import {
   createAndVerifyHubInboundKey,
   type RegistrationResult,
@@ -48,7 +48,7 @@ import {
   agentKeyGrantPermissions,
   aiDefaultCapabilities,
 } from "@synap-core/types/grants";
-import { attachGrantOrRevoke, clipHostedAgentGrants } from "./key-grant.js";
+import { attachGrantOrRevoke } from "./key-grant.js";
 import { narrowKeyGrants } from "./agent-connect.js";
 import {
   AGENT_KEY_TTL_DAYS,
@@ -721,7 +721,12 @@ export async function findOrCreateServiceAgentUser(opts: {
  * posture; from now its keys are clipped to the computer's grant and revoking
  * the computer revokes them. With two computers nothing is guessed: the
  * caller creates a fresh "<type> on <computer>", and the old agent stays
- * listed under "No computer" for its person to retire. Null = not adopted.
+ * listed under "No computer" — until its person moves it explicitly: the
+ * computer's own key (`POST /computers/me/agents/move`), the device flow's
+ * "Move your <engine> here", or `agentUsers.move`. Null = not adopted.
+ *
+ * The move itself is the ONE re-host door (`moveAgentToComputer`): same
+ * identity check, same clip to the computer's reach.
  */
 async function adoptComputerlessAgent(opts: {
   creatorId: string;
@@ -740,32 +745,22 @@ async function adoptComputerlessAgent(opts: {
     .limit(2);
   if (computers.length !== 1 || computers[0]!.id !== opts.hostUserId)
     return null;
-  const [adopted] = await db
-    .update(users)
-    .set({ hostUserId: opts.hostUserId, updatedAt: new Date() })
-    .where(
-      eq(
-        users.id,
-        drizzleSql`(SELECT ${users.id} FROM ${users} WHERE ${and(
-          eq(users.userType, "agent"),
-          eq(users.agentType, opts.agentType),
-          eq(users.createdByUserId, opts.creatorId),
-          eq(users.isPersonalAgent, false),
-          isNull(users.hostUserId),
-          isNull(users.hostSeat),
-          isNull(users.agentRole),
-          // An agent reached through the Synap account is never moved onto a
-          // computer (its seat already says so since 0400; this holds for
-          // one whose key came before its seat).
-          drizzleSql`NOT EXISTS (SELECT 1 FROM ${apiKeys} WHERE ${apiKeys.userId} = ${users.id} AND ${apiKeys.origin} = ${SYNAP_ACCOUNT_KEY_ORIGIN})`
-        )} ORDER BY ${users.createdAt} ASC LIMIT 1)`
-      )
-    )
-    .returning({ id: users.id, email: users.email });
-  if (!adopted) return null;
-  // Its keys minted before now are cut to the computer's reach at once.
-  await clipHostedAgentGrants(adopted.id, opts.creatorId);
-  return { agentUserId: adopted.id, email: adopted.email };
+  // Into the seat-less, role-less identity only (0395).
+  const [candidate] = await computerlessAgentsOf({
+    creatorId: opts.creatorId,
+    agentTypes: [opts.agentType],
+    role: null,
+  });
+  if (!candidate) return null;
+  const moved = await moveAgentToComputer({
+    machineUserId: opts.hostUserId,
+    agentUserId: candidate.id,
+    agentType: opts.agentType,
+    door: { kind: "computer" },
+  });
+  return moved.ok
+    ? { agentUserId: moved.agentUserId, email: moved.email }
+    : null;
 }
 
 /**

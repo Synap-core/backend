@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Unit tests for the context-card refresh cron.
@@ -33,13 +34,15 @@ function queryResult(rows: unknown[]) {
   return q;
 }
 
-vi.mock("@synap/database", () => ({
-  db: { select: selectMock },
-  enqueueChannelEgress: enqueueMock,
-  eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
-  and: (...args: unknown[]) => ({ op: "and", args }),
-  isNotNull: (col: unknown) => ({ op: "isNotNull", col }),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { select: selectMock },
+    enqueueChannelEgress: enqueueMock,
+    eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
+    and: (...args: unknown[]) => ({ op: "and", args }),
+    isNotNull: (col: unknown) => ({ op: "isNotNull", col }),
+  })
+);
 
 vi.mock("@synap/database/schema", () => ({
   channels: {
@@ -51,7 +54,8 @@ vi.mock("@synap/database/schema", () => ({
   },
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => loggerMock,
 }));
 

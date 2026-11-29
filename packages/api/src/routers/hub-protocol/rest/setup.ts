@@ -7,6 +7,7 @@
  */
 
 import { presenceProofSchema } from "@synap-core/types/presence";
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
 import { spacesCoveredWhole } from "@synap-core/types/grants";
 import {
@@ -935,9 +936,11 @@ export function registerSetupRoutes(app: HubHono): void {
       }
     }
 
+    // The engine's name from the one registry ("Claude Code", never
+    // "Claude-code"), the same the device flow names its agents with.
     const agentLabel = role
       ? agentRoleLabel(role, roleLabel)
-      : agentType.charAt(0).toUpperCase() + agentType.slice(1);
+      : resolveServiceName(agentType);
 
     try {
       // ── Resolve linkedUserId (human the agent acts for) ─────────────────────

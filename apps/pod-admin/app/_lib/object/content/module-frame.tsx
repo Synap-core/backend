@@ -85,6 +85,7 @@ import { useFrameLinkDoor } from "./frame-link-door";
 import { NotRun, useFullSize } from "./html-frame";
 import { EmbedBodyContext } from "./embed-context";
 import { frameT, type RendererWordSubject } from "./frame-copy";
+import type { DrawFailure } from "./draw-failure";
 import { objectPage } from "./markdown-model";
 import {
   frameBrandCss,
@@ -288,6 +289,182 @@ export function moduleFrameStatusOf(
 ): "ready" | "failed" | "not-drawn" {
   if (status.state === "ready") return "ready";
   return status.reason === "not-drawn" ? "not-drawn" : "failed";
+}
+
+/**
+ * The cause a frame's own failure carries (`synap:error`, not `not-drawn`):
+ * step `stopped`, with the frame's words for Details. Null for any other
+ * status.
+ */
+export function moduleFrameFailure(
+  status: CellFrameStatus
+): DrawFailure | null {
+  if (status.state !== "error" || status.reason === "not-drawn") return null;
+  return {
+    step: "stopped",
+    ...(status.message ? { message: status.message } : {}),
+  };
+}
+
+/** How long one start of a frame has to say it mounted. */
+export const FRAME_START_TIMEOUT_MS =
+  CELL_FRAME_READY_TIMEOUT_MS + CELL_FRAME_MOUNT_TIMEOUT_MS;
+
+/** How many times a frame that never starts is started again by itself. */
+export const FRAME_START_RETRIES = 1;
+
+/**
+ * A start that timed out: start again while the frame has retries left
+ * (`stallsSoFar` counts the restarts already made), else fail. Never a loop.
+ */
+export function afterFrameStall(stallsSoFar: number): "restart" | "fail" {
+  return stallsSoFar < FRAME_START_RETRIES ? "restart" : "fail";
+}
+
+/** The step that failed, in one plain line. */
+export function drawStepLine(failure: DrawFailure): string {
+  const t = frameT();
+  switch (failure.step) {
+    case "resolve":
+      return t("renderer.failed.step.resolve");
+    case "cell":
+      return t("renderer.failed.step.cell");
+    case "modules":
+      return t("renderer.failed.step.modules");
+    case "start":
+      return t("renderer.failed.step.start", {
+        seconds: FRAME_START_TIMEOUT_MS / 1000,
+      });
+    case "stopped":
+      return t("renderer.failed.step.stopped");
+  }
+}
+
+/** The cause behind "Details": each a label and its value, as it was said. */
+export function drawFailureDetails(
+  failure: DrawFailure
+): { label: string; value: string }[] {
+  const t = frameT();
+  const rows: { label: string; value: string }[] = [];
+  const add = (label: string, value: string | number | undefined) => {
+    if (value === undefined || value === "") return;
+    rows.push({ label, value: String(value) });
+  };
+  add(t("renderer.failed.detail.code"), failure.code);
+  add(t("renderer.failed.detail.status"), failure.httpStatus);
+  add(t("renderer.failed.detail.message"), failure.message);
+  add(t("renderer.failed.detail.attempts"), failure.attempts);
+  return rows;
+}
+
+/**
+ * A draw that failed: the one headline, the STEP that failed in one quiet
+ * line under it, its cause behind "Details" (the pod's code and status, the
+ * frame's own words: never in the line), then Retry.
+ */
+export function DrawFailed({
+  subject,
+  failure,
+  onRetry,
+}: {
+  subject: RendererWordSubject;
+  failure: DrawFailure;
+  onRetry?: () => void;
+}) {
+  const t = frameT();
+  const details = drawFailureDetails(failure);
+  return (
+    <ResourceRowError
+      message={t("renderer.failed", { subject })}
+      hint={
+        <div className="flex max-w-prose flex-col items-center gap-1 text-center text-tiny text-foreground/65">
+          <p>{drawStepLine(failure)}</p>
+          {(details.length > 0 || failure.unusable) && (
+            <details>
+              <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                {t("renderer.failed.details")}
+              </summary>
+              <div className="mt-1 flex flex-col gap-0.5 text-left">
+                {failure.unusable && (
+                  <p>{t("renderer.failed.detail.unusable")}</p>
+                )}
+                {details.length > 0 && (
+                  <dl className="flex flex-col gap-0.5">
+                    {details.map((d) => (
+                      <div key={d.label} className="flex gap-2">
+                        <dt className="shrink-0 text-foreground/50">
+                          {d.label}
+                        </dt>
+                        <dd className="min-w-0 break-words font-mono">
+                          {d.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </div>
+            </details>
+          )}
+        </div>
+      }
+      onRetry={onRetry}
+    />
+  );
+}
+
+/**
+ * What a frame that is not running draws. A cell that declines this object
+ * (`not-drawn`) is not a failure: the page's own content (`notDrawn`), or,
+ * with none, one quiet "doesn't draw this" beside the door. A frame that
+ * left, or failed, says so (the failure with its step and cause), the door
+ * beside it, and the page's own content under it (`failedContent`) so the
+ * way out stays on the page.
+ */
+export function ModuleFrameEnd({
+  end,
+  failure,
+  subject = "cell",
+  notDrawn,
+  failedContent,
+  door,
+  onRetry,
+}: {
+  end: "not-drawn" | "left" | "failed";
+  failure?: DrawFailure | null;
+  subject?: RendererWordSubject;
+  notDrawn?: ReactNode;
+  failedContent?: ReactNode;
+  door?: ReactNode;
+  onRetry?: () => void;
+}) {
+  const t = frameT();
+  if (end === "not-drawn") {
+    if (notDrawn !== undefined) return <>{notDrawn}</>;
+    return (
+      <NotRun
+        mark={t("renderer.refused.mark")}
+        line={t("renderer.declined.line")}
+        action={door}
+      />
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col items-center gap-1">
+        {end === "left" ? (
+          <ResourceRowError message={t("left.line")} onRetry={onRetry} />
+        ) : (
+          <DrawFailed
+            subject={subject}
+            failure={failure ?? { step: "stopped" }}
+            onRetry={onRetry}
+          />
+        )}
+        {door}
+      </div>
+      {failedContent}
+    </div>
+  );
 }
 
 /** The reader's theme as the frame takes it. */
@@ -519,6 +696,7 @@ export function ModuleFrame({
   subject = "cell",
   cover,
   notDrawn,
+  failedContent,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -538,9 +716,12 @@ export function ModuleFrame({
   /**
    * What the host shows when the cell says it does not draw this object
    * (`synap:error` reason `not-drawn`): the page's own content, as with no
-   * renderer. Absent: the failed state.
+   * renderer. Absent: one quiet line that it does not draw this, never the
+   * failed state.
    */
   notDrawn?: ReactNode;
+  /** Under a failed draw: the page's own content, so its door stays. */
+  failedContent?: ReactNode;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -551,6 +732,9 @@ export function ModuleFrame({
   const [status, setStatus] = useState<
     "starting" | "ready" | "failed" | "not-drawn"
   >("starting");
+  const [failure, setFailure] = useState<DrawFailure | null>(null);
+  // Restarts made by itself after a start that timed out (`afterFrameStall`).
+  const stalls = useRef(0);
   const [height, setHeight] = useState<number | undefined>(undefined);
   const { resolvedTheme } = useTheme();
   const theme = frameTheme(resolvedTheme);
@@ -622,7 +806,10 @@ export function ModuleFrame({
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
       },
-      onStatus: (s) => setStatus(moduleFrameStatusOf(s)),
+      onStatus: (s) => {
+        setFailure(moduleFrameFailure(s));
+        setStatus(moduleFrameStatusOf(s));
+      },
       onResize: (h) => setHeight(h),
       onWriteAnswer: (result, request) => {
         const receipt = writeReceipt(result);
@@ -654,13 +841,30 @@ export function ModuleFrame({
     frameContext,
   ]);
 
-  // A frame that never says it mounted is failed, not "still loading".
+  // A fresh start of the same cell: a new run of the frame.
+  const restart = () => {
+    loads.current = 0;
+    setStatus("starting");
+    setFailure(null);
+    setHeight(undefined);
+    setLeft(false);
+    setRun((n) => n + 1);
+  };
+
+  // A frame that never says it mounted is failed, not "still loading": it is
+  // started again ONCE by itself (`FRAME_START_RETRIES`), then fails naming
+  // the step.
   useEffect(() => {
     if (!live || status !== "starting") return;
-    const timer = setTimeout(
-      () => setStatus((s) => (s === "starting" ? "failed" : s)),
-      CELL_FRAME_READY_TIMEOUT_MS + CELL_FRAME_MOUNT_TIMEOUT_MS
-    );
+    const timer = setTimeout(() => {
+      if (afterFrameStall(stalls.current) === "restart") {
+        stalls.current += 1;
+        restart();
+        return;
+      }
+      setFailure({ step: "start", attempts: stalls.current + 1 });
+      setStatus((s) => (s === "starting" ? "failed" : s));
+    }, FRAME_START_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [live, status, run]);
 
@@ -674,12 +878,10 @@ export function ModuleFrame({
     if (frame) postToFrame(frame, { type: "synap:theme", theme });
   }, [theme]);
 
+  // The reader's Retry: a fresh start, with its own one restart.
   const again = area.retrying(() => {
-    loads.current = 0;
-    setStatus("starting");
-    setHeight(undefined);
-    setLeft(false);
-    setRun((n) => n + 1);
+    stalls.current = 0;
+    restart();
   });
 
   const t = frameT();
@@ -693,16 +895,17 @@ export function ModuleFrame({
       />
     );
   }
-  if (status === "not-drawn" && notDrawn !== undefined) return <>{notDrawn}</>;
   if (left || status === "failed" || status === "not-drawn") {
     return (
-      <div className="flex flex-col items-center gap-1">
-        <ResourceRowError
-          message={left ? t("left.line") : t("renderer.failed", { subject })}
-          onRetry={again}
-        />
-        {refusedAction}
-      </div>
+      <ModuleFrameEnd
+        end={left ? "left" : status === "failed" ? "failed" : "not-drawn"}
+        failure={failure}
+        subject={subject}
+        notDrawn={notDrawn}
+        failedContent={failedContent}
+        door={refusedAction}
+        onRetry={again}
+      />
     );
   }
   const starting = status !== "ready";

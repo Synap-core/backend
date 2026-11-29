@@ -24,6 +24,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo } from "react";
 import { agentHref, navHref } from "../../../lib/console-nav";
+import { AccessSummary } from "../../_lib/access/access-summary";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { formatRelative } from "../../../lib/format";
@@ -231,13 +232,23 @@ function AgentRows({
             <ResourceRow
               Icon={Bot}
               primary={v.row.name ?? v.row.email ?? "Unnamed agent"}
-              secondary={[
-                v.sentence,
-                wake ? `${wake}.` : null,
-                standing ? `${standing}.` : null,
-              ]
-                .filter(Boolean)
-                .join(" ")}
+              secondary={
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <AccessSummary
+                    holder={{ kind: "agent", id: v.row.id }}
+                    withSentence={false}
+                  />
+                  <span className="truncate">
+                    {[
+                      v.sentence,
+                      wake ? `${wake}.` : null,
+                      standing ? `${standing}.` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  </span>
+                </span>
+              }
               status={v.status}
               onSelect={() => onSelect(v.row.id)}
               wrap

@@ -24,6 +24,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import { Hono } from "hono";
 import { CONTROL_PLANE_ISSUER_SCOPES } from "@synap/database/schema";
 
@@ -42,57 +43,62 @@ const revokeDb: {
 } = { apiKeyRow: null, userRow: null };
 const apiKeyRepoRevokeSpy = vi.fn((..._args: unknown[]) => Promise.resolve());
 
-vi.mock("@synap/database", async () => {
-  // The real CP scope set, read by the real `controlPlaneIssuerScopes()`.
-  const { CONTROL_PLANE_ISSUER_SCOPES } =
-    await import("@synap/database/schema");
-  const update = vi.fn(() => ({
-    set: (payload: unknown) => {
-      setSpy(payload);
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (async () => {
+      // The real CP scope set, read by the real `controlPlaneIssuerScopes()`.
+      const { CONTROL_PLANE_ISSUER_SCOPES } =
+        await import("@synap/database/schema");
+      const update = vi.fn(() => ({
+        set: (payload: unknown) => {
+          setSpy(payload);
+          return {
+            where: () => ({
+              returning: () => Promise.resolve(claim.rows),
+            }),
+          };
+        },
+      }));
       return {
-        where: () => ({
-          returning: () => Promise.resolve(claim.rows),
-        }),
+        db: {
+          update,
+          query: {
+            apiKeys: {
+              findFirst: vi.fn(() => Promise.resolve(revokeDb.apiKeyRow)),
+            },
+            users: {
+              findFirst: vi.fn(() => Promise.resolve(revokeDb.userRow)),
+            },
+          },
+        },
+        mcpConnectCodes: {
+          codeHash: "code_hash",
+          podUserId: "pod_user_id",
+          scopes: "scopes",
+          agentType: "agent_type",
+          consumedAt: "consumed_at",
+          expiresAt: "expires_at",
+        },
+        users: { id: "users.id" },
+        and: (...args: unknown[]) => ({ _and: args }),
+        eq: (a: unknown, b: unknown) => ({ _eq: [a, b] }),
+        isNull: (a: unknown) => ({ _isNull: a }),
+        gt: (a: unknown, b: unknown) => ({ _gt: [a, b] }),
+        // Revoke's repository door — spy on `.revoke(id, userId, reason)` without
+        // touching a real DB/bcrypt.
+        ApiKeyRepository: class {
+          revoke(...args: unknown[]) {
+            return apiKeyRepoRevokeSpy(...args);
+          }
+        },
+        EventRepository: class {},
+        sql: {},
+        CONTROL_PLANE_ISSUER_SCOPES,
       };
-    },
-  }));
-  return {
-    db: {
-      update,
-      query: {
-        apiKeys: {
-          findFirst: vi.fn(() => Promise.resolve(revokeDb.apiKeyRow)),
-        },
-        users: {
-          findFirst: vi.fn(() => Promise.resolve(revokeDb.userRow)),
-        },
-      },
-    },
-    mcpConnectCodes: {
-      codeHash: "code_hash",
-      podUserId: "pod_user_id",
-      scopes: "scopes",
-      agentType: "agent_type",
-      consumedAt: "consumed_at",
-      expiresAt: "expires_at",
-    },
-    users: { id: "users.id" },
-    and: (...args: unknown[]) => ({ _and: args }),
-    eq: (a: unknown, b: unknown) => ({ _eq: [a, b] }),
-    isNull: (a: unknown) => ({ _isNull: a }),
-    gt: (a: unknown, b: unknown) => ({ _gt: [a, b] }),
-    // Revoke's repository door — spy on `.revoke(id, userId, reason)` without
-    // touching a real DB/bcrypt.
-    ApiKeyRepository: class {
-      revoke(...args: unknown[]) {
-        return apiKeyRepoRevokeSpy(...args);
-      }
-    },
-    EventRepository: class {},
-    sql: {},
-    CONTROL_PLANE_ISSUER_SCOPES,
-  };
-});
+    })()
+  )
+);
 
 const provisionSpy = vi.fn();
 vi.mock("../../../services/agent-identity-service.js", () => ({

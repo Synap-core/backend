@@ -671,11 +671,19 @@ jobs:
           app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
 
-      # The suites below read the migrated schema.
+      # The suites below read the migrated schema. Its duration is the one
+      # health reading of this runner's Postgres (2-3 s healthy; 858 s on the
+      # sick runner of main run 46167404618): it goes beside the reports, and
+      # "Full suite: infra check" reads it (scripts/test-ratchet-infra.mjs).
       - name: Migrate the test database
-        run: pnpm --filter @synap/database migrate
+        run: |
+          started=$(date +%s)
+          pnpm --filter @synap/database migrate
+          mkdir -p coverage/test-ratchet
+          printf '{"shard": %s, "migrateSeconds": %s}\n' "$SHARD" "$(( $(date +%s) - started ))" > "coverage/test-ratchet/shard-$SHARD.setup.json"
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
+          SHARD: ${{ matrix.shard }}
 
       # This shard's part of ONE run of every suite (read
       # scripts/test-ratchet.mjs's header for what the ratchet judges). A shard
@@ -730,12 +738,131 @@ jobs:
           path: coverage/test-ratchet/
           retention-days: 7
 
+  # INFRA-SUSPECT SHARDS (lane R, 29 Nov 2026; main run 46167404618 stayed red
+  # 6.5 h on one sick runner). This job reads each shard's artifact (its
+  # migrate time and its reports) and names the shards whose red is the
+  # runner's: a migrate step >= 60 s and >= 10x the other shards' median, and
+  # every new failure a vitest timeout or a hook failure, none an assertion
+  # (the rule and its measured numbers: scripts/test-ratchet-infra.mjs). Its
+  # output `rerun` is the matrix of the re-run job below. Evidence it cannot
+  # read never re-runs anything; the judge then judges what the shards wrote.
+  # No token, no install.
+  full-suite-infra:
+    name: "Full suite: infra check"
+    needs: [changes, preflight, full-suite-shard]
+    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.suites == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rerun: ${{ steps.classify.outputs.rerun }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/test-ratchet-infra.mjs
+            scripts/test-ratchet-baseline.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # node: the runner's own (built-ins only, as the Release gate judge).
+      # One directory per artifact (no merge): a report's shard is its folder.
+      - name: Collect the shards' reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ratchet-shard-*
+          path: ${{ runner.temp }}/shards
+
+      - name: Name the infra-suspect shards
+        id: classify
+        run: node scripts/test-ratchet-infra.mjs classify --from="$RUNNER_TEMP/shards"
+
+  # The re-run: an infra-suspect shard's own work, ONCE, on a fresh runner with
+  # a fresh Postgres (the in-job retry ran in the same sick job and could not
+  # heal it). The judge reads this artifact INSTEAD of the shard's first one.
+  # Same setup, migrate, selection and Test step as full-suite-shard (pinned
+  # equal by scripts/test-ratchet-infra.tripwire.test.ts); it is never re-run
+  # again.
+  full-suite-shard-rerun:
+    name: Full suite re-run (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+    needs: [changes, preflight, full-suite-infra]
+    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && needs.full-suite-infra.result == 'success' && needs.full-suite-infra.outputs.rerun != '' && needs.full-suite-infra.outputs.rerun != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.full-suite-infra.outputs.rerun) }}
+
+    services:
+      postgres:
+        image: timescale/timescaledb-ha:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: synap_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Monorepo layout + dependencies
+        id: setup
+        uses: ./.github/actions/monorepo-setup
+        with:
+          app-id: ${{ vars.SYNAP_READER_APP_ID }}
+          app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
+          cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+
+      - name: Migrate the test database
+        run: |
+          started=$(date +%s)
+          pnpm --filter @synap/database migrate
+          mkdir -p coverage/test-ratchet
+          printf '{"shard": %s, "migrateSeconds": %s}\n' "$SHARD" "$(( $(date +%s) - started ))" > "coverage/test-ratchet/shard-$SHARD.setup.json"
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
+          SHARD: ${{ matrix.shard }}
+
+      - name: Collect the test selection
+        if: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selection
+          path: ${{ runner.temp }}/selection
+
+      - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
+        timeout-minutes: 45
+        run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
+          NODE_ENV: test
+          TEST_RATCHET_CONCURRENCY: "2"
+          TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}
+
+      - name: Upload this shard's re-run reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ratchet-rerun-shard-${{ matrix.shard }}
+          path: coverage/test-ratchet/
+          retention-days: 7
+
   # NEVER SKIPPED (2026-10-29, three CI tiers): a run whose tier runs no suite
   # (docs only, a same-tree queue entry) passes through the "Not affected"
   # step, which names the decision in the run's summary.
   full-suite:
     name: Full suite
-    needs: [changes, preflight, full-suite-shard]
+    # One line: the tripwires read a job's `needs:` as one line.
+    # prettier-ignore
+    needs: [changes, preflight, full-suite-shard, full-suite-infra, full-suite-shard-rerun]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -788,13 +915,23 @@ jobs:
         with:
           node-version-file: ".node-version"
 
+      # One directory per artifact: the shards' first runs (ratchet-shard-k)
+      # and any infra-suspect re-run (ratchet-rerun-shard-k).
       - name: Collect the shards' reports
         if: ${{ env.RUN_WORK == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ratchet-shard-*
-          path: ${{ runner.temp }}/ratchet
-          merge-multiple: true
+          pattern: ratchet-*shard-*
+          path: ${{ runner.temp }}/shards
+
+      # The judge's reports: each shard's own, a re-run shard's ONLY from its
+      # re-run (none uploaded: no report for that shard, red). The summary
+      # names the infra evidence first (scripts/test-ratchet-infra.mjs).
+      - name: Assemble the reports (an infra-suspect shard from its re-run)
+        if: ${{ env.RUN_WORK == 'true' }}
+        run: node scripts/test-ratchet-infra.mjs assemble --from="$RUNNER_TEMP/shards" --to="$RUNNER_TEMP/ratchet" --rerun="$RERUN"
+        env:
+          RERUN: ${{ needs.full-suite-infra.outputs.rerun || '[]' }}
 
       # The selection the shards ran (scope=selected), judged from the same file.
       - name: Collect the test selection
@@ -813,7 +950,9 @@ jobs:
           TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}
 
       # A shard can also fail outside its reports (setup, the audit, the
-      # publish-freshness tripwire): that fails the Full suite too.
+      # publish-freshness tripwire): that fails the Full suite too. So does an
+      # infra check that did not finish (a broken classifier is loud, never a
+      # silent "nothing to re-run"), and a re-run job that failed.
       - name: Every shard job succeeded
         if: ${{ !cancelled() && env.RUN_WORK == 'true' && needs.changes.outputs.hold == '' && needs.preflight.outputs.hold != 'true' }}
         run: |
@@ -821,6 +960,14 @@ jobs:
             echo "::error::a Full suite shard job ended '${{ needs.full-suite-shard.result }}' — open the shard jobs for the failing step"
             exit 1
           }
+          [ "${{ needs.full-suite-infra.result }}" = "success" ] || {
+            echo "::error::'Full suite: infra check' ended '${{ needs.full-suite-infra.result }}' — open it for the failing step"
+            exit 1
+          }
+          case "${{ needs.full-suite-shard-rerun.result }}" in
+            success|skipped) ;;
+            *) echo "::error::a Full suite re-run job ended '${{ needs.full-suite-shard-rerun.result }}' — open it for the failing step"; exit 1 ;;
+          esac
 
   # docs/reference/ holds the MCP tool reference, the event catalog and the Hub
   # REST OpenAPI spec, generated from source by scripts/docs/gen-reference.ts.

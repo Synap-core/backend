@@ -16,6 +16,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   // `tools` table state
@@ -53,42 +54,45 @@ vi.mock("@synap/database/schema", () => ({
   proposals: proposalsTable,
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: (table: unknown) => ({
-        where: () => ({
-          limit: async () => {
-            if (table === toolsTable) {
-              return h.existingToolRow ? [h.existingToolRow] : [];
-            }
-            if (table === capabilitiesTable) {
-              return h.existingContainerRow ? [h.existingContainerRow] : [];
-            }
-            if (table === proposalsTable) return h.pendingInstallRows;
-            return [];
-          },
-        }),
-      }),
-    })),
-    insert: vi.fn((table: unknown) => ({
-      values: (v: Record<string, unknown>) => {
-        if (table === toolsTable) h.insertedTools.push(v);
-        return {
-          onConflictDoNothing: () => ({
-            returning: async () => h.insertedToolReturns,
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: vi.fn(() => ({
+        from: (table: unknown) => ({
+          where: () => ({
+            limit: async () => {
+              if (table === toolsTable) {
+                return h.existingToolRow ? [h.existingToolRow] : [];
+              }
+              if (table === capabilitiesTable) {
+                return h.existingContainerRow ? [h.existingContainerRow] : [];
+              }
+              if (table === proposalsTable) return h.pendingInstallRows;
+              return [];
+            },
           }),
-        };
-      },
-    })),
-  },
-  eq: vi.fn((a, b) => ({ op: "eq", a, b })),
-  and: vi.fn((...c) => ({ op: "and", c })),
-  isNull: vi.fn((a) => ({ op: "isNull", a })),
-  drizzleSql: vi.fn(() => ({ op: "sql" })),
-}));
+        }),
+      })),
+      insert: vi.fn((table: unknown) => ({
+        values: (v: Record<string, unknown>) => {
+          if (table === toolsTable) h.insertedTools.push(v);
+          return {
+            onConflictDoNothing: () => ({
+              returning: async () => h.insertedToolReturns,
+            }),
+          };
+        },
+      })),
+    },
+    eq: vi.fn((a, b) => ({ op: "eq", a, b })),
+    and: vi.fn((...c) => ({ op: "and", c })),
+    isNull: vi.fn((a) => ({ op: "isNull", a })),
+    drizzleSql: vi.fn(() => ({ op: "sql" })),
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }),
 }));
 

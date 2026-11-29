@@ -1171,7 +1171,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (no longer in the catalog) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is `synap templates update <slug>`: run with an agent key it becomes a proposal the person approves, and data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.",
+        "See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (no longer in the catalog) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is synap_apply_package_update (CLI: `synap templates update <slug>`): an agent's call becomes a proposal the person approves; data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.",
       input: z.object({
         driftedOnly: z
           .boolean()
@@ -6092,6 +6092,41 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_apply_package_update",
+      group: "spaces",
+      // Files the package update through the template-apply gate (rung 0 reads
+      // the key's grant there); before it reads only the package's standing
+      // (slug, versions, spaces), as Hub GET /package-updates does.
+      access: fence.WRITE,
+      annotations: {
+        title: "Update installed package",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Update an installed package (a space's template, a capability, a view, skill or automation) to the catalog's current version: the same door as `synap templates update <slug>`. For an agent it files ONE proposal the person approves (`proposed` is success, with `proposalIds`); nothing changes before. A space update's card lists what changes on THAT space: kinds, fields, views and links added, template automations overwritten, space capabilities removed, playbook edits kept. Refused with `code` and `error`: NOT_INSTALLED, ALREADY_CURRENT, CANNOT_COMPARE, VERSION_MOVED (pass the catalog's version, or omit it), NOT_IN_SPACE, NEEDS_PERSON (changes existing records: `reviewUrl`), CHOICES_NEEDED, CONFLICT (an update of this space already waits on the person). Pod admins only. Check first with synap_template_health.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The installed package's catalog slug (synap_template_health `packageSlug`)."
+          ),
+        expectedVersion: z
+          .string()
+          .describe(
+            "The catalog version you read (`latestVersion`, e.g. h-67b981a2d6ab). Omitted: the catalog's current one."
+          )
+          .optional(),
+        workspaceId: z
+          .string()
+          .describe(
+            "Optional: the space you mean; refused if the package is not updated there."
+          )
+          .optional(),
+      }),
+    }),
+    defineTool({
       name: "synap_set_start_page",
       group: "build",
       // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
@@ -7139,6 +7174,35 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe("One installation: its snapshot and drift."),
+      }),
+    }),
+    defineTool({
+      name: "synap_request_access",
+      group: "governance",
+      // Access P3: files or merges ONE request to widen the CALLER'S OWN key
+      // (never another key, never a grant write): a narrow key must reach it,
+      // since a refused key is exactly who asks. The person allows it.
+      access: fence.WRITE,
+      annotations: {
+        title: "Request access",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Ask the person to widen YOUR OWN key when it was refused: name the missing permissions in the grant grammar (the refusal names them, e.g. 'agent.read'). Files ONE request for your key, or merges into the one already open (a refusal files it too). The person allows it with one approval, and this same key gets it: no new key, nothing to reconnect. `status`: filed | merged | unchanged (already asked) | held (your key already has it: the refusal was about a space, not a permission). Returns `requestId` and `reviewUrl`. Never full access ('*'). Then go on with other work; do not retry the refused call until it is allowed.",
+      input: z.object({
+        permissions: z
+          .array(z.string())
+          .describe(
+            "The missing permissions, e.g. ['agent.read', 'tool.read'] (1-32)."
+          ),
+        reason: z
+          .string()
+          .describe(
+            "Why you need it, one line in the person's language: shown on the request."
+          )
+          .optional(),
       }),
     }),
     defineTool({

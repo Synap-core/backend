@@ -37,6 +37,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 
@@ -86,7 +87,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({ send: bossSend }),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -99,55 +101,58 @@ vi.mock("@synap-core/core", () => ({
 vi.mock("../../entity-query-scope.js", () => ({
   runEntityVisibilityWhere: () => undefined,
 }));
-vi.mock("@synap/database", () => ({
-  // The pod-wide branch answers to the event's PERSON (decision 782c862e):
-  // the event actor alone here, no person lookup consuming select results.
-  actorsOfSamePerson: async (_db: unknown, id: string) => [id],
-  personsOfOwners: async () => new Map(),
-  podWideAutomationAnswersTo: () => ({}),
-  db: {
-    query: {
-      focusSessions: { findFirst: () => Promise.resolve(null) },
-      links: { findMany: () => Promise.resolve([]) },
-      // No subject binding — keeps the step's IDOR guard inert, which is the
-      // ordinary shape for a rule that names no entity.
-      entities: { findFirst: () => Promise.resolve(undefined) },
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The pod-wide branch answers to the event's PERSON (decision 782c862e):
+    // the event actor alone here, no person lookup consuming select results.
+    actorsOfSamePerson: async (_db: unknown, id: string) => [id],
+    personsOfOwners: async () => new Map(),
+    podWideAutomationAnswersTo: () => ({}),
+    db: {
+      query: {
+        focusSessions: { findFirst: () => Promise.resolve(null) },
+        links: { findMany: () => Promise.resolve([]) },
+        // No subject binding — keeps the step's IDOR guard inert, which is the
+        // ordinary shape for a rule that names no entity.
+        entities: { findFirst: () => Promise.resolve(undefined) },
+      },
+      select: () => makeThenable(activeAutomationsResult),
+      // The run insert returns the run id; the claim insert returns a claim row
+      // (a non-empty array = claim won, so the matcher proceeds to enqueue).
+      insert: () => makeThenable([{ id: "run-1" }]),
+      update: (table: unknown) =>
+        makeThenable(undefined, (set) =>
+          updateCalls.push({ table, set: set as Record<string, unknown> })
+        ),
     },
-    select: () => makeThenable(activeAutomationsResult),
-    // The run insert returns the run id; the claim insert returns a claim row
-    // (a non-empty array = claim won, so the matcher proceeds to enqueue).
-    insert: () => makeThenable([{ id: "run-1" }]),
-    update: (table: unknown) =>
-      makeThenable(undefined, (set) =>
-        updateCalls.push({ table, set: set as Record<string, unknown> })
-      ),
-  },
-  eq: () => ({}),
-  and: () => ({}),
-  or: () => ({}),
-  isNull: () => ({}),
-  inArray: () => ({}),
-  drizzleSql: () => ({}),
-  automations: { id: "id", workspaceId: "workspace_id", runCount: 0 },
-  automationRuns: { id: "id" },
-  automationClaims: { id: "id" },
-  playbookAutomations: {},
-  workspaceMembers: {},
-  workspaces: {},
-  entities: {},
-  events: EVENTS_TABLE,
-  proposals: {},
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: vi.fn(),
-  verifyPermission: vi.fn(),
-}));
+    eq: () => ({}),
+    and: () => ({}),
+    or: () => ({}),
+    isNull: () => ({}),
+    inArray: () => ({}),
+    drizzleSql: () => ({}),
+    automations: { id: "id", workspaceId: "workspace_id", runCount: 0 },
+    automationRuns: { id: "id" },
+    automationClaims: { id: "id" },
+    playbookAutomations: {},
+    workspaceMembers: {},
+    workspaces: {},
+    entities: {},
+    events: EVENTS_TABLE,
+    proposals: {},
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: vi.fn(),
+    verifyPermission: vi.fn(),
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: vi.fn(async () => ({
     decision: "not-agent" as const,
   })),
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 

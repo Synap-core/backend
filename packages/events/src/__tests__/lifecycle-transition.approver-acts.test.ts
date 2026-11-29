@@ -14,6 +14,7 @@
  *  - a DIRECT agent move (no approval): both name the agent, as before.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import type { LifecycleTransitionPayload } from "@synap-core/types/lifecycle";
 
 const h = vi.hoisted(() => ({
@@ -22,7 +23,8 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../boss.js", () => ({ getBoss: () => ({ send: h.send }) }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -31,19 +33,21 @@ vi.mock("@synap-core/core", () => ({
   }),
   config: { server: { vectorSearchEnabled: false } },
 }));
-vi.mock("@synap/database", () => ({
-  isUniqueViolation: () => false,
-  db: {},
-  claimTransitionOutbox: vi.fn(),
-  settleTransitionOutbox: vi.fn(),
-  listDueTransitions: async () => [],
-  eventRepository: {
-    async append(e: Record<string, unknown>) {
-      h.appended.push(e);
-      return { id: e.id };
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    isUniqueViolation: () => false,
+    db: {},
+    claimTransitionOutbox: vi.fn(),
+    settleTransitionOutbox: vi.fn(),
+    listDueTransitions: async () => [],
+    eventRepository: {
+      async append(e: Record<string, unknown>) {
+        h.appended.push(e);
+        return { id: e.id };
+      },
     },
-  },
-}));
+  })
+);
 
 const { emitLifecycleTransition } = await import("../lifecycle-transition.js");
 

@@ -1,18 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   endpoint: { endpoint: "http://is.test", apiKey: "pod-key" },
   rows: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    query: { aiProviders: { findMany: vi.fn(async () => h.rows) } },
-  },
-  resolveDefaultIntelligenceEndpoint: vi.fn(async () => h.endpoint),
-  resolveServiceKey: (k: string) => k,
-}));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { aiProviders: { findMany: vi.fn(async () => h.rows) } },
+    },
+    resolveDefaultIntelligenceEndpoint: vi.fn(async () => h.endpoint),
+    resolveServiceKey: (k: string) => k,
+  })
+);
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

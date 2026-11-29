@@ -49,6 +49,23 @@ export function agentApprovalPageUrl(
 }
 
 /**
+ * An access request's review page in pod admin (`/access/requests/<id>`), or
+ * null when the pod has no public URL. ONE builder (Access P3):
+ * `synap_request_access`'s `reviewUrl` and the refusal that files the request
+ * (`refusalWithRequest`) both call it, so an agent always has a link to hand
+ * the person.
+ */
+export function accessRequestReviewUrl(id: string): string | null {
+  const origin = process.env.PUBLIC_URL;
+  if (!origin) return null;
+  try {
+    return `${toPodAdminOrigin(origin)}/access/requests/${encodeURIComponent(id)}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Is `origin` (a request's `Origin` header) the pod-admin app of THIS pod?
  * The pages that call the Kratos-cookie decision routes (approve / reject a
  * pending key) live there, so a cookie-authenticated POST from anywhere else

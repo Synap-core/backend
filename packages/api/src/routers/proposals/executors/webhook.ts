@@ -13,12 +13,14 @@ import { assertPodAdmin } from "../../../trpc.js";
 import {
   claimConnectAttempt,
   connectInboundSourceToHost,
-  INBOUND_SOURCE_HOSTS,
-  INBOUND_SOURCE_TARGETS,
   readConnectProposalRow,
+  type HostConnectRequest,
   type InboundSourceConnectProgress,
-  type InboundSourceConnectRequest,
 } from "../../../services/webhooks/connect-inbound-source.js";
+import {
+  hostAdapter,
+  isInboundSourceHost,
+} from "../../../services/webhooks/hosts/index.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import {
   classifyThrownFailure,
@@ -32,58 +34,51 @@ import { reportApproved } from "./shared.js";
 /**
  * The request the card stored at filing (`data.request`), re-read strictly:
  * a row the pod wrote, but the approval is a credential act and acts on
- * nothing it cannot read exactly.
+ * nothing it cannot read exactly. The base fields here, the host's own
+ * fields by its adapter (`readStored`).
  */
-function readStoredRequest(data: Record<string, unknown>) {
+function readStoredRequest(data: Record<string, unknown>): HostConnectRequest {
   const r = (data.request ?? {}) as Record<string, unknown>;
   const str = (k: string) => (typeof r[k] === "string" ? (r[k] as string) : "");
-  const request: InboundSourceConnectRequest = {
-    workspaceId: str("workspaceId"),
-    name: str("name"),
-    host: str("host") as InboundSourceConnectRequest["host"],
-    project: str("project"),
-    ...(str("teamId") ? { teamId: str("teamId") } : {}),
-    urlEnvKey: str("urlEnvKey"),
-    secretEnvKey: str("secretEnvKey"),
-    target: str("target") as InboundSourceConnectRequest["target"],
-    redeploy: r.redeploy === true,
-    replaceExistingSecret: r.replaceExistingSecret === true,
-  };
-  if (
-    !request.workspaceId ||
-    !request.name ||
-    !request.project ||
-    !request.urlEnvKey ||
-    !request.secretEnvKey ||
-    !INBOUND_SOURCE_HOSTS.includes(request.host) ||
-    !INBOUND_SOURCE_TARGETS.includes(request.target)
-  ) {
+  const hostFields = isInboundSourceHost(r.host)
+    ? hostAdapter(r.host).readStored(r)
+    : null;
+  if (!str("workspaceId") || !str("name") || !hostFields) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
         "This connect request is incomplete; nothing was created. File it again with inbound_source.connect.",
     });
   }
-  return request;
+  return {
+    workspaceId: str("workspaceId"),
+    name: str("name"),
+    ...hostFields,
+    replaceExistingSecret: r.replaceExistingSecret === true,
+  } as HostConnectRequest;
 }
 
 /**
- * What the card showed (`data.preview`): the project and the source the
+ * What the card showed (`data.preview`): the host target and the source the
  * person approved. A card without them was not filed by this door.
  */
-function readAnnouncedTargets(data: Record<string, unknown>) {
+function readAnnouncedTargets(
+  data: Record<string, unknown>,
+  request: HostConnectRequest
+) {
   const preview = (data.preview ?? {}) as Record<string, unknown>;
   const host = (preview.host ?? {}) as Record<string, unknown>;
   const source = (preview.source ?? {}) as Record<string, unknown>;
-  if (typeof host.projectId !== "string" || !host.projectId) {
+  const adapter = hostAdapter(request.host);
+  const target = adapter.announcedTarget(host);
+  if (!target) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message:
-        "This connect request carries no project the person saw; nothing was created. File it again with inbound_source.connect.",
+      message: `This connect request carries no ${adapter.targetNoun} the person saw; nothing was created. File it again with inbound_source.connect.`,
     });
   }
   return {
-    projectId: host.projectId,
+    target,
     existingSourceId:
       typeof source.existingId === "string" ? source.existingId : null,
   };
@@ -146,7 +141,7 @@ export function registerWebhookExecutors(): void {
           unknown
         >;
         const request = readStoredRequest(data);
-        const announced = readAnnouncedTargets(data);
+        const announced = readAnnouncedTargets(data, request);
         const progress = (data.progress ?? {}) as InboundSourceConnectProgress;
         receipt = await connectInboundSourceToHost({
           proposalId: input.proposalId,

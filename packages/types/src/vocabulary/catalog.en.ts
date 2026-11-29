@@ -123,6 +123,9 @@ export const vocabularySentencesEn = {
   "vocabulary.membersDecide.unnamed": "Item members decide",
   // `resolveHandedToLabel`: a slot handed to an agent (past).
   "vocabulary.handedTo": "Handed to {name}",
+  // `resolvePlanStepOutcomeLabel`: a step of "Approve the plan" the pod
+  // answered `failed` (refused; it stays pending).
+  "vocabulary.planStep.failed": "Not approved",
   // `resolveDoNotContactRefusal`: why the send door sent nothing to a person
   // marked do not contact (founder, 2026-11-09). The reason, when the person
   // gave one, is said as written.
@@ -210,6 +213,46 @@ export const vocabularySentencesEn = {
   // "branch"), counted with the Job word.
   "vocabulary.job.startedHere":
     "{n, plural, one {# job started from here} other {# jobs started from here}}",
+  // `resolveAccessLevelLabel`: how much a holder may do in one area of the
+  // pod (Access in pod admin P1, founder 29 Nov 2026: one set of words on
+  // every access screen). Full = changing, deleting and approving there.
+  "vocabulary.accessLevel.none": "None",
+  "vocabulary.accessLevel.see": "See",
+  "vocabulary.accessLevel.change": "Change",
+  "vocabulary.accessLevel.full": "Full",
+  // `resolveAndList`: names joined by "and" ("A, B and C").
+  "vocabulary.list.and": "{head} and {last}",
+  "vocabulary.list.comma": ", ",
+  "vocabulary.list.semicolon": "; ",
+  // The place words (`place-words.ts`): where a grant reaches, as a heading
+  // or chip, and after a verb in a sentence.
+  "vocabulary.place.pod.heading": "Everywhere in your pod",
+  "vocabulary.place.pod.phrase": "everywhere in your pod",
+  "vocabulary.place.unbounded.heading": "Anywhere you can reach",
+  "vocabulary.place.unbounded.phrase": "anywhere you can reach",
+  "vocabulary.place.in": "in {where}",
+  "vocabulary.place.count": "{n} {nouns}",
+  "vocabulary.place.projects.someOne": "a {noun}",
+  "vocabulary.place.projects.named": "{noun} {names}",
+  // The ONE access sentence (`describeAccess`, `resolveHolderAccess`, Access
+  // in pod admin P4): what a holder reads, changes and approves, and where.
+  "vocabulary.access.noAccess": "No access yet",
+  "vocabulary.access.full": "Full access, approving included",
+  "vocabulary.access.fullWhere": "Full access, approving included {where}",
+  "vocabulary.access.tier.read": "Reads {what}",
+  "vocabulary.access.tier.change": "changes {what}",
+  "vocabulary.access.tier.approve": "approves {what}",
+  "vocabulary.access.everything": "everything",
+  "vocabulary.access.nothing": "nothing",
+  "vocabulary.access.whatWhere": "{what} {where}",
+  "vocabulary.access.sentence": "{sentence}.",
+  "vocabulary.access.ended": "Can touch nothing: its access ended",
+  "vocabulary.access.ungranted":
+    "Can touch nothing: it was never given access.",
+  "vocabulary.access.asksFirst": "Asks you first.",
+  "vocabulary.access.asksFirstIn": "Asks you first in {where}.",
+  "vocabulary.access.acts": "Acts without asking.",
+  "vocabulary.access.actsIn": "Acts without asking in {where}.",
 } as const;
 
 export type VocabularySentencesEn = typeof vocabularySentencesEn;

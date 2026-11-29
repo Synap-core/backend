@@ -149,13 +149,38 @@ describe("objectRendererState — the reads, end to end", () => {
         status: { isLoading: false, error: new Error("x"), data: undefined },
         retry,
       })
-    ).toEqual({ state: "failed", retry });
+    ).toEqual({ state: "failed", failure: { step: "resolve" }, retry });
   });
 
   it("a status answer that is not a status is failed too", () => {
     expect(
       objectRendererState({ subject: board, status: ok({ nope: true }) }).state
     ).toBe("failed");
+  });
+
+  it("a failed status read carries its cause: step, code and HTTP status", () => {
+    const state = objectRendererState({
+      subject: board,
+      status: {
+        isLoading: false,
+        error: { data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } },
+        data: undefined,
+      },
+    });
+    expect(state).toEqual({
+      state: "failed",
+      failure: {
+        step: "resolve",
+        code: "INTERNAL_SERVER_ERROR",
+        httpStatus: 500,
+      },
+    });
+    expect(
+      objectRendererState({ subject: board, status: ok({ nope: true }) })
+    ).toEqual({
+      state: "failed",
+      failure: { step: "resolve", unusable: true },
+    });
   });
 
   it("loading while either read is in flight", () => {

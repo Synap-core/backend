@@ -15,6 +15,7 @@ import {
   resolveSpaceBriefFieldLabel,
 } from "@synap-core/types/vocabulary";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { spaceUpdatePreviewRows } from "../../services/package-updates/space-update-preview-rows.js";
 import {
   describeDeclaredRead,
   parseDeclaredReads,
@@ -165,6 +166,16 @@ export function buildProposalChanges(
         },
       ];
     });
+  }
+
+  // ── Space template update with its preview (`workspace/update`,
+  // `operation: "template_update"`) ─────────────────────────────────────
+  // The filing door read what approving changes on THIS space
+  // (`services/package-updates/space-update-preview.ts`): those rows, not
+  // the whole package's definition bag the generic fallback would emit.
+  if (data.operation === "template_update" && data.updatePreview) {
+    const rows = spaceUpdatePreviewRows(data.updatePreview);
+    if (rows) return rows;
   }
 
   const changes: ProposalReviewChange[] = [];

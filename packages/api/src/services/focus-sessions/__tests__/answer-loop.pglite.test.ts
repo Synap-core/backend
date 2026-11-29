@@ -849,19 +849,38 @@ describe("the answer loop", () => {
    * A live pod run that stopped and asked "Keep the run going" (what
    * `askToKeepGoing` leaves), its ledger holding the last stop's checkpoint.
    */
-  async function stoppedRunAsking(opts: { agentIds?: string[] } = {}): Promise<{
+  async function stoppedRunAsking(
+    opts: {
+      agentIds?: string[];
+      /** `playbook_runs.holder`; omitted = none recorded (an older run). */
+      holder?: { kind: string; id: string | null };
+    } = {}
+  ): Promise<{
     sessionId: string;
     channelId: string;
     idea: string;
+    runId: string;
   }> {
     const { sessionId, channelId } = await seed(
       opts.agentIds ? { agentIds: opts.agentIds } : {}
     );
     const runId = randomUUID();
     await q(
-      `insert into playbook_runs (id, playbook_id, session_id, executor, status, input, created_by, started_at)
-       values ($1, $2, $3, 'is-agent', 'running', '{}'::jsonb, $4, now())`,
-      [runId, randomUUID(), sessionId, OWNER]
+      `insert into playbook_runs (id, playbook_id, session_id, executor, status, input, created_by, started_at, holder)
+       values ($1, $2, $3, 'is-agent', 'running', '{}'::jsonb, $4, now(), $5::jsonb)`,
+      [
+        runId,
+        randomUUID(),
+        sessionId,
+        OWNER,
+        opts.holder
+          ? JSON.stringify({
+              ...opts.holder,
+              assignedAt: "2026-11-27T02:43:02.980Z",
+              claimedAt: "2026-11-27T02:43:02.980Z",
+            })
+          : null,
+      ]
     );
     const idea = "9d57a207-1c2b-4d3e-8f40-5a6b7c8d9e0f";
     await q(
@@ -893,7 +912,7 @@ describe("the answer loop", () => {
         }),
       ]
     );
-    return { sessionId, channelId, idea };
+    return { sessionId, channelId, idea, runId };
   }
 
   it("a YES to 'Keep the run going' wakes a RUN turn: its declared tools, the checkpoint as turn context, the person's words untouched (review of backend#824)", async () => {
@@ -1024,6 +1043,110 @@ describe("the answer loop", () => {
     });
     expect(h.triggers).toHaveLength(1);
     expect(h.triggers[0]).toMatchObject({ run: expect.any(Object) });
+  });
+
+  /**
+   * Finding dd19a067, the live shape of session 5e2a465b (28 Nov 2026): a
+   * "Run a wave" run (executor is-agent) HELD by the claude-web agent that
+   * started it (`holder.kind = 'agent'`, pull: its own key, nothing can wake
+   * it). The founder answered its card; the pod woke a "meta" Synap AI turn
+   * in the agent's place, the turn broke, and its failure ended the run. The
+   * run is the agent's: nothing is dispatched, the run stays live, and the
+   * answer waits on the slot for the agent's next pull.
+   */
+  it("an answer on a run its PULL agent holds wakes no Synap AI turn: the run stays live, the answer waits for the agent (dd19a067)", async () => {
+    const { sessionId, runId } = await stoppedRunAsking({
+      agentIds: [EXT_AGENT],
+      holder: { kind: "agent", id: EXT_AGENT },
+    });
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      {
+        expectedLabel: RUN_CONTINUE_SLOT_LABEL,
+        value: { type: "confirm", confirmed: true },
+        text: "Yes, keep going",
+      }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      triggered: false,
+      wokeAgentType: null,
+    });
+    expect(h.triggers).toHaveLength(0);
+    const [run] = (
+      await q<{ status: string }>(
+        `select status from playbook_runs where id = $1`,
+        [runId]
+      )
+    ).rows;
+    expect(run!.status).toBe("running");
+    // The answer is on the slot, where the agent's next pull reads it.
+    const [row] = (
+      await q<{ expected_outputs: Array<Record<string, unknown>> }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    expect(
+      row!.expected_outputs.find((o) => o.label === RUN_CONTINUE_SLOT_LABEL)
+    ).toMatchObject({ answer: expect.any(Object) });
+  });
+
+  it("the owner's FREE message wakes the Synap AI run, never the run its pull agent holds (dd19a067)", async () => {
+    const freeMessage = async (holder: { kind: string; id: string | null }) => {
+      const { sessionId, channelId } = await stoppedRunAsking({
+        agentIds: [EXT_AGENT],
+        holder,
+      });
+      // No open card: the message answers nothing, it only wakes.
+      await q(
+        `update focus_sessions set expected_outputs = '[]'::jsonb where id = $1`,
+        [sessionId]
+      );
+      return recordOwnerRoomReply({
+        channelId,
+        messageId: randomUUID(),
+        userId: OWNER,
+        content: "Landed it, go on.",
+        wake: true,
+      });
+    };
+    expect(await freeMessage({ kind: "agent", id: EXT_AGENT })).toEqual({
+      status: "no_open_question",
+    });
+    expect(h.triggers).toHaveLength(0);
+    // The same message on a run Synap AI holds still wakes it (the control).
+    expect(await freeMessage({ kind: "synap_ai", id: null })).toEqual({
+      status: "no_open_question",
+      woke: true,
+    });
+    expect(h.triggers).toHaveLength(1);
+    expect(h.triggers[0]).toMatchObject({ agentType: "meta" });
+  });
+
+  it("a run Synap AI holds is still woken by the answer (the holder is read, not assumed)", async () => {
+    const { sessionId } = await stoppedRunAsking({
+      agentIds: [EXT_AGENT],
+      holder: { kind: "synap_ai", id: null },
+    });
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      {
+        expectedLabel: RUN_CONTINUE_SLOT_LABEL,
+        value: { type: "confirm", confirmed: true },
+        text: "Yes",
+      }
+    );
+    expect(await res.json()).toMatchObject({
+      triggered: true,
+      wokeAgentType: "meta",
+    });
+    expect(h.triggers).toHaveLength(1);
   });
 
   it("ONE CARD PER QUESTION: an agent's room question on a second slot asking the open card's question files on the open card", async () => {

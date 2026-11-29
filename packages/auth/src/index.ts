@@ -23,6 +23,8 @@ export {
   accountHasPodHeldFactor,
   identityHasPodHeldCredential,
   kratosIdentityHasPodHeldCredential,
+  passwordNeverSet,
+  recordBootstrapPasswordFingerprint,
 } from "./pod-held-credential.js";
 export { courierStatus } from "./courier-status.js";
 

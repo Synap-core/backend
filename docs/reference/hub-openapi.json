@@ -1562,6 +1562,27 @@
         },
         "required": ["projection", "entities", "note"]
       },
+      "EntityCounts": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "description": "With no profileSlugs, how many things the list would return; with some, the sum of byProfile (a thing counted under two slugs counts twice)."
+          },
+          "byProfile": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "profileSlug": { "type": "string" },
+                "count": { "type": "integer" }
+              },
+              "required": ["profileSlug", "count"]
+            }
+          }
+        },
+        "required": ["total", "byProfile"]
+      },
       "ListedEntity": {
         "allOf": [
           { "$ref": "#/components/schemas/Entity" },
@@ -7479,6 +7500,64 @@
         "type": "object",
         "properties": { "manifest": {}, "reporter": { "type": "string" } }
       },
+      "ComputerAgentMoved": {
+        "type": "object",
+        "properties": {
+          "agentUserId": { "type": "string" },
+          "computer": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" }
+            },
+            "required": ["id", "name"]
+          },
+          "moved": { "type": "boolean" },
+          "fromComputerId": { "type": ["string", "null"] },
+          "clippedKeys": { "type": "integer" }
+        },
+        "required": [
+          "agentUserId",
+          "computer",
+          "moved",
+          "fromComputerId",
+          "clippedKeys"
+        ]
+      },
+      "ComputerAgentMoveRefusal": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" },
+          "code": {
+            "type": "string",
+            "enum": [
+              "NOT_FOUND",
+              "WRONG_TYPE",
+              "ALREADY_ON_A_COMPUTER",
+              "NOT_ALLOWED",
+              "SYNAP_ACCOUNT_AGENT",
+              "TAKEN"
+            ]
+          },
+          "holder": {
+            "type": "object",
+            "properties": {
+              "agentUserId": { "type": "string" },
+              "name": { "type": ["string", "null"] }
+            },
+            "required": ["agentUserId", "name"]
+          }
+        },
+        "required": ["error", "code"]
+      },
+      "ComputerAgentMoveBody": {
+        "type": "object",
+        "properties": {
+          "agentUserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "agentType": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "required": ["agentUserId"]
+      },
       "InstallationRequestApplied": {
         "anyOf": [
           { "$ref": "#/components/schemas/InstallationRequested" },
@@ -10894,6 +10973,166 @@
         }
       }
     },
+    "/entities/counts": {
+      "get": {
+        "tags": ["Entities"],
+        "summary": "Count the things a list would return",
+        "description": "Counts what `GET /entities` would return for the same filters, without reading a row: the same read floor, lens and key grant, so a caller never counts a thing it cannot list. With `profileSlugs` (kinds or roles, at most 20) one count per slug, in the order asked; without, one total. An unknown slug is a 404, never 0.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated kind or role slugs (`note,signal_item`). Omitted = one total over every kind."
+            },
+            "required": false,
+            "description": "Comma-separated kind or role slugs (`note,signal_item`). Omitted = one total over every kind.",
+            "name": "profileSlugs",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "workspaceId",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "projectId",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["true", "false"] },
+            "required": false,
+            "name": "withoutProject",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "As on `GET /entities`: with a workspaceId, pod-wide things count too unless `false`."
+            },
+            "required": false,
+            "description": "As on `GET /entities`: with a workspaceId, pod-wide things count too unless `false`.",
+            "name": "includePodWide",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "facetSlug",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "createdAfter",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "createdBefore",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "lastInteractionAfter",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "lastInteractionBefore",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["true", "false"] },
+            "required": false,
+            "name": "includeNever",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "JSON array of view filters, as on `GET /entities`. A `properties.<slug>` clause needs exactly one profileSlug."
+            },
+            "required": false,
+            "description": "JSON array of view filters, as on `GET /entities`. A `properties.<slug>` clause needs exactly one profileSlug.",
+            "name": "filters",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EntityCounts" }
+              }
+            }
+          },
+          "400": {
+            "description": "Too many profileSlugs, a malformed date or `filters`, or `withoutProject` with `projectId`.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or a workspace the caller cannot read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "A profileSlug or facetSlug this pod has no profile for",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/entities": {
       "get": {
         "tags": ["Entities"],
@@ -11103,16 +11342,42 @@
             "description": "`true` = each row also carries `workspace`: `{ id, name }` of the space it lives in, `null` for a pod-wide row. Names only the spaces of the rows returned. Default `false`. 400 with `q`.",
             "name": "includeWorkspace",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["full", "lean"],
+              "description": "full (default) = the array of whole rows. lean = an object `{ projection: 'lean', entities, note }`, the same lean rows as `GET /users/{userId}/entities?projection=lean`: id, title, kind, status (+ statusCategory/statusLabel), workspaceId, updatedAt and the kind's selected properties, `omitted` naming what was left out and `truncated` the full length of a cut field. 400 with `q` or `scope=all`."
+            },
+            "required": false,
+            "description": "full (default) = the array of whole rows. lean = an object `{ projection: 'lean', entities, note }`, the same lean rows as `GET /users/{userId}/entities?projection=lean`: id, title, kind, status (+ statusCategory/statusLabel), workspaceId, updatedAt and the kind's selected properties, `omitted` naming what was left out and `truncated` the full length of a cut field. 400 with `q` or `scope=all`.",
+            "name": "projection",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "With projection=lean: comma-separated property keys or columns returned whole on every row."
+            },
+            "required": false,
+            "description": "With projection=lean: comma-separated property keys or columns returned whole on every row.",
+            "name": "fields",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Array of entities",
+            "description": "Array of entities, or with projection=lean the lean list object",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": { "$ref": "#/components/schemas/ListedEntity" }
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/ListedEntity" }
+                    },
+                    { "$ref": "#/components/schemas/LeanEntityList" }
+                  ]
                 }
               }
             }
@@ -30109,6 +30374,16 @@
           {
             "schema": {
               "type": "string",
+              "description": "Comma-separated entity ids, at most 200: only the edges whose source is one of them (the links of a page of rows in one call). Not with `entityId`."
+            },
+            "required": false,
+            "description": "Comma-separated entity ids, at most 200: only the edges whose source is one of them (the links of a page of rows in one call). Not with `entityId`.",
+            "name": "sourceIds",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Page size, 1-200 (default 100)."
             },
             "required": false,
@@ -31100,6 +31375,17 @@
             "schema": { "type": "string", "minLength": 1 },
             "required": false,
             "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["full", "lean"],
+              "description": "full (default) = whole rows. lean = each row without `goalTemplate`, `metadata`, `criteria` and `expectedOutputs`, its stages as an outline (`key`, `name`, `subjectStatus`, `gate`): what a picker or a progress line draws. Read one playbook whole with GET /playbooks/{id}."
+            },
+            "required": false,
+            "description": "full (default) = whole rows. lean = each row without `goalTemplate`, `metadata`, `criteria` and `expectedOutputs`, its stages as an outline (`key`, `name`, `subjectStatus`, `gate`): what a picker or a progress line draws. Read one playbook whole with GET /playbooks/{id}.",
+            "name": "detail",
             "in": "query"
           }
         ],
@@ -41879,11 +42165,17 @@
             "required": false,
             "name": "offset",
             "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["lean", "full"] },
+            "required": false,
+            "name": "detail",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Sessions",
+            "description": "Sessions. With `detail=lean` each row is the work graph's lean node: without `stageHistory`, `verificationReport`, `verdict`, `participants`, `origin` and `oneLivePerSubject`, its slots without `answer`, `answerHistory` and `satisfiedByEvidence`, its criteria without `check`, and only `runTurns` of its `metadata`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -58608,6 +58900,83 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/computers/me/agents/move": {
+      "post": {
+        "tags": ["Computers"],
+        "summary": "A computer binds an agent it runs (moves it onto itself)",
+        "description": "A connected computer's own key only (the device-flow key). Moves the agent `agentUserId` — its person's, running on no computer — onto this computer: the same agent (id, history, rules, posture), its keys clipped to the computer's reach. Never creates an agent. `agentType`, when sent, must be the agent's engine. An agent already on a computer is refused (`ALREADY_ON_A_COMPUTER`): its person moves it, signed in. Another agent already in that place on this computer is refused (`TAKEN`, named in `holder`).",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ComputerAgentMoveBody" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The agent runs on this computer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent": {
+                      "$ref": "#/components/schemas/ComputerAgentMoved"
+                    }
+                  },
+                  "required": ["agent"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not { agentUserId }, or names another engine",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not this computer's own key, or no hub-protocol.write",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent of this computer's person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerAgentMoveRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "On another computer already, reached through the Synap account, or its place on this computer is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerAgentMoveRefusal"
+                }
               }
             }
           }

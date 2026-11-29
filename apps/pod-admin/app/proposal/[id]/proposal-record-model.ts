@@ -588,6 +588,11 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
         : change.operation === "update"
           ? "change"
           : "add";
+    // A "change" to the same value is not a change: a playbook update listed
+    // every stage, four of seven word for word (founder, 29 Nov 2026).
+    if (fieldOp === "change" && sameValue(change.before, change.after)) {
+      continue;
+    }
     // A rewritten text reads as the whole text with its changes in place,
     // never two whole copies: a skill's code line by line, its instructions,
     // and any long text (a goal, a description, a note's body) as prose.
@@ -757,4 +762,68 @@ export function documentReading(content: string): {
     full: prepareContent(source, "markdown"),
     hasMore: preview.truncated,
   };
+}
+
+/**
+ * A surface create that carries its body's text (a document's markdown, an
+ * HTML artifact's page), read as the object it makes: the document itself,
+ * named and kinded by the page header. Its diff listed the request's plumbing
+ * instead ("Body: document", "Spec: Content, Workspace ID", "Anchor: Job"),
+ * under a heading that repeated the title (founder, 29 Nov 2026). Null when
+ * the payload carries no text (a view, a cell): those keep the pod's diff.
+ */
+export function surfaceCreateRecord(
+  payload: unknown,
+  kind: string | null
+): ProposedRecord | null {
+  if (!payload || typeof payload !== "object") return null;
+  const { name, spec } = payload as { name?: unknown; spec?: unknown };
+  const content =
+    spec && typeof spec === "object"
+      ? (spec as { content?: unknown }).content
+      : undefined;
+  if (typeof content !== "string" || !content.trim()) return null;
+  return {
+    ref: "single",
+    title: typeof name === "string" && name.trim() ? name.trim() : null,
+    kind,
+    op: "create",
+    fields: [],
+    body: content,
+  };
+}
+
+/**
+ * A record without the fields that only point back at the object the
+ * proposal is about (`targetId`): an automation archive's "Automation ID →
+ * Generate report" named the automation a second time under its own title.
+ */
+export function withoutSelfRefs(
+  record: ProposedRecord,
+  targetId: string | null | undefined
+): ProposedRecord {
+  if (!targetId) return record;
+  const pointsHome = (v: RecordValue | null | undefined) =>
+    v?.kind === "ref" && v.id === targetId;
+  const fields = record.fields.filter(
+    (f) => !(pointsHome(f.after) || pointsHome(f.before))
+  );
+  return fields.length === record.fields.length
+    ? record
+    : { ...record, fields };
+}
+
+/** Whether an inline record has anything left to draw (fields or a body). */
+export function recordHasContent(record: ProposedRecord): boolean {
+  return record.fields.length > 0 || record.body !== undefined;
+}
+
+/** Two stored values are the same (deep, as the pod serialised them). */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === undefined || b === undefined) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
 }

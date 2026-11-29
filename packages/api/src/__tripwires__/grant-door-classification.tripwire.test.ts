@@ -588,6 +588,12 @@ const COMPUTER_RUNNER_WRITES: Readonly<
  * the computer included) and reads `MACHINE_AGENT_TYPE`; the write then names
  * only that computer (`write`, called with the resolved `machineUserId`, never
  * a body field). Each row is checked below.
+ *
+ * A row whose write ALSO names something from the body (`alsoNames`) says
+ * what that is and how the write bounds it: its helper (`bound.fn`, loaded
+ * from `bound.load`) must name each refusal in `bound.refuses`, so a body
+ * field can never reach past the computer's own person and what the row
+ * states.
  */
 const COMPUTER_SELF_WRITES: Readonly<
   Record<
@@ -596,6 +602,15 @@ const COMPUTER_SELF_WRITES: Readonly<
       via: string;
       write: string;
       load: () => Promise<Record<string, unknown>>;
+      alsoNames?: {
+        field: string;
+        why: string;
+        bound: {
+          fn: string;
+          load: () => Promise<Record<string, unknown>>;
+          refuses: readonly string[];
+        };
+      };
     }
   >
 > = {
@@ -603,6 +618,20 @@ const COMPUTER_SELF_WRITES: Readonly<
     via: "resolveComputerSelf",
     write: "recordDeviceReport",
     load: () => import("../routers/hub-protocol/rest/computer-report.js"),
+  },
+  "POST /computers/me/agents/move": {
+    via: "resolveComputerSelf",
+    write: "moveAgentToComputer",
+    load: () => import("../routers/hub-protocol/rest/computer-report.js"),
+    alsoNames: {
+      field: "agentUserId",
+      why: "the CLI worker binds the agent it runs to this computer: only an agent of the computer's own person (NOT_FOUND otherwise) that runs on no computer (ALREADY_ON_A_COMPUTER otherwise), into a place on the computer nobody holds (TAKEN). The move narrows it: its keys are clipped to the computer's reach.",
+      bound: {
+        fn: "moveAgentToComputer",
+        load: () => import("../services/agent-move.js"),
+        refuses: ["NOT_FOUND", "ALREADY_ON_A_COMPUTER", "TAKEN"],
+      },
+    },
   },
 };
 
@@ -1003,6 +1032,18 @@ describe("Hub REST non-GET routes name their gate (closed by default)", () => {
         broken.push(`${key}: ${row.via} refuses no principal (NOT_A_COMPUTER)`);
       if (!/\bMACHINE_AGENT_TYPE\b/.test(src))
         broken.push(`${key}: ${row.via} does not read the computer principal`);
+      // A body field the write also names is bounded by its helper.
+      if (row.alsoNames) {
+        const { bound } = row.alsoNames;
+        const fn = (await bound.load())[bound.fn];
+        const fnSrc = typeof fn === "function" ? String(fn) : "";
+        if (!fnSrc) broken.push(`${key}: ${bound.fn} is not exported`);
+        for (const code of bound.refuses)
+          if (!fnSrc.includes(`"${code}"`))
+            broken.push(
+              `${key}: ${bound.fn} does not refuse ${code} (it bounds ${row.alsoNames.field})`
+            );
+      }
     }
     expect(broken).toEqual([]);
   });

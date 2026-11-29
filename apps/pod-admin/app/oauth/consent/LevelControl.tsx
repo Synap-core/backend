@@ -1,37 +1,22 @@
 "use client";
 
 /**
- * A row's level control (Off, View, Edit, On): a segmented radio group
- * (arrow keys move, one tab stop), named for its object. The ring is
- * `default-500` (5.0:1 dark, 4.6:1 light against the card); the segments are
- * 36px inside a 2px inset, so each target is 40px tall. A level that gives
- * something fills with the primary colour; Off fills neutral.
+ * A consent row's level control: the shared segmented control
+ * (`app/_lib/access/level-control`, so the consent page and the Change
+ * dialog draw ONE control) with the consent page's levels, each in the
+ * access words every access screen says (None · See · Change · Full,
+ * `levelWords`). The styles are re-exported for the consent page's other
+ * controls.
  */
 
-import { Radio, RadioGroup } from "@heroui/react";
-import { LEVEL_WORDS, type AccessLevel } from "./consent-model";
+import { SegmentedLevelControl } from "../../_lib/access/level-control";
+import { levelWords, type AccessLevel } from "./consent-model";
 
-export const LEVEL_GROUP = {
-  // ml-auto: when a row wraps on a phone, the control stays on the right.
-  base: "ml-auto shrink-0 gap-0",
-  wrapper:
-    "flex-nowrap gap-0.5 rounded-lg p-0.5 ring-1 ring-inset ring-default-500",
-} as const;
-const SEGMENT_BASE =
-  "m-0 min-h-9 min-w-12 max-w-none justify-center rounded-md px-3 py-0 hover:bg-default-100 data-[focus-visible=true]:z-10 data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-focus";
-export const LEVEL_SEGMENT = {
-  base: `${SEGMENT_BASE} data-[selected=true]:bg-primary data-[selected=true]:hover:bg-primary`,
-  wrapper: "hidden",
-  labelWrapper: "m-0 ml-0",
-  label:
-    "text-sm text-foreground/80 group-data-[selected=true]:font-medium group-data-[selected=true]:text-primary-foreground",
-} as const;
-export const LEVEL_SEGMENT_OFF = {
-  ...LEVEL_SEGMENT,
-  base: `${SEGMENT_BASE} data-[selected=true]:bg-default-200 data-[selected=true]:hover:bg-default-200`,
-  label:
-    "text-sm text-foreground/80 group-data-[selected=true]:font-medium group-data-[selected=true]:text-foreground",
-} as const;
+export {
+  LEVEL_GROUP,
+  LEVEL_SEGMENT,
+  LEVEL_SEGMENT_OFF,
+} from "../../_lib/access/level-control";
 
 /**
  * Every checkbox of the consent: a 40px row to tap with no two rows' hit
@@ -69,23 +54,14 @@ export function LevelControl({
   onChange: (level: AccessLevel) => void;
 }) {
   return (
-    <RadioGroup
-      orientation="horizontal"
-      aria-label={label}
-      value={level ?? ""}
+    <SegmentedLevelControl
+      label={label}
+      levels={levels}
+      level={level}
+      words={levelWords()}
+      quiet="off"
       isDisabled={isDisabled}
-      onValueChange={(v) => onChange(v as AccessLevel)}
-      classNames={LEVEL_GROUP}
-    >
-      {levels.map((l) => (
-        <Radio
-          key={l}
-          value={l}
-          classNames={l === "off" ? LEVEL_SEGMENT_OFF : LEVEL_SEGMENT}
-        >
-          {LEVEL_WORDS[l]}
-        </Radio>
-      ))}
-    </RadioGroup>
+      onChange={onChange}
+    />
   );
 }

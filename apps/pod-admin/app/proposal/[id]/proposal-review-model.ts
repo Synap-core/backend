@@ -13,6 +13,12 @@
  *                  will not need to showcase that"); `revertable: false` AND
  *                  an unmeasured one are marked (founder default D6, 16 Nov
  *                  2026: nobody checked, so nobody can promise an undo).
+ *   `changeBadge` — the header's corner mark: what approving does to the
+ *                  object whose glyph it sits on (adds, edits, removes,
+ *                  archives, merges, moves, runs), warning-toned when the
+ *                  pod's destructive floor names the verb (founder, 29 Nov
+ *                  2026: the object's icon carries the kind, the badge the
+ *                  change, so neither is written twice).
  *   `aboutObject` / `madeRows` — the objects the request names: what it is
  *                  about until it applies (`proposalObjectsOf`), then each
  *                  object the pod's landed read names, with its next step.
@@ -38,7 +44,49 @@ import { objectReadsWide } from "../../_lib/object/object-width";
 import { governanceReasonMark } from "@synap-core/types/proposals";
 import { GOVERNANCE_REASON_RULE_REACH } from "@synap-core/types/trust-ladder";
 import { needsYouRisk } from "@synap-core/types/needs-you";
+import { isDestructiveAction } from "@synap/governance-policy";
 import { proposalPageT } from "./copy";
+
+/** The change a header badge draws: one glyph per shape of change. */
+export type ChangeBadgeShape =
+  "add" | "edit" | "remove" | "archive" | "merge" | "move" | "run";
+
+/**
+ * The verbs read as each SHAPE of change. A verb in none is an edit: the badge
+ * never claims more than "this changes it". It only picks a glyph: the verb's
+ * words are the title's (`resolveActionLabel`, through the title door).
+ */
+const BADGE_SHAPES: ReadonlyArray<[ChangeBadgeShape, readonly string[]]> = [
+  ["add", ["create", "add", "define", "install", "attach", "import"]],
+  ["remove", ["delete", "purge", "detach", "remove", "revoke"]],
+  ["archive", ["archive", "retire"]],
+  ["merge", ["merge"]],
+  ["move", ["move", "transition"]],
+  ["run", ["run", "execute", "send", "trigger"]],
+];
+
+export interface ChangeBadge {
+  shape: ChangeBadgeShape;
+  tone: ReviewTone;
+}
+
+/**
+ * The header badge for a proposal's verb (`resolveProposalAction`). Its tone
+ * is the pod's ONE destructive predicate (`isDestructiveAction`: delete,
+ * archive, purge, merge, and compounds of them), never a second list; a verb
+ * the floor does not name stays quiet.
+ */
+export function changeBadge(action: string): ChangeBadge {
+  const tokens = action.toLowerCase().split(/[_.]/);
+  const shape =
+    BADGE_SHAPES.find(([, verbs]) =>
+      tokens.some((t) => verbs.includes(t))
+    )?.[0] ?? "edit";
+  return {
+    shape,
+    tone: isDestructiveAction(action) ? "warning" : "textSecondary",
+  };
+}
 
 /** One field of the pod's diff, read structurally. */
 export interface ProposalChangeInput {
@@ -181,4 +229,28 @@ export function madeRows(
   }));
   const first = (r: MadeRow) => (r.step?.measured ? 0 : 1);
   return [...rows].sort((a, b) => first(a) - first(b));
+}
+
+/**
+ * The one landed row that only repeats the object the header already names
+ * (founder, 29 Nov 2026: "What it made" listed "lab/dev-flow-lab#7 … ·
+ * Updated · Open" under a title naming it). Returned when what the proposal
+ * landed is exactly its own subject and that row asks nothing of the person
+ * (no step to take, no measured state): the outcome then carries its one door, and no
+ * "What it made" section is drawn. Anything else (another object, several,
+ * a next step to turn on) keeps the section. Null otherwise.
+ */
+export function landedOnlySubject(
+  landed: readonly LandedInput[] | undefined,
+  subjectId: string | null | undefined
+): MadeRow | null {
+  if (!subjectId) return null;
+  const rows = madeRows(landed);
+  if (rows.length !== 1) return null;
+  const only = rows[0]!;
+  if (only.id !== subjectId) return null;
+  // Its row says something the outcome would not: a step to take, or a
+  // state the pod measured. An unmeasured mark ("Not checked") says nothing.
+  if (only.step?.act || only.step?.measured) return null;
+  return only;
 }

@@ -173,6 +173,16 @@ describe("access requests", () => {
     expect(consoleVerbLabel(t!)).toBe("Review in console");
   });
 
+  // Access P3: a refused key's request to widen it is decided on its own
+  // Review page, by the key's owner or a pod admin (a member opens theirs).
+  it("routes a widen request to its review page (member)", () => {
+    const t = accessRequestConsoleTarget({ kind: "access-request", id: "a1" });
+    expect(t).toEqual({ page: "accessRequest", id: "a1" });
+    expect(consoleHref(ORIGIN, t!)).toBe(`${ORIGIN}/access/requests/a1`);
+    expect(consoleTargetVisibleTo(t!, "member")).toBe(true);
+    expect(consoleVerbLabel(t!)).toBe("Review in console");
+  });
+
   it("is null for anything else", () => {
     expect(accessRequestConsoleTarget({ kind: "entity", id: "e" })).toBeNull();
     expect(accessRequestConsoleTarget({ kind: "issuer", id: "" })).toBeNull();

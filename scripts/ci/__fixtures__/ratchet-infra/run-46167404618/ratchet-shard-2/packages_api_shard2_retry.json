@@ -1,0 +1,241 @@
+{
+  "numTotalTests": 50,
+  "numPassedTests": 47,
+  "testResults": [
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/access/pod-callback.tripwire.test.ts",
+      "status": "passed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/__tripwires__/facet-visibility-call-doors.test.ts",
+      "status": "passed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/__tripwires__/widget-definitions-one-writer.test.ts",
+      "status": "passed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/services/synap-ai-ceiling.pglite.test.ts",
+      "status": "passed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/routers/relations.create-idempotent.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        }
+      ]
+    }
+  ]
+}

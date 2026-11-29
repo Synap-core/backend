@@ -60,6 +60,8 @@ import { trackHandlers } from "./handlers/track.js";
 import { trackParticipantHandlers } from "./handlers/track-participants.js";
 import { workerHandlers } from "./handlers/workers.js";
 import { installationHandlers } from "./handlers/installations.js";
+import { accessHandlers } from "./handlers/access.js";
+import { packageUpdateHandlers } from "./handlers/package-updates.js";
 import { fileHandlers } from "./handlers/files.js";
 import { devApprovalHandlers } from "./handlers/dev-approval.js";
 import { askPersonHandlers } from "./handlers/ask-person.js";
@@ -91,6 +93,8 @@ export const TOOL_HANDLERS = {
   ...trackParticipantHandlers,
   ...workerHandlers,
   ...installationHandlers,
+  ...accessHandlers,
+  ...packageUpdateHandlers,
   ...fileHandlers,
   ...devApprovalHandlers,
   ...askPersonHandlers,

@@ -93,6 +93,12 @@ import {
   BoardPlacementOptionsSchema,
 } from "./place-artboard-deck.js";
 import { VerbRefusal } from "./verb-refusal.js";
+import {
+  hostAdapter,
+  INBOUND_SOURCE_HOSTS,
+  VERCEL_TARGETS,
+  type HostConnectRequest,
+} from "../webhooks/hosts/index.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import type { QueueRecipeRunInput } from "../host-jobs/hosted-verbs.js";
 import { triageEmails } from "../mail-feed/triage.js";
@@ -169,7 +175,12 @@ export interface BuiltinVerbContext {
    * with the identity and run session decision D4 judges. Every other verb is
    * unchanged by it, and the capability gate never sees it.
    */
-  automationRun?: { sessionId: string; agentUserId: string | null } | null;
+  automationRun?: {
+    sessionId: string;
+    agentUserId: string | null;
+    /** The agent that wrote the automation: attribution only (0466). */
+    authorAgentUserId?: string | null;
+  } | null;
   /**
    * SELF-GATED verbs only (`SELF_GATED_BUILTIN_VERBS`, execute-capability.ts):
    * the outer capability gate decided this run needs the person's review and
@@ -2696,14 +2707,19 @@ const marketInstallHandler: BuiltinVerbHandler = async (params, ctx) => {
 
 /**
  * inbound_source.connect — wire a space's inbound webhook source into the
- * site that posts to it (decision abaaa696): the pod mints the source and
- * sets its URL and secret in the host's environment, so no person pastes the
- * secret and no agent ever holds it. The handler NEVER acts: whatever the
- * caller and the verdict, it files the direct proposal
- * `webhook/inbound_source.connect` after a preflight, and the person's
- * console approval does the work (`executors/webhook.ts`). Self-gated
+ * sender that posts to it (decision abaaa696): the pod mints the source and
+ * hands its URL and secret to the host (a site's environment, a code host's
+ * webhook), so no person pastes the secret and no agent ever holds it. The
+ * handler NEVER acts: whatever the caller and the verdict, it files the direct
+ * proposal `webhook/inbound_source.connect` after a preflight, and the
+ * person's console approval does the work (`executors/webhook.ts`). Self-gated
  * (`SELF_GATED_BUILTIN_VERBS`) so a propose verdict reaches it instead of a
  * generic capability run, whose approval would store the secret's value.
+ *
+ * TWO SCHEMAS: this one is the verb's advertised contract (every host's
+ * fields, the host-specific ones optional, no host default but `host`); the
+ * named host's adapter (`webhooks/hosts/`) then parses its own fields
+ * strictly, with its defaults, and refuses another host's fields.
  */
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,254}$/;
 const inboundSourceConnectParams = z
@@ -2712,16 +2728,18 @@ const inboundSourceConnectParams = z
     workspaceId: z.string().uuid().optional(),
     /** The source name the space's automations declare. */
     name: z.string().trim().min(1).max(200),
-    host: z.enum(["vercel"]).default("vercel"),
-    /** The host project, by id or name. */
-    project: z.string().trim().min(1).max(200),
+    host: z.enum(INBOUND_SOURCE_HOSTS).default(INBOUND_SOURCE_HOSTS[0]),
+    /** vercel: the host project, by id or name. */
+    project: z.string().trim().min(1).max(200).optional(),
     teamId: z.string().trim().min(1).max(200).optional(),
-    urlEnvKey: z.string().regex(ENV_KEY),
-    secretEnvKey: z.string().regex(ENV_KEY),
-    target: z
-      .enum(["production", "preview", "development"])
-      .default("production"),
-    redeploy: z.boolean().default(true),
+    urlEnvKey: z.string().regex(ENV_KEY).optional(),
+    secretEnvKey: z.string().regex(ENV_KEY).optional(),
+    target: z.enum(VERCEL_TARGETS).optional(),
+    redeploy: z.boolean().optional(),
+    /** github: the organization's login. */
+    org: z.string().trim().min(1).max(39).optional(),
+    /** github: the webhook's events (GitHub's names; "*" = every event). */
+    events: z.array(z.string().trim().min(1).max(64)).min(1).max(50).optional(),
     replaceExistingSecret: z.boolean().default(false),
     /** Why, in the agent's words, for the card. */
     reasoning: z.string().max(2000).optional(),
@@ -2729,7 +2747,7 @@ const inboundSourceConnectParams = z
   .strict();
 
 const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
-  const { reasoning, workspaceId, ...rest } =
+  const { reasoning, workspaceId, name, replaceExistingSecret, ...rest } =
     inboundSourceConnectParams.parse(params);
   const space = workspaceId ?? ctx.workspaceId;
   if (!space) {
@@ -2737,6 +2755,24 @@ const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
       code: "BAD_REQUEST",
       message:
         "inbound_source.connect needs the space the source belongs to (workspaceId).",
+    });
+  }
+  // The host's own fields, strictly: its required fields and defaults, and
+  // no field of another host.
+  const hostFields = Object.fromEntries(
+    Object.entries(rest).filter(([, v]) => v !== undefined)
+  );
+  const parsedHost = hostAdapter(rest.host).schema.safeParse(hostFields);
+  if (!parsedHost.success) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `inbound_source.connect with host ${rest.host}: ${parsedHost.error.issues
+        .map((i) =>
+          i.code === "unrecognized_keys"
+            ? `${i.keys.join(", ")} ${i.keys.length > 1 ? "are not fields" : "is not a field"} of this host`
+            : `${i.path.join(".") || "request"}: ${i.message}`
+        )
+        .join("; ")}`,
     });
   }
   // An automation step has no one to show the card to at run time, and this
@@ -2751,7 +2787,12 @@ const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
   const { proposeInboundSourceConnect } =
     await import("../webhooks/connect-inbound-source.js");
   return proposeInboundSourceConnect({
-    request: { ...rest, workspaceId: space },
+    request: {
+      ...parsedHost.data,
+      workspaceId: space,
+      name,
+      replaceExistingSecret,
+    } as HostConnectRequest,
     userId: ctx.userId,
     agentUserId: ctx.agentUserId ?? null,
     sessionId: ctx.sessionId ?? null,
@@ -3528,8 +3569,13 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     });
   }
   // An automation's send is the automation's agent drafting: propose, never
-  // send as the owner (design §4).
-  const agentUserId = ctx.agentUserId ?? ctx.automationRun?.agentUserId ?? null;
+  // send as the owner (design §4). The drafting agent is the automation's
+  // author, also when its owner's approval judges the run (0466).
+  const agentUserId =
+    ctx.agentUserId ??
+    ctx.automationRun?.authorAgentUserId ??
+    ctx.automationRun?.agentUserId ??
+    null;
   const mustPropose = ctx.mustPropose === true || !!ctx.automationRun;
 
   let channelId = input.channelId ?? null;

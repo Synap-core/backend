@@ -70,6 +70,10 @@ export interface RequestWriteContext {
   readonly apiKeyId?: string;
   /** W-B1 — the held-writes pack a person approved, whose writes now replay. */
   readonly heldWritesApprovedBy?: string;
+  /** 0466 — an automation run is executing: no person is present. */
+  readonly insideAutomationRun?: true;
+  /** 0466 — a person approved a switch, not a flow: nothing is approved. */
+  readonly approvesNoDefinition?: true;
   /** 0364 — the usage middleware's slot, filled by the key-auth doors below. */
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
@@ -98,6 +102,39 @@ const storage = new AsyncLocalStorage<RequestWriteContext>();
 /** Run `fn` with `patch` merged over the current store (nesting composes). */
 function runWithPatch<T>(patch: RequestWriteContext, fn: () => T): T {
   return storage.run({ ...storage.getStore(), ...patch }, fn);
+}
+
+/**
+ * Run `fn` as an automation run (0466): whatever it calls — a builtin verb
+ * that edits or switches on an automation, a router door replayed as the
+ * owner — runs for the owner with NO person present, so it can never stand
+ * for a person's approval (`isInsideAutomationRun`).
+ */
+export function runInsideAutomationRun<T>(fn: () => T): T {
+  return runWithPatch({ insideAutomationRun: true }, fn);
+}
+
+/** True while an automation run executes (see `runInsideAutomationRun`). */
+export function isInsideAutomationRun(): boolean {
+  return storage.getStore()?.insideAutomationRun === true;
+}
+
+/**
+ * Run `fn` as the replay of an approval that approves NO automation
+ * definition (0466): an `automation/activate` card is a switch, so the flow
+ * an agent's activation carries is applied but never stands for the
+ * person's approval (`approvesNoDefinition`).
+ */
+export function runApprovingNoDefinition<T>(fn: () => T): T {
+  return runWithPatch({ approvesNoDefinition: true }, fn);
+}
+
+/** True when no person's approval of a definition may be recorded here. */
+export function approvesNoDefinition(): boolean {
+  const store = storage.getStore();
+  return (
+    store?.insideAutomationRun === true || store?.approvesNoDefinition === true
+  );
 }
 
 /**

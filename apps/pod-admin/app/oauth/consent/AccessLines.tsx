@@ -37,7 +37,7 @@ import {
   toAccess,
   type PlacePart,
 } from "./consent-access";
-import type { ActsAs } from "./consent-model";
+import { levelWords, type ActsAs } from "./consent-model";
 import { CanChoices, InChoices, WriteChoices } from "./AccessChoices";
 import { ConsentLine, ConsentLines, type LineMark } from "./ConsentLine";
 import { consentT } from "./copy";
@@ -206,11 +206,7 @@ export function AccessLines(props: AccessLinesProps) {
   // access Allow sends), the same set the headline counts.
   const reached = new Set(toAccess(draft, props.offer).permissions);
   const can = canSummary({ ...draft, permissions: reached }, props.rows);
-  const levelWord = {
-    view: t("level.view"),
-    edit: t("level.edit"),
-    on: t("level.on"),
-  };
+  const levelWord = levelWords();
   const onlyPicked = notEverywhere(draft, props.rows, props.offer);
   const notDecide = decisionsOff(draft, props.rows);
 

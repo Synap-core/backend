@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Contract tests for the governance RAISE-CEILING recommender
@@ -31,66 +32,74 @@ const {
   mockResolveDailyWriteCeiling: vi.fn(),
 }));
 
-vi.mock("@synap/database", () => {
-  const TABLES = {
-    users: { __key: "users" as const },
-    events: { __key: "events" as const },
-    proposals: { __key: "proposals" as const },
-    governanceCeilings: { __key: "governanceCeilings" as const },
-  };
-
-  function shift(key: string): unknown[] {
-    const q = queues[key as keyof typeof queues];
-    if (!q || q.length === 0) {
-      throw new Error(
-        `recommend-raise-ceiling.test mock: no queued response for table "${key}"`
-      );
-    }
-    return q.shift()!;
-  }
-
-  const select = vi.fn(() => ({
-    from: (table: { __key: string }) => {
-      const builder: Record<string, unknown> = {
-        where: () => builder,
-        orderBy: () => builder,
-        groupBy: () => builder,
-        limit: () => Promise.resolve(shift(table.__key)),
-        then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
-          Promise.resolve(shift(table.__key)).then(res, rej),
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      const TABLES = {
+        users: { __key: "users" as const },
+        events: { __key: "events" as const },
+        proposals: { __key: "proposals" as const },
+        governanceCeilings: { __key: "governanceCeilings" as const },
       };
-      return builder;
-    },
-  }));
 
-  return {
-    db: { select },
-    and: vi.fn((...c: unknown[]) => ({ and: c })),
-    notAnAppAgent: vi.fn((col: unknown) => ({ notAnAppAgent: col })),
-    or: vi.fn((...c: unknown[]) => ({ or: c })),
-    eq: vi.fn((a: unknown, b: unknown) => ({ eq: [a, b] })),
-    desc: vi.fn((a: unknown) => ({ desc: a })),
-    isNull: vi.fn((a: unknown) => ({ isNull: a })),
-    gt: vi.fn((a: unknown, b: unknown) => ({ gt: [a, b] })),
-    gte: vi.fn((a: unknown, b: unknown) => ({ gte: [a, b] })),
-    count: vi.fn(() => ({ count: true })),
-    sqlTemplate: Object.assign((..._a: unknown[]) => ({ __sql: true }), {
-      raw: () => ({ __sql: true }),
-    }),
-    events: TABLES.events,
-    users: TABLES.users,
-    proposals: TABLES.proposals,
-    governanceCeilings: TABLES.governanceCeilings,
-    insertPendingProposal: mockInsertPendingProposal,
-    ProposalStatus: { PENDING: "pending" },
-  };
-});
+      function shift(key: string): unknown[] {
+        const q = queues[key as keyof typeof queues];
+        if (!q || q.length === 0) {
+          throw new Error(
+            `recommend-raise-ceiling.test mock: no queued response for table "${key}"`
+          );
+        }
+        return q.shift()!;
+      }
+
+      const select = vi.fn(() => ({
+        from: (table: { __key: string }) => {
+          const builder: Record<string, unknown> = {
+            where: () => builder,
+            orderBy: () => builder,
+            groupBy: () => builder,
+            limit: () => Promise.resolve(shift(table.__key)),
+            then: (
+              res: (v: unknown) => unknown,
+              rej: (e: unknown) => unknown
+            ) => Promise.resolve(shift(table.__key)).then(res, rej),
+          };
+          return builder;
+        },
+      }));
+
+      return {
+        db: { select },
+        and: vi.fn((...c: unknown[]) => ({ and: c })),
+        notAnAppAgent: vi.fn((col: unknown) => ({ notAnAppAgent: col })),
+        or: vi.fn((...c: unknown[]) => ({ or: c })),
+        eq: vi.fn((a: unknown, b: unknown) => ({ eq: [a, b] })),
+        desc: vi.fn((a: unknown) => ({ desc: a })),
+        isNull: vi.fn((a: unknown) => ({ isNull: a })),
+        gt: vi.fn((a: unknown, b: unknown) => ({ gt: [a, b] })),
+        gte: vi.fn((a: unknown, b: unknown) => ({ gte: [a, b] })),
+        count: vi.fn(() => ({ count: true })),
+        sqlTemplate: Object.assign((..._a: unknown[]) => ({ __sql: true }), {
+          raw: () => ({ __sql: true }),
+        }),
+        events: TABLES.events,
+        users: TABLES.users,
+        proposals: TABLES.proposals,
+        governanceCeilings: TABLES.governanceCeilings,
+        insertPendingProposal: mockInsertPendingProposal,
+        ProposalStatus: { PENDING: "pending" },
+      };
+    })()
+  )
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveDailyWriteCeiling: mockResolveDailyWriteCeiling,
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

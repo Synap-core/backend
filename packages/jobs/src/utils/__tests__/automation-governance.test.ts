@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // Boundary mocks. checkAutomationWriteOrPropose is thin orchestration over
 // RBAC (verifyPermission) + the agent policy decision (decideAgentPolicy) +
@@ -38,34 +39,36 @@ const {
   };
 });
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => {
-          // Chainable AND thenable: `.limit(1)` serves the owning-user /
-          // workspace lookups; a bare `await ...where(...)` (no `.limit()`)
-          // serves `resolveGovernanceRule`'s governance_rules query (rung
-          // 2.8's I/O half) — both consume the SAME queue, in call order.
-          const rows = selectQueue.rows.shift() ?? [];
-          return {
-            limit: vi.fn(async () => rows),
-            then: (
-              resolve: (v: unknown) => unknown,
-              reject: (e: unknown) => unknown
-            ) => Promise.resolve(rows).then(resolve, reject),
-          };
-        }),
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => {
+            // Chainable AND thenable: `.limit(1)` serves the owning-user /
+            // workspace lookups; a bare `await ...where(...)` (no `.limit()`)
+            // serves `resolveGovernanceRule`'s governance_rules query (rung
+            // 2.8's I/O half) — both consume the SAME queue, in call order.
+            const rows = selectQueue.rows.shift() ?? [];
+            return {
+              limit: vi.fn(async () => rows),
+              then: (
+                resolve: (v: unknown) => unknown,
+                reject: (e: unknown) => unknown
+              ) => Promise.resolve(rows).then(resolve, reject),
+            };
+          }),
+        })),
       })),
-    })),
-  },
-  eq: vi.fn(),
-  users: { id: "users.id" },
-  workspaces: { id: "workspaces.id" },
-  verifyPermission: verifyPermissionMock,
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: insertPendingProposalMock,
-}));
+    },
+    eq: vi.fn(),
+    users: { id: "users.id" },
+    workspaces: { id: "workspaces.id" },
+    verifyPermission: verifyPermissionMock,
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: insertPendingProposalMock,
+  })
+);
 
 // The shared ladder is mocked at its own subpath (as the receipt suite does):
 // these tests exercise the PROPOSAL this door files, not the policy engine.
@@ -87,11 +90,13 @@ vi.mock("../realtime-broadcast.js", () => ({
   broadcastNotification: broadcastMock,
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   decideAgentPolicy: decideAgentPolicyMock,
   requiredPermissionFor: vi.fn(() => "write"),
   getWorkspaceGovernanceMode: vi.fn(() => "standard"),

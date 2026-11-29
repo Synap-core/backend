@@ -4,6 +4,7 @@ import {
   proposals,
   eq,
   ownerOfProposal,
+  runApprovingNoDefinition,
   transitionProposal,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -55,11 +56,17 @@ export function registerAutomationExecutors(): void {
       const owner = await ownerOfProposal(db, proposal, userId);
       const { materializeAutomationForPrincipal } =
         await import("../../automations.js");
+      // A PERSON approving stamps their approval of this exact definition
+      // (0466): its runs are then judged on the owner's rights. The definition
+      // below is rebuilt field by field, so nothing the agent put in the
+      // proposal's data can set the approval columns.
+      const personApproved = await personIsApproving(ctx, userId);
       await materializeAutomationForPrincipal({
         database: db,
         createdBy: owner.ownerId,
         agentUserId: owner.agentUserId,
-        personApproved: await personIsApproving(ctx, userId),
+        personApproved,
+        approvedBy: personApproved ? userId : null,
         stableId: proposal.targetId,
         definition: {
           workspaceId: proposal.workspaceId ?? undefined,
@@ -319,11 +326,15 @@ export function registerAutomationExecutors(): void {
         userId,
       } as unknown as Context);
       const update = innerData.update as Record<string, unknown> | undefined;
+      // The card approves the switch, not a flow the activation carries: the
+      // replay applies it without the person's approval (0466).
       const result = update
-        ? await automationCaller.update({
-            ...update,
-            id: automationId,
-          } as never)
+        ? await runApprovingNoDefinition(() =>
+            automationCaller.update({
+              ...update,
+              id: automationId,
+            } as never)
+          )
         : await automationCaller.activate({ id: automationId });
       if (result.status === "proposed") {
         throw new TRPCError({

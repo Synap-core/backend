@@ -177,3 +177,22 @@ describe("every ICU message row parses", () => {
     }
   );
 });
+
+// Contract b64cc9f4, Pod item 4: the person hears that the provider asked for
+// a one-time password link, worded by intent, and never with the link.
+describe("security.provider_link_issued — the registry owns the words", () => {
+  const def = getNotificationDef("security.provider_link_issued")!;
+
+  it("setup and recover read differently; neither carries a link", () => {
+    const setup = renderNotificationText(def, { intent: "setup" });
+    const recover = renderNotificationText(def, { intent: "recover" });
+    expect(setup.title).toBe(
+      "Synap Cloud sent you a link to set your password"
+    );
+    expect(recover.title).toBe(
+      "Synap Cloud sent you a link to reset your password"
+    );
+    expect(setup.body).toContain("pod admin, Security");
+    expect(`${setup.title}${setup.body}`).not.toMatch(/https?:|#code=/);
+  });
+});

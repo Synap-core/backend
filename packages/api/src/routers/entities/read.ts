@@ -74,6 +74,422 @@ import {
   countEntitiesByProfile,
 } from "./helpers.js";
 
+/** `entities.list`'s input: its filters plus the page and the row shape. */
+const entityListInput = paginatedInput.extend({
+  profileSlug: z.string().optional(),
+  /** When true and profileSlug is set, also return entities of child profiles.
+   *  e.g. profileSlug='person' + includeDescendants=true → returns person + contact + any custom children. */
+  includeDescendants: z.boolean().optional().default(false),
+  /** When true, only return global entities */
+  globalOnly: z.boolean().optional().default(false),
+  /**
+   * PRODUCT DECISION (scoped default, 2026-06-15): when a workspace is
+   * active, the list returns ONLY that workspace's entities — pod-wide
+   * (workspaceId IS NULL) rows are NOT mixed in, so a focused workspace
+   * lens no longer bleeds pod-wide notes/captures. Defaults to `false`;
+   * an EXPLICITLY pod-scoped/global view (the CRM's pod-wide person/company
+   * reads, the user-floor Hub endpoints) passes `includePodWide: true` to
+   * restore the union (this workspace's rows OR pod-wide globals). No data
+   * is migrated. Ignored for `globalOnly` and workspace-less callers (those
+   * already return pod-wide-only / the full user floor).
+   */
+  //
+  // POD-SCOPE KINDS (FX-B1): omitted is NOT false. A list filtered to a
+  // pod-scope kind (`profileSlug` naming a kind with entityScope 'pod',
+  // e.g. person/company/task) or to a role (`facetSlug`) includes that
+  // kind's pod-wide rows in a workspace lens — a pod-scope kind is by
+  // definition visible in every space. Pass `false` explicitly for
+  // stamped-only rows. Unfiltered lists keep the scoped default.
+  includePodWide: z.boolean().optional(),
+  /**
+   * Explicit list lens. `undefined` falls back to ctx.workspaceId for
+   * backwards compatibility; `null` returns the caller's pod-wide rows.
+   */
+  workspaceId: z.string().uuid().nullable().optional(),
+  /**
+   * Project LENS (project-centric-scope) — narrow to one project's data.
+   * In the INPUT (not a header) so it lands in the React Query key and the
+   * cache separates per project. A lens only narrows: access is enforced by
+   * the floor (`entityWriteVisibleWhere`, which already grants project members);
+   * a forged id can never widen.
+   */
+  projectId: z.string().uuid().optional(),
+  /**
+   * The lens model's "this space × this project" (BRIEF-lens-model):
+   * with `projectId` AND a workspace lens, keep the WORKSPACE scope and
+   * narrow it by the project, instead of replacing it with the user floor
+   * (the project across every space). Opt-in so every existing caller
+   * (Hub/MCP/IS project reads) keeps the project-across-spaces answer.
+   * Ignored without `projectId` or without a workspace lens.
+   */
+  projectWithinWorkspace: z.boolean().optional(),
+  /**
+   * "Not in a project" — only the things filed into NO live project
+   * the caller can see (`notInAnyProjectWhere`), the other half of
+   * `projectId`. Narrowed only by an EXPLICIT `workspaceId` — the
+   * active-space header is ignored, so with none it is the user floor,
+   * exactly what `countWithoutProject` counts. Giving it with
+   * `projectId` is a contradiction and a 400.
+   */
+  withoutProject: z.boolean().optional(),
+  /** Filter to entities materialized from a specific proposal (provenance). */
+  sourceProposalId: z.string().uuid().optional(),
+  /**
+   * Facet filter (Kind + Facets): only return entities carrying a live
+   * facet of this role-profile. Resolved to `facetProfileId` via slug
+   * lookup when only the slug is given; `facetProfileId` wins if both
+   * are provided.
+   */
+  facetSlug: z.string().optional(),
+  facetProfileId: z.string().uuid().optional(),
+  /**
+   * Kind + Facets, opt-in rich annotation. Default `false` keeps the
+   * response byte-identical to today's: `facetSlugs` only. Set `true` to
+   * ALSO get `facets` — each live facet's overlay `properties`/`status`
+   * beside its slug — for a list page that must read a facet property
+   * (e.g. the CRM's `leadStage: "prospect"`, invisible in a slug alone).
+   * Costs the same ONE batched query under the SAME visibility lens; it
+   * only widens the projection, so it is never an N+1.
+   */
+  includeFacets: z.boolean().optional().default(false),
+  /**
+   * CREATION-DATE WINDOW — half-open `[createdAfter, createdBefore)`.
+   *
+   * `createdAfter` is INCLUSIVE (`>=`) and `createdBefore` is EXCLUSIVE
+   * (`<`), so consecutive windows TILE: a week boundary belongs to
+   * exactly one of the two weeks, never both and never neither. Either
+   * bound may be given alone (an open-ended window).
+   *
+   * WHY IT LIVES IN SQL, not in the client. Without it, "the knowledge I
+   * captured this week, by kind" cannot be asked in one query: a caller
+   * must page the whole descending list and filter locally, which SILENTLY
+   * UNDER-REPORTS the moment the pod holds more than `limit` newer rows —
+   * the same failure `owed-outputs.ts` explicitly refused to ship. It also
+   * fixes `total`, which is computed from these same conditions.
+   *
+   * NOT NAMED `since`. That token already means REPLAY CURSOR in six
+   * places in this codebase; a third meaning for the same word on a read
+   * door is how two different questions end up sharing one param.
+   *
+   * `z.coerce.date()` so an ISO-8601 string over the wire (tRPC httpLink,
+   * the Hub forwarder, MCP) and a real `Date` from a typed caller both
+   * arrive as a `Date` — the type Drizzle binds against a `timestamp`
+   * column. An unparseable string is a Zod 400, never a silent `NaN` that
+   * would compare false against every row.
+   */
+  createdAfter: z.coerce.date().optional(),
+  createdBefore: z.coerce.date().optional(),
+  /**
+   * Sort, applied in SQL BEFORE limit/offset (see `entity-list-sort.ts`):
+   * page 2 continues page 1 in this order. Omitted = newest created first.
+   */
+  orderBy: entityListOrderBySchema.optional(),
+  /**
+   * LAST-INTERACTION WINDOW — "who haven't I spoken to in a month" =
+   * `lastInteractionBefore: <now-30d>` + `includeNever: true`. Half-open
+   * like the creation window; `includeNever` admits the never-contacted.
+   * One rule for every door: `lastInteractionWindowWhere`.
+   */
+  ...lastInteractionWindowFields,
+  /**
+   * Column and property filters (APP-ACCESS plan §3 R2): the view filter
+   * grammar, at most 10 clauses, ANDed after the read floor so they
+   * only narrow. A `properties.<slug>` clause needs `profileSlug`
+   * naming a kind that declares it; a secret property is refused
+   * (`entityListFiltersWhere`).
+   */
+  filters: EntityListFiltersSchema.optional(),
+});
+
+/**
+ * `entities.count`'s input: the list's filters, without the page or the row
+ * shape. A count answers exactly what the list would page through.
+ */
+const entityListCountInput = entityListInput.omit({
+  limit: true,
+  offset: true,
+  includeFacets: true,
+  orderBy: true,
+});
+
+/**
+ * THE list WHERE: the read floor, the lens and every filter `entities.list`
+ * takes, built once for `list` (its page and its `total`) and for `count`, so
+ * a count of N always opens a list of N. An unknown or malformed filter
+ * throws, never narrows to nothing.
+ */
+async function entityListConditions(
+  input: z.infer<typeof entityListCountInput>,
+  ctx: { userId: string; workspaceId?: string | null }
+): Promise<{
+  conditions: SQL[];
+  facetVisibilityScope: Awaited<ReturnType<typeof resolveFacetVisibilityScope>>;
+}> {
+  // Scoped-by-default: with an active workspace and includePodWide=false,
+  // return ONLY that workspace's rows. includePodWide=true restores the
+  // legacy "workspace OR pod-wide globals" union. globalOnly / workspace-less
+  // callers are unaffected (they already resolve to pod-wide-only below).
+  //
+  // Role-as-lens (Phase 2): when filtering by facetSlug/facetProfileId,
+  // masters are often pod-wide (entityScope pod) with a role hat. Default
+  // includePodWide=true so "list leads in CRM" returns pod-wide persons
+  // wearing `lead`, not an empty page. Explicit includePodWide:false still
+  // wins for callers that want workspace-only rows.
+  //
+  // Pod-scope kind (FX-B1): `profileSlug` naming a kind whose entityScope
+  // is 'pod' unions its pod-wide rows by default too — those rows ARE the
+  // kind's home, so a workspace-lensed People/contacts read must not drop
+  // them. Resolved once here and reused by the slug branch below.
+  const slugProfiles = input.profileSlug
+    ? await assertKnownProfileSlug(await getDb(), input.profileSlug)
+    : null;
+  // A slug naming a ROLE is a facet filter (routed to the facet EXISTS
+  // below), so it takes the facet default: widened, like facetSlug.
+  const podScopeKindFilter =
+    slugProfiles?.some(
+      (p) => p.profileKind === "role" || p.entityScope === "pod"
+    ) ?? false;
+  const includePodWideEffective =
+    input.includePodWide === true ||
+    (input.includePodWide === undefined &&
+      (podScopeKindFilter || Boolean(input.facetSlug || input.facetProfileId)));
+  // An ABSENT header (`ctx.workspaceId` null — every Hub/MCP forwarder that
+  // was given no lens) is "no lens", NOT the explicit pod-wide-only `null`
+  // `resolveFacetVisibilityScope` reserves for `input.workspaceId: null`.
+  // Passing it through floored the FACET half at base-only facets while the
+  // entity half used the full user floor, so every workspace-lensed role
+  // (grp-interrogation in Foundation) vanished from an unlensed
+  // get_entities(facetSlug) and its rows lost their facetSlugs (X1).
+  //
+  // "Not in a project" is an inbox over EVERYTHING the caller can read:
+  // only an explicit `workspaceId` narrows it, never the active-space
+  // header (relay sends it on every request, the desktop through its
+  // workspace link) — the list must open exactly what
+  // `countWithoutProject` counted.
+  const lensWorkspaceId =
+    input.workspaceId !== undefined
+      ? input.workspaceId
+      : input.withoutProject
+        ? undefined
+        : (ctx.workspaceId ?? undefined);
+  // Space × project: the project narrows THIS workspace (never replaces it).
+  const projectReplacesScope =
+    !!input.projectId &&
+    !(input.projectWithinWorkspace === true && lensWorkspaceId);
+  const facetVisibilityScope = await resolveFacetVisibilityScope(
+    ctx.userId,
+    projectReplacesScope ? undefined : lensWorkspaceId
+  );
+  // The scope rule (unified, floor-first):
+  //   • PROJECT lens → the full user floor (incl. the project-membership
+  //     branch, so a member sees the project ACROSS workspaces); the
+  //     `projectLensWhere` narrow below restricts to that project.
+  //   • EXPLICIT globals-only (`globalOnly`, or an explicit `workspaceId:
+  //     null`) → pod-wide globals only.
+  //   • a SPECIFIC workspace (input or the active-ws header) → that workspace.
+  //   • NO lens at all (no input workspaceId AND no header) → the USER FLOOR
+  //     (all the user's workspaces + globals), NOT globals-only. This is the
+  //     "no lens = everything you can access" rule and makes `.list` with no
+  //     lens a strict superset of (and the replacement for) `.listAll`.
+  //   • `projectWithinWorkspace` + a workspace lens → that workspace, and the
+  //     project narrow below intersects it (space × project).
+  let workspaceScopeCondition;
+  if (projectReplacesScope) {
+    workspaceScopeCondition = entityReadVisibleWhere(ctx.userId);
+  } else if (input.globalOnly || input.workspaceId === null) {
+    workspaceScopeCondition = entityLensWhere(ctx.userId, null);
+  } else if (lensWorkspaceId) {
+    workspaceScopeCondition = entityLensWhere(ctx.userId, lensWorkspaceId, {
+      includePodWide: includePodWideEffective,
+    });
+  } else {
+    workspaceScopeCondition = entityReadVisibleWhere(ctx.userId);
+  }
+  // Visibility is enforced at QUERY level — `list` is a `podProcedure`, so there
+  // is NO procedure-level workspace gate. `workspaceScopeCondition` delegates to
+  // `entityLensWhere`/`entityWriteVisibleWhere`, which restrict rows to the user floor
+  // (workspace membership + pod-personal + project membership). `userId` is a
+  // security predicate there, not mere attribution.
+  // THE listing rule (D8 probe rows + B5 demo rows) — still readable by
+  // id. The project lens is the demo toggle: lensed, demo rows show.
+  const conditions: any[] = [
+    isNull(entities.deletedAt),
+    listableEntityWhere({ projectLens: input.projectId }),
+  ];
+
+  if (input.sourceProposalId) {
+    conditions.push(eq(entities.sourceProposalId, input.sourceProposalId));
+  }
+
+  // Whose status a `status` / `statusCategory` filter reads: set below
+  // when `profileSlug` names a role (its facet holds the status).
+  let statusSubject: StatusFilterSubject | undefined;
+  if (input.profileSlug) {
+    const database = await getDb();
+
+    // Kind + Facets: a profileSlug can now name either a primary `kind`
+    // (entities carry it as their `type`/profileId) or an attachable
+    // `role` (entities carry it as a live facet). `convertToFacet` flips
+    // profile_kind in place — same slug — so a slug that filtered by
+    // `entities.type` before conversion must resolve to the SAME entities
+    // via the facet-EXISTS after. Resolve ALL rows for the slug (a slug
+    // can be carried by a system row AND a workspace-scope twin — the
+    // legacy text match was row-blind, so the role routing must OR every
+    // role row's id or entities faceted on the twin vanish).
+    //
+    // Resolved through the ONE slug lookup (`profileSlugRows`) the scope
+    // predicate uses, then asserted non-empty: a slug naming no profile at
+    // all would otherwise fall through to the row-blind `entities.type`
+    // match, return `[]`, and be indistinguishable from a genuinely empty
+    // list (the `crm-lead`-against-a-`lead`-workspace bug).
+    // Resolved above (the pod-scope default needs it before the lens).
+    const roleProfileIds = slugProfiles!
+      .filter((p) => p.profileKind === "role")
+      .map((p) => p.id);
+    // The old `slugProfiles.length === 0 ||` disjunct is gone: the assert
+    // above guarantees at least one row, so the zero-row fallback here is
+    // unreachable. A slug carrying ONLY role rows now correctly yields no
+    // kind branch instead of an `entities.type` match that never hits.
+    const hasKindRow = slugProfiles!.some((p) => p.profileKind !== "role");
+
+    const slugBranches: any[] = [];
+    let kindBranch: SQL | undefined;
+    if (roleProfileIds.length > 0) {
+      // Role rows: match entities carrying a live facet, via the same
+      // one-door EXISTS the `facetSlug` filter uses.
+      slugBranches.push(
+        facetRoleExists(database, roleProfileIds, facetVisibilityScope)
+      );
+    }
+    if (hasKindRow) {
+      // Kind rows (default / unconverted): match by primary type, with
+      // optional descendant expansion over the kind hierarchy.
+      const profileService = new ProfileResolutionService(database);
+      let profileSlugs = [input.profileSlug];
+      if (input.includeDescendants) {
+        const descendants = await profileService.getDescendantSlugs(
+          input.profileSlug,
+          ctx.workspaceId ?? undefined
+        );
+        profileSlugs = [input.profileSlug, ...descendants];
+      }
+
+      // Use inArray for multiple slugs, eq for single (simpler query plan)
+      kindBranch =
+        profileSlugs.length === 1
+          ? eq(entities.type, profileSlugs[0])
+          : inArray(entities.type, profileSlugs);
+      slugBranches.push(kindBranch);
+    }
+    conditions.push(
+      slugBranches.length === 1 ? slugBranches[0] : or(...slugBranches)
+    );
+    // A role's status is its facet's, read under the same lens as the
+    // facet EXISTS above; a kind twin's rows keep the entity column.
+    if (roleProfileIds.length > 0) {
+      statusSubject = {
+        roleProfileIds,
+        facetScope: facetVisibilityScope,
+        ...(kindBranch ? { kindScope: kindBranch } : {}),
+      };
+    }
+
+    // Pod-default and workspace-scoped profiles share the same read filter
+    // (workspaceScopeCondition, computed above): workspace-only by default,
+    // or workspace OR pod-wide globals when includePodWide is set.
+    conditions.push(workspaceScopeCondition);
+  } else {
+    // No profile filter — same workspace scoping.
+    conditions.push(workspaceScopeCondition);
+  }
+
+  // Project lens (project-centric-scope): narrow to the selected project's
+  // data on top of the workspace scope. ANDed with the floor above, so it
+  // can only narrow — never widen. Omitted when no project is selected.
+  if (input.projectId) {
+    conditions.push(projectLensWhere(entities.id, input.projectId));
+  }
+  if (input.withoutProject) {
+    if (input.projectId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "withoutProject and projectId contradict each other — ask for one project or for the things in none",
+      });
+    }
+    conditions.push(notInAnyProjectWhere(entities.id, ctx.userId));
+  }
+
+  // Facet filter (Kind + Facets): narrow to entities carrying a live
+  // facet of the given role-profile, visible under the same lens as the
+  // entity list itself.
+  if (input.facetSlug || input.facetProfileId) {
+    // Same multi-row rule as the profileSlug branch above: one slug can
+    // be carried by several profile rows (system + workspace twins), and
+    // a facet may sit on ANY of them — match every row's id, never a
+    // findFirst pick.
+    //
+    // FAIL CLOSED on an unknown `facetSlug` — same door as the
+    // `profileSlug` branch above. This used to push `false` and return an
+    // empty page, which is exactly the silent-empty this workstream
+    // exists to kill: "this pod has no such role" read as "no rows".
+    const facetProfileIds = input.facetProfileId
+      ? [input.facetProfileId]
+      : (await assertKnownProfileSlug(db, input.facetSlug!)).map((p) => p.id);
+    conditions.push(facetRoleExists(db, facetProfileIds, facetVisibilityScope));
+  }
+
+  // CREATION-DATE WINDOW. Pushed into SQL so it narrows BOTH the page and
+  // the `count(*)` below — a post-filter would leave `total` describing a
+  // different population than `items`, which is a lie a paginator cannot
+  // recover from.
+  //
+  // An INVERTED window is a 400, never an empty page. `createdAfter` later
+  // than `createdBefore` matches nothing, and "no rows" is indistinguishable
+  // from "this pod holds nothing for that week" — exactly the silent-empty
+  // this door already fails closed on for an unknown `profileSlug`.
+  if (
+    input.createdAfter &&
+    input.createdBefore &&
+    input.createdAfter.getTime() > input.createdBefore.getTime()
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "createdAfter must be earlier than createdBefore — that window is inverted and can never match a row",
+    });
+  }
+  if (input.createdAfter) {
+    conditions.push(gte(entities.createdAt, input.createdAfter));
+  }
+  if (input.createdBefore) {
+    conditions.push(lt(entities.createdAt, input.createdBefore));
+  }
+  const interactionWindow = lastInteractionWindowWhere(input);
+  if ("error" in interactionWindow) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: interactionWindow.error,
+    });
+  }
+  if (interactionWindow.where) conditions.push(interactionWindow.where);
+
+  // Filters narrow: ANDed with the floor above, never ORed with it.
+  if (input.filters && input.filters.length > 0) {
+    const filtersWhere = await entityListFiltersWhere({
+      filters: input.filters,
+      profileSlug: input.profileSlug,
+      kindProfileIds: slugProfiles
+        ?.filter((p) => p.profileKind !== "role")
+        .map((p) => p.id),
+      workspaceId: lensWorkspaceId,
+      statusSubject,
+    });
+    if (filtersWhere) conditions.push(filtersWhere);
+  }
+  return { conditions, facetVisibilityScope };
+}
+
 export const readProcs = {
   countByProfile: workspaceProcedure
     .output(
@@ -163,6 +579,24 @@ export const readProcs = {
         total: byProfile.reduce((sum, r) => sum + r.count, 0),
         byProfile,
       };
+    }),
+
+  /**
+   * How many things `list` would page through for the same filters, with no
+   * row read: the badge door (Hub `GET /entities/counts`). The SAME WHERE as
+   * `list` (`entityListConditions`: the read floor, the lens, the request
+   * grant, every filter), so it never counts a row the caller cannot list.
+   */
+  count: podProcedure
+    .input(entityListCountInput)
+    .output(z.object({ total: z.number().int() }))
+    .query(async ({ input, ctx }) => {
+      const { conditions } = await entityListConditions(input, ctx);
+      const [row] = await db
+        .select({ count: drizzleSql<number>`count(*)::int` })
+        .from(entities)
+        .where(and(...conditions));
+      return { total: row?.count ?? 0 };
     }),
 
   /**
@@ -271,439 +705,48 @@ export const readProcs = {
         })),
       };
     }),
-  list: podProcedure
-    .input(
-      paginatedInput.extend({
-        profileSlug: z.string().optional(),
-        /** When true and profileSlug is set, also return entities of child profiles.
-         *  e.g. profileSlug='person' + includeDescendants=true → returns person + contact + any custom children. */
-        includeDescendants: z.boolean().optional().default(false),
-        /** When true, only return global entities */
-        globalOnly: z.boolean().optional().default(false),
-        /**
-         * PRODUCT DECISION (scoped default, 2026-06-15): when a workspace is
-         * active, the list returns ONLY that workspace's entities — pod-wide
-         * (workspaceId IS NULL) rows are NOT mixed in, so a focused workspace
-         * lens no longer bleeds pod-wide notes/captures. Defaults to `false`;
-         * an EXPLICITLY pod-scoped/global view (the CRM's pod-wide person/company
-         * reads, the user-floor Hub endpoints) passes `includePodWide: true` to
-         * restore the union (this workspace's rows OR pod-wide globals). No data
-         * is migrated. Ignored for `globalOnly` and workspace-less callers (those
-         * already return pod-wide-only / the full user floor).
-         */
-        //
-        // POD-SCOPE KINDS (FX-B1): omitted is NOT false. A list filtered to a
-        // pod-scope kind (`profileSlug` naming a kind with entityScope 'pod',
-        // e.g. person/company/task) or to a role (`facetSlug`) includes that
-        // kind's pod-wide rows in a workspace lens — a pod-scope kind is by
-        // definition visible in every space. Pass `false` explicitly for
-        // stamped-only rows. Unfiltered lists keep the scoped default.
-        includePodWide: z.boolean().optional(),
-        /**
-         * Explicit list lens. `undefined` falls back to ctx.workspaceId for
-         * backwards compatibility; `null` returns the caller's pod-wide rows.
-         */
-        workspaceId: z.string().uuid().nullable().optional(),
-        /**
-         * Project LENS (project-centric-scope) — narrow to one project's data.
-         * In the INPUT (not a header) so it lands in the React Query key and the
-         * cache separates per project. A lens only narrows: access is enforced by
-         * the floor (`entityWriteVisibleWhere`, which already grants project members);
-         * a forged id can never widen.
-         */
-        projectId: z.string().uuid().optional(),
-        /**
-         * The lens model's "this space × this project" (BRIEF-lens-model):
-         * with `projectId` AND a workspace lens, keep the WORKSPACE scope and
-         * narrow it by the project, instead of replacing it with the user floor
-         * (the project across every space). Opt-in so every existing caller
-         * (Hub/MCP/IS project reads) keeps the project-across-spaces answer.
-         * Ignored without `projectId` or without a workspace lens.
-         */
-        projectWithinWorkspace: z.boolean().optional(),
-        /**
-         * "Not in a project" — only the things filed into NO live project
-         * the caller can see (`notInAnyProjectWhere`), the other half of
-         * `projectId`. Narrowed only by an EXPLICIT `workspaceId` — the
-         * active-space header is ignored, so with none it is the user floor,
-         * exactly what `countWithoutProject` counts. Giving it with
-         * `projectId` is a contradiction and a 400.
-         */
-        withoutProject: z.boolean().optional(),
-        /** Filter to entities materialized from a specific proposal (provenance). */
-        sourceProposalId: z.string().uuid().optional(),
-        /**
-         * Facet filter (Kind + Facets): only return entities carrying a live
-         * facet of this role-profile. Resolved to `facetProfileId` via slug
-         * lookup when only the slug is given; `facetProfileId` wins if both
-         * are provided.
-         */
-        facetSlug: z.string().optional(),
-        facetProfileId: z.string().uuid().optional(),
-        /**
-         * Kind + Facets, opt-in rich annotation. Default `false` keeps the
-         * response byte-identical to today's: `facetSlugs` only. Set `true` to
-         * ALSO get `facets` — each live facet's overlay `properties`/`status`
-         * beside its slug — for a list page that must read a facet property
-         * (e.g. the CRM's `leadStage: "prospect"`, invisible in a slug alone).
-         * Costs the same ONE batched query under the SAME visibility lens; it
-         * only widens the projection, so it is never an N+1.
-         */
-        includeFacets: z.boolean().optional().default(false),
-        /**
-         * CREATION-DATE WINDOW — half-open `[createdAfter, createdBefore)`.
-         *
-         * `createdAfter` is INCLUSIVE (`>=`) and `createdBefore` is EXCLUSIVE
-         * (`<`), so consecutive windows TILE: a week boundary belongs to
-         * exactly one of the two weeks, never both and never neither. Either
-         * bound may be given alone (an open-ended window).
-         *
-         * WHY IT LIVES IN SQL, not in the client. Without it, "the knowledge I
-         * captured this week, by kind" cannot be asked in one query: a caller
-         * must page the whole descending list and filter locally, which SILENTLY
-         * UNDER-REPORTS the moment the pod holds more than `limit` newer rows —
-         * the same failure `owed-outputs.ts` explicitly refused to ship. It also
-         * fixes `total`, which is computed from these same conditions.
-         *
-         * NOT NAMED `since`. That token already means REPLAY CURSOR in six
-         * places in this codebase; a third meaning for the same word on a read
-         * door is how two different questions end up sharing one param.
-         *
-         * `z.coerce.date()` so an ISO-8601 string over the wire (tRPC httpLink,
-         * the Hub forwarder, MCP) and a real `Date` from a typed caller both
-         * arrive as a `Date` — the type Drizzle binds against a `timestamp`
-         * column. An unparseable string is a Zod 400, never a silent `NaN` that
-         * would compare false against every row.
-         */
-        createdAfter: z.coerce.date().optional(),
-        createdBefore: z.coerce.date().optional(),
-        /**
-         * Sort, applied in SQL BEFORE limit/offset (see `entity-list-sort.ts`):
-         * page 2 continues page 1 in this order. Omitted = newest created first.
-         */
-        orderBy: entityListOrderBySchema.optional(),
-        /**
-         * LAST-INTERACTION WINDOW — "who haven't I spoken to in a month" =
-         * `lastInteractionBefore: <now-30d>` + `includeNever: true`. Half-open
-         * like the creation window; `includeNever` admits the never-contacted.
-         * One rule for every door: `lastInteractionWindowWhere`.
-         */
-        ...lastInteractionWindowFields,
-        /**
-         * Column and property filters (APP-ACCESS plan §3 R2): the view filter
-         * grammar, at most 10 clauses, ANDed after the read floor so they
-         * only narrow. A `properties.<slug>` clause needs `profileSlug`
-         * naming a kind that declares it; a secret property is refused
-         * (`entityListFiltersWhere`).
-         */
-        filters: EntityListFiltersSchema.optional(),
-      })
-    )
-    .query(async ({ input, ctx }) => {
-      // Scoped-by-default: with an active workspace and includePodWide=false,
-      // return ONLY that workspace's rows. includePodWide=true restores the
-      // legacy "workspace OR pod-wide globals" union. globalOnly / workspace-less
-      // callers are unaffected (they already resolve to pod-wide-only below).
-      //
-      // Role-as-lens (Phase 2): when filtering by facetSlug/facetProfileId,
-      // masters are often pod-wide (entityScope pod) with a role hat. Default
-      // includePodWide=true so "list leads in CRM" returns pod-wide persons
-      // wearing `lead`, not an empty page. Explicit includePodWide:false still
-      // wins for callers that want workspace-only rows.
-      //
-      // Pod-scope kind (FX-B1): `profileSlug` naming a kind whose entityScope
-      // is 'pod' unions its pod-wide rows by default too — those rows ARE the
-      // kind's home, so a workspace-lensed People/contacts read must not drop
-      // them. Resolved once here and reused by the slug branch below.
-      const slugProfiles = input.profileSlug
-        ? await assertKnownProfileSlug(await getDb(), input.profileSlug)
-        : null;
-      // A slug naming a ROLE is a facet filter (routed to the facet EXISTS
-      // below), so it takes the facet default: widened, like facetSlug.
-      const podScopeKindFilter =
-        slugProfiles?.some(
-          (p) => p.profileKind === "role" || p.entityScope === "pod"
-        ) ?? false;
-      const includePodWideEffective =
-        input.includePodWide === true ||
-        (input.includePodWide === undefined &&
-          (podScopeKindFilter ||
-            Boolean(input.facetSlug || input.facetProfileId)));
-      // An ABSENT header (`ctx.workspaceId` null — every Hub/MCP forwarder that
-      // was given no lens) is "no lens", NOT the explicit pod-wide-only `null`
-      // `resolveFacetVisibilityScope` reserves for `input.workspaceId: null`.
-      // Passing it through floored the FACET half at base-only facets while the
-      // entity half used the full user floor, so every workspace-lensed role
-      // (grp-interrogation in Foundation) vanished from an unlensed
-      // get_entities(facetSlug) and its rows lost their facetSlugs (X1).
-      //
-      // "Not in a project" is an inbox over EVERYTHING the caller can read:
-      // only an explicit `workspaceId` narrows it, never the active-space
-      // header (relay sends it on every request, the desktop through its
-      // workspace link) — the list must open exactly what
-      // `countWithoutProject` counted.
-      const lensWorkspaceId =
-        input.workspaceId !== undefined
-          ? input.workspaceId
-          : input.withoutProject
-            ? undefined
-            : (ctx.workspaceId ?? undefined);
-      // Space × project: the project narrows THIS workspace (never replaces it).
-      const projectReplacesScope =
-        !!input.projectId &&
-        !(input.projectWithinWorkspace === true && lensWorkspaceId);
-      const facetVisibilityScope = await resolveFacetVisibilityScope(
-        ctx.userId,
-        projectReplacesScope ? undefined : lensWorkspaceId
-      );
-      // The scope rule (unified, floor-first):
-      //   • PROJECT lens → the full user floor (incl. the project-membership
-      //     branch, so a member sees the project ACROSS workspaces); the
-      //     `projectLensWhere` narrow below restricts to that project.
-      //   • EXPLICIT globals-only (`globalOnly`, or an explicit `workspaceId:
-      //     null`) → pod-wide globals only.
-      //   • a SPECIFIC workspace (input or the active-ws header) → that workspace.
-      //   • NO lens at all (no input workspaceId AND no header) → the USER FLOOR
-      //     (all the user's workspaces + globals), NOT globals-only. This is the
-      //     "no lens = everything you can access" rule and makes `.list` with no
-      //     lens a strict superset of (and the replacement for) `.listAll`.
-      //   • `projectWithinWorkspace` + a workspace lens → that workspace, and the
-      //     project narrow below intersects it (space × project).
-      let workspaceScopeCondition;
-      if (projectReplacesScope) {
-        workspaceScopeCondition = entityReadVisibleWhere(ctx.userId);
-      } else if (input.globalOnly || input.workspaceId === null) {
-        workspaceScopeCondition = entityLensWhere(ctx.userId, null);
-      } else if (lensWorkspaceId) {
-        workspaceScopeCondition = entityLensWhere(ctx.userId, lensWorkspaceId, {
-          includePodWide: includePodWideEffective,
-        });
-      } else {
-        workspaceScopeCondition = entityReadVisibleWhere(ctx.userId);
-      }
-      // Visibility is enforced at QUERY level — `list` is a `podProcedure`, so there
-      // is NO procedure-level workspace gate. `workspaceScopeCondition` delegates to
-      // `entityLensWhere`/`entityWriteVisibleWhere`, which restrict rows to the user floor
-      // (workspace membership + pod-personal + project membership). `userId` is a
-      // security predicate there, not mere attribution.
-      // THE listing rule (D8 probe rows + B5 demo rows) — still readable by
-      // id. The project lens is the demo toggle: lensed, demo rows show.
-      const conditions: any[] = [
-        isNull(entities.deletedAt),
-        listableEntityWhere({ projectLens: input.projectId }),
-      ];
+  list: podProcedure.input(entityListInput).query(async ({ input, ctx }) => {
+    const { conditions, facetVisibilityScope } = await entityListConditions(
+      input,
+      ctx
+    );
 
-      if (input.sourceProposalId) {
-        conditions.push(eq(entities.sourceProposalId, input.sourceProposalId));
-      }
+    const results = await db.query.entities.findMany({
+      where: and(...conditions),
+      orderBy: entityListOrderBySql(input.orderBy),
+      limit: input.limit + 1,
+      offset: input.offset,
+    });
 
-      // Whose status a `status` / `statusCategory` filter reads: set below
-      // when `profileSlug` names a role (its facet holds the status).
-      let statusSubject: StatusFilterSubject | undefined;
-      if (input.profileSlug) {
-        const database = await getDb();
+    const totalRow = await db
+      .select({ count: drizzleSql<number>`count(*)::int` })
+      .from(entities)
+      .where(and(...conditions));
+    const total = totalRow[0]?.count ?? 0;
 
-        // Kind + Facets: a profileSlug can now name either a primary `kind`
-        // (entities carry it as their `type`/profileId) or an attachable
-        // `role` (entities carry it as a live facet). `convertToFacet` flips
-        // profile_kind in place — same slug — so a slug that filtered by
-        // `entities.type` before conversion must resolve to the SAME entities
-        // via the facet-EXISTS after. Resolve ALL rows for the slug (a slug
-        // can be carried by a system row AND a workspace-scope twin — the
-        // legacy text match was row-blind, so the role routing must OR every
-        // role row's id or entities faceted on the twin vanish).
-        //
-        // Resolved through the ONE slug lookup (`profileSlugRows`) the scope
-        // predicate uses, then asserted non-empty: a slug naming no profile at
-        // all would otherwise fall through to the row-blind `entities.type`
-        // match, return `[]`, and be indistinguishable from a genuinely empty
-        // list (the `crm-lead`-against-a-`lead`-workspace bug).
-        // Resolved above (the pod-scope default needs it before the lens).
-        const roleProfileIds = slugProfiles!
-          .filter((p) => p.profileKind === "role")
-          .map((p) => p.id);
-        // The old `slugProfiles.length === 0 ||` disjunct is gone: the assert
-        // above guarantees at least one row, so the zero-row fallback here is
-        // unreachable. A slug carrying ONLY role rows now correctly yields no
-        // kind branch instead of an `entities.type` match that never hits.
-        const hasKindRow = slugProfiles!.some((p) => p.profileKind !== "role");
+    // Kind + Facets annotation. The opt-in branch loads the rich rows (slug +
+    // overlay) instead of slugs-only — same single batched query, same lens.
+    // Unset/false takes the untouched default path.
+    const annotated = input.includeFacets
+      ? await toApiEntitiesWithFacetRows(results, facetVisibilityScope)
+      : await toApiEntitiesWithFacets(results, facetVisibilityScope);
 
-        const slugBranches: any[] = [];
-        let kindBranch: SQL | undefined;
-        if (roleProfileIds.length > 0) {
-          // Role rows: match entities carrying a live facet, via the same
-          // one-door EXISTS the `facetSlug` filter uses.
-          slugBranches.push(
-            facetRoleExists(database, roleProfileIds, facetVisibilityScope)
-          );
-        }
-        if (hasKindRow) {
-          // Kind rows (default / unconverted): match by primary type, with
-          // optional descendant expansion over the kind hierarchy.
-          const profileService = new ProfileResolutionService(database);
-          let profileSlugs = [input.profileSlug];
-          if (input.includeDescendants) {
-            const descendants = await profileService.getDescendantSlugs(
-              input.profileSlug,
-              ctx.workspaceId ?? undefined
-            );
-            profileSlugs = [input.profileSlug, ...descendants];
-          }
+    const { items, pagination } = buildPaginatedResponse(
+      annotated,
+      input,
+      total
+    );
 
-          // Use inArray for multiple slugs, eq for single (simpler query plan)
-          kindBranch =
-            profileSlugs.length === 1
-              ? eq(entities.type, profileSlugs[0])
-              : inArray(entities.type, profileSlugs);
-          slugBranches.push(kindBranch);
-        }
-        conditions.push(
-          slugBranches.length === 1 ? slugBranches[0] : or(...slugBranches)
-        );
-        // A role's status is its facet's, read under the same lens as the
-        // facet EXISTS above; a kind twin's rows keep the entity column.
-        if (roleProfileIds.length > 0) {
-          statusSubject = {
-            roleProfileIds,
-            facetScope: facetVisibilityScope,
-            ...(kindBranch ? { kindScope: kindBranch } : {}),
-          };
-        }
-
-        // Pod-default and workspace-scoped profiles share the same read filter
-        // (workspaceScopeCondition, computed above): workspace-only by default,
-        // or workspace OR pod-wide globals when includePodWide is set.
-        conditions.push(workspaceScopeCondition);
-      } else {
-        // No profile filter — same workspace scoping.
-        conditions.push(workspaceScopeCondition);
-      }
-
-      // Project lens (project-centric-scope): narrow to the selected project's
-      // data on top of the workspace scope. ANDed with the floor above, so it
-      // can only narrow — never widen. Omitted when no project is selected.
-      if (input.projectId) {
-        conditions.push(projectLensWhere(entities.id, input.projectId));
-      }
-      if (input.withoutProject) {
-        if (input.projectId) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "withoutProject and projectId contradict each other — ask for one project or for the things in none",
-          });
-        }
-        conditions.push(notInAnyProjectWhere(entities.id, ctx.userId));
-      }
-
-      // Facet filter (Kind + Facets): narrow to entities carrying a live
-      // facet of the given role-profile, visible under the same lens as the
-      // entity list itself.
-      if (input.facetSlug || input.facetProfileId) {
-        // Same multi-row rule as the profileSlug branch above: one slug can
-        // be carried by several profile rows (system + workspace twins), and
-        // a facet may sit on ANY of them — match every row's id, never a
-        // findFirst pick.
-        //
-        // FAIL CLOSED on an unknown `facetSlug` — same door as the
-        // `profileSlug` branch above. This used to push `false` and return an
-        // empty page, which is exactly the silent-empty this workstream
-        // exists to kill: "this pod has no such role" read as "no rows".
-        const facetProfileIds = input.facetProfileId
-          ? [input.facetProfileId]
-          : (await assertKnownProfileSlug(db, input.facetSlug!)).map(
-              (p) => p.id
-            );
-        conditions.push(
-          facetRoleExists(db, facetProfileIds, facetVisibilityScope)
-        );
-      }
-
-      // CREATION-DATE WINDOW. Pushed into SQL so it narrows BOTH the page and
-      // the `count(*)` below — a post-filter would leave `total` describing a
-      // different population than `items`, which is a lie a paginator cannot
-      // recover from.
-      //
-      // An INVERTED window is a 400, never an empty page. `createdAfter` later
-      // than `createdBefore` matches nothing, and "no rows" is indistinguishable
-      // from "this pod holds nothing for that week" — exactly the silent-empty
-      // this door already fails closed on for an unknown `profileSlug`.
-      if (
-        input.createdAfter &&
-        input.createdBefore &&
-        input.createdAfter.getTime() > input.createdBefore.getTime()
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "createdAfter must be earlier than createdBefore — that window is inverted and can never match a row",
-        });
-      }
-      if (input.createdAfter) {
-        conditions.push(gte(entities.createdAt, input.createdAfter));
-      }
-      if (input.createdBefore) {
-        conditions.push(lt(entities.createdAt, input.createdBefore));
-      }
-      const interactionWindow = lastInteractionWindowWhere(input);
-      if ("error" in interactionWindow) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: interactionWindow.error,
-        });
-      }
-      if (interactionWindow.where) conditions.push(interactionWindow.where);
-
-      // Filters narrow: ANDed with the floor above, never ORed with it.
-      if (input.filters && input.filters.length > 0) {
-        const filtersWhere = await entityListFiltersWhere({
-          filters: input.filters,
-          profileSlug: input.profileSlug,
-          kindProfileIds: slugProfiles
-            ?.filter((p) => p.profileKind !== "role")
-            .map((p) => p.id),
-          workspaceId: lensWorkspaceId,
-          statusSubject,
-        });
-        if (filtersWhere) conditions.push(filtersWhere);
-      }
-
-      const results = await db.query.entities.findMany({
-        where: and(...conditions),
-        orderBy: entityListOrderBySql(input.orderBy),
-        limit: input.limit + 1,
-        offset: input.offset,
-      });
-
-      const totalRow = await db
-        .select({ count: drizzleSql<number>`count(*)::int` })
-        .from(entities)
-        .where(and(...conditions));
-      const total = totalRow[0]?.count ?? 0;
-
-      // Kind + Facets annotation. The opt-in branch loads the rich rows (slug +
-      // overlay) instead of slugs-only — same single batched query, same lens.
-      // Unset/false takes the untouched default path.
-      const annotated = input.includeFacets
-        ? await toApiEntitiesWithFacetRows(results, facetVisibilityScope)
-        : await toApiEntitiesWithFacets(results, facetVisibilityScope);
-
-      const { items, pagination } = buildPaginatedResponse(
-        annotated,
-        input,
-        total
-      );
-
-      return {
-        items,
-        pagination,
-        total,
-        /** @deprecated Use `items` instead */
-        entities: items,
-        /** @deprecated Use `pagination.hasMore` instead */
-        hasMore: pagination.hasMore,
-      };
-    }),
+    return {
+      items,
+      pagination,
+      total,
+      /** @deprecated Use `items` instead */
+      entities: items,
+      /** @deprecated Use `pagination.hasMore` instead */
+      hasMore: pagination.hasMore,
+    };
+  }),
 
   /**
    * List global entities (no workspace required)

@@ -129,6 +129,7 @@ import {
   type LandedNeedSignalInput,
   type PendingAppRequestSignalInput,
   type PendingKeyRequestSignalInput,
+  type OpenAccessWidenSignalInput,
   type PendingIssuerSignalInput,
   type Signal,
   type ConvertibleGoalsSignalInput,
@@ -136,11 +137,13 @@ import {
   type StatusBanner,
 } from "../services/signals/needs-you-union.js";
 import {
+  ACCESS_REQUEST_SCAN_LIMIT,
   listPendingAppRequests,
   listPendingKeyRequests,
   listPendingIssuers,
   podAdminCheck,
 } from "../services/signals/access-requests.js";
+import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
 import { listBrokenConnections } from "../services/signals/broken-connections.js";
 import { listLandedNeedsPerson } from "../services/signals/landed-needs.js";
 import { listOpenSpaceInvites } from "../services/signals/space-invites.js";
@@ -648,13 +651,32 @@ async function readAttention(
           ? await listPendingAppRequests({ isAdmin })
           : { rows: [], truncated: false }
     ),
+    // The person's own key requests, and (Access P3) the open requests to
+    // widen an existing key they decide: their own keys, every key for a pod
+    // admin. One half: both are asks about a key.
     half(
       "key-requests",
-      { rows: [] as PendingKeyRequestSignalInput[], truncated: false },
-      async () =>
-        readsAccess
-          ? await listPendingKeyRequests({ personUserId: userId })
-          : { rows: [], truncated: false }
+      {
+        rows: [] as PendingKeyRequestSignalInput[],
+        widen: [] as OpenAccessWidenSignalInput[],
+        truncated: false,
+      },
+      async () => {
+        if (!readsAccess) return { rows: [], widen: [], truncated: false };
+        const [keys, widen] = await Promise.all([
+          listPendingKeyRequests({ personUserId: userId }),
+          listOpenAccessRequestRows({
+            viewerId: userId,
+            isAdmin,
+            limit: ACCESS_REQUEST_SCAN_LIMIT + 1,
+          }),
+        ]);
+        return {
+          rows: keys.rows,
+          widen: widen.slice(0, ACCESS_REQUEST_SCAN_LIMIT),
+          truncated: keys.truncated || widen.length > ACCESS_REQUEST_SCAN_LIMIT,
+        };
+      }
     ),
     // The person's own tools that need a sign-in again: the pod's connection
     // health (`secrets.connection_state`), read for its owner on the same
@@ -700,13 +722,23 @@ async function readAttention(
   ]);
 
   const allNotifications = notifs.value;
-  // Containers, cluster session names — through the session READ floor.
-  const [containers, clusterSessions] = await Promise.all([
+  // Containers, cluster session names — through the session READ floor —
+  // and the clusters' open-PR fact: each needs only the halves above.
+  // Sessions that hold an open PR: a cluster filed in one blocks it (owed
+  // slots carry the fact from the same read). Answered by the one read above
+  // (the clusters' sessions are the classified rows'). Unmeasured stays
+  // `undefined`, and a failed read is a named failure, never "no open PR".
+  const [containers, clusterSessions, openPrSessions] = await Promise.all([
     settle("notifications", new Map<string, NotificationContainer>(), () =>
       resolveNotificationContainers(allNotifications, reader)
     ),
     settle("proposals", new Map(), () =>
       readClusterSessions(groups.value.groups, reader)
+    ),
+    settle("proposals", new Set<string>(), () =>
+      openPr.read(
+        groups.value.groups.flatMap((g) => (g.sessionId ? [g.sessionId] : []))
+      )
     ),
   ]);
   const notifications = allNotifications.filter((r) =>
@@ -725,16 +757,6 @@ async function readAttention(
       sessionsWithOwedSlot(userId, pointerIds)
     ),
   ]);
-
-  // Sessions that hold an open PR: a cluster filed in one blocks it (owed
-  // slots carry the fact from the same read). Answered by the one read above
-  // (the clusters' sessions are the classified rows'). Unmeasured stays
-  // `undefined`, and a failed read is a named failure, never "no open PR".
-  const openPrSessions = await settle("proposals", new Set<string>(), () =>
-    openPr.read(
-      groups.value.groups.flatMap((g) => (g.sessionId ? [g.sessionId] : []))
-    )
-  );
 
   const draftAsks = drafts.value as {
     slots: OwedSlotSignalInput[];
@@ -759,6 +781,7 @@ async function readAttention(
       issuers: issuers.value.rows,
       applications: appRequests.value.rows,
       keys: keyRequestRows.value.rows,
+      widen: keyRequestRows.value.widen,
       connections: brokenConnections.value.rows,
       landed: landedNeeds.value.rows,
     },
@@ -1736,6 +1759,7 @@ function narrowAttention(
             issuers: [],
             applications: [],
             keys: [],
+            widen: [],
             connections: [],
             landed: [],
           },

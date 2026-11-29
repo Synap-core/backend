@@ -59,6 +59,19 @@ async function executeTemplateApplyApproval({
     return { success: true, alreadyApproved: true };
   }
 
+  // A space update filed through the package-updates door applies the version
+  // its card shows, or nothing (`assertFiledSpaceUpdateCurrent`).
+  if (inner.operation === "template_update" && typeof inner.id === "string") {
+    const { PACKAGE_UPDATES_VIA, assertFiledSpaceUpdateCurrent } =
+      await import("../../../services/package-updates/apply-whole.js");
+    if (inner.via === PACKAGE_UPDATES_VIA)
+      await assertFiledSpaceUpdateCurrent({
+        slug: String(inner.packageSlug ?? ""),
+        workspaceId: inner.id,
+        updatePreview: inner.updatePreview,
+      });
+  }
+
   const { applyTemplate } =
     await import("../../../services/template-apply/index.js");
 

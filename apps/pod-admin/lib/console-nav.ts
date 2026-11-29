@@ -46,7 +46,8 @@ export type NavIconName =
   | "RefreshCw"
   | "ScrollText"
   | "Bug"
-  | "SlidersHorizontal";
+  | "SlidersHorizontal"
+  | "LockKeyhole";
 
 /**
  * A URL that used to be this page. Emitted as a temporary (307) redirect: 308s
@@ -231,6 +232,15 @@ export const CONSOLE_NAV = [
     id: "access",
     label: "Access",
     items: [
+      {
+        // Who can do what (Access P4, design 8a6437cb §4A): every holder ×
+        // every area, and "who can … ?"; its cells open each holder's Change.
+        id: "whoCan",
+        href: "/access",
+        label: "Who can do what",
+        icon: "LockKeyhole",
+        audience: "admin",
+      },
       {
         id: "agents",
         href: "/agents",
@@ -497,6 +507,27 @@ export function computerHref(id: string): string {
  */
 export function agentHref(id: string): string {
   return `${navHref("agents")}/${encodeURIComponent(id)}`;
+}
+
+/**
+ * The Intelligence page's tabs (`?section=`; Your AI is the default). The pod
+ * links the Your AI tab in its "Synap AI is not connected" refusal
+ * (@synap/api `SYNAP_AI_CONSOLE_PATH`): keep them equal.
+ */
+export type IntelligenceSection = "your-ai" | "models" | "service";
+
+export function intelligenceHref(section?: IntelligenceSection): string {
+  return navHref("intelligence", section ? { section } : undefined);
+}
+
+/** One AI provider's page, keyed by its `providerId`. */
+export function aiProviderHref(providerId: string): string {
+  return `${navHref("intelligence")}/providers/${encodeURIComponent(providerId)}`;
+}
+
+/** One registered AI service's page, keyed by its row id. */
+export function aiServiceHref(id: string): string {
+  return `${navHref("intelligence")}/services/${encodeURIComponent(id)}`;
 }
 
 /**

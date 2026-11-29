@@ -11,6 +11,16 @@ import type { ProposalToolRun } from "./capability-run.js";
 import type { CompositeViewType } from "../renderables/views.js";
 export { isLikelyUUID };
 
+/**
+ * How the pod answered one step of "Approve the plan"
+ * (`proposals.approveSession`, each item's `outcome`): `applied`, `queued`
+ * (a large plan handed to the background job), `failed` (refused, or it
+ * threw: the step stays pending) or `not_attempted` (an earlier step did not
+ * apply, or is still being applied). The ONE spelling the router, headless
+ * and the vocabulary read.
+ */
+export type PlanStepOutcome = "applied" | "queued" | "failed" | "not_attempted";
+
 // Governance grant-option derivation (pure, browser-safe) — the SSOT the
 // GovernanceMenu consumes. Was authored but never re-exported from the barrel,
 // so `@synap-core/types` didn't provide `deriveGovernanceGrantOptions` at the

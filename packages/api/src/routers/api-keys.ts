@@ -20,7 +20,6 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { integrationKindSchema } from "@synap-core/types";
 import { isAllowedConnectRedirectUri } from "@synap-core/types/external-connect";
-import { isAppPublicId } from "@synap-core/types/membrane";
 import { API_KEY_SCOPES, isPrivilegedMintScope } from "@synap/database/schema";
 import {
   db,
@@ -32,8 +31,6 @@ import {
   EventRepository,
   ApiKeyRepository,
   GrantRepository,
-  GrantRoleRepository,
-  isNull,
   type KeyReach,
   sql,
 } from "@synap/database";
@@ -49,12 +46,10 @@ import {
   pinGrantToWorkspace,
   FULL_ACCESS_GRANT_LABEL,
   attachGrantOrRevoke,
-  clipHostedAgentGrants,
   type GrantInput,
 } from "../services/key-grant.js";
 import {
   apiKeys,
-  grants,
   workspaceMembers,
   mcpConnectCodes,
   users,
@@ -93,6 +88,7 @@ import {
 import { OAuthError } from "./oauth/protocol.js";
 import { CIMD_MAX_BYTES } from "./oauth/client-metadata.js";
 import { readKeyDetail } from "../services/key-detail.js";
+import { replaceKeyGrants } from "../services/key-grant-change.js";
 import { logOAuthRefusal } from "./oauth/refusal-log.js";
 import { isPodAdminOrigin } from "../utils/pod-admin-origin.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
@@ -803,9 +799,13 @@ export const apiKeysRouter = router({
    * request (`resolveKeyIdentity`), so a narrowing refuses the next call.
    *
    * Signed-in session only: a key cannot reshape its own access, and a
-   * proposal replay (no session) cannot reach it. Owner = the key's holder or
-   * the person an agent-held key acts for (the keys `list` shows). An app's
-   * key is changed on the app's page, where its approved requests live.
+   * proposal replay (no session) cannot reach it. Who: the key's holder, the
+   * person an agent-held key acts for (the keys `list` shows), or a pod admin
+   * (owner or admin of the pod, `isPodAdmin`) for any key on the pod — the
+   * founder's decision 2 of 29 Nov 2026 ("owner & all admins can do all for
+   * now"), so a computer's or another member's agent key is widened from pod
+   * admin. An app's key is changed on the app's page, where its approved
+   * requests live.
    */
   setGrants: credentialProcedure
     .input(presenceInput)
@@ -822,97 +822,15 @@ export const apiKeysRouter = router({
           message: "Change a key's access while signed in.",
         });
       }
-      const key = await db.query.apiKeys.findFirst({
-        where: eq(apiKeys.id, input.keyId),
+      // The one writer (`services/key-grant-change.ts`), shared with
+      // `access.change`: who may change it, what it may hold, the clip.
+      const { keyId } = await replaceKeyGrants({
+        keyId: input.keyId,
+        grants: input.grants,
+        actorId: ctx.userId,
       });
-      if (
-        !key ||
-        (key.userId !== ctx.userId && key.linkedUserId !== ctx.userId)
-      ) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "API key not found",
-        });
-      }
-      if (
-        !key.isActive ||
-        key.revokedAt ||
-        (key.expiresAt && key.expiresAt.getTime() <= Date.now())
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "This key no longer works — there is nothing to change.",
-        });
-      }
-      const [appGrant] = await db
-        .select({ clientId: grants.clientId })
-        .from(grants)
-        .where(and(eq(grants.apiKeyId, key.id), isNull(grants.revokedAt)))
-        .limit(1);
-      if (isAppPublicId(appGrant?.clientId)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "This key belongs to an app — change its access on the app's page.",
-        });
-      }
-      for (const grant of input.grants) {
-        assertGrantInput(grant);
-        if (
-          grant.roleId &&
-          !(await new GrantRoleRepository(db).findOwned(
-            ctx.userId,
-            grant.roleId
-          ))
-        ) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "That role is not one of yours.",
-          });
-        }
-      }
-
-      await new GrantRepository(db).attachMany(
-        input.grants.map((grant) => ({
-          apiKeyId: key.id,
-          principalUserId: key.userId,
-          onBehalfOf: key.linkedUserId ?? key.userId,
-          permissions: grant.permissions,
-          workspaceIds: grant.workspaceIds ?? null,
-          projectIds: grant.projectIds ?? null,
-          entityIds: grant.entityIds ?? null,
-          expiresAt: key.expiresAt ?? null,
-          label: grant.label ?? null,
-          roleId: grant.roleId ?? null,
-          createdBy: ctx.userId,
-        }))
-      );
-      // A hosted agent's key stays within its computer; a computer's change
-      // re-clips the agents it hosts (MACHINE-IDENTITY-PLAN §2c).
-      await clipHostedAgentGrants(key.userId, ctx.userId);
-
-      auditLog({
-        subjectType: "apiKey",
-        action: "update",
-        phase: "completed",
-        subjectId: key.id,
-        userId: ctx.userId,
-        data: {
-          grants: input.grants.map((g) => ({
-            permissions: g.permissions,
-            workspaceIds: g.workspaceIds ?? null,
-          })),
-        },
-      });
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "update",
-        subjectId: key.id,
-        userId: ctx.userId,
-      });
-
-      const reach = await loadKeyReach([key.id]);
-      return { status: "updated" as const, ...reach(key.id) };
+      const reach = await loadKeyReach([keyId]);
+      return { status: "updated" as const, ...reach(keyId) };
     }),
 
   /**
@@ -952,8 +870,9 @@ export const apiKeysRouter = router({
         /** How the ADDED agents' writes land (0394); omitted = ask-first. A reconnect keeps its own (D6). */
         agentWriteMode: z.enum(AGENT_WRITE_MODES).nullish(),
         /**
-         * Per row (0395): add, reconnect ONE agent of the reused computer, or
-         * skip. Omitted (an older surface): the pod's recommendation by evidence.
+         * Per row (0395): add, reconnect ONE agent of the reused computer,
+         * move the person's agent that runs on no computer here, or skip.
+         * Omitted (an older surface): the pod's recommendation by evidence.
          */
         agentActions: z
           .array(
@@ -964,7 +883,7 @@ export const apiKeysRouter = router({
                 .refine(isAgentRoleSlug, "a job slug: a-z, 0-9 and dashes")
                 .nullish(),
               roleLabel: z.string().trim().min(1).max(80).nullish(),
-              action: z.enum(["add", "reconnect", "skip"]),
+              action: z.enum(["add", "reconnect", "move", "skip"]),
               agentId: z.string().min(1).max(64).nullish(),
               writeMode: z.enum(AGENT_WRITE_MODES).nullish(),
             })

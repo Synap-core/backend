@@ -383,6 +383,7 @@ export {
 } from "./utils/seed-refs.js";
 export {
   reconcileWorkspaceFromDefinition,
+  nextWorkspaceCapabilities,
   type ReconcileOptions,
   type ReconcileReport,
   type InstallLayerReport,
@@ -632,6 +633,7 @@ export * from "./projectors/index.js";
 // Export new multi-level permission system
 export * from "./utils/permissions.js";
 export * from "./utils/automation-owner-access.js";
+export * from "./utils/automation-principal.js";
 export * from "./utils/insert-automation.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";

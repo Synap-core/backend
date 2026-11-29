@@ -362,7 +362,12 @@ describe("automation/create approval preserves governed provenance", () => {
     // The status is the door's decision (an approval activates): the
     // executor passes who approved, never a default of its own.
     expect(AUTOMATION_CREATE_BLOCK).toContain(
-      "personApproved: await personIsApproving(ctx, userId)"
+      "const personApproved = await personIsApproving(ctx, userId);"
+    );
+    expect(AUTOMATION_CREATE_BLOCK).toContain("personApproved,");
+    // The same person's approval is the one stamped on the flow (0466).
+    expect(AUTOMATION_CREATE_BLOCK).toContain(
+      "approvedBy: personApproved ? userId : null"
     );
     expect(AUTOMATION_CREATE_BLOCK).not.toMatch(/\?\? "(active|draft)"/);
     expect(AUTOMATION_CREATE_BLOCK).toContain(

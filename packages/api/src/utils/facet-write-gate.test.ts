@@ -21,6 +21,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const POD_ADMIN_WS = "ws-pod-admin";
 
@@ -46,93 +47,100 @@ const h = vi.hoisted(() => ({
   lastQuery: [] as string[],
 }));
 
-vi.mock("@synap/database", () => {
-  // The gate + isPodAdmin only need the SHAPE of eq/and/inArray results, not
-  // real SQL — model them as descriptors the fake `findFirst` reads back.
-  const eq = (col: { _name: string }, value: unknown) => ({
-    col: col._name,
-    value,
-  });
-  const inArray = (col: { _name: string }, values: unknown[]) => ({
-    col: col._name,
-    anyOf: values,
-  });
-  const and = (...parts: unknown[]) => ({ parts });
-  const isNull = (col: { _name: string }) => ({
-    col: col._name,
-    isNull: true,
-  });
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      // The gate + isPodAdmin only need the SHAPE of eq/and/inArray results, not
+      // real SQL — model them as descriptors the fake `findFirst` reads back.
+      const eq = (col: { _name: string }, value: unknown) => ({
+        col: col._name,
+        value,
+      });
+      const inArray = (col: { _name: string }, values: unknown[]) => ({
+        col: col._name,
+        anyOf: values,
+      });
+      const and = (...parts: unknown[]) => ({ parts });
+      const isNull = (col: { _name: string }) => ({
+        col: col._name,
+        isNull: true,
+      });
 
-  type Term = {
-    col: string;
-    value?: unknown;
-    anyOf?: unknown[];
-    parts?: unknown[];
-    isNull?: boolean;
-  };
-  const flatten = (w: unknown): Term[] => {
-    const node = w as Term;
-    if (node.parts) return node.parts.flatMap(flatten);
-    return [node];
-  };
-  const matches = (term: Term | undefined, actual: string) =>
-    term?.anyOf ? term.anyOf.includes(actual) : term?.value === actual;
+      type Term = {
+        col: string;
+        value?: unknown;
+        anyOf?: unknown[];
+        parts?: unknown[];
+        isNull?: boolean;
+      };
+      const flatten = (w: unknown): Term[] => {
+        const node = w as Term;
+        if (node.parts) return node.parts.flatMap(flatten);
+        return [node];
+      };
+      const matches = (term: Term | undefined, actual: string) =>
+        term?.anyOf ? term.anyOf.includes(actual) : term?.value === actual;
 
-  return {
-    eq,
-    and,
-    inArray,
-    isNull,
-    // The workspace branch reads membership through the one door (which maps
-    // an agent to its person); a person's own row answers here.
-    getWorkspaceMembership: async (
-      _db: unknown,
-      workspaceId: string,
-      userId: string
-    ) => {
-      h.lastQuery.push(`workspace_members:${workspaceId}`);
-      const role = h.wsRoles.get(`${workspaceId}:${userId}`);
-      return role ? { role } : null;
-    },
-    db: {
-      query: {
-        workspaces: {
-          // isPodAdmin's first hop: resolve the `pod-admin` system workspace.
-          findFirst: async ({ where }: { where: unknown }) => {
-            const term = flatten(where).find((t) => t.col === "systemSlug");
-            h.lastQuery.push(`workspaces:${String(term?.value)}`);
-            if (term?.value !== "pod-admin") return undefined;
-            // isPodAdmin ANDs `isNull(archivedAt)`: an archived space matches
-            // no row, exactly as Postgres would.
-            const archivedTerm = flatten(where).find(
-              (t) => t.col === "archivedAt"
-            );
-            if (archivedTerm?.isNull && h.podAdminWorkspaceArchived)
-              return undefined;
-            return h.podAdminWorkspaceExists ? { id: POD_ADMIN_WS } : undefined;
+      return {
+        eq,
+        and,
+        inArray,
+        isNull,
+        // The workspace branch reads membership through the one door (which maps
+        // an agent to its person); a person's own row answers here.
+        getWorkspaceMembership: async (
+          _db: unknown,
+          workspaceId: string,
+          userId: string
+        ) => {
+          h.lastQuery.push(`workspace_members:${workspaceId}`);
+          const role = h.wsRoles.get(`${workspaceId}:${userId}`);
+          return role ? { role } : null;
+        },
+        db: {
+          query: {
+            workspaces: {
+              // isPodAdmin's first hop: resolve the `pod-admin` system workspace.
+              findFirst: async ({ where }: { where: unknown }) => {
+                const term = flatten(where).find((t) => t.col === "systemSlug");
+                h.lastQuery.push(`workspaces:${String(term?.value)}`);
+                if (term?.value !== "pod-admin") return undefined;
+                // isPodAdmin ANDs `isNull(archivedAt)`: an archived space matches
+                // no row, exactly as Postgres would.
+                const archivedTerm = flatten(where).find(
+                  (t) => t.col === "archivedAt"
+                );
+                if (archivedTerm?.isNull && h.podAdminWorkspaceArchived)
+                  return undefined;
+                return h.podAdminWorkspaceExists
+                  ? { id: POD_ADMIN_WS }
+                  : undefined;
+              },
+            },
+            workspaceMembers: {
+              findFirst: async ({ where }: { where: unknown }) => {
+                const terms = flatten(where);
+                const userId = terms.find((t) => t.col === "userId")
+                  ?.value as string;
+                const workspaceId = terms.find((t) => t.col === "workspaceId")
+                  ?.value as string;
+                h.lastQuery.push(`workspace_members:${workspaceId}`);
+                const role = h.wsRoles.get(`${workspaceId}:${userId}`);
+                if (!role) return undefined;
+                // isPodAdmin ANDs `inArray(role, ["admin","owner"])` into the query;
+                // honor it, or a pod-admin-workspace *viewer* would falsely pass.
+                const roleTerm = terms.find((t) => t.col === "role");
+                if (roleTerm && !matches(roleTerm, role)) return undefined;
+                return { role };
+              },
+            },
           },
         },
-        workspaceMembers: {
-          findFirst: async ({ where }: { where: unknown }) => {
-            const terms = flatten(where);
-            const userId = terms.find((t) => t.col === "userId")
-              ?.value as string;
-            const workspaceId = terms.find((t) => t.col === "workspaceId")
-              ?.value as string;
-            h.lastQuery.push(`workspace_members:${workspaceId}`);
-            const role = h.wsRoles.get(`${workspaceId}:${userId}`);
-            if (!role) return undefined;
-            // isPodAdmin ANDs `inArray(role, ["admin","owner"])` into the query;
-            // honor it, or a pod-admin-workspace *viewer* would falsely pass.
-            const roleTerm = terms.find((t) => t.col === "role");
-            if (roleTerm && !matches(roleTerm, role)) return undefined;
-            return { role };
-          },
-        },
-      },
-    },
-  };
-});
+      };
+    })()
+  )
+);
 
 vi.mock("@synap/database/schema", () => ({
   workspaces: {

@@ -12,6 +12,7 @@
 
 import { useMemo, type ReactNode } from "react";
 import { Accordion, AccordionItem } from "@heroui/react";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { CopyButton } from "../copy-button";
 import { DISCLOSURE_INDICATOR_PROPS } from "./disclosure";
 
@@ -47,9 +48,15 @@ export function AdvancedPanel({
         key="advanced"
         aria-label="Advanced"
         {...DISCLOSURE_INDICATOR_PROPS}
-        title={
-          <span className="text-[12.5px] text-foreground/65">Advanced</span>
-        }
+        /* Quiet and tight: machine detail is the last thing on a page, never
+           a section the eye stops on (founder, 29 Nov 2026: "too much margin
+           … a smaller text … we don't need it to be seen as much"). */
+        classNames={{
+          ...DISCLOSURE_INDICATOR_PROPS.classNames,
+          trigger: "py-1.5",
+          content: "pt-0 pb-2",
+        }}
+        title={<span className="text-[12px] text-foreground/55">Advanced</span>}
       >
         <div className="flex flex-col gap-4 pb-2">
           {explanation && (
@@ -104,4 +111,16 @@ export function AdvancedPanel({
       </AccordionItem>
     </Accordion>
   );
+}
+
+/**
+ * `AdvancedPanel` for a request under review: ids and raw JSON are for the
+ * person who runs the pod, so a member (a non-technical employee, and an
+ * admin previewing as one) never sees it (founder, 29 Nov 2026). The role is
+ * the console role every page already carries (`useConsoleRole`); outside a
+ * provider it is "member", so the panel stays hidden by default.
+ */
+export function AdminAdvancedPanel(props: Parameters<typeof AdvancedPanel>[0]) {
+  if (useConsoleRole() !== "admin") return null;
+  return <AdvancedPanel {...props} />;
 }

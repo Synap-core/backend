@@ -345,6 +345,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminRevokeClient": "only takes power away",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
+    "agentUsers.move":
+      "only narrows: moves an agent onto one of its person's computers and clips its keys to that computer's reach (never widens a grant); a job given with it is a label, the Job door's (agentUsers.setJob, owner only)",
     "govConfig.revoke": "only takes power away",
     "focusSessions.grantCapability":
       "a tool for ONE session room; an AI's grant routes to a proposal (checkPermissionOrPropose)",
@@ -422,6 +424,26 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     const prefixOf = new Map<string, string>();
     for (const m of root.matchAll(/^ {2}(\w+):\s*(\w+Router)\s*,?\s*$/gm)) {
       prefixOf.set(m[2]!, m[1]!);
+    }
+    // A router mounted INSIDE another router (`access.requests`: `requests:
+    // accessRequestsRouter` in `access.ts`) takes its parent's path.
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const f of FILES.filter((x) => x.path.startsWith("routers/"))) {
+        const parents = [
+          ...f.src.matchAll(/export const (\w+)\s*(?::[^=]+)?=\s*router\(\{/g),
+        ].map((m) => ({ name: m[1]!, at: m.index! }));
+        for (const m of f.src.matchAll(
+          /^ {2}(\w+):\s*(\w+Router)\s*,?\s*$/gm
+        )) {
+          const parent = parents.filter((r) => r.at < m.index!).pop()?.name;
+          const base = parent ? prefixOf.get(parent) : undefined;
+          if (base && !prefixOf.has(m[2]!)) {
+            prefixOf.set(m[2]!, `${base}.${m[1]}`);
+            changed = true;
+          }
+        }
+      }
     }
     const out: Array<{ key: string; path: string | null; body: string }> = [];
     for (const f of FILES.filter((x) => x.path.startsWith("routers/"))) {

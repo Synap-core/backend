@@ -60,6 +60,7 @@ vi.mock("../../../_lib/object/use-reauth", () => ({
 }));
 
 import AgentPage from "../[id]/page";
+import { AgentMoveTaken } from "../../../_lib/object/views/agent-move";
 
 const OWNER = "22222222-2222-4222-8222-222222222222";
 const COMPUTER = "33333333-3333-4333-8333-333333333333";
@@ -170,6 +171,94 @@ describe("/agents/[id] — the agent's page in the console", () => {
   });
 });
 
+// 29 Nov 2026 (no more duplicate agents): its owner moves the SAME agent to
+// another of their computers from its page.
+describe("/agents/[id] — Move to a computer", () => {
+  const asOwner = () => {
+    answer();
+    h.failed.clear();
+    h.answers.set("users.me", { id: OWNER });
+  };
+
+  it("its owner sees where it runs and the computers it can move to", () => {
+    asOwner();
+    h.answers.set("agentUsers.moveTargets", {
+      current: { id: COMPUTER, name: "Build box" },
+      computers: [{ id: OTHER, name: "MacBook-Pro" }],
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(html).toContain('data-testid="agent-move"');
+    expect(text(html)).toContain("Runs on Build box.");
+    expect(text(html)).toContain("Move to a computer");
+  });
+
+  it("a failed read says so with a retry, never 'runs on no computer'", () => {
+    asOwner();
+    h.failed.add("agentUsers.moveTargets");
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page).toContain("Couldn’t read the computers it can move to.");
+    expect(page).not.toContain("Runs on no computer.");
+    h.failed.clear();
+  });
+
+  it("is offered to a pod admin who does not own it (the console is pod-admin only)", () => {
+    answer();
+    h.failed.clear();
+    h.answers.set("agentUsers.moveTargets", {
+      current: null,
+      computers: [{ id: COMPUTER, name: "Build box" }],
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    expect(html).toContain('data-testid="agent-move"');
+    expect(text(html)).toContain("Runs on no computer.");
+  });
+
+  // The founder's dead end (29 Nov 2026): "Retire it" freed nothing, and a
+  // computer-less agent had no Job section. A held place shows the way out.
+  const HOLDER = {
+    id: "77777777-7777-4777-8777-777777777777",
+    name: "Claude Code",
+  };
+  const taken = (mayGiveJob: boolean) =>
+    renderToStaticMarkup(
+      <AgentMoveTaken
+        holder={HOLDER}
+        computerName="MacBook-Pro"
+        mayGiveJob={mayGiveJob}
+        jobLabel=""
+        onJobLabel={() => undefined}
+        pending={false}
+        error={null}
+        onGiveJob={() => undefined}
+      />
+    );
+
+  it("a held place says what frees it, and its owner gives it a job and moves it", () => {
+    const html = taken(true);
+    const page = text(html);
+    expect(page).toContain(
+      "Claude Code already runs on MacBook-Pro in this place. To free it, give one of them a job, or remove one of them."
+    );
+    expect(page).toContain("doesn’t free its place");
+    expect(page).not.toMatch(/retire/i);
+    expect(page).toContain("Its job on MacBook-Pro");
+    expect(page).toContain("Same agent and key: nothing is reconnected.");
+    expect(page).toContain("Give it this job and move it");
+    // Or give the holder a job, on its own page's Job section.
+    expect(html).toContain(`href="/agents/${HOLDER.id}#job"`);
+    expect(page).toContain("Or give Claude Code a job");
+  });
+
+  it("a pod admin who does not own it opens the holder, with no job to give", () => {
+    const html = taken(false);
+    const page = text(html);
+    expect(page).not.toContain("Give it this job and move it");
+    expect(page).not.toContain("Its job on");
+    expect(html).toContain(`href="/agents/${HOLDER.id}"`);
+    expect(page).toContain("Open Claude Code");
+  });
+});
+
 describe("/agents/[id] — What it may do (lane W3)", () => {
   const TOOL = "66666666-6666-4666-8666-666666666666";
   const approval = (over: Record<string, unknown>) => ({
@@ -238,5 +327,69 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
     expect(text(html)).toContain("Its approvals couldn’t be read.");
     expect(text(html)).not.toContain("No approval of its own");
     h.failed.clear();
+  });
+});
+
+// Access in pod admin P1 (design 8a6437cb 2A): the Mac case. Its own limits
+// and key allow See in Agents and tools; its computer holds it at None.
+describe("/agents/[id] — What it can do", () => {
+  const MAC = { kind: "computer", id: COMPUTER, name: "Build box" };
+  const KEY = { kind: "key", id: "k-1", name: "Build worker@Build box" };
+  const none = (area: string) => ({
+    area,
+    level: "none",
+    partial: false,
+    places: [],
+    source: null,
+    clippedBy: null,
+  });
+
+  it("says what its own allows and which computer holds it, as a door", () => {
+    answer();
+    h.answers.set("access.forHolder", {
+      holder: { kind: "agent", id: h.id, name: "Build worker" },
+      state: "limited",
+      sentence: "Reads everything, changes records.",
+      areas: [
+        {
+          area: "records",
+          level: "change",
+          partial: false,
+          places: [{ kind: "unbounded" }],
+          source: KEY,
+          clippedBy: null,
+        },
+        none("content"),
+        none("work"),
+        none("activity"),
+        none("schema"),
+        {
+          area: "agents",
+          level: "none",
+          partial: false,
+          places: [],
+          source: MAC,
+          clippedBy: { source: MAC, wanted: "see" },
+        },
+        none("secrets"),
+      ],
+      where: { anywhere: true, spaces: [], projectIds: [] },
+      lines: [],
+      ceiling: { source: MAC, levels: {} },
+      hosted: null,
+      mayChange: true,
+      changeDoor: "editor",
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    h.answers.delete("access.forHolder");
+    expect(text(html)).toContain("What it can do");
+    expect(text(html)).toContain("its own allows See · held by");
+    expect(html).toContain(`href="/devices/${COMPUTER}"`);
+    expect(text(html)).toContain("Build box’s limit");
+    expect(text(html)).toContain("key: Build worker@Build box");
+    expect(html).toContain(`href="/keys?focus=k-1"`);
+    expect(text(html)).toContain(
+      "Can’t touch: Content, Work, Activity, Schema and Secrets"
+    );
   });
 });
