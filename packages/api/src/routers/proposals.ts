@@ -57,6 +57,7 @@ import {
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { readItemPackRefs } from "@synap-core/types/proposals/item-pack";
+import type { PlanStepOutcome } from "@synap-core/types/proposals";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
   StoredProposalData,
@@ -645,7 +646,7 @@ type ApproveManyItem = {
    * background job, as single approve does), `failed`, or `not_attempted`
    * (an earlier step did not apply, or is still being applied).
    */
-  outcome?: "applied" | "queued" | "failed" | "not_attempted";
+  outcome?: PlanStepOutcome;
   /** The approval was handed to the background job (`applyProposalApproval`). */
   queued?: true;
   error?: string;

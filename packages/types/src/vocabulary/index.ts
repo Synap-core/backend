@@ -81,6 +81,7 @@ import type {
   PullRequestChecks,
   PullRequestState,
 } from "../events/pr-state.js";
+import type { PlanStepOutcome } from "../proposals/index.js";
 
 /**
  * The object-kind identity registry lives in `./object-kinds` and is re-exported
@@ -3941,6 +3942,30 @@ export function resolveDoNotContactRefusal(params: {
   return reason
     ? t("vocabulary.refusal.doNotContact.reason", { name, reason })
     : t("vocabulary.refusal.doNotContact", { name });
+}
+
+/**
+ * The word for ONE step of "Approve the plan", by the pod's answer for it
+ * ({@link PlanStepOutcome}). Only `failed` has a step word: the pod refused
+ * the step and it stays pending ("Not approved"), the same word on the desk
+ * and the phone. The other outcomes are never a step's word: the surfaces
+ * count them in their own sentences ("Approved 2 of 3", the steps not tried),
+ * so they read null here, never a second word beside that copy.
+ */
+export function resolvePlanStepOutcomeLabel(
+  outcome: "failed",
+  opts?: { locale?: Locale }
+): string;
+export function resolvePlanStepOutcomeLabel(
+  outcome: PlanStepOutcome,
+  opts?: { locale?: Locale }
+): string | null;
+export function resolvePlanStepOutcomeLabel(
+  outcome: PlanStepOutcome,
+  opts?: { locale?: Locale }
+): string | null {
+  if (outcome !== "failed") return null;
+  return sentences(catalogLocaleOf(opts?.locale))("vocabulary.planStep.failed");
 }
 
 /**

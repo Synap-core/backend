@@ -123,6 +123,9 @@ export const vocabularySentencesEn = {
   "vocabulary.membersDecide.unnamed": "Item members decide",
   // `resolveHandedToLabel`: a slot handed to an agent (past).
   "vocabulary.handedTo": "Handed to {name}",
+  // `resolvePlanStepOutcomeLabel`: a step of "Approve the plan" the pod
+  // answered `failed` (refused; it stays pending).
+  "vocabulary.planStep.failed": "Not approved",
   // `resolveDoNotContactRefusal`: why the send door sent nothing to a person
   // marked do not contact (founder, 2026-11-09). The reason, when the person
   // gave one, is said as written.
