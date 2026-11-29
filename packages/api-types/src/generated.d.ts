@@ -52,6 +52,12 @@ declare const SESSION_CLOSE_OUTCOMES: readonly [
 	"not_done"
 ];
 export type SessionClosedAs = (typeof SESSION_CLOSE_OUTCOMES)[number];
+declare const GRANT_ACTIONS: readonly [
+	"read",
+	"create",
+	"update",
+	"delete"
+];
 export interface GrantScope {
 	/** Permission patterns (see the grammar above). */
 	permissions: readonly string[];
@@ -69,6 +75,8 @@ export interface GrantScope {
 	 */
 	clientId?: string | null;
 }
+/** One of the four verbs a grant UI offers. */
+export type GrantAction = (typeof GRANT_ACTIONS)[number];
 export interface GrantDraft {
 	/** Permission patterns, `<subject>[.<kind>].<action>`. */
 	readonly permissions: readonly string[];
@@ -82,6 +90,74 @@ export interface GrantDraft {
 	readonly expiresInDays?: number | null;
 	/** What the person calls it ("Portfolio site"); a stored grant may have none. */
 	readonly label?: string | null;
+}
+export type GrantLifetime = {
+	readonly days: number;
+	readonly isDefault: boolean;
+	readonly kind: "days";
+} | {
+	readonly kind: "never";
+};
+export interface GrantSummaryRow {
+	/** Stable React key: `subject` or `subject.kind`. */
+	readonly key: string;
+	readonly subject: string;
+	/**
+	 * null = the subject's own row when it is not kind-qualified (`event`'s is
+	 * every family); `*` = every kind; else a kind slug or an activity family.
+	 */
+	readonly kind: string | null;
+	readonly label: string;
+	/** Catalog actions granted (a kind row lists only what "every kind" does not). */
+	readonly actions: readonly GrantAction[];
+	/** The bare subject/kind pattern: read, create, update and delete it. */
+	readonly all: boolean;
+	/**
+	 * `all` rows only: what that means, in words — "Read, create, update and
+	 * delete". null when the row grants only the actions it lists.
+	 */
+	readonly everything: string | null;
+	/** Gate verbs this row's patterns NAME (`proposal.approve` → `approve`). */
+	readonly gates: readonly string[];
+}
+export interface GrantSummary {
+	/** `*` — explicit full access, approving included. Rows are empty then. */
+	readonly full: boolean;
+	readonly rows: readonly GrantSummaryRow[];
+	/** Valid patterns the catalog has no row for (`vault.redeem`), verbatim. */
+	readonly other: readonly string[];
+	/** Patterns the mint door would refuse, verbatim. */
+	readonly invalid: readonly string[];
+	/** null = any workspace. */
+	readonly workspaceIds: readonly string[] | null;
+	/** null = no project narrowing. */
+	readonly projectIds: readonly string[] | null;
+	/** null = no object pinning; else how many objects it is pinned to. */
+	readonly entityCount: number | null;
+	/** The draft's lifetime — `never` too when `expiresAt` is null. */
+	readonly lifetime: GrantLifetime;
+	/**
+	 * What it may do: "Read Entities, Documents; Create Notes; Approve
+	 * Proposals" / "Full access, approving included".
+	 */
+	readonly what: string;
+	/** Narrowing, one part each: "1 Space", "2 Projects". Empty = anywhere. */
+	readonly where: readonly string[];
+	/**
+	 * When it stops working: the key's real expiry when `expiresAt` was given
+	 * ("Until 12 Jan 2027" / "Never expires" / "Expired"), else the draft's
+	 * lifetime ("90 days" / "Never expires").
+	 */
+	readonly when: string;
+	/** `expiresAt` was given and has passed. */
+	readonly expired: boolean;
+	/** One line: what · where · when. */
+	readonly sentence: string;
+}
+export interface KeyAccessLine {
+	/** What the person called this grant, when they did. */
+	readonly label: string | null;
+	readonly summary: GrantSummary;
 }
 /** Where a grant (or one request) reaches. */
 export type Place = {
@@ -101,6 +177,155 @@ export type Place = {
 	];
 	readonly kind: "projects";
 };
+/** How much a holder may do in one area. */
+export type AreaLevel = "change" | "full" | "none" | "see";
+export type AccessAreaId = "activity" | "agents" | "content" | "records" | "schema" | "secrets" | "work";
+/**
+ * Where a holder's access comes from. Every source is a door: a surface
+ * opens the key, the agent, the computer, the app or the member it names.
+ */
+export type AccessSource = {
+	readonly id: string;
+	readonly kind: "key";
+	readonly name: string;
+}
+/** An agent's own limits (its capabilities): what its writes may touch. */
+ | {
+	readonly id: string;
+	readonly kind: "limits";
+	readonly name: string;
+}
+/** A computer's limit on the agents it hosts (its own keys' reach). */
+ | {
+	readonly id: string;
+	readonly kind: "computer";
+	readonly name: string;
+}
+/** What an app asked for and was given. */
+ | {
+	readonly id: string;
+	readonly kind: "app";
+	readonly name: string;
+}
+/** A member's role on the pod or in a space. */
+ | {
+	readonly id: string | null;
+	readonly kind: "role";
+	readonly name: string;
+	readonly role: string;
+};
+/** One area of a holder's access, with where it comes from. */
+export interface AreaAccess {
+	readonly area: AccessAreaId;
+	readonly label: string;
+	readonly level: AreaLevel;
+	readonly partial: boolean;
+	/** Where it holds (each place a contributing scope reaches); [] at None. */
+	readonly places: readonly Place[];
+	/** The source that gives (or holds) this level; null when nothing gives any. */
+	readonly source: AccessSource | null;
+	/**
+	 * Set when a CEILING (a computer's limit) holds it below what its own
+	 * sources allow: the level they would give, and the ceiling's source.
+	 */
+	readonly clippedBy: {
+		readonly source: AccessSource;
+		readonly wanted: AreaLevel;
+	} | null;
+}
+/**
+ * One line of the sentence above Save, as a catalog KEY and its params (a
+ * surface words it; `areas` are area ids it names through its own catalog).
+ * Keys are the design's `access.editor.change.*` keys.
+ */
+export type AccessChangeLine = {
+	readonly key: "none";
+} | {
+	readonly areas: readonly AccessAreaId[];
+	readonly key: "addChange" | "addFull" | "addSee" | "loseChange" | "loseFull" | "loseSee";
+} | {
+	readonly areas: readonly AccessAreaId[];
+	/** The computer whose limit rises. */
+	readonly computer: AccessSource;
+	readonly key: "ceiling";
+	readonly level: AreaLevel;
+} | {
+	readonly key: "where";
+} | {
+	readonly key: "sameKey";
+};
+/** One place of a tier, in words. */
+export interface TierPlace {
+	/** "notes and people" / "everything". */
+	readonly what: string;
+	/** The place as a chip: "Everywhere in your pod", "Sales and Finance". */
+	readonly where: string;
+	readonly place: Place;
+}
+export interface HolderAccess {
+	readonly state: "ended" | "full" | "limited" | "nothing";
+	/** The header sentence: "Reads everything, changes Notes in Sales. Asks you first." */
+	readonly sentence: string;
+	/** "Everything", "Nothing" or the labels ("Notes, Documents"). change/approve null = it cannot. */
+	readonly tiers: {
+		readonly approve: string | null;
+		readonly change: string | null;
+		readonly read: string;
+	};
+	readonly danger: {
+		readonly approves: boolean;
+		readonly deletes: boolean;
+		readonly full: boolean;
+	};
+	/**
+	 * Per tier, where it holds and what there (`describeAccess`): the reads it
+	 * has pod-wide get their own place, never folded into the spaces of its
+	 * changes. Empty = the tier is empty. Each place is the parsed `Place`.
+	 */
+	readonly places: {
+		readonly approve: readonly TierPlace[];
+		readonly change: readonly TierPlace[];
+		readonly read: readonly TierPlace[];
+	};
+	/** Per grant (key/app: describeKeyAccess lines; agent: its ceiling). Empty once ended. */
+	readonly lines: readonly HolderLine[];
+	/**
+	 * Per area: None / See / Change / Full, where, and from which source
+	 * (`areaLevels`). Every area is listed, None included; all None once ended.
+	 */
+	readonly areas: readonly AreaAccess[];
+	readonly where: {
+		readonly anywhere: boolean;
+		/** The projects it is narrowed to (none = no project narrowing). */
+		readonly projectIds: readonly string[];
+		readonly spaces: readonly {
+			id: string;
+			name: string;
+		}[];
+	};
+	readonly lifetime: {
+		readonly expired: boolean;
+		readonly expiresAt: Date | null;
+		readonly when: string;
+	};
+	/**
+	 * null = the holder has no posture (a person's own key); 'unread' = not
+	 * read. `where` null = everywhere, else the spaces it holds in ("Sales and
+	 * Finance", "3 spaces").
+	 */
+	readonly posture: {
+		mode: "ask" | "auto";
+		where: string | null;
+	} | "unread" | null;
+	/** Patterns no catalog row names (vault.redeem, apiKey.*), for "Tools and secrets". */
+	readonly other: readonly string[];
+	/** What GrantSelector edits: agent → its capabilities; one grant → it; else null. */
+	readonly draft: GrantDraft | null;
+}
+/** One line of what it may do, and the source it comes from. */
+export interface HolderLine extends KeyAccessLine {
+	readonly source: AccessSource | null;
+}
 export interface KeyDraft {
 	/** What the person calls it. Required. */
 	readonly name: string;
@@ -20724,6 +20949,85 @@ export interface KeyHolder {
 	/** An app holder's `public_id` — what its console page is keyed by. */
 	appId?: string;
 }
+declare const HOLDER_KINDS: readonly [
+	"agent",
+	"computer",
+	"device",
+	"key",
+	"app",
+	"member"
+];
+export type AccessHolderKind = (typeof HOLDER_KINDS)[number];
+/** How a surface changes this holder's access. */
+export type AccessChangeDoor = 
+/** The Change dialog (`access.change`). */
+"editor"
+/** An app's access is changed on the app's page (`apps.updateAccess`). */
+ | "app-page"
+/** Nothing to change here: ended, a device with no runner, a member's role. */
+ | "none";
+export interface AccessReadingLine {
+	readonly label: string | null;
+	readonly sentence: string;
+	readonly source: AccessSource | null;
+}
+export interface HostedAgentSummary {
+	readonly id: string;
+	readonly name: string;
+	readonly state: HolderAccess["state"];
+	readonly sentence: string;
+	/** Areas this computer holds it below what its own sources allow. */
+	readonly held: number;
+}
+export interface AccessReading {
+	readonly holder: {
+		readonly id: string;
+		readonly kind: AccessHolderKind;
+		readonly name: string;
+	};
+	readonly state: HolderAccess["state"];
+	readonly sentence: string;
+	readonly areas: readonly AreaAccess[];
+	readonly where: HolderAccess["where"];
+	readonly lines: readonly AccessReadingLine[];
+	/** A hosted agent's (or its key's) computer: its limit, per area. */
+	readonly ceiling: {
+		readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
+		readonly source: AccessSource;
+	} | null;
+	/** A computer or device: the most its agents can have, and who they are. */
+	readonly hosted: {
+		readonly agents: readonly HostedAgentSummary[];
+		readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
+		readonly source: AccessSource;
+		readonly total: number;
+	} | null;
+	/** The viewer may change it (owner or pod admin). */
+	readonly mayChange: boolean;
+	readonly changeDoor: AccessChangeDoor;
+}
+export type AreaLevelInput = Partial<Record<AccessAreaId, AreaLevel>>;
+export interface AccessChangeResult {
+	readonly status: "applied" | "proposed";
+	readonly proposalId: string | null;
+	/** What it changed (or, proposed, what approving will change), in keys. */
+	readonly described: readonly AccessChangeLine[];
+	/** The computer's limit that rose in the same save. */
+	readonly ceilingRaised: {
+		readonly computer: AccessSource;
+		readonly levels: AreaLevelInput;
+	} | null;
+	/** A widened computer: its agents held back in those areas, to offer once. */
+	readonly rewiden: {
+		readonly agents: readonly {
+			readonly id: string;
+			readonly name: string;
+		}[];
+		readonly levels: AreaLevelInput;
+	} | null;
+	/** The reading after the change (before it, when proposed). */
+	readonly access: AccessReading;
+}
 export interface QueueHealth {
 	failed: number;
 	pastDue: number;
@@ -31534,6 +31838,109 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	meta: object;
 	transformer: true;
 }, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+	access: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		change: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				change: {
+					kind: "areas";
+					levels: {
+						activity?: "change" | "full" | "none" | "see" | undefined;
+						agents?: "change" | "full" | "none" | "see" | undefined;
+						content?: "change" | "full" | "none" | "see" | undefined;
+						records?: "change" | "full" | "none" | "see" | undefined;
+						schema?: "change" | "full" | "none" | "see" | undefined;
+						secrets?: "change" | "full" | "none" | "see" | undefined;
+						work?: "change" | "full" | "none" | "see" | undefined;
+					};
+					raiseComputer?: boolean | undefined;
+				} | {
+					grants: {
+						entityIds?: string[] | undefined;
+						label?: string | undefined;
+						permissions: string[];
+						projectIds?: string[] | undefined;
+						roleId?: string | undefined;
+						workspaceIds?: string[] | undefined;
+					}[];
+					kind: "grants";
+					raiseComputer?: boolean | undefined;
+				};
+				holder: {
+					id: string;
+					kind: "agent" | "app" | "computer" | "device" | "key" | "member";
+				};
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: AccessChangeResult;
+		}>;
+		forHolder: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+				kind: "agent" | "app" | "computer" | "device" | "key" | "member";
+			};
+			meta: object;
+			output: AccessReading;
+		}>;
+	}>>;
 	activity: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -55503,7 +55910,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
