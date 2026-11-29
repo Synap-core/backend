@@ -67,6 +67,7 @@ import { WriteModeChoice } from "../../write-mode-choice";
 import { agentTrustDoor } from "./agent-trust-door";
 import { AgentApprovals } from "./agent-approvals";
 import { AgentJob } from "./agent-job";
+import { AgentMove } from "./agent-move";
 import { AccessPanel } from "../../access/access-panel";
 import { objectViewsT } from "./copy";
 import {
@@ -998,6 +999,14 @@ export function AgentObject({
             seat={row.hostSeat ?? null}
           />
         )}
+        {/* Which computer it runs on, and moving it to another — its owner
+            or a pod admin. Never the pod's own agent, nor one reached
+            through the Synap account (it runs on no computer by design). */}
+        {view.mark.kind !== "builtIn" &&
+          !viaSynapAccount(row) &&
+          (view.ownedByViewer || viewerIsPodAdmin) && (
+            <AgentMove agentUserId={row.id} />
+          )}
         <AgentActions
           view={view}
           roster={roster}

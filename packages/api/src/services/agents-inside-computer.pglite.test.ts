@@ -555,3 +555,85 @@ describe("5. an older CLI (no seat, no held keys)", () => {
     expect((await keyRow(devbox.antoineComputerKeyId)).revoked_at).toBeNull();
   });
 });
+
+// 29 Nov 2026 (no more duplicate agents): the person, by now with several
+// computers, has an agent made with their own key, on NO computer. Connecting
+// a computer moves THAT agent there instead of adding a second one.
+describe("6. move your agent here", () => {
+  const computerless = async (agentType: string) => {
+    const made = await findOrCreateServiceAgentUser({
+      creatorId: HUMAN,
+      agentType,
+      label: agentType,
+    });
+    const [row] = await q<{ host_user_id: string | null }>(
+      `select host_user_id from users where id = $1`,
+      [made.agentUserId]
+    );
+    expect(row!.host_user_id).toBeNull();
+    return made.agentUserId;
+  };
+  const ofType = (agentType: string) =>
+    q<{ id: string; host_user_id: string | null }>(
+      `select id, host_user_id from users
+        where created_by_user_id = $1 and agent_type = $2`,
+      [HUMAN, agentType]
+    );
+
+  it("a new computer recommends moving it, and the page's default moves the SAME agent", async () => {
+    const codex = await computerless("codex");
+    const res = await start("laptop-6", { agents: ["codex"] });
+    const req = await read(res.user_code);
+    expect(req.movable).toEqual([
+      expect.objectContaining({ rowKey: "codex:", agentId: codex }),
+    ]);
+    expect(defaultAgentActions(req, null)).toEqual([
+      expect.objectContaining({ action: "move", agentId: codex }),
+    ]);
+    await approvePageDefaults(res, null);
+    const body = await collect(res.device_code);
+    // The same agent, keyed on the new computer: no second Codex.
+    expect(body.agents[0]).toMatchObject({
+      agentUserId: codex,
+      action: "reconnected",
+    });
+    expect(await ofType("codex")).toEqual([
+      { id: codex, host_user_id: body.computer.id },
+    ]);
+  });
+
+  it("an older page (no per-row decision) gets the same move from the pod", async () => {
+    const cursor = await computerless("cursor");
+    const res = await start("laptop-6b", { agents: ["cursor"] });
+    const req = await read(res.user_code);
+    await decideDeviceRequest({
+      requestId: req.requestId,
+      userCode: res.user_code,
+      personId: HUMAN,
+      decision: "approve",
+    });
+    const body = await collect(res.device_code);
+    expect(body.agents[0]!.agentUserId).toBe(cursor);
+    expect(await ofType("cursor")).toEqual([
+      { id: cursor, host_user_id: body.computer.id },
+    ]);
+  });
+
+  it("a move naming an agent that is not the person's, on no computer, is refused", async () => {
+    const res = await start("laptop-6c", { agents: ["codex"] });
+    const req = await read(res.user_code);
+    // The Codex above already runs on laptop-6: nothing is movable now.
+    expect(req.movable).toEqual([]);
+    await expect(
+      decideDeviceRequest({
+        requestId: req.requestId,
+        userCode: res.user_code,
+        personId: HUMAN,
+        decision: "approve",
+        agentActions: [
+          { agentType: "codex", action: "move", agentId: "not-an-agent" },
+        ],
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});

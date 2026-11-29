@@ -55,6 +55,8 @@ import {
   hostedAgentDisplay,
   hostedAgentFacts,
   hostedAgentName,
+  movableFor,
+  moveLine,
   reconnectLine,
   rowAgentDisplay,
   statusLabel,
@@ -182,6 +184,8 @@ export interface PendingViewProps {
 }
 
 const NEW = "__new__";
+/** The row's "move your agent on no computer here" choice. */
+const MOVE = "__move__";
 
 /** The agents section's question: how their changes land. */
 export const WRITE_MODE_QUESTION = "How its agents' changes land";
@@ -471,6 +475,7 @@ function AgentRows({
   isDisabled: boolean;
   ago: (iso: string) => string;
 }) {
+  const t = useT(CATALOGS);
   const computer = r.reusableComputers.find((c) => c.id === reuseId);
   const showSeat = computerHasSeats(computer, r.seat);
   const kept = untouchedAgents(r, reuseId, actions);
@@ -512,6 +517,10 @@ function AgentRows({
             );
             const target = candidates.find((h) => h.id === a.agentId);
             const current = modeLabel(target?.writeMode);
+            // The person's agent of this engine on no computer: moving it
+            // here keeps ONE agent instead of adding a second.
+            const movable = movableFor(r, a.rowKey);
+            const offersChoice = candidates.length > 0 || movable !== null;
             return (
               <div
                 key={a.rowKey}
@@ -524,24 +533,32 @@ function AgentRows({
                   onValueChange={(on) =>
                     set(i, {
                       action: on
-                        ? candidates.length > 0 && a.agentId
-                          ? "reconnect"
-                          : "add"
+                        ? movable && a.agentId === movable.agentId
+                          ? "move"
+                          : candidates.length > 0 && a.agentId
+                            ? "reconnect"
+                            : "add"
                         : "skip",
                     })
                   }
                 >
                   {a.action === "reconnect" && target
                     ? `Reconnect ${hostedAgentDisplay(target, computerName, showSeat)}`
-                    : `Add ${rowAgentDisplay(a, computerName, r.seat, showSeat)}`}
+                    : a.action === "move" && movable
+                      ? moveLine(movable)
+                      : `Add ${rowAgentDisplay(a, computerName, r.seat, showSeat)}`}
                 </Checkbox>
 
-                {a.action !== "skip" && candidates.length > 0 && (
+                {a.action !== "skip" && offersChoice && (
                   <RadioGroup
-                    aria-label="Add or reconnect"
+                    aria-label="Add, move or reconnect"
                     size="sm"
                     value={
-                      a.action === "reconnect" && a.agentId ? a.agentId : NEW
+                      a.action === "reconnect" && a.agentId
+                        ? a.agentId
+                        : a.action === "move"
+                          ? MOVE
+                          : NEW
                     }
                     isDisabled={isDisabled}
                     onValueChange={(v) =>
@@ -553,14 +570,25 @@ function AgentRows({
                               agentId: null,
                               writeMode: undefined,
                             }
-                          : {
-                              action: "reconnect",
-                              agentId: v,
-                              writeMode: undefined,
-                            }
+                          : v === MOVE && movable
+                            ? {
+                                action: "move",
+                                agentId: movable.agentId,
+                                writeMode: undefined,
+                              }
+                            : {
+                                action: "reconnect",
+                                agentId: v,
+                                writeMode: undefined,
+                              }
                       )
                     }
                   >
+                    {movable ? (
+                      <Radio value={MOVE} description={t("move.keeps")}>
+                        {moveLine(movable)}
+                      </Radio>
+                    ) : null}
                     <Radio
                       value={NEW}
                       description="Its own key; the others keep theirs."

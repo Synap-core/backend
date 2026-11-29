@@ -80,6 +80,11 @@ import { links, tools } from "@synap/database/schema";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { setAgentJob } from "../services/agent-job.js";
+import {
+  agentMoveTargets,
+  moveAgentToComputer,
+  type AgentMoveRefusalCode,
+} from "../services/agent-move.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { AGENT_POSTURE_NAMES } from "@synap/governance-policy/postures";
 import { createLink } from "../services/links/links-service.js";
@@ -99,6 +104,19 @@ import {
   loadAgentDispatchSummaries,
   parseAgentBindingTool,
 } from "../services/agent-dispatch/agent-binding.js";
+
+/** A refused move (`moveAgentToComputer`), as tRPC says it. */
+const AGENT_MOVE_TRPC_CODE: Record<
+  AgentMoveRefusalCode,
+  "NOT_FOUND" | "BAD_REQUEST" | "FORBIDDEN" | "CONFLICT"
+> = {
+  NOT_FOUND: "NOT_FOUND",
+  WRONG_TYPE: "BAD_REQUEST",
+  ALREADY_ON_A_COMPUTER: "CONFLICT",
+  NOT_ALLOWED: "FORBIDDEN",
+  SYNAP_ACCOUNT_AGENT: "BAD_REQUEST",
+  TAKEN: "CONFLICT",
+};
 
 /**
  * Floor-first agent-user fetch backing `list`.
@@ -1404,6 +1422,64 @@ export const agentUsersRouter = router({
         label: input.label ?? null,
         seat: input.seat ?? null,
       });
+    }),
+
+  /**
+   * Move an agent onto one of its person's computers — the SAME agent (id,
+   * history, rules, posture, keys), never a new one (`moveAgentToComputer`,
+   * the one re-host door; founder-approved 29 Nov 2026). Its keys are
+   * clipped to the computer's reach; an agent already in that place on the
+   * computer is refused by name (CONFLICT). PERSON-ONLY, signed in: every
+   * key is refused (a computer binds a computer-less agent through its own
+   * door, `POST /computers/me/agents/move`). Its owner or a pod admin; the
+   * person is present, so the move applies at once.
+   */
+  move: protectedProcedure
+    .input(
+      z.object({
+        agentUserId: z.string().uuid(),
+        computerId: z.string().uuid(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a person, signed in, can move an agent to another computer. A key cannot."
+      );
+      const moved = await moveAgentToComputer({
+        machineUserId: input.computerId,
+        agentUserId: input.agentUserId,
+        door: { kind: "person", callerId: ctx.userId },
+      });
+      if (!moved.ok)
+        throw new TRPCError({
+          code: AGENT_MOVE_TRPC_CODE[moved.code],
+          message: moved.message,
+        });
+      return {
+        agentUserId: moved.agentUserId,
+        computer: { id: moved.machineUserId, name: moved.computerName },
+        moved: moved.moved,
+        fromComputerId: moved.fromMachineUserId,
+        clippedKeys: moved.clippedKeys,
+      };
+    }),
+
+  /**
+   * Where `move` may take this agent: its person's computers, minus the one
+   * it runs on. NOT_FOUND for an agent the caller may not move (neither its
+   * owner nor a pod admin), the same answer as a missing one.
+   */
+  moveTargets: protectedProcedure
+    .input(z.object({ agentUserId: z.string().uuid() }))
+    .query(async ({ input, ctx }) => {
+      const targets = await agentMoveTargets({
+        callerId: ctx.userId,
+        agentUserId: input.agentUserId,
+      });
+      if (!targets)
+        throw new TRPCError({ code: "NOT_FOUND", message: "Agent not found." });
+      return targets;
     }),
 
   /**
