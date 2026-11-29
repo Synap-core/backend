@@ -230,3 +230,27 @@ export function madeRows(
   const first = (r: MadeRow) => (r.step?.measured ? 0 : 1);
   return [...rows].sort((a, b) => first(a) - first(b));
 }
+
+/**
+ * The one landed row that only repeats the object the header already names
+ * (founder, 29 Nov 2026: "What it made" listed "lab/dev-flow-lab#7 … ·
+ * Updated · Open" under a title naming it). Returned when what the proposal
+ * landed is exactly its own subject and that row asks nothing of the person
+ * (no step to take, no measured state): the outcome then carries its one door, and no
+ * "What it made" section is drawn. Anything else (another object, several,
+ * a next step to turn on) keeps the section. Null otherwise.
+ */
+export function landedOnlySubject(
+  landed: readonly LandedInput[] | undefined,
+  subjectId: string | null | undefined
+): MadeRow | null {
+  if (!subjectId) return null;
+  const rows = madeRows(landed);
+  if (rows.length !== 1) return null;
+  const only = rows[0]!;
+  if (only.id !== subjectId) return null;
+  // Its row says something the outcome would not: a step to take, or a
+  // state the pod measured. An unmeasured mark ("Not checked") says nothing.
+  if (only.step?.act || only.step?.measured) return null;
+  return only;
+}

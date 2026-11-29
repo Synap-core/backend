@@ -267,3 +267,33 @@ describe("the heading names the object once", () => {
     expect(h.title).toBe("Create server");
   });
 });
+
+describe("a lifecycle move names where it goes", () => {
+  it('reads `Move "X" to Merged`, in the kind\'s own word for the status', () => {
+    const h = proposalHeading(
+      {
+        targetType: "entity",
+        targetName: "lab/dev-flow-lab#7 Lane K dry-run change",
+        proposalType: "transition",
+        statusMove: {
+          property: "changeStatus",
+          from: { key: "ready", label: "Ready", category: "active" },
+          to: { key: "merged", label: "Merged", category: "done" },
+        },
+      },
+      { property: "changeStatus", expectedFrom: "ready", to: "merged" }
+    );
+    expect(h.title).toBe(
+      'Move "lab/dev-flow-lab#7 Lane K dry-run change" to Merged'
+    );
+    expect(h.heading).toBe(h.title);
+  });
+
+  it("without the pod's move it keeps the plain title", () => {
+    const h = proposalHeading(
+      { targetType: "entity", targetName: "Acme", proposalType: "transition" },
+      {}
+    );
+    expect(h.title).not.toMatch(/ to /);
+  });
+});

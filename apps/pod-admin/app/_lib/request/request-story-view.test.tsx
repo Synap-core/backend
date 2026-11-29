@@ -155,6 +155,26 @@ describe("the story's frame", () => {
     expect(chips).toContain(`href="/open/session/${SESSION_ID}"`);
   });
 
+  it("gives the head a priority: who in one split pill, the session accented, the age as text", () => {
+    const html = render(STORY, { status: "ok" });
+    const chips = html.slice(
+      html.indexOf("data-story-head"),
+      html.indexOf("<ol")
+    );
+    // The agent sits inside the ONE split pill.
+    expect(chips.match(/data-split-pill/g)).toHaveLength(1);
+    const split = chips.slice(chips.indexOf("data-split-pill"));
+    expect(split.indexOf('data-head-part="agent"')).toBeGreaterThan(0);
+    // The session is the accented door, the only one.
+    const session = chips.slice(0, chips.indexOf('data-head-part="session"'));
+    expect(
+      session.slice(session.lastIndexOf("<a")).includes("text-primary")
+    ).toBe(true);
+    // The age is plain text: a <time>, never inside a chip of its own.
+    const age = chips.slice(0, chips.indexOf('data-head-part="age"'));
+    expect(age.slice(age.lastIndexOf("<")).startsWith("<time")).toBe(true);
+  });
+
   it("a past line the requester acted in names no actor: the head names it, once", () => {
     const html = render(STORY, { status: "ok" });
     expect(html).not.toContain("data-story-actor");

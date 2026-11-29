@@ -47,9 +47,15 @@ export function AdvancedPanel({
         key="advanced"
         aria-label="Advanced"
         {...DISCLOSURE_INDICATOR_PROPS}
-        title={
-          <span className="text-[12.5px] text-foreground/65">Advanced</span>
-        }
+        /* Quiet and tight: machine detail is the last thing on a page, never
+           a section the eye stops on (founder, 29 Nov 2026: "too much margin
+           … a smaller text … we don't need it to be seen as much"). */
+        classNames={{
+          ...DISCLOSURE_INDICATOR_PROPS.classNames,
+          trigger: "py-1.5",
+          content: "pt-0 pb-2",
+        }}
+        title={<span className="text-[12px] text-foreground/55">Advanced</span>}
       >
         <div className="flex flex-col gap-4 pb-2">
           {explanation && (
