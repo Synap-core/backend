@@ -130,7 +130,8 @@ function AccessInner() {
   const question = readQuestion(
     params.get(LEVEL_PARAM),
     params.get(ASK_PARAM),
-    kinds.map((k) => k.slug)
+    // Until the kinds are read, a kind in the address is taken as asked.
+    profiles.isSuccess ? kinds.map((k) => k.slug) : null
   );
 
   const viewSwitch = (

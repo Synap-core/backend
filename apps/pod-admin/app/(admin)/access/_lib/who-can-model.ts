@@ -245,16 +245,17 @@ export function askValue(ask: WhoCanAsk): string {
 
 /**
  * The question in the address (`?level=change&ask=kind:task`), defaults
- * "change" and Records. A kind the pod no longer has falls back to Records.
+ * "change" and Records. A kind the pod no longer has falls back to Records;
+ * `kinds` null = not read yet, a kind is taken as asked.
  */
 export function readQuestion(
   level: string | null,
   ask: string | null,
-  kinds: readonly string[]
+  kinds: readonly string[] | null
 ): { level: Exclude<AreaLevel, "none">; ask: WhoCanAsk } {
   const lv = ASKED_LEVELS.find((l) => l === level) ?? "change";
   const [type, value] = (ask ?? "").split(":", 2);
-  if (type === "kind" && value && kinds.includes(value))
+  if (type === "kind" && value && (kinds === null || kinds.includes(value)))
     return { level: lv, ask: { kind: "kind", slug: value } };
   const area = ACCESS_AREAS.find((a) => a.id === value)?.id;
   return {

@@ -161,6 +161,11 @@ describe("Who can … ?", () => {
       area: "records",
     });
     expect(readQuestion("none", "area:work", []).level).toBe("change");
+    // Kinds not read yet: the kind in the address is taken as asked.
+    expect(readQuestion("see", "kind:task", null).ask).toEqual({
+      kind: "kind",
+      slug: "task",
+    });
   });
 
   it("answers widest first, a kind through its area", () => {
