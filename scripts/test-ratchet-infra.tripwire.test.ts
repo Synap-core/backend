@@ -493,16 +493,28 @@ describe("test-ratchet-infra: ci.yml wiring", () => {
     return s!;
   };
 
-  it("the re-run job runs a shard's own migrate, selection and Test steps, byte for byte", () => {
+  // A step's text runs to the next `- `: the comment lines above that next
+  // step are not the step's code.
+  const code = (s: string) =>
+    s
+      .split("\n")
+      .filter((l) => !/^\s*#/.test(l))
+      .join("\n")
+      .trimEnd();
+
+  it("the re-run job runs a shard's own migrate, selection and Test steps, line for line", () => {
     for (const name of [
       /^name: Migrate the test database$/,
       /^name: Collect the test selection$/,
       /^name: Test \(shard /,
       /^name: Monorepo layout/,
-    ])
-      expect(step("full-suite-shard-rerun", name), String(name)).toBe(
-        step("full-suite-shard", name)
+    ]) {
+      const shard = code(step("full-suite-shard", name));
+      expect(shard.split("\n").length, String(name)).toBeGreaterThan(2); // non-vacuity
+      expect(code(step("full-suite-shard-rerun", name)), String(name)).toBe(
+        shard
       );
+    }
     // the same Postgres service
     const services = (id: string) =>
       /\n {4}services:\n[\s\S]*?\n\n/.exec(job(id).block)?.[0];
