@@ -54,6 +54,7 @@ import {
   type RendererSlot,
 } from "../services/profiles/renderer-slots.js";
 import { RendererRefSchema } from "../services/profiles/renderer-ref-schema.js";
+import { AccessContext } from "../access/context.js";
 import { rendererRefScopeViolation } from "../services/profiles/renderer-ref-scope.js";
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
@@ -1805,7 +1806,9 @@ export const profilesRouter = router({
    * binding apart from the hardcoded system fallback — layer 3 always returns a
    * ref, so the ref alone can't answer "is anything actually configured?".
    * Additive key: existing consumers that read `result[contentKind]` are
-   * unaffected.
+   * unaffected. With `subjectId` naming an entity the caller sees, `attached`
+   * carries that entity's own look per slot (its attached surfaces), else
+   * null.
    *
    * Spec: synap-app/docs/architecture/profile-renderer.md
    */
@@ -1891,6 +1894,19 @@ export const profilesRouter = router({
           })
         : null;
 
+      // The object's OWN look (decision D2): the surfaces attached to the
+      // named entity in its `detail` and `card` slots, read on the caller's
+      // floors. The one resolution reads it ahead of the kind's binding
+      // (`readAttachedLooks`); null = not answered (no entity named, or not
+      // one the caller sees), and only then is the legacy mirror read.
+      // Imported lazily, as `setEntityRenderer` imports it: the surfaces
+      // service loads only when an object is named.
+      const attached = input.subjectId
+        ? await (
+            await import("../services/surfaces/attach.js")
+          ).readEntityLooks(AccessContext.from(ctx), input.subjectId)
+        : null;
+
       if (input.contentKind) {
         const target = await resolutionService.getEffectiveRendererWithSource(
           profileSlug,
@@ -1903,6 +1919,7 @@ export const profilesRouter = router({
           [input.contentKind]: target.ref,
           sources: { ...baseSources, [input.contentKind]: target.source },
           userChoice,
+          attached,
         };
       }
 
@@ -1945,6 +1962,7 @@ export const profilesRouter = router({
           collection: collection.source,
         },
         userChoice,
+        attached,
       };
     }),
 
