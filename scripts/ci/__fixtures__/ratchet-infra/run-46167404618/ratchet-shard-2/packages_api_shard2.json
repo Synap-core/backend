@@ -1,0 +1,290 @@
+{
+  "numTotalTests": 7449,
+  "numPassedTests": 7406,
+  "testResults": [
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/__tripwires__/facet-visibility-call-doors.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: STACK_TRACE_ERROR\n    at task (file:///home/runner/work/backend/backend/node_modules/.pnpm/@vitest+runner@4.0.17/node_modules/@vitest/runner/dist/index.js:796:27)"
+          ]
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/__tripwires__/widget-definitions-one-writer.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: STACK_TRACE_ERROR\n    at task (file:///home/runner/work/backend/backend/node_modules/.pnpm/@vitest+runner@4.0.17/node_modules/@vitest/runner/dist/index.js:796:27)"
+          ]
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/access/pod-callback.tripwire.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: STACK_TRACE_ERROR\n    at task (file:///home/runner/work/backend/backend/node_modules/.pnpm/@vitest+runner@4.0.17/node_modules/@vitest/runner/dist/index.js:796:27)"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/routers/relations.create-idempotent.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/services/synap-ai-ceiling.pglite.test.ts",
+      "status": "failed",
+      "message": "Hook timed out in 30000ms.\nIf this is a long-running hook, pass a timeout value as the last argument or configure it globally with \"hookTimeout\".",
+      "assertionResults": [
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        },
+        {
+          "status": "skipped",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/api/src/services/intake/__tests__/capture-clarification-serialisers.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: Cannot find package '@synap-core/types/vault' imported from '/home/runner/work/backend/synap-app/packages/hooks/src/capture-pipeline/clarification.ts'\n    at reviveInvokeError (file:///home/runner/work/backend/backend/node_modules/.pnpm/vite@7.3.1_@types+node@20.19.28_jiti@2.6.1_lightningcss@"
+          ]
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: Cannot find package '@synap-core/types/vault' imported from '/home/runner/work/backend/synap-app/packages/hooks/src/capture-pipeline/clarification.ts'\n    at reviveInvokeError (file:///home/runner/work/backend/backend/node_modules/.pnpm/vite@7.3.1_@types+node@20.19.28_jiti@2.6.1_lightningcss@"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -310,6 +310,24 @@ describe("merge-bot: while main is red, only jumpers are enqueued (founder defau
     ).toBe("green");
     expect(mainState([])).toBe("unknown");
   });
+  // Lane R (29 Nov 2026): red-main.yml re-runs a red main run whose files no
+  // commit reaches. A re-run keeps its id and created_at; while it runs it is
+  // not a verdict, and its green ends the hold on the pass its completion
+  // triggers (workflow_run fires per attempt: 17:46Z and 21:34Z for run
+  // 46167404618's attempts 1 and 2).
+  it("an auto re-run of the red run: not a verdict while it runs; its green ends the main-red hold", () => {
+    const before = mainRun(1, "success", "2026-11-28T14:24:57Z");
+    const red = mainRun(2, "failure", "2026-11-28T16:51:50Z");
+    expect(mainState([red, before])).toBe("red");
+    const rerunning = { ...red, status: "in_progress", conclusion: null };
+    expect(mainState([rerunning, before])).toBe("green");
+    expect(mainState([rerunning])).toBe("unknown");
+    const green = { ...red, conclusion: "success", run_attempt: 2 };
+    expect(mainState([green, before])).toBe("green");
+    expect(decide(pr(), { mainRed: mainState([green, before]) }).enqueue).toBe(
+      true
+    );
+  });
 });
 
 describe("merge-bot: a PR touching CI or test infrastructure waits 2 h after green, or a /hold", () => {
