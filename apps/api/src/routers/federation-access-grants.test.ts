@@ -314,6 +314,10 @@ describe("POST /bootstrap", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks keeps queued mockResolvedValueOnce answers: a test whose
+    // request stops before Kratos (a refused claim) would hand its unread
+    // answers to the next test.
+    fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
     process.env.PROVISIONING_TOKEN = "pod-bootstrap-token";
     process.env.PUBLIC_URL = "https://pod.example.test";
