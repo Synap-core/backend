@@ -47,6 +47,8 @@ import {
 import {
   EVERYWHERE_IN_POD,
   POD_WIDE_HEADING,
+  resolveAccessLevelLabel,
+  type AccessLevelWord,
 } from "@synap-core/types/vocabulary";
 import { isAppPublicId } from "@synap-core/types/membrane";
 import { FIRST_PARTY_CLIENT_NAMES } from "@synap-core/types/vocabulary";
@@ -568,13 +570,28 @@ export function withoutSpace(
 /** A row's one level: what the app may do with that object. */
 export type AccessLevel = "off" | "view" | "edit" | "on";
 
-/** The words on a level's segment. */
-export const LEVEL_WORDS: Record<AccessLevel, string> = {
-  off: "Off",
-  view: "View",
-  edit: "Edit",
-  on: "On",
-};
+/**
+ * Each consent level as the access level it gives (Access P4 sweep): Off is
+ * None, View is See, Edit is Change, On (deciding for you, or everything)
+ * is Full.
+ */
+export const CONSENT_ACCESS_LEVEL: Readonly<
+  Record<AccessLevel, AccessLevelWord>
+> = { off: "none", view: "see", edit: "change", on: "full" };
+
+/**
+ * The words on a level's segment: the access words every access screen says
+ * (None · See · Change · Full, `resolveAccessLevelLabel`, founder 29 Nov
+ * 2026), in the ambient catalog locale, never the consent page's own.
+ */
+export function levelWords(): Record<AccessLevel, string> {
+  return {
+    off: resolveAccessLevelLabel(CONSENT_ACCESS_LEVEL.off),
+    view: resolveAccessLevelLabel(CONSENT_ACCESS_LEVEL.view),
+    edit: resolveAccessLevelLabel(CONSENT_ACCESS_LEVEL.edit),
+    on: resolveAccessLevelLabel(CONSENT_ACCESS_LEVEL.on),
+  };
+}
 
 /** "Changes waiting for your review": what `proposal.*` reads as. */
 const REVIEW_QUEUE = "Changes waiting for your review";

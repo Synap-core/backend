@@ -1,14 +1,16 @@
 "use client";
 
 /**
- * A consent row's level control (Off, View, Edit, On): the shared segmented
- * control (`app/_lib/access/level-control`, moved there so the consent page
- * and the Change dialog draw ONE control) with the consent page's levels and
- * words. The styles are re-exported for the consent page's other controls.
+ * A consent row's level control: the shared segmented control
+ * (`app/_lib/access/level-control`, so the consent page and the Change
+ * dialog draw ONE control) with the consent page's levels, each in the
+ * access words every access screen says (None · See · Change · Full,
+ * `levelWords`). The styles are re-exported for the consent page's other
+ * controls.
  */
 
 import { SegmentedLevelControl } from "../../_lib/access/level-control";
-import { LEVEL_WORDS, type AccessLevel } from "./consent-model";
+import { levelWords, type AccessLevel } from "./consent-model";
 
 export {
   LEVEL_GROUP,
@@ -56,7 +58,7 @@ export function LevelControl({
       label={label}
       levels={levels}
       level={level}
-      words={LEVEL_WORDS}
+      words={levelWords()}
       quiet="off"
       isDisabled={isDisabled}
       onChange={onChange}

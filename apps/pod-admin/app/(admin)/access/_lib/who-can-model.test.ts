@@ -1,0 +1,178 @@
+import { describe, expect, it } from "vitest";
+import {
+  ACCESS_AREAS,
+  type AccessAreaId,
+  type AccessMatrixHolder,
+  type AccessSource,
+  type AreaLevel,
+} from "@synap-core/types/grants";
+import { createT } from "@synap-core/types/i18n";
+import { en, fr, WHO_CAN_CATALOGS } from "./copy";
+import {
+  FOLDED_AT_START,
+  cellView,
+  gridRows,
+  holderHref,
+  readQuestion,
+  shownHolders,
+  toggleFolded,
+  typeOf,
+  typeOptions,
+  whoCanRows,
+} from "./who-can-model";
+
+const t = createT("en", WHO_CAN_CATALOGS);
+const KEY: AccessSource = { kind: "key", id: "k", name: "devbox worker" };
+const MAC: AccessSource = { kind: "computer", id: "mac", name: "Mac" };
+const word = (a: AccessAreaId) => a;
+
+function holder(
+  kind: AccessMatrixHolder["kind"],
+  id: string,
+  levels: Partial<Record<AccessAreaId, AreaLevel>>,
+  extra: Partial<AccessMatrixHolder> = {}
+): AccessMatrixHolder {
+  return {
+    kind,
+    id,
+    name: id,
+    state: "limited",
+    areas: ACCESS_AREAS.map((a) => ({
+      area: a.id,
+      level: levels[a.id] ?? "none",
+      partial: false,
+      places: levels[a.id] ? [{ kind: "unbounded" as const }] : [],
+      source: levels[a.id] ? KEY : null,
+      clippedBy: null,
+    })),
+    ...extra,
+  };
+}
+
+const POD = [
+  holder("computer", "mac", { records: "change" }),
+  holder("agent", "claude-code", { records: "change" }, { computerId: "mac" }),
+  holder("device", "mac-device", { records: "change" }, { computerId: "mac" }),
+  holder("device", "phone", {}),
+  holder("key", "cli", { content: "see" }),
+  holder("member", "antoine", { records: "full", work: "full" }),
+];
+
+describe("the catalogs", () => {
+  it("French holds every English key", () => {
+    expect(Object.keys(fr).sort()).toEqual(Object.keys(en).sort());
+  });
+});
+
+describe("the grid's rows", () => {
+  it("one group per type, a hosted agent under its computer, Keys and Members folded", () => {
+    const rows = gridRows(t, shownHolders(POD, null), new Set(FOLDED_AT_START));
+    expect(rows.map((r) => [r.key, r.level])).toEqual([
+      ["group:computer", 1],
+      ["computer:mac", 2],
+      ["agent:claude-code", 3],
+      ["group:device", 1],
+      ["device:phone", 2],
+      ["group:key", 1],
+      ["group:member", 1],
+    ]);
+    expect(rows[0]).toMatchObject({ label: "Computers", count: 1 });
+  });
+
+  it("All folds a device into its listed computer; the Devices type shows every device", () => {
+    expect(shownHolders(POD, null).map((h) => h.id)).not.toContain(
+      "mac-device"
+    );
+    expect(shownHolders(POD, "device").map((h) => h.id)).toEqual([
+      "mac-device",
+      "phone",
+    ]);
+  });
+
+  it("a group toggles", () => {
+    const open = toggleFolded(new Set(FOLDED_AT_START), "key");
+    expect(open.has("key")).toBe(false);
+    expect(toggleFolded(open, "key").has("key")).toBe(true);
+  });
+});
+
+describe("the Type chip", () => {
+  it("offers only the types the pod has, with their counts", () => {
+    expect(typeOptions(t, POD).map((o) => [o.id, o.count])).toEqual([
+      ["computer", 1],
+      ["agent", 1],
+      ["device", 2],
+      ["key", 1],
+      ["member", 1],
+    ]);
+    expect(typeOf("app")).toBe("app");
+    expect(typeOf("nope")).toBeNull();
+  });
+});
+
+describe("a cell", () => {
+  it("is a mark with its words; a held one names the computer; an unread one never reads None", () => {
+    const h = holder("agent", "claude-code", { records: "see" });
+    const held = {
+      ...h.areas[0]!,
+      clippedBy: { source: MAC, wanted: "change" as const },
+    };
+    expect(cellView(t, h, held, word, "en")).toMatchObject({
+      mark: { glyph: "◔" },
+      word: "See",
+      held: true,
+      ariaLabel: "claude-code, records: See, held by Mac",
+    });
+    const unread = cellView(t, h, { area: "secrets", unread: true }, word);
+    expect(unread).toMatchObject({ mark: { glyph: "◌" }, word: null });
+    expect(unread.ariaLabel).toContain("couldn’t read");
+  });
+});
+
+describe("doors", () => {
+  it("every holder names its own page; a device opens its computer's", () => {
+    expect(holderHref({ kind: "agent", id: "a" })).toBe("/agents/a");
+    expect(holderHref({ kind: "computer", id: "m" })).toBe("/devices/m");
+    expect(holderHref({ kind: "device", id: "d", computerId: "m" })).toBe(
+      "/devices/m"
+    );
+    expect(holderHref({ kind: "device", id: "d" })).toBeNull();
+    expect(holderHref({ kind: "key", id: "k" })).toBe("/keys?focus=k");
+    expect(holderHref({ kind: "app", id: "app_1" })).toBe(
+      "/applications/key/app_1"
+    );
+    expect(holderHref({ kind: "member", id: "u" })).toBe("/members?focus=u");
+  });
+});
+
+describe("Who can … ?", () => {
+  it("reads the question from the address, defaults Change in Records", () => {
+    expect(readQuestion(null, null, [])).toEqual({
+      level: "change",
+      ask: { kind: "area", area: "records" },
+    });
+    expect(readQuestion("see", "kind:task", ["task"])).toEqual({
+      level: "see",
+      ask: { kind: "kind", slug: "task" },
+    });
+    // A kind the pod no longer has: Records.
+    expect(readQuestion("full", "kind:gone", ["task"]).ask).toEqual({
+      kind: "area",
+      area: "records",
+    });
+    expect(readQuestion("none", "area:work", []).level).toBe("change");
+  });
+
+  it("answers widest first, a kind through its area", () => {
+    const rows = whoCanRows(POD, {
+      level: "change",
+      ask: { kind: "kind", slug: "task" },
+    });
+    expect(rows.map((r) => r.holder.id)).toEqual([
+      "antoine",
+      "claude-code",
+      "mac",
+      "mac-device",
+    ]);
+  });
+});

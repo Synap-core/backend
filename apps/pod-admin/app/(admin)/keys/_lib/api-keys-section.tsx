@@ -67,6 +67,7 @@ import {
   type UnifiedKey,
 } from "./key-model";
 import { KeyDrawer } from "./key-drawer";
+import { AccessSummary } from "../../../_lib/access/access-summary";
 import { useRotateKey } from "../../../_lib/presence/use-sensitive-actions";
 import { RevealKeyModal } from "./key-modals";
 import { newKeyHref } from "./key-form-model";
@@ -457,7 +458,15 @@ function KeyRow({
     <ResourceRow
       Icon={KeyRound}
       primary={apiKey.keyName}
-      secondary={`[${CATEGORY_LABEL[category]}] ${secondary}`}
+      secondary={
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <AccessSummary
+            holder={{ kind: "key", id: apiKey.id }}
+            withSentence={false}
+          />
+          <span className="truncate">{`[${CATEGORY_LABEL[category]}] ${secondary}`}</span>
+        </span>
+      }
       status={status}
       onSelect={onOpen}
       actions={
