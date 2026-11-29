@@ -303,6 +303,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action apiKeys.rotate",
         "action apiKeys.setGrants",
         "action apiKeys.setMachineDefaults",
+        // Access P1: what one holder can do, area by area (`access.change`).
+        "action access.change",
         "action apps.setWriteMode",
         // W3b: a pod app's access on its page (`apps.updateAccess`).
         "action apps.updateAccess",

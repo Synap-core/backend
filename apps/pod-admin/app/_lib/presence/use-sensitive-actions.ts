@@ -111,6 +111,17 @@ export function useSetKeyGrants(
   );
 }
 
+/** `access.change` (Access P1): what one holder can do, area by area. */
+export function useChangeAccess(
+  defaults?: ActionHandlers<typeof trpc.access.change.useMutation>
+) {
+  return useSensitiveAction(
+    "access.change",
+    trpc.access.change.useMutation(),
+    defaults
+  );
+}
+
 export function useConnectIntegration(
   defaults?: ActionHandlers<typeof trpc.apiKeys.connectIntegration.useMutation>
 ) {

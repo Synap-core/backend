@@ -837,6 +837,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Il n’y a pas assez d’activité chargée pour déterminer l’état actuel.",
   "vocabulary.job.startedHere":
     "{n, plural, one {# travail lancé d’ici} many {# de travaux lancés d’ici} other {# travaux lancés d’ici}}",
+  "vocabulary.accessLevel.none": "Aucun",
+  "vocabulary.accessLevel.see": "Voir",
+  "vocabulary.accessLevel.change": "Modifier",
+  "vocabulary.accessLevel.full": "Total",
 };
 
 /** A noun's grammar in French: what a sentence agrees with. */

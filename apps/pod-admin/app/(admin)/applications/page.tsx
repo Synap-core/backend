@@ -35,6 +35,7 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../components/resource-row";
+import { AccessSummary } from "../../_lib/access/access-summary";
 import {
   ResponsiveTable,
   type TableColumn,
@@ -283,7 +284,18 @@ const APP_COLUMNS: TableColumn<AppRowView>[] = [
     header: "What it can reach",
     width: "minmax(0,2.2fr)",
     className: "line-clamp-2 min-w-0 text-foreground/65",
-    cell: (row) => <span title={row.reach}>{row.reach}</span>,
+    cell: (row) =>
+      row.via === "key" ? (
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <AccessSummary
+            holder={{ kind: "app", id: row.id }}
+            withSentence={false}
+          />
+          <span title={row.reach}>{row.reach}</span>
+        </span>
+      ) : (
+        <span title={row.reach}>{row.reach}</span>
+      ),
   },
   {
     header: "Last used",

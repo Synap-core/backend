@@ -213,6 +213,13 @@ export const vocabularySentencesEn = {
   // "branch"), counted with the Job word.
   "vocabulary.job.startedHere":
     "{n, plural, one {# job started from here} other {# jobs started from here}}",
+  // `resolveAccessLevelLabel`: how much a holder may do in one area of the
+  // pod (Access in pod admin P1, founder 29 Nov 2026: one set of words on
+  // every access screen). Full = changing, deleting and approving there.
+  "vocabulary.accessLevel.none": "None",
+  "vocabulary.accessLevel.see": "See",
+  "vocabulary.accessLevel.change": "Change",
+  "vocabulary.accessLevel.full": "Full",
 } as const;
 
 export type VocabularySentencesEn = typeof vocabularySentencesEn;

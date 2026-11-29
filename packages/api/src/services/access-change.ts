@@ -1,0 +1,403 @@
+/**
+ * `access.change` — ONE facade over the writers that already exist (Access in
+ * pod admin P1, design 8a6437cb §3, founder decisions of 29 Nov 2026). It
+ * decides nothing a writer already decides; it turns "this area at this
+ * level" into each writer's own input and routes:
+ *
+ *   key      → `replaceKeyGrants` (the writer behind `apiKeys.setGrants`);
+ *   agent    → its limits (the `agent/updateCapabilities` governance check,
+ *              then `applyAgentCapabilities`, as `agentUsers.update` does),
+ *              then each live key it holds (`replaceKeyGrants`);
+ *   computer / device → each live key of the machine (`replaceKeyGrants`);
+ *   app      → refused here: an app's access is changed on its page
+ *              (`apps.updateAccess`, within what it asked; its proof of
+ *              presence is bound to that door).
+ *
+ * Rules:
+ *  - who: the holder's owner or any pod admin (decision 2); the writers check
+ *    it again;
+ *  - the hosted-agent clip still applies: a hosted agent (or its key) never
+ *    exceeds its computer. EXCEPT that the owner or an admin may widen past
+ *    the computer's limit by saying so (`raiseComputer`): the computer's keys
+ *    rise first, in the same save, then the agent's (accepted default 3).
+ *    Widening past it WITHOUT saying so is refused (PRECONDITION_FAILED): the
+ *    clip would cut it back unseen;
+ *  - nothing saved unseen: the result carries the change in words
+ *    (`describeAccessChange`) and the reading after it;
+ *  - a governed limits change that the pod files as a proposal passes
+ *    through as `proposed`: nothing has changed yet;
+ *  - when a computer is widened, the agents it was holding back in those
+ *    areas are OFFERED once (`rewiden`), never widened silently (default 4).
+ */
+
+import { TRPCError } from "@trpc/server";
+import { db, eq, GrantRepository } from "@synap/database";
+import { apiKeys, users } from "@synap/database/schema";
+import {
+  agentCapabilitiesToDraft,
+  areaLevelsOfPermissions,
+  ceilingRaiseFor,
+  describeAccessChange,
+  draftToAgentCapabilities,
+  levelAbove,
+  raiseAreaLevels,
+  setAreaLevels,
+  type AccessAreaId,
+  type AccessChangeLine,
+  type AccessSource,
+  type AreaLevel,
+  type KeyAccessGrant,
+} from "@synap-core/types/grants";
+import { checkPermissionOrPropose } from "../utils/permission-check.js";
+import { assertAgentCapabilities } from "./agent-capabilities-check.js";
+import { applyAgentCapabilities } from "./agent-identity-service.js";
+import { replaceKeyGrants } from "./key-grant-change.js";
+import type { GrantInput } from "./key-grant.js";
+import {
+  loadHolderAccess,
+  type AccessHolderRef,
+  type AccessReading,
+} from "./access-reading.js";
+
+export type AreaLevelInput = Partial<Record<AccessAreaId, AreaLevel>>;
+
+export type AccessChangeInput =
+  | {
+      readonly kind: "areas";
+      readonly levels: AreaLevelInput;
+      /** Raise the computer's limit too, where the change needs it. */
+      readonly raiseComputer?: boolean;
+    }
+  | {
+      /** "By kind…": a key's exact grant set (the key editor's rows). */
+      readonly kind: "grants";
+      readonly grants: readonly GrantInput[];
+      readonly raiseComputer?: boolean;
+    };
+
+export interface AccessChangeResult {
+  readonly status: "applied" | "proposed";
+  readonly proposalId: string | null;
+  /** What it changed (or, proposed, what approving will change), in keys. */
+  readonly described: readonly AccessChangeLine[];
+  /** The computer's limit that rose in the same save. */
+  readonly ceilingRaised: {
+    readonly computer: AccessSource;
+    readonly levels: AreaLevelInput;
+  } | null;
+  /** A widened computer: its agents held back in those areas, to offer once. */
+  readonly rewiden: {
+    readonly agents: readonly { readonly id: string; readonly name: string }[];
+    readonly levels: AreaLevelInput;
+  } | null;
+  /** The reading after the change (before it, when proposed). */
+  readonly access: AccessReading;
+}
+
+/** A stored grant as the writer's input (no empty or null narrowing). */
+function toGrantInput(
+  g: KeyAccessGrant,
+  permissions: readonly string[]
+): GrantInput {
+  const list = (v: readonly string[] | null | undefined) =>
+    v && v.length > 0 ? [...v] : undefined;
+  const spaces = list(g.workspaceIds);
+  const projects = list(g.projectIds);
+  const objects = list(g.entityIds);
+  return {
+    permissions: [...permissions],
+    ...(spaces ? { workspaceIds: spaces } : {}),
+    ...(projects ? { projectIds: projects } : {}),
+    ...(objects ? { entityIds: objects } : {}),
+    ...(g.label ? { label: g.label } : {}),
+    ...(g.roleId ? { roleId: g.roleId } : {}),
+  };
+}
+
+async function liveGrantsOf(keyId: string): Promise<KeyAccessGrant[] | null> {
+  const reach = (await new GrantRepository(db).reachForKeys([keyId])).get(
+    keyId
+  );
+  if (!reach) return [];
+  return reach.access === "granted" ? (reach.grants as KeyAccessGrant[]) : null;
+}
+
+function keyIsLive(k: typeof apiKeys.$inferSelect, now: number): boolean {
+  return (
+    k.isActive && !k.revokedAt && !(k.expiresAt && k.expiresAt.getTime() <= now)
+  );
+}
+
+/**
+ * A key's grants with these areas set. A key that holds nothing yet starts
+ * from one grant with no narrowing; a grant left empty is dropped.
+ */
+function keyGrantsAt(
+  grants: readonly KeyAccessGrant[] | null,
+  levels: AreaLevelInput
+): GrantInput[] {
+  const base: KeyAccessGrant[] =
+    grants && grants.length > 0
+      ? [...grants]
+      : [{ permissions: [], expiresAt: null }];
+  return base
+    .map((g) => toGrantInput(g, setAreaLevels(g.permissions, levels)))
+    .filter((g) => g.permissions.length > 0);
+}
+
+/** Only the areas the change RAISES above the computer's limit. */
+function raiseNeeded(
+  wanted: AreaLevelInput,
+  ceiling: Readonly<Record<AccessAreaId, AreaLevel>> | undefined
+): AreaLevelInput {
+  if (!ceiling) return {};
+  return ceilingRaiseFor(wanted, ceiling);
+}
+
+/** Raise a computer's limit: every live key it holds, never lowered. */
+async function raiseComputerLimit(
+  machineId: string,
+  levels: AreaLevelInput,
+  actorId: string,
+  now: number
+): Promise<void> {
+  const keys = await db
+    .select()
+    .from(apiKeys)
+    .where(eq(apiKeys.userId, machineId));
+  const live = keys.filter((k) => keyIsLive(k, now));
+  let raised = 0;
+  for (const k of live) {
+    const grants = await liveGrantsOf(k.id);
+    if (grants === null) continue;
+    const next = (
+      grants.length > 0
+        ? grants
+        : [{ permissions: [], expiresAt: null } as KeyAccessGrant]
+    )
+      .map((g) => toGrantInput(g, raiseAreaLevels(g.permissions, levels)))
+      .filter((g) => g.permissions.length > 0);
+    if (next.length === 0) continue;
+    await replaceKeyGrants({ keyId: k.id, grants: next, actorId });
+    raised++;
+  }
+  if (raised === 0)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Its computer holds no working key, so its limit cannot rise. Reconnect the computer first.",
+    });
+}
+
+function assertMayRaise(
+  needed: AreaLevelInput,
+  raiseComputer: boolean | undefined,
+  computer: AccessSource | undefined
+): void {
+  if (Object.keys(needed).length === 0) return;
+  if (!raiseComputer)
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: `This goes beyond ${computer?.name ?? "its computer"}'s limit. Raise the computer's limit in the same save (raiseComputer), or ask for less.`,
+    });
+}
+
+function levelsOfReading(r: AccessReading): Record<AccessAreaId, AreaLevel> {
+  const out = {} as Record<AccessAreaId, AreaLevel>;
+  for (const a of r.areas) out[a.area] = a.level;
+  return out;
+}
+
+export async function changeHolderAccess(args: {
+  ref: AccessHolderRef;
+  change: AccessChangeInput;
+  actorId: string;
+  now?: number;
+}): Promise<AccessChangeResult> {
+  const now = args.now ?? Date.now();
+  const { actorId, change } = args;
+  const loaded = await loadHolderAccess(args.ref, actorId, now);
+  const { reading, target } = loaded;
+  if (!reading.mayChange)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only its owner or a pod admin can change this.",
+    });
+  if (reading.changeDoor === "app-page" || target.kind === "app")
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "An app's access is changed on its page.",
+    });
+  if (reading.changeDoor === "none" || target.kind === "none")
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "There is nothing to change here.",
+    });
+  if (change.kind === "grants" && target.kind !== "key")
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Kind by kind is set on a key; set this holder by area.",
+    });
+
+  const before = levelsOfReading(reading);
+  // Set inside `raiseFirst` (a closure: a holder, so the type stays wide).
+  const raised: { value: AccessChangeResult["ceilingRaised"] } = {
+    value: null,
+  };
+  let rewiden: AccessChangeResult["rewiden"] = null;
+
+  const raiseFirst = async (wanted: AreaLevelInput, hostId: string | null) => {
+    if (!hostId) return;
+    const needed = raiseNeeded(wanted, reading.ceiling?.levels);
+    assertMayRaise(needed, change.raiseComputer, reading.ceiling?.source);
+    if (Object.keys(needed).length === 0) return;
+    await raiseComputerLimit(hostId, needed, actorId, now);
+    raised.value = { computer: reading.ceiling!.source, levels: needed };
+  };
+
+  switch (target.kind) {
+    case "key": {
+      const grants = await liveGrantsOf(target.key.id);
+      const next =
+        change.kind === "grants"
+          ? [...change.grants]
+          : keyGrantsAt(grants, change.levels);
+      if (next.length === 0)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "That leaves this key nothing to do. Revoke the key instead.",
+        });
+      const all = areaLevelsOfPermissions(next.flatMap((g) => g.permissions));
+      const wanted: AreaLevelInput =
+        change.kind === "areas" ? change.levels : all;
+      await raiseFirst(wanted, target.hostId);
+      await replaceKeyGrants({ keyId: target.key.id, grants: next, actorId });
+      break;
+    }
+
+    case "agent": {
+      if (change.kind !== "areas") break;
+      const caps = (
+        (target.agent.agentMetadata ?? {}) as { capabilities?: string[] }
+      ).capabilities;
+      const draft = agentCapabilitiesToDraft(caps ?? null);
+      const nextCaps = draftToAgentCapabilities({
+        permissions: setAreaLevels(draft.permissions, change.levels),
+      });
+      const capsChanged =
+        JSON.stringify([...(caps ?? [])].sort()) !==
+        JSON.stringify([...nextCaps].sort());
+      if (capsChanged) {
+        assertAgentCapabilities(nextCaps);
+        // The same governance check as `agentUsers.update`: capabilities are
+        // security-sensitive (`agent.updateCapabilities`, ADMIN_ACTIONS).
+        const perm = await checkPermissionOrPropose({
+          userId: actorId,
+          workspaceId: null,
+          subjectType: "agent",
+          action: "updateCapabilities",
+          data: { agentUserId: target.agent.id, capabilities: nextCaps },
+        });
+        if ("denied" in perm)
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: perm.reason ?? "Denied",
+          });
+        if (!perm.granted)
+          return {
+            status: "proposed",
+            proposalId: perm.proposalId ?? null,
+            described: describeAccessChange(
+              before,
+              { ...before, ...change.levels },
+              { sameKey: true }
+            ),
+            ceilingRaised: null,
+            rewiden: null,
+            access: reading,
+          };
+      }
+      await raiseFirst(change.levels, target.hostId);
+      if (capsChanged)
+        await applyAgentCapabilities({
+          agentUserId: target.agent.id,
+          capabilities: nextCaps,
+          actorId,
+        });
+      for (const k of target.keys.filter((x) => keyIsLive(x, now))) {
+        const grants = await liveGrantsOf(k.id);
+        if (grants === null) continue;
+        const next = keyGrantsAt(grants, change.levels);
+        if (next.length === 0) continue;
+        await replaceKeyGrants({ keyId: k.id, grants: next, actorId });
+      }
+      break;
+    }
+
+    case "computer": {
+      if (change.kind !== "areas") break;
+      const live = target.keys.filter((k) => keyIsLive(k, now));
+      let written = 0;
+      for (const k of live) {
+        const grants = await liveGrantsOf(k.id);
+        if (grants === null) continue;
+        const next = keyGrantsAt(grants, change.levels);
+        if (next.length === 0) continue;
+        await replaceKeyGrants({ keyId: k.id, grants: next, actorId });
+        written++;
+      }
+      if (written === 0)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This computer holds no working key to change. Reconnect it first.",
+        });
+      // Widened areas: offer its agents the same, once (never silently).
+      const widened: AreaLevelInput = {};
+      for (const [id, level] of Object.entries(change.levels) as [
+        AccessAreaId,
+        AreaLevel,
+      ][])
+        if (levelAbove(level, before[id] ?? "none")) widened[id] = level;
+      if (Object.keys(widened).length > 0) {
+        const hosted = await db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .where(eq(users.hostUserId, target.machine.id));
+        const held: { id: string; name: string }[] = [];
+        for (const a of hosted) {
+          try {
+            const r = (
+              await loadHolderAccess({ kind: "agent", id: a.id }, actorId, now)
+            ).reading;
+            const lower = Object.entries(widened).some(([id, level]) =>
+              levelAbove(
+                level as AreaLevel,
+                r.areas.find((x) => x.area === id)?.level ?? "none"
+              )
+            );
+            if (lower) held.push({ id: a.id, name: a.name ?? "Agent" });
+          } catch {
+            // An agent this person may not change is not offered.
+          }
+        }
+        if (held.length > 0) rewiden = { agents: held, levels: widened };
+      }
+      break;
+    }
+  }
+
+  const after = (await loadHolderAccess(args.ref, actorId, now)).reading;
+  return {
+    status: "applied",
+    proposalId: null,
+    described: describeAccessChange(before, levelsOfReading(after), {
+      ceilingRaise: raised.value,
+      sameKey: true,
+    }),
+    ceilingRaised: raised.value,
+    rewiden,
+    access: after,
+  };
+}

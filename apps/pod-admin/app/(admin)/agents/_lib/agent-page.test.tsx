@@ -240,3 +240,67 @@ describe("/agents/[id] — What it may do (lane W3)", () => {
     h.failed.clear();
   });
 });
+
+// Access in pod admin P1 (design 8a6437cb 2A): the Mac case. Its own limits
+// and key allow See in Agents and tools; its computer holds it at None.
+describe("/agents/[id] — What it can do", () => {
+  const MAC = { kind: "computer", id: COMPUTER, name: "Build box" };
+  const KEY = { kind: "key", id: "k-1", name: "Build worker@Build box" };
+  const none = (area: string) => ({
+    area,
+    level: "none",
+    partial: false,
+    places: [],
+    source: null,
+    clippedBy: null,
+  });
+
+  it("says what its own allows and which computer holds it, as a door", () => {
+    answer();
+    h.answers.set("access.forHolder", {
+      holder: { kind: "agent", id: h.id, name: "Build worker" },
+      state: "limited",
+      sentence: "Reads everything, changes records.",
+      areas: [
+        {
+          area: "records",
+          level: "change",
+          partial: false,
+          places: [{ kind: "unbounded" }],
+          source: KEY,
+          clippedBy: null,
+        },
+        none("content"),
+        none("work"),
+        none("activity"),
+        none("schema"),
+        {
+          area: "agents",
+          level: "none",
+          partial: false,
+          places: [],
+          source: MAC,
+          clippedBy: { source: MAC, wanted: "see" },
+        },
+        none("secrets"),
+      ],
+      where: { anywhere: true, spaces: [], projectIds: [] },
+      lines: [],
+      ceiling: { source: MAC, levels: {} },
+      hosted: null,
+      mayChange: true,
+      changeDoor: "editor",
+    });
+    const html = renderToStaticMarkup(<AgentPage />);
+    h.answers.delete("access.forHolder");
+    expect(text(html)).toContain("What it can do");
+    expect(text(html)).toContain("its own allows See · held by");
+    expect(html).toContain(`href="/devices/${COMPUTER}"`);
+    expect(text(html)).toContain("Build box’s limit");
+    expect(text(html)).toContain("key: Build worker@Build box");
+    expect(html).toContain(`href="/keys?focus=k-1"`);
+    expect(text(html)).toContain(
+      "Can’t touch: Content, Work, Activity, Schema and Secrets"
+    );
+  });
+});

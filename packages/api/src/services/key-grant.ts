@@ -543,7 +543,7 @@ export function grantWithinLive(
  * that still works (active, not revoked, not expired). Empty = nothing — a
  * computer whose keys were all revoked lends its agents nothing.
  */
-async function liveGrantsOfPrincipal(
+export async function liveGrantsOfPrincipal(
   userId: string
 ): Promise<LiveGrantScope[]> {
   const now = new Date();

@@ -20,7 +20,6 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { integrationKindSchema } from "@synap-core/types";
 import { isAllowedConnectRedirectUri } from "@synap-core/types/external-connect";
-import { isAppPublicId } from "@synap-core/types/membrane";
 import { API_KEY_SCOPES, isPrivilegedMintScope } from "@synap/database/schema";
 import {
   db,
@@ -32,8 +31,6 @@ import {
   EventRepository,
   ApiKeyRepository,
   GrantRepository,
-  GrantRoleRepository,
-  isNull,
   type KeyReach,
   sql,
 } from "@synap/database";
@@ -49,12 +46,10 @@ import {
   pinGrantToWorkspace,
   FULL_ACCESS_GRANT_LABEL,
   attachGrantOrRevoke,
-  clipHostedAgentGrants,
   type GrantInput,
 } from "../services/key-grant.js";
 import {
   apiKeys,
-  grants,
   workspaceMembers,
   mcpConnectCodes,
   users,
@@ -93,9 +88,9 @@ import {
 import { OAuthError } from "./oauth/protocol.js";
 import { CIMD_MAX_BYTES } from "./oauth/client-metadata.js";
 import { readKeyDetail } from "../services/key-detail.js";
+import { replaceKeyGrants } from "../services/key-grant-change.js";
 import { logOAuthRefusal } from "./oauth/refusal-log.js";
 import { isPodAdminOrigin } from "../utils/pod-admin-origin.js";
-import { isPodAdmin } from "../utils/workspace-role.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { decideKeyRequest, getKeyRequest } from "../services/key-requests.js";
@@ -827,102 +822,15 @@ export const apiKeysRouter = router({
           message: "Change a key's access while signed in.",
         });
       }
-      const key = await db.query.apiKeys.findFirst({
-        where: eq(apiKeys.id, input.keyId),
+      // The one writer (`services/key-grant-change.ts`), shared with
+      // `access.change`: who may change it, what it may hold, the clip.
+      const { keyId } = await replaceKeyGrants({
+        keyId: input.keyId,
+        grants: input.grants,
+        actorId: ctx.userId,
       });
-      const ownKey =
-        !!key && (key.userId === ctx.userId || key.linkedUserId === ctx.userId);
-      // A pod admin may change any key on the pod (decision 2, 29 Nov 2026).
-      // A non-admin learns nothing about a key that is not theirs.
-      if (!key || (!ownKey && !(await isPodAdmin(ctx.userId)))) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "API key not found",
-        });
-      }
-      // The person the key acts for: the stored grants' roles are theirs.
-      const keyOwnerId = key.linkedUserId ?? key.userId;
-      if (
-        !key.isActive ||
-        key.revokedAt ||
-        (key.expiresAt && key.expiresAt.getTime() <= Date.now())
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "This key no longer works — there is nothing to change.",
-        });
-      }
-      const [appGrant] = await db
-        .select({ clientId: grants.clientId })
-        .from(grants)
-        .where(and(eq(grants.apiKeyId, key.id), isNull(grants.revokedAt)))
-        .limit(1);
-      if (isAppPublicId(appGrant?.clientId)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "This key belongs to an app — change its access on the app's page.",
-        });
-      }
-      const roles = new GrantRoleRepository(db);
-      for (const grant of input.grants) {
-        assertGrantInput(grant);
-        // A role is the caller's own, or (an admin keeping a member's key's
-        // lineage) the key owner's.
-        if (
-          grant.roleId &&
-          !(await roles.findOwned(ctx.userId, grant.roleId)) &&
-          (keyOwnerId === ctx.userId ||
-            !(await roles.findOwned(keyOwnerId, grant.roleId)))
-        ) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "That role is not one of yours.",
-          });
-        }
-      }
-
-      await new GrantRepository(db).attachMany(
-        input.grants.map((grant) => ({
-          apiKeyId: key.id,
-          principalUserId: key.userId,
-          onBehalfOf: key.linkedUserId ?? key.userId,
-          permissions: grant.permissions,
-          workspaceIds: grant.workspaceIds ?? null,
-          projectIds: grant.projectIds ?? null,
-          entityIds: grant.entityIds ?? null,
-          expiresAt: key.expiresAt ?? null,
-          label: grant.label ?? null,
-          roleId: grant.roleId ?? null,
-          createdBy: ctx.userId,
-        }))
-      );
-      // A hosted agent's key stays within its computer; a computer's change
-      // re-clips the agents it hosts (MACHINE-IDENTITY-PLAN §2c).
-      await clipHostedAgentGrants(key.userId, ctx.userId);
-
-      auditLog({
-        subjectType: "apiKey",
-        action: "update",
-        phase: "completed",
-        subjectId: key.id,
-        userId: ctx.userId,
-        data: {
-          grants: input.grants.map((g) => ({
-            permissions: g.permissions,
-            workspaceIds: g.workspaceIds ?? null,
-          })),
-        },
-      });
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "update",
-        subjectId: key.id,
-        userId: ctx.userId,
-      });
-
-      const reach = await loadKeyReach([key.id]);
-      return { status: "updated" as const, ...reach(key.id) };
+      const reach = await loadKeyReach([keyId]);
+      return { status: "updated" as const, ...reach(keyId) };
     }),
 
   /**

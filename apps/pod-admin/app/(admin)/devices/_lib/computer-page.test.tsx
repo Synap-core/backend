@@ -57,7 +57,6 @@ vi.mock("../../../_lib/object/use-reauth", () => ({
   useReauthOnUnauthorized: () => undefined,
 }));
 
-import { resolveHolderAccess } from "@synap-core/types/grants";
 import ComputerPage from "../[id]/page";
 
 function computer(over: Record<string, unknown>) {
@@ -166,62 +165,112 @@ describe("/devices/[id] — the Wakes agents card", () => {
   });
 });
 
-// Access in pod admin P0 (founder, 29 Nov 2026): the Mac's worker needed
-// `agent.read` and `tool.read`, and this page only listed its keys.
+// Access in pod admin P1 (founder, 29 Nov 2026; design 8a6437cb 2A): the
+// computer's areas with where each comes from, and the agents it hosts.
 describe("/devices/[id] — What it can do", () => {
   const KEY = { id: "k-mac", state: "active", expiresAt: null };
-  const AGENT = {
-    id: "a-1",
-    agentType: "claude-code",
-    name: "Scout",
-    displayName: "Scout",
-    lastSeenAt: null,
-    key: { id: "k-scout", state: "active", expiresAt: null },
-  };
-
-  it("reads each key's access in words, with a Change door on the ones the viewer may change", () => {
-    h.answers.set("machines.adminList", [
-      computer({ key: KEY, agents: [AGENT] }),
-    ]);
-    h.answers.set("apiKeys.list", [
-      {
-        id: "k-mac",
-        isActive: true,
-        keyType: "user_pat",
-        holder: { kind: "computer", name: "Build box" },
-        expiresAt: null,
-        revokedAt: null,
-        access: "granted",
-        grants: [{ permissions: ["agent.read", "tool.read"], expiresAt: null }],
-      },
-    ]);
-    const page = text(renderToStaticMarkup(<ComputerPage />));
-    h.answers.delete("apiKeys.list");
-    expect(page).toContain("What it can do");
-    expect(page).toContain("Its own key");
-    // The holder reading's own sentence, word for word.
-    const { sentence } = resolveHolderAccess({
-      kind: "key",
-      name: "Build box",
-      limits: {
-        source: "grants",
-        access: "granted",
-        grants: [{ permissions: ["agent.read", "tool.read"], expiresAt: null }],
-      },
-    });
-    expect(sentence).toMatch(/agents/i);
-    expect(page).toContain(sentence);
-    expect(page).toMatch(/Change(?! key lifetime)/);
-    // The agent's key is in no read the viewer has: unknown, never "No access".
-    expect(page).toContain("Couldn’t read what this key may do.");
-    expect(page).not.toContain("No access");
+  const MAC_KEY = { kind: "key", id: "k-mac", name: "Mac worker" };
+  const area = (
+    id: string,
+    level: string,
+    extra: Record<string, unknown> = {}
+  ) => ({
+    area: id,
+    level,
+    partial: false,
+    places: level === "none" ? [] : [{ kind: "unbounded" }],
+    source: level === "none" ? null : MAC_KEY,
+    clippedBy: null,
+    ...extra,
+  });
+  const reading = (over: Record<string, unknown> = {}) => ({
+    holder: { kind: "computer", id: h.id, name: "Build box" },
+    state: "limited",
+    sentence: "Reads notes, changes people.",
+    areas: [
+      area("records", "change"),
+      area("content", "see"),
+      area("work", "none"),
+      area("activity", "none"),
+      area("schema", "none"),
+      area("agents", "none"),
+      area("secrets", "none"),
+    ],
+    where: { anywhere: true, spaces: [], projectIds: [] },
+    lines: [],
+    ceiling: null,
+    hosted: {
+      source: { kind: "computer", id: h.id, name: "Build box" },
+      levels: {},
+      agents: [
+        {
+          id: "a-1",
+          name: "Scout",
+          state: "limited",
+          sentence: "Reads notes.",
+          held: 1,
+        },
+      ],
+      total: 1,
+    },
+    mayChange: true,
+    changeDoor: "editor",
+    ...over,
   });
 
-  it("a computer with no key draws no section (the Keys section says it holds none)", () => {
-    h.answers.set("machines.adminList", [computer({ key: null, agents: [] })]);
+  it("reads each area with its level and the key it comes from, folds the rest, lists its agents", () => {
+    h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
+    h.answers.set("access.forHolder", reading());
     const page = text(renderToStaticMarkup(<ComputerPage />));
-    expect(page).not.toContain("What it can do");
-    expect(page).toContain("It holds no key.");
+    h.answers.delete("access.forHolder");
+    expect(page).toContain("What it can do");
+    expect(page).toContain("Limited");
+    expect(page).toContain("Reads notes, changes people.");
+    expect(page).toContain("Records");
+    expect(page).toContain("key: Mac worker");
+    expect(page).toContain("in every space");
+    expect(page).toContain(
+      "Can’t touch: Work, Activity, Schema, Agents and tools and Secrets"
+    );
+    expect(page).toContain("Agents here can have at most this");
+    expect(page).toContain("Scout");
+    expect(page).toContain("held in 1 area");
+    // The owner or a pod admin is offered Change.
+    expect(page).toMatch(/Change(?! key lifetime)/);
+  });
+
+  it("a failed read is a failure with Retry, never “can’t touch anything”", () => {
+    h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
+    h.answers.delete("access.forHolder");
+    const page = text(renderToStaticMarkup(<ComputerPage />));
+    expect(page).toContain("Couldn’t read what it can do.");
+    expect(page).not.toContain("Can’t touch anything yet");
+  });
+
+  it("a computer that can touch nothing says so; with no Change for a viewer the pod refuses", () => {
+    h.answers.set("machines.adminList", [computer({ key: null, agents: [] })]);
+    h.answers.set(
+      "access.forHolder",
+      reading({
+        state: "nothing",
+        areas: [
+          "records",
+          "content",
+          "work",
+          "activity",
+          "schema",
+          "agents",
+          "secrets",
+        ].map((id) => area(id, "none")),
+        hosted: { ...reading().hosted, agents: [], total: 0 },
+        mayChange: false,
+      })
+    );
+    const page = text(renderToStaticMarkup(<ComputerPage />));
+    h.answers.delete("access.forHolder");
+    expect(page).toContain("Can’t touch anything yet");
+    expect(page).toContain("No agent on it yet.");
+    expect(page).toContain("Only its owner or a pod admin can change this.");
   });
 });
 

@@ -67,6 +67,7 @@ import { WriteModeChoice } from "../../write-mode-choice";
 import { agentTrustDoor } from "./agent-trust-door";
 import { AgentApprovals } from "./agent-approvals";
 import { AgentJob } from "./agent-job";
+import { AccessPanel } from "../../access/access-panel";
 import { objectViewsT } from "./copy";
 import {
   AGENT_PAUSE_NOTE,
@@ -922,6 +923,9 @@ export function AgentObject({
             ownerId={null}
             ownerName={ownerName}
           />
+          {/* What it can do (Access P1, 2A): the pod reads it for its
+              owner or a pod admin, and says who may change it. */}
+          <AccessPanel holder={{ kind: "agent", id }} />
           {/* Off the roster its creator is unknown here: the control is
               offered to a pod admin only (the server decides either way). */}
           <AgentGovernance
@@ -972,6 +976,8 @@ export function AgentObject({
           ownerId={row.createdByUserId}
           ownerName={ownerName}
         />
+        {/* What it can do (Access P1, 2A), before how it acts. */}
+        <AccessPanel holder={{ kind: "agent", id: row.id }} />
         <AgentGovernance
           agentUserId={row.id}
           mayChange={mayChangeWrites({

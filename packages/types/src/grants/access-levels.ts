@@ -38,15 +38,22 @@ import {
 import { GRANT_SUBJECT_GROUPS } from "./sections.js";
 import { KEY_POWERFUL_ACTIONS } from "./key-draft.js";
 import { allowedQualifiers } from "./grammar.js";
+import { resolveAccessLevelLabel } from "../vocabulary/index.js";
 
 /** A family's one level. `post` is Activity's write; `on` is Decide's. */
 export type AccessLevel = "off" | "view" | "edit" | "post" | "on";
 
-/** The words on a level's segment. */
+/**
+ * The words on a level's segment. Off, View and Edit say the access words
+ * every access screen says (None · See · Change, `resolveAccessLevelLabel`,
+ * founder 29 Nov 2026); Post (Activity's create-only write) and On (Decide's
+ * switch) keep their own until the families fold into the areas
+ * (`./access-areas.ts`).
+ */
 export const LEVEL_WORDS: Readonly<Record<AccessLevel, string>> = {
-  off: "Off",
-  view: "View",
-  edit: "Edit",
+  off: resolveAccessLevelLabel("none", "en"),
+  view: resolveAccessLevelLabel("see", "en"),
+  edit: resolveAccessLevelLabel("change", "en"),
   post: "Post",
   on: "On",
 };

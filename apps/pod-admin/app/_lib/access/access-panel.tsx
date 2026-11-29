@@ -1,0 +1,371 @@
+"use client";
+
+/**
+ * AccessPanel — "What it can do" (design 8a6437cb, variant 2A), on an
+ * agent's, a computer's (device's), a key's and an app's page.
+ *
+ * Rungs: how much it can do (the chip and the sentence) → which areas, where
+ * and from which source (each source a door) → the real object → Change.
+ *  - One row per area it can touch; the None areas fold into ONE quiet line
+ *    "Can't touch: …" (the reassurance, never omitted).
+ *  - A row a computer holds back says both: what its own sources allow, and
+ *    the computer that holds it, as a door.
+ *  - Where shows per row only when the rows differ.
+ *  - A computer adds "Agents here can have at most this" (decision 4): its
+ *    agents, each with its summary and a door, capped at 3 then "Show all N".
+ *    After widening it, the one-time offer to give its agents the same.
+ *  - Change (owner or pod admin) opens the dialog; an app's opens its page;
+ *    anyone else reads why they cannot. Ended: no Change.
+ *  - "Refused lately" is lane P3 (it needs the refusal record): left out,
+ *    never an empty section.
+ * States: loading = a skeleton of the rows; failed = the failure with Retry,
+ * never "can't touch anything".
+ */
+
+import { Button, addToast } from "@heroui/react";
+import { Bot } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import type { AccessAreaId, AreaLevel } from "@synap-core/types/grants";
+import { agentHref, computerHref } from "../../../lib/console-nav";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
+import {
+  ResourceRow,
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../(admin)/components/resource-row";
+import { SectionCard } from "../../(admin)/components/section-card";
+import { StatusPill } from "../../(admin)/components/status-pill";
+import { useChangeAccess } from "../presence/use-sensitive-actions";
+import { ACCESS_CATALOGS } from "./copy";
+import { AccessEditor, type AccessChangeOutcome } from "./access-editor";
+import { notTheirs, useHolderAccess, type HolderRef } from "./access-summary";
+import {
+  panelView,
+  stateChip,
+  type AccessReadingLike,
+  type PanelRow,
+} from "./access-view";
+
+/** How many hosted agents the computer's section lists before "Show all N". */
+const HOSTED_SHOWN = 3;
+
+export function AccessPanel({
+  holder,
+  variant = "card",
+  appPageHref,
+  onByKind,
+  children,
+}: {
+  holder: HolderRef;
+  /** `flat` inside a drawer or an object page's flat sections. */
+  variant?: "card" | "flat";
+  /** An app's own page, where its access is changed. */
+  appPageHref?: string;
+  /** "By kind…" in the dialog (a key's exact rows); absent = not offered. */
+  onByKind?: () => void;
+  /** Anything the page adds under the rows (an app's open ask). */
+  children?: ReactNode;
+}) {
+  const t = useT(ACCESS_CATALOGS);
+  const read = useHolderAccess(holder);
+  const [editing, setEditing] = useState(false);
+  const [rewiden, setRewiden] = useState<AccessChangeOutcome["rewiden"]>(null);
+
+  const reading = read.data as AccessReadingLike | undefined;
+  const chip = reading ? stateChip(t, reading.state) : null;
+  const action =
+    reading && reading.changeDoor === "editor" && reading.mayChange ? (
+      <Button
+        size="md"
+        radius="md"
+        variant="flat"
+        onPress={() => setEditing(true)}
+      >
+        {t("access.panel.change")}
+      </Button>
+    ) : reading?.changeDoor === "app-page" && appPageHref ? (
+      <Button as={Link} href={appPageHref} size="sm" radius="md" variant="flat">
+        {t("access.panel.app.open", { app: reading.holder.name })}
+      </Button>
+    ) : undefined;
+
+  // Not the viewer's to read (only its owner or a pod admin may): the
+  // section is absent, as on a member's `/open` page, never a failure.
+  if (notTheirs(read.error)) return null;
+
+  return (
+    <SectionCard
+      variant={variant}
+      title={t("access.panel.title")}
+      actions={action}
+    >
+      {read.isLoading ? (
+        <div role="status" aria-label={t("access.panel.loading")}>
+          <ResourceRowSkeleton count={4} />
+        </div>
+      ) : read.error || !reading ? (
+        <ResourceRowError
+          message={t("access.panel.loadFailed")}
+          onRetry={() => void read.refetch()}
+        />
+      ) : (
+        <div className="flex flex-col gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {chip ? <StatusPill kind={chip.kind} label={chip.label} /> : null}
+            <p className="min-w-0 text-[12.5px] text-foreground/80">
+              {reading.sentence}
+            </p>
+          </div>
+          {reading.state === "ended" ? null : <AreaRows reading={reading} />}
+          {reading.changeDoor === "app-page" ? (
+            <p className="text-[11.5px] text-foreground/65">
+              {t("access.panel.app.changeOnPage")}
+            </p>
+          ) : !reading.mayChange && reading.changeDoor === "editor" ? (
+            <p className="text-[11.5px] text-foreground/65">
+              {t("access.panel.whoMay")}
+            </p>
+          ) : null}
+          {rewiden && reading.hosted ? (
+            <RewidenOffer
+              offer={rewiden}
+              onDone={() => setRewiden(null)}
+              onAsked={() => void read.refetch()}
+            />
+          ) : null}
+          {reading.hosted ? <HostedAgents reading={reading} /> : null}
+          {children}
+        </div>
+      )}
+      {editing && reading ? (
+        <AccessEditor
+          reading={reading}
+          onClose={() => setEditing(false)}
+          onSaved={(out) => {
+            if (out.rewiden && out.rewiden.agents.length > 0)
+              setRewiden(out.rewiden);
+          }}
+          onByKind={
+            onByKind
+              ? () => {
+                  setEditing(false);
+                  onByKind();
+                }
+              : undefined
+          }
+        />
+      ) : null}
+    </SectionCard>
+  );
+}
+
+function AreaRows({ reading }: { reading: AccessReadingLike }) {
+  const t = useT(ACCESS_CATALOGS);
+  const locale = useConsoleLocale();
+  const view = panelView(t, reading, locale);
+  if (view.rows.length === 0)
+    return (
+      <p className="text-[12.5px] text-foreground/75">
+        {t("access.panel.nothing.title")}
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-1">
+      {view.sharedWhere ? (
+        <p className="text-[11.5px] text-foreground/65">{view.sharedWhere}</p>
+      ) : null}
+      <ul className="flex flex-col divide-y divide-foreground/[0.05]">
+        {view.rows.map((row) => (
+          <AreaRow key={row.area} row={row} />
+        ))}
+      </ul>
+      {view.cantTouch ? (
+        <p className="pt-1 text-[11.5px] text-foreground/60">
+          {view.cantTouch}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function SourceDoor({ label, href }: { label: string; href: string | null }) {
+  const cls =
+    "rounded-md px-1.5 py-0.5 text-[11.5px] ring-1 ring-inset ring-foreground/15";
+  return href ? (
+    <Link
+      href={href}
+      className={`${cls} text-foreground/80 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
+    >
+      {label}
+    </Link>
+  ) : (
+    <span className={`${cls} text-foreground/70`}>{label}</span>
+  );
+}
+
+function AreaRow({ row }: { row: PanelRow }) {
+  const t = useT(ACCESS_CATALOGS);
+  return (
+    <li
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5"
+      data-area={row.area}
+      data-level={row.level}
+    >
+      <span className="min-w-32 text-[13px] text-foreground">{row.label}</span>
+      <span
+        className={`inline-flex items-center gap-1 text-[12.5px] ${
+          row.mark.tone === "danger"
+            ? "text-danger"
+            : row.mark.tone === "muted"
+              ? "text-foreground/55"
+              : "text-foreground/85"
+        }`}
+        title={row.level === "full" ? t("access.level.full.hint") : undefined}
+      >
+        <span aria-hidden>{row.mark.glyph}</span>
+        {row.levelWord}
+        {row.partial ? (
+          <span className="text-foreground/55">
+            · {t("access.level.partial")}
+          </span>
+        ) : null}
+      </span>
+      {row.where ? (
+        <span className="text-[11.5px] text-foreground/65">{row.where}</span>
+      ) : null}
+      {row.clipped ? (
+        <span className="inline-flex flex-wrap items-center gap-1 text-[11.5px] text-foreground/65">
+          {t("access.panel.clipped", { wanted: row.clipped.wanted })}
+          <SourceDoor label={row.clipped.by.label} href={row.clipped.by.href} />
+        </span>
+      ) : row.source ? (
+        <span className="inline-flex items-center gap-1 text-[11.5px] text-foreground/65">
+          {t("access.panel.from")}
+          <SourceDoor label={row.source.label} href={row.source.href} />
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+/** "Agents here can have at most this" (decision 4). */
+function HostedAgents({ reading }: { reading: AccessReadingLike }) {
+  const t = useT(ACCESS_CATALOGS);
+  const router = useRouter();
+  const hosted = reading.hosted!;
+  return (
+    <section className="flex flex-col gap-1 pt-2">
+      <h4 className="text-[12px] font-medium text-foreground">
+        {t("access.device.ceiling.title")}
+      </h4>
+      <p className="text-[11.5px] text-foreground/65">
+        {t("access.device.ceiling.body", { computer: reading.holder.name })}
+      </p>
+      {hosted.total === 0 ? (
+        <p className="text-[12px] text-foreground/65">
+          {t("access.device.ceiling.none")}
+        </p>
+      ) : (
+        <div className="-mx-2 divide-y divide-foreground/[0.05]">
+          {hosted.agents.slice(0, HOSTED_SHOWN).map((a) => {
+            const chip = stateChip(t, a.state);
+            return (
+              <ResourceRow
+                key={a.id}
+                Icon={Bot}
+                wrap
+                primary={a.name}
+                secondary={
+                  a.held > 0
+                    ? t("access.device.ceiling.held", { n: a.held })
+                    : a.sentence
+                }
+                status={chip}
+                onSelect={() => router.push(agentHref(a.id))}
+              />
+            );
+          })}
+        </div>
+      )}
+      {hosted.total > HOSTED_SHOWN ? (
+        <Link
+          href={`${computerHref(reading.holder.id)}?tab=agents`}
+          className="self-start rounded-sm text-[12px] text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          {t("access.panel.showAll", { n: hosted.total })}
+        </Link>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * After widening a computer: offer ONCE to give its held agents the same
+ * (accepted default 4: never silently). "Give it to them too" changes each
+ * agent through the same facade; "Only the computer" dismisses it.
+ */
+function RewidenOffer({
+  offer,
+  onDone,
+  onAsked,
+}: {
+  offer: NonNullable<AccessChangeOutcome["rewiden"]>;
+  onDone: () => void;
+  onAsked: () => void;
+}) {
+  const t = useT(ACCESS_CATALOGS);
+  const change = useChangeAccess();
+  const [pending, setPending] = useState(false);
+  async function giveThem() {
+    setPending(true);
+    let done = 0;
+    try {
+      for (const a of offer.agents) {
+        await change.mutateAsync({
+          holder: { kind: "agent", id: a.id },
+          change: {
+            kind: "areas",
+            levels: offer.levels as Partial<Record<AccessAreaId, AreaLevel>>,
+          },
+        });
+        done++;
+      }
+      addToast({
+        title: t("access.device.rewiden.done", { n: done }),
+        color: "default",
+      });
+    } catch {
+      addToast({ title: t("access.editor.failed"), color: "danger" });
+    } finally {
+      setPending(false);
+      onAsked();
+      onDone();
+    }
+  }
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-content2/60 px-3 py-2"
+    >
+      <p className="min-w-0 flex-1 text-[12.5px] text-foreground">
+        {t("access.device.rewiden.offer", { n: offer.agents.length })}
+      </p>
+      <div className="flex gap-2">
+        <Button size="sm" variant="flat" radius="md" onPress={onDone}>
+          {t("access.device.rewiden.no")}
+        </Button>
+        <Button
+          size="sm"
+          color="primary"
+          radius="md"
+          isLoading={pending}
+          onPress={() => void giveThem()}
+        >
+          {t("access.device.rewiden.yes")}
+        </Button>
+      </div>
+    </div>
+  );
+}
