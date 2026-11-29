@@ -616,9 +616,13 @@ describe("filing by an agent: one card, no source, no GitHub write", () => {
     );
     expect(await sources()).toEqual([]);
     expect(writes()).toEqual([]);
-    expect(h.calls.map((c) => c.path)).toEqual([
-      "/orgs/acme/hooks?per_page=100&page=1",
+    // One page of 100 (the stored spec's query keys come back in jsonb order).
+    expect(h.calls.map((c) => c.path.split("?")[0])).toEqual([
+      "/orgs/acme/hooks",
     ]);
+    expect(
+      Object.fromEntries(new URLSearchParams(h.calls[0]!.path.split("?")[1]))
+    ).toEqual({ per_page: "100", page: "1" });
     expect(h.gateCalls.map((c) => c.skill.name)).toEqual([
       "github_list_org_hooks",
     ]);
