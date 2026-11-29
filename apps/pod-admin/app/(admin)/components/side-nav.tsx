@@ -46,6 +46,7 @@ import {
   KeyRound,
   Laptop,
   ListChecks,
+  LockKeyhole,
   MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
@@ -121,6 +122,7 @@ const NAV_ICONS: Record<NavIconName, LucideIcon> = {
   ScrollText,
   Bug,
   SlidersHorizontal,
+  LockKeyhole,
 };
 
 const BADGE_PILL: Record<BadgeTone, string> = {

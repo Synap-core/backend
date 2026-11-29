@@ -44,18 +44,17 @@ import { resolveAccessLevelLabel } from "../vocabulary/index.js";
 export type AccessLevel = "off" | "view" | "edit" | "post" | "on";
 
 /**
- * The words on a level's segment. Off, View and Edit say the access words
- * every access screen says (None · See · Change, `resolveAccessLevelLabel`,
- * founder 29 Nov 2026); Post (Activity's create-only write) and On (Decide's
- * switch) keep their own until the families fold into the areas
- * (`./access-areas.ts`).
+ * The words on a level's segment: the access words every access screen says
+ * (None · See · Change · Full, `resolveAccessLevelLabel`, founder 29 Nov 2026,
+ * Access P4 sweep). Post is Activity's write, its Change; On is Decide's
+ * switch, approving, its Full.
  */
 export const LEVEL_WORDS: Readonly<Record<AccessLevel, string>> = {
   off: resolveAccessLevelLabel("none", "en"),
   view: resolveAccessLevelLabel("see", "en"),
   edit: resolveAccessLevelLabel("change", "en"),
-  post: "Post",
-  on: "On",
+  post: resolveAccessLevelLabel("change", "en"),
+  on: resolveAccessLevelLabel("full", "en"),
 };
 
 export type AccessFamilyId =

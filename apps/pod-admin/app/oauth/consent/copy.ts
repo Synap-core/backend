@@ -33,9 +33,6 @@ export const en = {
   "mark.changed": "Changed",
   "mark.unchanged": "Unchanged",
   "mark.new": "New",
-  "level.view": "View",
-  "level.edit": "Edit",
-  "level.on": "On",
   "level.mixed": "Mixed",
   "can.nothing": "Nothing yet",
   "can.records":
@@ -165,7 +162,7 @@ export const en = {
   "blocked.onlyPicked":
     "{names} can only be given in spaces you pick: pick spaces under In, or turn on something else.",
   "blocked.writeOrView":
-    "Pick where it can make changes, or set {names} to View.",
+    "Pick where it can make changes, or set {names} to {level}.",
   "blocked.write": "Pick where it can make changes.",
   "blocked.read": "Pick at least one space or project it can work in.",
   "ask.title":
@@ -222,9 +219,6 @@ export const fr: Catalog<typeof en> = {
   "mark.changed": "Modifié",
   "mark.unchanged": "Inchangé",
   "mark.new": "Nouveau",
-  "level.view": "Voir",
-  "level.edit": "Modifier",
-  "level.on": "Activé",
   "level.mixed": "Mixte",
   "can.nothing": "Rien pour l’instant",
   "can.records":
@@ -357,7 +351,7 @@ export const fr: Catalog<typeof en> = {
   "blocked.onlyPicked":
     "{names} ne peuvent être donnés que dans les espaces choisis : choisissez des espaces sous Dans, ou activez autre chose.",
   "blocked.writeOrView":
-    "Choisissez où il peut faire des modifications, ou réglez {names} sur Voir.",
+    "Choisissez où il peut faire des modifications, ou réglez {names} sur {level}.",
   "blocked.write": "Choisissez où il peut faire des modifications.",
   "blocked.read":
     "Choisissez au moins un espace ou un projet où il peut travailler.",

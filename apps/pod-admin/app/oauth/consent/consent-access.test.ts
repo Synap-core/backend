@@ -426,7 +426,7 @@ describe("why Allow waits", () => {
       "Turn on at least one thing it asks for."
     );
     expect(draftBlockedReason(firstDraft(offer), offer, rows)).toBe(
-      "Pick where it can make changes, or set Jobs to View."
+      "Pick where it can make changes, or set Jobs to See."
     );
     const placed = toggleWritePlace(firstDraft(offer), "space", "w-builder");
     expect(draftBlockedReason(placed, offer, rows)).toBeNull();

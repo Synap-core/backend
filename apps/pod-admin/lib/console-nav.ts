@@ -46,7 +46,8 @@ export type NavIconName =
   | "RefreshCw"
   | "ScrollText"
   | "Bug"
-  | "SlidersHorizontal";
+  | "SlidersHorizontal"
+  | "LockKeyhole";
 
 /**
  * A URL that used to be this page. Emitted as a temporary (307) redirect: 308s
@@ -231,6 +232,15 @@ export const CONSOLE_NAV = [
     id: "access",
     label: "Access",
     items: [
+      {
+        // Who can do what (Access P4, design 8a6437cb §4A): every holder ×
+        // every area, and "who can … ?"; its cells open each holder's Change.
+        id: "whoCan",
+        href: "/access",
+        label: "Who can do what",
+        icon: "LockKeyhole",
+        audience: "admin",
+      },
       {
         id: "agents",
         href: "/agents",

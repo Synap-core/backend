@@ -38,6 +38,7 @@ import {
   groupByObject,
   isDecisionPermission,
   isReadOnlyPermission,
+  levelWords,
   permissionLabel,
   PRESELECT_DECISIONS,
   type AccessLevel,
@@ -1024,7 +1025,10 @@ export function draftBlockedReason(
       r.levels.includes("view")
     );
     return names.length > 0 && toView
-      ? t("blocked.writeOrView", { names: andList(names) })
+      ? t("blocked.writeOrView", {
+          names: andList(names),
+          level: levelWords().view,
+        })
       : t("blocked.write");
   }
   const reads = access.permissions.some((p) => !isWriteTier(p));

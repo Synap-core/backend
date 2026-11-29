@@ -220,6 +220,39 @@ export const vocabularySentencesEn = {
   "vocabulary.accessLevel.see": "See",
   "vocabulary.accessLevel.change": "Change",
   "vocabulary.accessLevel.full": "Full",
+  // `resolveAndList`: names joined by "and" ("A, B and C").
+  "vocabulary.list.and": "{head} and {last}",
+  "vocabulary.list.comma": ", ",
+  "vocabulary.list.semicolon": "; ",
+  // The place words (`place-words.ts`): where a grant reaches, as a heading
+  // or chip, and after a verb in a sentence.
+  "vocabulary.place.pod.heading": "Everywhere in your pod",
+  "vocabulary.place.pod.phrase": "everywhere in your pod",
+  "vocabulary.place.unbounded.heading": "Anywhere you can reach",
+  "vocabulary.place.unbounded.phrase": "anywhere you can reach",
+  "vocabulary.place.in": "in {where}",
+  "vocabulary.place.count": "{n} {nouns}",
+  "vocabulary.place.projects.someOne": "a {noun}",
+  "vocabulary.place.projects.named": "{noun} {names}",
+  // The ONE access sentence (`describeAccess`, `resolveHolderAccess`, Access
+  // in pod admin P4): what a holder reads, changes and approves, and where.
+  "vocabulary.access.noAccess": "No access yet",
+  "vocabulary.access.full": "Full access, approving included",
+  "vocabulary.access.fullWhere": "Full access, approving included {where}",
+  "vocabulary.access.tier.read": "Reads {what}",
+  "vocabulary.access.tier.change": "changes {what}",
+  "vocabulary.access.tier.approve": "approves {what}",
+  "vocabulary.access.everything": "everything",
+  "vocabulary.access.nothing": "nothing",
+  "vocabulary.access.whatWhere": "{what} {where}",
+  "vocabulary.access.sentence": "{sentence}.",
+  "vocabulary.access.ended": "Can touch nothing: its access ended",
+  "vocabulary.access.ungranted":
+    "Can touch nothing: it was never given access.",
+  "vocabulary.access.asksFirst": "Asks you first.",
+  "vocabulary.access.asksFirstIn": "Asks you first in {where}.",
+  "vocabulary.access.acts": "Acts without asking.",
+  "vocabulary.access.actsIn": "Acts without asking in {where}.",
 } as const;
 
 export type VocabularySentencesEn = typeof vocabularySentencesEn;
