@@ -11222,6 +11222,15 @@ declare const PROPOSAL_LANDED_KINDS: readonly [
 	"cell"
 ];
 export type ProposalLandedKind = (typeof PROPOSAL_LANDED_KINDS)[number];
+/**
+ * How the pod answered one step of "Approve the plan"
+ * (`proposals.approveSession`, each item's `outcome`): `applied`, `queued`
+ * (a large plan handed to the background job), `failed` (refused, or it
+ * threw: the step stays pending) or `not_attempted` (an earlier step did not
+ * apply, or is still being applied). The ONE spelling the router, headless
+ * and the vocabulary read.
+ */
+export type PlanStepOutcome = "applied" | "failed" | "not_attempted" | "queued";
 declare const PROPOSAL_SOURCES: readonly [
 	"user",
 	"ai",
@@ -57989,7 +57998,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
-					outcome?: "applied" | "failed" | "not_attempted" | "queued";
+					outcome?: PlanStepOutcome;
 					proposalId: string;
 					queued?: true;
 					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
@@ -58061,7 +58070,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identities?: ProposalExecutorResult["identities"];
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
-					outcome?: "applied" | "failed" | "not_attempted" | "queued";
+					outcome?: PlanStepOutcome;
 					proposalId: string;
 					queued?: true;
 					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
