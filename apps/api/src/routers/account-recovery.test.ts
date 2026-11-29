@@ -886,6 +886,7 @@ describe("GET /doors", () => {
       recoveryCode: false,
       email: false,
       cloud: false,
+      cloudSignIn: true,
     });
     await seed(world, CODES);
     world.deps.courierStatus = () => "configured";
@@ -894,7 +895,26 @@ describe("GET /doors", () => {
       recoveryCode: true,
       email: true,
       cloud: true,
+      cloudSignIn: true,
     });
+  });
+
+  // Contract b64cc9f4, Pod item 6: with no door, the hub leads with Synap
+  // Cloud sign-in when it works here, so it must be told apart from `cloud`
+  // (which also needs "sign in and recover").
+  it("cloudSignIn: wired and not turned off, whatever the recovery choice", async () => {
+    const world = makeWorld({ trust: "off" });
+    expect(
+      (await (await app(world).request("/doors")).json()).cloudSignIn
+    ).toBe(false);
+    await world.deps.writeCloudTrust("sign_in");
+    expect(
+      (await (await app(world).request("/doors")).json()).cloudSignIn
+    ).toBe(true);
+    world.deps.cloudSignInAvailable = async () => false;
+    expect(
+      (await (await app(world).request("/doors")).json()).cloudSignIn
+    ).toBe(false);
   });
 
   it("publishes podAdminUrl when the pod's admin URL is configured", async () => {
@@ -918,6 +938,7 @@ describe("GET /doors", () => {
       expect(res.status).toBe(200);
       expect(Object.keys(await res.json()).sort()).toEqual([
         "cloud",
+        "cloudSignIn",
         "email",
         "recoveryCode",
       ]);

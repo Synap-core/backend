@@ -1148,6 +1148,12 @@ app.route("/api/provision", provisionRouter);
 
 import { federationRouter } from "./routers/federation.js";
 app.route("/api/federation", federationRouter);
+// Provider account access (contract b64cc9f4, Pod item 4): the federation
+// issuer's one-time setup/recovery link, `POST /api/federation/account-access`.
+// Contract: @synap-core/types/account-recovery (AccountAccess*).
+import { createAccountAccessRouter } from "./routers/federation-account-access.js";
+import { accountAccessDeps } from "./routers/federation-account-access-deps.js";
+app.route("/api/federation", createAccountAccessRouter(accountAccessDeps));
 
 // Account recovery (pod recovery codes, Cloud trust, "Can't sign in?" doors).
 // Contract: @synap-core/types/account-recovery.

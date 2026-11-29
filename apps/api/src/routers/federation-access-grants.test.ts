@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => {
     PodOwnerAlreadyClaimedError,
     PodOwnerNotClaimedError,
     readPodUserAccess: vi.fn(),
+    recordBootstrapPasswordFingerprint: vi.fn(),
     seedAdminUser: vi.fn(),
+    writeCloudTrustIfUnset: vi.fn(),
     verifyIssuerJwt: vi.fn(),
     verifyTrustedIssuerJwt: vi.fn(),
   };
@@ -27,6 +29,13 @@ vi.mock("@synap/auth", () => ({
   authMiddleware: async (_context: unknown, next: () => Promise<Response>) =>
     next(),
   getKratosSessionByToken: vi.fn(),
+  recordBootstrapPasswordFingerprint: mocks.recordBootstrapPasswordFingerprint,
+}));
+
+vi.mock("../cloud-trust.js", () => ({
+  readCloudSignInSettings: vi.fn(),
+  readCloudTrust: vi.fn(),
+  writeCloudTrustIfUnset: mocks.writeCloudTrustIfUnset,
 }));
 
 vi.mock("@synap-core/core", () => ({
@@ -333,6 +342,109 @@ describe("POST /bootstrap", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     delete process.env.PROVISIONING_TOKEN;
+  });
+
+  /** A bootstrap that binds the owner (fresh Kratos identity, approved CP). */
+  async function bootstrapWith(claims: Record<string, unknown>) {
+    mocks.verifyIssuerJwt.mockResolvedValue(claims);
+    mocks.getByUrl.mockResolvedValue({
+      allowedScopes: [
+        "auth:exchange-user",
+        "identity:link-user",
+        "membership:grant",
+        "source-config:write",
+      ],
+      id: "issuer-1",
+      status: "approved",
+    });
+    mocks.seedAdminUser.mockResolvedValue({
+      userId: "pod-owner-1",
+      workspaceId,
+    });
+    mocks.readPodUserAccess.mockResolvedValue({ workspaceScopes: [] });
+    mocks.recordBootstrapPasswordFingerprint.mockResolvedValue({ ok: true });
+    mocks.writeCloudTrustIfUnset.mockResolvedValue(true);
+    fetchMock
+      .mockResolvedValueOnce(kratosResponse([]))
+      .mockResolvedValueOnce(kratosResponse({ id: "new-owner-identity" }));
+    return federationRouter.request("/bootstrap", {
+      body: JSON.stringify({
+        assertion: jwt.sign(claims, "test-secret", { algorithm: "HS256" }),
+      }),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Pod-Bootstrap-Token": "pod-bootstrap-token",
+      },
+      method: "POST",
+    });
+  }
+
+  // Contract b64cc9f4, Pod item 3: the provider's bootstrap carries the
+  // owner's recovery choice; the pod writes it only where none is stored.
+  it("writes the bootstrap's cloudTrust through the only-when-unset door", async () => {
+    const res = await bootstrapWith({
+      ...bootstrapClaims,
+      cloudTrust: "sign_in_recovery",
+    });
+    expect(res.status).toBe(200);
+    expect(mocks.writeCloudTrustIfUnset).toHaveBeenCalledTimes(1);
+    expect(mocks.writeCloudTrustIfUnset).toHaveBeenCalledWith(
+      "sign_in_recovery"
+    );
+  });
+
+  it("an older issuer's bootstrap (no cloudTrust) still binds the owner and writes nothing", async () => {
+    const res = await bootstrapWith(bootstrapClaims);
+    expect(res.status).toBe(200);
+    expect(mocks.seedAdminUser).toHaveBeenCalled();
+    expect(mocks.writeCloudTrustIfUnset).not.toHaveBeenCalled();
+  });
+
+  it("refuses a cloudTrust the bootstrap may not set", async () => {
+    const res = await bootstrapWith({ ...bootstrapClaims, cloudTrust: "off" });
+    expect(res.status).toBe(401);
+    expect(mocks.writeCloudTrustIfUnset).not.toHaveBeenCalled();
+  });
+
+  // Contract b64cc9f4, Pod item 2 (A): the random password of a CREATED
+  // identity is fingerprinted at once.
+  it("fingerprints the random password of the identity it created", async () => {
+    await bootstrapWith(bootstrapClaims);
+    expect(mocks.recordBootstrapPasswordFingerprint).toHaveBeenCalledWith(
+      "new-owner-identity"
+    );
+  });
+
+  it("never fingerprints an identity that already existed", async () => {
+    mocks.verifyIssuerJwt.mockResolvedValue(bootstrapClaims);
+    mocks.getByUrl.mockResolvedValue({
+      allowedScopes: [
+        "auth:exchange-user",
+        "identity:link-user",
+        "membership:grant",
+        "source-config:write",
+      ],
+      id: "issuer-1",
+      status: "approved",
+    });
+    mocks.seedAdminUser.mockResolvedValue({
+      userId: "pod-owner-1",
+      workspaceId,
+    });
+    mocks.readPodUserAccess.mockResolvedValue({ workspaceScopes: [] });
+    fetchMock.mockResolvedValueOnce(
+      kratosResponse([{ id: "existing-identity" }])
+    );
+    const res = await federationRouter.request("/bootstrap", {
+      body: JSON.stringify({ assertion: bootstrapAssertion() }),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Pod-Bootstrap-Token": "pod-bootstrap-token",
+      },
+      method: "POST",
+    });
+    expect(res.status).toBe(200);
+    expect(mocks.recordBootstrapPasswordFingerprint).not.toHaveBeenCalled();
   });
 
   it("surfaces a failed identity cleanup when the initial owner race is lost", async () => {

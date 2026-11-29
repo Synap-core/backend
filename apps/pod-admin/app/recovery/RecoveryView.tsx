@@ -5,9 +5,12 @@
  *
  * Two screens, chosen by the URL:
  *   - no `?flow=` → the HUB: only the doors that work on THIS pod
- *     (`GET /api/account-recovery/doors`). None → EXPLAIN (the operator
- *     command). Doors read failed → LoadFailed with Retry, never "nothing
- *     works".
+ *     (`GET /api/account-recovery/doors`). None → EXPLAIN: with Synap Cloud
+ *     sign-in wired here (`cloudSignIn`), "Continue with Synap Cloud, then set
+ *     a password in Security" leads and the operator command waits behind a
+ *     quiet disclosure (contract b64cc9f4, Pod item 6); without it, the
+ *     operator command. Doors read failed → LoadFailed with Retry, never
+ *     "nothing works".
  *   - `?flow=` → the recovery FLOW (email → code). `#code=` in the fragment
  *     (a redeemed recovery code) is submitted for the reader and scrubbed from
  *     the address bar; success leaves for the privileged settings page.
@@ -25,6 +28,7 @@ import {
   Server,
 } from "lucide-react";
 import {
+  RECOVERY_CLOUD_FIRST_COPY,
   RECOVERY_DOOR_COPY,
   RECOVERY_NO_DOORS_COPY,
   operatorResetCommand,
@@ -279,7 +283,16 @@ function RecoveryHub() {
   }
 
   const doors = visibleDoors(state.doors);
-  if (doors.length === 0) return <NoDoors />;
+  if (doors.length === 0) {
+    return (
+      <NoDoors
+        cloudSignIn={state.doors.cloudSignIn === true}
+        onContinueWithCloud={() => void startCloud()}
+        busy={busy === "cloud"}
+        error={doorError}
+      />
+    );
+  }
 
   return (
     <>
@@ -340,10 +353,60 @@ function RecoveryHub() {
 }
 
 /**
- * EXPLAIN — no door works here, so say who can help and hand the reader the
- * message to send them. Exported for the render test.
+ * EXPLAIN — no door works here. With Synap Cloud sign-in wired here, lead
+ * with it: an account with no password yet sets its first one from a Synap
+ * Cloud sign-in (Security). The operator's command is for whoever runs the
+ * pod: behind a quiet disclosure then, the whole answer otherwise. Exported
+ * for the render test.
  */
-export function NoDoors() {
+export function NoDoors({
+  cloudSignIn = false,
+  onContinueWithCloud,
+  busy = false,
+  error = null,
+}: {
+  cloudSignIn?: boolean;
+  onContinueWithCloud?: () => void;
+  busy?: boolean;
+  error?: DoorError | null;
+} = {}) {
+  if (cloudSignIn) {
+    return (
+      <div className="flex flex-col gap-4">
+        <Header title={RECOVERY_CLOUD_FIRST_COPY.title}>
+          {RECOVERY_CLOUD_FIRST_COPY.body}
+        </Header>
+        {error ? (
+          <ErrorNote message={error.message} detail={error.detail} />
+        ) : null}
+        <Button
+          color="primary"
+          radius="md"
+          size="md"
+          className="self-start"
+          startContent={<Cloud className="h-4 w-4" strokeWidth={2} />}
+          isLoading={busy}
+          isDisabled={busy}
+          onPress={onContinueWithCloud}
+        >
+          {RECOVERY_CLOUD_FIRST_COPY.action}
+        </Button>
+        <details className="text-[12.5px] text-foreground/65">
+          <summary className="cursor-pointer select-none hover:text-foreground">
+            {RECOVERY_CLOUD_FIRST_COPY.operatorDisclosure}
+          </summary>
+          <div className="pt-3">
+            <OperatorReset heading="h2" />
+          </div>
+        </details>
+      </div>
+    );
+  }
+  return <OperatorReset />;
+}
+
+/** The operator's break-glass: who can help, and the message to send them. */
+function OperatorReset({ heading: Heading = "h1" }: { heading?: "h1" | "h2" }) {
   const host = typeof window === "undefined" ? null : window.location.host;
   return (
     <div className="flex flex-col gap-4" role="status">
@@ -355,9 +418,9 @@ export function NoDoors() {
           <Server className="h-5 w-5" strokeWidth={2} />
         </span>
         <div className="flex flex-col gap-1">
-          <h1 className="font-heading text-[18px] font-medium leading-snug tracking-tight text-foreground">
+          <Heading className="font-heading text-[18px] font-medium leading-snug tracking-tight text-foreground">
             {RECOVERY_NO_DOORS_COPY.title}
-          </h1>
+          </Heading>
           <p className="text-[13.5px] leading-relaxed text-foreground/70">
             {RECOVERY_NO_DOORS_COPY.body}
           </p>

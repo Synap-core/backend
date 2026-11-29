@@ -16,6 +16,8 @@
  *                                           → {@link GeneratedRecoveryCodes}
  *   PUT  /api/account-recovery/cloud-trust  session, privileged, pod admin,
  *                                           {@link SetCloudTrustRequest} → {@link AccountRecoveryStatus}
+ *   POST /api/federation/account-access     issuer assertion → {@link AccountAccessSuccess}
+ *                                           | {@link AccountAccessError}
  *
  * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
  */
@@ -111,6 +113,14 @@ export interface RecoveryDoors {
   email: boolean;
   /** The owner lets Synap Cloud recover accounts AND Cloud sign-in is wired. */
   cloud: boolean;
+  /**
+   * Synap Cloud sign-in is wired here and the owner has not turned it off
+   * (`cloudTrust` is not `off`), whether or not it may also recover. With no
+   * door above, a person whose account has no password yet signs in with
+   * Synap Cloud and sets one in Security (contract b64cc9f4, Pod item 6).
+   * Optional: older pods omit it (read as false).
+   */
+  cloudSignIn?: boolean;
   /**
    * THE Pod Console origin (`POD_ADMIN_URL`, validated), e.g.
    * `https://pod-admin.example.org` — no trailing slash. It is the origin of
@@ -223,6 +233,74 @@ export interface GeneratedRecoveryCodes {
 
 export interface SetCloudTrustRequest {
   mode: CloudTrustMode;
+}
+
+/**
+ * Provider account access — `POST /api/federation/account-access` (pod
+ * contract b64cc9f4, item 4). The issuer this pod federates with (the
+ * provider behind "Continue with …") asks the pod for a one-time recovery
+ * link for ONE person, found only by its federated identity link (issuer +
+ * `sub`). Allowed only while the owner's trust is `sign_in_recovery`.
+ *
+ *   Authorization: Bearer <issuer assertion>, claims `iss`, `sub`, `aud`,
+ *   `jti`, `iat`, `exp` (at most 5 minutes), `type: "federated_assertion"`,
+ *   `purpose`: {@link ACCOUNT_ACCESS_PURPOSE}, `intent`:
+ *   {@link AccountAccessIntent}, `commandId`.
+ *
+ *   200 {@link AccountAccessSuccess}
+ *   401 / 404 / 409 / 429 / 503 {@link AccountAccessError}
+ *
+ * A pod older than this door answers 404 with no JSON `ok`: a caller reads a
+ * 404 without `ok: false` as "pod too old".
+ */
+export const ACCOUNT_ACCESS_PURPOSE = "account-access" as const;
+
+/** `setup`: a first password; `recover`: a person who lost theirs. */
+export const ACCOUNT_ACCESS_INTENTS = ["setup", "recover"] as const;
+export type AccountAccessIntent = (typeof ACCOUNT_ACCESS_INTENTS)[number];
+
+export function isAccountAccessIntent(
+  value: unknown
+): value is AccountAccessIntent {
+  return (
+    typeof value === "string" &&
+    (ACCOUNT_ACCESS_INTENTS as readonly string[]).includes(value)
+  );
+}
+
+export interface AccountAccessSuccess {
+  ok: true;
+  /**
+   * Pod admin's `/recovery?flow=<id>#code=<one-time code>` (the same shape as
+   * {@link RedeemRecoveryCodeSuccess.continueUrl}): it lands in a privileged
+   * `/settings/security`. Single use; never log or store it.
+   */
+  continueUrl: string;
+  /** When the one-time Kratos recovery flow behind `continueUrl` expires. */
+  expiresAt: string;
+}
+
+/**
+ *   invalid_assertion    401  bad, expired or replayed assertion
+ *   issuer_not_trusted   401  not an approved issuer, or not the issuer this
+ *                             pod federates with
+ *   recovery_not_allowed 409  the owner's trust is not `sign_in_recovery`
+ *   unknown_account      404  no person linked to this issuer subject
+ *   rate_limited         429  too many links for this person
+ *   recovery_unavailable 503  the pod could not answer (retry later)
+ */
+export type AccountAccessErrorCode =
+  | "invalid_assertion"
+  | "issuer_not_trusted"
+  | "recovery_not_allowed"
+  | "unknown_account"
+  | "rate_limited"
+  | "recovery_unavailable";
+
+export interface AccountAccessError {
+  ok: false;
+  error: AccountAccessErrorCode;
+  message: string;
 }
 
 export * from "./marks.js";
