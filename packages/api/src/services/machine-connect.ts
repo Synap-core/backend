@@ -419,8 +419,10 @@ export interface DeviceRequestView {
   /**
    * Per row, the person's agent of that engine and job on NO computer: what
    * "Move your <engine> here" moves instead of adding a second agent.
+   * Optional in the type: a reader built against an older pod (and the
+   * app's sample world) has none; this pod always serves it.
    */
-  movable: Array<{
+  movable?: Array<{
     rowKey: string;
     agentId: string;
     name: string;
