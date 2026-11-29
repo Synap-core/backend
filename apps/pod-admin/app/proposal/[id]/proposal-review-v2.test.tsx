@@ -422,6 +422,20 @@ describe("Refuse and never allow", () => {
   });
 });
 
+describe("Advanced (ids and the raw request) is a pod admin's", () => {
+  it("a pod admin sees it", () => {
+    state.role = "admin";
+    state.proposal = personCreate(null);
+    expect(text(render())).toMatch(/\bAdvanced\b/);
+  });
+
+  it("a member does not: no ids, no raw JSON", () => {
+    state.role = "member";
+    state.proposal = personCreate(null);
+    expect(text(render())).not.toMatch(/\bAdvanced\b/);
+  });
+});
+
 describe("the approve is bound to the revision this page drew", () => {
   it("sends the length of the revision history it rendered", () => {
     // An agent revised it twice before the page loaded; a third revise after

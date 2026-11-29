@@ -12,6 +12,7 @@
 
 import { useMemo, type ReactNode } from "react";
 import { Accordion, AccordionItem } from "@heroui/react";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { CopyButton } from "../copy-button";
 import { DISCLOSURE_INDICATOR_PROPS } from "./disclosure";
 
@@ -110,4 +111,16 @@ export function AdvancedPanel({
       </AccordionItem>
     </Accordion>
   );
+}
+
+/**
+ * `AdvancedPanel` for a request under review: ids and raw JSON are for the
+ * person who runs the pod, so a member (a non-technical employee, and an
+ * admin previewing as one) never sees it (founder, 29 Nov 2026). The role is
+ * the console role every page already carries (`useConsoleRole`); outside a
+ * provider it is "member", so the panel stays hidden by default.
+ */
+export function AdminAdvancedPanel(props: Parameters<typeof AdvancedPanel>[0]) {
+  if (useConsoleRole() !== "admin") return null;
+  return <AdvancedPanel {...props} />;
 }

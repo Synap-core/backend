@@ -91,7 +91,7 @@ import { computerHref } from "../../../lib/console-nav";
 import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
-import { AdvancedPanel } from "../../_lib/object/advanced-panel";
+import { AdminAdvancedPanel } from "../../_lib/object/advanced-panel";
 import { toneMarkClass } from "../../_lib/tone";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred-writes";
@@ -1452,7 +1452,7 @@ export function ProposalReviewBody({
           <>
             {/* The ONE Advanced: ids and the raw request, collapsed, last —
                 the reader decides on the change, not on the JSON. */}
-            <AdvancedPanel
+            <AdminAdvancedPanel
               ids={[
                 { label: pt("advanced.proposalId"), value: p.id },
                 {
