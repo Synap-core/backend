@@ -167,13 +167,14 @@ export function ReviewListRow({
       </div>
       {(view.inlineApprove || (view.inlineAllow && onAllow) || exit) && (
         <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+          {/* The same size as the row's other verbs (Approve, Review): a
+              row verb drawn smaller reads as another kind of control. */}
           {view.inlineAllow && onAllow && (
             <Button
               size="sm"
               variant="flat"
               color="primary"
               radius="md"
-              className="h-7 min-w-0 px-2.5 text-[12px]"
               isLoading={allowing}
               onPress={onAllow}
               aria-label={ta("access.request.allowOne", { title: row.title })}

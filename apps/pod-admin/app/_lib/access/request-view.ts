@@ -3,7 +3,7 @@
  * admin P3, design 8a6437cb §5 variant 5A, and 2A's "Refused lately").
  *
  * Every rule is the pod's or the shared model's (`@synap-core/types/grants`:
- * `requestLines`, `accessRequestTitleKey`, `accessLevelMark`,
+ * `requestLines` and each line's level, `accessLevelMark`,
  * `describeAccessChange` read into `preview.described`); this file only
  * words it from the catalog, decides which words and verbs the request's
  * status allows, and names each door.
@@ -13,13 +13,14 @@
  *    its key ended → no Allow; set aside → its chip, no bar.
  *  - Allow sends `raiseComputer` exactly when the preview says the
  *    computer's limit rises (the page said it first: nothing saved unseen).
- *  - The holder and the key are doors; lines are capped at 5 then
- *    "and N more".
+ *  - The holder and the key are doors; the change shows 5 lines, then a
+ *    "Show all N" door that opens the rest in place.
+ *  - The title says each level truthfully ("asks to see …, and to change
+ *    …"), one clause per level the lines need, never the highest alone.
  */
 
 import {
   accessLevelMark,
-  accessRequestTitleKey,
   areaLevelLabel,
   grantSubjectNoun,
   isKindQualifiedGrantSubject,
@@ -50,7 +51,7 @@ import {
   type AccessT,
 } from "./access-view";
 
-/** How many lines the change shows before "and N more". */
+/** How many lines the change shows before its "Show all N" door. */
 export const REQUEST_LINES_SHOWN = 5;
 /** How many things a title names before "and N more". */
 const TITLE_THINGS_SHOWN = 3;
@@ -148,6 +149,53 @@ function thingsText(t: AccessT, nouns: readonly string[]): string {
   )}`;
 }
 
+// ─── The title ────────────────────────────────────────────────────────────
+
+/** The levels a request can need, in the order its title says them. */
+const TITLE_LEVELS: readonly Exclude<AreaLevel, "none">[] = [
+  "see",
+  "change",
+  "full",
+];
+
+/** One clause per level: "to see …", "to change …", "for full access to …". */
+function titleClause(
+  t: AccessT,
+  level: Exclude<AreaLevel, "none">,
+  things: string
+): string {
+  switch (level) {
+    case "see":
+      return t("access.request.title.see", { things });
+    case "change":
+      return t("access.request.title.change", { things });
+    case "full":
+      return t("access.request.title.full", { things });
+  }
+}
+
+/**
+ * What the request asks, each level said for the things that need it: "to
+ * see preferences, artifacts, notes and 3 more, and to change skills". A
+ * request that is mostly reads never reads as "to change" all of it.
+ */
+export function titleClauses(
+  t: AccessT,
+  lines: readonly RequestLine[],
+  locale?: Locale
+): string {
+  const clauses: string[] = [];
+  for (const level of TITLE_LEVELS) {
+    const at = lines.filter((l) => l.level === level);
+    if (at.length === 0) continue;
+    clauses.push(titleClause(t, level, thingsText(t, things(at, locale))));
+  }
+  if (clauses.length <= 1) return clauses[0] ?? "";
+  return `${clauses.slice(0, -1).join(t("list.comma"))}${t(
+    "access.request.title.and"
+  )}${clauses[clauses.length - 1]}`;
+}
+
 // ─── The Review page (5A) ─────────────────────────────────────────────────
 
 export type RequestStatus =
@@ -162,7 +210,7 @@ export interface RequestLineView {
 }
 
 export interface RequestView {
-  /** The title, the holder's name its door ("Mac needs to see …"). */
+  /** The title, the holder's name its door ("Mac asks to see …"). */
   readonly title: DoorSentence;
   readonly holder: { readonly name: string; readonly href: string | null };
   /** "On its key [Mac worker] · filed from its refusals", the key a door. */
@@ -172,12 +220,19 @@ export interface RequestView {
   readonly filed: string;
   readonly status: RequestStatus;
   readonly chip: { readonly kind: StatusKind; readonly label: string };
-  /** The change: the first lines, and how many more there are. */
+  /** The change: every line; the page shows the first `shown` of them. */
   readonly lines: readonly RequestLineView[];
-  readonly more: string | null;
-  /** Why: its refusals, and its agent's own words. */
+  readonly shown: number;
+  /** The door to the rest ("Show all 8"); null when every line shows. */
+  readonly showAll: string | null;
+  /** Why: its refusals, or that its agent asked. */
   readonly why: readonly string[];
-  /** What Allow does; empty when nothing can be allowed. */
+  /** Its agent's own reason, said as a quote; null when it gave none. */
+  readonly quote: { readonly by: string; readonly text: string } | null;
+  /**
+   * What Allow does beyond the list: the same key, and a computer's limit
+   * that rises with it. Empty when nothing can be allowed.
+   */
   readonly effect: readonly string[];
   /** The one sentence a decided or blocked request says instead of the bar. */
   readonly outcome: string | null;
@@ -239,13 +294,11 @@ export function requestView(
   now: number = Date.now()
 ): RequestView {
   const holderName = r.holder.name.trim() || r.key.name;
-  const nouns = things(r.lines, locale);
-  const titleKey = accessRequestTitleKey(r.lines.map((l) => l.permission));
-  const titleParams = { holder: DOOR_MARK, things: thingsText(t, nouns) };
   const title = doorSentence(
-    titleKey === "see"
-      ? t("access.request.title.see", titleParams)
-      : t("access.request.title.change", titleParams),
+    t("access.request.title", {
+      holder: DOOR_MARK,
+      clauses: titleClauses(t, r.lines, locale),
+    }),
     holderName
   );
   const onKey = doorSentence(
@@ -267,8 +320,13 @@ export function requestView(
       })
     );
   const reason = r.reason?.trim();
-  if (reason) why.push(t("access.request.why.asked", { reason }));
-  else if (why.length === 0) why.push(t("access.request.why.filed"));
+  const quote = reason
+    ? {
+        by: t("access.request.why.askedBy"),
+        text: t("access.request.why.quote", { reason }),
+      }
+    : null;
+  if (!quote && why.length === 0) why.push(t("access.request.why.filed"));
 
   const open = status === "open" && r.preview !== null;
   const effect: string[] = [];
@@ -276,15 +334,16 @@ export function requestView(
     effect.push(t("access.request.effect.sameKey"));
     if (r.holder.kind === "computer")
       effect.push(t("access.request.effect.agents", { computer: holderName }));
-    // The area altitude and the computer's limit, in the editor's words; its
-    // "same key" line is said above in the request's own words.
+    // The computer's limit, in the editor's words. Not the area altitude
+    // ("will also change Agents and tools"): Allow adds exactly the lines
+    // above, so an area sentence only repeats them, coarser, and reads a
+    // partly held area as all of it. "Same key" is said above in the
+    // request's own words.
     effect.push(
       ...changeSentences(
         t,
         holderName,
-        r.preview!.described.filter(
-          (l) => l.key !== "sameKey" && l.key !== "none"
-        ),
+        r.preview!.described.filter((l) => l.key === "ceiling"),
         locale
       )
     );
@@ -301,7 +360,7 @@ export function requestView(
             ? t("access.request.dismissedBody")
             : null;
 
-  const shown = r.lines.slice(0, REQUEST_LINES_SHOWN);
+  const shown = Math.min(r.lines.length, REQUEST_LINES_SHOWN);
   return {
     title,
     holder: { name: holderName, href: holderHref(r.holder) },
@@ -315,18 +374,20 @@ export function requestView(
     }),
     status,
     chip: statusChip(t, status, locale),
-    lines: shown.map((l) => ({
+    lines: r.lines.map((l) => ({
       permission: l.permission,
       level: l.level,
       mark: accessLevelMark(l.level),
       levelWord: areaLevelLabel(l.level, locale),
       noun: lineNoun(l, locale),
     })),
-    more:
-      r.lines.length > shown.length
-        ? t("access.request.more", { n: r.lines.length - shown.length })
+    shown,
+    showAll:
+      r.lines.length > shown
+        ? t("access.panel.showAll", { n: r.lines.length })
         : null,
     why,
+    quote,
     effect,
     outcome,
     actions: {

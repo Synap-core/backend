@@ -4,9 +4,14 @@
  * The Review of a request to widen an EXISTING key (page grammar: Review;
  * design 8a6437cb §5 variant 5A). Header (who needs what, on which key, its
  * status) → the change first (each permission with its level mark) → why
- * (its refusals, its agent's words) → what happens if you allow → the fixed
- * decision bar: Allow (the one primary), Allow less… and Not now.
+ * (its refusals, its agent's words as a quote) → what happens if you allow →
+ * the decision bar: Allow (the one primary), Allow less… and Not now.
  *
+ *  - The decision bar is the Review pages' one bar (`DecisionFooter`, pinned
+ *    with `DECISION_BAR_PIN`, like a proposal's): on the card's own surface
+ *    under a hairline, never a box inside the card, its verbs one size
+ *    (`DECISION_VERB`), primary first (founder, 29 Nov 2026).
+ *  - The change shows 5 lines, then "Show all N" opens the rest in place.
  *  - Allow widens the key in place, exactly what is still missing
  *    (`access.requests.allow`, with the proof of presence). It raises the
  *    computer's limit only when the page said so above (`raiseComputer` =
@@ -36,6 +41,11 @@ import {
   typedDetail,
   type DecisionError,
 } from "../../../_lib/receipt/decision-receipt";
+import {
+  DECISION_BAR_PIN,
+  DECISION_VERB,
+  DecisionFooter,
+} from "../../../_lib/request/decision-footer";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import {
   AccessEditor,
@@ -43,6 +53,7 @@ import {
   type AccessEditorSubmit,
 } from "../../../_lib/access/access-editor";
 import { useHolderAccess } from "../../../_lib/access/access-summary";
+import { AccessRequestVerbs } from "../../../_lib/access/request-verbs";
 import type { AccessReadingLike } from "../../../_lib/access/access-view";
 import {
   requestView,
@@ -129,6 +140,8 @@ export function AccessRequestReview({
     proposalId: string | null;
   } | null>(null);
   const [editing, setEditing] = useState(false);
+  // "Show all N": the rest of the change, opened in place.
+  const [allLines, setAllLines] = useState(false);
 
   useEffect(() => {
     if (request.error) redirectToLoginIfUnauthorized(request.error);
@@ -298,35 +311,49 @@ export function AccessRequestReview({
           id="access-request-change"
           title={t("access.request.change.title")}
         >
-          <ul className="flex flex-col gap-1">
-            {view.lines.map((line) => (
-              <li
-                key={line.permission}
-                data-level={line.level}
-                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]"
-              >
-                <span aria-hidden className="text-foreground/55">
-                  +
-                </span>
-                <span
-                  className={`inline-flex min-w-24 items-center gap-1 ${
-                    line.mark.tone === "danger"
-                      ? "text-danger"
-                      : "text-foreground/85"
-                  }`}
+          <ul id="access-request-lines" className="flex flex-col gap-1">
+            {(allLines ? view.lines : view.lines.slice(0, view.shown)).map(
+              (line) => (
+                <li
+                  key={line.permission}
+                  data-level={line.level}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]"
                 >
-                  <span aria-hidden>{line.mark.glyph}</span>
-                  {line.levelWord}
-                </span>
-                <span className="font-medium text-foreground">{line.noun}</span>
-                <code className="text-[11px] text-foreground/55">
-                  {line.permission}
-                </code>
-              </li>
-            ))}
+                  <span aria-hidden className="text-foreground/55">
+                    +
+                  </span>
+                  <span
+                    className={`inline-flex min-w-24 items-center gap-1 ${
+                      line.mark.tone === "danger"
+                        ? "text-danger"
+                        : "text-foreground/85"
+                    }`}
+                  >
+                    <span aria-hidden>{line.mark.glyph}</span>
+                    {line.levelWord}
+                  </span>
+                  <span className="font-medium text-foreground">
+                    {line.noun}
+                  </span>
+                  <code className="text-[11px] text-foreground/55">
+                    {line.permission}
+                  </code>
+                </li>
+              )
+            )}
           </ul>
-          {view.more ? (
-            <p className="text-[12px] text-foreground/65">{view.more}</p>
+          {view.showAll && !allLines ? (
+            <Button
+              variant="light"
+              size="sm"
+              radius="md"
+              className="self-start text-foreground/70"
+              aria-expanded={false}
+              aria-controls="access-request-lines"
+              onPress={() => setAllLines(true)}
+            >
+              {view.showAll}
+            </Button>
           ) : null}
         </Section>
 
@@ -336,6 +363,16 @@ export function AccessRequestReview({
               {s}
             </p>
           ))}
+          {view.quote ? (
+            <figure className="flex flex-col gap-1">
+              <figcaption className="text-[12px] text-foreground/65">
+                {view.quote.by}
+              </figcaption>
+              <blockquote className="border-l-2 border-foreground/15 pl-3 text-[12.5px] text-foreground/85">
+                {view.quote.text}
+              </blockquote>
+            </figure>
+          ) : null}
         </Section>
 
         {view.effect.length > 0 && !proposed ? (
@@ -358,77 +395,62 @@ export function AccessRequestReview({
         ) : null}
 
         {proposed ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-content2/60 px-3 py-2"
-          >
-            <p className="text-[12.5px] text-foreground">
-              {t("access.request.proposed")}
-            </p>
-            {proposed.proposalId ? (
-              <Button
-                as={Link}
-                href={navHref("review", { focus: proposed.proposalId })}
-                size="sm"
-                variant="flat"
-                radius="md"
+          /* What was decided takes the bar's place, as on a proposal. */
+          <DecisionFooter
+            className={DECISION_BAR_PIN}
+            verbs={
+              <div
+                role="status"
+                className="flex flex-wrap items-center gap-x-3 gap-y-2"
               >
-                {t("access.editor.review")}
-              </Button>
-            ) : null}
-          </div>
+                <p className="text-[12.5px] text-foreground">
+                  {t("access.request.proposed")}
+                </p>
+                {proposed.proposalId ? (
+                  <Button
+                    as={Link}
+                    href={navHref("review", { focus: proposed.proposalId })}
+                    variant="bordered"
+                    className={DECISION_VERB}
+                  >
+                    {t("access.editor.review")}
+                  </Button>
+                ) : null}
+              </div>
+            }
+          />
         ) : null}
 
         {bar ? (
-          <div className="sticky bottom-0 z-10 mt-2 flex flex-col gap-2 rounded-lg border border-foreground/10 bg-background/95 px-4 py-3 backdrop-blur">
-            {error ? (
-              <div role="alert" className="flex flex-col gap-0.5">
-                <p className="text-[12.5px] text-danger">{error.title}</p>
-                {error.detail ? (
-                  <p className="text-[12px] text-foreground/70">
-                    {error.detail}
-                  </p>
+          <DecisionFooter
+            className={`sticky ${DECISION_BAR_PIN}`}
+            verbs={
+              <>
+                {error ? (
+                  <div role="alert" className="flex flex-col gap-0.5">
+                    <p className="text-[12.5px] text-danger">{error.title}</p>
+                    {error.detail ? (
+                      <p className="text-[12px] text-foreground/70">
+                        {error.detail}
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
-              </div>
-            ) : null}
-            <div className="flex flex-wrap justify-end gap-2">
-              {view.actions.notNow ? (
-                <Button
-                  size="sm"
-                  variant="flat"
-                  radius="md"
-                  isLoading={busy === "dismiss"}
-                  isDisabled={busy !== null}
-                  onPress={() => void notNow()}
-                >
-                  {t("access.request.notNow")}
-                </Button>
-              ) : null}
-              {view.actions.allowLess ? (
-                <Button
-                  size="sm"
-                  variant="flat"
-                  radius="md"
-                  isDisabled={busy !== null}
-                  onPress={openAllowLess}
-                >
-                  {t("access.request.allowLess")}
-                </Button>
-              ) : null}
-              {view.actions.allow ? (
-                <Button
-                  size="md"
-                  color="primary"
-                  radius="md"
-                  isLoading={busy === "allow"}
-                  isDisabled={busy !== null}
-                  onPress={() => void allow()}
-                >
-                  {t("access.request.allow")}
-                </Button>
-              ) : null}
-            </div>
-          </div>
+                <AccessRequestVerbs
+                  actions={view.actions}
+                  busy={busy}
+                  labels={{
+                    allow: t("access.request.allow"),
+                    allowLess: t("access.request.allowLess"),
+                    notNow: t("access.request.notNow"),
+                  }}
+                  onAllow={() => void allow()}
+                  onAllowLess={openAllowLess}
+                  onNotNow={() => void notNow()}
+                />
+              </>
+            }
+          />
         ) : null}
       </CardBody>
 
