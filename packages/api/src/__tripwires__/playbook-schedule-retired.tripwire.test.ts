@@ -3,10 +3,11 @@
  * (backend #1273).
  *
  * The retired paths were a second truth beside the activator:
- *  1. the `playbooks.schedule` column. Only the retirement fold
- *     (`services/playbooks/playbook-activators.ts`) names it: the boot fold
- *     turns a stored one into an activator, and `clearRetiredSchedule` clears
- *     it when the write door replaces or stops it. The write door folds a
+ *  1. the `playbooks.schedule` column. Only the retirement fold names it: the
+ *     boot fold (`services/playbooks/playbook-activators.ts`) turns a stored
+ *     one into an activator, and `clearRetiredSchedule`
+ *     (`services/playbooks/retired-schedule.ts`) clears it when the write
+ *     door replaces or stops it. The write door folds a
  *     retired `schedule` INPUT into an activator, never stores it (the door
  *     test: `routers/playbooks.schedule-fold.pglite.test.ts`). The fold and
  *     the column go together after a `v*` release carried this (pod task
@@ -41,6 +42,7 @@ const SCANNED = ["api/src", "jobs/src", "database/src"].map((d) =>
   join(PACKAGES, d)
 );
 const FOLD = "api/src/services/playbooks/playbook-activators.ts";
+const RETIRED = "api/src/services/playbooks/retired-schedule.ts";
 const LOOP_TEMPLATES = join(PACKAGES, "../templates/loops");
 
 const RETIRED_NAMES = /\b(?:SCHEDULE_ROLE|DRIVER_ROLES)\b/;
@@ -92,7 +94,7 @@ describe("tripwire: playbooks.schedule is retired", () => {
     expect(ROUTER_WRITE.test("schedule: input.schedule ?? null")).toBe(true);
     expect(sources.length).toBeGreaterThan(1000); // non-vacuity
     expect(sources.map((s) => s.file)).toEqual(
-      expect.arrayContaining([FOLD, ROUTER])
+      expect.arrayContaining([FOLD, RETIRED, ROUTER])
     );
   });
 
@@ -101,7 +103,7 @@ describe("tripwire: playbooks.schedule is retired", () => {
   });
 
   it("only the retirement fold names the column, and the door writes none of it", () => {
-    expect(hitsOf(COLUMN_READ)).toEqual([FOLD]);
+    expect(hitsOf(COLUMN_READ)).toEqual([FOLD, RETIRED]);
     expect(hitsOf(COLUMN_SET)).toEqual([]);
     const router = sources.find((s) => s.file === ROUTER)!;
     expect(ROUTER_WRITE.test(router.code)).toBe(false);

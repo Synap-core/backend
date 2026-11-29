@@ -2929,12 +2929,14 @@ export const playbooksRouter = router({
         set.version = (existing.version ?? 1) + 1;
       }
 
-      const { clearRetiredSchedule } =
-        await import("../services/playbooks/playbook-activators.js");
       let updated: Playbook;
       try {
         updated = await database.transaction(async (tx) => {
-          if (clearsRetiredSchedule) await clearRetiredSchedule(tx, input.id);
+          if (clearsRetiredSchedule) {
+            const { clearRetiredSchedule } =
+              await import("../services/playbooks/retired-schedule.js");
+            await clearRetiredSchedule(tx, input.id);
+          }
           const [row] = await tx
             .update(playbooks)
             .set(set)
