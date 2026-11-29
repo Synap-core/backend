@@ -358,6 +358,10 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
     "pod-mcp": "synap_reopen_track",
     "cp-connector": "pod__reopen_track",
   },
+  synap_request_access: {
+    "pod-mcp": "synap_request_access",
+    "cp-connector": null,
+  },
   synap_request_deploy_approval: {
     "pod-mcp": "synap_request_deploy_approval",
     "cp-connector": "pod__request_deploy_approval",

@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 133,
+  "toolCount": 134,
   "entryTools": [
     "synap_orient",
     "synap_ask",
@@ -84,7 +84,8 @@
       "synap_reject_proposal",
       "synap_request_deploy_approval",
       "synap_create_rule",
-      "synap_update_rule"
+      "synap_update_rule",
+      "synap_request_access"
     ],
     "schema": [
       "synap_define_kind",
@@ -13444,6 +13445,57 @@
           }
         },
         "required": []
+      }
+    },
+    {
+      "name": "synap_request_access",
+      "title": "Request access",
+      "group": "governance",
+      "annotations": {
+        "title": "Request access",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Ask the person to widen YOUR OWN key when it was refused: name the missing permissions in the grant grammar (the refusal names them, e.g. 'agent.read'). Files ONE request for your key, or merges into the one already open (a refusal files it too). The person allows it with one approval, and this same key gets it: no new key, nothing to reconnect. `status`: filed | merged | unchanged (already asked) | held (your key already has it: the refusal was about a space, not a permission). Returns `requestId` and `reviewUrl`. Never full access ('*'). Then go on with other work; do not retry the refused call until it is allowed.",
+      "parameters": [
+        {
+          "name": "permissions",
+          "type": "array<string>",
+          "required": true,
+          "description": "The missing permissions, e.g. ['agent.read', 'tool.read'] (1-32)."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "required": false,
+          "description": "Why you need it, one line in the person's language: shown on the request."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permissions": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The missing permissions, e.g. ['agent.read', 'tool.read'] (1-32)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why you need it, one line in the person's language: shown on the request."
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+          }
+        },
+        "required": ["permissions"]
       }
     },
     {
