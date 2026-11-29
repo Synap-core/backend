@@ -470,9 +470,10 @@ describe("access.requests", () => {
     const res = await as(OWNER).requests.allow({ id });
     expect(res.status).toBe("applied");
     expect(res.request).toMatchObject({ status: "allowed", missing: [] });
-    expect(await livePerms(w.macKey)).toEqual(
-      expect.arrayContaining(["entity.read", "agent.read", "tool.read"])
-    );
+    // The key keeps what it had (stored as `entity.*.read`) and gains these.
+    const after = await livePerms(w.macKey);
+    expect(after).toEqual(expect.arrayContaining(["agent.read", "tool.read"]));
+    expect(after).toHaveLength(4);
     const keysAfter = (
       await h.client!.query(`select id from api_keys where user_id = $1`, [
         w.mac,

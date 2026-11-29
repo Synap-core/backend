@@ -423,6 +423,26 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     for (const m of root.matchAll(/^ {2}(\w+):\s*(\w+Router)\s*,?\s*$/gm)) {
       prefixOf.set(m[2]!, m[1]!);
     }
+    // A router mounted INSIDE another router (`access.requests`: `requests:
+    // accessRequestsRouter` in `access.ts`) takes its parent's path.
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const f of FILES.filter((x) => x.path.startsWith("routers/"))) {
+        const parents = [
+          ...f.src.matchAll(/export const (\w+)\s*(?::[^=]+)?=\s*router\(\{/g),
+        ].map((m) => ({ name: m[1]!, at: m.index! }));
+        for (const m of f.src.matchAll(
+          /^ {2}(\w+):\s*(\w+Router)\s*,?\s*$/gm
+        )) {
+          const parent = parents.filter((r) => r.at < m.index!).pop()?.name;
+          const base = parent ? prefixOf.get(parent) : undefined;
+          if (base && !prefixOf.has(m[2]!)) {
+            prefixOf.set(m[2]!, `${base}.${m[1]}`);
+            changed = true;
+          }
+        }
+      }
+    }
     const out: Array<{ key: string; path: string | null; body: string }> = [];
     for (const f of FILES.filter((x) => x.path.startsWith("routers/"))) {
       const routers = [

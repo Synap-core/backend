@@ -25,40 +25,19 @@
  * proof of presence (`SENSITIVE_ACTIONS`).
  */
 
-import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { credentialProcedure, protectedProcedure, router } from "../trpc.js";
 import { presenceInput } from "../utils/presence-input.js";
 import { GrantInputSchema } from "../services/key-grant.js";
-import { HOLDER_KINDS, loadHolderAccess } from "../services/access-reading.js";
+import { loadHolderAccess } from "../services/access-reading.js";
 import { changeHolderAccess } from "../services/access-change.js";
+import { refusedLately } from "../services/access-requests/requests.js";
 import {
-  allowAccessRequest,
-  dismissAccessRequest,
-  getAccessRequest,
-  listAccessRequests,
-  refusedLately,
-} from "../services/access-requests/requests.js";
-
-const HolderRefSchema = z.object({
-  kind: z.enum(HOLDER_KINDS),
-  id: z.string().min(1).max(200),
-});
-
-const LevelSchema = z.enum(["none", "see", "change", "full"]);
-
-/** One level per area named; an area left out is left as it is. */
-const AreaLevelsSchema = z
-  .object({
-    records: LevelSchema.optional(),
-    content: LevelSchema.optional(),
-    work: LevelSchema.optional(),
-    activity: LevelSchema.optional(),
-    schema: LevelSchema.optional(),
-    agents: LevelSchema.optional(),
-    secrets: LevelSchema.optional(),
-  })
-  .strict();
+  AreaLevelsSchema,
+  HolderRefSchema,
+  assertSignedIn,
+} from "./access-shared.js";
+import { accessRequestsRouter } from "./access-requests.js";
 
 const ChangeSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -72,21 +51,6 @@ const ChangeSchema = z.discriminatedUnion("kind", [
     raiseComputer: z.boolean().optional(),
   }),
 ]);
-
-/** A person signed in — never a key, an agent or the Hub door. */
-function assertSignedIn(ctx: {
-  session?: unknown;
-  keyType?: unknown;
-  agentUserId?: unknown;
-  isHubProtocol?: unknown;
-}): void {
-  if (!ctx.session || ctx.keyType || ctx.agentUserId || ctx.isHubProtocol) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Read and change access while signed in.",
-    });
-  }
-}
 
 export const accessRouter = router({
   /**
@@ -132,59 +96,6 @@ export const accessRouter = router({
       return refusedLately({ holder: input.holder, viewerId: ctx.userId });
     }),
 
-  /** Requests to widen an existing key (P3, design 5A). */
-  requests: router({
-    /** The requests the viewer decides (their keys; every key for an admin). */
-    list: protectedProcedure
-      .input(
-        z.object({ status: z.enum(["open", "all"]).optional() }).optional()
-      )
-      .query(async ({ ctx, input }) => {
-        assertSignedIn(ctx);
-        return listAccessRequests({
-          viewerId: ctx.userId,
-          status: input?.status,
-        });
-      }),
-
-    /** One request: the change, why (its refusals), and what Allow does. */
-    get: protectedProcedure
-      .input(z.object({ id: z.string().uuid() }))
-      .query(async ({ ctx, input }) => {
-        assertSignedIn(ctx);
-        return getAccessRequest({ id: input.id, viewerId: ctx.userId });
-      }),
-
-    /**
-     * Allow: the request's key widens in place (no new key). `levels` =
-     * "Allow less…" (area levels chosen in the editor); `raiseComputer` =
-     * the person saw that its computer's limit rises too.
-     */
-    allow: credentialProcedure
-      .input(presenceInput)
-      .input(
-        z.object({
-          id: z.string().uuid(),
-          levels: AreaLevelsSchema.optional(),
-          raiseComputer: z.boolean().optional(),
-        })
-      )
-      .mutation(async ({ ctx, input }) => {
-        assertSignedIn(ctx);
-        return allowAccessRequest({
-          id: input.id,
-          actorId: ctx.userId,
-          levels: input.levels,
-          raiseComputer: input.raiseComputer,
-        });
-      }),
-
-    /** "Not now": closes it; a refusal does not re-file it for a week. */
-    dismiss: protectedProcedure
-      .input(z.object({ id: z.string().uuid() }))
-      .mutation(async ({ ctx, input }) => {
-        assertSignedIn(ctx);
-        return dismissAccessRequest({ id: input.id, actorId: ctx.userId });
-      }),
-  }),
+  /** Requests to widen an existing key (P3, design 5A): `access-requests.ts`. */
+  requests: accessRequestsRouter,
 });

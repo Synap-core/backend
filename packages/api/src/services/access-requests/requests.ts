@@ -520,16 +520,20 @@ export interface OpenAccessRequestRow {
   readonly updatedAt: Date;
 }
 
+/** How many open requests the needs-you read scans before it filters by decider. */
+const OPEN_SCAN_MAX = 500;
+
 /**
  * The open requests the viewer decides, for the needs-you union: every one
- * for a pod admin, the ones on their own keys for anyone else.
+ * for a pod admin, the ones on their own keys for anyone else. The open
+ * requests are read first (at most one per key, so a short list): with none,
+ * the pod-admin check is never asked.
  */
 export async function listOpenAccessRequestRows(args: {
   viewerId: string;
   isAdmin: () => Promise<boolean>;
   limit: number;
 }): Promise<OpenAccessRequestRow[]> {
-  const admin = await args.isAdmin();
   const open = await db
     .select({
       id: accessRequests.id,
@@ -537,20 +541,15 @@ export async function listOpenAccessRequestRows(args: {
       updatedAt: accessRequests.updatedAt,
     })
     .from(accessRequests)
-    .where(
-      and(
-        eq(accessRequests.status, "open"),
-        admin
-          ? undefined
-          : inArray(accessRequests.apiKeyId, ownKeyIds(args.viewerId))
-      )
-    )
+    .where(eq(accessRequests.status, "open"))
     .orderBy(desc(accessRequests.updatedAt))
-    .limit(args.limit);
+    .limit(OPEN_SCAN_MAX);
   if (open.length === 0) return [];
   const keys = await db
     .select({
       id: apiKeys.id,
+      userId: apiKeys.userId,
+      linkedUserId: apiKeys.linkedUserId,
       keyName: apiKeys.keyName,
       isActive: apiKeys.isActive,
       revokedAt: apiKeys.revokedAt,
@@ -560,17 +559,22 @@ export async function listOpenAccessRequestRows(args: {
     .leftJoin(users, eq(users.id, apiKeys.userId))
     .where(inArray(apiKeys.id, [...new Set(open.map((r) => r.apiKeyId))]));
   const byId = new Map(keys.map((k) => [k.id, k]));
+  const own = (k: (typeof keys)[number]) =>
+    k.userId === args.viewerId || k.linkedUserId === args.viewerId;
+  const admin = keys.every(own) ? false : await args.isAdmin();
   const out: OpenAccessRequestRow[] = [];
   for (const r of open) {
     const k = byId.get(r.apiKeyId);
     // A key switched off or revoked can no longer be allowed: no ask.
     if (!k || !k.isActive || k.revokedAt) continue;
+    if (!admin && !own(k)) continue;
     out.push({
       id: r.id,
       keyName: k.keyName,
       holderName: k.holderName ?? null,
       updatedAt: r.updatedAt,
     });
+    if (out.length >= args.limit) break;
   }
   return out;
 }

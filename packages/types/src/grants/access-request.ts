@@ -172,7 +172,8 @@ export function missingPermissions(
  * A key's grants with `add` added to each one: the same grants, each in the
  * same places, with these permissions too. A key that holds no grant yet
  * gets one grant with no narrowing. What Allow writes (decision 3: the
- * EXISTING key widens, no new key).
+ * EXISTING key widens, no new key). The grant's own patterns are kept as
+ * they are spelled; only what it does not cover yet is appended.
  */
 export function grantsWithPermissions<
   G extends { permissions: readonly string[] },
@@ -184,7 +185,10 @@ export function grantsWithPermissions<
   if (grants.length === 0) return [{ permissions: extra }];
   return grants.map((g) => ({
     ...g,
-    permissions: normalizeGrantPermissions([...g.permissions, ...extra]),
+    permissions: [
+      ...g.permissions,
+      ...extra.filter((p) => !holds(g.permissions, p)),
+    ],
   }));
 }
 

@@ -22,7 +22,8 @@ describe("normalizeRequestPermissions", () => {
         "entity.note.read",
         "entity.read",
       ])
-    ).toEqual(["agent.read", "entity.read", "tool.read"]);
+      // Spelled canonically (`entity.read` reads `entity.*.read`).
+    ).toEqual(["agent.read", "entity.*.read", "tool.read"]);
   });
 
   it("never carries full access or an invalid pattern", () => {
