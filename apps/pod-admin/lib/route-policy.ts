@@ -109,6 +109,12 @@ export function isSelfService(path: string): boolean {
     // person's request is NOT_FOUND); requiring pod_admin would stop every
     // member from approving a key for their own computer.
     path.startsWith("/keys/requests/") ||
+    // Allowing a request to widen ONE of your keys (Access P3, a refusal
+    // turned into a request). `access.requests.get` / `.allow` / `.dismiss`
+    // re-check the signed-in session and answer only the key's owner or a
+    // pod admin (anyone else is NOT_FOUND); requiring pod_admin would stop
+    // every member from allowing what their own agent was refused.
+    path.startsWith("/access/requests/") ||
     path.startsWith("/connection-requests/") ||
     // A proposal reviewer is usually a workspace editor, not a pod admin;
     // `proposals.get`/`.approve` re-check editor role server-side, so we only
@@ -191,6 +197,7 @@ const BANNED_ADMIN_PREFIXES = [
   "connection-requests/",
   "device",
   "keys/requests/",
+  "access/requests/",
   "my-*",
   "settings/security",
   "link-cloud",

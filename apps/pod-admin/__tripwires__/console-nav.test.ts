@@ -305,5 +305,12 @@ describe("the client link contract (@synap-core/types/console)", () => {
     expect(
       existsSync(join(appDir, "connection-requests/[requestId]/page.tsx"))
     ).toBe(true);
+    // A request to widen a key (Access P3): its owner decides it, admin or not.
+    const widen = consolePath({ page: "accessRequest", id: "r1" });
+    expect(widen).toBe("/access/requests/r1");
+    expect(isSelfService(widen as string)).toBe(true);
+    expect(existsSync(join(appDir, "access/requests/[id]/page.tsx"))).toBe(
+      true
+    );
   });
 });

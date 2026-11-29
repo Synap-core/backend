@@ -1,0 +1,445 @@
+"use client";
+
+/**
+ * The Review of a request to widen an EXISTING key (page grammar: Review;
+ * design 8a6437cb §5 variant 5A). Header (who needs what, on which key, its
+ * status) → the change first (each permission with its level mark) → why
+ * (its refusals, its agent's words) → what happens if you allow → the fixed
+ * decision bar: Allow (the one primary), Allow less… and Not now.
+ *
+ *  - Allow widens the key in place, exactly what is still missing
+ *    (`access.requests.allow`, with the proof of presence). It raises the
+ *    computer's limit only when the page said so above (`raiseComputer` =
+ *    the preview's `ceilingRaise`): nothing is saved unseen.
+ *  - Allow less… opens the Change dialog at the levels Allow would give and
+ *    saves through the same door with the levels chosen.
+ *  - Status drives every word (`requestView`): decided, already allowed or a
+ *    key that ended has no Allow; proposed says nothing changed yet.
+ *  - A request that cannot be read is a failure with Retry, never an Allow
+ *    on an unread request; NOT_FOUND (another person's, or a wrong link) is
+ *    said as such, like the key request page.
+ */
+
+import { Button, CardBody } from "@heroui/react";
+import { Bot, Monitor } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState, type ReactNode } from "react";
+import { trpc } from "../../../../lib/trpc";
+import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
+import { isUuid } from "../../../../lib/format";
+import { navHref } from "../../../../lib/console-nav";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { ReceiverShell } from "../../../_lib/receiver-shell";
+import { StatusPill } from "../../../(admin)/components/status-pill";
+import { useAllowAccessRequest } from "../../../_lib/presence/use-sensitive-actions";
+import {
+  typedDetail,
+  type DecisionError,
+} from "../../../_lib/receipt/decision-receipt";
+import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
+import {
+  AccessEditor,
+  type AccessChangeOutcome,
+  type AccessEditorSubmit,
+} from "../../../_lib/access/access-editor";
+import { useHolderAccess } from "../../../_lib/access/access-summary";
+import type { AccessReadingLike } from "../../../_lib/access/access-view";
+import {
+  requestView,
+  type AccessRequestLike,
+  type DoorSentence,
+} from "../../../_lib/access/request-view";
+
+/** A name that opens its page (the holder, the key); plain text without one. */
+function Door({ href, children }: { href: string | null; children: string }) {
+  return href ? (
+    <Link
+      href={href}
+      className="rounded-sm underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {children}
+    </Link>
+  ) : (
+    <span className="font-medium">{children}</span>
+  );
+}
+
+function WithDoor({
+  sentence,
+  door,
+}: {
+  sentence: DoorSentence;
+  door: ReactNode;
+}) {
+  return (
+    <>
+      {sentence.before}
+      {door}
+      {sentence.after}
+    </>
+  );
+}
+
+function Section({
+  id,
+  title,
+  children,
+}: {
+  id: string;
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-1.5">
+      <h2 id={id} className="text-[13px] font-medium text-foreground">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+export function AccessRequestReview({
+  requestId,
+  podHost,
+  identity,
+}: {
+  requestId: string;
+  podHost?: string;
+  identity?: string;
+}) {
+  const t = useT(ACCESS_CATALOGS);
+  const locale = useConsoleLocale();
+  const wellFormed = isUuid(requestId);
+  const request = trpc.access.requests.get.useQuery(
+    { id: requestId },
+    { retry: false, enabled: wellFormed }
+  );
+  const utils = trpc.useUtils();
+  // With the proof of presence: Allow widens a credential.
+  const allowDoor = useAllowAccessRequest();
+  const dismiss = trpc.access.requests.dismiss.useMutation();
+  const [busy, setBusy] = useState<"allow" | "dismiss" | null>(null);
+  const [error, setError] = useState<{
+    title: string;
+    detail?: string;
+  } | null>(null);
+  // Allow answered `proposed`: nothing has changed yet.
+  const [proposed, setProposed] = useState<{
+    proposalId: string | null;
+  } | null>(null);
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    if (request.error) redirectToLoginIfUnauthorized(request.error);
+  }, [request.error]);
+
+  const data = request.data as AccessRequestLike | undefined;
+  const view = data ? requestView(t, data, locale) : null;
+  // "Allow less…" opens the key's own reading in the Change dialog.
+  const keyAccess = useHolderAccess(
+    data && view?.actions.allowLess ? { kind: "key", id: data.key.id } : null
+  );
+
+  function refresh() {
+    void utils.access.invalidate();
+    void utils.signals.invalidate();
+    void utils.apiKeys.list.invalidate();
+  }
+
+  function failed(err: unknown, title: string) {
+    const e = err as DecisionError;
+    if (redirectToLoginIfUnauthorized(e)) return;
+    setError({ title, detail: typedDetail(e) });
+    // What the pod refused may have moved (decided elsewhere, a key ended).
+    void request.refetch();
+  }
+
+  async function allowWith(
+    args: Partial<AccessEditorSubmit>
+  ): Promise<AccessChangeOutcome> {
+    const out = await allowDoor.mutateAsync({
+      id: requestId,
+      ...(args.levels && Object.keys(args.levels).length > 0
+        ? { levels: args.levels }
+        : {}),
+      ...(args.raiseComputer ? { raiseComputer: true } : {}),
+    });
+    if (out.status === "proposed")
+      setProposed({ proposalId: out.change?.proposalId ?? null });
+    refresh();
+    return {
+      status: out.status === "proposed" ? "proposed" : "applied",
+      proposalId: out.change?.proposalId ?? null,
+      rewiden: out.change?.rewiden ?? null,
+    };
+  }
+
+  async function allow() {
+    if (!view || busy) return;
+    setBusy("allow");
+    setError(null);
+    try {
+      // The computer's limit rises only when the page said so above.
+      await allowWith({ raiseComputer: view.raiseComputer });
+    } catch (err) {
+      failed(err, t("access.request.failed"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function notNow() {
+    if (busy) return;
+    setBusy("dismiss");
+    setError(null);
+    try {
+      await dismiss.mutateAsync({ id: requestId });
+      refresh();
+    } catch (err) {
+      failed(err, t("access.request.dismissFailed"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function openAllowLess() {
+    setError(null);
+    if (keyAccess.data) setEditing(true);
+    else {
+      setError({ title: t("access.panel.loadFailed") });
+      void keyAccess.refetch();
+    }
+  }
+
+  if (wellFormed && request.isLoading) {
+    return (
+      <ReceiverShell podHost={podHost} identity={identity} width="md">
+        <CardBody className="px-7 py-6">
+          <p role="status" className="text-[13px] text-foreground/65">
+            {t("access.request.loading")}
+          </p>
+        </CardBody>
+      </ReceiverShell>
+    );
+  }
+
+  if (!wellFormed || request.isError || !data || !view) {
+    const missing = !wellFormed || request.error?.data?.code === "NOT_FOUND";
+    return (
+      <ReceiverShell podHost={podHost} identity={identity} width="md">
+        <CardBody className="gap-2 px-7 py-6">
+          <h1 className="font-heading text-[18px] font-medium">
+            {missing
+              ? t("access.request.notFound.title")
+              : t("access.request.loadFailed")}
+          </h1>
+          {missing ? (
+            <p className="text-[13px] text-foreground/70">
+              {t("access.request.notFound.body")}
+            </p>
+          ) : (
+            <div>
+              <Button
+                size="sm"
+                variant="flat"
+                radius="md"
+                onPress={() => void request.refetch()}
+              >
+                {t("access.panel.retry")}
+              </Button>
+            </div>
+          )}
+        </CardBody>
+      </ReceiverShell>
+    );
+  }
+
+  const HolderIcon = data.holder.kind === "computer" ? Monitor : Bot;
+  const bar = !proposed && (view.actions.allow || view.actions.notNow);
+
+  return (
+    <ReceiverShell
+      podHost={podHost}
+      identity={identity}
+      requested={
+        <span className="text-[12.5px] text-foreground/65">{view.filed}</span>
+      }
+      width="md"
+      pinsBar={bar}
+    >
+      <CardBody className="gap-5 px-7 py-8">
+        <header className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <h1 className="flex min-w-0 items-start gap-2 font-heading text-[18px] font-medium">
+              <HolderIcon
+                aria-hidden
+                className="mt-1 h-4 w-4 shrink-0 text-foreground/60"
+                strokeWidth={1.75}
+              />
+              <span className="min-w-0">
+                <WithDoor
+                  sentence={view.title}
+                  door={<Door href={view.holder.href}>{view.holder.name}</Door>}
+                />
+              </span>
+            </h1>
+            <StatusPill kind={view.chip.kind} label={view.chip.label} />
+          </div>
+          <p className="text-[12.5px] text-foreground/70">
+            <WithDoor
+              sentence={view.onKey}
+              door={<Door href={view.key.href}>{view.key.name}</Door>}
+            />
+          </p>
+        </header>
+
+        <Section
+          id="access-request-change"
+          title={t("access.request.change.title")}
+        >
+          <ul className="flex flex-col gap-1">
+            {view.lines.map((line) => (
+              <li
+                key={line.permission}
+                data-level={line.level}
+                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]"
+              >
+                <span aria-hidden className="text-foreground/55">
+                  +
+                </span>
+                <span
+                  className={`inline-flex min-w-24 items-center gap-1 ${
+                    line.mark.tone === "danger"
+                      ? "text-danger"
+                      : "text-foreground/85"
+                  }`}
+                >
+                  <span aria-hidden>{line.mark.glyph}</span>
+                  {line.levelWord}
+                </span>
+                <span className="font-medium text-foreground">{line.noun}</span>
+                <code className="text-[11px] text-foreground/55">
+                  {line.permission}
+                </code>
+              </li>
+            ))}
+          </ul>
+          {view.more ? (
+            <p className="text-[12px] text-foreground/65">{view.more}</p>
+          ) : null}
+        </Section>
+
+        <Section id="access-request-why" title={t("access.request.why.title")}>
+          {view.why.map((s, i) => (
+            <p key={i} className="text-[12.5px] text-foreground/85">
+              {s}
+            </p>
+          ))}
+        </Section>
+
+        {view.effect.length > 0 && !proposed ? (
+          <Section
+            id="access-request-effect"
+            title={t("access.request.effect.title")}
+          >
+            {view.effect.map((s, i) => (
+              <p key={i} className="text-[12.5px] text-foreground/85">
+                {s}
+              </p>
+            ))}
+          </Section>
+        ) : null}
+
+        {view.outcome ? (
+          <p role="status" className="text-[13px] text-foreground/80">
+            {view.outcome}
+          </p>
+        ) : null}
+
+        {proposed ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-content2/60 px-3 py-2"
+          >
+            <p className="text-[12.5px] text-foreground">
+              {t("access.request.proposed")}
+            </p>
+            {proposed.proposalId ? (
+              <Button
+                as={Link}
+                href={navHref("review", { focus: proposed.proposalId })}
+                size="sm"
+                variant="flat"
+                radius="md"
+              >
+                {t("access.editor.review")}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {bar ? (
+          <div className="sticky bottom-0 z-10 mt-2 flex flex-col gap-2 rounded-lg border border-foreground/10 bg-background/95 px-4 py-3 backdrop-blur">
+            {error ? (
+              <div role="alert" className="flex flex-col gap-0.5">
+                <p className="text-[12.5px] text-danger">{error.title}</p>
+                {error.detail ? (
+                  <p className="text-[12px] text-foreground/70">
+                    {error.detail}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              {view.actions.notNow ? (
+                <Button
+                  size="sm"
+                  variant="flat"
+                  radius="md"
+                  isLoading={busy === "dismiss"}
+                  isDisabled={busy !== null}
+                  onPress={() => void notNow()}
+                >
+                  {t("access.request.notNow")}
+                </Button>
+              ) : null}
+              {view.actions.allowLess ? (
+                <Button
+                  size="sm"
+                  variant="flat"
+                  radius="md"
+                  isDisabled={busy !== null}
+                  onPress={openAllowLess}
+                >
+                  {t("access.request.allowLess")}
+                </Button>
+              ) : null}
+              {view.actions.allow ? (
+                <Button
+                  size="md"
+                  color="primary"
+                  radius="md"
+                  isLoading={busy === "allow"}
+                  isDisabled={busy !== null}
+                  onPress={() => void allow()}
+                >
+                  {t("access.request.allow")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </CardBody>
+
+      {editing && keyAccess.data && data.preview ? (
+        <AccessEditor
+          reading={keyAccess.data as AccessReadingLike}
+          initialLevels={{ ...data.preview.levels }}
+          submit={(args) => allowWith(args)}
+          onClose={() => setEditing(false)}
+        />
+      ) : null}
+    </ReceiverShell>
+  );
+}
