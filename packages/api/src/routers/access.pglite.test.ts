@@ -63,6 +63,8 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (id: string) => h.admins.has(id),
   getPodAdminRole: async (id: string) => (h.admins.has(id) ? "admin" : null),
+  podAdminRolesOf: async () =>
+    new Map([...h.admins].map((id) => [id, "admin" as const])),
 }));
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -396,5 +398,67 @@ describe("access.change", () => {
         change: { kind: "grants", grants: [{ permissions: ["entity.read"] }] },
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
+describe("access.list", () => {
+  it("every holder in one read: a device through its computer, an agent under its host, a person's key, a member", async () => {
+    const w = await world();
+    const personKey = await addKey(OWNER, "Owner CLI");
+    await grant(personKey, OWNER, ["document.read"]);
+    await h.client!.query(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'owner')`,
+      [randomUUID(), OWNER]
+    );
+    const r = await as(ADMIN).list();
+    const of = (kind: string, id: string) =>
+      r.holders.find((x) => x.kind === kind && x.id === id);
+    expect(of("computer", w.mac)).toMatchObject({ name: "Mac" });
+    expect(area(of("computer", w.mac)!, "records")).toBe("change");
+    expect(of("agent", w.agent)).toMatchObject({ computerId: w.mac });
+    expect(of("device", w.device)).toMatchObject({ computerId: w.mac });
+    expect(area(of("device", w.device)!, "records")).toBe("change");
+    expect(area(of("key", personKey)!, "content")).toBe("see");
+    // An agent's or a computer's key reads inside it, never as its own row.
+    expect(of("key", w.agentKey)).toBeUndefined();
+    expect(of("key", w.macKey)).toBeUndefined();
+    expect(of("member", OWNER)).toBeDefined();
+    // Each row is the one-holder reading.
+    const one = await as(ADMIN).forHolder({ kind: "agent", id: w.agent });
+    expect(of("agent", w.agent)!.areas).toEqual(one.areas);
+    expect(of("agent", w.agent)!.sentence).toBe(one.sentence);
+  });
+
+  it("narrows to one kind", async () => {
+    await world();
+    const r = await as(ADMIN).list({ kind: "computer" });
+    expect(r.holders.length).toBeGreaterThan(0);
+    expect(new Set(r.holders.map((x) => x.kind))).toEqual(
+      new Set(["computer"])
+    );
+  });
+
+  it("only the owner or a pod admin; never a key or an agent", async () => {
+    await expect(as(OTHER).list()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(
+      as(ADMIN, { agentUserId: "agent-x" }).list()
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("speaks the viewer's language", async () => {
+    await world();
+    await h.client!.query(`update users set locale = 'fr' where id = $1`, [
+      ADMIN,
+    ]);
+    try {
+      const r = await as(ADMIN).list({ kind: "computer" });
+      expect(r.holders.some((x) => /^Voit /.test(x.sentence))).toBe(true);
+    } finally {
+      await h.client!.query(`update users set locale = null where id = $1`, [
+        ADMIN,
+      ]);
+    }
   });
 });
