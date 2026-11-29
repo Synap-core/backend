@@ -30,7 +30,8 @@
  *
  * ALLOWED: an address an agent legitimately reads, each with its reason, in
  * `ALLOWED` below. Exact (file + address), and every entry must still match,
- * so a stale one fails. An operator runbook that names the devbox for
+ * so a stale one fails. The granularity is the file and the address, not
+ * the count: a second `localhost:3010` in an allowed file passes. An operator runbook that names the devbox for
  * operators may be added here with its reason; prose ABOUT the devbox
  * ("render on the Mac, else the devbox:") never matches.
  */
@@ -154,11 +155,14 @@ const appFiles = APP
   : [];
 
 /** The IS's own skill files (its `baseline/` is the mirror of `skills/`). */
-const isFiles = IS
-  ? readdirSync(join(IS, "apps/intelligence-hub/src/skills"))
-      .filter((name) => name.endsWith(".md"))
-      .map((name) => join(IS, "apps/intelligence-hub/src/skills", name))
-  : [];
+const IS_SKILLS = IS ? join(IS, "apps/intelligence-hub/src/skills") : null;
+/** Empty when the folder moved: the IS case's non-vacuity floor then fails. */
+const isFiles =
+  IS_SKILLS && existsSync(IS_SKILLS)
+    ? readdirSync(IS_SKILLS)
+        .filter((name) => name.endsWith(".md"))
+        .map((name) => join(IS_SKILLS, name))
+    : [];
 
 interface Hit {
   root: Root;
