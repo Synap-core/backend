@@ -58,6 +58,19 @@ export const BOOTSTRAP_PASSWORD_METADATA_KEY = "synapBootstrapPassword";
 export const BOOTSTRAP_PASSWORD_CREATED_WITHIN_MS = 60_000;
 /** (B): `updated_at` this close to `created_at` = never updated. */
 const NEVER_UPDATED_TOLERANCE_MS = 1_000;
+/**
+ * (B) only reaches identities created BEFORE this instant. One residual path
+ * remains in (B): an identity created without the cp attach, a person setting
+ * a real password, then a later attach PUT (which re-imports the password and
+ * resets both its timestamps), all inside one minute of the creation. Bounding
+ * (B) to identities created before every pod writes (A) fingerprints (pods
+ * update nightly) means the path can only ever concern an identity whose
+ * history is already written, never a new one; after it, an identity with no
+ * fingerprint (e.g. its fingerprint write failed) keeps its password counted.
+ */
+export const BOOTSTRAP_PASSWORD_FALLBACK_BEFORE_MS = Date.parse(
+  "2027-01-01T00:00:00Z"
+);
 
 /** The fingerprint of a Kratos `hashed_password`: never the hash itself. */
 export function passwordHashFingerprint(hashedPassword: string): string {
@@ -121,7 +134,8 @@ export function passwordNeverSet(identity: unknown): boolean {
   if (
     identityCreated === null ||
     passwordCreated === null ||
-    passwordUpdated === null
+    passwordUpdated === null ||
+    identityCreated >= BOOTSTRAP_PASSWORD_FALLBACK_BEFORE_MS
   ) {
     return false;
   }

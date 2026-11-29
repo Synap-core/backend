@@ -214,6 +214,20 @@ describe("a password nobody ever set (B: no fingerprint, older identities)", () 
     delete (i.credentials.password as { updated_at?: string }).updated_at;
     expect(passwordNeverSet(i)).toBe(false);
   });
+
+  // Catches: (B) reaching NEW identities. From the cutoff on every identity
+  // carries an (A) fingerprint; one without (its record failed) keeps its
+  // password counted, whatever its timestamps say.
+  it("an identity created after the fallback cutoff with no fingerprint counts its password", () => {
+    const after = "2027-01-02T10:00:00.000000Z";
+    const i = identity({
+      identityCreated: after,
+      passwordCreated: "2027-01-02T10:00:00.004211Z",
+      passwordUpdated: "2027-01-02T10:00:00.004211Z",
+    });
+    expect(passwordNeverSet(i)).toBe(false);
+    expect(identityHasPodHeldCredential(i)).toBe(true);
+  });
 });
 
 describe("Kratos reads and writes", () => {
