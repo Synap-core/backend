@@ -146,9 +146,15 @@ describe("setAreaLevel", () => {
     const start = ["entity.read", "document.read"];
     const next = setAreaLevel(start, "agents", "see");
     expect(next).toEqual(expect.arrayContaining(["agent.read", "tool.read"]));
+    // Other areas are kept (in the canonical spelling: `entity.*.read`).
     expect(next).toEqual(
-      expect.arrayContaining(["entity.read", "document.read"])
+      expect.arrayContaining(["entity.*.read", "document.read"])
     );
+    expect(areaLevelsOfPermissions(next)).toMatchObject({
+      records: "see",
+      content: "see",
+      agents: "see",
+    });
     for (const l of ["none", "see", "change", "full"] as const)
       expect(
         areaLevelOf(setAreaLevel(start, "work", l), accessArea("work")).level
