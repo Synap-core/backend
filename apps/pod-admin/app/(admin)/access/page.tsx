@@ -13,7 +13,9 @@
  *   ?view=who    "Who can [Change] [Tasks]?": the holders that reach it,
  *                widest first (`?level=`, `?ask=area:<id>|kind:<slug>`).
  *
- * The filter row: one Type chip (the holder types the pod has), then the view
+ * The filter row: one chip per filter, Type (the holder types the pod has)
+ * and Space (`?space=`: the holders whose access reaches that space, each
+ * cell at its level there; "in every space" reaches each one), then the view
  * switch. On a phone the grid becomes a list of holders with their summary.
  * States: a skeleton of the rows · failed + Retry (never an empty grid) · a
  * type with no holder is absent (OMIT) · a filter with no match says so with
@@ -48,11 +50,14 @@ import {
   ASK_PARAM,
   FOLDED_AT_START,
   LEVEL_PARAM,
+  SPACE_PARAM,
   TYPE_PARAM,
   VIEW_PARAM,
   gridRows,
   readQuestion,
   shownHolders,
+  spaceOf,
+  spaceOptions,
   toggleFolded,
   typeOf,
   typeOptions,
@@ -96,7 +101,18 @@ function AccessInner() {
       ),
     [list.data]
   );
-  const shown = useMemo(() => shownHolders(holders, type), [holders, type]);
+  const spaces = useMemo(() => list.data?.spaces ?? [], [list.data]);
+  const space = spaceOf(params.get(SPACE_PARAM), spaces);
+  const shown = useMemo(
+    () => shownHolders(holders, type, space),
+    [holders, type, space]
+  );
+  // Each chip counts within the other's choice.
+  const inSpace = useMemo(
+    () => shownHolders(holders, null, space),
+    [holders, space]
+  );
+  const ofType = useMemo(() => shownHolders(holders, type), [holders, type]);
   const [folded, setFolded] = useState<Set<HolderKind>>(
     () => new Set(FOLDED_AT_START)
   );
@@ -151,12 +167,17 @@ function AccessInner() {
     />
   );
 
-  const clearType = (
+  const clearFilters = (
     <Button
       size="sm"
       variant="flat"
       radius="md"
-      onPress={() => replaceParams((p) => p.delete(TYPE_PARAM))}
+      onPress={() =>
+        replaceParams((p) => {
+          p.delete(TYPE_PARAM);
+          p.delete(SPACE_PARAM);
+        })
+      }
     >
       {t("state.clear")}
     </Button>
@@ -168,14 +189,26 @@ function AccessInner() {
 
       <ListToolbar
         filters={
-          <FilterChip
-            label={t("filter.type")}
-            allLabel={t("filter.anyType")}
-            allCount={list.data ? holders.length : null}
-            param={TYPE_PARAM}
-            value={type}
-            options={typeOptions(t, holders)}
-          />
+          <>
+            <FilterChip
+              label={t("filter.type")}
+              allLabel={t("filter.anyType")}
+              allCount={list.data ? inSpace.length : null}
+              param={TYPE_PARAM}
+              value={type}
+              options={typeOptions(t, holders, inSpace)}
+            />
+            {spaces.length > 0 ? (
+              <FilterChip
+                label={t("filter.space")}
+                allLabel={t("filter.anySpace")}
+                allCount={list.data ? ofType.length : null}
+                param={SPACE_PARAM}
+                value={space}
+                options={spaceOptions(spaces, ofType)}
+              />
+            ) : null}
+          </>
         }
         tabs={viewSwitch}
       />
@@ -196,7 +229,7 @@ function AccessInner() {
         ) : shown.length === 0 ? (
           <div className="flex flex-col items-center gap-2">
             <ResourceRowEmpty message={t("state.noMatch")} />
-            {type ? clearType : null}
+            {type || space ? clearFilters : null}
           </div>
         ) : view === "who" ? (
           <WhoCanView
@@ -227,6 +260,7 @@ function AccessInner() {
       <AccessWhyDrawer
         target={whyTarget}
         spaceNames={spaceNames}
+        space={space ? (spaceNames[space] ?? null) : null}
         onClose={() => setWhy(null)}
       />
     </PageShell>

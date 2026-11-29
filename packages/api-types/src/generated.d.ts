@@ -214,6 +214,12 @@ export type AccessSource = {
 	readonly name: string;
 	readonly role: string;
 };
+/** One place an area holds in, at the level the scopes reaching it give. */
+export interface AreaPlaceLevel {
+	readonly place: Place;
+	readonly level: AreaLevel;
+	readonly partial: boolean;
+}
 /** One area of a holder's access, with where it comes from. */
 export interface AreaAccess {
 	readonly area: AccessAreaId;
@@ -222,6 +228,13 @@ export interface AreaAccess {
 	readonly partial: boolean;
 	/** Where it holds (each place a contributing scope reaches); [] at None. */
 	readonly places: readonly Place[];
+	/**
+	 * The level it holds in each of `places` (same order): the union of the
+	 * scopes that reach that place. What one space shows (`areaInSpace`).
+	 * Absent on a reading made before it existed: every place then reads at
+	 * `level`.
+	 */
+	readonly placeLevels?: readonly AreaPlaceLevel[];
 	/** The source that gives (or holds) this level; null when nothing gives any. */
 	readonly source: AccessSource | null;
 	/**

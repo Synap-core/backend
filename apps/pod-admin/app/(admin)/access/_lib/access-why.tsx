@@ -5,8 +5,10 @@
  * shared `DetailDrawer`, as Approvals › By work draws its own): the level as
  * a mark, where it holds, the source that gives it (a door), the computer
  * that holds it below its own (a door), and ONE primary action, Change,
- * which opens the holder's Change dialog (design 3A). An app's access is
- * changed on its page; an ended holder offers nothing to change.
+ * which opens the holder's Change dialog (design 3A) on the clicked area:
+ * scrolled to it, its control focused. An app's access is changed on its
+ * page; an ended holder offers nothing to change. With the Space chip set,
+ * the cell is its level in that space, and the subtitle names the space.
  */
 
 import { Button, Skeleton } from "@heroui/react";
@@ -42,10 +44,13 @@ export interface WhyTarget {
 export function AccessWhyDrawer({
   target,
   spaceNames,
+  space = null,
   onClose,
 }: {
   target: WhyTarget | null;
   spaceNames: Readonly<Record<string, string>>;
+  /** The Space chip's space, by name; null = every space. */
+  space?: string | null;
   onClose: () => void;
 }) {
   const t = useT(WHO_CAN_CATALOGS);
@@ -64,7 +69,7 @@ export function AccessWhyDrawer({
       isOpen={!!target && !!holder}
       onClose={onClose}
       title={holder?.name ?? ""}
-      subtitle={area}
+      subtitle={space ? t("why.inSpace", { area, space }) : area}
       headerRight={
         view ? (
           <span className="flex items-center gap-1.5 text-[12px] text-foreground/70">
@@ -140,6 +145,7 @@ export function AccessWhyDrawer({
               holder={{ kind: holder.kind, id: holder.id }}
               href={holderHref(holder)}
               name={holder.name}
+              area={target!.area}
             />
           ) : null}
         </div>
@@ -172,10 +178,13 @@ function WhyActions({
   holder,
   href,
   name,
+  area,
 }: {
   holder: HolderRef;
   href: string | null;
   name: string;
+  /** The cell's area: Change opens the dialog on it. */
+  area: AccessAreaId;
 }) {
   const t = useT(WHO_CAN_CATALOGS);
   const read = useHolderAccess(holder);
@@ -220,6 +229,7 @@ function WhyActions({
       {editing ? (
         <AccessEditor
           reading={reading}
+          focusArea={area}
           onClose={() => setEditing(false)}
           onSaved={() => void utils.access.list.invalidate()}
         />
