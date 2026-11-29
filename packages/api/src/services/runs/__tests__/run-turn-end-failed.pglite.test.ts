@@ -371,6 +371,37 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
     expect((await sessionOf(wall.sessionId)).status).toBe("failed");
   });
 
+  /**
+   * Finding dd19a067 (session 5e2a465b, 28 Nov 2026): a turn that threw with
+   * no model ever answering (its report carries no `turn` measurement) was
+   * told in the room as "the AI provider failed". The notice names the
+   * provider only when the report says a model answered.
+   */
+  it("a turn that broke before any model answered never blames the AI provider; one that broke mid-call does", async () => {
+    const thrown = await seedRun();
+    await completeRun(thrown.sessionId, failed("turn_error"));
+    const thrownWhy = (await runOf(thrown.runId)).error;
+    expect(thrownWhy).toContain("before any AI model answered it");
+    expect(thrownWhy).not.toMatch(/provider/i);
+    const thrownRoom = await roomOf(thrown.channelId);
+    expect(thrownRoom.map((m) => m.content).join("\n")).not.toMatch(
+      /provider/i
+    );
+
+    const broke = await seedRun();
+    await completeRun(broke.sessionId, {
+      ...failed("turn_error"),
+      turn: {
+        ceiling: 100_000,
+        spentInputTokens: 1200,
+        model: "claude-sonnet-5-5",
+      },
+    });
+    expect((await runOf(broke.runId)).error).toContain(
+      "its AI provider failed partway through"
+    );
+  });
+
   it("a slot the person owes keeps the session open where they will answer it; the run still ends", async () => {
     const { sessionId, runId } = await seedRun({
       expectedOutputs: [

@@ -125,6 +125,8 @@ const CHILD = randomUUID();
 const PARENT = randomUUID();
 const PARENT_GATED = randomUUID();
 const PARENT_ON_FAIL = randomUUID();
+/** An agent on a computer (its own door key: `pull`), as claude-web is. */
+const PULL_AGENT = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -284,6 +286,14 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human')`,
     [USER]
+  );
+  await q(
+    `insert into users (id, email, name, user_type, agent_type) values ($1, 'w@x.test', 'Claude (Web)', 'agent', 'claude-web')`,
+    [PULL_AGENT]
+  );
+  await q(
+    `insert into api_keys (id, user_id, key_type, linked_user_id) values ($1, $2, 'hub_inbound', $3)`,
+    [randomUUID(), PULL_AGENT, USER]
   );
   await q(`insert into workspaces (id, name) values ($1, 'Studio')`, [WS]);
   await q(
@@ -490,6 +500,110 @@ describe("the child closes", () => {
     expect(parent.current_stage).toBe("render");
     expect(parent.status).toBe("paused");
     expect((await stepRow(sessionId, "render")).status).toBe("cancelled");
+    // A Synap AI run is told with one turn (the control of the test below).
+    expect(h.turns).toHaveLength(1);
+    expect(h.turns[0]).toMatchObject({ agentType: "meta" });
+  });
+
+  /**
+   * Finding dd19a067 (28 Nov 2026, 13:47): step children of runs HELD by a
+   * claude-web agent (pull, cannot be woken) were cancelled; each parent got a
+   * "meta" Synap AI turn because only `runOn` was read, the turn broke 5 s
+   * later and its failure ended the agent's run. The holder is read: the run
+   * is told in its room, and no turn starts in its agent's place.
+   */
+  it("cancelled on a run its pull agent holds: the room is told, no Synap AI turn starts", async () => {
+    const { sessionId, channelId, entered } = await startParent(PARENT);
+    await q(
+      `update playbook_runs set holder = $2::jsonb where session_id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          kind: "agent",
+          id: PULL_AGENT,
+          assignedAt: "2026-11-28T13:00:00.000Z",
+          claimedAt: "2026-11-28T13:00:00.000Z",
+        }),
+      ]
+    );
+    const childId = entered.stageRun!.childSessionId!;
+    await endChild(childId, "cancelled", false);
+    expect(await settleStageChild(childId)).toMatchObject({
+      status: "dropped",
+    });
+    expect(h.turns).toHaveLength(0);
+    expect(
+      (await systemLines(channelId)).some((l) =>
+        l.includes("was cancelled without delivering")
+      )
+    ).toBe(true);
+    const [run] = (
+      await q<{ status: string }>(
+        `select status from playbook_runs where session_id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    expect(run!.status).not.toBe("failed");
+  });
+
+  /**
+   * Review of backend#1401: the holder wins over `runOn`. Hand-offs rewrite
+   * `holder` and never `runOn` (`run-blocked-ask.ts` hands a run to Synap AI
+   * by setting holder synap_ai + executor is-agent), so a run whose `runOn`
+   * still names the agent it started with is Synap AI's once handed to it,
+   * and is owed its turn. An agent not named yet (holder agent, id null) is
+   * nobody: the room is told, no turn starts.
+   */
+  it("cancelled on a run handed to Synap AI (runOn still names its first agent): Synap AI gets its turn", async () => {
+    const { sessionId, entered } = await startParent(PARENT);
+    await q(
+      `update playbook_runs set run_on = $2::jsonb, holder = $3::jsonb where session_id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          executor: "external-agent",
+          agentUserId: PULL_AGENT,
+          via: "named",
+          passedOver: null,
+        }),
+        JSON.stringify({
+          kind: "synap_ai",
+          id: null,
+          assignedAt: "2026-11-28T13:00:00.000Z",
+          claimedAt: null,
+        }),
+      ]
+    );
+    const childId = entered.stageRun!.childSessionId!;
+    await endChild(childId, "cancelled", false);
+    await settleStageChild(childId);
+    expect(h.turns).toHaveLength(1);
+    expect(h.turns[0]).toMatchObject({ agentType: "meta" });
+  });
+
+  it("cancelled on a run waiting for an agent not named yet (holder agent, id null): no Synap AI turn", async () => {
+    const { sessionId, channelId, entered } = await startParent(PARENT);
+    await q(
+      `update playbook_runs set holder = $2::jsonb where session_id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          kind: "agent",
+          id: null,
+          assignedAt: "2026-11-28T13:00:00.000Z",
+          claimedAt: null,
+        }),
+      ]
+    );
+    const childId = entered.stageRun!.childSessionId!;
+    await endChild(childId, "cancelled", false);
+    await settleStageChild(childId);
+    expect(h.turns).toHaveLength(0);
+    expect(
+      (await systemLines(channelId)).some((l) =>
+        l.includes("was cancelled without delivering")
+      )
+    ).toBe(true);
   });
 
   it("cancelled, the step declares onFail: the run goes back there and stops waiting", async () => {
