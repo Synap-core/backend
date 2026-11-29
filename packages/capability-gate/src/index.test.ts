@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Tripwire for the ONE approval store (founder decisions D2 and D3, 19 Nov
@@ -25,16 +26,19 @@ const AUTO_GRANT = { ok: true, grantId: "grant-1", execMode: "auto" };
 const resolveGovernanceRuleMock = vi.fn();
 const resolveOriginTrustMock = vi.fn();
 
-vi.mock("@synap/database", () => ({
-  getDb: async () => ({}),
-  eq: (a: unknown, b: unknown) => ({ a, b }),
-  // Not imported by the gate since D2; mocked so the gate from BEFORE D2
-  // (the negative control) reads an active auto grant here.
-  findCapabilityGrant: (...args: unknown[]) => findCapabilityGrantMock(...args),
-  // No key grant: these runs come from no pod app, so the app outward floor
-  // (app-outward-floor.test.ts) never applies here.
-  getRequestGrant: () => undefined,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    getDb: async () => ({}),
+    eq: (a: unknown, b: unknown) => ({ a, b }),
+    // Not imported by the gate since D2; mocked so the gate from BEFORE D2
+    // (the negative control) reads an active auto grant here.
+    findCapabilityGrant: (...args: unknown[]) =>
+      findCapabilityGrantMock(...args),
+    // No key grant: these runs come from no pod app, so the app outward floor
+    // (app-outward-floor.test.ts) never applies here.
+    getRequestGrant: () => undefined,
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveGovernanceRule: (...args: unknown[]) =>

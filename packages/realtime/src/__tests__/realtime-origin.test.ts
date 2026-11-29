@@ -8,19 +8,22 @@
  * set") trusted http://localhost:3000 on a credentialed socket in production.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // vi.mock factories are hoisted above every top-level const: the mock fn must
 // be hoisted with them, or the module fails to load.
 const { findFirst } = vi.hoisted(() => ({
   findFirst: vi.fn(async () => null as null | { id: string }),
 }));
-vi.mock("@synap/database", () => ({
-  db: { query: { federatedApplicationConnections: { findFirst } } },
-  and: (...a: unknown[]) => a,
-  eq: (...a: unknown[]) => a,
-  arrayContains: (...a: unknown[]) => a,
-  federatedApplicationConnections: { status: "status", allowedOrigins: "o" },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { query: { federatedApplicationConnections: { findFirst } } },
+    and: (...a: unknown[]) => a,
+    eq: (...a: unknown[]) => a,
+    arrayContains: (...a: unknown[]) => a,
+    federatedApplicationConnections: { status: "status", allowedOrigins: "o" },
+  })
+);
 
 import { isAllowedRealtimeOrigin } from "../realtime-origin.js";
 
