@@ -284,6 +284,12 @@ export {
   ensureMachineWrittenPropertiesReadOnly,
   type MachineWrittenPropertySlug,
 } from "./utils/machine-written-properties.js";
+// The conversations that worked an entity (migration 0467, server-derived)
+export {
+  WORKED_IN_PROPERTY,
+  WORKED_IN_ALL_PROPERTY,
+  SERVER_DERIVED_PROPERTY_KEYS,
+} from "./utils/worked-in.js";
 // provenance / provider — the `source` split (decision 2026-09-14)
 export { PROVENANCE_VALUES, type Provenance } from "./utils/provenance.js";
 // A person's LinkedIn reach (CRM wave 2, S4a): the system person kind's values.
