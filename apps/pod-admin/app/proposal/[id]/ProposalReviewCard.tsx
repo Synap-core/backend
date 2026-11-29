@@ -170,7 +170,11 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { SessionUpdateView } from "./SessionUpdateView";
-import { SESSION_UPDATE_KEYS, sessionUpdateView } from "./session-update-model";
+import {
+  SESSION_UPDATE_KEYS,
+  sessionUpdateView,
+  type SessionName,
+} from "./session-update-model";
 import { MOVE_SAYS_REASON, statusMoveView } from "./status-move-model";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
@@ -1178,7 +1182,10 @@ export function ProposalReviewBody({
      plain fields below it. */
   const sessionUpdate =
     p.targetType === "focus_session" && action === "update"
-      ? sessionUpdateView(payload, (p as { before?: unknown }).before ?? null)
+      ? sessionUpdateView(payload, (p as { before?: unknown }).before ?? null, {
+          stage: (p as { sessionStage?: SessionName }).sessionStage,
+          outputs: (p as { sessionOutputs?: SessionName[] }).sessionOutputs,
+        })
       : null;
   const records: ProposedRecord[] = singleObject
     ? drafted

@@ -19335,6 +19335,31 @@ export interface ProposalStatusMove {
 	subjectName: string | null;
 }
 /**
+ * `sessionStage` / `sessionOutputs` — a session update (`focus_session`,
+ * `update`) that moves the session's step or marks one of its outputs done or
+ * withdrawn, read with the names the SESSION itself declares: the step's
+ * authored name ("PR opened"), the output's label ("Pull request on backend").
+ *
+ * WHY. The patch carries only keys (`currentStage: "pr-opened"`,
+ * `completeOutput: "pull-request"`). Read off the row, a card can only turn a
+ * key into words ("Pr opened"); the names are on the session.
+ *
+ * SOURCE. The session's own `stages` and `expectedOutputs` — what the session
+ * is doing, seeded from its playbook and authorable afterwards, never read
+ * back off the template for display (`focus_sessions.stages`). A key the
+ * session does not declare, or a stage with no authored name, gets nothing
+ * (absent = the card says the key's words, never a guess).
+ *
+ * VISIBILITY. One batched read floored by the ONE session read rule
+ * (`sessionReadableWhere`, decision D1) — a session the viewer may not read
+ * names nothing.
+ */
+export interface ProposalSessionName {
+	key: string;
+	/** The name the session declares for this key. */
+	label: string;
+}
+/**
  * `before` — for a PENDING session update that rewrites the session's
  * acceptance criteria or expected outputs, the session's CURRENT criteria and
  * expected outputs, so the card can draw the checklist and the outputs strip
@@ -59228,7 +59253,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revisionHistory: ProposalRevision[];
 				sessionGoal?: string;
 				sessionId: string | null;
+				sessionOutputs?: ProposalSessionName[];
 				sessionPrivate?: true;
+				sessionStage?: ProposalSessionName;
 				setup?: ProposalSetup;
 				sourceMessageId: string | null;
 				status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -59384,7 +59411,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					revisionHistory: ProposalRevision[];
 					sessionGoal?: string;
 					sessionId: string | null;
+					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
+					sessionStage?: ProposalSessionName;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -59477,7 +59506,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					revisionHistory: ProposalRevision[];
 					sessionGoal?: string;
 					sessionId: string | null;
+					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
+					sessionStage?: ProposalSessionName;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
