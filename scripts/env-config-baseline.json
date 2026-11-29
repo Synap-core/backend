@@ -1,0 +1,114 @@
+{
+  "generated": "2026-11-29",
+  "how": "Per-file, per-name ceilings of product behaviour read from environment variables (scripts/env-config.tripwire.test.ts). A ceiling only falls; a (file, name) not listed is at 0. Move the value to pod_settings (env as a floor) and lower with ENV_CONFIG_UPDATE=1 (it never raises). Never hand-raise. Taken at main b502b3c99a, nothing migrated.",
+  "label": "Product behaviour still read from the environment: move each to pod_settings with the env as a floor (founder, 29 Nov 2026: configurable without reloading the backend). Target total: 0.",
+  "total": 66,
+  "files": {
+    "apps/api/src/startup-hooks.ts": {
+      "N8N_EVENT_TYPES": 1
+    },
+    "apps/api/src/status/event-loop-watch.ts": {
+      "SYNAP_EVENT_LOOP_STALL_MS": 1,
+      "SYNAP_EVENT_LOOP_TICK_MS": 1,
+      "SYNAP_EVENT_LOOP_WINDOW_MS": 1
+    },
+    "packages/api/src/connectors/index.ts": {
+      "SYNAP_CONNECTOR_BROKER": 1
+    },
+    "packages/api/src/middleware/hub-request-guard.ts": {
+      "SYNAP_HUB_MAX_IN_FLIGHT_PER_KEY": 1,
+      "SYNAP_HUB_REQUEST_TIMEOUT_MS": 1
+    },
+    "packages/api/src/routers/external/openai-compat.ts": {
+      "<dynamic>": 4,
+      "DEFAULT_AI_MODEL": 2,
+      "DEFAULT_AI_PROVIDER": 1
+    },
+    "packages/api/src/routers/hub-protocol/rest/discord.ts": {
+      "AGENT_TURN_DEADLINE_MS": 1
+    },
+    "packages/api/src/routers/mcp/index.ts": {
+      "MCP_SCOPES": 2
+    },
+    "packages/api/src/routers/oauth/refresh.ts": {
+      "OAUTH_REFRESH_REUSE_GRACE_SECONDS": 1
+    },
+    "packages/api/src/routers/system.ts": {
+      "EMBEDDING_PROVIDER": 1
+    },
+    "packages/api/src/services/diagnose/stall.ts": {
+      "DIAGNOSE_IDLE_STALL_MINUTES": 1
+    },
+    "packages/api/src/services/external-user-mapping.ts": {
+      "HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY": 1,
+      "HUB_PROTOCOL_SUB_TOKENS": 1
+    },
+    "packages/api/src/services/forms/captcha.ts": {
+      "FORMS_CAPTCHA_TIMEOUT_MS": 1
+    },
+    "packages/api/src/services/library/light-read-queue.ts": {
+      "SYNAP_LIBRARY_LIGHT_READ_EXPIRE_MINUTES": 1
+    },
+    "packages/api/src/services/library/read-budget.ts": {
+      "SYNAP_LIBRARY_READ_AI_PER_DAY": 1
+    },
+    "packages/api/src/services/library/read-consent.ts": {
+      "SYNAP_LIBRARY_READ_CONSENT_DAYS": 1
+    },
+    "packages/api/src/services/media-copy/fetch-video.ts": {
+      "LIBRARY_MEDIA_VIDEO_MAX_BYTES": 2,
+      "SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES": 2
+    },
+    "packages/api/src/services/skills/runner/index.ts": {
+      "SKILL_RUNNER_PER_REQUESTER_MAX": 1,
+      "SKILL_RUNNER_QUEUE_MAX": 1
+    },
+    "packages/api/src/utils/hub-protocol-rate-limit.ts": {
+      "RATE_LIMIT_MCP_MAX": 1
+    },
+    "packages/core/src/config.ts": {
+      "AI_PROVIDER": 4,
+      "AI_STREAMING": 1,
+      "ANTHROPIC_CHAT_MODEL": 1,
+      "ANTHROPIC_INTENT_MODEL": 1,
+      "ANTHROPIC_MAX_TOKENS": 1,
+      "ANTHROPIC_MODEL": 1,
+      "ANTHROPIC_PLANNER_MODEL": 1,
+      "ANTHROPIC_RESPONDER_MODEL": 1,
+      "ANTHROPIC_TEMPERATURE": 1,
+      "EMBEDDING_MODEL": 1,
+      "EMBEDDING_PROVIDER": 1,
+      "OPENAI_BASE_URL": 1,
+      "OPENAI_CHAT_MODEL": 1,
+      "OPENAI_EMBEDDING_MODEL": 1,
+      "OPENAI_INTENT_MODEL": 1,
+      "OPENAI_MAX_TOKENS": 1,
+      "OPENAI_MODEL": 1,
+      "OPENAI_PLANNER_MODEL": 1,
+      "OPENAI_RESPONDER_MODEL": 1,
+      "OPENAI_TEMPERATURE": 1,
+      "VECTOR_SEARCH_ENABLED": 1
+    },
+    "packages/intelligence-client/src/intelligence-hub-client.ts": {
+      "CHAT_FETCH_TIMEOUT_MS": 1
+    },
+    "packages/intelligence-client/src/is-call-budget.ts": {
+      "SYNAP_IS_AGENT_TURN_TIMEOUT_MS": 1,
+      "SYNAP_IS_COMMAND_TIMEOUT_MS": 1,
+      "SYNAP_IS_GENERATION_TIMEOUT_MS": 1
+    },
+    "packages/jobs/src/utils/cpu-pool.ts": {
+      "SYNAP_CPU_TASK_DEADLINE_MS": 1,
+      "SYNAP_PAGERANK_DEADLINE_MS": 1
+    },
+    "packages/jobs/src/workers/chat-turn-reaper.ts": {
+      "CHAT_TURN_STUCK_HOURS": 1
+    },
+    "packages/jobs/src/workers/cp-catalog-sync.ts": {
+      "SYNAP_CATALOG_SOURCE": 1
+    },
+    "packages/jobs/src/workers/library-light-read-worker.ts": {
+      "SYNAP_LIBRARY_LIGHT_READ_CONCURRENCY": 1
+    }
+  }
+}
