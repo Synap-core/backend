@@ -85,9 +85,17 @@ describe("familyAccess", () => {
     expect(
       familyAccess({ permissions: ["entity.note.create"] }, records)
     ).toEqual({ level: "edit", partial: true });
+    expect(
+      familyAccess({ permissions: ["entity.*.read", "facet.read"] }, records)
+    ).toEqual({ level: "view", partial: false });
+  });
+
+  // Access in pod admin P0: the roles records wear (`facet`) are part of
+  // Records. Reading every record but not their roles is "only some".
+  it("reading records without their roles is Records · View, only some", () => {
     expect(familyAccess({ permissions: ["entity.*.read"] }, records)).toEqual({
       level: "view",
-      partial: false,
+      partial: true,
     });
   });
 
@@ -98,6 +106,7 @@ describe("familyAccess", () => {
       "edit",
       "edit",
       "post",
+      "edit",
       "on",
     ]);
   });
@@ -128,6 +137,10 @@ describe("setFamilyLevel", () => {
       "entity.*.create",
       "entity.*.update",
       "entity.*.delete",
+      "facet.read",
+      "facet.create",
+      "facet.update",
+      "facet.delete",
     ]);
     const marks = describeKey({ name: "k", uses: ["hub"], grant: d }).marks;
     expect(marks.map((m) => m.code)).toEqual(["can-delete"]);
