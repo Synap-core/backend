@@ -737,7 +737,9 @@ export async function listOwedSlots(
       .slice(0, limit);
   const stamp = (slots: OwedSlot[]) =>
     stampOwedSlots(userId, slots, {
-      blockedThings: params.needsYouLens && !params.withoutBlockedThings,
+      // An option flag, absent = off (the truthiness the read always used).
+      blockedThings:
+        params.needsYouLens === true && !params.withoutBlockedThings,
     });
 
   // The needs-you rule reads whether the session blocks an open PR: one read
