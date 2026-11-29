@@ -6,11 +6,60 @@ catalog ──► Puck JSON ──► 3 ui-design variants ──► critique �
              merged + verified ◄── gates + compare + dogfood ◄── implement from the approved design
 ```
 
-The process "Design to implementation" (Builder space) carries a design from draft to merged. A
+A NEW screen starts as an HTML page on the pod (section 0). The Design app board (sections 1 to 2b)
+is frozen for new work (founder, 29 Nov 2026): it keeps the designs already drawn there; do not start
+a new design on it. Either way, the built screen is made from real components (section 5).
+
+The process "Design to implementation" (Builder space) carries a board design from draft to merged. A
 person, or an agent asked to, starts it on the request design with `synap_run_playbook`; it does not
 start itself on every new `ui-design`, because sibling variants are `ui-design`s too.
 
-## 1. The design is a canvas of Puck pages from real components
+## 0. A new screen: explore it as an HTML page
+
+Explore a new screen, page, component or user flow as one HTML page, attached on the pod to the record
+it designs. Components are optional; the tokens are always there.
+
+1. **Attach it to what it designs.** Find the `ui-page` or `ui-component` the screen changes, or the
+   `user-flow` it belongs to (`synap_find`). The Storybook sync writes `ui-page` and `ui-component`
+   records; never create one by hand. A screen with no record yet: attach it to its `user-flow`
+   (create the flow when none exists).
+2. **Write one self-contained page**: `synap_create_document` with `type: "html"`, a `title`, the
+   whole page as `content`, and `attachTo: {kind: "entity", id: <the record>}`. Rules of an HTML page
+   (inline only, no network, read-only pod data through `reads`): load `system/surfaces/html`.
+3. **Draw with the tokens.** The host injects every `--synap-*` variable at the reader's theme, light
+   or dark: `var(--synap-background)`, `var(--synap-background-surface)`, `var(--synap-color)`,
+   `var(--synap-color-secondary)`, `var(--synap-primary)`, `var(--synap-border-color)`,
+   `var(--synap-space-200)`, `var(--synap-radius-container)`, `var(--synap-font-body)`. No hex, no
+   copied token value, no web font. Brand rules hold: no shadows, `--synap-ai` only for AI
+   provenance, one primary action per section (`principles.md`).
+4. **Make it real enough to judge.** Every state the screen has (full, empty, loading, failed read
+   with retry, long content), shown side by side or behind a state switch; phone (390px) to desktop
+   (1440px); real labels, never ids; keyboard reachable, visible focus. Buttons, tabs and local
+   state in the page are fine; the page never writes to the pod.
+5. **Look at it yourself** before you hand it over (checklist below).
+6. **Hand over the link the door returned**, exactly as returned: the reply's `link`. A `proposed`
+   write's link opens the review page, where the person sees the page and approves it; once it is
+   approved, `synap_find_surfaces {anchor: {kind: "entity", id: <the record>}}` gives the page's
+   `openUrl`. Never build a link by hand and never give a devbox, localhost or Design app address:
+   the link opens pod admin, where the person signs in, on a phone too.
+7. **The person discusses, asks for changes and validates.** Revise the same page
+   (`synap_update_document`, read it first for its `revision`); never a second copy.
+8. **Then build it from real components**, through the playbook "Build a change" (section 5): the
+   page is the reference, never the code.
+
+**Self-review before you hand over the link**
+
+- It renders with no console error: open the link in a browser you are signed in to, or render the
+  page in a headless browser at 390px and 1440px, and read the screenshots.
+- Light and dark both read: text contrast at least 4.5:1, nothing hard-coded to one theme.
+- At 390px nothing overflows sideways; at 1440px it does not stretch into one long line.
+- Every control is reachable by Tab, in order, with a visible focus ring; every image has `alt`.
+- Every state the screen has is shown; a failed read is never drawn as empty.
+- No network request (no CDN, font or image URL) and no write to the pod.
+
+## 1. A board design is a canvas of Puck pages from real components
+
+The Design app board is frozen for new work: these sections (1 to 2b) are for designs already on it.
 
 A design is a canvas (`schema-version` `3`): one frame per screen, and a single screen is a canvas with one
 frame (section 1b). This section is the rules of a frame's page, the Puck data each frame holds:
@@ -201,6 +250,10 @@ finding. Write the list into each variant's `critique`.
 
 ## 5. Implement from the approved design
 
+- **From an HTML page (section 0):** start once the person has said it is validated, in the session
+  or on the page. Map every part of the page to a real component from the catalog (`system.md`); a
+  part no component covers is a new component, proposed with its story first, never a copied
+  `<div>`. The steps below that name `design-json` and `design-status` are for board designs.
 - Start only from `approved` (or `implementing` when the process already moved it). Draft or in
   review: stop and say so. Move `approved` to `implementing` with `expectedStatus: "approved"`.
 - Read it with `synap_get_entity`. For each distinct `type`, confirm the component and its props in
@@ -232,15 +285,12 @@ finding. Write the list into each variant's `critique`.
 
 ## 7. Where designs are viewed
 
-- **Team devbox, always on, built from `main`:** an index at `http://devbox:3000`, Storybook, the
-  Design app at `http://devbox:3007`: the Map (`#/`, every component Figma-style; tokens on its
-  Foundations page, also at `#/design-tokens`), a design on the Map canvas (`#/map/canvas/<id>`, one frame at
-  `#/map/canvas/<id>/frame/<frameId>`) and the Lab
-  (`#/lab`, live full experiences), and the
-  Storybook MCP at `http://devbox:3006/mcp`. These hosts are on the founder's private tailnet only:
-  an agent or pod outside it cannot reach them.
-- **Locally, for unmerged work:** `pnpm --filter @synap-core/storybook storybook` from the monorepo
-  root (127.0.0.1:6006, MCP at `/mcp`).
+- **The person opens a design at the link the pod returned** (section 0, step 6): pod admin, at the
+  pod's own public address. That is the only address you hand a person. The Design app, Storybook and
+  every devbox host are tools on the team's private network: never give their address as a link.
+- **Components, for you:** Storybook. Run it from the monorepo root,
+  `pnpm --filter @synap-core/storybook storybook`, and read the address it prints (its MCP is at
+  `/mcp`). An agent on a remote pod reads the static `/manifests/components.json` of a Storybook build
+  instead.
 - The Storybook MCP has no authentication. Reach it only on your own machine or over a private
-  network, never register it as a public pod MCP server. An agent on a remote pod reads the static
-  `/manifests/components.json` of a Storybook build instead.
+  network, never register it as a public pod MCP server.

@@ -1160,7 +1160,7 @@
     "teachesTools": [],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Design: when to load, name the object and job, the six-step design loop (discover, design, critique, review gate, implement, verify).",
+    "summary": "Design: when to load, name the object and job, the six-step design loop (discover, explore a new screen as an HTML page on the pod, critique, review gate, implement from real components, verify).",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -1193,7 +1193,7 @@
     "teachesTools": [],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Design-to-code loop: ui-design canvas JSON (frames, sections on a 12/8/4 grid, spans, viewport frames), the design door (design.catalog summary then the blocks you use in full, design.read, design.apply ops checked against the catalog), three variants, Checked/Pattern/Opinion critique, human approval, implement, compare Today/Design/Built, where designs are viewed.",
+    "summary": "Design loop: explore a new screen as an HTML page attached to its ui-page, ui-component or user-flow (tokens, every state, self-review) and hand out the link the pod returned, never a devbox address; the frozen Design app board (canvas JSON, the design door) for existing designs; Checked/Pattern/Opinion critique, human approval, implement from real components, compare Today/Design/Built.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,

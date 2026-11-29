@@ -69,6 +69,7 @@ import {
 } from "@synap-core/types/design-board";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import type { Context } from "../../context.js";
+import { openLink } from "../../utils/deep-links.js";
 import { readAppKit } from "./app-kit.js";
 
 /** The kind of a design (builder.yaml). */
@@ -414,6 +415,14 @@ export type ApplyDesignReply =
   | {
       status: "applied" | "created" | "revised";
       designId: string;
+      /**
+       * The design's page, the one address to hand a person:
+       * `${PUBLIC_URL}/open/<designId>`, the pod's public link that sends a
+       * signed-in person to pod admin. Never a Design app or devbox host.
+       * Inside run_capability it sits in `result`, which the MCP reply's own
+       * `link` does not reach.
+       */
+      link: string;
       /** `revised`: the design past its review that this revision copies (it was not written). */
       revisedFrom?: string;
       updatedAt: string | null;
@@ -723,6 +732,7 @@ export async function applyDesign(
       : {
           status: "revised",
           designId: ack.id,
+          link: openLink(ack.id),
           revisedFrom: row.id,
           updatedAt: ack.updatedAt,
           ...done,
@@ -751,7 +761,13 @@ export async function applyDesign(
   const updatedAt =
     ack.updatedAt ??
     (await loadDesignRow(ctx.userId, row.id)).updatedAt.toISOString();
-  return { status: "applied", designId: row.id, updatedAt, ...done };
+  return {
+    status: "applied",
+    designId: row.id,
+    link: openLink(row.id),
+    updatedAt,
+    ...done,
+  };
 }
 
 async function createDesign(
@@ -817,6 +833,7 @@ async function createDesign(
     : {
         status: "created",
         designId: ack.id,
+        link: openLink(ack.id),
         updatedAt: ack.updatedAt,
         ...done,
       };
