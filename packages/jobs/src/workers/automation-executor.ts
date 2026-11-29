@@ -53,6 +53,7 @@ import {
   automationOwnerHasSpaceAccess,
   AUTOMATION_OWNER_LEFT_SPACE,
   setAutomationStatus,
+  resolveAutomationPrincipal,
 } from "@synap/database";
 import type {
   AutomationTriggerConfig,
@@ -333,17 +334,6 @@ async function executeAutomationFlow(params: {
     logger.error({ runId }, "Automation run not found");
     return {};
   }
-  const actorAgentUserId = automation.agentUserId ?? null;
-  const automationContext: ExecutionPayload["automationContext"] = {
-    ...payloadAutomationContext,
-    actorAgentUserId,
-  };
-  // Confused-deputy guard: the automation's own agent producing its trigger is
-  // not a deputy. Children and resumptions decide on the raw chain producer.
-  const producerAgentUserId =
-    chainProducerAgentUserId && chainProducerAgentUserId !== actorAgentUserId
-      ? chainProducerAgentUserId
-      : null;
   // Manual runs execute under the authenticated workspace member who started
   // them. Scheduled/system runs retain the automation owner. This keeps the
   // generic workflow engine domain-agnostic while allowing shared workspaces
@@ -351,6 +341,30 @@ async function executeAutomationFlow(params: {
   const actingUserId = resolveExecutionActor(run.triggeredBy, ownerId);
 
   const flow = automation.flowDefinition as FlowDefinition;
+
+  // WHOSE RIGHTS judge this run's writes — the ONE resolver (0466, finding
+  // 97b7ecb9). The exact flow its owner approved, run with no agent asking
+  // for it or producing its trigger, is judged on the owner's rights; any
+  // other run of an agent's automation by its agent's ladder. The agent stays
+  // the author on everything the run records (`authorAgentUserId`).
+  // Confused-deputy guard: the automation's own agent producing its trigger
+  // is not a deputy (the resolver's `producerAgentUserId`). Children and
+  // resumptions decide on the raw chain producer.
+  const principal = await resolveAutomationPrincipal(db, {
+    automation,
+    flowDefinition: flow,
+    snapshotFlowDefinition: (
+      run.definitionSnapshot as { flowDefinition?: unknown } | null
+    )?.flowDefinition,
+    chainProducerAgentUserId,
+    requestedByAgentUserId: payloadAutomationContext.requestedByAgentUserId,
+  });
+  const automationContext: ExecutionPayload["automationContext"] = {
+    ...payloadAutomationContext,
+    actorAgentUserId: principal.governedAgentUserId,
+    authorAgentUserId: principal.authorAgentUserId,
+  };
+  const producerAgentUserId = principal.producerAgentUserId;
   // The connection this automation runs its capability steps against, when its
   // trigger names one. A node's own selector still wins, and the trigger
   // connection is only used for a node whose verb it serves.
@@ -487,7 +501,9 @@ async function executeAutomationFlow(params: {
   let runSuspended = false;
 
   // Stamped as the session's `startedByAgentId`; the session is the owner's.
-  const runAgentUserId = actorAgentUserId;
+  // The author: the agent is the actor of the run it wrote, whoever's rights
+  // judge its writes.
+  const runAgentUserId = principal.authorAgentUserId;
 
   if (!isPlaybookDelegate && !isIngestOnly && !runSessionId) {
     // Channel resolution — the ONE door shared with the run-narration path
@@ -531,9 +547,10 @@ async function executeAutomationFlow(params: {
   };
   // What a capability step hands a builtin verb about this run (decision D4:
   // a bound refresher's `document.update` is judged as the run's agent, in
-  // the run's session). Absent when the run has no session of its own.
+  // the run's session). Absent when the run has no session of its own. The
+  // agent it is judged as is the principal's (null: the owner's rights).
   const automationRun = runSessionId
-    ? { sessionId: runSessionId, agentUserId: runAgentUserId }
+    ? { sessionId: runSessionId, agentUserId: principal.governedAgentUserId }
     : null;
 
   const closeSessionIfOwned = async (): Promise<void> => {
@@ -1866,6 +1883,14 @@ async function executeAutomationFlow(params: {
                   ],
                   automationRunId: childRunId,
                   automationId: targetId,
+                  // A parent judged under an agent's rules (or asked for by
+                  // one) hands that agent down: its payload steers the child,
+                  // so an approved child never runs on its owner's rights for
+                  // a flow no person approved (`resolveAutomationPrincipal`).
+                  requestedByAgentUserId:
+                    automationContext.requestedByAgentUserId ??
+                    automationContext.actorAgentUserId ??
+                    null,
                 },
                 // The producer stays in the causal chain across sub_automation
                 // delegation — a chained child's THEN-actions are still governed

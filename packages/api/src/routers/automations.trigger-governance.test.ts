@@ -200,6 +200,21 @@ describe("automations.trigger — agent caller is governed", () => {
 
     expect(result).toMatchObject({ status: "triggered", runId: "run-1" });
     expect(h.bossSends[0]?.queue).toBe("automation-execute");
+    // 0466: the run an agent asked for stays under the automation's agent's
+    // rules even when a person approved its flow (`resolveAutomationPrincipal`
+    // reads this; the executor never takes it from a client).
+    expect(h.bossSends[0]?.payload).toMatchObject({
+      automationContext: { requestedByAgentUserId: AGENT },
+    });
+  });
+
+  it("an agent key's request scope marks the run as asked for by that agent", async () => {
+    await runWithActingAgent(AGENT, () =>
+      caller().trigger({ id: h.automation.id as string })
+    );
+    expect(h.bossSends[0]?.payload).toMatchObject({
+      automationContext: { requestedByAgentUserId: AGENT },
+    });
   });
 });
 
@@ -211,6 +226,13 @@ describe("automations.trigger — operator caller is NOT regressed", () => {
     expect(h.gateCalls).toHaveLength(0);
     expect(h.runInserts).toHaveLength(1);
     expect(h.bossSends).toHaveLength(1);
+    // A person's own "run now" names no requesting agent.
+    const ctxSent = (
+      h.bossSends[0]?.payload as {
+        automationContext: Record<string, unknown>;
+      }
+    ).automationContext;
+    expect(ctxSent.requestedByAgentUserId).toBeUndefined();
   });
 });
 

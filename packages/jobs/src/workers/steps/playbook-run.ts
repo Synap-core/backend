@@ -445,7 +445,11 @@ export async function executePlaybookRun(
     if (!readiness.ready) throw new Error(readiness.message);
     const proposed = await proposeRulePlaybookRun({
       ownerId,
-      actorAgentUserId: automationContext.actorAgentUserId,
+      // Always a proposal (propose mode): the author files it, as before the
+      // owner's approval existed (0466) — attribution, not governance.
+      actorAgentUserId:
+        automationContext.authorAgentUserId ??
+        automationContext.actorAgentUserId,
       workspaceId,
       automationId: automationContext.automationId,
       automationRunId: automationContext.automationRunId,

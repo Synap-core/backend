@@ -55,11 +55,17 @@ export function registerAutomationExecutors(): void {
       const owner = await ownerOfProposal(db, proposal, userId);
       const { materializeAutomationForPrincipal } =
         await import("../../automations.js");
+      // A PERSON approving stamps their approval of this exact definition
+      // (0466): its runs are then judged on the owner's rights. The definition
+      // below is rebuilt field by field, so nothing the agent put in the
+      // proposal's data can set the approval columns.
+      const personApproved = await personIsApproving(ctx, userId);
       await materializeAutomationForPrincipal({
         database: db,
         createdBy: owner.ownerId,
         agentUserId: owner.agentUserId,
-        personApproved: await personIsApproving(ctx, userId),
+        personApproved,
+        approvedBy: personApproved ? userId : null,
         stableId: proposal.targetId,
         definition: {
           workspaceId: proposal.workspaceId ?? undefined,

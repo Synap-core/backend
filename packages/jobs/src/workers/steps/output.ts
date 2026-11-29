@@ -97,6 +97,20 @@ const PRODUCER_REVIEWED_OUTPUT_TYPES = new Set<string>([
   "record_observation",
 ]);
 
+/**
+ * What an `entity_update` step did with the lifecycle status it carried, for
+ * its output: moved, proposed (with the proposal), or unchanged. Empty when
+ * the step carried no status.
+ */
+function statusMoveReport(
+  move: { status: string; proposalId?: string } | null
+): Record<string, unknown> {
+  if (!move) return {};
+  return move.status === "proposed"
+    ? { statusMove: "proposed", statusProposalId: move.proposalId }
+    : { statusMove: move.status };
+}
+
 export async function executeOutputStep(
   data: {
     outputType: string;
@@ -311,15 +325,19 @@ export async function executeOutputStep(
       }
 
       // Attribution: the owner's row, with the authoring agent (if any) as
-      // its actor. Reached only after the governance gate GRANTED.
+      // its actor — also when the owner's approval let the write through
+      // (0466: the agent is still the actor). Reached only after the
+      // governance gate GRANTED.
       // `correlationId` is carried on the SAME provenance object the document
       // path already uses, so the entity and its body land with identical run
       // attribution — "which run produced this?" is answerable for both.
-      const actorAgentUserId = automationContext.actorAgentUserId;
-      const provenance = actorAgentUserId
+      const authorAgentUserId =
+        automationContext.authorAgentUserId ??
+        automationContext.actorAgentUserId;
+      const provenance = authorAgentUserId
         ? {
             createdByKind: "ai_agent" as const,
-            agentUserId: actorAgentUserId,
+            agentUserId: authorAgentUserId,
             createdByUserId: ownerId,
             correlationId: automationContext.rootRunId,
           }
@@ -557,8 +575,13 @@ export async function executeOutputStep(
       }
       if ("proposed" in gate) {
         // SAFETY: a proposal was created — do NOT direct-write. The change
-        // awaits human review, attributed to the owning agent.
-        return { status: "proposed", proposalId: gate.proposalId };
+        // awaits human review, attributed to the owning agent. A status move
+        // this step made (or proposed) is said too, never hidden.
+        return {
+          status: "proposed",
+          proposalId: gate.proposalId,
+          ...statusMoveReport(statusMove),
+        };
       }
 
       // Route through EntityRepository so validation, entity_property_index
@@ -592,6 +615,19 @@ export async function executeOutputStep(
         automationContext,
       });
 
+      // finding d8186ad1: a status move that was PROPOSED while the other
+      // properties applied is still a proposal — the step says so (and which
+      // properties it wrote), never a plain "updated" that hides it.
+      if (statusMove?.status === "proposed") {
+        return {
+          status: "proposed",
+          proposalId: statusMove.proposalId,
+          entityId,
+          updatedProperties: Object.keys(properties),
+          ...(title !== undefined ? { titleChanged: true } : {}),
+          ...statusMoveReport(statusMove),
+        };
+      }
       return { status: "updated", entityId };
     }
 
@@ -1541,7 +1577,12 @@ export async function executeOutputStep(
           chainDepth: automationContext.chainDepth,
           rootRunId: automationContext.rootRunId,
           chainAutomationIds: automationContext.chainAutomationIds,
-          actorAgentUserId: automationContext.actorAgentUserId ?? null,
+          // The author names the fact's actor and its hop's producer
+          // (attribution: unchanged by the owner's approval, 0466).
+          actorAgentUserId:
+            automationContext.authorAgentUserId ??
+            automationContext.actorAgentUserId ??
+            null,
         },
       });
       return { status: "recorded", eventId: recorded.id, type: type.trim() };

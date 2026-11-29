@@ -105,6 +105,7 @@ import {
   getRequestGrant,
   ownerAndActor,
   insertAutomation,
+  automationDefinitionHash,
   setAutomationStatus,
   withCronTimezone,
 } from "@synap/database";
@@ -125,6 +126,7 @@ import {
 } from "@synap/jobs/utils/post-run-summary.js";
 import { subjectEntityIdFromPayload } from "@synap/jobs/utils/run-subject.js";
 import { actingAgentUserId } from "./hub-protocol/utils.js";
+import { personIsApproving } from "../services/capabilities/skill-born-approved.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { loadRunCounts } from "../services/proposals/automation-health.js";
 import {
@@ -950,6 +952,20 @@ async function gateAgentAutomationChange(
   return null;
 }
 
+/**
+ * The person writing an automation's definition themselves, or null when an
+ * agent acts (0466: only a person's own write, or a person's approval, may
+ * stamp `approved_by_user_id`). `personIsApproving` reads both the request's
+ * acting agent and whether the caller is an agent principal.
+ */
+async function personWritingId(
+  ctx: { userId?: string | null; agentUserId?: string | null },
+  actingAgent?: string | null
+): Promise<string | null> {
+  if (actingAgent || !ctx.userId) return null;
+  return (await personIsApproving(ctx, ctx.userId)) ? ctx.userId : null;
+}
+
 /** Why a status move wrote nothing: the row moved meanwhile, or it is archived. */
 function automationStatusConflict(read: string): string {
   return read === "archived"
@@ -964,7 +980,9 @@ async function insertAutomationAfterGovernance(
   owner: OwnerAndActor,
   stableId?: string,
   /** A person approved this exact definition (a proposal's review). */
-  personApproved = false
+  personApproved = false,
+  /** That person, or the person writing it themselves (0466). */
+  approvedBy?: string | null
 ): Promise<InsertedAutomation | null> {
   // After governance (every caller of this door has passed it): a declared
   // inbound webhook source binds here — `webhookSource.name` → this space's
@@ -997,6 +1015,7 @@ async function insertAutomationAfterGovernance(
     },
     requested: input.status,
     personApproved,
+    approvedBy: approvedBy ?? null,
     owner,
     stableId,
   });
@@ -1018,6 +1037,12 @@ export async function materializeAutomationForPrincipal(input: {
   agentUserId?: string | null | undefined;
   /** A person approved this exact definition (`personIsApproving`). */
   personApproved?: boolean | undefined;
+  /**
+   * The person who approved it, when `personApproved` (0466): a run of
+   * exactly this definition is then judged on the owner's rights
+   * (`resolveAutomationPrincipal`). Only an approval executor passes it.
+   */
+  approvedBy?: string | null | undefined;
   /** Converge retries on a caller-owned id (proposal target, rule id). */
   stableId?: string | undefined;
 }): Promise<string | null> {
@@ -1036,7 +1061,8 @@ export async function materializeAutomationForPrincipal(input: {
     input.definition,
     owner,
     input.stableId,
-    input.personApproved === true
+    input.personApproved === true,
+    input.personApproved === true ? (input.approvedBy ?? null) : null
   );
   return inserted?.id ?? null;
 }
@@ -2580,10 +2606,15 @@ export const automationsRouter = router({
 
       // No person reviewed this write: an agent's automation is born `draft`
       // unless its activation would apply without a person (`statusAtCreate`).
+      // A person writing their own automation approves its definition (0466);
+      // an agent's create, even one its rules let through, records none.
       const inserted = await insertAutomationAfterGovernance(
         database,
         input,
-        owner
+        owner,
+        undefined,
+        false,
+        await personWritingId(ctx, agentUserId)
       );
       const automationId = inserted?.id ?? null;
 
@@ -2943,6 +2974,30 @@ export const automationsRouter = router({
         );
       }
 
+      // The OWNER saving its definition, or switching it on, approves it as
+      // it will be stored (0466) — including when this request replays an
+      // agent's reviewed change (`automation/update`, `automation/activate`
+      // executors run as the approver). An agent's applied edit stamps
+      // nothing: the stored hash goes stale and its runs keep the agent's
+      // rules. Another member's write leaves the owner's approval as it is.
+      const savesDefinition =
+        input.flowDefinition !== undefined ||
+        input.triggerType !== undefined ||
+        input.triggerConfig !== undefined ||
+        input.status === "active";
+      if (savesDefinition) {
+        const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
+        if (writer && writer === existing.createdBy) {
+          updates.approvedByUserId = writer;
+          updates.approvedDefinitionHash = automationDefinitionHash({
+            flowDefinition: updates.flowDefinition ?? existing.flowDefinition,
+            triggerType: updates.triggerType ?? existing.triggerType,
+            triggerConfig: updates.triggerConfig ?? existing.triggerConfig,
+            workspaceId: existing.workspaceId,
+          });
+        }
+      }
+
       if (input.status !== undefined) {
         const moved = await setAutomationStatus(database, {
           id: input.id,
@@ -3131,11 +3186,31 @@ export const automationsRouter = router({
           ? nextCronRunAtFor(existing.triggerConfig, new Date())
           : null;
 
+      // The OWNER switching it on (directly, or approving an agent's
+      // `automation/activate`) approves the definition as it stands (0466).
+      const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
+      const approval =
+        writer && writer === existing.createdBy
+          ? {
+              approvedByUserId: writer,
+              approvedDefinitionHash: automationDefinitionHash({
+                flowDefinition: existing.flowDefinition,
+                triggerType: existing.triggerType,
+                triggerConfig: existing.triggerConfig,
+                workspaceId: existing.workspaceId,
+              }),
+            }
+          : {};
+
       const activated = await setAutomationStatus(database, {
         id: input.id,
         from: existing.status,
         to: "active",
-        set: { errorMessage: null, ...(nextRunAt ? { nextRunAt } : {}) },
+        set: {
+          errorMessage: null,
+          ...(nextRunAt ? { nextRunAt } : {}),
+          ...approval,
+        },
       });
       if (activated.length === 0) {
         throw new TRPCError({
@@ -3608,6 +3683,10 @@ export const automationsRouter = router({
           chainDepth: 0,
           rootRunId: run.id,
           chainAutomationIds: [existing.id],
+          // An agent asked for this run (its own rules let the request
+          // through): the run stays under the automation's agent's rules
+          // even when a person approved its flow (`resolveAutomationPrincipal`).
+          ...(agentUserId ? { requestedByAgentUserId: agentUserId } : {}),
         },
       });
 
