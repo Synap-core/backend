@@ -31,8 +31,9 @@ import {
   type UnifiedKey,
 } from "./key-model";
 import { KEYS_CATALOGS } from "./copy";
-import { keyEditDoor, type ListedKey } from "./key-edit-model";
+import { keyEditDoor } from "./key-edit-model";
 import { KeyPermissionsModal } from "./key-permissions-modal";
+import { useListedKey } from "./use-listed-key";
 
 export function KeyDrawer({
   apiKey,
@@ -185,31 +186,30 @@ export function KeyDrawer({
 
 /**
  * The door to changing what the key may do, offered only to who the server
- * would let through (`keyEditDoor`): the key's owner, on a live key that is
- * not an app's. An app's key points to its app's page instead.
+ * would let through (`keyEditDoor`): the key's owner or a pod admin
+ * (`useListedKey`), on a live key that is not an app's. An app's key points
+ * to its app's page instead.
  */
 function ChangeAccessDoor({ apiKey }: { apiKey: UnifiedKey }) {
   const t = useT(KEYS_CATALOGS);
   const [editing, setEditing] = useState(false);
-  const list = trpc.apiKeys.list.useQuery(undefined, { staleTime: 30_000 });
-  if (list.isError)
+  const read = useListedKey(apiKey.id);
+  if (read.error)
     return (
       <p
         role="alert"
         className="flex items-center gap-2 text-[12px] text-danger"
       >
         <span>
-          {t("edit.whoFailed")} {list.error.message}
+          {t("edit.whoFailed")} {read.error.message}
         </span>
-        <Button size="sm" variant="flat" onPress={() => void list.refetch()}>
+        <Button size="sm" variant="flat" onPress={read.refetch}>
           {t("edit.retry")}
         </Button>
       </p>
     );
-  if (!list.data) return null;
-  const door = keyEditDoor(
-    list.data.find((k) => k.id === apiKey.id) as ListedKey | undefined
-  );
+  if (!read.ready) return null;
+  const door = keyEditDoor(read.listed);
   if (door.kind === "ended") return null;
   if (door.kind === "not-yours")
     return (

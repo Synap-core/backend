@@ -63,6 +63,7 @@ import {
   RenameComputerModal,
 } from "./computer-modals";
 import { ComputerWrites, useAgentsOnComputer } from "./computer-writes-section";
+import { ComputerAccessSection } from "./computer-access-section";
 import { agentModeOnComputer } from "./computer-writes";
 import { computersT, en, fr } from "./copy";
 import {
@@ -108,6 +109,12 @@ export interface ComputerLinks {
   ownerHref?: (userId: string) => string;
 }
 
+/**
+ * Whether the page draws "What it can do" (each key's access and its Change
+ * door). The pod admin's route does: it reads every key on the pod.
+ */
+export type ComputerAccessView = "keys" | "none";
+
 export function ComputerObject({
   id,
   computer,
@@ -117,6 +124,7 @@ export function ComputerObject({
   viewerId,
   links,
   podDefaultDays,
+  accessView = "none",
 }: {
   id: string;
   /** The loaded row; undefined while loading, null when it is not there. */
@@ -128,6 +136,8 @@ export function ComputerObject({
   links: ComputerLinks;
   /** The pod default lifetime, when the viewer may read it. */
   podDefaultDays?: number | null;
+  /** "What it can do" (`ComputerAccessView`); off unless the route asks. */
+  accessView?: ComputerAccessView;
 }) {
   const router = useRouter();
   const tc = computersT();
@@ -431,6 +441,9 @@ export function ComputerObject({
                     agentHref={links.agentHref}
                   />
                 </SectionCard>
+                {accessView === "keys" && (
+                  <ComputerAccessSection computer={c} keyHref={links.keyHref} />
+                )}
                 {!revoked && <ComputerWrites computer={c} />}
                 {!revoked && (
                   <SectionCard title="Runs scripts">

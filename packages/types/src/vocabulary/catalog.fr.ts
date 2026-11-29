@@ -205,6 +205,14 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.sensor.other": "Capteurs",
   "kind.other.one": "Autre",
   "kind.other.other": "Autres",
+  "kind.role.one": "Rôle",
+  "kind.role.other": "Rôles",
+  "kind.installation.one": "Installation",
+  "kind.installation.other": "Installations",
+  "kind.preference.one": "Préférence",
+  "kind.preference.other": "Préférences",
+  "kind.agent_skill.one": "Compétence",
+  "kind.agent_skill.other": "Compétences",
   // ── Verbs: `action.<token>.imperative` (infinitive) / `.past` (masculine
   // participle, D4) / `.progressive` / `.present` ──
   "action.create.imperative": "Créer",
@@ -938,4 +946,8 @@ export const vocabularyFrNouns: Readonly<Record<NounSlug, FrenchNounGrammar>> =
     camera: { gender: "f", elides: false },
     sensor: { gender: "m", elides: false },
     other: { gender: "m", elides: true },
+    role: { gender: "m", elides: false },
+    installation: { gender: "f", elides: true },
+    preference: { gender: "f", elides: false },
+    agent_skill: { gender: "f", elides: false },
   };

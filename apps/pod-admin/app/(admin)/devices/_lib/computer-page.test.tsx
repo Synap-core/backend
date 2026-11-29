@@ -57,6 +57,7 @@ vi.mock("../../../_lib/object/use-reauth", () => ({
   useReauthOnUnauthorized: () => undefined,
 }));
 
+import { resolveHolderAccess } from "@synap-core/types/grants";
 import ComputerPage from "../[id]/page";
 
 function computer(over: Record<string, unknown>) {
@@ -162,6 +163,65 @@ describe("/devices/[id] — the Wakes agents card", () => {
     );
     expect(html).not.toContain("@synap-core/cli waker");
     expect(page).toContain("Wake agents here");
+  });
+});
+
+// Access in pod admin P0 (founder, 29 Nov 2026): the Mac's worker needed
+// `agent.read` and `tool.read`, and this page only listed its keys.
+describe("/devices/[id] — What it can do", () => {
+  const KEY = { id: "k-mac", state: "active", expiresAt: null };
+  const AGENT = {
+    id: "a-1",
+    agentType: "claude-code",
+    name: "Scout",
+    displayName: "Scout",
+    lastSeenAt: null,
+    key: { id: "k-scout", state: "active", expiresAt: null },
+  };
+
+  it("reads each key's access in words, with a Change door on the ones the viewer may change", () => {
+    h.answers.set("machines.adminList", [
+      computer({ key: KEY, agents: [AGENT] }),
+    ]);
+    h.answers.set("apiKeys.list", [
+      {
+        id: "k-mac",
+        isActive: true,
+        keyType: "user_pat",
+        holder: { kind: "computer", name: "Build box" },
+        expiresAt: null,
+        revokedAt: null,
+        access: "granted",
+        grants: [{ permissions: ["agent.read", "tool.read"], expiresAt: null }],
+      },
+    ]);
+    const page = text(renderToStaticMarkup(<ComputerPage />));
+    h.answers.delete("apiKeys.list");
+    expect(page).toContain("What it can do");
+    expect(page).toContain("Its own key");
+    // The holder reading's own sentence, word for word.
+    const { sentence } = resolveHolderAccess({
+      kind: "key",
+      name: "Build box",
+      limits: {
+        source: "grants",
+        access: "granted",
+        grants: [{ permissions: ["agent.read", "tool.read"], expiresAt: null }],
+      },
+    });
+    expect(sentence).toMatch(/agents/i);
+    expect(page).toContain(sentence);
+    expect(page).toMatch(/Change(?! key lifetime)/);
+    // The agent's key is in no read the viewer has: unknown, never "No access".
+    expect(page).toContain("Couldn’t read what this key may do.");
+    expect(page).not.toContain("No access");
+  });
+
+  it("a computer with no key draws no section (the Keys section says it holds none)", () => {
+    h.answers.set("machines.adminList", [computer({ key: null, agents: [] })]);
+    const page = text(renderToStaticMarkup(<ComputerPage />));
+    expect(page).not.toContain("What it can do");
+    expect(page).toContain("It holds no key.");
   });
 });
 

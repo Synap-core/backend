@@ -36,7 +36,9 @@ export interface GrantSubjectGroup {
 
 /** The section order and membership. A subject in none of them → "Other". */
 export const GRANT_SUBJECT_GROUPS: readonly GrantSubjectGroup[] = [
-  { id: "records", label: "Records", subjects: ["entity"] },
+  // A role a record wears (`facet`) is part of the record: a lead's status
+  // lives on its role row, so reading records means reading their roles.
+  { id: "records", label: "Records", subjects: ["entity", "facet"] },
   {
     id: "content",
     label: "Content",
@@ -57,6 +59,14 @@ export const GRANT_SUBJECT_GROUPS: readonly GrantSubjectGroup[] = [
   // The event log: what happened (observations, commits, builds). Its own
   // group, never under Records: `event` here is not the calendar kind.
   { id: "activity", label: "Activity", subjects: ["event"] },
+  // What a machine or an agent needs to work beside the person: the agents,
+  // their skills and tools, what is installed, and the person's settings
+  // (Access in pod admin P0, 29 Nov 2026). Also an access family.
+  {
+    id: "agents",
+    label: "Agents and tools",
+    subjects: ["agent", "skill", "tool", "installation", "preference"],
+  },
   { id: "schema", label: "Schema", subjects: ["profile", "property_def"] },
 ];
 
@@ -80,6 +90,12 @@ export const GRANT_SUBJECT_DESCRIPTIONS: Readonly<Record<string, string>> = {
   event: "What happened: commits, builds, observations",
   profile: "Kinds and roles: the shape of your records",
   property_def: "The fields each kind carries",
+  agent: "The AI agents on the pod and how each is set up",
+  skill: "Instructions agents load, and how their runs went",
+  tool: "Connected services and MCP servers agents can use",
+  installation: "What is installed on your computers, and the computers",
+  preference: "Your settings, which agents follow to work your way",
+  facet: "Roles put on records, and their fields",
 };
 
 /** A kind the host offers as a row (its profile). */

@@ -39,7 +39,7 @@ describe("buildGrantSections", () => {
     ).toBe(false);
   });
 
-  it("Records = every-kind row, then the pod's kinds with their own words", () => {
+  it("Records = every-kind row, the pod's kinds with their own words, then Roles", () => {
     const records = buildGrantSections({
       draft: { permissions: [] },
       kinds,
@@ -49,7 +49,9 @@ describe("buildGrantSections", () => {
       "entity",
       "entity.note",
       "entity.person",
+      "facet",
     ]);
+    expect(records.rows[3]).toMatchObject({ label: "Roles" });
     expect(records.rows[2]).toMatchObject({
       label: "People",
       description: "A human being",
@@ -119,7 +121,14 @@ describe("buildGrantSections", () => {
       draft: { permissions: [] },
       catalog: AGENT_GRANT_CATALOG,
     }).map((s) => s.id);
-    expect(ids).toEqual(["records", "content", "work", "activity", "schema"]);
+    expect(ids).toEqual([
+      "records",
+      "content",
+      "work",
+      "activity",
+      "agents",
+      "schema",
+    ]);
     const activity = buildGrantSections({
       draft: { permissions: ["event.create"] },
     }).find((s) => s.id === "activity");
@@ -148,5 +157,32 @@ describe("buildGrantSections", () => {
     expect(subjects.size).toBeGreaterThan(10);
     for (const subject of subjects)
       expect(GRANT_SUBJECT_DESCRIPTIONS[subject]?.trim(), subject).toBeTruthy();
+  });
+
+  // Access in pod admin P0 (29 Nov 2026): a computer's worker needs to see
+  // agents and tools, and the key editor had no row for either ("Other").
+  it("Agents and tools is its own section: agents, skills, tools, installations, preferences", () => {
+    const agents = buildGrantSections({
+      draft: { permissions: ["agent.read", "tool.read"] },
+    }).find((s) => s.id === "agents");
+    expect(agents).toMatchObject({ label: "Agents and tools", grantedRows: 2 });
+    expect(agents?.rows.map((r) => [r.key, r.label, r.actions])).toEqual([
+      ["agent", "Agents", ["read", "update"]],
+      ["skill", "Skills", ["read", "create", "update", "delete"]],
+      ["tool", "Tools", ["read", "create", "update", "delete"]],
+      ["installation", "Installations", ["read"]],
+      ["preference", "Preferences", ["read", "update"]],
+    ]);
+    expect(agents?.rows.map((r) => r.granted)).toEqual([
+      ["read"],
+      [],
+      ["read"],
+      [],
+      [],
+    ]);
+    // No catalog subject falls into "Other" any more.
+    expect(
+      buildGrantSections({ draft: { permissions: [] } }).map((s) => s.id)
+    ).not.toContain("other");
   });
 });

@@ -1069,6 +1069,22 @@ const OBJECT_NOUN_ROWS = {
   // `other` keeps the word it humanized to, so no other "other" token reads
   // differently; only its French is new.
   other: "Other",
+  // The subjects a person gives a machine or an agent from the key editor
+  // (`GRANT_SUBJECT_CATALOG`, Access in pod admin P0, 29 Nov 2026) that the
+  // registry has no kind for. Each humanized to the same English before; the
+  // row gives it its French.
+  // A role worn by a record (the `facet` subject, "Users see Role, not
+  // Facet"). Not the `role` grant subject's stored role definitions' kind.
+  role: "Role",
+  // What is installed on a person's computers (`installations`, 0409).
+  installation: "Installation",
+  // A person's own settings and what they last opened (`user_preferences`).
+  preference: "Preference",
+  // The `skill` grant subject: the instructions an agent loads (and the runs
+  // of a box skill). The `skill` KIND reads "Tool" (founder D2), as does the
+  // `tool` subject (integrations), so a permission row needs the word the
+  // detail page uses (`TOOL_KIND_PLURALS`): "Skills".
+  agent_skill: "Skill",
 } satisfies Readonly<Record<string, string>>;
 
 export const OBJECT_NOUNS: Readonly<Record<string, string>> = OBJECT_NOUN_ROWS;
@@ -1124,6 +1140,10 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   camera: "Cameras",
   sensor: "Sensors",
   other: "Others",
+  role: "Roles",
+  installation: "Installations",
+  preference: "Preferences",
+  agent_skill: "Skills",
 };
 
 // A backend-only noun never shares a slug with a registry kind: both live in
