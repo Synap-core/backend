@@ -17,7 +17,6 @@ import { trpc } from "../../../../lib/trpc";
 import { formatRelative, shortId } from "../../../../lib/format";
 import { openIn } from "../../../../lib/open-in";
 import { permissionLabel } from "../../../oauth/consent/consent-model";
-import { useT } from "../../../../lib/i18n/locale-provider";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { StatusPill } from "../../components/status-pill";
 import {
@@ -29,10 +28,8 @@ import {
   keyStatus,
   type UnifiedKey,
 } from "./key-model";
-import { KEYS_CATALOGS } from "./copy";
-import { keyEditDoor } from "./key-edit-model";
 import { KeyPermissionsModal } from "./key-permissions-modal";
-import { useListedKey } from "./use-listed-key";
+import { AccessPanel } from "../../../_lib/access/access-panel";
 
 export function KeyDrawer({
   apiKey,
@@ -107,18 +104,11 @@ export function KeyDrawer({
           </p>
         ) : detail.data ? (
           <>
-            <Section title="What it can do">
-              {detail.data.grants.length === 0 ? (
-                <p className="text-[12.5px] text-foreground/75">
-                  No live grant: this key can touch nothing.
-                </p>
-              ) : (
-                detail.data.grants.map((g) => (
-                  <GrantCard key={g.id} grant={g} />
-                ))
-              )}
-              <ChangeAccessDoor apiKey={apiKey} />
-            </Section>
+            <KeyAccess apiKey={apiKey}>
+              {detail.data.grants.map((g) => (
+                <GrantCard key={g.id} grant={g} />
+              ))}
+            </KeyAccess>
 
             <Section
               title={`Use · last ${detail.data.usage.retentionDays} days`}
@@ -183,68 +173,36 @@ export function KeyDrawer({
 }
 
 /**
- * The door to changing what the key may do, offered only to who the server
- * would let through (`keyEditDoor`): the key's owner or a pod admin
- * (`useListedKey`), on a live key that is not an app's. An app's key points
- * to its app's page instead.
+ * "What it can do" for one key (Access P1, design 2A): its areas with their
+ * source, Change for its owner or a pod admin (the server says who, through
+ * `access.forHolder`), an app's key pointing to its app's page; the exact
+ * grants stay under it (the last rung, the real object), and "By kind…" in
+ * the dialog opens the key editor's rows (`KeyPermissionsModal`).
  */
-function ChangeAccessDoor({ apiKey }: { apiKey: UnifiedKey }) {
-  const t = useT(KEYS_CATALOGS);
-  const [editing, setEditing] = useState(false);
-  const read = useListedKey(apiKey.id);
-  if (read.error)
-    return (
-      <p
-        role="alert"
-        className="flex items-center gap-2 text-[12px] text-danger"
-      >
-        <span>
-          {t("edit.whoFailed")} {read.error.message}
-        </span>
-        <Button size="sm" variant="flat" onPress={read.refetch}>
-          {t("edit.retry")}
-        </Button>
-      </p>
-    );
-  if (!read.ready) return null;
-  const door = keyEditDoor(read.listed);
-  if (door.kind === "ended") return null;
-  if (door.kind === "not-yours")
-    return (
-      <p className="text-[12px] text-foreground/65">{t("edit.notYours")}</p>
-    );
-  if (door.kind === "app") {
-    const app = holderHref(apiKey);
-    return (
-      <div className="flex flex-col items-start gap-2">
-        <p className="text-[12px] text-foreground/75">{t("edit.app")}</p>
-        {app ? (
-          <Button
-            as={Link}
-            href={app}
-            size="sm"
-            variant="flat"
-            endContent={<ArrowUpRight className="h-3.5 w-3.5" />}
-          >
-            {t("edit.appOpen")}
-          </Button>
-        ) : null}
-      </div>
-    );
-  }
+function KeyAccess({
+  apiKey,
+  children,
+}: {
+  apiKey: UnifiedKey;
+  children: ReactNode;
+}) {
+  const [byKind, setByKind] = useState(false);
   return (
     <>
-      <div>
-        <Button size="sm" variant="flat" onPress={() => setEditing(true)}>
-          {t("edit.open")}
-        </Button>
-      </div>
-      {editing ? (
+      <AccessPanel
+        holder={{ kind: "key", id: apiKey.id }}
+        variant="flat"
+        appPageHref={holderHref(apiKey) ?? undefined}
+        onByKind={() => setByKind(true)}
+      >
+        <div className="flex flex-col gap-2">{children}</div>
+      </AccessPanel>
+      {byKind ? (
         <KeyPermissionsModal
           keyId={apiKey.id}
           keyName={apiKey.keyName}
           confinedSpaceId={apiKey.workspaceId ?? null}
-          onClose={() => setEditing(false)}
+          onClose={() => setByKind(false)}
         />
       ) : null}
     </>

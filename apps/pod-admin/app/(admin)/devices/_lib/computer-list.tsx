@@ -9,6 +9,7 @@
  * and receives `?focus=<id>`.
  */
 
+import { AccessSummary } from "../../../_lib/access/access-summary";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Laptop } from "lucide-react";
@@ -209,6 +210,17 @@ function columns(
   viewerId: string | null
 ): TableColumn<ComputerLike>[] {
   return [
+    {
+      header: "Access",
+      width: "minmax(0,0.9fr)",
+      className: "min-w-0",
+      cell: (c) => (
+        <AccessSummary
+          holder={{ kind: "computer", id: c.id }}
+          withSentence={false}
+        />
+      ),
+    },
     {
       header: "Platform",
       width: "minmax(0,0.8fr)",

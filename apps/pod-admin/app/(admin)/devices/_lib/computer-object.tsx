@@ -442,7 +442,7 @@ export function ComputerObject({
                   />
                 </SectionCard>
                 {accessView === "keys" && (
-                  <ComputerAccessSection computer={c} keyHref={links.keyHref} />
+                  <ComputerAccessSection computer={c} />
                 )}
                 {!revoked && <ComputerWrites computer={c} />}
                 {!revoked && (
