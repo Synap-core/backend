@@ -12,19 +12,8 @@
  */
 import { getRequestApiKeyId } from "@synap/database";
 import { fileAccessRequest } from "../../../services/access-requests/refusals.js";
-import { toPodAdminOrigin } from "../../../utils/pod-admin-origin.js";
+import { accessRequestReviewUrl } from "../../../utils/pod-admin-origin.js";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
-
-/** The request's page in pod admin, or null when the pod has no public URL. */
-function reviewUrlOf(id: string): string | null {
-  const origin = process.env.PUBLIC_URL;
-  if (!origin) return null;
-  try {
-    return `${toPodAdminOrigin(origin)}/access/requests/${encodeURIComponent(id)}`;
-  } catch {
-    return null;
-  }
-}
 
 export const accessHandlers: McpHandlerMap = {
   synap_request_access: async (ctx) => {
@@ -68,7 +57,7 @@ export const accessHandlers: McpHandlerMap = {
       status: filed.status,
       requestId: filed.id,
       permissions: filed.permissions,
-      reviewUrl: filed.id ? reviewUrlOf(filed.id) : null,
+      reviewUrl: filed.id ? accessRequestReviewUrl(filed.id) : null,
       message:
         "Filed. The person allows it with one approval and this same key gets it. Go on with other work meanwhile.",
     });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  accessRequestReviewUrl,
   agentApprovalPageUrl,
   isPodAdminOrigin,
   toPodAdminOrigin,
@@ -113,5 +114,18 @@ describe("approval links and the console origin check", () => {
     expect(isPodAdminOrigin("https://alice-admin.synap.live", req)).toBe(true);
     expect(isPodAdminOrigin("https://pod-admin.synap.live", req)).toBe(false);
     expect(isPodAdminOrigin("https://bob-admin.synap.live", req)).toBe(false);
+  });
+});
+
+describe("accessRequestReviewUrl", () => {
+  it("is the request's page in the pod's console, on its public URL", () => {
+    process.env.PUBLIC_URL = "https://alice.pod.synap.live";
+    expect(accessRequestReviewUrl("req-1")).toBe(
+      "https://admin.alice.pod.synap.live/access/requests/req-1"
+    );
+  });
+
+  it("is null when the pod has no public URL (no host is invented)", () => {
+    expect(accessRequestReviewUrl("abc")).toBeNull();
   });
 });
