@@ -24,6 +24,7 @@ import { db, eq, drizzleSql } from "@synap/database";
 import { aiProviders } from "@synap/database/schema";
 import { encryptServiceKey } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { listEnabledModels } from "../services/chat-turns/enabled-models.js";
 import {
   pushProvidersToIS,
   probeProviderOnIS,
@@ -71,6 +72,13 @@ export const aiProvidersRouter = router({
       hasApiKey: !!_k,
     }));
   }),
+
+  /**
+   * The models apps can choose, in cascade order, the default marked: the SAME
+   * resolver as `GET /api/hub/ai-providers/available` and the chat turn's
+   * `model` check (`enabled-models.ts`), so the console's list is the apps'.
+   */
+  selectable: podProcedure.query(() => listEnabledModels()),
 
   /**
    * Create or update a provider (upsert by providerId).

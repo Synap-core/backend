@@ -423,7 +423,7 @@ describe("synapAiGate: may an app's chat turn run for this person", () => {
     process.env.POD_ADMIN_URL = "https://pod-admin.test.synap.live";
   });
 
-  it("not connected: refused with the Keys page, and the key the person will edit now exists", async () => {
+  it("not connected: refused with the Your AI tab, and the key the person will edit now exists", async () => {
     await reset();
     const r = await synapAiGate(OPERATOR, POD);
     expect(r).toEqual({
@@ -431,7 +431,8 @@ describe("synapAiGate: may an app's chat turn run for this person", () => {
       status: 409,
       body: expect.objectContaining({
         code: "SYNAP_AI_NOT_CONNECTED",
-        connectUrl: "https://pod-admin.test.synap.live/keys",
+        connectUrl:
+          "https://pod-admin.test.synap.live/intelligence?section=your-ai",
       }),
     });
     const keys = (await q(

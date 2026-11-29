@@ -342,3 +342,16 @@ export function useAllowHost(
     defaults
   );
 }
+
+// ── AI services ─────────────────────────────────────────────────────────
+
+/** Turn a registered AI service on or off (Intelligence › its page). */
+export function useUpdateIntelligenceService(
+  defaults?: ActionHandlers<typeof trpc.intelligenceRegistry.update.useMutation>
+) {
+  return useSensitiveAction(
+    "intelligenceRegistry.update",
+    trpc.intelligenceRegistry.update.useMutation(),
+    defaults
+  );
+}

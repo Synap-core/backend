@@ -301,7 +301,8 @@ async function authenticateIsDelegation(
         "IS delegation refused: Synap AI has no grant"
       );
       return authErrorResponse(c, "key_revoked", {
-        message: "Synap AI has no access: connect it on the Keys page.",
+        message:
+          "Synap AI has no access: choose what it may read on Intelligence, Your AI, in pod admin.",
       });
     }
     if (ceiling.status === "ok") {

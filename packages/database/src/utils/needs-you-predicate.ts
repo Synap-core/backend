@@ -141,8 +141,15 @@ export function sessionAgentEventClocks(
             drizzleSql`, `
           )
         : drizzleSql`NULL`;
+  // The page's clocks are a MATERIALIZED CTE inside the joined subquery, so
+  // they are computed ONCE per query. A plain subquery is flattened into the
+  // caller's query, and the planner may then join each caller row to
+  // `ny_ev_s` by id and re-run both grouped passes PER ROW (needs-you on the
+  // founder's pod: the rooms pass 100 times, ~600 ms of one read; this form,
+  // ~25 ms). A CTE is never pulled up, whatever plan the caller gets.
   return {
     table: drizzleSql`(
+      WITH ny_ev_page AS MATERIALIZED (
       SELECT ny_ev_s.id AS session_id,
              ny_ev_e.write_at, ny_ev_e.work_at,
              ny_ev_m.post_at, ny_ev_m.work_post_at
@@ -172,6 +179,8 @@ export function sessionAgentEventClocks(
            GROUP BY ny_ev_mm.channel_id
         ) ny_ev_m ON ny_ev_m.channel_id = ny_ev_s.channel_id
        WHERE ny_ev_s.id IN (${ids()})
+      )
+      SELECT * FROM ny_ev_page
     ) ny_ev`,
     on: drizzleSql`ny_ev.session_id = ${col(s, "id")}`,
     write: drizzleSql.raw("ny_ev.write_at"),
