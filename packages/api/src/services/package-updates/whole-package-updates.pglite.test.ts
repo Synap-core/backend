@@ -100,6 +100,18 @@ vi.mock("../../routers/workspaces/template-door.js", () => ({
   installTarget: async (workspaceId: string, slug: string) =>
     slug === "business-model" ? workspaceId : undefined,
 }));
+// What approving changes on the space (its own suite): a stand-in that
+// records which versions the filing door handed it.
+vi.mock("./space-update-preview.js", () => ({
+  previewSpaceTemplateUpdate: async (input: {
+    installedVersion: string | null;
+    targetVersion: string;
+  }) => ({
+    installedVersion: input.installedVersion,
+    targetVersion: input.targetVersion,
+    unread: "stubbed",
+  }),
+}));
 vi.mock("../template-apply/propose.js", () => ({
   admitTemplateApply: async () => ({ ok: true }),
   proposeTemplateApply: async (input: Record<string, unknown>) => {
@@ -456,6 +468,12 @@ describe("an agent key's whole-package update is filed for the person", () => {
         via: "package-updates.apply",
         // The body is the catalog's own (L7: never reviewed as app content).
         catalogFixed: true,
+        // The card's preview of THIS space, at the version the agent saw.
+        updatePreview: {
+          installedVersion: "h-ee6503",
+          targetVersion: "h-336546",
+          unread: "stubbed",
+        },
       },
     ]);
     // Filed, not applied.

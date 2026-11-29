@@ -482,6 +482,28 @@ export function resolveDefinitionViewRef(
   return { skip: "unknown", candidateIds: [] };
 }
 
+/**
+ * The space's capability list after a reconcile (section 1), and the live
+ * capabilities it drops. `null` = the definition declares none: the live list
+ * is left as it is. Replaced by the template's list, except on an additive
+ * pass (`merge`: a compose overlay, an adopt), which unions it. Pure: the
+ * reconcile writes `next`, and an update's preview reads `removed` from the
+ * same rule (`services/package-updates/space-update-preview.ts`, @synap/api).
+ */
+export function nextWorkspaceCapabilities(
+  live: readonly string[] | null | undefined,
+  declared: readonly string[] | null | undefined,
+  merge: boolean
+): { next: string[]; removed: string[] } | null {
+  if (!declared) return null;
+  const current = live ?? [];
+  const next = merge
+    ? Array.from(new Set([...current, ...declared]))
+    : [...declared];
+  const kept = new Set(next);
+  return { next, removed: current.filter((c) => !kept.has(c)) };
+}
+
 export async function reconcileWorkspaceFromDefinition(
   opts: ReconcileOptions
 ): Promise<ReconcileReport> {
@@ -542,17 +564,13 @@ export async function reconcileWorkspaceFromDefinition(
     settingsPatch.workspaceSubtype = definition.workspaceSubtype;
   if (definition.workspaceVisibility)
     settingsPatch.workspaceVisibility = definition.workspaceVisibility;
-  if (definition.workspaceCapabilities) {
-    if (opts.mergeCapabilities) {
-      const liveCapabilities =
-        (ws.settings as WorkspaceSettings | null)?.workspaceCapabilities ?? [];
-      settingsPatch.workspaceCapabilities = Array.from(
-        new Set([...liveCapabilities, ...definition.workspaceCapabilities])
-      );
-    } else {
-      settingsPatch.workspaceCapabilities = definition.workspaceCapabilities;
-    }
-  }
+  const nextCapabilities = nextWorkspaceCapabilities(
+    (ws.settings as WorkspaceSettings | null)?.workspaceCapabilities,
+    definition.workspaceCapabilities,
+    !!opts.mergeCapabilities
+  );
+  if (nextCapabilities)
+    settingsPatch.workspaceCapabilities = nextCapabilities.next;
   // What the space produces (`settings.intent`). Converges to the template on
   // every pass the definition CARRIES one — written, never gated on a marker.
   //

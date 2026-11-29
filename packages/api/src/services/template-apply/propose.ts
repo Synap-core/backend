@@ -35,6 +35,7 @@ import {
 } from "../package-contents-summary.js";
 import { resolvePreflightComposeTarget } from "../preflight-compose-target.js";
 import { checkOneSpacePerDomain } from "../workspace-creation-service.js";
+import type { SpaceUpdatePreview } from "../package-updates/space-update-preview-rows.js";
 
 export type PackageApplyBody = z.infer<typeof PackageApplySchema>;
 
@@ -289,6 +290,12 @@ export async function proposeTemplateApply(input: {
    * untrusted-issuer rung), never applied directly. Safe by default.
    */
   catalogFixed?: boolean;
+  /**
+   * What approving changes on the space it updates
+   * (`package-updates/space-update-preview.ts`): stored on a template update
+   * as `updatePreview`, drawn as the card's rows. Ignored on a fresh install.
+   */
+  updatePreview?: SpaceUpdatePreview;
 }): Promise<ProposeTemplateApplyResult> {
   const { userId, agentUserId, body } = input;
   const packageSlug = body._meta?.slug?.trim() || undefined;
@@ -327,6 +334,9 @@ export async function proposeTemplateApply(input: {
         "untitled",
       ...(existingSpace
         ? { id: existingSpace.id, operation: "template_update" }
+        : {}),
+      ...(existingSpace && input.updatePreview
+        ? { updatePreview: input.updatePreview }
         : {}),
       definition: body,
       // What approving brings — spaces, kinds, views, what waits on a

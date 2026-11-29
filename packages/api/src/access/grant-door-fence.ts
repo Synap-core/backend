@@ -1738,6 +1738,10 @@ export const MCP_WRITE_TOOL_DOORS: Readonly<Record<string, McpWriteToolDoor>> =
     synap_archive_workspace: WRITE,
     synap_retire_workspace: WRITE,
     synap_update_workspace: WRITE,
+    // Files the package update through the template-apply gate (rung 0 reads
+    // the key's grant there); before it reads only the package's standing
+    // (slug, versions, spaces), as Hub GET /package-updates does.
+    synap_apply_package_update: WRITE,
     synap_update_space_brief: WRITE,
     synap_move_entities: WRITE,
     synap_retire_field: WRITE,
