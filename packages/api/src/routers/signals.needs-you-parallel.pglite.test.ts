@@ -138,29 +138,9 @@ vi.mock("../services/outputs/landed-outputs.js", () => ({
   }),
 }));
 
-import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
-import {
-  focusSessions,
-  notifications,
-  messages,
-  channels,
-  channelMembers,
-  users,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-  podMembers,
-  projectMembers,
-  proposals,
-  proposalSnoozes,
-  projects,
-  events,
-  chatTurns,
-  automationRuns,
-  automationStepRuns,
-  playbookRuns,
-} from "@synap/database";
+// Every schema table: a hand-picked list goes red the day the read reaches
+// one more (access_requests did).
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { signalsRouter } from "./signals.js";
 
 const USER = "user-1";
@@ -182,29 +162,7 @@ const caller = () =>
 const realReads = () => h.reads.filter((ids) => ids.length > 0);
 
 beforeAll(async () => {
-  for (const t of [
-    focusSessions,
-    notifications,
-    messages,
-    channels,
-    channelMembers,
-    users,
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    podMembers,
-    projectMembers,
-    proposals,
-    proposalSnoozes,
-    projects,
-    events,
-    chatTurns,
-    automationRuns,
-    automationStepRuns,
-    playbookRuns,
-  ]) {
-    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]
