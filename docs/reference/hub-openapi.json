@@ -7500,6 +7500,64 @@
         "type": "object",
         "properties": { "manifest": {}, "reporter": { "type": "string" } }
       },
+      "ComputerAgentMoved": {
+        "type": "object",
+        "properties": {
+          "agentUserId": { "type": "string" },
+          "computer": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" }
+            },
+            "required": ["id", "name"]
+          },
+          "moved": { "type": "boolean" },
+          "fromComputerId": { "type": ["string", "null"] },
+          "clippedKeys": { "type": "integer" }
+        },
+        "required": [
+          "agentUserId",
+          "computer",
+          "moved",
+          "fromComputerId",
+          "clippedKeys"
+        ]
+      },
+      "ComputerAgentMoveRefusal": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" },
+          "code": {
+            "type": "string",
+            "enum": [
+              "NOT_FOUND",
+              "WRONG_TYPE",
+              "ALREADY_ON_A_COMPUTER",
+              "NOT_ALLOWED",
+              "SYNAP_ACCOUNT_AGENT",
+              "TAKEN"
+            ]
+          },
+          "holder": {
+            "type": "object",
+            "properties": {
+              "agentUserId": { "type": "string" },
+              "name": { "type": ["string", "null"] }
+            },
+            "required": ["agentUserId", "name"]
+          }
+        },
+        "required": ["error", "code"]
+      },
+      "ComputerAgentMoveBody": {
+        "type": "object",
+        "properties": {
+          "agentUserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "agentType": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "required": ["agentUserId"]
+      },
       "InstallationRequestApplied": {
         "anyOf": [
           { "$ref": "#/components/schemas/InstallationRequested" },
@@ -58842,6 +58900,83 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/computers/me/agents/move": {
+      "post": {
+        "tags": ["Computers"],
+        "summary": "A computer binds an agent it runs (moves it onto itself)",
+        "description": "A connected computer's own key only (the device-flow key). Moves the agent `agentUserId` — its person's, running on no computer — onto this computer: the same agent (id, history, rules, posture), its keys clipped to the computer's reach. Never creates an agent. `agentType`, when sent, must be the agent's engine. An agent already on a computer is refused (`ALREADY_ON_A_COMPUTER`): its person moves it, signed in. Another agent already in that place on this computer is refused (`TAKEN`, named in `holder`).",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ComputerAgentMoveBody" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The agent runs on this computer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agent": {
+                      "$ref": "#/components/schemas/ComputerAgentMoved"
+                    }
+                  },
+                  "required": ["agent"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not { agentUserId }, or names another engine",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not this computer's own key, or no hub-protocol.write",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent of this computer's person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerAgentMoveRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "On another computer already, reached through the Synap account, or its place on this computer is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerAgentMoveRefusal"
+                }
               }
             }
           }
