@@ -3018,7 +3018,9 @@ export const automationsRouter = router({
       const ownerWrites = writer !== null && writer === existing.createdBy;
       const nextDefinition = {
         flowDefinition: updates.flowDefinition ?? existing.flowDefinition,
-        triggerType: updates.triggerType ?? existing.triggerType,
+        // `updates.triggerType` is `input.triggerType` as stored; the patch
+        // type also admits SQL, the input does not.
+        triggerType: input.triggerType ?? existing.triggerType,
         triggerConfig: updates.triggerConfig ?? existing.triggerConfig,
         workspaceId: existing.workspaceId,
       };
