@@ -30,8 +30,24 @@ describe("courierStatus", () => {
     expect(courierStatus().status).toBe("catchall");
   });
 
-  it("an unset env is unknown, never configured", () => {
+  // Contract b64cc9f4, Pod item 5. Catches: an unset URI read as "unknown",
+  // which hid a fresh pod's mail-less courier from the provider's relay
+  // (Kratos falls back to smtp://localhost:1025/ when it is unset).
+  it("an unset or empty env is the catch-all, never configured", () => {
     delete process.env.SMTP_CONNECTION_URI;
+    expect(courierStatus()).toEqual({
+      status: "catchall",
+      host: null,
+      scheme: null,
+    });
+    process.env.SMTP_CONNECTION_URI = "";
+    expect(courierStatus().status).toBe("catchall");
+    process.env.SMTP_CONNECTION_URI = "   ";
+    expect(courierStatus().status).toBe("catchall");
+  });
+
+  it("a malformed URI stays unknown", () => {
+    process.env.SMTP_CONNECTION_URI = "not a uri";
     expect(courierStatus().status).toBe("unknown");
   });
 
