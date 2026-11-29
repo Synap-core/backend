@@ -16,6 +16,10 @@ export const en = {
   "deferredWrites.unreadable":
     "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Advanced.",
   "toolRun.heading": "{action} · {tool}",
+  // The title door's own quotes (`vocabulary.title.verbOnly.named`).
+  "move.heading": '{verb} "{name}" to {status}',
+  "move.final": "Final",
+  "move.label": "Status",
   "toolRun.sends": "What it sends",
   "toolRun.noArguments": "It sends no arguments.",
   "toolRun.details": "Details",
@@ -154,6 +158,9 @@ export const fr: Catalog<typeof en> = {
   "deferredWrites.unreadable":
     "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Avancé.",
   "toolRun.heading": "{action} · {tool}",
+  "move.heading": "{verb} « {name} » vers {status}",
+  "move.final": "Final",
+  "move.label": "Statut",
   "toolRun.sends": "Ce qu’il envoie",
   "toolRun.noArguments": "Il n’envoie aucun argument.",
   "toolRun.details": "Détails",

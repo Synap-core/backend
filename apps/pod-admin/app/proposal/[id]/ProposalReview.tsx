@@ -131,10 +131,16 @@ export function ProposalReview({
   // The header names the object once: its glyph says the kind, the badge the
   // change, the title the verb and the name (founder, 29 Nov 2026).
   const { title } = proposalHeading(p, payload);
-  const subjectKind = proposalSubjectKind(
-    { targetType: String(p.targetType ?? "") },
-    payload
-  );
+  // A move's payload names no kind; the pod's move names its subject's.
+  const moveKind = (p as { statusMove?: { subjectKind?: unknown } | null })
+    .statusMove?.subjectKind;
+  const subjectKind =
+    typeof moveKind === "string" && moveKind
+      ? moveKind
+      : proposalSubjectKind(
+          { targetType: String(p.targetType ?? "") },
+          payload
+        );
   const badge = changeBadge(
     resolveProposalAction({ proposalType: p.proposalType, data: p.data })
   );

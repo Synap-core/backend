@@ -1123,3 +1123,97 @@ describe("an automation archive names its automation once", () => {
     expect(html).not.toContain("data-proposed-record");
   });
 });
+
+/*
+ * Founder dogfood, 29 Nov 2026 (the "Move" page): the raw payload as fields
+ * ("To: merged · Property: changeStatus · Expected from: ready"), a "Closes
+ * it" chip nobody could read, and "What it made" repeating the object the
+ * title names. The row is that proposal's shape, approved.
+ */
+function mergedMove() {
+  const id = "0b6c2d1e-4f3a-4b5c-8d7e-9f0a1b2c3d4e";
+  const base = personCreate(null);
+  const payload = {
+    entityId: id,
+    property: "changeStatus",
+    expectedFrom: "ready",
+    to: "merged",
+  };
+  return {
+    ...base,
+    targetType: "entity",
+    targetId: id,
+    targetName: "lab/dev-flow-lab#7 Lane K dry-run change",
+    proposalType: "transition",
+    status: "approved",
+    governanceReason: "LIFECYCLE_TERMINAL",
+    data: { data: payload, changeType: "transition", targetType: "entity" },
+    request: {
+      targetType: "entity",
+      targetId: id,
+      changeType: "transition",
+      data: payload,
+    },
+    review: {
+      changes: [
+        { path: "to", label: "To", operation: "set", after: "merged" },
+        {
+          path: "property",
+          label: "Property",
+          operation: "set",
+          after: "changeStatus",
+        },
+        {
+          path: "expectedFrom",
+          label: "Expected from",
+          operation: "set",
+          after: "ready",
+        },
+      ],
+    },
+    statusMove: {
+      property: "changeStatus",
+      from: { key: "ready", label: "Ready", category: "active" },
+      to: { key: "merged", label: "Merged", category: "done" },
+      subjectKind: "dev_flow_lab_change",
+      subjectName: "lab/dev-flow-lab#7 Lane K dry-run change",
+    },
+    landed: [
+      {
+        id,
+        kind: "entity",
+        name: "lab/dev-flow-lab#7 Lane K dry-run change",
+        role: "updated",
+        profileSlug: "dev_flow_lab_change",
+      },
+    ],
+  };
+}
+
+describe("a lifecycle move reads as the move", () => {
+  it("draws Ready → Merged, final, never the raw payload or a 'Closes it' chip", () => {
+    state.proposal = mergedMove();
+    const html = render();
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Move "lab/dev-flow-lab#7 Lane K dry-run change" to Merged');
+    // The header's glyph is the moved thing's kind, from the pod's move.
+    expect(html).toContain('data-proposal-mark="dev_flow_lab_change"');
+    const move = html.slice(html.indexOf("data-status-move"));
+    expect(move).toContain('data-status-key="ready"');
+    expect(move).toContain('data-status-key="merged"');
+    expect(move).toContain("data-status-final");
+    const page = text(html);
+    expect(page).not.toMatch(/changeStatus|Expected from|Closes it/);
+    expect(html).not.toContain("data-proposed-record");
+  });
+
+  it("approved, its object is the outcome's door, not a 'What it made' row", () => {
+    state.proposal = mergedMove();
+    const html = render();
+    expect(html).not.toContain("data-made=");
+    expect(html).toContain(
+      'data-outcome-open="0b6c2d1e-4f3a-4b5c-8d7e-9f0a1b2c3d4e"'
+    );
+  });
+});
