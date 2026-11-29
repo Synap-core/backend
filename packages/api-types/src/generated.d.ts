@@ -41631,6 +41631,31 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skipped: number;
 			};
 		}>;
+		count: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				createdAfter?: unknown;
+				createdBefore?: unknown;
+				facetProfileId?: string | undefined;
+				facetSlug?: string | undefined;
+				filters?: unknown[] | undefined;
+				globalOnly?: boolean | undefined;
+				includeDescendants?: boolean | undefined;
+				includeNever?: boolean | undefined;
+				includePodWide?: boolean | undefined;
+				lastInteractionAfter?: unknown;
+				lastInteractionBefore?: unknown;
+				profileSlug?: string | undefined;
+				projectId?: string | undefined;
+				projectWithinWorkspace?: boolean | undefined;
+				sourceProposalId?: string | undefined;
+				withoutProject?: boolean | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				total: number;
+			};
+		}>;
 		countByProfile: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -59630,6 +59655,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				limit?: number | undefined;
 				offset?: number | undefined;
+				sourceIds?: string[] | undefined;
 				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};

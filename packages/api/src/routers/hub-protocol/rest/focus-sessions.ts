@@ -1007,10 +1007,26 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         subjectProfileSlug: z.string().min(1).optional(),
         limit: z.coerce.number().int().min(1).max(50).optional(),
         offset: z.coerce.number().int().min(0).optional(),
+        // The row shape: `full` (default) the whole row; `lean` each row as
+        // the work graph's lean node (`toWorkGraphHubNode`).
+        detail: z.enum(WORK_GRAPH_HUB_DETAILS).optional(),
       }),
     },
     responses: {
-      200: { description: "Sessions", schema: z.array(FocusSessionWireSchema) },
+      200: {
+        description:
+          "Sessions. With `detail=lean` each row is the work graph's lean node: " +
+          "without `stageHistory`, `verificationReport`, `verdict`, " +
+          "`participants`, `origin` and `oneLivePerSubject`, its slots without " +
+          "`answer`, `answerHistory` and `satisfiedByEvidence`, its criteria " +
+          "without `check`, and only `runTurns` of its `metadata`.",
+        schema: z.array(
+          FocusSessionWireSchema.extend({
+            /** Only with `detail=full` (the default). */
+            verificationReport: z.unknown().nullable().optional(),
+          })
+        ),
+      },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       404: { description: "Project not found", schema: ErrorSchema },
@@ -1649,6 +1665,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       }
     }
 
+    // Opt-in lean rows; the default stays the whole row for every reader.
+    const detailRaw = c.req.query("detail") || "full";
+    if (!(WORK_GRAPH_HUB_DETAILS as readonly string[]).includes(detailRaw)) {
+      return c.json(
+        {
+          error: `Unknown detail '${detailRaw}'. Valid: ${WORK_GRAPH_HUB_DETAILS.join(", ")}.`,
+        },
+        400
+      );
+    }
+
     const statusRaw = c.req.query("status") ?? "all";
     const limitRaw = parseInt(c.req.query("limit") ?? "20", 10);
     const limit = Number.isFinite(limitRaw)
@@ -1738,7 +1765,10 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         .limit(limit)
         .offset(offset);
 
-      return c.json(attachSessionKind(attachTriage(rows)));
+      const listed = attachSessionKind(attachTriage(rows));
+      return c.json(
+        detailRaw === "lean" ? listed.map(toWorkGraphHubNode) : listed
+      );
     } catch (err) {
       logger.error({ err }, "focus-sessions.list failed");
       return c.json(

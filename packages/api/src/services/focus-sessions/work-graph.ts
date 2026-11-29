@@ -559,9 +559,13 @@ function withoutKeys(list: unknown, keys: readonly string[]): unknown {
   });
 }
 
-/** One node as the Hub door sends it by default (see {@link WORK_GRAPH_HUB_NODE_FIELDS}). */
+/**
+ * One node as the Hub door sends it by default (see
+ * {@link WORK_GRAPH_HUB_NODE_FIELDS}); `GET /focus-sessions?detail=lean` sends
+ * each list row the same way, so a pod app reads one session shape.
+ */
 export function toWorkGraphHubNode(
-  node: WorkGraphNode
+  node: Readonly<Partial<Record<keyof WorkGraphNode, unknown>>>
 ): Record<(typeof WORK_GRAPH_HUB_NODE_FIELDS)[number], unknown> {
   const out: Record<string, unknown> = {};
   for (const key of WORK_GRAPH_HUB_NODE_FIELDS) {

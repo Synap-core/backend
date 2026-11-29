@@ -102,7 +102,54 @@ const ListPlaybooksQuerySchema = z.object({
   status: PlaybookStatusSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   cursor: z.string().min(1).optional(),
+  detail: z
+    .enum(["full", "lean"])
+    .optional()
+    .describe(
+      "full (default) = whole rows. lean = each row without `goalTemplate`, `metadata`, `criteria` and `expectedOutputs`, its stages as an outline (`key`, `name`, `subjectStatus`, `gate`): what a picker or a progress line draws. Read one playbook whole with GET /playbooks/{id}."
+    ),
 });
+
+/**
+ * Left off a lean `GET /playbooks` row: the bodies a run reads from the one
+ * playbook (`GET /playbooks/{id}`), never from a list.
+ */
+export const PLAYBOOK_LEAN_LEFT_OFF = [
+  "goalTemplate",
+  "metadata",
+  "criteria",
+  "expectedOutputs",
+] as const;
+
+/** What a lean row keeps of each stage: its outline, never its goal or checks. */
+export const PLAYBOOK_LEAN_STAGE_KEYS = [
+  "key",
+  "name",
+  "subjectStatus",
+  "gate",
+] as const;
+
+/** One `GET /playbooks` row as `detail=lean` sends it. Pure. */
+export function toLeanPlaybookRow(
+  row: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if ((PLAYBOOK_LEAN_LEFT_OFF as readonly string[]).includes(key)) continue;
+    out[key] = value;
+  }
+  if (Array.isArray(row.stages)) {
+    out.stages = row.stages.map((stage) => {
+      if (!stage || typeof stage !== "object") return stage;
+      const kept: Record<string, unknown> = {};
+      for (const key of PLAYBOOK_LEAN_STAGE_KEYS) {
+        if (key in stage) kept[key] = (stage as Record<string, unknown>)[key];
+      }
+      return kept;
+    });
+  }
+  return out;
+}
 
 /**
  * POST /playbooks body — DERIVED from the ONE playbook definition schema
@@ -724,6 +771,14 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           cursor: parsed.data.cursor,
         }
       );
+      if (parsed.data.detail === "lean") {
+        return c.json({
+          ...result,
+          playbooks: result.playbooks.map((p) =>
+            toLeanPlaybookRow(p as unknown as Record<string, unknown>)
+          ),
+        });
+      }
       return c.json(result);
     } catch (err) {
       return errorResponse(c, err, "playbooks.list failed");
