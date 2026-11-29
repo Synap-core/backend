@@ -425,6 +425,9 @@ async function readEntityDependencyRelations(
   ).slice(0, input.limit);
 }
 
+/** At most this many source things in one `list({ sourceIds })`. */
+export const RELATIONS_LIST_MAX_SOURCE_IDS = 200;
+
 export const relationsRouter = router({
   /**
    * List all semantic relations in the current workspace.
@@ -436,6 +439,16 @@ export const relationsRouter = router({
     .input(
       z.object({
         type: z.string().optional(),
+        /**
+         * Only the edges whose SOURCE is one of these things: the links of a
+         * page of rows in one call instead of one call per row. Narrows the
+         * same floor, never widens it.
+         */
+        sourceIds: z
+          .array(z.string().uuid())
+          .min(1)
+          .max(RELATIONS_LIST_MAX_SOURCE_IDS)
+          .optional(),
         /** Explicit read lens; omitted uses the active workspace header. */
         workspaceId: z.string().uuid().nullable().optional(),
         limit: z.number().min(1).max(500).default(100),
@@ -451,9 +464,15 @@ export const relationsRouter = router({
       // total order), so each source is read up to `offset + limit` and the
       // merge slices the page — a dependency never shifts or drops a relation.
       const window = input.offset + input.limit;
+      const sources = input.sourceIds ? new Set(input.sourceIds) : null;
       const [relationRows, dependencyRows] = await Promise.all([
         scopedDb(access).findMany<typeof relations.$inferSelect>(relations, {
-          where: input.type ? eq(relations.type, input.type) : undefined,
+          where: and(
+            input.type ? eq(relations.type, input.type) : undefined,
+            sources
+              ? inArray(relations.sourceEntityId, [...sources])
+              : undefined
+          ),
           // `id` is the unique tiebreak, and it is NOT optional. Postgres gives no
           // stable order across separate LIMIT/OFFSET queries when the sort key
           // ties, and bulk writes (seeding, import, agent link runs) share
@@ -465,7 +484,26 @@ export const relationsRouter = router({
           orderBy: [desc(relations.createdAt), desc(relations.id)],
           limit: window,
         }),
-        readDependencyRelations({ access, type: input.type, limit: window }),
+        // A dependency's SOURCE side follows its relation reading (blocks or
+        // depends_on), not the link's `from`: read the edges touching the
+        // asked things (bounded by them, so not windowed in SQL) and keep the
+        // ones whose source is one of them.
+        sources
+          ? readDependencyRelations({
+              access,
+              type: input.type,
+              touching: { entityIds: [...sources], mode: "either" },
+            }).then((rows) =>
+              rows.filter(
+                (r) =>
+                  r.sourceEntityId !== null && sources.has(r.sourceEntityId)
+              )
+            )
+          : readDependencyRelations({
+              access,
+              type: input.type,
+              limit: window,
+            }),
       ]);
 
       return {

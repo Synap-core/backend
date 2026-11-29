@@ -48,6 +48,9 @@ import {
   moveHoldInputShape,
 } from "../../services/lifecycle/hold-input.js";
 
+/** At most this many kinds or roles in one `countEntities` call. */
+export const COUNT_MAX_PROFILE_SLUGS = 20;
+
 export const entitiesRouter = router({
   /**
    * Get entities for user
@@ -201,6 +204,83 @@ export const entitiesRouter = router({
       return regularEntitiesRouter
         .createCaller(callerContext)
         .countWithoutProject();
+    }),
+
+  /**
+   * How many things the list would return, by kind or role, with no row read
+   * (Hub `GET /entities/counts`). Each count is the regular `count` as the
+   * real user: the SAME WHERE as `list` (read floor, lens, request grant,
+   * filters), so a person never counts what they cannot read.
+   * Requires: hub-protocol.read scope
+   */
+  countEntities: scopedProcedure(["hub-protocol.read"])
+    .input(
+      z.object({
+        userId: z.string(),
+        workspaceId: z.string().uuid().optional(),
+        /** One count per slug (kind or role), in this order. Empty = one total. */
+        profileSlugs: z.array(z.string().min(1)).max(COUNT_MAX_PROFILE_SLUGS),
+        projectId: z.string().uuid().optional(),
+        withoutProject: z.boolean().optional(),
+        includePodWide: z.boolean().optional(),
+        globalOnly: z.boolean().optional(),
+        facetSlug: z.string().optional(),
+        createdAfter: z.coerce.date().optional(),
+        createdBefore: z.coerce.date().optional(),
+        ...lastInteractionWindowFields,
+        filters: EntityListFiltersSchema.optional(),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      assertMayActAs(ctx, input.userId);
+      const callerContext = await createHubProtocolCallerContext(
+        input.userId,
+        ctx.scopes || [],
+        input.workspaceId ?? null
+      );
+      const caller = regularEntitiesRouter.createCaller(callerContext);
+      // The same forwarding as `getEntities` (a whitelist: a filter the list
+      // takes and this door drops would count a wider population).
+      const filters = {
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        ...(input.withoutProject
+          ? {
+              withoutProject: true,
+              ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+            }
+          : {}),
+        ...(input.includePodWide !== undefined
+          ? { includePodWide: input.includePodWide }
+          : {}),
+        ...(input.globalOnly ? { globalOnly: true } : {}),
+        ...(input.facetSlug ? { facetSlug: input.facetSlug } : {}),
+        ...(input.createdAfter ? { createdAfter: input.createdAfter } : {}),
+        ...(input.createdBefore ? { createdBefore: input.createdBefore } : {}),
+        ...(input.lastInteractionAfter
+          ? { lastInteractionAfter: input.lastInteractionAfter }
+          : {}),
+        ...(input.lastInteractionBefore
+          ? { lastInteractionBefore: input.lastInteractionBefore }
+          : {}),
+        ...(input.includeNever ? { includeNever: true } : {}),
+        ...(input.filters?.length ? { filters: input.filters } : {}),
+      };
+      if (input.profileSlugs.length === 0) {
+        const { total } = await caller.count(filters);
+        return { total, byProfile: [] };
+      }
+      // One count per slug, one after the other: at most
+      // COUNT_MAX_PROFILE_SLUGS small aggregate reads. An unknown slug throws
+      // (404), never counts 0.
+      const byProfile: Array<{ profileSlug: string; count: number }> = [];
+      for (const profileSlug of input.profileSlugs) {
+        const { total } = await caller.count({ ...filters, profileSlug });
+        byProfile.push({ profileSlug, count: total });
+      }
+      return {
+        total: byProfile.reduce((sum, r) => sum + r.count, 0),
+        byProfile,
+      };
     }),
 
   /**

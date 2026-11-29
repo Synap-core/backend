@@ -81,6 +81,7 @@ import {
   titleSourceFromProperties,
 } from "../write-receipt.js";
 import { createHubProtocolCallerContext } from "../utils.js";
+import { COUNT_MAX_PROFILE_SLUGS } from "../entities.js";
 import {
   retrieve,
   hybridRecall,
@@ -283,6 +284,34 @@ const TRANSCRIBE_FAILURE: Record<
   },
 };
 
+/**
+ * A list read with `projection=lean` (`GET /users/{userId}/entities` and
+ * `GET /entities`): the lean rows of `projectLeanEntityList` and the note
+ * that says what they leave out.
+ */
+const LeanEntityListSchema = z
+  .object({
+    projection: z.literal("lean"),
+    entities: z.array(RawEntityRecordSchema),
+    note: z.string(),
+  })
+  .openapi("LeanEntityList");
+
+/** `GET /entities/counts`: one count per slug asked, or one total. */
+const EntityCountsSchema = z
+  .object({
+    total: z
+      .number()
+      .int()
+      .describe(
+        "With no profileSlugs, how many things the list would return; with some, the sum of byProfile (a thing counted under two slugs counts twice)."
+      ),
+    byProfile: z.array(
+      z.object({ profileSlug: z.string(), count: z.number().int() })
+    ),
+  })
+  .openapi("EntityCounts");
+
 export function registerEntitiesRoutes(app: HubHono): void {
   // ── GET /users/:userId/entities ─────────────────────────────────────────
   const listUserEntitiesRoute = createRoute({
@@ -366,13 +395,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
           "application/json": {
             schema: z.union([
               z.array(RawEntityRecordSchema),
-              z
-                .object({
-                  projection: z.literal("lean"),
-                  entities: z.array(RawEntityRecordSchema),
-                  note: z.string(),
-                })
-                .openapi("LeanEntityList"),
+              LeanEntityListSchema,
             ]),
           },
         },
@@ -570,6 +593,167 @@ export function registerEntitiesRoutes(app: HubHono): void {
     }
   });
 
+  // ── GET /entities/counts ────────────────────────────────────────────────
+  // The badge door: how many things GET /entities would return, by kind or
+  // role, with no row read. Static path, so it is registered before
+  // GET /entities/:id.
+  const countEntitiesRoute = createRoute({
+    method: "get",
+    path: "/entities/counts",
+    tags: ["Entities"],
+    summary: "Count the things a list would return",
+    description:
+      "Counts what `GET /entities` would return for the same filters, without " +
+      "reading a row: the same read floor, lens and key grant, so a caller " +
+      "never counts a thing it cannot list. With `profileSlugs` (kinds or " +
+      `roles, at most ${COUNT_MAX_PROFILE_SLUGS}) one count per slug, in the ` +
+      "order asked; without, one total. An unknown slug is a 404, never 0.",
+    request: {
+      query: z.object({
+        profileSlugs: z
+          .string()
+          .optional()
+          .describe(
+            "Comma-separated kind or role slugs (`note,signal_item`). Omitted = one total over every kind."
+          ),
+        workspaceId: uuidQueryParam.optional(),
+        projectId: uuidQueryParam.optional(),
+        withoutProject: z.enum(["true", "false"]).optional(),
+        includePodWide: z
+          .enum(["true", "false"])
+          .optional()
+          .describe(
+            "As on `GET /entities`: with a workspaceId, pod-wide things count too unless `false`."
+          ),
+        facetSlug: z.string().optional(),
+        createdAfter: z.string().optional(),
+        createdBefore: z.string().optional(),
+        lastInteractionAfter: z.string().optional(),
+        lastInteractionBefore: z.string().optional(),
+        includeNever: z.enum(["true", "false"]).optional(),
+        filters: z
+          .string()
+          .optional()
+          .describe(
+            "JSON array of view filters, as on `GET /entities`. A `properties.<slug>` clause needs exactly one profileSlug."
+          ),
+      }),
+    },
+    responses: {
+      ...trpcErrorResponses,
+      200: {
+        description: "Counts",
+        content: { "application/json": { schema: EntityCountsSchema } },
+      },
+      400: {
+        description:
+          "Too many profileSlugs, a malformed date or `filters`, or `withoutProject` with `projectId`.",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      401: {
+        description: "Unauthorized",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      403: {
+        description: "Missing scope, or a workspace the caller cannot read",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      404: {
+        description: "A profileSlug or facetSlug this pod has no profile for",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+    },
+  });
+
+  app.openapi(countEntitiesRoute, async (c) => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const userId = c.get("userId") as string;
+    if (!userId) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const query = c.req.valid("query");
+    const profileSlugs = [
+      ...new Set(
+        (query.profileSlugs ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      ),
+    ];
+    if (profileSlugs.length > COUNT_MAX_PROFILE_SLUGS) {
+      return c.json(
+        {
+          error: `At most ${COUNT_MAX_PROFILE_SLUGS} profileSlugs in one count (got ${profileSlugs.length}).`,
+        },
+        400
+      );
+    }
+    const parsedFilters = parseEntityListFiltersInput(
+      query.filters,
+      profileSlugs.length === 1 ? profileSlugs[0] : undefined
+    );
+    if (!parsedFilters.ok) {
+      return c.json({ error: parsedFilters.error }, 400);
+    }
+    const dates: {
+      createdAfter?: Date;
+      createdBefore?: Date;
+      lastInteractionAfter?: Date;
+      lastInteractionBefore?: Date;
+    } = {};
+    for (const key of [
+      "createdAfter",
+      "createdBefore",
+      "lastInteractionAfter",
+      "lastInteractionBefore",
+    ] as const) {
+      const raw = query[key];
+      if (!raw) continue;
+      const parsed = new Date(raw);
+      if (Number.isNaN(parsed.getTime())) {
+        return c.json(
+          {
+            error: `${key} must be an ISO-8601 timestamp (e.g. 2026-09-01T00:00:00Z)`,
+          },
+          400
+        );
+      }
+      dates[key] = parsed;
+    }
+    const workspaceId = query.workspaceId || null;
+    try {
+      if (workspaceId) {
+        const ok = await verifyWorkspaceReadAccess(userId, workspaceId);
+        if (!ok) {
+          return c.json({ error: "Access denied to workspace" }, 403);
+        }
+      }
+      const caller = await getCaller(c, { workspaceId, userId });
+      const counts = await caller.entities.countEntities({
+        userId,
+        ...(workspaceId ? { workspaceId } : {}),
+        profileSlugs,
+        // The list door's default: a workspace lens counts pod-wide things too.
+        includePodWide: query.includePodWide !== "false",
+        ...(query.projectId ? { projectId: query.projectId } : {}),
+        ...(query.withoutProject === "true" ? { withoutProject: true } : {}),
+        ...(query.facetSlug ? { facetSlug: query.facetSlug } : {}),
+        ...dates,
+        ...(query.includeNever === "true" ? { includeNever: true } : {}),
+        ...(parsedFilters.filters ? { filters: parsedFilters.filters } : {}),
+      });
+      return c.json(counts, 200);
+    } catch (err) {
+      logger.error({ err, userId }, "GET /entities/counts failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      ) as never; // typed routes can't take a union status; every status it can return is declared via trpcErrorResponses
+    }
+  });
+
   // ── GET /entities ───────────────────────────────────────────────────────
   // Canonical list/search endpoint. Must be registered before GET /entities/:id
   // so Hono's first-match router does not capture `/entities` as an id.
@@ -748,14 +932,39 @@ export function registerEntitiesRoutes(app: HubHono): void {
               "the space it lives in, `null` for a pod-wide row. Names only " +
               "the spaces of the rows returned. Default `false`. 400 with `q`."
           ),
+        projection: z
+          .enum(["full", "lean"])
+          .optional()
+          .describe(
+            "full (default) = the array of whole rows. lean = an object " +
+              "`{ projection: 'lean', entities, note }`, the same lean rows as " +
+              "`GET /users/{userId}/entities?projection=lean`: id, title, kind, " +
+              "status (+ statusCategory/statusLabel), workspaceId, updatedAt " +
+              "and the kind's selected properties, `omitted` naming what was " +
+              "left out and `truncated` the full length of a cut field. 400 " +
+              "with `q` or `scope=all`."
+          ),
+        fields: z
+          .string()
+          .optional()
+          .describe(
+            "With projection=lean: comma-separated property keys or columns " +
+              "returned whole on every row."
+          ),
       }),
     },
     responses: {
       ...trpcErrorResponses,
       200: {
-        description: "Array of entities",
+        description:
+          "Array of entities, or with projection=lean the lean list object",
         content: {
-          "application/json": { schema: z.array(WireListedEntitySchema) },
+          "application/json": {
+            schema: z.union([
+              z.array(WireListedEntitySchema),
+              LeanEntityListSchema,
+            ]),
+          },
         },
       },
       400: {
@@ -977,6 +1186,19 @@ export function registerEntitiesRoutes(app: HubHono): void {
         {
           error:
             "filters cannot be combined with q — full-text search does not apply them. List without q.",
+        },
+        400
+      );
+    }
+    const lean = query.projection === "lean";
+    // The lean rows are projected from the list's own rows: the `q` branch
+    // returns search documents, and `scope=all` merges wire rows of several
+    // lenses, neither of which carries what the projection reads.
+    if (lean && (q.length > 0 || scope === "all")) {
+      return c.json(
+        {
+          error:
+            "projection=lean cannot be combined with q or scope=all — list one lens (a workspaceId, a projectId, or none) without q.",
         },
         400
       );
@@ -1205,6 +1427,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
         return c.json(await annotate(rows.slice(offset, offset + limit)), 200);
       }
 
+      // Listed under a ROLE, a lean row's status is that role's facet status:
+      // the list loads the facet rows for it (`projectLeanEntityList`).
+      const listedUnder = lean
+        ? await leanListedUnderRole(profileSlug)
+        : undefined;
       const listed = await caller.entities.getEntities({
         userId,
         workspaceId: workspaceIdParam || undefined,
@@ -1218,13 +1445,37 @@ export function registerEntitiesRoutes(app: HubHono): void {
         ...(withoutProject ? { withoutProject } : {}),
         ...(facetSlug ? { facetSlug } : {}),
         ...(facetProfileId ? { facetProfileId } : {}),
-        ...(includeFacets ? { includeFacets } : {}),
+        ...(includeFacets || listedUnder ? { includeFacets: true } : {}),
         ...(createdAfter ? { createdAfter } : {}),
         ...(createdBefore ? { createdBefore } : {}),
         ...(orderBy ? { orderBy } : {}),
         ...interactionFilter,
         ...(filters ? { filters } : {}),
       });
+
+      if (lean) {
+        const fields = (query.fields ?? "")
+          .split(",")
+          .map((f) => f.trim())
+          .filter(Boolean);
+        const leanRows = await projectLeanEntityList(
+          listed as unknown as Array<Record<string, unknown>>,
+          {
+            ...(fields.length > 0 ? { fields } : {}),
+            ...(listedUnder ? { listedUnder } : {}),
+          }
+        );
+        return c.json(
+          {
+            projection: "lean" as const,
+            // A lean row carries `id` and `workspaceId`: the asked-for
+            // media and space names annotate it as they do a full row.
+            entities: await annotate(leanRows as unknown as WireListedEntity[]),
+            note: ENTITIES_LEAN_NOTE,
+          },
+          200
+        );
+      }
 
       const rows = (listed as unknown[]).map((e) => toWire(e));
 

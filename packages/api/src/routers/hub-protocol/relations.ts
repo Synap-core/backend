@@ -14,7 +14,10 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
-import { relationsRouter as regularRelationsRouter } from "../relations.js";
+import {
+  RELATIONS_LIST_MAX_SOURCE_IDS,
+  relationsRouter as regularRelationsRouter,
+} from "../relations.js";
 import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
 
@@ -24,6 +27,17 @@ function rejectEntityOffset(offset: number): void {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "offset pages the workspace-wide list; drop entityId to use it",
+    });
+  }
+}
+
+/** `sourceIds` narrows the edge list; one entity's neighbours already are one. */
+function rejectEntitySourceIds(sourceIds: string[] | undefined): void {
+  if (sourceIds) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "sourceIds narrows the edge list; drop entityId to use it (or drop sourceIds to read one entity's neighbours)",
     });
   }
 }
@@ -40,6 +54,12 @@ export const hubRelationsRouter = router({
         workspaceId: z.string().uuid(),
         entityId: z.string().uuid().optional(),
         type: z.string().optional(),
+        /** Only the edges whose source is one of these (not with `entityId`). */
+        sourceIds: z
+          .array(z.string().uuid())
+          .min(1)
+          .max(RELATIONS_LIST_MAX_SOURCE_IDS)
+          .optional(),
         limit: z.number().min(1).max(200).default(100),
         /** Pages the workspace-wide list; an `entityId` read has no offset. */
         offset: z.number().int().min(0).default(0),
@@ -56,6 +76,7 @@ export const hubRelationsRouter = router({
 
       if (input.entityId) {
         rejectEntityOffset(input.offset);
+        rejectEntitySourceIds(input.sourceIds);
         // getRelated returns related entities for a specific entity
         const result = await caller.getRelated({
           entityId: input.entityId,
@@ -69,6 +90,7 @@ export const hubRelationsRouter = router({
       // List all relations in workspace
       const result = await caller.list({
         type: input.type,
+        ...(input.sourceIds ? { sourceIds: input.sourceIds } : {}),
         limit: input.limit,
         offset: input.offset,
       });
@@ -91,6 +113,12 @@ export const hubRelationsRouter = router({
         userId: z.string(),
         entityId: z.string().uuid().optional(),
         type: z.string().optional(),
+        /** Only the edges whose source is one of these (not with `entityId`). */
+        sourceIds: z
+          .array(z.string().uuid())
+          .min(1)
+          .max(RELATIONS_LIST_MAX_SOURCE_IDS)
+          .optional(),
         limit: z.number().min(1).max(200).default(100),
         /** Pages the workspace-wide list; an `entityId` read has no offset. */
         offset: z.number().int().min(0).default(0),
@@ -110,6 +138,7 @@ export const hubRelationsRouter = router({
 
       if (input.entityId) {
         rejectEntityOffset(input.offset);
+        rejectEntitySourceIds(input.sourceIds);
         return caller.getRelated({
           entityId: input.entityId,
           type: input.type,
@@ -120,6 +149,7 @@ export const hubRelationsRouter = router({
 
       return caller.list({
         type: input.type,
+        ...(input.sourceIds ? { sourceIds: input.sourceIds } : {}),
         limit: input.limit,
         offset: input.offset,
       });

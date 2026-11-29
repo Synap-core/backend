@@ -26,12 +26,36 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { RELATIONS_LIST_MAX_SOURCE_IDS } from "../../relations.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
 
 /** `limit` / `offset` of GET /relations; absent keeps the tRPC defaults. */
 const ListRelationsPageSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
+  // Comma-separated: the edges of a page of rows in one call.
+  sourceIds: z
+    .string()
+    .optional()
+    .transform((raw) =>
+      raw === undefined
+        ? undefined
+        : [
+            ...new Set(
+              raw
+                .split(",")
+                .map((id) => id.trim())
+                .filter(Boolean)
+            ),
+          ]
+    )
+    .pipe(
+      z
+        .array(z.string().uuid())
+        .min(1)
+        .max(RELATIONS_LIST_MAX_SOURCE_IDS)
+        .optional()
+    ),
 });
 
 export function registerRelationsRoutes(app: HubHono): void {
@@ -118,6 +142,7 @@ export function registerRelationsRoutes(app: HubHono): void {
     const page = ListRelationsPageSchema.safeParse({
       limit: c.req.query("limit"),
       offset: c.req.query("offset"),
+      sourceIds: c.req.query("sourceIds"),
     });
     if (!page.success) {
       return c.json(
@@ -125,7 +150,7 @@ export function registerRelationsRoutes(app: HubHono): void {
         400
       );
     }
-    const { limit, offset } = page.data;
+    const { limit, offset, sourceIds } = page.data;
     try {
       // No workspace lens → pod-wide user floor (all accessible workspaces +
       // pod-wide globals). A provided workspaceId narrows to that workspace,
@@ -137,6 +162,7 @@ export function registerRelationsRoutes(app: HubHono): void {
           userId,
           entityId,
           type,
+          ...(sourceIds ? { sourceIds } : {}),
           limit,
           offset,
         });
@@ -148,6 +174,7 @@ export function registerRelationsRoutes(app: HubHono): void {
         workspaceId,
         entityId,
         type,
+        ...(sourceIds ? { sourceIds } : {}),
         limit,
         offset,
       });
