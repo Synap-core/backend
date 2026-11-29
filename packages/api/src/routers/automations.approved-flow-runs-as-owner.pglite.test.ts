@@ -674,6 +674,59 @@ describe("an approved agent automation runs on its person's rights (97b7ecb9)", 
     expect(await pendingOfRun(runId)).toEqual([]);
   });
 
+  it("(j) the person approving an agent's activation that carries a new flow switches it on but approves no flow", async () => {
+    const id = await proposeAndApprove(PERSON);
+    await caller(PERSON).pause({ id });
+    const proposalId = randomUUID();
+    const data = {
+      targetType: "automation",
+      changeType: "activate",
+      data: {
+        automationId: id,
+        update: { status: "active", flowDefinition: flow({ stage: "lost" }) },
+      },
+    };
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, created_by, agent_user_id, subject_user_id, data)
+       values ($1, $2, 'automation', $3, 'activate', 'pending', $4, $4, $5, $6::jsonb)`,
+      [proposalId, WS, id, AGENT, PERSON, JSON.stringify(data)]
+    );
+    const exec = proposalExecRegistry.resolve("automation/activate");
+    if (!exec) throw new Error("no automation/activate executor");
+    await exec.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "automation",
+        targetId: id,
+        proposalType: "activate",
+        workspaceId: WS,
+        sessionId: null,
+        projectId: null,
+        agentUserId: AGENT,
+        createdBy: AGENT,
+        subjectUserId: PERSON,
+        sourceMessageId: null,
+        data,
+      },
+      payload: data.data,
+      userId: PERSON,
+      input: { proposalId },
+      ctx: {} as never,
+      deps: {
+        reportProposalOutcome: () => undefined,
+        emitProposalReviewed: () => undefined,
+      },
+    } as never);
+    expect(await approval(id)).toMatchObject({
+      approved_by_user_id: null,
+      approved_definition_hash: null,
+    });
+
+    const runId = await triggerAndRun(id);
+    expect((await deal()).status).toBe("open");
+    expect(await pendingOfRun(runId)).toHaveLength(1);
+  });
+
   it("(i) an agent's applied edit of the run state (not hashed) clears the approval", async () => {
     const id = await proposeAndApprove(PERSON);
     await asAgent(AGENT, () =>

@@ -4,6 +4,7 @@ import {
   proposals,
   eq,
   ownerOfProposal,
+  runApprovingNoDefinition,
   transitionProposal,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -325,11 +326,15 @@ export function registerAutomationExecutors(): void {
         userId,
       } as unknown as Context);
       const update = innerData.update as Record<string, unknown> | undefined;
+      // The card approves the switch, not a flow the activation carries: the
+      // replay applies it without the person's approval (0466).
       const result = update
-        ? await automationCaller.update({
-            ...update,
-            id: automationId,
-          } as never)
+        ? await runApprovingNoDefinition(() =>
+            automationCaller.update({
+              ...update,
+              id: automationId,
+            } as never)
+          )
         : await automationCaller.activate({ id: automationId });
       if (result.status === "proposed") {
         throw new TRPCError({

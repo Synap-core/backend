@@ -102,7 +102,7 @@ import {
   capabilities,
   ChannelRepository,
   getActingAgentUserId,
-  isInsideAutomationRun,
+  approvesNoDefinition,
   getRequestGrant,
   ownerAndActor,
   insertAutomation,
@@ -965,7 +965,9 @@ async function personWritingId(
 ): Promise<string | null> {
   // An automation run's own step (a builtin `automation.update` reaching
   // this door as the owner) is no person (security review A).
-  if (actingAgent || !ctx.userId || isInsideAutomationRun()) return null;
+  // Nor is the replay of an activation card, which approves a switch, not a
+  // flow (`runApprovingNoDefinition`, security re-review 2b).
+  if (actingAgent || !ctx.userId || approvesNoDefinition()) return null;
   return (await personIsApproving(ctx, ctx.userId)) ? ctx.userId : null;
 }
 
@@ -3004,8 +3006,8 @@ export const automationsRouter = router({
 
       // The person's approval of the exact flow (0466). The OWNER saving the
       // flow itself approves it as it will be stored — also when this
-      // request replays an agent's reviewed change (`automation/update`, and
-      // `automation/activate` carrying an update, run as the approver). A
+      // request replays an agent's reviewed `automation/update` (run as the
+      // approver; an `automation/activate` replay approves nothing). A
       // trigger-only edit by the owner carries an approval forward only when
       // it still holds for the stored flow: it never stamps a flow an agent
       // changed that no person saw (security review B). Anyone else changing

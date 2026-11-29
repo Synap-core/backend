@@ -16,7 +16,7 @@ import { nextCronRunAtFor } from "@synap/shared-utils";
 import { AGENT_BUILDS_STRUCTURE_CLASS_PATTERN } from "@synap/governance-policy";
 import { automations } from "../schema/automations.js";
 import { automationDefinitionHash } from "./automation-principal.js";
-import { isInsideAutomationRun } from "./request-write-context.js";
+import { approvesNoDefinition } from "./request-write-context.js";
 import { isUniqueViolation } from "./pg-errors.js";
 import { personTimeZone } from "./person-time-zone.js";
 import { readPodClassDefault } from "./reversible-default.js";
@@ -200,7 +200,7 @@ export async function insertAutomation(
         status,
         ...(nextRunAt ? { nextRunAt } : {}),
         // An automation run is no person: nothing it creates is approved.
-        ...(input.approvedBy && !isInsideAutomationRun()
+        ...(input.approvedBy && !approvesNoDefinition()
           ? {
               approvedByUserId: input.approvedBy,
               approvedDefinitionHash: automationDefinitionHash({
