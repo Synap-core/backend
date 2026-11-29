@@ -13,6 +13,10 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
     "pod-mcp": "synap_advance_track",
     "cp-connector": "pod__advance_track",
   },
+  synap_apply_package_update: {
+    "pod-mcp": "synap_apply_package_update",
+    "cp-connector": null,
+  },
   synap_archive_workspace: {
     "pod-mcp": "synap_archive_workspace",
     "cp-connector": "pod__archive_workspace",
