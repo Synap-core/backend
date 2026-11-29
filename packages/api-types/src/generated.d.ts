@@ -27909,6 +27909,17 @@ export interface ReactionEvent {
 	/** the fan-out */
 	reactions: Reaction[];
 }
+export interface SelectableModel {
+	/** `<providerId>/<model id>`: what a turn's `model` carries. */
+	id: string;
+	/** The model's own id at its provider (what a person reads). */
+	label: string;
+	providerId: string;
+	providerName: string;
+	tier: AiProviderModelEntry["tier"] | null;
+	/** The head of the pod's cascade: first model of the first enabled provider. */
+	isDefault: boolean;
+}
 export interface ISProviderProbe {
 	ok: boolean;
 	models: string[];
@@ -32547,6 +32558,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				ok: boolean;
 			};
+		}>;
+		selectable: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: SelectableModel[];
 		}>;
 		sync: import("@trpc/server").TRPCMutationProcedure<{
 			input: void;
@@ -62166,6 +62182,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		runsOn: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: RunChoiceProvider;
+		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;

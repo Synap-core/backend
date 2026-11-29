@@ -131,7 +131,7 @@ function hub(): HubHono {
   return app;
 }
 
-/** What pod admin's edit form sends (provider-registry-section.tsx handleSave). */
+/** An edit that names no models (pod admin's former provider form; its provider page sends only what changed). */
 const FORM_EDIT = {
   providerId: "openrouter",
   name: "OpenRouter (renamed)",

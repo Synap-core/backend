@@ -14,6 +14,7 @@ import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { trpc } from "../../../../lib/trpc";
+import { intelligenceHref } from "../../../../lib/console-nav";
 import { formatRelative, shortId } from "../../../../lib/format";
 import { openIn } from "../../../../lib/open-in";
 import { permissionLabel } from "../../../oauth/consent/consent-model";
@@ -116,6 +117,7 @@ export function KeyDrawer({
                   <GrantCard key={g.id} grant={g} />
                 ))
               )}
+              <SynapAiKeyNote keyId={apiKey.id} />
               <ChangeAccessDoor apiKey={apiKey} />
             </Section>
 
@@ -248,6 +250,36 @@ function ChangeAccessDoor({ apiKey }: { apiKey: UnifiedKey }) {
         />
       ) : null}
     </>
+  );
+}
+
+/**
+ * The signed-in person's Synap AI key (`synapAi.status.keyId`) is set from
+ * its own place, Intelligence › Your AI, where its state and what it runs on
+ * sit beside it (founder, 28 Nov 2026). Any other key draws nothing; a failed
+ * read draws nothing either, since the editor below still works.
+ */
+function SynapAiKeyNote({ keyId }: { keyId: string }) {
+  const status = trpc.synapAi.status.useQuery(undefined, {
+    staleTime: 30_000,
+  });
+  if (status.data?.keyId !== keyId) return null;
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <p className="text-[12px] text-foreground/75">
+        This is your Synap AI&apos;s key. Choose what it may read on its own
+        tab, beside what it runs on.
+      </p>
+      <Button
+        as={Link}
+        href={intelligenceHref("your-ai")}
+        size="sm"
+        variant="flat"
+        endContent={<ArrowUpRight className="h-3.5 w-3.5" />}
+      >
+        Open Your AI
+      </Button>
+    </div>
   );
 }
 

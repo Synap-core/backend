@@ -259,6 +259,13 @@ export async function synapAiStatus(
   return { connected: grants.length > 0, paused, keyId, agentUserId, grants };
 }
 
+/**
+ * Where a person sets what their Synap AI may read: pod admin's Intelligence page, Your AI tab (`section=your-ai`,
+ * `apps/pod-admin/app/(admin)/intelligence/page.tsx`). It used to be the Keys page, where the Synap AI key was one row
+ * among many (founder, 28 Nov 2026: the refusal links to the Your AI tab).
+ */
+export const SYNAP_AI_CONSOLE_PATH = "/intelligence?section=your-ai";
+
 export type SynapAiGate =
   | { open: true }
   | {
@@ -274,7 +281,7 @@ export type SynapAiGate =
 /**
  * May an app's chat turn run for this person? Only through their connected Synap AI: it must have a grant (they set what it
  * may read, once). Not connected: the turn is refused BEFORE it starts, with the page where they connect it. Paused: refused.
- * `podOrigin` is the pod's own origin (the link is its console's Keys page).
+ * `podOrigin` is the pod's own origin (the link is its console's Your AI tab, {@link SYNAP_AI_CONSOLE_PATH}).
  */
 export async function synapAiGate(
   operatorUserId: string,
@@ -285,7 +292,7 @@ export async function synapAiGate(
   if (ceiling.status === "ok") return { open: true };
   let connectUrl: string | null = null;
   try {
-    connectUrl = `${toPodAdminOrigin(podOrigin)}/keys`;
+    connectUrl = `${toPodAdminOrigin(podOrigin)}${SYNAP_AI_CONSOLE_PATH}`;
   } catch {
     connectUrl = null;
   }

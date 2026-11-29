@@ -500,6 +500,27 @@ export function agentHref(id: string): string {
 }
 
 /**
+ * The Intelligence page's tabs (`?section=`; Your AI is the default). The pod
+ * links the Your AI tab in its "Synap AI is not connected" refusal
+ * (@synap/api `SYNAP_AI_CONSOLE_PATH`): keep them equal.
+ */
+export type IntelligenceSection = "your-ai" | "models" | "service";
+
+export function intelligenceHref(section?: IntelligenceSection): string {
+  return navHref("intelligence", section ? { section } : undefined);
+}
+
+/** One AI provider's page, keyed by its `providerId`. */
+export function aiProviderHref(providerId: string): string {
+  return `${navHref("intelligence")}/providers/${encodeURIComponent(providerId)}`;
+}
+
+/** One registered AI service's page, keyed by its row id. */
+export function aiServiceHref(id: string): string {
+  return `${navHref("intelligence")}/services/${encodeURIComponent(id)}`;
+}
+
+/**
  * One server error's page — the ONE spelling of "open this errorId" in the
  * console. The pod builds the same path in a 5xx body's `causeUrl`
  * (@synap/api `faultCauseUrl`, services/server-faults/record.ts): keep them equal.
