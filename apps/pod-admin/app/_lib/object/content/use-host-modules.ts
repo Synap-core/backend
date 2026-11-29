@@ -112,10 +112,13 @@ export function hostModulesFromWire(
   return out as CellFrameHostModules;
 }
 
+/** A failed read's `data`, as tRPC hands it: its code and HTTP status. */
+type ReadErrorData = { code?: string | null; httpStatus?: number | null };
+
 /** The read's own state, as `useQuery` hands it. */
 export interface HostModulesQuery {
   isLoading: boolean;
-  error: { data?: { code?: string | null } | null } | null | undefined;
+  error: { data?: ReadErrorData | null } | null | undefined;
   data: unknown;
   retry?: () => void;
 }
