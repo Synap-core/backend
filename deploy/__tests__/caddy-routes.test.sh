@@ -19,11 +19,19 @@
 # snippet, and no header is set outside it; with a caddy binary, `caddy adapt`
 # proves every host route of both servers carries them.
 #
+# Compression: the API host's blocks import the ONE `(compression)` snippet,
+# which skips streamed tRPC batches (by request header), SSE (by response type),
+# Socket.IO and MinIO blobs (by path); with a caddy binary and python3 the
+# snippet is served in front of a stub upstream and checked on the wire.
+#
 # NOT covered: matcher-based routes (`@name`, other than refusing to count one as
 # the catch-all), header blocks other than the CSP above and the security
 # snippet, the pod-admin route pair (both are one reverse_proxy), and what a
-# running Caddy actually serves on the wire (the adapt check reads the config
-# caddy builds; it needs CADDY_BIN or `caddy` on PATH, not assumed in CI).
+# running Caddy serves on the wire beyond the compression stub (the adapt check
+# reads the config caddy builds; both need CADDY_BIN or `caddy` on PATH, not
+# assumed in CI: there only the static checks run). The wire check serves the
+# snippet alone, not the whole Caddyfile: that the API blocks import it is the
+# static check's job.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CADDYFILE="${CADDY_ROUTES_CADDYFILE:-$HERE/Caddyfile}"
@@ -216,6 +224,49 @@ grep -qE "^[[:space:]]*- \./state/registration-nonce:${root}:ro\$" "$HERE/docker
     && ok "compose mounts ./state/registration-nonce at ${root} (read-only) for Caddy" \
     || bad "compose does not mount ./state/registration-nonce at '${root}'"
 
+# ── response compression: one snippet, the API host only, never a stream ─────
+# The API host's JSON answers went out uncompressed (no `encode`). The ONE
+# `(compression)` snippet encodes them, and must leave every stream alone: a
+# streamed tRPC batch is `application/json` + chunked and is told apart only by
+# its REQUEST (trpc-accept / Accept: application/jsonl, @trpc/server
+# getAcceptHeader), server-sent events by their response type, Socket.IO and
+# MinIO blobs by path. Behaviour (encoded or not, chunk timing) is proven below
+# when a caddy binary exists.
+gz="$(awk '/^\(compression\) \{/ {p=1} p {print} p && /^}/ {exit}' "$CADDYFILE")"
+[ -n "$gz" ] && ok "the (compression) snippet exists" || bad "no (compression) snippet in the Caddyfile"
+grep -qE '^[[:space:]]*encode[[:space:]]+@compressible[[:space:]]+zstd[[:space:]]+gzip[[:space:]]*\{' <<<"$gz" \
+  && ok "the snippet encodes zstd then gzip, only on @compressible requests" || bad "the snippet does not 'encode @compressible zstd gzip {'"
+for want in 'not header Trpc-Accept application/jsonl' 'not header Accept \*application/jsonl\*' 'not path /socket.io/\* /synap-storage/\*'; do
+    grep -qE "^[[:space:]]*${want}[[:space:]]*\$" <<<"$gz" \
+      && ok "@compressible: ${want//\\/}" || bad "@compressible lacks '${want//\\/}' (a stream or blob would be encoded)"
+done
+# Without its own `match`, encode's default list holds text/*: every SSE answer
+# would be encoded. The list must name JSON and must not reach text/event-stream.
+types="$(grep -E '^[[:space:]]*header[[:space:]]+Content-Type[[:space:]]' <<<"$gz" | awk '{print $3}')"
+grep -qE '^[[:space:]]*match[[:space:]]*\{' <<<"$gz" && [ -n "$types" ] \
+  && ok "encode has its own response match list ($(printf '%s\n' "$types" | grep -c .) types)" || bad "encode has no response match list (the default includes text/*: SSE would be encoded)"
+grep -qxF 'application/json*' <<<"$types" && ok "the match list encodes application/json" || bad "the match list does not encode application/json"
+# caddy's header wildcards (`x*` prefix, `*x` suffix, `*x*` contains, `*` any)
+# are shell glob patterns over one value: an unquoted case pattern reads them.
+reaches_sse() { # <type...> → the types whose pattern matches text/event-stream
+    local t v; for t in "$@"; do [ -n "$t" ] || continue
+        for v in "text/event-stream" "text/event-stream; charset=utf-8"; do case "$v" in $t) printf ' %s' "$t"; break ;; esac; done
+    done
+}
+[ -n "$(reaches_sse 'application/json*' 'text/*')" ] && [ -n "$(reaches_sse 'text/event-stream')" ] && [ -z "$(reaches_sse 'text/plain*' 'application/json*')" ] \
+  && ok "self-check: the SSE probe sees text/* and passes text/plain*" || bad "self-check: the SSE probe is blind"
+# shellcheck disable=SC2086
+sse_hit="$(set -f; reaches_sse $types)"   # set -f: the patterns are never pathnames
+[ -z "$sse_hit" ] && ok "no match type reaches text/event-stream" || bad "match types reach text/event-stream (SSE would be encoded):$sse_hit"
+# One definition: no encode outside the snippet; both API host blocks import it.
+gz_out="$(awk '/^\(compression\) \{/ {p=1} p && /^}/ {p=0; next} !p' "$CADDYFILE" | grep -vE '^[[:space:]]*#' | grep -E '^[[:space:]]*encode([[:space:]]|$)')"
+[ -z "$gz_out" ] && ok "no encode directive outside the snippet" || bad "an encode directive outside the (compression) snippet: $gz_out"
+for hdr in '{$DOMAIN}:80 {' '{$DOMAIN} {'; do
+    blk="$(H="$hdr" awk 'index($0, ENVIRON["H"]) == 1 {p=1; next} p && /^}/ {exit} p' "$CADDYFILE")"
+    grep -qE '^    import compression[[:space:]]*$' <<<"$blk" \
+      && ok "${hdr} imports compression" || bad "${hdr} does not import compression at its top level"
+done
+
 # ── the ACME email: an empty LETSENCRYPT_EMAIL must not make the Caddyfile invalid ──
 # `email {$EMAIL}` with EMAIL="" is `email` with no argument: caddy refuses to
 # load it (measured, caddy 2.11: "wrong argument count ... after 'email'"), and
@@ -279,6 +330,92 @@ if [ -n "$CADDY" ] && [ -x "$CADDY" ]; then
             && ok "caddy adapt: $host on $listen sends the security headers (X-Frame-Options $want)" \
             || bad "caddy adapt: $host on $listen lacks security headers: '${set}'"
     done <<< "$hdrs"
+
+    # ── compression on the wire: caddy serves the (compression) snippet, as cut
+    # from the Caddyfile, in front of a stub upstream (python3). A JSON answer
+    # is encoded; a streamed tRPC batch (application/json + chunked, asked with
+    # trpc-accept or Accept: application/jsonl), an SSE answer and a Socket.IO
+    # path are not, and their first chunk arrives before the upstream writes
+    # the second (STREAM_GAP s later).
+    if command -v python3 >/dev/null 2>&1; then
+        G="$ET/gz"; mkdir -p "$G"
+        cat > "$G/upstream.py" <<'PY'
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+BIG = json.dumps({"rows": [{"id": i, "title": "row %d" % i, "status": "open"} for i in range(3000)]}).encode()
+open(sys.argv[2], "w").write(str(len(BIG)))
+FIRST = (json.dumps({"0": {"result": {"data": ["x" * 40] * 60}}}) + "\n").encode()  # > encode's 512-byte minimum
+GAP = float(sys.argv[3])
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def chunked(self, ctype, parts):
+        self.send_response(200); self.send_header("Content-Type", ctype)
+        self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
+        for i, p in enumerate(parts):
+            if i: time.sleep(GAP)
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(p), p)); self.wfile.flush()
+        self.wfile.write(b"0\r\n\r\n"); self.wfile.flush()
+    def do_GET(self):
+        if self.path in ("/big", "/socket.io/big"):
+            self.send_response(200); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(BIG))); self.send_header("ETag", '"big1"')
+            self.end_headers(); self.wfile.write(BIG)
+        elif self.path == "/stream":
+            self.chunked("application/json", [FIRST, b'{"1":"done"}\n'])
+        elif self.path == "/sse":
+            self.chunked("text/event-stream", [b"data: " + FIRST, b"data: done\n\n"])
+        else:
+            self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+        cat > "$G/client.py" <<'PY'
+import http.client, sys, time, zlib
+port, path = int(sys.argv[1]), sys.argv[2]
+hdrs = dict(h.split(": ", 1) for h in sys.argv[3:])
+c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+t0 = time.time(); c.request("GET", path, headers=hdrs); r = c.getresponse()
+first = r.read1(65536); t1 = time.time(); rest = r.read(); t2 = time.time()
+body = first + rest; ce = r.getheader("Content-Encoding") or "none"
+dec = len(zlib.decompress(body, 47)) if ce == "gzip" else (len(body) if ce == "none" else -1)
+print("status=%d ce=%s vary=%s etag=%s raw=%d dec=%d first=%.2f total=%.2f" % (
+    r.status, ce, (r.getheader("Vary") or "-").replace(" ", ""), r.getheader("ETag") or "-", len(body), dec, t1 - t0, t2 - t0))
+PY
+        free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+        UP="$(free_port)"; EP="$(free_port)"; GAP="${STREAM_GAP:-1.5}"
+        { printf '{\n\tadmin off\n\tauto_https off\n}\n'; printf '%s\n' "$gz"
+          printf 'http://127.0.0.1:%s {\n\timport compression\n\treverse_proxy 127.0.0.1:%s\n}\n' "$EP" "$UP"; } > "$G/Caddyfile"
+        python3 "$G/upstream.py" "$UP" "$G/big.len" "$GAP" & up_pid=$!
+        (cd "$G" && HOME="$ET/home" XDG_DATA_HOME="$ET/home" XDG_CONFIG_HOME="$ET/home" exec "$CADDY" run --config "$G/Caddyfile" --adapter caddyfile >"$G/caddy.log" 2>&1) & caddy_pid=$!
+        for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$EP/nothing" 2>/dev/null && [ -s "$G/big.len" ] && break; sleep 0.2; done
+        big="$(cat "$G/big.len" 2>/dev/null)"
+        probe() { python3 "$G/client.py" "$EP" "$@" 2>&1; }
+        field() { printf '%s\n' "$1" | tr ' ' '\n' | awk -F= -v k="$2" '$1 == k {print $2}'; }
+        r="$(probe /big 'Accept-Encoding: gzip')"
+        [ "$(field "$r" ce)" = gzip ] && [ "$(field "$r" dec)" = "$big" ] && [ "$(field "$r" raw)" -lt $((big / 3)) ] \
+            && [[ "$(field "$r" vary)" == *Accept-Encoding* ]] && [ "$(field "$r" etag)" = '"big1-gzip"' ] \
+            && ok "wire: a JSON answer is gzip-encoded when asked ($(field "$r" raw) of $big bytes, Vary, ETag \"big1-gzip\")" \
+            || bad "wire: a JSON answer is not gzip-encoded as expected: $r (caddy log: $(tail -2 "$G/caddy.log" | tr '\n' ' '))"
+        r="$(probe /big 'Accept-Encoding: zstd, gzip')"
+        [ "$(field "$r" ce)" = zstd ] && ok "wire: zstd is preferred when the client accepts it" || bad "wire: zstd not chosen: $r"
+        r="$(probe /big)"
+        [ "$(field "$r" ce)" = none ] && [ "$(field "$r" dec)" = "$big" ] && ok "wire: no Accept-Encoding → identity, whole body" || bad "wire: identity answer wrong: $r"
+        r="$(probe /socket.io/big 'Accept-Encoding: gzip')"
+        [ "$(field "$r" ce)" = none ] && ok "wire: a Socket.IO path is never encoded" || bad "wire: a Socket.IO path was encoded: $r"
+        for ask in 'trpc-accept: application/jsonl' 'Accept: application/json, application/jsonl'; do
+            r="$(probe /stream 'Accept-Encoding: gzip, zstd' "$ask")"
+            awk -v f="$(field "$r" first)" -v t="$(field "$r" total)" -v g="$GAP" 'BEGIN {exit !(f != "" && f < g * 0.6 && t >= g * 0.9)}' && [ "$(field "$r" ce)" = none ] \
+                && ok "wire: a tRPC stream ($ask) is not encoded and its first chunk is not held back (first $(field "$r" first)s, end $(field "$r" total)s)" \
+                || bad "wire: a tRPC stream ($ask) is encoded or held back: $r"
+        done
+        r="$(probe /sse 'Accept-Encoding: gzip, zstd')"
+        awk -v f="$(field "$r" first)" -v g="$GAP" 'BEGIN {exit !(f != "" && f < g * 0.6)}' && [ "$(field "$r" ce)" = none ] \
+            && ok "wire: an SSE answer is not encoded and its first event is not held back (first $(field "$r" first)s)" \
+            || bad "wire: an SSE answer is encoded or held back: $r"
+        kill "$caddy_pid" "$up_pid" 2>/dev/null; wait "$caddy_pid" "$up_pid" 2>/dev/null
+    else
+        echo "skip - no python3: compression is not exercised on the wire"
+    fi
 else
     echo "skip - no caddy binary (CADDY_BIN / PATH): the Caddyfile is not loaded by caddy here"
 fi
