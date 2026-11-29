@@ -39,9 +39,8 @@ import {
   normalizeRequestPermissions,
   requestPermissionsKey,
 } from "@synap-core/types/grants";
-import { createLogger } from "@synap-core/core";
-
-const log = createLogger({ module: "access-refusals" });
+// No logger import: the write gate (`grant-write-check.ts`) imports this
+// module, and realtime bundles that gate without `@synap-core/core`.
 
 /** One write per key and permission set per window; refusals between are counted. */
 export const REFUSAL_WINDOW_MS = 10_000;
@@ -110,24 +109,28 @@ export function noteAccessRefusal(
     windowByKeySet.delete(slot);
     windowByKeySet.set(slot, entry);
     const count = 1 + (seen?.pending ?? 0);
-    return runOutsideRequestContext(() =>
-      recordRefusal({
-        keyId,
-        permissions,
-        door: input.door.slice(0, 120) || "unknown",
-        count,
-        fileRequest: !input.app,
-        now,
-      })
-    )
-      .then((id) => {
-        entry.requestId = id;
-        return id;
-      })
-      .catch((err: unknown) => {
-        log.warn({ err, keyId }, "could not record an access refusal");
-        return null;
-      });
+    return (
+      runOutsideRequestContext(() =>
+        recordRefusal({
+          keyId,
+          permissions,
+          door: input.door.slice(0, 120) || "unknown",
+          count,
+          fileRequest: !input.app,
+          now,
+        })
+      )
+        .then((id) => {
+          entry.requestId = id;
+          return id;
+        })
+        // A record that could not be written is the next refusal's to write
+        // (the window entry is dropped); the refusal itself is the answer.
+        .catch(() => {
+          windowByKeySet.delete(slot);
+          return null;
+        })
+    );
   } catch {
     return Promise.resolve(null);
   }

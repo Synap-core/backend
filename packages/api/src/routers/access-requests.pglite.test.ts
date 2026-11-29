@@ -367,8 +367,10 @@ describe("synap_request_access and the refused MCP read", () => {
       userId: OWNER,
       apiKeyScopes: ["mcp.read", "mcp.write"],
     }) as never;
-  const body = (r: { content: Array<{ text?: string }> }) =>
-    JSON.parse(r.content[0]!.text!) as Record<string, unknown>;
+  const body = (r: unknown) =>
+    JSON.parse(
+      (r as { content: Array<{ text: string }> }).content[0]!.text
+    ) as Record<string, unknown>;
 
   it("a narrow key reaches it, and it files ONE request for the caller's own key", async () => {
     const w = await world();
@@ -545,7 +547,9 @@ describe("access.requests", () => {
         apiKeyScopes: ["mcp.write"],
       } as never)
     );
-    expect(JSON.parse(r.content[0]!.text as string)).toMatchObject({
+    const said = (r as unknown as { content: Array<{ text: string }> })
+      .content[0]!.text;
+    expect(JSON.parse(said)).toMatchObject({
       status: "filed",
     });
   });
