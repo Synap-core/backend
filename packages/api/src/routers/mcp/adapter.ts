@@ -65,6 +65,7 @@ import { accessHandlers } from "./handlers/access.js";
 import { packageUpdateHandlers } from "./handlers/package-updates.js";
 import { fileHandlers } from "./handlers/files.js";
 import { devApprovalHandlers } from "./handlers/dev-approval.js";
+import { siteHandlers } from "./handlers/sites.js";
 import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
 import {
@@ -102,6 +103,7 @@ const DOMAIN_HANDLERS: McpHandlerMap = {
   ...packageUpdateHandlers,
   ...fileHandlers,
   ...devApprovalHandlers,
+  ...siteHandlers,
   ...askPersonHandlers,
 };
 /** Plus each old tool name, answering through its canonical tool's handler. */

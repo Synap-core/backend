@@ -1639,6 +1639,10 @@ export const MCP_READ_TOOL_DOORS: Readonly<Record<string, FencedReadDoor>> = {
   // runbooks): any key that holds a live permission may load one (LOAD_SKILL).
   synap_load_skill: LOAD_SKILL,
   synap_diagnose: REFUSED("Pod internals across every subject."),
+  // The owner read of a site (`siteStatus`): its Hub door `GET /shares/sites` is not bounded by a grant either.
+  synap_get_site: REFUSED(
+    "A site's status is read through the owner's door, which a scoped key cannot reach yet."
+  ),
 };
 
 /** How a non-read-only MCP tool is bounded for a fenced key. */
@@ -1703,6 +1707,8 @@ export const MCP_WRITE_TOOL_DOORS: Readonly<Record<string, McpWriteToolDoor>> =
     // The governed surface create / attach / detach (`surface/*` gate).
     synap_create_surface: WRITE,
     synap_attach_surface: WRITE,
+    // A site is a draft the person launches: `configureSite` reaches the governed gate (`share.create`, an agent proposes).
+    synap_configure_site: WRITE,
     // Files ONE composite proposal through the governed pending lane; it never
     // applies anything, and reads only through the playbook get door.
     synap_propose_app_from_playbook: WRITE,

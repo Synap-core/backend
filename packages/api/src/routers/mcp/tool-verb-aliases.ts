@@ -56,6 +56,8 @@ export const MCP_TOOL_TEACHING_KEYS: Record<string, string[]> = {
     "detach_surface",
     "synap_attach_surface",
   ],
+  synap_configure_site: ["configure_site", "synap_configure_site"],
+  synap_get_site: ["get_site", "synap_get_site"],
   synap_read_board: ["get_whiteboard_state", "synap_read_board"],
   synap_list_cells: ["list_cells", "list_widgets", "synap_list_cells"],
   synap_list_widgets: ["list_widgets", "synap_list_widgets"],

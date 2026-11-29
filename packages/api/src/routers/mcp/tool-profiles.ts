@@ -190,6 +190,8 @@ export const TOOL_GROUPS = {
     "synap_inspect_surface",
     "synap_create_surface",
     "synap_attach_surface",
+    "synap_configure_site",
+    "synap_get_site",
     "synap_update_view_content",
     "synap_place_on_board",
     "synap_update_view",
