@@ -11,9 +11,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
-  usePathname: () => "/updates",
+  usePathname: () => "/display/renderers",
 }));
-vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
+vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
 import { RenderersBody, type RenderersBodyState } from "./renderers-card";
 import type { RenderersCardView } from "./renderers-model";
@@ -116,7 +116,7 @@ describe("RenderersBody", () => {
       })
     );
     expect(out).toContain(en["renderers.action.updatePod"]);
-    expect(out).toContain('href="#update-now"');
+    expect(out).toContain('href="/updates#update-now"');
     expect(out).not.toContain(">Update<");
   });
 
@@ -127,7 +127,7 @@ describe("RenderersBody", () => {
         door: "auto-update",
       })
     );
-    expect(out).toContain('href="#auto-update"');
+    expect(out).toContain('href="/updates#auto-update"');
   });
 
   // Catches: a failed updates read that keeps Pause/Resume and no retry.

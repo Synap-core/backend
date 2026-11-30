@@ -44,6 +44,7 @@ import {
   House,
   Inbox,
   KeyRound,
+  LayoutDashboard,
   Laptop,
   ListChecks,
   LockKeyhole,
@@ -110,6 +111,7 @@ const NAV_ICONS: Record<NavIconName, LucideIcon> = {
   Laptop,
   AppWindow,
   KeyRound,
+  LayoutDashboard,
   Users,
   Plug,
   Sparkles,
@@ -145,6 +147,7 @@ const CLIENT_LABEL: Partial<Record<NavId, keyof typeof en>> = {
   review: "nav.review",
   history: "nav.history",
   members: "nav.members",
+  display: "nav.display",
   settings: "nav.settings",
 };
 
