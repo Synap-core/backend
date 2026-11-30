@@ -255,9 +255,9 @@ describe("views.adminList", () => {
       (await listViews({ workspaceId: W_OTHER })).items.map((v) => v.id).sort()
     ).toEqual([V.board, V.wb].sort());
     // A typed "%" is a character, not a wildcard.
-    expect((await listViews({ search: "100%" })).items.map((v) => v.id)).toEqual(
-      [V.mine]
-    );
+    expect(
+      (await listViews({ search: "100%" })).items.map((v) => v.id)
+    ).toEqual([V.mine]);
     expect((await listViews({ search: "%" })).total).toBe(1);
 
     const paged = await listViews({ limit: 1, offset: 1 });
@@ -321,8 +321,8 @@ describe("documents.adminListPages", () => {
     expect(
       (await listPages({ workspaceId: null })).items.map((d) => d.id)
     ).toEqual([D.both]);
-    expect((await listPages({ search: "laun" })).items.map((d) => d.id)).toEqual(
-      [D.html]
-    );
+    expect(
+      (await listPages({ search: "laun" })).items.map((d) => d.id)
+    ).toEqual([D.html]);
   });
 });

@@ -306,7 +306,9 @@ export function ViewsTab() {
         isOpen={deleting !== null}
         onClose={() => setDeleting(null)}
         onConfirm={() => deleting && remove.mutate({ id: deleting.id })}
-        title={t("delete.title", { name: deleting ? viewName(deleting, t("row.untitled")) : "" })}
+        title={t("delete.title", {
+          name: deleting ? viewName(deleting, t("row.untitled")) : "",
+        })}
         consequence={t("delete.consequence")}
         confirmLabel={t("delete.confirm")}
         isPending={remove.isPending}

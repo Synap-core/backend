@@ -24,7 +24,9 @@ import {
 
 const BOARD = "cell:synap-renderers:board";
 
-function status(extra: { views?: Record<string, string>; installed?: unknown[] } = {}) {
+function status(
+  extra: { views?: Record<string, string>; installed?: unknown[] } = {}
+) {
   return readRenderersStatus({
     bundle: {
       slug: "synap-renderers",
@@ -118,7 +120,11 @@ describe("drawsViewHere — the resolution pod admin opens views with", () => {
   });
 
   it("no bundle: nothing is drawn", () => {
-    const none = readRenderersStatus({ bundle: null, defaults: {}, installed: [] })!;
+    const none = readRenderersStatus({
+      bundle: null,
+      defaults: {},
+      installed: [],
+    })!;
     expect(drawsViewHere(none, { id: "v1", type: "kanban" })).toBe(false);
   });
 });
@@ -159,7 +165,14 @@ describe("viewsFilter — the Type and Drawn filters as the door's input", () =>
     f.layouts?.map((l) => l.type);
   it("Drawn: no → the undrawn pairs present", () => {
     expect(
-      types(viewsFilter({ type: null, drawn: "no", status: s, layoutCounts: CENSUS }))
+      types(
+        viewsFilter({
+          type: null,
+          drawn: "no",
+          status: s,
+          layoutCounts: CENSUS,
+        })
+      )
     ).toEqual(["whiteboard", "graph", "calendar"]);
   });
   it("Drawn: yes → the drawn pairs present", () => {
@@ -179,7 +192,12 @@ describe("viewsFilter — the Type and Drawn filters as the door's input", () =>
     ];
     const c = canvasInstalled();
     expect(
-      viewsFilter({ type: "whiteboard", drawn: "yes", status: c, layoutCounts: census })
+      viewsFilter({
+        type: "whiteboard",
+        drawn: "yes",
+        status: c,
+        layoutCounts: census,
+      })
     ).toEqual({ layouts: [{ type: "whiteboard", render: BOUND }] });
     expect(
       viewsFilter({ type: null, drawn: "no", status: c, layoutCounts: census })
@@ -200,7 +218,12 @@ describe("viewsFilter — the Type and Drawn filters as the door's input", () =>
       viewsFilter({ type: null, drawn: null, status: s, layoutCounts: CENSUS })
     ).toEqual({});
     expect(
-      viewsFilter({ type: "graph", drawn: null, status: null, layoutCounts: null })
+      viewsFilter({
+        type: "graph",
+        drawn: null,
+        status: null,
+        layoutCounts: null,
+      })
     ).toEqual({ types: ["graph"] });
   });
 });

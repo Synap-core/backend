@@ -12,7 +12,11 @@ import { useT } from "../../../../../lib/i18n/locale-provider";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import type { AttentionItem } from "../../_lib/attention";
 import { CATALOGS } from "./copy";
-import { undrawnSummary, viewsAttention, type UndrawnRead } from "./views-model";
+import {
+  undrawnSummary,
+  viewsAttention,
+  type UndrawnRead,
+} from "./views-model";
 
 /** The census (`limit: 1`: only its counts are read) and the renderers. */
 export function useUndrawnViews(): UndrawnRead & { retry: () => void } {
