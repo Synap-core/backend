@@ -424,6 +424,9 @@ describe("the SQL client-key grammar equals parseRunnerClientKey", () => {
     ck("abc"),
     `KEY:${API_KEY.toUpperCase()}|CONV:claude-code:abc`,
     `key:${API_KEY}|conv:Claude-Code:abc`,
+    // Only the FIRST letter upper-case: a charset loosened on the first
+    // character alone is caught here (Claude-Code fails on its second C).
+    `key:${API_KEY}|conv:Claude:abc`,
     `key:${API_KEY}|conv:claude-code:`,
     `key:${API_KEY}|conv:claude-code:a:b:c`,
     `key:${API_KEY}|conv:abc`,
