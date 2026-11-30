@@ -507,6 +507,87 @@ describe("a server bind answers every required param from the facts, or offers (
     });
   });
 
+  it("a parent's stored value the param refuses (a choice outside its options) answers nothing: an offer naming it, never a bind the follow door refuses", () => {
+    const release = pb({
+      name: "Release",
+      params: [
+        {
+          name: "channel",
+          type: "choice",
+          options: ["fast", "stable"],
+          required: true,
+        },
+      ],
+    });
+    const d = resolveBindingRung(
+      at({
+        parent: {
+          id: PARENT,
+          playbookId: release.id,
+          currentStage: null,
+          params: { channel: "nightly" },
+        },
+      }),
+      [release]
+    );
+    expect(d).toMatchObject({
+      kind: "offer",
+      rung: "parent",
+      candidates: [{ id: release.id, name: "Release" }],
+      needs: ["channel"],
+    });
+  });
+
+  it("a subject field of the wrong type answers nothing: a required one is offered, an optional one is dropped from a bind", () => {
+    const subject = {
+      id: "5e2a7c1b-3333-4333-8333-333333333333",
+      kind: "issue",
+      properties: { severity: "huge", area: "nowhere" },
+    };
+    const severity = {
+      name: "severity",
+      type: "choice",
+      options: ["low", "high"],
+      from: "subject.severity",
+    };
+    const area = {
+      name: "area",
+      type: "choice",
+      options: ["api", "web"],
+      from: "subject.area",
+    };
+    const offered = resolveBindingRung(at({ subject }), [
+      pb({
+        subjectProfile: { profileSlug: "issue" },
+        params: [{ ...severity, required: true }],
+      }),
+    ]);
+    expect(offered).toMatchObject({ kind: "offer", needs: ["severity"] });
+
+    // The optional `area` would make the follow door refuse the whole bind.
+    const bound = resolveBindingRung(
+      at({ subject: { ...subject, title: "A thing" } }),
+      [
+        pb({
+          subjectProfile: { profileSlug: "issue" },
+          params: [
+            {
+              name: "title",
+              type: "text",
+              required: true,
+              from: "subject.title",
+            },
+            area,
+          ],
+        }),
+      ]
+    );
+    expect(bound.kind).toBe("bind");
+    if (bound.kind === "bind") {
+      expect(bound.params).toEqual({ title: "A thing" });
+    }
+  });
+
   it("a declared default answers, as on every run", () => {
     const w = pb({
       params: [

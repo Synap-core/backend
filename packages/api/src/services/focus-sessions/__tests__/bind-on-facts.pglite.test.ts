@@ -176,6 +176,7 @@ const CHORE_PROFILE = randomUUID();
 const CHORE = randomUUID(); // active, runs on a chore-kind, requires text `chore`
 const BUG_PROFILE = randomUUID();
 const BUG = randomUUID(); // active, runs on a bug-kind, requires entity `bug`
+const RELEASE = randomUUID(); // active, no subject, requires choice `channel`
 
 async function insertPlaybook(
   id: string,
@@ -357,6 +358,22 @@ beforeAll(async () => {
     [],
     [{ name: "bug", type: "entity", required: true }]
   );
+  await insertPlaybook(
+    RELEASE,
+    "Release",
+    "active",
+    null,
+    null,
+    [],
+    [
+      {
+        name: "channel",
+        type: "choice",
+        options: ["fast", "stable"],
+        required: true,
+      },
+    ]
+  );
   await q(
     `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
      values ($1, null, 'playbook', $2, 'tool', 'some-tool', 'grants', '{}'::jsonb, $3, now())`,
@@ -374,6 +391,7 @@ describe("at start: a fact binds through the follow door", () => {
       playbookId: FIX,
       phase: "start",
     });
+    expect(row.metadata.bindOffered).toBeUndefined();
     expect(row.metadata.followedVia).toBe("attach");
     expect(await runsOf(res.session.id)).toEqual([{ playbook_id: FIX }]);
     expect(res.session.playbookId).toBe(FIX);
@@ -624,6 +642,36 @@ describe("a server bind never puts a param in a person's Needs you (E3)", () => 
     expect(await paramSlotsOf(child.session.id)).toEqual([]);
     expect(child.binding).toContain(WAVE);
     expect(child.binding).toContain("with params waveName");
+    // The offer leaves a trace an operator can read (why is this lane unbound).
+    expect(row.metadata.bindOffered).toMatchObject({
+      rung: "parent",
+      playbookIds: [WAVE],
+      needs: ["waveName"],
+      phase: "start",
+    });
+  });
+
+  it("an offer at the start, then a later bind: boundBy is stamped after the offer, which stays as what was said then", async () => {
+    const parent = await start({ templateId: WAVE });
+    const child = await start({ parentSessionId: parent.session.id });
+    const offered = (await rowOf(child.session.id)).metadata.bindOffered as {
+      at: string;
+    };
+    expect(offered).toMatchObject({ phase: "start", needs: ["waveName"] });
+    const up = await updateFocusSession({
+      sessionId: child.session.id,
+      userId: USER,
+      subjectEntityId: await entityOf(ISSUE_PROFILE),
+    });
+    if (up.status !== "updated") throw new Error(up.status);
+    const row = await rowOf(child.session.id);
+    expect(row.playbook_id).toBe(FIX);
+    const boundBy = row.metadata.boundBy as { at: string; phase: string };
+    expect(boundBy).toMatchObject({ rung: "subject", phase: "update" });
+    expect(row.metadata.bindOffered).toEqual(offered);
+    expect(Date.parse(boundBy.at)).toBeGreaterThanOrEqual(
+      Date.parse(offered.at)
+    );
   });
 
   it("the parent's stored waveName answers it: the lane binds the wave with the value, no slot, never the parent's optional branch", async () => {
@@ -641,6 +689,31 @@ describe("a server bind never puts a param in a person's Needs you (E3)", () => 
     expect(row.metadata.params).toMatchObject({ waveName: "loop and typing" });
     expect(row.metadata.params).not.toHaveProperty("branch");
     expect(await paramSlotsOf(child.session.id)).toEqual([]);
+    expect(row.metadata.bindOffered).toBeUndefined();
+  });
+
+  it("a parent's stored value the param refuses (a choice outside its options) is no answer: the lane is OFFERED the playbook, never a bind the follow door refuses", async () => {
+    const parent = await start({
+      templateId: RELEASE,
+      params: { channel: "fast" },
+    });
+    expect((await rowOf(parent.session.id)).playbook_id).toBe(RELEASE);
+    // The stored answer no longer fits (the options changed since).
+    await q(
+      `update focus_sessions set metadata = jsonb_set(metadata, '{params,channel}', '"nightly"') where id = $1`,
+      [parent.session.id]
+    );
+    const child = await start({ parentSessionId: parent.session.id });
+    const row = await rowOf(child.session.id);
+    expect(row.playbook_id).toBeNull();
+    expect(await paramSlotsOf(child.session.id)).toEqual([]);
+    expect(child.binding).toMatch(/^No playbook bound/);
+    expect(child.binding).toContain(`${RELEASE} (Release) with params channel`);
+    expect(row.metadata.bindOffered).toMatchObject({
+      rung: "parent",
+      playbookIds: [RELEASE],
+      needs: ["channel"],
+    });
   });
 
   it("an AGENT's explicit templateId with the param missing is refused, nothing created (E3, unchanged)", async () => {
@@ -685,7 +758,14 @@ describe("a server bind never puts a param in a person's Needs you (E3)", () => 
     expect(up.session.playbookId ?? null).toBeNull();
     expect(up.binding).toContain(CHORE);
     expect(up.binding).toContain("with params chore");
-    expect((await rowOf(res.session.id)).playbook_id).toBeNull();
+    const row = await rowOf(res.session.id);
+    expect(row.playbook_id).toBeNull();
+    expect(row.metadata.bindOffered).toMatchObject({
+      rung: "subject",
+      playbookIds: [CHORE],
+      needs: ["chore"],
+      phase: "update",
+    });
     expect(await paramSlotsOf(res.session.id)).toEqual([]);
   });
 

@@ -12,10 +12,8 @@
  * (a bind at the start is a birth: it enters the first stage),
  * the definition is pinned on a run row. Extra floors here, because nobody
  * asked for this bind:
- *   - every required param is answered from the facts, or the server does not
- *     bind and offers the playbook instead (`answerParamsFromFacts` in the
- *     ladder): a server bind never puts a param in a person's Needs you
- *     (founder decision E3); only a follow the caller asked for owes one;
+ *   - every required param is answered from the facts, or the server offers
+ *     the playbook instead (the rule: `answerParamsFromFacts` in the ladder);
  *   - a playbook that GRANTS capabilities is not bound for the caller (the
  *     follow would file a widening proposal the agent never asked for); the
  *     reply says it fits and how to follow it;
@@ -25,7 +23,11 @@
  *     never inherits its parent's playbook, at the start or later.
  *
  * Every server bind is recorded on `metadata.boundBy` ({rung, reason,
- * playbookId, phase, at}) and said back in ONE reply line (`bindingLine`).
+ * playbookId, phase, at}), every offer on `metadata.bindOffered` ({rung,
+ * reason, playbookIds, needs?, phase, at}, so an operator can read why a
+ * session is unbound), and either is said back in ONE reply line
+ * (`bindingLine`). A later bind does not clear an earlier offer: it is what
+ * the server said then, and the later `boundBy.at` supersedes it.
  */
 import {
   db,
@@ -63,6 +65,8 @@ const logger = createLogger({ module: "bind-on-facts" });
 
 /** Why the server bound this session, on `focus_sessions.metadata`. */
 export const BOUND_BY_METADATA_KEY = "boundBy";
+/** Why the server offered instead of binding, on `focus_sessions.metadata`. */
+export const BIND_OFFERED_METADATA_KEY = "bindOffered";
 /** Stamped once when the late re-resolve ran (d02: once per session). */
 export const BIND_RECHECKED_AT_METADATA_KEY = "bindRecheckedAt";
 
@@ -70,6 +74,16 @@ export interface BoundBy {
   rung: BindingRung;
   reason: string;
   playbookId: string;
+  phase: "start" | "update";
+  at: string;
+}
+
+export interface BindOffered {
+  rung: BindingRung;
+  reason: string;
+  playbookIds: string[];
+  /** Required params no fact answered (an offer of ONE playbook). */
+  needs?: string[];
   phase: "start" | "update";
   at: string;
 }
@@ -157,7 +171,8 @@ export async function loadBindingFacts(input: {
         id: focusSessions.id,
         playbookId: focusSessions.playbookId,
         currentStage: focusSessions.currentStage,
-        metadata: focusSessions.metadata,
+        // Only the stored answers, never the whole metadata bag.
+        params: drizzleSql<unknown>`${focusSessions.metadata} -> ${RUN_PARAMS_METADATA_KEY}::text`,
       })
       .from(focusSessions)
       .where(
@@ -168,9 +183,7 @@ export async function loadBindingFacts(input: {
       )
       .limit(1);
     if (row) {
-      const stored = (row.metadata as Record<string, unknown> | null)?.[
-        RUN_PARAMS_METADATA_KEY
-      ];
+      const stored = row.params;
       parent = {
         id: row.id,
         playbookId: row.playbookId,
@@ -210,17 +223,23 @@ async function grantsCapabilities(
   return granted.length;
 }
 
+/** The ONE writer of this file's binding stamps (`boundBy`, `bindOffered`). */
+async function stampBinding(
+  sessionId: string,
+  patch: Record<string, unknown>
+): Promise<void> {
+  await db
+    .update(focusSessions)
+    .set({ metadata: mergeSessionMetadata(patch) })
+    .where(eq(focusSessions.id, sessionId));
+}
+
 /** Record a bind the caller named (rung 1) — the start door did the bind. */
 export async function stampBoundBy(
   sessionId: string,
   boundBy: BoundBy
 ): Promise<void> {
-  await db
-    .update(focusSessions)
-    .set({
-      metadata: mergeSessionMetadata({ [BOUND_BY_METADATA_KEY]: boundBy }),
-    })
-    .where(eq(focusSessions.id, sessionId));
+  await stampBinding(sessionId, { [BOUND_BY_METADATA_KEY]: boundBy });
 }
 
 /**
@@ -234,6 +253,28 @@ export async function bindOnFacts(
   const decision = resolveBindingRung(situation, pool);
   if (decision.kind === "none") return { decision: "none" };
   if (decision.kind === "offer") {
+    const bindOffered: BindOffered = {
+      rung: decision.rung,
+      reason: decision.reason,
+      playbookIds: decision.candidates.map((c) => c.id),
+      ...(decision.needs ? { needs: decision.needs } : {}),
+      phase: input.phase,
+      at: new Date().toISOString(),
+    };
+    await stampBinding(input.sessionId, {
+      [BIND_OFFERED_METADATA_KEY]: bindOffered,
+    });
+    // Ids and param names only: no title, no param value.
+    logger.info(
+      {
+        sessionId: input.sessionId,
+        rung: bindOffered.rung,
+        playbookIds: bindOffered.playbookIds,
+        needs: bindOffered.needs,
+        phase: input.phase,
+      },
+      "a fact named a playbook the server offers instead of binding"
+    );
     return {
       decision: "offer",
       line: bindingLine({

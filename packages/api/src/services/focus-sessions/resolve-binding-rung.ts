@@ -39,17 +39,8 @@
  *   - a playbook of another space than the session's;
  *   - a playbook that declares a subject kind the session does not have (rungs
  *     3 and 4: binding it would run a subject process with no subject).
- * Required params are answered from FACTS only, then the bind is final
- * ({@link answerParamsFromFacts}, the ONE place, so every server rung and the
- * late re-resolve obey it): the `main red:` title grammar (rung 4), the
- * subject through the run funnel's own fill (`fillParamsFromSubject`: a
- * `from: subject…` param, or the playbook's one entity param), and the
- * parent's stored answers when the parent follows the SAME playbook. A
- * required param no fact answers is never invented and never put in a
- * person's Needs you (founder decision E3, `param-slots.ts`): the server does
- * not bind and OFFERS the playbook instead, naming what to pass. Only a
- * caller who named the playbook (rung 1, `update_session followPlaybookId`)
- * gets the owed slot.
+ * Every bind above answers its required params from facts or becomes an
+ * offer: the rule is stated once, on {@link answerParamsFromFacts}.
  */
 import {
   readSubjectLifecycle,
@@ -228,10 +219,13 @@ export function resolveBindingRung(
  *   3 the parent's stored answers, only when the parent follows THIS playbook
  *     (the same param names mean the same thing; another playbook's do not),
  *     and only for a REQUIRED param still missing (never an optional one).
- * The free title answers nothing: a param that would take it has to declare
- * so (not built). Defaults count, as they do on every run. A required param
- * still missing turns the bind into an OFFER of that playbook that names
- * what to pass, so nothing is lost and nothing is owed by a person (E3).
+ * A value the param refuses (a choice outside its options) answers nothing.
+ * The free title answers nothing. Defaults count, as they do on every run. A
+ * required param still missing turns the bind into an OFFER of that playbook
+ * that names what to pass: the server never invents a value and never puts a
+ * param in a person's Needs you (founder decision E3, `param-slots.ts`). Only
+ * a caller who named the playbook (rung 1, `update_session followPlaybookId`)
+ * gets the owed slot. Every server rung and the late re-resolve pass here.
  */
 function answerParamsFromFacts(
   decision: BindingDecision,
@@ -239,8 +233,9 @@ function answerParamsFromFacts(
   pool: readonly BindingPlaybook[]
 ): BindingDecision {
   if (decision.kind !== "bind") return decision;
-  const playbook = pool.find((p) => p.id === decision.playbookId);
-  const declared = readPlaybookParams(playbook?.params);
+  // The ladder picks only from `pool`.
+  const playbook = pool.find((p) => p.id === decision.playbookId)!;
+  const declared = readPlaybookParams(playbook.params);
   if (declared.length === 0) return decision;
 
   const subject = situation.subject;
@@ -268,6 +263,14 @@ function answerParamsFromFacts(
     const value = fromTitleAndSubject[p.name];
     if (!isAbsentParamValue(value)) answers[p.name] = value;
   }
+  // A fact of the wrong type (a choice outside its options) answers nothing:
+  // the follow door would refuse it, so it is dropped and the param stays open.
+  const dropInvalid = () => {
+    for (const e of validatePlaybookParams(declared, answers).typeErrors) {
+      if (!e.fromDefault) delete answers[e.name];
+    }
+  };
+  dropInvalid();
   // The parent answers ONLY a required param still missing: an optional one
   // it stored (a `branch`, an `agentUserId`) is the parent's own choice and
   // would send the lane to the parent's branch or agent.
@@ -276,16 +279,23 @@ function answerParamsFromFacts(
       answers[p.name] = fromParent[p.name];
     }
   }
+  dropInvalid();
 
-  const { missingRequired } = validatePlaybookParams(declared, answers);
-  if (missingRequired.length > 0) {
-    const named = missingRequired.map((p) => `"${p.name}" (${p.type})`);
+  // Left: required params no fact answers, and a playbook default the follow
+  // door would refuse (a fact cannot fix that one either).
+  const { missingRequired, typeErrors } = validatePlaybookParams(
+    declared,
+    answers
+  );
+  const open = [...missingRequired, ...typeErrors];
+  if (open.length > 0) {
+    const named = open.map((p) => `"${p.name}" (${p.type})`);
     return {
       kind: "offer",
       rung: decision.rung,
       reason: `${decision.reason}, but no fact answers ${named.join(", ")}`,
       candidates: [{ id: decision.playbookId, name: decision.playbookName }],
-      needs: missingRequired.map((p) => p.name),
+      needs: open.map((p) => p.name),
     };
   }
   return Object.keys(answers).length > 0
