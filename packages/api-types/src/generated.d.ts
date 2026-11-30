@@ -64556,6 +64556,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;
+				authBinding?: "per_agent" | "per_entity" | "per_user" | "static" | undefined;
 				config?: Record<string, unknown> | undefined;
 				credentialRef?: string | undefined;
 				description?: string | undefined;
