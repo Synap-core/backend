@@ -452,7 +452,9 @@ export function computeProposalDedupHash(p: {
   ) {
     payload.data = isCreate
       ? createdRecordIdentity(record)
-      : withoutInstallClock(withoutMoveCause(record));
+      : withoutInstallClock(
+          action === "transition" ? withoutMoveCause(record) : record
+        );
   }
   const canonical = {
     workspaceId: p.workspaceId ?? null,

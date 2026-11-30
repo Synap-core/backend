@@ -40,12 +40,13 @@ async function file(
     agent?: string;
     status?: string;
     type?: string;
+    revisions?: unknown[];
   } = {}
 ): Promise<string> {
   const session = opts.session ?? SESSION;
   const { rows } = await h.pg.query<{ id: string }>(
-    `INSERT INTO proposals (workspace_id, target_type, target_id, proposal_type, data, status, agent_user_id, subject_user_id, created_by)
-     VALUES ('w1', 'focus_session', $1, $2, $3, $4, 'agent-a', 'owner-1', 'owner-1') RETURNING id`,
+    `INSERT INTO proposals (workspace_id, target_type, target_id, proposal_type, data, status, agent_user_id, subject_user_id, created_by, revision_history)
+     VALUES ('w1', 'focus_session', $1, $2, $3, $4, 'agent-a', 'owner-1', 'owner-1', $5) RETURNING id`,
     [
       session,
       opts.type ?? "assign_agent",
@@ -55,6 +56,7 @@ async function file(
         data: { id: session, addAgentId: opts.agent ?? AGENT },
       }),
       opts.status ?? "pending",
+      JSON.stringify(opts.revisions ?? []),
     ]
   );
   return rows[0]!.id;
@@ -125,5 +127,34 @@ describe("retireProposalsSatisfiedBy: agent_attached", () => {
     expect(expired).toEqual([twin]);
     expect((await row(approving)).status).toBe("pending");
     expect((await row(twin)).data).not.toHaveProperty("supersededByProposalId");
+  });
+
+  // A hand-off its own agent revised (`by` = the key owner, the agent as
+  // `actingAgentUserId`, as every revise door writes it) is still retired; one
+  // a person revised (no acting agent) is left for that person.
+  it("an agent's own revision does not shield a hand-off; a person's does", async () => {
+    const at = "2026-11-27T00:00:00Z";
+    const revisedByItsAgent = await file({
+      session: "session-5",
+      revisions: [
+        {
+          at,
+          by: "owner-1",
+          actingAgentUserId: "agent-a",
+          before: {},
+          patch: {},
+        },
+      ],
+    });
+    const revisedByPerson = await file({
+      session: "session-5",
+      revisions: [{ at, by: "owner-1", before: {}, patch: {} }],
+    });
+    const expired = await retireProposalsSatisfiedBy(
+      { kind: "agent_attached", sessionId: "session-5", agentId: AGENT },
+      db
+    );
+    expect(expired).toEqual([revisedByItsAgent]);
+    expect((await row(revisedByPerson)).status).toBe("pending");
   });
 });
