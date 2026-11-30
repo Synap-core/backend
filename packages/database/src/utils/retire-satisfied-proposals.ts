@@ -164,7 +164,6 @@ export async function retireProposalsSatisfiedBy(
     to: ProposalStatus.EXPIRED,
     from: UNDECIDED_PROPOSAL_STATUSES,
     ended: plan.ended,
-    cause: plan.cause ?? null,
     set: {
       ...endedByNoPersonSet(),
       updatedAt: new Date(),
@@ -188,12 +187,23 @@ async function planFor(
       const t = fact.transition;
       // Only an entity's move has a retire rule today (see the header).
       if (t.subjectType !== "entity") return null;
+      const [now] = t.facetId
+        ? await executor
+            .select({ status: entityFacets.status })
+            .from(entityFacets)
+            .where(eq(entityFacets.id, t.facetId))
+            .limit(1)
+        : await executor
+            .select({ status: entities.status })
+            .from(entities)
+            .where(eq(entities.id, t.subjectId))
+            .limit(1);
+      if (!now || now.status !== t.to) return null;
       return {
         where: and(
           // A late delivery of a move the thing has since left retires
           // nothing: checked IN the write, so a move committed between a
           // separate read and the write cannot slip past it.
-          stillHolds(t),
           eq(proposals.targetType, "entity"),
           eq(proposals.proposalType, "transition"),
           eq(proposals.targetId, t.subjectId),

@@ -84,9 +84,8 @@ export const retireSatisfiedProposalsReactor: Reactor = {
           to,
           proposalId: typeof d.proposalId === "string" ? d.proposalId : null,
           // Recorded on each expiry as its cause: which move retired it.
-          transitionId:
-            typeof d.transitionId === "string" ? d.transitionId : null,
-          cause: causeOf(d.cause),
+          transitionId: null,
+          cause: null,
         },
       });
       if (expired.length > 0) {
