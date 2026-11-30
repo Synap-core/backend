@@ -1,4 +1,4 @@
--- 0467: a work names the client conversations that worked it (`workedIn`).
+-- 0468: a work names the client conversations that worked it (`workedIn`).
 --
 -- Founder, 30 Nov 2026 (cockpit plan 488556d7, option A): "we store that
 -- session ID of Claude Code, so we use it to show what is connected to the

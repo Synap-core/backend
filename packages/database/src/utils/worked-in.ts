@@ -1,7 +1,7 @@
 /**
  * `workedIn` / `workedInAll` — the client conversations (a Claude Code
  * session, `<harness>:<conversationId>`) that worked an entity a focus session
- * took as its subject. SERVER-DERIVED: migration 0467 (`0467_work_worked_in.sql`)
+ * took as its subject. SERVER-DERIVED: migration 0468 (`0468_work_worked_in.sql`)
  * holds the one derivation, kept fresh by row triggers on `focus_sessions` and
  * `spawned_from` links, and documents the value shape and its empty cases.
  *

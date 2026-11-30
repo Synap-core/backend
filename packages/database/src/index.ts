@@ -284,7 +284,7 @@ export {
   ensureMachineWrittenPropertiesReadOnly,
   type MachineWrittenPropertySlug,
 } from "./utils/machine-written-properties.js";
-// The conversations that worked an entity (migration 0467, server-derived)
+// The conversations that worked an entity (migration 0468, server-derived)
 export {
   WORKED_IN_PROPERTY,
   WORKED_IN_ALL_PROPERTY,

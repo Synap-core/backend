@@ -108,7 +108,7 @@ describe("PropertyValidationService.validateEntityCreateForProposal", () => {
     expect(res.unmodeled.map((u) => u.key)).toEqual(["knowledgeform"]);
   });
 
-  it("keeps the server-derived workedIn keys (0467) and never reports them as unmodeled", async () => {
+  it("keeps the server-derived workedIn keys (0468) and never reports them as unmodeled", async () => {
     vi.spyOn(
       ProfileResolutionService.prototype,
       "getEffectiveProperties"

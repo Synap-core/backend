@@ -1,5 +1,5 @@
 /**
- * A work names the conversations that worked it (`workedIn`, migration 0467)
+ * A work names the conversations that worked it (`workedIn`, migration 0468)
  * — on PGlite, with the REAL migration file (its functions, its triggers and
  * its backfill), the REAL `spawned_from` producer (`recordSessionSpawn`) and
  * the REAL lineage read (`getParentSessionId`), both routed onto the same
@@ -88,8 +88,8 @@ import { recordSessionSpawn, getParentSessionId } from "@synap/database";
 import { parseRunnerClientKey } from "./session-runners.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const M0467 = readFileSync(
-  resolve(HERE, "../../../../database/migrations/0467_work_worked_in.sql"),
+const M0468 = readFileSync(
+  resolve(HERE, "../../../../database/migrations/0468_work_worked_in.sql"),
   "utf8"
 );
 
@@ -163,10 +163,10 @@ beforeAll(async () => {
     CREATE UNIQUE INDEX idx_links_unique_edge
       ON links (from_type, from_id, to_type, to_id, link_type);
   `);
-  await h.client!.exec(M0467);
+  await h.client!.exec(M0468);
 }, 120_000);
 
-describe("workedIn: the conversation a work's sessions ran in (0467)", () => {
+describe("workedIn: the conversation a work's sessions ran in (0468)", () => {
   it("a lead's own conversation names its work", async () => {
     const w = await work();
     await session({ subject: w, clientKey: ck("lead-a") });
@@ -400,7 +400,7 @@ describe("workedIn: the conversation a work's sessions ran in (0467)", () => {
       expect((await props(w)).workedIn).toBe("claude-code:kept");
     } finally {
       // Restore the real function (and re-derive: the backfill runs too).
-      await h.client!.exec(M0467);
+      await h.client!.exec(M0468);
     }
     expect((await props(w)).workedIn).toBe("claude-code:new");
   });
@@ -413,7 +413,7 @@ describe("workedIn: the conversation a work's sessions ran in (0467)", () => {
     await session({ subject: w, clientKey: ck("old") });
     expect(await props(w)).not.toHaveProperty("workedIn");
     // Re-running the migration re-creates the triggers and runs its backfill.
-    await h.client!.exec(M0467);
+    await h.client!.exec(M0468);
     expect((await props(w)).workedIn).toBe("claude-code:old");
   });
 });
