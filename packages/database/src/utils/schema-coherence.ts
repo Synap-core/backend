@@ -2448,6 +2448,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "for_cell",
     addedBy: "0470_session_room_tickets.sql",
   },
+  {
+    table: "realtime_room_tickets",
+    column: "kratos_session_id",
+    addedBy: "0470_session_room_tickets.sql",
+  },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
   // install and every host-module read would fail (42P01).

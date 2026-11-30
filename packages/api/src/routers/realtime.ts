@@ -9,14 +9,17 @@
  * from Hub `POST /realtime/room-ticket` (one person, one document, 60 s, one
  * use; `services/realtime/room-ticket.ts`), naming the cell (`forCell`). It
  * then connects to `/yjs|<room>` with `{ userId, token: ticket }`; every
- * reconnect asks for a new ticket.
+ * reconnect asks for a new ticket. The ticket records this Kratos session:
+ * the realtime sweep drops the socket once the session expires or the person
+ * loses access to the pod (a sign-out before expiry is not seen: the realtime
+ * server holds no Kratos admin access).
  *
  * Refused (FORBIDDEN, `cause.reasonCode`):
  *  - `ROOM_TICKET_AGENT`: an acting agent (its writes are proposals; a room
  *    writes directly);
- *  - `ROOM_TICKET_NOT_A_SESSION`: anything but a person's Kratos session (an
- *    API key: the Hub door; a Synap app's device token: it opens the room
- *    with its own token);
+ *  - `ROOM_TICKET_NOT_A_SESSION`: anything but a person's Kratos session with
+ *    an id (an API key: the Hub door; a Synap app's device token: it opens
+ *    the room with its own token);
  *  - `ROOM_TICKET_CELL_UNDECLARED`: `forCell` is not a `synap` renderer
  *    bundle cell declaring `document.room` (`cellMayOpenRoom`).
  * A document the person cannot read is NOT_FOUND. 60 tickets a minute per
@@ -71,20 +74,37 @@ export const realtimeRouter = router({
           "An agent cannot open a live room: its changes go through proposals."
         );
       }
+      // The socket is bound to this Kratos session: one with no id cannot
+      // be bound, and is refused like any other non-session caller.
+      const kratosSessionId = (
+        ctx.session as { id?: unknown } | null | undefined
+      )?.id;
       if (
         ctx.isHubProtocol ||
         ctx.keyType ||
         !ctx.session ||
         ctx.session.device ||
-        ctx.sessionKind !== "kratos"
+        ctx.sessionKind !== "kratos" ||
+        typeof kratosSessionId !== "string" ||
+        kratosSessionId.length === 0
       ) {
         refuse(
           "ROOM_TICKET_NOT_A_SESSION",
           "This ticket is for a signed-in browser session. An app's connection uses the Hub room-ticket door; the Synap app opens the room with its own token."
         );
       }
+      const sessionExpiry = ctx.session.expires_at
+        ? new Date(ctx.session.expires_at)
+        : null;
       const out = await issueSessionRoomTicket({
         userId: requireUserId(ctx.userId),
+        session: {
+          id: kratosSessionId,
+          expiresAt:
+            sessionExpiry && !Number.isNaN(sessionExpiry.getTime())
+              ? sessionExpiry
+              : null,
+        },
         documentId: input.documentId,
         forCell: input.forCell,
         access: input.access,

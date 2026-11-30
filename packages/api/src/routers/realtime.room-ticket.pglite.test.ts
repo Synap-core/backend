@@ -13,17 +13,25 @@
  *    A stays claimable (rules out "a ticket opens any room of its person");
  *  - REPLAY: a second claim of the same ticket is refused;
  *  - EXPIRY: the ticket lives 60 s; a claim after that is refused;
- *  - the row is a session's: `for_cell` set, no key (the holder check holds);
+ *  - the row is a session's: `for_cell` and the asking Kratos session (id,
+ *    expiry) set, no key (the holder check holds); a Kratos session with no
+ *    id cannot be bound and is refused;
  *  - a READER (viewer of the space) asking edit gets read, and the claim says
  *    read (rules out "a session ticket is edit because a session may write");
  *    an editor asking read gets read;
  *  - a person who cannot read the document: NOT_FOUND, nothing minted;
- *  - the CELL: a `synap` bundle's pod-wide cell declaring `document.room`
- *    passes; refused (ROOM_TICKET_CELL_UNDECLARED, nothing minted) for a cell
- *    declaring nothing, a cell of a non-`synap` bundle, a cell with no bundle,
- *    a space's own cell of the same shape, a retired cell, a cell whose trust
- *    a later define dropped to `generated` (its stored writes kept), a key
- *    that is not a bundle cell's;
+ *  - the CELL, judged by the installed bundle's provenance: a `synap` bundle's
+ *    pod-wide cell whose code is the one in the bundle's installed definition
+ *    and which declares `document.room` there and on its row passes; refused
+ *    (ROOM_TICKET_CELL_UNDECLARED, nothing minted) for a market package's
+ *    cell under the bundle's slug (no such cell in the definition), a bundle
+ *    cell a package re-installed with other code (row and definition differ),
+ *    a cell only an OLDER installed version of the bundle carries, a cell
+ *    whose definition does not declare the room (what every bundle is until
+ *    L1), a cell declaring nothing, a cell of a non-`synap` bundle, a cell
+ *    with no bundle, a space's own cell of the same shape, a retired cell, a
+ *    cell whose trust a later define dropped to `generated`, a key that is
+ *    not a bundle cell's;
  *  - the CALLER: an acting agent (ROOM_TICKET_AGENT), a key (`keyType`), a Hub
  *    caller, a Synap app's device session (ROOM_TICKET_NOT_A_SESSION) are
  *    refused; nothing minted;
@@ -90,9 +98,21 @@ const UNDECLARED = "cell:synap-renderers:board";
 const RETIRED = "cell:synap-renderers:retired";
 const DEMOTED = "cell:synap-renderers:demoted";
 const SPACED = "cell:synap-renderers:spaced";
+const MARKET = "cell:synap-renderers:market"; // a market package's cell
+const HIJACKED = "cell:synap-renderers:hijacked"; // re-installed, other code
+const OLD = "cell:synap-renderers:old"; // only in the N-1 definition
+const UNDECLARED_IN_BUNDLE = "cell:synap-renderers:unwritten";
 const COMMUNITY = "cell:other-pack:document";
 const LOOSE = "cell:loose:document";
 const ROOM = JSON.stringify([{ op: "document.room" }]);
+const ROOM_WRITES = [{ op: "document.room" }];
+
+/** A bundle definition's cell, as `renderer_bundle_versions` stores it. */
+const defCell = (key: string, declares = true) => ({
+  key,
+  code: `code:${key}`,
+  ...(declares ? { writes: ROOM_WRITES } : {}),
+});
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -172,22 +192,61 @@ beforeAll(async () => {
     [DOC_A, DOC_B, EDITOR, WS]
   );
   await q(
-    `insert into renderer_bundles (slug, version, set_sha256, react_version, source, installed_by)
-     values ('synap-renderers','1.0.0','x','19','synap',$1),
-            ('other-pack','1.0.0','x','19','community',$1)`,
+    `insert into renderer_bundles (slug, version, set_sha256, react_version, source, installed_by, content_hash)
+     values ('synap-renderers','1.0.0','x','19','synap',$1,'h-synap-1'),
+            ('other-pack','1.0.0','x','19','community',$1,'h-other-1')`,
     [EDITOR]
   );
+  // The installed definitions (current, and the synap bundle's N-1).
   await q(
-    `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, writes, trust_level)
-     values ($1, null, 'Document', 'frame', 'x', true, $7::jsonb, 'installed'),
-            ($2, null, 'Board', 'frame', 'x', true, null, 'installed'),
-            ($3, null, 'Retired', 'frame', 'x', false, $7::jsonb, 'installed'),
-            ($4, $8, 'Spaced', 'frame', 'x', true, $7::jsonb, 'installed'),
-            ($5, null, 'Community', 'frame', 'x', true, $7::jsonb, 'installed'),
-            ($6, null, 'Loose', 'frame', 'x', true, $7::jsonb, 'installed'),
-            ($9, null, 'Demoted', 'frame', 'x', true, $7::jsonb, 'generated')`,
-    [CELL, UNDECLARED, RETIRED, SPACED, COMMUNITY, LOOSE, ROOM, WS, DEMOTED]
+    `insert into renderer_bundle_versions (slug, version, content_hash, definition)
+     values ('synap-renderers','1.0.0','h-synap-1',$1::jsonb),
+            ('synap-renderers','0.9.0','h-synap-0',$2::jsonb),
+            ('other-pack','1.0.0','h-other-1',$3::jsonb)`,
+    [
+      JSON.stringify({
+        cells: [
+          defCell("document"),
+          defCell("board", false),
+          defCell("retired"),
+          defCell("demoted"),
+          defCell("spaced"),
+          defCell("hijacked"),
+          defCell("unwritten", false),
+        ],
+      }),
+      JSON.stringify({ cells: [defCell("old")] }),
+      JSON.stringify({ cells: [defCell("document")] }),
+    ]
   );
+  // Each row's code is its definition cell's, except the market package's
+  // (no such bundle cell) and the hijacked one (a package re-installed it).
+  const rows: Array<[string, string | null, boolean, string | null, string]> =
+    [
+      [CELL, null, true, ROOM, "installed"],
+      [UNDECLARED, null, true, null, "installed"],
+      [RETIRED, null, false, ROOM, "installed"],
+      [SPACED, WS, true, ROOM, "installed"],
+      [DEMOTED, null, true, ROOM, "generated"],
+      [MARKET, null, true, ROOM, "installed"],
+      [HIJACKED, null, true, ROOM, "installed"],
+      [OLD, null, true, ROOM, "installed"],
+      [UNDECLARED_IN_BUNDLE, null, true, ROOM, "installed"],
+      [COMMUNITY, null, true, ROOM, "installed"],
+      [LOOSE, null, true, ROOM, "installed"],
+    ];
+  for (const [typeKey, workspaceId, active, writes, trust] of rows) {
+    const key = typeKey.split(":")[2]!;
+    const code =
+      typeKey === HIJACKED || typeKey === MARKET
+        ? "code:a market package's own"
+        : `code:${key}`;
+    await q(
+      `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, writes, trust_level)
+       values ($1, $2, $3, 'frame', $4, $5, $6::jsonb, $7)`,
+      [typeKey, workspaceId, key, code, active, writes, trust]
+    );
+  }
 }, 120_000);
 
 describe("realtime.roomTicket: a session's ticket to ONE document's room", () => {
@@ -206,7 +265,9 @@ describe("realtime.roomTicket: a session's ticket to ONE document's room", () =>
     const db = h.db as never;
     // Another document: refused, and the ticket still opens its own.
     await expect(claimRoomTicket(db, out.ticket, DOC_B)).resolves.toBeNull();
-    await expect(claimRoomTicket(db, out.ticket, DOC_A)).resolves.toEqual({
+    await expect(
+      claimRoomTicket(db, out.ticket, DOC_A)
+    ).resolves.toMatchObject({
       userId: EDITOR,
       access: "edit",
       apiKeyId: null,
@@ -215,14 +276,34 @@ describe("realtime.roomTicket: a session's ticket to ONE document's room", () =>
     await expect(claimRoomTicket(db, out.ticket, DOC_A)).resolves.toBeNull();
   });
 
-  it("the row is a session's: its cell, no key", async () => {
+  it("the row is a session's: its cell and the asking Kratos session, no key", async () => {
     const before = await ticketCount();
-    await session(EDITOR).roomTicket({ documentId: DOC_A, forCell: CELL });
+    const kratosSessionId = randomUUID();
+    const expiresAt = new Date(Date.now() + 86_400_000);
+    const out = await session(EDITOR, {
+      session: {
+        id: kratosSessionId,
+        active: true,
+        expires_at: expiresAt.toISOString(),
+        identity: { id: EDITOR, traits: { email: "e@x.test" } },
+      },
+    }).roomTicket({ documentId: DOC_A, forCell: CELL });
     expect(await ticketCount()).toBe(before + 1);
+    // The claim the gate makes hands the socket its session to be bound to.
+    await expect(
+      claimRoomTicket(h.db as never, out.ticket, DOC_A)
+    ).resolves.toEqual({
+      userId: EDITOR,
+      access: "edit",
+      apiKeyId: null,
+      kratosSessionId,
+      sessionExpiresAt: expiresAt,
+    });
     const { rows } = await q<{ api_key_id: string | null; for_cell: string }>(
-      `select api_key_id, for_cell from realtime_room_tickets order by created_at desc limit 1`
+      `select api_key_id, for_cell from realtime_room_tickets where kratos_session_id = $1`,
+      [kratosSessionId]
     );
-    expect(rows[0]).toEqual({ api_key_id: null, for_cell: CELL });
+    expect(rows).toEqual([{ api_key_id: null, for_cell: CELL }]);
   });
 
   it("expires 60 s after it is made", async () => {
@@ -278,6 +359,10 @@ describe("realtime.roomTicket: a session's ticket to ONE document's room", () =>
   it("only a synap bundle's pod-wide cell declaring document.room", async () => {
     const before = await ticketCount();
     for (const forCell of [
+      MARKET,
+      HIJACKED,
+      OLD,
+      UNDECLARED_IN_BUNDLE,
       UNDECLARED,
       RETIRED,
       DEMOTED,
@@ -310,6 +395,17 @@ describe("realtime.roomTicket: a session's ticket to ONE document's room", () =>
     ).toBe("ROOM_TICKET_NOT_A_SESSION");
     expect(
       await refusal(session(EDITOR, { isHubProtocol: true }).roomTicket(ask))
+    ).toBe("ROOM_TICKET_NOT_A_SESSION");
+    // A Kratos session with no id: its socket could not be bound.
+    expect(
+      await refusal(
+        session(EDITOR, {
+          session: {
+            active: true,
+            identity: { id: EDITOR, traits: { email: "e@x.test" } },
+          },
+        }).roomTicket(ask)
+      )
     ).toBe("ROOM_TICKET_NOT_A_SESSION");
     expect(
       await refusal(

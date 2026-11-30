@@ -15,7 +15,9 @@
  *
  * 0470: pod admin, signed in with the Kratos cookie and holding no token in
  * its page, asks for the same ticket through its session for ONE cell that
- * declares the `document.room` write (`forCell`, no `apiKeyId`).
+ * declares the `document.room` write (`forCell` + `kratosSessionId`, no
+ * `apiKeyId`); the socket then lives no longer than that session and its
+ * person's access to the pod.
  */
 import { pgTable, text, timestamp, uuid, index } from "drizzle-orm/pg-core";
 
@@ -47,6 +49,18 @@ export const realtimeRoomTickets = pgTable(
      * app's key ticket.
      */
     forCell: text("for_cell"),
+    /**
+     * 0470: the Kratos session that asked for a session ticket. Its socket is
+     * bound to it: the realtime ticket sweep drops the socket once the
+     * session has expired (`sessionExpiresAt`) or its person no longer holds
+     * access to the pod. Set exactly when `forCell` is.
+     */
+    kratosSessionId: text("kratos_session_id"),
+    /** 0470: when that Kratos session expires (NULL: Kratos said nothing). */
+    sessionExpiresAt: timestamp("session_expires_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     expiresAt: timestamp("expires_at", {
       mode: "date",
       withTimezone: true,

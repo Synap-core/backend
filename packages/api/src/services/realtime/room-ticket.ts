@@ -37,22 +37,19 @@
  * the same row and the same rules: one person, one document, 60 s, one use,
  * the access decided here from the person's own floor (a session carries no
  * grant) and lowered again by the gate. `issueSessionRoomTicket` refuses
- * first unless that cell may hold a live room (`cellMayOpenRoom`).
+ * first unless that cell may hold a live room (`cellMayOpenRoom`, judged by
+ * the installed `synap` bundle's own definition). The ticket records the
+ * Kratos session that asked, and the realtime sweep drops the socket once
+ * that session expires or its person loses access to the pod.
  */
 import {
-  and,
   db,
+  drizzleSql,
   eq,
   getRequestGrant,
-  isNull,
   type KeyGrant,
 } from "@synap/database";
-import {
-  documents,
-  rendererBundles,
-  views,
-  widgetDefinitions,
-} from "@synap/database/schema";
+import { documents, views } from "@synap/database/schema";
 import {
   mintRoomTicket,
   type RoomTicketHolder,
@@ -60,12 +57,14 @@ import {
 import { getViewCategory } from "@synap-core/types/views";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
+import { rowsOf } from "../../utils/execute-rows.js";
 
 export type RoomTicketAccess = "read" | "edit";
 
 /**
  * `apiKeyId`: the connection key asking (the socket lives no longer than it);
- * or `forCell`: the cell a signed-in session asks for (0470). Exactly one.
+ * or `forCell` + `session`: the cell a signed-in Kratos session asks for and
+ * that session (0470). Exactly one.
  */
 export type RoomTicketRequest = {
   userId: string;
@@ -158,7 +157,9 @@ export async function issueRoomTicket(
     userId: req.userId,
     documentId: doc.id,
     access,
-    ...(req.apiKeyId ? { apiKeyId: req.apiKeyId } : { forCell: req.forCell! }),
+    ...(req.apiKeyId
+      ? { apiKeyId: req.apiKeyId }
+      : { forCell: req.forCell!, session: req.session! }),
   });
   return {
     ok: true,
@@ -174,7 +175,7 @@ export async function issueRoomTicket(
 /**
  * The write a cell declares to be handed a document's live room by its host
  * (design 03ceae14 §2, bridge contract v5). Matched against the cell's stored
- * declaration (`widget_definitions.writes`) as stored.
+ * declaration (`widget_definitions.writes`) and its bundle definition's.
  */
 export const DOCUMENT_ROOM_OP = "document.room";
 
@@ -184,7 +185,7 @@ const BUNDLE_CELL_TYPE_KEY = /^cell:([^:]+):(.+)$/;
 /** Bundles from this catalog source may declare `document.room` (v1). */
 const ROOM_BUNDLE_SOURCE = "synap";
 
-/** Does a stored declaration (`widget_definitions.writes`) name the room? */
+/** Does a declaration (a cell row's `writes`, a bundle cell's) name the room? */
 export function declaresDocumentRoom(stored: unknown): boolean {
   return (
     Array.isArray(stored) &&
@@ -201,39 +202,65 @@ export function declaresDocumentRoom(stored: unknown): boolean {
  * May a frame of this cell type be handed a document's live room? A room
  * write is direct, not a proposal (the threat model of design 03ceae14 §2),
  * so in v1 only a cell of an installed renderer bundle from the `synap`
- * source may: the pod-wide, active cell `cell:<slug>:<key>` declares
- * `document.room`, still holds the trust its install gave it (`installed`: a
- * later define over the same key that omits `writes` keeps the stored
- * declaration but drops the trust to `generated`), and the bundle `<slug>`
- * came from source `synap`. A space's own cell of the same key never counts.
+ * source may, judged by the bundle's own PROVENANCE, never by the key's
+ * shape: a market package installs its cells under the same
+ * `cell:<package slug>:<cell key>` pattern (`packageCellTypeKey`), also with
+ * trust `installed`, so a package named like a bundle could take over a
+ * bundle cell's row. The cell passes only when
+ *   - its pod-wide, active row (`cell:<slug>:<key>`, trust `installed`)
+ *     declares `document.room` and
+ *   - the INSTALLED definition of the renderer bundle `<slug>` from source
+ *     `synap` (`renderer_bundles` at its version, the
+ *     `renderer_bundle_versions` row with the same content hash: the signed
+ *     definition the pod re-hashed at install) holds a cell `<key>` whose code
+ *     is exactly the row's source and which declares `document.room` too.
+ * A space's own cell of the same key never counts. Until the bundle contract
+ * carries cell declarations (L1), no installed bundle declares the room and
+ * every ask is refused: the door fails closed.
+ *
+ * Cost: the definition's `cells` are read from the stored bundle definition
+ * (one jsonb value, host modules included) on every ask; the asks are
+ * bounded by the door's budget (60 a minute per person).
  */
 export async function cellMayOpenRoom(typeKey: string): Promise<boolean> {
   const match = BUNDLE_CELL_TYPE_KEY.exec(typeKey);
   if (!match) return false;
-  const [cell] = await db
-    .select({ writes: widgetDefinitions.writes })
-    .from(widgetDefinitions)
-    .where(
-      and(
-        eq(widgetDefinitions.typeKey, typeKey),
-        isNull(widgetDefinitions.workspaceId),
-        eq(widgetDefinitions.isActive, true),
-        eq(widgetDefinitions.trustLevel, "installed")
-      )
-    )
-    .limit(1);
-  if (!cell || !declaresDocumentRoom(cell.writes)) return false;
-  const [bundle] = await db
-    .select({ source: rendererBundles.source })
-    .from(rendererBundles)
-    .where(eq(rendererBundles.slug, match[1]!))
-    .limit(1);
-  return bundle?.source === ROOM_BUNDLE_SOURCE;
+  const [slug, cellKey] = [match[1]!, match[2]!];
+  const rows = rowsOf<{ cell_writes: unknown; bundle_writes: unknown }>(
+    await db.execute(drizzleSql`
+      SELECT w.writes AS cell_writes, c.value -> 'writes' AS bundle_writes
+      FROM widget_definitions w
+      JOIN renderer_bundles b
+        ON b.slug = ${slug} AND b.source = ${ROOM_BUNDLE_SOURCE}
+      JOIN renderer_bundle_versions v
+        ON v.slug = b.slug AND v.version = b.version
+       AND v.content_hash = b.content_hash
+      CROSS JOIN LATERAL jsonb_array_elements(
+        CASE WHEN jsonb_typeof(v.definition -> 'cells') = 'array'
+             THEN v.definition -> 'cells' ELSE '[]'::jsonb END
+      ) AS c
+      WHERE w.type_key = ${typeKey}
+        AND w.workspace_id IS NULL
+        AND w.is_active = true
+        AND w.trust_level = 'installed'
+        AND c.value ->> 'key' = ${cellKey}
+        AND c.value ->> 'code' = w.renderer_source
+      LIMIT 1
+    `)
+  );
+  const [row] = rows;
+  return (
+    !!row &&
+    declaresDocumentRoom(row.cell_writes) &&
+    declaresDocumentRoom(row.bundle_writes)
+  );
 }
 
 export interface SessionRoomTicketRequest {
   /** The signed-in person (a Kratos session: no key, no grant). */
   userId: string;
+  /** The Kratos session asking: the room's socket is bound to it. */
+  session: { id: string; expiresAt: Date | null };
   documentId: string;
   /** The cell type key of the frame the host relays the room to. */
   forCell: string;
@@ -263,5 +290,6 @@ export async function issueSessionRoomTicket(
     mayWrite: true,
     access: req.access,
     forCell: req.forCell,
+    session: req.session,
   });
 }
