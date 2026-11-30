@@ -388,9 +388,10 @@ export type WorkGraphPlaybookMatch = "session" | "goal";
  * fields (`@synap-core/headless/work-graph` `WorkGraphNodeInput`, the browser
  * work map, the session packet's siblings). The read still builds the full
  * node (its next move, holder and PR facts need those fields); only the
- * tRPC wire is narrowed. Hub REST forwards the full node (a pod app reads
- * `stages`, `expectedOutputs`, `criteria` and `metadata` from it); MCP has
- * its own lean projection.
+ * tRPC wire is narrowed. Hub REST sends its own node (`toWorkGraphHubNode`:
+ * a pod app reads `stages`, `expectedOutputs`, `criteria` and
+ * `metadata.runTurns` from it), the whole row with `detail=full`; MCP has its
+ * own lean projection.
  *
  * Every node field is CLASSIFIED below, kept or left off, so a new field
  * stops the build until someone decides which (`_appNodeClassified`).
@@ -472,6 +473,122 @@ export function toWorkGraphAppNode(node: WorkGraphNode): WorkGraphAppNode {
   return out as WorkGraphAppNode;
 }
 
+/**
+ * THE HUB NODE — what Hub REST `GET /focus-sessions/graph` sends per node by
+ * default (`detail=lean`; `detail=full` sends the whole row, as MCP
+ * `synap_get_work_graph` `detail: "full"` does). A pod app reads the graph
+ * through the SDK (`workGraph()`, `PodWorkGraphNode extends PodFocusSession`):
+ * the app node's fields, the identity fields `PodFocusSession` types, and the
+ * session's own copy of its method (`stages`, `criteria`), its slots
+ * (`expectedOutputs`) and its run cost (`metadata.runTurns`), which a pod
+ * app's Runs and Operations views read to place a run on its steps. So the
+ * lean node keeps every one of those, and leaves off only:
+ *   - the row fields no reader takes from a graph node
+ *     (`WORK_GRAPH_HUB_NODE_LEFT_OFF`);
+ *   - inside the kept JSON, what no reader takes from a graph node: a slot's
+ *     answer and its evidence (`WORK_GRAPH_HUB_SLOT_LEFT_OFF`; the session
+ *     read `GET /focus-sessions/:id` carries them), a criterion's `check` (its
+ *     kind stays on the stage's copy), and every `metadata` key but `runTurns`.
+ *
+ * Every node field is CLASSIFIED, kept or left off, so a new field stops the
+ * build until someone decides which (`_hubNodeClassified`).
+ */
+export const WORK_GRAPH_HUB_NODE_FIELDS = [
+  ...WORK_GRAPH_APP_NODE_FIELDS,
+  "userId",
+  "correlationId",
+  "templateId",
+  "channelId",
+  "agentIds",
+  "createdAt",
+  "triage",
+  "stages",
+  "expectedOutputs",
+  "criteria",
+  "metadata",
+] as const satisfies ReadonlyArray<keyof WorkGraphNode>;
+
+/** Left off the lean Hub node: read by the graph itself, or by a session read, never from a graph node. */
+const WORK_GRAPH_HUB_NODE_LEFT_OFF = [
+  "stageHistory",
+  "verificationReport",
+  "verdict",
+  "participants",
+  "origin",
+  "oneLivePerSubject",
+] as const satisfies ReadonlyArray<keyof WorkGraphNode>;
+type _HubNodeClassified =
+  Exclude<
+    keyof WorkGraphNode,
+    | (typeof WORK_GRAPH_HUB_NODE_FIELDS)[number]
+    | (typeof WORK_GRAPH_HUB_NODE_LEFT_OFF)[number]
+  > extends never
+    ? true
+    : never;
+const _hubNodeClassified: _HubNodeClassified = true;
+void _hubNodeClassified;
+
+/** The slot keys the lean Hub node leaves off: the answer and the evidence that filled it. */
+export const WORK_GRAPH_HUB_SLOT_LEFT_OFF = [
+  "answer",
+  "answerHistory",
+  "satisfiedByEvidence",
+] as const;
+
+/** The `metadata` keys the lean Hub node keeps. */
+export const WORK_GRAPH_HUB_METADATA_KEPT = ["runTurns"] as const;
+
+/** Hub REST's `detail`: `lean` (the default) or `full` (the whole row). */
+export const WORK_GRAPH_HUB_DETAILS = ["lean", "full"] as const;
+export type WorkGraphHubDetail = (typeof WORK_GRAPH_HUB_DETAILS)[number];
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+/** Each object of a JSON list without `keys`; anything else as it is. */
+function withoutKeys(list: unknown, keys: readonly string[]): unknown {
+  if (!Array.isArray(list)) return list;
+  return list.map((item) => {
+    if (!isRecord(item)) return item;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(item)) {
+      if (!keys.includes(k)) out[k] = v;
+    }
+    return out;
+  });
+}
+
+/**
+ * One node as the Hub door sends it by default (see
+ * {@link WORK_GRAPH_HUB_NODE_FIELDS}); `GET /focus-sessions?detail=lean` sends
+ * each list row the same way, so a pod app reads one session shape.
+ */
+export function toWorkGraphHubNode(
+  node: Readonly<Partial<Record<keyof WorkGraphNode, unknown>>>
+): Record<(typeof WORK_GRAPH_HUB_NODE_FIELDS)[number], unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of WORK_GRAPH_HUB_NODE_FIELDS) {
+    if (key in node) out[key] = node[key];
+  }
+  if ("expectedOutputs" in out) {
+    out.expectedOutputs = withoutKeys(
+      out.expectedOutputs,
+      WORK_GRAPH_HUB_SLOT_LEFT_OFF
+    );
+  }
+  if ("criteria" in out) out.criteria = withoutKeys(out.criteria, ["check"]);
+  if (isRecord(out.metadata)) {
+    const metadata = out.metadata;
+    const kept: Record<string, unknown> = {};
+    for (const key of WORK_GRAPH_HUB_METADATA_KEPT) {
+      if (key in metadata) kept[key] = metadata[key];
+    }
+    out.metadata = kept;
+  }
+  return out as Record<(typeof WORK_GRAPH_HUB_NODE_FIELDS)[number], unknown>;
+}
+
 export interface WorkGraph {
   nodes: WorkGraphNode[];
   edges: WorkGraphEdge[];
@@ -500,8 +617,8 @@ export interface BuildWorkGraphInput {
    * Population of the WINDOW (far ends are any kind). ABSENT = the default
    * window: every kind EXCEPT the sessions an automation opened
    * (`notAutomationSessionWhere`, decision 90897bca, 27 Nov 2026; before it,
-   * 26 Nov, only the closed ones: one automation closing ~2,000 runs a day
-   * buried the map's other work under the ceiling). Named explicitly, `all`
+   * 26 Nov, only the closed ones: one automation's closed runs buried the
+   * map's other work under the ceiling). Named explicitly, `all`
    * included, the window keeps them, and so does a `subjectEntityId` (one
    * thing's workers' runs).
    */

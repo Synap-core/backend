@@ -29,6 +29,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   channels,
+  chatTurns,
+  events,
   focusSessions,
   playbookRuns,
   messages,
@@ -168,8 +170,11 @@ const statusOf = async (id: string) =>
 
 beforeAll(async () => {
   for (const t of [
-    // A room post is activity (founder Q14): the reaper reads the room.
+    // Its agent's work is activity (founder Q14): the reaper reads the
+    // needs-you Working clock (room posts, turns, proposals, events).
     channels,
+    chatTurns,
+    events,
     focusSessions,
     playbookRuns,
     messages,
@@ -270,8 +275,10 @@ describe("the playbook run reaper's window follows who holds the run", () => {
  * its lead's conversation, so its session is bound to NO client key
  * (`decideNewSessionClientKey`). The reaper read that as the pod's own AI and
  * failed the lane after 2 hours, while its agent posted in its room every
- * 20 minutes (a room post never moves `updatedAt`). Room activity is now
- * liveness, and an agent-held run with no client key goes stale, never failed.
+ * 20 minutes (a room post never moves `updatedAt`). Its agent's work is now
+ * liveness, read by the needs-you rule's Working clock
+ * (`sessionLastAgentWorkSql`, W0-g: one definition of agent activity), and an
+ * agent-held run with no client key goes stale, never failed.
  * A dead automation run keeps today's verdict: it carries the same
  * `startedByAgentId` stamp and no client key, but the IS holds its run.
  */
@@ -313,7 +320,7 @@ describe("agent lanes with no client key and room activity (finding c573d32d)", 
     expect(closed).toEqual([]);
   });
 
-  it("room activity counts on both windows: an IS run and a day-old lane whose own room heard a person or an agent are spared", async () => {
+  it("its agent's room post counts on both windows: an IS run and a day-old lane are spared", async () => {
     const isRun = await run({
       executor: "is-agent",
       holder: "synap_ai",
@@ -327,7 +334,7 @@ describe("agent lanes with no client key and room activity (finding c573d32d)", 
       startedHours: 25,
       idleHours: 25,
     });
-    await post(dayOldLane.room, 30, { authorType: "human" });
+    await post(dayOldLane.room, 30, { authorType: "ai_agent" });
     await handlePlaybookRunReaper();
     expect(await statusOf(isRun.run)).toBe("running");
     expect(await statusOf(dayOldLane.run)).toBe("running");
@@ -335,7 +342,7 @@ describe("agent lanes with no client key and room activity (finding c573d32d)", 
     expect(closed).toEqual([]);
   });
 
-  it("a dead automation run is still failed: its stamp, a pod notice, another session's post and a borrowed room keep nothing alive", async () => {
+  it("a dead automation run is still failed: its stamp, a pod notice, a person's post and another session's post keep nothing alive", async () => {
     const automation = await run({
       executor: "is-agent",
       holder: "synap_ai",
@@ -345,9 +352,10 @@ describe("agent lanes with no client key and room activity (finding c573d32d)", 
       startedHours: 3,
       idleHours: 3,
     });
-    // The pod's own notice and a coordination post from another session,
-    // both 30 minutes ago in its own room.
+    // The pod's own notice, a person's post (not agent evidence) and a
+    // coordination post from another session, all 30 minutes ago in its room.
     await post(automation.room, 30, { authorType: "bot" });
+    await post(automation.room, 30, { authorType: "human" });
     await post(automation.room, 30, {
       authorType: "ai_agent",
       metadata: {
@@ -360,15 +368,6 @@ describe("agent lanes with no client key and room activity (finding c573d32d)", 
         },
       },
     });
-    // An agent post 30 minutes ago in a channel that is another session's room.
-    const borrowed = await run({
-      executor: "is-agent",
-      holder: "synap_ai",
-      startedHours: 3,
-      idleHours: 3,
-      borrowedRoom: true,
-    });
-    await post(borrowed.room, 30, { authorType: "ai_agent" });
     // A post older than the window.
     const old = await run({
       executor: "is-agent",
@@ -379,10 +378,7 @@ describe("agent lanes with no client key and room activity (finding c573d32d)", 
     await post(old.room, 150, { authorType: "ai_agent" });
     await handlePlaybookRunReaper();
     expect(await statusOf(automation.run)).toBe("failed");
-    expect(await statusOf(borrowed.run)).toBe("failed");
     expect(await statusOf(old.run)).toBe("failed");
-    expect([...closed].sort()).toEqual(
-      [automation.sess, borrowed.sess, old.sess].sort()
-    );
+    expect([...closed].sort()).toEqual([automation.sess, old.sess].sort());
   });
 });

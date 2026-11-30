@@ -91,7 +91,7 @@ import { computerHref } from "../../../lib/console-nav";
 import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
-import { AdvancedPanel } from "../../_lib/object/advanced-panel";
+import { AdminAdvancedPanel } from "../../_lib/object/advanced-panel";
 import { toneMarkClass } from "../../_lib/tone";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred-writes";
@@ -152,10 +152,14 @@ import {
   graphRecords,
   proposedEntityMedia,
   proposedRecord,
+  recordHasContent,
+  surfaceCreateRecord,
+  withoutSelfRefs,
   type ProposedRecord,
   type ResolvedRef,
 } from "./proposal-record-model";
 import {
+  landedOnlySubject,
   reasonMark,
   reviewReadsWide,
   undoMark,
@@ -164,6 +168,14 @@ import {
   aboutObject,
 } from "./proposal-review-model";
 import { MadeSection } from "./MadeSection";
+import { StatusMoveRow } from "./StatusMoveRow";
+import { SessionUpdateView } from "./SessionUpdateView";
+import {
+  SESSION_UPDATE_KEYS,
+  sessionUpdateView,
+  type SessionName,
+} from "./session-update-model";
+import { MOVE_SAYS_REASON, statusMoveView } from "./status-move-model";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
@@ -448,8 +460,14 @@ function Outcome({
   status,
   ended,
   left = [],
+  open = null,
 }: {
   status: string;
+  /**
+   * The one object it changed, when the header already names it: its door
+   * sits here instead of a "What it made" row repeating the name.
+   */
+  open?: { kind: string; id: string } | null;
   /** Why a withdrawn or expired request ended, and who (`proposalEndLine`). */
   ended?: ProposalEndLine | null;
   /** What a failed plan applied and could not roll back (`proposalItemsLeft`). */
@@ -476,8 +494,20 @@ function Outcome({
         {ended && left.length > 0 ? (
           <LeftInPlace items={left} />
         ) : (
-          <span className="text-[13px] leading-relaxed text-foreground/70">
+          <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-relaxed text-foreground/70">
             {t(o.messageKey)}
+            {open && (
+              <span data-outcome-open={open.id}>
+                <ExitLink
+                  exit={openIn({
+                    kind: "object",
+                    objectKind: open.kind,
+                    id: open.id,
+                  })}
+                  label={resolveActionLabel("open", "imperative")}
+                />
+              </span>
+            )}
           </span>
         )}
         {/* Where the decision is kept, said once it is made (it left the
@@ -1082,39 +1112,6 @@ export function ProposalReviewBody({
   const edges = graphItems.flatMap((item) =>
     item.shape === "edge" ? [item.edge] : []
   );
-  const records: ProposedRecord[] =
-    appConnect || docChanges || deferredWrites || toolRun
-      ? []
-      : graph
-        ? reviewGraph
-          ? graphItems.flatMap((item) =>
-              item.shape === "record" ? [item.record] : []
-            )
-          : graphRecords(payload, defs.definitionsFor)
-        : turnsOn
-          ? turnOnRecords(turnsOn)
-          : (() => {
-              const record = proposedRecord({
-                changes: (
-                  p.review as { changes?: readonly ProposalChangeInput[] }
-                ).changes,
-                action,
-                targetName: p.targetName ? String(p.targetName) : null,
-                kind:
-                  p.targetType === "entity"
-                    ? defs.targetKind
-                    : p.targetType
-                      ? String(p.targetType)
-                      : null,
-                // A facet's entity is read for its noun, not its fields.
-                definitions:
-                  createKind || p.targetType === "entity"
-                    ? defs.definitions
-                    : undefined,
-                objectRefs,
-              });
-              return record ? [record] : [];
-            })();
   // An entity create carrying an upload: the reviewer sees the image itself.
   const recordMedia =
     !graph && action === "create" && p.targetType === "entity"
@@ -1126,6 +1123,86 @@ export function ProposalReviewBody({
         (payload as { properties?: Record<string, unknown> | null }).properties
       )
     : undefined;
+  // A surface create carrying its body's text is read as the document it
+  // makes, not as its request's plumbing.
+  const surfaceDraft =
+    !graph && p.targetType === "surface" && action === "create"
+      ? surfaceCreateRecord(
+          payload,
+          proposalSubjectKind({ targetType: "surface" }, payload)
+        )
+      : null;
+  // A lifecycle move as the pod resolved it: from → to, in the kind's words.
+  const move = statusMoveView(
+    (p as { statusMove?: unknown }).statusMove ?? null
+  );
+  const drafted: ProposedRecord[] =
+    appConnect || docChanges || deferredWrites || toolRun || move
+      ? []
+      : surfaceDraft
+        ? [surfaceDraft]
+        : graph
+          ? reviewGraph
+            ? graphItems.flatMap((item) =>
+                item.shape === "record" ? [item.record] : []
+              )
+            : graphRecords(payload, defs.definitionsFor)
+          : turnsOn
+            ? turnOnRecords(turnsOn)
+            : (() => {
+                const record = proposedRecord({
+                  changes: (
+                    p.review as { changes?: readonly ProposalChangeInput[] }
+                  ).changes,
+                  action,
+                  targetName: p.targetName ? String(p.targetName) : null,
+                  kind:
+                    p.targetType === "entity"
+                      ? defs.targetKind
+                      : p.targetType
+                        ? String(p.targetType)
+                        : null,
+                  // A facet's entity is read for its noun, not its fields.
+                  definitions:
+                    createKind || p.targetType === "entity"
+                      ? defs.definitions
+                      : undefined,
+                  objectRefs,
+                });
+                return record ? [record] : [];
+              })();
+  /* ONE object is drawn on the page's own surface, never a card inside the
+     card (page-grammar §8; founder, 29 Nov 2026): the header names it and
+     draws its kind, so it loses its box and heading, and a field that only
+     points back at it is dropped. Several objects keep one section each. */
+  const singleObject = !graph && drafted.length === 1;
+  /* A session update read as what it changes on the session (its step, the
+     outputs it marks done, the outputs and criteria it adds or rewrites),
+     never "ExpectedOutputs" as a raw array; the fields it does not own stay
+     plain fields below it. */
+  const sessionUpdate =
+    p.targetType === "focus_session" && action === "update"
+      ? sessionUpdateView(payload, (p as { before?: unknown }).before ?? null, {
+          stage: (p as { sessionStage?: SessionName }).sessionStage,
+          outputs: (p as { sessionOutputs?: SessionName[] }).sessionOutputs,
+        })
+      : null;
+  const records: ProposedRecord[] = singleObject
+    ? drafted
+        .map((r) => withoutSelfRefs(r, p.targetId ?? null))
+        // An upload alone is still something to see.
+        .map((r) =>
+          sessionUpdate
+            ? {
+                ...r,
+                fields: r.fields.filter(
+                  (f) => !SESSION_UPDATE_KEYS.has(f.key.split(".")[0] ?? "")
+                ),
+              }
+            : r
+        )
+        .filter((r) => recordHasContent(r) || !!recordMedia)
+    : drafted;
 
   /* The twin(s) the pod's duplicate door found, read with the ONE derivation.
      `duplicateCheck` rides the TOP of the stored payload (`p.data`), beside
@@ -1237,7 +1314,17 @@ export function ProposalReviewBody({
     governanceReason: p.governanceReason,
     reasoning: p.review.reasoning,
   });
-  const reason = reasonMark(p.governanceReason);
+  const governanceReason = reasonMark(p.governanceReason);
+  /* A move's pills already say what "Closes it" / "Reopens it" said: the
+     reason's sentence sits behind the pill, never a second mark. */
+  const moveSays =
+    move && p.governanceReason && MOVE_SAYS_REASON.has(p.governanceReason)
+      ? governanceReason
+      : null;
+  const reason = moveSays ? null : governanceReason;
+  /* Applied, and it landed only the object the header names: no "What it
+     made" section repeating it; the outcome carries its one door. */
+  const madeSubject = landedOnlySubject(p.landed, p.targetId ?? null);
   const reasonComputer = askingComputer(p);
   const undo = undoMark(p.revertable);
 
@@ -1356,6 +1443,11 @@ export function ProposalReviewBody({
                       locale
                     )}
                     left={proposalItemsLeft(p.data)}
+                    open={
+                      madeSubject
+                        ? { kind: madeSubject.openKind, id: madeSubject.id }
+                        : null
+                    }
                   />
                   {afterDecision}
                 </>
@@ -1367,7 +1459,7 @@ export function ProposalReviewBody({
           <>
             {/* The ONE Advanced: ids and the raw request, collapsed, last —
                 the reader decides on the change, not on the JSON. */}
-            <AdvancedPanel
+            <AdminAdvancedPanel
               ids={[
                 { label: pt("advanced.proposalId"), value: p.id },
                 {
@@ -1383,7 +1475,7 @@ export function ProposalReviewBody({
           </>
         }
       >
-        <MadeSection landed={p.landed} />
+        {!madeSubject && <MadeSection landed={p.landed} />}
         {about && (
           <UpdatedDoor
             updated={about}
@@ -1392,6 +1484,7 @@ export function ProposalReviewBody({
         )}
 
         {/* The change first. */}
+        {sessionUpdate && <SessionUpdateView view={sessionUpdate} />}
         {appConnect ? (
           <Section label={pt("review.asksFor")}>
             {/* The ONE access sentence: what approving lets it do, as its
@@ -1426,6 +1519,8 @@ export function ProposalReviewBody({
               fallback={<DocumentChanges changes={docChanges} />}
             />
           </Section>
+        ) : move ? (
+          <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
         ) : toolRun ? (
           <>
             <ToolRunArguments
@@ -1469,6 +1564,7 @@ export function ProposalReviewBody({
                       record={record}
                       media={recordMedia}
                       mediaAlt={recordMediaAlt}
+                      inline={singleObject}
                     >
                       {twinsUnderCard && (
                         <div className="border-t border-foreground/[0.06] pt-3">

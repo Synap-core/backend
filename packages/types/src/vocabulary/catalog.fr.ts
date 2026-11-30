@@ -205,6 +205,14 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.sensor.other": "Capteurs",
   "kind.other.one": "Autre",
   "kind.other.other": "Autres",
+  "kind.role.one": "Rôle",
+  "kind.role.other": "Rôles",
+  "kind.installation.one": "Installation",
+  "kind.installation.other": "Installations",
+  "kind.preference.one": "Préférence",
+  "kind.preference.other": "Préférences",
+  "kind.agent_skill.one": "Compétence",
+  "kind.agent_skill.other": "Compétences",
   // ── Verbs: `action.<token>.imperative` (infinitive) / `.past` (masculine
   // participle, D4) / `.progressive` / `.present` ──
   "action.create.imperative": "Créer",
@@ -761,6 +769,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Les membres {objG, select, f {{objV, select, yes {de l’{obj}} other {de la {obj}}}} m {{objV, select, yes {de l’{obj}} other {du {obj}}}} other {de l’élément {Obj}}} décident",
   "vocabulary.membersDecide.unnamed": "Ses membres décident",
   "vocabulary.handedTo": "Confié à {name}",
+  "vocabulary.planStep.failed": "Non approuvée",
   "vocabulary.refusal.doNotContact":
     "Rien n’a été envoyé\u00a0: {name} ne doit pas être contacté.",
   "vocabulary.refusal.doNotContact.reason":
@@ -828,6 +837,38 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Il n’y a pas assez d’activité chargée pour déterminer l’état actuel.",
   "vocabulary.job.startedHere":
     "{n, plural, one {# travail lancé d’ici} many {# de travaux lancés d’ici} other {# travaux lancés d’ici}}",
+  "vocabulary.accessLevel.none": "Aucun",
+  "vocabulary.accessLevel.see": "Voir",
+  "vocabulary.accessLevel.change": "Modifier",
+  "vocabulary.accessLevel.full": "Total",
+  "vocabulary.list.and": "{head} et {last}",
+  "vocabulary.list.comma": ", ",
+  "vocabulary.list.semicolon": " ; ",
+  "vocabulary.place.pod.heading": "Partout dans votre pod",
+  "vocabulary.place.pod.phrase": "partout dans votre pod",
+  "vocabulary.place.unbounded.heading": "Partout où vous avez accès",
+  "vocabulary.place.unbounded.phrase": "partout où vous avez accès",
+  "vocabulary.place.in": "dans {where}",
+  "vocabulary.place.count": "{n} {nouns}",
+  "vocabulary.place.projects.someOne": "un {noun}",
+  "vocabulary.place.projects.named": "{noun} {names}",
+  "vocabulary.access.noAccess": "Aucun accès pour l’instant",
+  "vocabulary.access.full": "Accès total, approbation comprise",
+  "vocabulary.access.fullWhere": "Accès total, approbation comprise, {where}",
+  "vocabulary.access.tier.read": "Voit {what}",
+  "vocabulary.access.tier.change": "modifie {what}",
+  "vocabulary.access.tier.approve": "approuve {what}",
+  "vocabulary.access.everything": "tout",
+  "vocabulary.access.nothing": "rien",
+  "vocabulary.access.whatWhere": "{what} {where}",
+  "vocabulary.access.sentence": "{sentence}.",
+  "vocabulary.access.ended": "Ne peut rien toucher : son accès a pris fin",
+  "vocabulary.access.ungranted":
+    "Ne peut rien toucher : aucun accès ne lui a été donné.",
+  "vocabulary.access.asksFirst": "Vous demande d’abord.",
+  "vocabulary.access.asksFirstIn": "Vous demande d’abord dans {where}.",
+  "vocabulary.access.acts": "Agit sans demander.",
+  "vocabulary.access.actsIn": "Agit sans demander dans {where}.",
 };
 
 /** A noun's grammar in French: what a sentence agrees with. */
@@ -937,4 +978,8 @@ export const vocabularyFrNouns: Readonly<Record<NounSlug, FrenchNounGrammar>> =
     camera: { gender: "f", elides: false },
     sensor: { gender: "m", elides: false },
     other: { gender: "m", elides: true },
+    role: { gender: "m", elides: false },
+    installation: { gender: "f", elides: true },
+    preference: { gender: "f", elides: false },
+    agent_skill: { gender: "f", elides: false },
   };

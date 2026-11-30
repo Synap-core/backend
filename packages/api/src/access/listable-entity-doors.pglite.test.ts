@@ -341,6 +341,13 @@ const LISTING: Record<string, Fixture> = {
     },
     expected: 43,
   },
+  // The list's own WHERE, counted (`entityListConditions`): the four real
+  // deals, never a demo or probe one.
+  count: {
+    count: async (c) =>
+      ((await c.count!({ profileSlug: "deal" })) as { total: number }).total,
+    expected: 4,
+  },
   // Not in a project: REAL and REAL_P. DEMO_S is in no filing (only a subject
   // link), so only the sample half of the rule keeps it out of this inbox.
   countWithoutProject: {

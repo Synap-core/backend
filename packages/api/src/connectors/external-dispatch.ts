@@ -2001,11 +2001,12 @@ export interface TriggerProviderActionInput {
    * BYPASS CONTRACT (Wave 3a/3b): set ONLY by the `capability/run` proposal
    * executor (and the auto `run` decision re-entry), and by
    * `services/webhooks/connect-inbound-source.ts`: its approval executor
-   * (`webhook/inbound_source.connect`, with `sourceProposalId`) writes the
-   * host's env vars and redeploys, and its filing preflight READS the host
-   * (project, env var keys) once the caller's own gate on each read verb said
-   * run (`gateHostReads`), as `executeProviderVerb` sends a read once its
-   * verb's gate ran. That module checks the tool's enable floor itself, since
+   * (`webhook/inbound_source.connect`, with `sourceProposalId`) hands the
+   * source's URL and secret to the host through its adapter's verbs (Vercel:
+   * env vars + redeploy; GitHub: an organization webhook + its ping), and its
+   * filing preflight READS the host once the caller's own gate on each read
+   * verb said run (`gateHostReads`), as `executeProviderVerb` sends a read
+   * once its verb's gate ran. That module checks the tool's enable floor itself, since
    * this flag skips it, and pins the pod-wide tool by id. When `true`, the
    * capability-execution gate is SKIPPED and the dispatch runs directly, exactly
    * once — so an already-approved proposal never loops back into a new proposal.

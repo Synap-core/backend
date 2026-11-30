@@ -33,9 +33,11 @@
  *
  * Computers are not rows: an agent of type `machine` is the computer itself.
  * They are listed once under `computers`, with how many listed agents run on
- * each. An agent's computer is its `host_user_id` (the machine it was created
- * on); an agent from before machine identity falls back to the label of the
- * key it was last seen on ("MacBook-Pro"), which has no principal behind it.
+ * each. An agent's computer is its `host_user_id` (the machine it runs on),
+ * and only that: the label of the key it was last seen on ("MacBook-Pro")
+ * has no principal behind it, so it is the agent's `lastSeenOn`, never a
+ * computer row (29 Nov 2026). An agent on no computer is moved onto one
+ * (`agentUsers.move`, `POST /computers/me/agents/move`).
  *
  * A failed read throws — "nobody can take it" and "could not tell" are
  * different answers.
@@ -56,7 +58,10 @@ import {
   type AgentTemplateRef,
   type AgentWake,
 } from "@synap-core/types/agents";
-import type { ComputerBelongsTo } from "@synap-core/types/computers";
+import {
+  plainComputerName,
+  type ComputerBelongsTo,
+} from "@synap-core/types/computers";
 import { queryAgentUsers } from "../../routers/agent-users.js";
 import {
   loadAgentPresence,
@@ -83,13 +88,16 @@ import {
 export { PULL_LIVE_WINDOW_MS } from "../agent-presence.js";
 
 export interface HandoffComputer {
-  /** The computer's own principal; `null` when it is only a key label. */
+  /**
+   * The computer's own principal. Always set since 29 Nov 2026: a key
+   * label is no computer (it is the agent's `lastSeenOn`). Kept nullable
+   * for the readers typed against the older shape.
+   */
   agentUserId: string | null;
   name: string;
   /**
    * Whose computer it is (`users.computer_belongs_to`, 0388): `person`,
-   * `agent` or `shared`. `null` when the computer is only a key label (no
-   * principal holds the fact).
+   * `agent` or `shared`. `null` on a row written before 0388.
    */
   belongsTo: ComputerBelongsTo | null;
 }
@@ -101,7 +109,15 @@ export interface HandoffAgent {
   agentUserId: string;
   name: string | null;
   agentType: string | null;
+  /** The computer it runs on (`host_user_id`); null = it runs on none. */
   computer: HandoffComputer | null;
+  /**
+   * Where its key was last seen: the computer name that key carries
+   * (`api_keys.instance_label`, without `.local`). Something a client sent,
+   * not where it runs — never a computer of the roster. null = never seen,
+   * or the key named no computer.
+   */
+  lastSeenOn: string | null;
   reach: AgentReach;
   /** What `route()` admits when a hand-off NAMES this agent for you. */
   canTakeYourWork: boolean;
@@ -263,20 +279,23 @@ export async function readAgentsForHandoff(
   const agents: HandoffAgent[] = agentRows.map((r) => {
     const seen = presence.get(r.id);
     const hostId = kindOf.get(r.id)?.hostUserId ?? null;
-    // THE attribution order: its host computer, else where its key was last seen.
+    // THE attribution order: its host computer, else where its key was last
+    // seen — which is `lastSeenOn`, never a computer (29 Nov 2026: a key
+    // label listed as a computer showed one Mac twice and linked agents to
+    // computers they do not run on).
     const named = actorComputer({
       hostName: hostId ? machineNameOf.get(hostId) : null,
       keyLabel: seen?.hostLabel,
     });
-    const computer: HandoffComputer | null = named
-      ? named.source === "host" && hostId
+    const computer: HandoffComputer | null =
+      named?.source === "host" && hostId
         ? {
             agentUserId: hostId,
             name: named.name,
             belongsTo: belongsToOf.get(hostId) ?? null,
           }
-        : { agentUserId: null, name: named.name, belongsTo: null }
-      : null;
+        : null;
+    const lastSeenOn = plainComputerName(seen?.hostLabel) || null;
     const summary = dispatch.get(r.id);
     const reach = summary?.reach ?? "pull";
     const lastSeenAt = seen?.lastSeenAt ?? null;
@@ -288,9 +307,12 @@ export async function readAgentsForHandoff(
             now.getTime() - Date.parse(lastSeenAt) <= PULL_LIVE_WINDOW_MS
           : true;
     const servedAt = seen?.servedAt ?? null;
+    // Presence reads where it RAN, as before: its computer, else the
+    // computer its key was last seen on (the wake rule is unchanged).
+    const ranSomewhere = !!computer || !!lastSeenOn;
     const nobodyRuns = nobodyRunsOf({
       reach,
-      onComputer: !!computer,
+      onComputer: ranSomewhere,
       servedAt,
       now,
     });
@@ -318,7 +340,7 @@ export async function readAgentsForHandoff(
       bindingBroken: reach === "dispatch" && !live,
       nobodyRuns,
       template: resolved,
-      onComputer: !!computer,
+      onComputer: ranSomewhere,
       // What can start it: its host computer's waker (plan v2 slice 4), the
       // wake lease + the "Wakes agents" switch; `null` = no waker ever ran there.
       waker: hostId
@@ -348,6 +370,7 @@ export async function readAgentsForHandoff(
       name: r.name,
       agentType: kindOf.get(r.id)?.agentType ?? null,
       computer,
+      lastSeenOn,
       reach,
       canTakeYourWork: whyNot === null,
       whyNot,
@@ -372,39 +395,26 @@ export async function readAgentsForHandoff(
       (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? "")
   );
 
-  // YOUR computers — the machines you approved (`listMachines`' floor) and
-  // the labels your agents' keys carry — so "my devbox" never matches a
-  // teammate's. A label that carries one of your machines' names IS that
-  // machine to the person reading it ("devbox" twice would be two answers to
-  // "my devbox"), so it folds into the machine. Two machines with one name
-  // stay two: the person picks.
+  // YOUR computers — the machines you approved (`listMachines`' floor), so
+  // "my devbox" never matches a teammate's — each with how many listed
+  // agents run on it. A key's label is no computer (29 Nov 2026): it is the
+  // agent's `lastSeenOn`, and an agent on no computer counts on none.
   const computers = new Map<string, HandoffComputer & { agents: number }>();
-  const byName = new Map<string, string>();
-  const nameKey = (name: string) => name.trim().toLowerCase();
   for (const m of machineRows) {
     if (m.createdByUserId !== userId) continue;
-    const name = machineNameOf.get(m.id)!;
-    computers.set(`id:${m.id}`, {
+    computers.set(m.id, {
       agentUserId: m.id,
-      name,
+      name: machineNameOf.get(m.id)!,
       belongsTo: m.belongsTo ?? null,
       agents: 0,
     });
-    if (!byName.has(nameKey(name))) byName.set(nameKey(name), `id:${m.id}`);
   }
   for (const a of agents) {
-    if (!a.computer) continue;
-    // A label from an agent that is not yours names someone else's computer.
-    if (!a.computer.agentUserId && a.whyNot === "not_owned") continue;
-    const k = a.computer.agentUserId
-      ? `id:${a.computer.agentUserId}`
-      : (byName.get(nameKey(a.computer.name)) ??
-        `label:${nameKey(a.computer.name)}`);
     // An agent on a machine that is not yours: not one of your computers.
-    if (a.computer.agentUserId && !computers.has(k)) continue;
-    const c = computers.get(k) ?? { ...a.computer, agents: 0 };
-    c.agents += 1;
-    computers.set(k, c);
+    const c = a.computer?.agentUserId
+      ? computers.get(a.computer.agentUserId)
+      : undefined;
+    if (c) c.agents += 1;
   }
 
   return { agents, computers: [...computers.values()] };

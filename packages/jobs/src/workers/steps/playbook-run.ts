@@ -423,7 +423,10 @@ export async function executePlaybookRun(
         (await countWorkerPendingApprovals(automationContext.automationId)) >=
         max
       ) {
-        return heldByBacklog(producerAgentUserId);
+        return heldByBacklog(
+          producerAgentUserId,
+          automationContext?.requestedByAgentUserId
+        );
       }
     }
     // The run a person would approve must be able to run. The SAME unattended
@@ -445,7 +448,11 @@ export async function executePlaybookRun(
     if (!readiness.ready) throw new Error(readiness.message);
     const proposed = await proposeRulePlaybookRun({
       ownerId,
-      actorAgentUserId: automationContext.actorAgentUserId,
+      // Always a proposal (propose mode): the author files it, as before the
+      // owner's approval existed (0466) — attribution, not governance.
+      actorAgentUserId:
+        automationContext.authorAgentUserId ??
+        automationContext.actorAgentUserId,
       workspaceId,
       automationId: automationContext.automationId,
       automationRunId: automationContext.automationRunId,
@@ -700,7 +707,10 @@ export async function executePlaybookRun(
   // because no session exists.
   if (result.session == null) {
     if (data.worker && result.skipped === WORKER_SKIP_REASONS.approvalsBacklog)
-      return heldByBacklog(producerAgentUserId);
+      return heldByBacklog(
+        producerAgentUserId,
+        automationContext?.requestedByAgentUserId
+      );
     return {
       status: "skipped",
       reason: result.skipped ?? "no-subject",
@@ -738,13 +748,16 @@ export async function executePlaybookRun(
  * against the same agent the first fire was.
  */
 function heldByBacklog(
-  producerAgentUserId: string | null | undefined
+  producerAgentUserId: string | null | undefined,
+  /** An agent asked for the held run (0466): its release keeps that agent. */
+  requestedByAgentUserId?: string | null
 ): Record<string, unknown> {
   return {
     status: "skipped",
     reason: WORKER_SKIP_REASONS.approvalsBacklog,
     [WORKER_HELD_OUTPUT_KEY]: true,
     ...(producerAgentUserId ? { producerAgentUserId } : {}),
+    ...(requestedByAgentUserId ? { requestedByAgentUserId } : {}),
   };
 }
 

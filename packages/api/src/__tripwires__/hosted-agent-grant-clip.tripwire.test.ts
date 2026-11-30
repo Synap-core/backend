@@ -111,7 +111,8 @@ describe("every grant write re-clips hosted agents", () => {
     expect(all.length).toBeGreaterThanOrEqual(8);
     const files = new Set(all.map((s) => s.file));
     for (const f of [
-      "api/src/routers/api-keys.ts",
+      // apiKeys.setGrants and access.change write through key-grant-change.ts.
+      "api/src/services/key-grant-change.ts",
       "api/src/services/key-grant.ts",
       "api/src/services/agent-connect.ts",
     ])

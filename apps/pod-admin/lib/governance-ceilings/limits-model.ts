@@ -1,12 +1,16 @@
 /**
- * Daily write limits (`governance_ceilings`, axis `daily_write_count`): the
- * pure rules behind Approvals › Daily write limits. A limit caps how many
- * writes an agent may run on its own per UTC day. It is opt-in: with no row
- * there is no limit (founder, 2026-10-27).
+ * Limits (`governance_ceilings`): the pure rules behind Approvals › Limits.
+ * Two limits a person sets here (`LIMIT_AXES`):
+ *   - `daily_write_count`: how many writes an agent may run on its own per
+ *     UTC day. Opt-in: with no row there is no limit (founder, 2026-10-27);
+ *   - `read_recipe_open_runs`: how many of an agent's read-only recipe runs
+ *     (run without asking) may be open at once for one person. 5 with no row
+ *     (0467; founder, 30 Nov 2026: "Make it a real setting").
  *
- * Who it caps (one agent, every agent, every computer), where (the whole pod
- * or one space), the number, today's use against it for one agent's limit, and
- * whether it ends tonight (an "approve and allow today" raise). No React, no
+ * Which limit, who it caps (one agent, every agent, every computer), where
+ * (the whole pod or one space), the number, today's use against it for one
+ * agent's daily write limit, whether it ends tonight (an "approve and allow
+ * today" raise), and the default that holds where no row does. No React, no
  * words: the page's catalog says each of these.
  */
 
@@ -16,9 +20,18 @@ export const LIMIT_VALUE_MAX = 2_147_483_647;
 /** Today's use turns to the warning tone from this share of the limit. */
 export const LIMIT_WARN_AT = 0.8;
 
+/** The limits a person sets on this page, in the order the form offers them. */
+export const LIMIT_AXES = [
+  "daily_write_count",
+  "read_recipe_open_runs",
+] as const;
+export type LimitAxis = (typeof LIMIT_AXES)[number];
+
 /** The `governanceCeilings.list` fields a row reads, structurally. */
 export interface LimitRowLike {
   id: string;
+  /** Which limit; absent = the daily write limit (the first axis). */
+  axis?: string;
   principalKind: string;
   principalClass?: string | null;
   agentUserId?: string | null;
@@ -27,6 +40,57 @@ export interface LimitRowLike {
   workspaceId?: string | null;
   limitValue: number;
   expiresAt?: Date | string | null;
+}
+
+/**
+ * Which limit a row is: one of `LIMIT_AXES`, or `other` for an axis another
+ * door sets (a worker's, an automation's), drawn with its humanized name.
+ */
+export function limitAxis(
+  row: Pick<LimitRowLike, "axis">
+): LimitAxis | "other" {
+  const axis = row.axis ?? "daily_write_count";
+  return (LIMIT_AXES as readonly string[]).includes(axis)
+    ? (axis as LimitAxis)
+    : "other";
+}
+
+/** Only the daily write limit has a count of today's use (the gate's counter). */
+export function limitCountsToday(axis: LimitAxis | "other"): boolean {
+  return axis === "daily_write_count";
+}
+
+/** What `governanceCeilings.list` says each axis is with no row. */
+export interface LimitDefault {
+  axis: string;
+  /** `null` = no limit. */
+  value: number | null;
+}
+
+/**
+ * The defaults to show as lines of their own: an axis of this page with a
+ * default (`null` is none: the daily write limit has none), that no active
+ * pod-wide row for every agent replaces. A narrower row (one agent, one
+ * space) does not replace it everywhere, so the default still shows.
+ */
+export function defaultLimitLines(
+  rows: readonly LimitRowLike[],
+  defaults: readonly LimitDefault[] | undefined
+): Array<{ axis: LimitAxis; value: number }> {
+  const out: Array<{ axis: LimitAxis; value: number }> = [];
+  for (const d of defaults ?? []) {
+    if (d.value === null) continue;
+    const axis = limitAxis(d);
+    if (axis === "other") continue;
+    const replaced = rows.some(
+      (r) =>
+        limitAxis(r) === axis &&
+        r.principalKind === "any" &&
+        r.scopeKind === "pod"
+    );
+    if (!replaced) out.push({ axis, value: d.value });
+  }
+  return out;
 }
 
 /** Who a limit caps. */
@@ -117,6 +181,7 @@ export function parseLimitValue(text: string): number | null {
 
 /** The Add limit form's state. */
 export interface LimitDraft {
+  axis: LimitAxis;
   who: "any" | "agent";
   agentUserId: string | null;
   where: "pod" | "space";
@@ -125,6 +190,7 @@ export interface LimitDraft {
 }
 
 export const EMPTY_LIMIT_DRAFT: LimitDraft = {
+  axis: "daily_write_count",
   who: "any",
   agentUserId: null,
   where: "pod",
@@ -134,6 +200,7 @@ export const EMPTY_LIMIT_DRAFT: LimitDraft = {
 
 /** `governanceCeilings.create`'s input, structurally. */
 export interface CreateLimitInput {
+  axis: LimitAxis;
   principalKind: "agent" | "any";
   agentUserId?: string;
   scopeKind: "pod" | "workspace";
@@ -151,6 +218,7 @@ export function createLimitInput(draft: LimitDraft): CreateLimitInput | null {
   if (draft.who === "agent" && !draft.agentUserId) return null;
   if (draft.where === "space" && !draft.workspaceId) return null;
   return {
+    axis: draft.axis,
     principalKind: draft.who,
     ...(draft.who === "agent" ? { agentUserId: draft.agentUserId! } : {}),
     scopeKind: draft.where === "space" ? "workspace" : "pod",

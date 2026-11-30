@@ -83,13 +83,11 @@ import {
 import {
   handleHoldResume,
   HOLD_RESUME_QUEUE,
-  registerHoldResumeReactor,
   type HoldResumeJobData,
 } from "./hold-resume.js";
 import {
   handleReactions,
   REACTIONS_QUEUE,
-  registerReactionsReactor,
   type ReactionsJobData,
 } from "./reactions.js";
 import { handleRelationBackfill } from "./relation-backfill.js";
@@ -921,20 +919,21 @@ export async function registerAllWorkers(): Promise<void> {
 
   // Hold resume (cron: hourly — a paused thing whose hold date has come goes
   // back to the status it left; and, sent by its reactor on every transition,
-  // the holds that waited on the thing that moved; status-flow W4)
+  // the holds that waited on the thing that moved; status-flow W4). Its
+  // REACTOR is not registered here: a reactor runs in the process that
+  // appends the event, so apps/api's side-effect-reactors starter registers
+  // it in every process role (finding 89d03b7b).
   await boss.work(HOLD_RESUME_QUEUE, async ([job]: any[]) =>
     handleHoldResume((job?.data ?? {}) as HoldResumeJobData)
   );
-  registerHoldResumeReactor();
-  logger.info("Registered worker + reactor: hold-resume");
+  logger.info("Registered worker: hold-resume");
 
   // Reactions: every move some rule listens to queues one job; the job applies
-  // the matching rules through their targets' doors.
+  // the matching rules through their targets' doors. Its reactor: as above.
   await boss.work(REACTIONS_QUEUE, async ([job]: any[]) =>
     handleReactions((job?.data ?? {}) as ReactionsJobData)
   );
-  registerReactionsReactor();
-  logger.info("Registered worker + reactor: reactions");
+  logger.info("Registered worker: reactions");
 
   // Relation backfill (one-time: creates relation rows for existing entity_id property values)
   await boss.work("relation-backfill", async ([job]: any[]) =>

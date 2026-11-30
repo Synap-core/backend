@@ -64,6 +64,12 @@ import {
   readPodNumberSettings,
   POD_NUMBER_SETTINGS,
   POD_NUMBER_SETTING_KEYS,
+  POD_CHOICE_SETTINGS,
+  POD_CHOICE_SETTING_KEYS,
+  isPodChoiceSettingKey,
+  isPodChoiceValue,
+  readPodChoiceSetting,
+  readPodChoiceSettings,
 } from "@synap/database";
 import {
   GOVERNANCE_PRINCIPAL_CLASSES,
@@ -941,7 +947,10 @@ export const governanceRulesRouter = router({
    * The floors a pod may switch (`FLOOR_CLASS_PATTERNS`): each family's class
    * row state, the writes it covers, and the pod's number settings the
    * governance reads (`POD_NUMBER_SETTINGS`): each its value, its range and
-   * the switch it is a parameter of. Read by Settings › Approvals.
+   * the switch it is a parameter of; and its choice settings
+   * (`POD_CHOICE_SETTINGS`, e.g. which read-only recipes run without
+   * asking): each its value, its options and its default. Read by Settings ›
+   * Approvals.
    */
   podFloorDefaults: protectedProcedure.query(async ({ ctx }) => {
     const families = await Promise.all(
@@ -954,7 +963,10 @@ export const governanceRulesRouter = router({
             : (AGENT_BUILDS_STRUCTURE_EVENT_KEYS as readonly string[]),
       }))
     );
-    const values = await readPodNumberSettings(db);
+    const [values, choiceValues] = await Promise.all([
+      readPodNumberSettings(db),
+      readPodChoiceSettings(db),
+    ]);
     return {
       families,
       settings: POD_NUMBER_SETTING_KEYS.map((key) => {
@@ -966,6 +978,16 @@ export const governanceRulesRouter = router({
           min: spec.min,
           max: spec.max,
           parameterOf: spec.parameterOf ?? null,
+        };
+      }),
+      choices: POD_CHOICE_SETTING_KEYS.map((key) => {
+        const spec: { options: readonly string[]; default: string } =
+          POD_CHOICE_SETTINGS[key];
+        return {
+          key: key as string,
+          value: choiceValues[key],
+          options: [...spec.options],
+          default: spec.default,
         };
       }),
       canManage: await isPodAdmin(ctx.userId),
@@ -995,20 +1017,32 @@ export const governanceRulesRouter = router({
     }),
 
   /**
-   * Set one of the pod's governance number settings, through the gov-config
-   * store-write (versioned). Pod-admin only, humans only, with step-up.
+   * Set one of the pod's governance settings, through the gov-config
+   * store-write (versioned): a number within its range, or one of a choice
+   * setting's options (`governance.read_recipe_trust`). Pod-admin only,
+   * humans only, with step-up.
    */
   setPodSetting: credentialProcedure
     .input(presenceInput)
     .input(
       z
         .object({
-          key: z.enum(POD_NUMBER_SETTING_KEYS),
-          value: z.number().int(),
+          key: z.enum([...POD_NUMBER_SETTING_KEYS, ...POD_CHOICE_SETTING_KEYS]),
+          value: z.union([z.number().int(), z.string().min(1).max(64)]),
         })
         .superRefine(({ key, value }, ctx) => {
+          if (isPodChoiceSettingKey(key)) {
+            if (!isPodChoiceValue(key, value)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["value"],
+                message: `One of: ${POD_CHOICE_SETTINGS[key].options.join(", ")}.`,
+              });
+            }
+            return;
+          }
           const { min, max } = POD_NUMBER_SETTINGS[key];
-          if (value < min || value > max) {
+          if (typeof value !== "number" || value < min || value > max) {
             ctx.addIssue({
               code: z.ZodIssueCode.custom,
               path: ["value"],
@@ -1019,14 +1053,23 @@ export const governanceRulesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       await assertPodAdmin(ctx.userId);
+      const { key, value } = input;
       // The one gov-config store-write, as every settings change.
       await applyGovConfigChange({
         store: "config_settings",
         op: "set",
-        spec: { podSetting: { key: input.key, value: input.value } },
+        spec: {
+          podSetting: isPodChoiceSettingKey(key)
+            ? { key, value: String(value) }
+            : { key, value: Number(value) },
+        },
         createdBy: ctx.userId,
       });
-      return { value: await readPodNumberSetting(db, input.key) };
+      return {
+        value: isPodChoiceSettingKey(key)
+          ? await readPodChoiceSetting(db, key)
+          : await readPodNumberSetting(db, key),
+      };
     }),
 
   /**

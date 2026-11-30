@@ -56,17 +56,13 @@ import { assertCanManageRule } from "./governance-rules.js";
 import {
   AGENT_WRITE_MODE_LINE,
   MACHINE_AGENT_TYPE,
+  isAgentRoleSlug,
   resolveAgentDirection,
   resolveAgentWriteMode,
   type AgentDirection,
 } from "@synap-core/types/agents";
 import { AccessContext, scopedDb } from "../access/index.js";
-import {
-  InvalidPermissionError,
-  MAX_GRANT_PERMISSIONS,
-  agentKeyGrantPermissions,
-  parsePermission,
-} from "@synap-core/types/grants";
+import { assertAgentCapabilities } from "../services/agent-capabilities-check.js";
 import {
   AGENT_PUSH_DAILY_LIMIT_MAX,
   normalizeAgentPushDailyLimit,
@@ -85,6 +81,11 @@ import { links, tools } from "@synap/database/schema";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { setAgentJob } from "../services/agent-job.js";
+import {
+  agentMoveTargets,
+  moveAgentToComputer,
+  type AgentMoveRefusalCode,
+} from "../services/agent-move.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { AGENT_POSTURE_NAMES } from "@synap/governance-policy/postures";
 import { createLink } from "../services/links/links-service.js";
@@ -104,6 +105,19 @@ import {
   loadAgentDispatchSummaries,
   parseAgentBindingTool,
 } from "../services/agent-dispatch/agent-binding.js";
+
+/** A refused move (`moveAgentToComputer`), as tRPC says it. */
+const AGENT_MOVE_TRPC_CODE: Record<
+  AgentMoveRefusalCode,
+  "NOT_FOUND" | "BAD_REQUEST" | "FORBIDDEN" | "CONFLICT"
+> = {
+  NOT_FOUND: "NOT_FOUND",
+  WRONG_TYPE: "BAD_REQUEST",
+  ALREADY_ON_A_COMPUTER: "CONFLICT",
+  NOT_ALLOWED: "FORBIDDEN",
+  SYNAP_ACCOUNT_AGENT: "BAD_REQUEST",
+  TAKEN: "CONFLICT",
+};
 
 /**
  * Floor-first agent-user fetch backing `list`.
@@ -373,28 +387,6 @@ async function applyAskFirstScope(input: {
       scope: { kind: "workspace", workspaceId },
     });
   }
-}
-
-/**
- * Capabilities are the agent's key grant (`agentKeyGrantPermissions`), so they
- * must be grant patterns and fit one grant. `*.*` is the legacy full-access
- * spelling and stays accepted. 400 before anything is written or proposed.
- */
-function assertAgentCapabilities(capabilities: readonly string[]): void {
-  const patterns = capabilities.filter((c) => c.trim() !== "*.*");
-  try {
-    for (const p of patterns) parsePermission(p);
-  } catch (err) {
-    if (err instanceof InvalidPermissionError)
-      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
-    throw err;
-  }
-  const count = agentKeyGrantPermissions(capabilities).permissions.length;
-  if (count > MAX_GRANT_PERMISSIONS)
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `These limits come to ${count} separate permissions; an agent holds at most ${MAX_GRANT_PERMISSIONS}. Tick a broader row instead of many single ones.`,
-    });
 }
 
 export const agentUsersRouter = router({
@@ -1431,6 +1423,87 @@ export const agentUsersRouter = router({
         label: input.label ?? null,
         seat: input.seat ?? null,
       });
+    }),
+
+  /**
+   * Move an agent onto one of its person's computers — the SAME agent (id,
+   * history, rules, posture, keys), never a new one (`moveAgentToComputer`,
+   * the one re-host door; founder-approved 29 Nov 2026). Its keys are
+   * clipped to the computer's reach; an agent already in that place on the
+   * computer is refused by name (CONFLICT). PERSON-ONLY, signed in: every
+   * key is refused (a computer binds a computer-less agent through its own
+   * door, `POST /computers/me/agents/move`). Its owner or a pod admin; the
+   * person is present, so the move applies at once. It rewrites the agent's
+   * key grants (the clip), so a Synap app's device token needs a fresh
+   * sign-in (`credentialProcedure`).
+   *
+   * `role` (+ `label`): a job it takes in the same write (the Job door's
+   * slug and name; its owner only), so a place its plain agent cannot take
+   * (another agent of its engine already runs there: CONFLICT,
+   * `AGENT_MOVE_TAKEN`) is taken under that job. A refused move leaves its
+   * job as it was.
+   */
+  move: credentialProcedure
+    .input(
+      z.object({
+        agentUserId: z.string().uuid(),
+        computerId: z.string().uuid(),
+        role: z
+          .string()
+          .trim()
+          .max(63)
+          .refine((v) => isAgentRoleSlug(v), {
+            message:
+              "A job is lowercase letters, digits and dashes (e.g. crm-worker).",
+          })
+          .optional(),
+        label: z.string().trim().max(80).nullish(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a person, signed in, can move an agent to another computer. A key cannot."
+      );
+      const moved = await moveAgentToComputer({
+        machineUserId: input.computerId,
+        agentUserId: input.agentUserId,
+        door: { kind: "person", callerId: ctx.userId },
+        job: input.role
+          ? { role: input.role, label: input.label ?? null }
+          : null,
+      });
+      if (!moved.ok)
+        throw new TRPCError({
+          code: AGENT_MOVE_TRPC_CODE[moved.code],
+          message: moved.message,
+          // The page tells a held place from any other refusal by code.
+          cause: { reasonCode: `AGENT_MOVE_${moved.code}` },
+        });
+      return {
+        agentUserId: moved.agentUserId,
+        computer: { id: moved.machineUserId, name: moved.computerName },
+        moved: moved.moved,
+        fromComputerId: moved.fromMachineUserId,
+        clippedKeys: moved.clippedKeys,
+      };
+    }),
+
+  /**
+   * Where `move` may take this agent: its person's computers, minus the one
+   * it runs on. NOT_FOUND for an agent the caller may not move (neither its
+   * owner nor a pod admin), the same answer as a missing one.
+   */
+  moveTargets: protectedProcedure
+    .input(z.object({ agentUserId: z.string().uuid() }))
+    .query(async ({ input, ctx }) => {
+      const targets = await agentMoveTargets({
+        callerId: ctx.userId,
+        agentUserId: input.agentUserId,
+      });
+      if (!targets)
+        throw new TRPCError({ code: "NOT_FOUND", message: "Agent not found." });
+      return targets;
     }),
 
   /**

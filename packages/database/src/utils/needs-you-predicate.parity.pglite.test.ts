@@ -79,6 +79,11 @@ interface SessionFixture {
   /** The ASKING itself: an agent question post / its `slot_asked` event. */
   agentQuestionAt?: string;
   agentAskEventAt?: string;
+  /**
+   * An agent post ANOTHER session sent into this room (`sessionPost` stamp, a
+   * lead writing to a lane) — must never count as this session's agent.
+   */
+  coordinationPostAt?: string;
   /** The session holds an open PR outcome (`blocksOpenPr`, folded in TS). */
   blocksOpenPr?: boolean;
 }
@@ -143,6 +148,18 @@ async function insertSession(
   if (s.agentPostAt) await msg("ai_agent", s.agentPostAt);
   if (s.humanPostAt) await msg("user", s.humanPostAt);
   if (s.agentQuestionAt) await msg("ai_agent", s.agentQuestionAt, "question");
+  if (s.coordinationPostAt)
+    await client.query(
+      `insert into messages (id, channel_id, author_type, timestamp, metadata) values ($1, $2, 'ai_agent', $3, $4::jsonb)`,
+      [
+        randomUUID(),
+        channel,
+        s.coordinationPostAt,
+        JSON.stringify({
+          sessionPost: { intent: "fyi", from: { sessionId: randomUUID() } },
+        }),
+      ]
+    );
   if (s.turnAt || s.turnRunning) {
     await client.query(
       `insert into chat_turns (id, channel_id, status, updated_at) values ($1, $2, $3, $4)`,
@@ -496,6 +513,17 @@ const ROWS: ReadonlyArray<{
   {
     rulesOut: "an agent's question not counted as it moving the session",
     session: { startedAt: ago(20 * DAY), agentQuestionAt: ago(2 * DAY) },
+    slot: ASK,
+  },
+  {
+    rulesOut: "another session's coordination post read as this agent working",
+    session: { agentPostAt: ago(2 * DAY), coordinationPostAt: ago(60_000) },
+    slot: ASK,
+  },
+  {
+    rulesOut:
+      "another session's coordination post read as this agent moving the session",
+    session: { startedAt: ago(20 * DAY), coordinationPostAt: ago(DAY) },
     slot: ASK,
   },
   {

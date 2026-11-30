@@ -10,11 +10,18 @@
  * AI's unbounded reach) is decided there, once, so the words here need only
  * the place.
  *
+ * Every phrase takes a `locale` (Access in pod admin P4: the holder sentence
+ * speaks French); without one it answers in the ambient catalog locale, as
+ * every resolver of the door does. English is byte-identical to the
+ * constants below (`place-words.test.ts`).
+ *
  * Pure + dependency-free (the vocabulary contract).
  */
 
 import type { Place } from "../grants/reach.js";
+import type { Locale } from "../i18n/locale.js";
 import { resolveObjectNoun, resolveObjectNounPlural } from "./index.js";
+import { catalogLocaleOf, sentences } from "./translate.js";
 
 /** Where a pod-wide read applies, after its verb ("reads decisions everywhere in your pod"). */
 export const EVERYWHERE_IN_POD = "everywhere in your pod";
@@ -28,10 +35,20 @@ export const ANYWHERE_YOU_CAN_REACH = "anywhere you can reach";
 /** The same place as a heading. */
 export const UNBOUNDED_HEADING = "Anywhere you can reach";
 
-function andList(parts: readonly string[]): string {
-  return parts.length > 1
-    ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
-    : (parts[0] ?? "");
+/**
+ * "A", "A and B", "A, B and C" (« A et B » in French): the vocabulary's one
+ * list of names joined by "and".
+ */
+export function resolveAndList(
+  parts: readonly string[],
+  locale?: Locale
+): string {
+  if (parts.length <= 1) return parts[0] ?? "";
+  const t = sentences(catalogLocaleOf(locale));
+  return t("vocabulary.list.and", {
+    head: parts.slice(0, -1).join(t("vocabulary.list.comma")),
+    last: parts[parts.length - 1]!,
+  });
 }
 
 /**
@@ -41,12 +58,18 @@ function andList(parts: readonly string[]): string {
  */
 export function resolveSpacesLabel(
   ids: readonly string[],
-  names?: Readonly<Record<string, string>>
+  names?: Readonly<Record<string, string>>,
+  locale?: Locale
 ): string {
+  const loc = catalogLocaleOf(locale);
   if (ids.length > 2)
-    return `${ids.length} ${resolveObjectNounPlural("workspace").toLowerCase()}`;
-  return andList(
-    ids.map((id) => names?.[id] ?? resolveObjectNoun("workspace"))
+    return sentences(loc)("vocabulary.place.count", {
+      n: ids.length,
+      nouns: resolveObjectNounPlural("workspace", loc).toLowerCase(),
+    });
+  return resolveAndList(
+    ids.map((id) => names?.[id] ?? resolveObjectNoun("workspace", loc)),
+    loc
   );
 }
 
@@ -58,14 +81,22 @@ export function resolveSpacesLabel(
  */
 export function resolveProjectsPhrase(
   ids: readonly string[],
-  names?: Readonly<Record<string, string>>
+  names?: Readonly<Record<string, string>>,
+  locale?: Locale
 ): string {
-  const one = resolveObjectNoun("project").toLowerCase();
-  const many = resolveObjectNounPlural("project").toLowerCase();
+  const loc = catalogLocaleOf(locale);
+  const t = sentences(loc);
+  const one = resolveObjectNoun("project", loc).toLowerCase();
+  const many = resolveObjectNounPlural("project", loc).toLowerCase();
   const known = ids.map((id) => names?.[id]);
   if (ids.length > 2 || known.some((n) => !n))
-    return ids.length === 1 ? `a ${one}` : `${ids.length} ${many}`;
-  return `${ids.length > 1 ? many : one} ${andList(known as string[])}`;
+    return ids.length === 1
+      ? t("vocabulary.place.projects.someOne", { noun: one })
+      : t("vocabulary.place.count", { n: ids.length, nouns: many });
+  return t("vocabulary.place.projects.named", {
+    noun: ids.length > 1 ? many : one,
+    names: resolveAndList(known as string[], loc),
+  });
 }
 
 /**
@@ -74,17 +105,19 @@ export function resolveProjectsPhrase(
  */
 export function resolvePlaceLabel(
   place: Place,
-  names?: Readonly<Record<string, string>>
+  names?: Readonly<Record<string, string>>,
+  locale?: Locale
 ): string {
+  const loc = catalogLocaleOf(locale);
   switch (place.kind) {
     case "pod":
-      return POD_WIDE_HEADING;
+      return sentences(loc)("vocabulary.place.pod.heading");
     case "unbounded":
-      return UNBOUNDED_HEADING;
+      return sentences(loc)("vocabulary.place.unbounded.heading");
     case "spaces":
-      return resolveSpacesLabel(place.ids, names);
+      return resolveSpacesLabel(place.ids, names, loc);
     case "projects": {
-      const phrase = resolveProjectsPhrase(place.ids, names);
+      const phrase = resolveProjectsPhrase(place.ids, names, loc);
       return phrase.charAt(0).toUpperCase() + phrase.slice(1);
     }
     default:
@@ -98,17 +131,24 @@ export function resolvePlaceLabel(
  */
 export function resolvePlacePhrase(
   place: Place,
-  names?: Readonly<Record<string, string>>
+  names?: Readonly<Record<string, string>>,
+  locale?: Locale
 ): string {
+  const loc = catalogLocaleOf(locale);
+  const t = sentences(loc);
   switch (place.kind) {
     case "pod":
-      return EVERYWHERE_IN_POD;
+      return t("vocabulary.place.pod.phrase");
     case "unbounded":
-      return ANYWHERE_YOU_CAN_REACH;
+      return t("vocabulary.place.unbounded.phrase");
     case "spaces":
-      return `in ${resolveSpacesLabel(place.ids, names)}`;
+      return t("vocabulary.place.in", {
+        where: resolveSpacesLabel(place.ids, names, loc),
+      });
     case "projects":
-      return `in ${resolveProjectsPhrase(place.ids, names)}`;
+      return t("vocabulary.place.in", {
+        where: resolveProjectsPhrase(place.ids, names, loc),
+      });
     default:
       return unreachablePlace(place);
   }

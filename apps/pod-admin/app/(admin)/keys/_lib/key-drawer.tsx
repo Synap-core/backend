@@ -14,10 +14,10 @@ import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { trpc } from "../../../../lib/trpc";
+import { intelligenceHref } from "../../../../lib/console-nav";
 import { formatRelative, shortId } from "../../../../lib/format";
 import { openIn } from "../../../../lib/open-in";
 import { permissionLabel } from "../../../oauth/consent/consent-model";
-import { useT } from "../../../../lib/i18n/locale-provider";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { StatusPill } from "../../components/status-pill";
 import {
@@ -29,9 +29,8 @@ import {
   keyStatus,
   type UnifiedKey,
 } from "./key-model";
-import { KEYS_CATALOGS } from "./copy";
-import { keyEditDoor, type ListedKey } from "./key-edit-model";
 import { KeyPermissionsModal } from "./key-permissions-modal";
+import { AccessPanel } from "../../../_lib/access/access-panel";
 
 export function KeyDrawer({
   apiKey,
@@ -106,18 +105,12 @@ export function KeyDrawer({
           </p>
         ) : detail.data ? (
           <>
-            <Section title="What it can do">
-              {detail.data.grants.length === 0 ? (
-                <p className="text-[12.5px] text-foreground/75">
-                  No live grant: this key can touch nothing.
-                </p>
-              ) : (
-                detail.data.grants.map((g) => (
-                  <GrantCard key={g.id} grant={g} />
-                ))
-              )}
-              <ChangeAccessDoor apiKey={apiKey} />
-            </Section>
+            <KeyAccess apiKey={apiKey}>
+              {detail.data.grants.map((g) => (
+                <GrantCard key={g.id} grant={g} />
+              ))}
+              <SynapAiKeyNote keyId={apiKey.id} />
+            </KeyAccess>
 
             <Section
               title={`Use · last ${detail.data.usage.retentionDays} days`}
@@ -182,72 +175,69 @@ export function KeyDrawer({
 }
 
 /**
- * The door to changing what the key may do, offered only to who the server
- * would let through (`keyEditDoor`): the key's owner, on a live key that is
- * not an app's. An app's key points to its app's page instead.
+ * "What it can do" for one key (Access P1, design 2A): its areas with their
+ * source, Change for its owner or a pod admin (the server says who, through
+ * `access.forHolder`), an app's key pointing to its app's page; the exact
+ * grants stay under it (the last rung, the real object), and "By kind…" in
+ * the dialog opens the key editor's rows (`KeyPermissionsModal`).
  */
-function ChangeAccessDoor({ apiKey }: { apiKey: UnifiedKey }) {
-  const t = useT(KEYS_CATALOGS);
-  const [editing, setEditing] = useState(false);
-  const list = trpc.apiKeys.list.useQuery(undefined, { staleTime: 30_000 });
-  if (list.isError)
-    return (
-      <p
-        role="alert"
-        className="flex items-center gap-2 text-[12px] text-danger"
-      >
-        <span>
-          {t("edit.whoFailed")} {list.error.message}
-        </span>
-        <Button size="sm" variant="flat" onPress={() => void list.refetch()}>
-          {t("edit.retry")}
-        </Button>
-      </p>
-    );
-  if (!list.data) return null;
-  const door = keyEditDoor(
-    list.data.find((k) => k.id === apiKey.id) as ListedKey | undefined
-  );
-  if (door.kind === "ended") return null;
-  if (door.kind === "not-yours")
-    return (
-      <p className="text-[12px] text-foreground/65">{t("edit.notYours")}</p>
-    );
-  if (door.kind === "app") {
-    const app = holderHref(apiKey);
-    return (
-      <div className="flex flex-col items-start gap-2">
-        <p className="text-[12px] text-foreground/75">{t("edit.app")}</p>
-        {app ? (
-          <Button
-            as={Link}
-            href={app}
-            size="sm"
-            variant="flat"
-            endContent={<ArrowUpRight className="h-3.5 w-3.5" />}
-          >
-            {t("edit.appOpen")}
-          </Button>
-        ) : null}
-      </div>
-    );
-  }
+function KeyAccess({
+  apiKey,
+  children,
+}: {
+  apiKey: UnifiedKey;
+  children: ReactNode;
+}) {
+  const [byKind, setByKind] = useState(false);
   return (
     <>
-      <div>
-        <Button size="sm" variant="flat" onPress={() => setEditing(true)}>
-          {t("edit.open")}
-        </Button>
-      </div>
-      {editing ? (
+      <AccessPanel
+        holder={{ kind: "key", id: apiKey.id }}
+        variant="flat"
+        appPageHref={holderHref(apiKey) ?? undefined}
+        onByKind={() => setByKind(true)}
+      >
+        <div className="flex flex-col gap-2">{children}</div>
+      </AccessPanel>
+      {byKind ? (
         <KeyPermissionsModal
           keyId={apiKey.id}
           keyName={apiKey.keyName}
           confinedSpaceId={apiKey.workspaceId ?? null}
-          onClose={() => setEditing(false)}
+          onClose={() => setByKind(false)}
         />
       ) : null}
     </>
+  );
+}
+
+/**
+ * The signed-in person's Synap AI key (`synapAi.status.keyId`) is set from
+ * its own place, Intelligence › Your AI, where its state and what it runs on
+ * sit beside it (founder, 28 Nov 2026). Any other key draws nothing; a failed
+ * read draws nothing either, since the editor below still works.
+ */
+function SynapAiKeyNote({ keyId }: { keyId: string }) {
+  const status = trpc.synapAi.status.useQuery(undefined, {
+    staleTime: 30_000,
+  });
+  if (status.data?.keyId !== keyId) return null;
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <p className="text-[12px] text-foreground/75">
+        This is your Synap AI&apos;s key. Choose what it may read on its own
+        tab, beside what it runs on.
+      </p>
+      <Button
+        as={Link}
+        href={intelligenceHref("your-ai")}
+        size="sm"
+        variant="flat"
+        endContent={<ArrowUpRight className="h-3.5 w-3.5" />}
+      >
+        Open Your AI
+      </Button>
+    </div>
   );
 }
 

@@ -55,7 +55,11 @@ export type CapabilityExecutorInput = {
    * that agent in that session (decision D4); skill resolution also sees the
    * agent's own user-scope skills. Never the gate.
    */
-  automationRun?: { sessionId: string; agentUserId: string | null } | null;
+  automationRun?: {
+    sessionId: string;
+    agentUserId: string | null;
+    authorAgentUserId?: string | null;
+  } | null;
 };
 
 type CapabilityExecutor = (

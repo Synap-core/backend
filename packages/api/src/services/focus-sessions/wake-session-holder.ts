@@ -7,8 +7,9 @@
  *
  * WHO holds the session: the rule the owner's free message already uses
  * (`session-answer.ts`): the first agent on the roster the pod can reach
- * (`resolveWakeTarget`), else the session's live Synap AI run
- * (`liveRunWakeTarget`). Then, by reach:
+ * (`resolveWakeTarget`), else whoever works the session's live run
+ * (`liveRunWakeTarget`, the run's holder first: Synap AI, or its agent by
+ * reach, a pull agent included even off the roster). Then, by reach:
  *   - `pod`: one IS turn at the note (`wake` → `triggerAutoRespond`, the ONE
  *     turn door, with the live run's turn context);
  *   - `dispatch`: its binding's `send` (`wakeExternalAgent`, the ONE loop-back
@@ -64,6 +65,7 @@ import { ensureSessionChannel } from "./ensure-session-channel.js";
 import {
   liveRunWakeTarget,
   resolveWakeTarget,
+  sendableWakeTarget,
   wake,
   type WakeTarget,
 } from "./session-answer.js";
@@ -194,11 +196,21 @@ export async function wakeSessionHolder(
   }
 
   const agentIds = session.agentIds ?? [];
+  const rosterTarget = await resolveWakeTarget({ agentIds });
+  const runTarget = rosterTarget
+    ? null
+    : await liveRunWakeTarget(session.id, session.metadata);
   const target: WakeTarget | null =
-    (await resolveWakeTarget({ agentIds })) ??
-    (await liveRunWakeTarget(session.id, session.metadata));
+    rosterTarget ?? sendableWakeTarget(runTarget);
   const reach = target?.reach ?? "pull";
-  if (!target && !(await hasRosterAgent(agentIds))) {
+  // The run's own pull agent is reached through its room even when it is not
+  // on the roster (finding dd19a067): a hold resume is never dropped as
+  // "no agent" while an agent holds the run.
+  if (
+    !target &&
+    runTarget?.reach !== "pull" &&
+    !(await hasRosterAgent(agentIds))
+  ) {
     return { status: "nobody", why: "no_agent" };
   }
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * cp-entitlement-sync pulls the pod's plan (`GET /internal/plan`, CP
@@ -45,51 +46,59 @@ const h = vi.hoisted(() => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {},
-  readControlPlaneLink: async () => h.link,
-  podCpAuthHeaders: async (opts: unknown) => {
-    h.authCalls.push(opts);
-    return {
-      via: "pod-jwt",
-      headers: { Authorization: "Bearer pod-signed" },
-      bearer: "pod-signed",
-    };
-  },
-  recordControlPlaneEntitlement: async (plan: unknown) => {
-    h.recorded.push(plan);
-  },
-  recordControlPlaneEntitlementFailure: async (
-    outcome: string,
-    message: string
-  ) => {
-    h.failures.push([outcome, message]);
-  },
-  readControlPlaneEntitlementSync: async () => h.planSync,
-  readPodAiAvailability: async () => ({
-    availability: h.aiStored,
-    sync: h.aiSync,
-  }),
-  listHolds: async () => h.aiHolds,
-  recordPodAiAvailability: async (answer: Record<string, unknown>) => {
-    h.aiRecorded.push(answer);
-    return {
-      previous: undefined,
-      current: { ...answer, availableSince: h.availableAfterPull },
-      becameAvailable: h.becameAvailable,
-      stale: false,
-    };
-  },
-  recordPodAiAvailabilityFailure: async (outcome: string, message: string) => {
-    h.aiFailures.push([outcome, message]);
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {},
+    readControlPlaneLink: async () => h.link,
+    podCpAuthHeaders: async (opts: unknown) => {
+      h.authCalls.push(opts);
+      return {
+        via: "pod-jwt",
+        headers: { Authorization: "Bearer pod-signed" },
+        bearer: "pod-signed",
+      };
+    },
+    recordControlPlaneEntitlement: async (plan: unknown) => {
+      h.recorded.push(plan);
+    },
+    recordControlPlaneEntitlementFailure: async (
+      outcome: string,
+      message: string
+    ) => {
+      h.failures.push([outcome, message]);
+    },
+    readControlPlaneEntitlementSync: async () => h.planSync,
+    readPodAiAvailability: async () => ({
+      availability: h.aiStored,
+      sync: h.aiSync,
+    }),
+    listHolds: async () => h.aiHolds,
+    recordPodAiAvailability: async (answer: Record<string, unknown>) => {
+      h.aiRecorded.push(answer);
+      return {
+        previous: undefined,
+        current: { ...answer, availableSince: h.availableAfterPull },
+        becameAvailable: h.becameAvailable,
+        stale: false,
+      };
+    },
+    recordPodAiAvailabilityFailure: async (
+      outcome: string,
+      message: string
+    ) => {
+      h.aiFailures.push([outcome, message]);
+    },
+  })
+);
 vi.mock("../hold-resume.js", () => ({
   wakeAiHolds: async (afterSeconds = 0) => {
     h.woken.push(afterSeconds);
   },
 }));
-vi.mock("@synap-core/core", () => ({ createLogger: () => h.logger }));
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
+  createLogger: () => h.logger,
+}));
 
 const fetchMock = vi.fn();
 

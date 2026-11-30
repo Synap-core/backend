@@ -139,8 +139,10 @@ import {
   BUILTIN_VERBS,
   DE_ESCALATION_BUILTIN_VERBS,
   READ_ONLY_BUILTIN_VERBS,
+  readRecipeRunAtAsk,
   resolveBuiltinParamAliases,
 } from "./builtin-verbs.js";
+import { RUN_RECIPE_VERB } from "../host-jobs/hosted-verb-rules.js";
 import { filingRefusalOf } from "../proposals/can-apply.js";
 import { declaredReadOnly } from "./capability-drift.js";
 import { declaredProposeOnly } from "@synap-core/types/proposals";
@@ -472,8 +474,10 @@ export function skillRequiresTool(toolId: string) {
 export interface AutomationRunContext {
   /** The run's focus session (`openRunSession`). */
   sessionId: string;
-  /** The agent the run records for its writes (its session's `startedByAgentId`), or null. */
+  /** The agent the run's writes are judged as (`resolveAutomationPrincipal`), or null: the owner's rights. */
   agentUserId: string | null;
+  /** The agent that wrote the automation: attribution only (0466). */
+  authorAgentUserId?: string | null;
 }
 
 export async function executeCapability(input: {
@@ -675,7 +679,33 @@ export async function executeCapability(input: {
         })
       : { ok: true as const, parameters: input.parameters };
   if (!aliased.ok) return { kind: "error", message: aliased.error };
-  const parameters = aliased.parameters;
+
+  // A READ RECIPE (founder, 30 Nov 2026: "all read only search should runs
+  // freely, don't hardcode only for sound"). `computer.run_recipe` is one
+  // builtin for every recipe, so its effect is the RECIPE's: an agent's run
+  // of a recipe whose APPROVED copy declares `effect: "read"` runs at once
+  // when that copy is Synap's catalog recipe, or, if the pod's setting
+  // `governance.read_recipe_trust` says `official_and_mine`, one the person
+  // approved on that computer (`recipeReadVerdict` says when; a write, an
+  // undeclared recipe, a copy the setting does not trust, a run carrying pod
+  // files and one past the `read_recipe_open_runs` limit all ask as before).
+  // The run is pinned to
+  // the computer that was checked, and the queue refuses any other recipe
+  // than the one checked (`readRecipe.fingerprint`). Agents only: a person's
+  // own run is governed as before.
+  const readRecipe =
+    skillRow.kind === "builtin" &&
+    skillRow.name === RUN_RECIPE_VERB &&
+    input.agentUserId
+      ? await readRecipeRunAtAsk(aliased.parameters ?? {}, {
+          userId,
+          workspaceId,
+          agentUserId: input.agentUserId,
+        })
+      : null;
+  const parameters = readRecipe
+    ? { ...aliased.parameters, computer: readRecipe.computerId }
+    : aliased.parameters;
 
   // A read-only BUILTIN verb is not a mutation — mark the gate `readOnly` so it
   // auto-runs (no grant, no propose) once it clears the approval gate; its scope
@@ -705,6 +735,7 @@ export async function executeCapability(input: {
   // (ticket 68aeb326). Origin trust still applies there.
   const autoRuns =
     readOnly ||
+    readRecipe !== null ||
     (skillRow.kind === "builtin" &&
       DE_ESCALATION_BUILTIN_VERBS.has(skillRow.name));
 
@@ -1126,6 +1157,7 @@ export async function executeCapability(input: {
         sessionId: input.sessionId ?? null,
         observability: input.observability ?? "full",
         automationRun: input.automationRun ?? null,
+        readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
       }),
       skillRow,
       userId,
@@ -1141,6 +1173,7 @@ export async function executeCapability(input: {
     agentUserId: input.agentUserId ?? null,
     sessionId: input.sessionId ?? null,
     automationRun: input.automationRun ?? null,
+    readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
   });
   const metered = {
     metadata: skillRow.metadata,
@@ -1224,6 +1257,13 @@ export async function executeCapability(input: {
  *   capability.run proposal would have been a second gate in front of it,
  *   showing the ops instead of the design, and replayed as the approver.
  *
+ *   profile.propose_retire / property_def.propose_retire → the retire
+ *   doors (`proposeProfileRetire`, `proposePropertyDefRetire`): they file a
+ *   PENDING retire proposal under EVERY verdict and have no execute branch.
+ *   A capability.run proposal in front of them was a second approval that
+ *   retired nothing: the founder approved "Propose retire" and got a second
+ *   proposal to approve (decision 0653dca7, 29 Nov 2026).
+ *
  * Tighten-only: only a `propose` verdict is handed down (a deny stays a deny,
  * a dry-run a dry-run, an unattended run with no review surface is refused
  * as before), and the handler's grant check still runs before anything. A
@@ -1236,6 +1276,8 @@ export const SELF_GATED_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   "market.install",
   "inbound_source.connect",
   "design.apply",
+  "profile.propose_retire",
+  "property_def.propose_retire",
 ]);
 
 function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
@@ -1258,6 +1300,9 @@ async function runSelfGatedBuiltin(
     proposalId?: unknown;
     error?: unknown;
     success?: unknown;
+    status?: unknown;
+    reasons?: unknown;
+    mergeProposalId?: unknown;
   };
   if (isProposedEnvelope(ran.result) && typeof result.proposalId === "string") {
     return {
@@ -1265,6 +1310,39 @@ async function runSelfGatedBuiltin(
       proposalId: result.proposalId,
       reviewUrl: openLink(result.proposalId),
       ackState: "proposed",
+    };
+  }
+  // A retire door answers with the review that already waits for the same
+  // thing: that review is the answer, not a second one.
+  if (
+    result.status === "already_pending" &&
+    typeof result.proposalId === "string"
+  ) {
+    return {
+      kind: "proposed",
+      proposalId: result.proposalId,
+      reviewUrl: openLink(result.proposalId),
+      ackState: "proposed",
+    };
+  }
+  // Nothing to review: the kind is already retired. Said as the run it is:
+  // its result carries `status: "already_retired"`, nothing was written.
+  if (result.status === "already_retired") {
+    return { ...ran, ackState: "applied" as const };
+  }
+  // A retire door's own refusal (the kind or field is still in use), with its
+  // reasons; a kind's refusal may have filed a merge to review instead.
+  if (result.status === "refused") {
+    const reasons = Array.isArray(result.reasons)
+      ? result.reasons.filter((r): r is string => typeof r === "string")
+      : [];
+    const merge =
+      typeof result.mergeProposalId === "string"
+        ? ` A merge was proposed instead: ${openLink(result.mergeProposalId)}`
+        : "";
+    return {
+      kind: "error",
+      message: `Not retired: ${reasons.join("; ") || "it is still in use"}.${merge}`,
     };
   }
   // The verb's own refusal (the key's grant does not reach this send). It is a
@@ -1464,6 +1542,8 @@ async function runDirectWriteVerbOnce(opts: {
   sessionId?: string | null;
   observability: "full" | "mirror";
   automationRun?: AutomationRunContext | null;
+  /** A read recipe run let through without approval (`readRecipeRunAtAsk`). */
+  readRecipe?: { fingerprint: string } | null;
 }): Promise<ExecuteCapabilityResult> {
   const key = resolveWriteIdempotencyKey(
     opts.idempotencyKey,
@@ -1587,6 +1667,7 @@ async function runDirectWriteVerbOnce(opts: {
     agentUserId: opts.agentUserId,
     sessionId: opts.sessionId ?? null,
     automationRun: opts.automationRun ?? null,
+    readRecipe: opts.readRecipe ?? null,
   });
   const metered = {
     metadata: opts.skillRow.metadata,
@@ -2088,6 +2169,12 @@ async function runResolvedSkillInner(
     /** The automation run this is a step of (builtin handlers only; never a gate). */
     automationRun?: AutomationRunContext | null;
     /**
+     * `computer.run_recipe` let through as a read (`readRecipeRunAtAsk`): the
+     * fingerprint of the recipe checked, which the queue requires. Builtin
+     * handlers only; never a gate input.
+     */
+    readRecipe?: { fingerprint: string } | null;
+    /**
      * A SELF-GATED builtin run past an outer `propose` verdict: the handler
      * must file its own review (`mustPropose`). Set ONLY by
      * `runSelfGatedBuiltin`; never a gate input.
@@ -2199,6 +2286,7 @@ async function runResolvedSkillInner(
         agentUserId: ctx.agentUserId ?? null,
         sessionId: ctx.sessionId ?? null,
         ...(ctx.automationRun ? { automationRun: ctx.automationRun } : {}),
+        ...(ctx.readRecipe ? { readRecipe: ctx.readRecipe } : {}),
         ...(ctx.selfGate
           ? {
               mustPropose: true,

@@ -165,6 +165,10 @@ import {
 } from "../../services/proposals/landed-read.js";
 import { resolveStatusMoves, type ProposalStatusMove } from "./status-move.js";
 import {
+  resolveSessionNames,
+  type ProposalSessionName,
+} from "./session-names.js";
+import {
   resolveSessionBefore,
   withAgentOutputsLanding,
   type ProposalSessionBefore,
@@ -483,6 +487,18 @@ type DisplayEnrichedProposal = ProposalRow &
      * `session-before.ts`.
      */
     before?: ProposalSessionBefore;
+    /**
+     * A session update's step (`currentStage`) by the name the session
+     * declares for it, when the viewer may read the session. Absent = the
+     * key's own words. See `session-names.ts`.
+     */
+    sessionStage?: ProposalSessionName;
+    /**
+     * The outputs a session update marks done or withdraws
+     * (`completeOutput` / `retireOutput`), by the labels the session declares,
+     * when the viewer may read it. See `session-names.ts`.
+     */
+    sessionOutputs?: ProposalSessionName[];
     capabilityCallLabel?: string;
     workspaceName?: string;
     channelName?: string;
@@ -1597,6 +1613,26 @@ export async function enrichProposalsForDisplay(
     { userId, roster: opts.roster ?? false }
   );
 
+  // SESSION NAMES — a session update's step and outputs by the names the
+  // session declares, through the ONE session read rule (`session-names.ts`).
+  const sessionNamesByRow = await resolveSessionNames(
+    rows.map((row, idx) => {
+      const request = requests[idx]!;
+      return {
+        changeType: request.changeType,
+        targetType: row.targetType,
+        targetId: request.targetId,
+        payload:
+          request.data &&
+          typeof request.data === "object" &&
+          !Array.isArray(request.data)
+            ? (request.data as Record<string, unknown>)
+            : undefined,
+      };
+    }),
+    { userId, roster: opts.roster ?? false }
+  );
+
   return rows.map((row, idx) => {
     // Legacy "Run entity.delete" rows re-derive to the action on the object,
     // named through the SAME floored + lens-scoped entity map as every title.
@@ -2061,6 +2097,7 @@ export async function enrichProposalsForDisplay(
       ...(landedByRow[idx] ? { landed: landedByRow[idx] } : {}),
       ...(statusMoveByRow[idx] ? { statusMove: statusMoveByRow[idx] } : {}),
       ...(sessionBeforeByRow[idx] ? { before: sessionBeforeByRow[idx] } : {}),
+      ...(sessionNamesByRow[idx] ?? {}),
       ...(nameResolvers.resolveCapabilityCallLabel(row, payload)
         ? {
             capabilityCallLabel: nameResolvers.resolveCapabilityCallLabel(
@@ -2420,15 +2457,22 @@ function buildProposalReviewModel(params: {
     requestedEventId: request.requestedEventId ?? requestedEvent?.eventId,
     validatedEventId: request.validatedEventId ?? validatedEvent?.eventId,
     completedEventId: request.completedEventId ?? completedEvent?.eventId,
-    changes: buildProposalChanges(
-      requestData,
-      request.changeType,
-      current,
-      previousData,
-      // Drift is a question about a proposal NOT YET applied: once applied,
-      // the live row holds the proposed value by construction.
-      { measureDrift: isLiveProposalStatus(row.status), targetBefore }
-    ),
+    // A composite's content IS its `operations` (`CompositeProposalData`),
+    // drawn whole as `graph`; every other key on its envelope is transport
+    // the materializer reads (`graphSource`, `homes`, `bindings`, a loop's
+    // `replanOf`…), never a field a reviewer approves. The flat walk would
+    // list them as changes ("Homes", "Bindings", "GraphSource").
+    changes: graph
+      ? []
+      : buildProposalChanges(
+          requestData,
+          request.changeType,
+          current,
+          previousData,
+          // Drift is a question about a proposal NOT YET applied: once
+          // applied, the live row holds the proposed value by construction.
+          { measureDrift: isLiveProposalStatus(row.status), targetBefore }
+        ),
     ...(graph ? { graph } : {}),
     ...(removal ? { removal } : {}),
     ...(turnsOn ? { turnsOn } : {}),

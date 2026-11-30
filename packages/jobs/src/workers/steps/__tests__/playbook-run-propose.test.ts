@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * PROPOSE MODE — a `playbook_run` node with `mode: "propose"` files ONE
@@ -61,35 +62,39 @@ function chain(result: unknown[]) {
 vi.mock("../../entity-query-scope.js", () => ({
   runEntityVisibilityWhere: () => undefined,
 }));
-vi.mock("@synap/database", () => ({
-  db: {
-    query: { entities: { findFirst: h.entityFindFirstMock } },
-    select: () => chain(h.selectResults.shift() ?? []),
-  },
-  eq: vi.fn(),
-  and: vi.fn(),
-  drizzleSql: vi.fn(),
-  isNull: vi.fn(),
-  entities: {},
-  events: {},
-  proposals: {},
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: h.insertPendingProposalMock,
-  deriveProposalProjectId: vi.fn(),
-  verifyPermission: vi.fn(),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { entities: { findFirst: h.entityFindFirstMock } },
+      select: () => chain(h.selectResults.shift() ?? []),
+    },
+    eq: vi.fn(),
+    and: vi.fn(),
+    drizzleSql: vi.fn(),
+    isNull: vi.fn(),
+    entities: {},
+    events: {},
+    proposals: {},
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: h.insertPendingProposalMock,
+    deriveProposalProjectId: vi.fn(),
+    verifyPermission: vi.fn(),
+  })
+);
 vi.mock("@synap/database/schema", () => ({ users: {} }));
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: h.guardMock,
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
 vi.mock("../../../utils/realtime-broadcast.js", () => ({
   broadcastNotification: vi.fn(async () => undefined),
 }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

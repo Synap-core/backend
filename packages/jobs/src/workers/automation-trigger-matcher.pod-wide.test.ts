@@ -24,6 +24,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 const insertValues = vi.fn();
@@ -69,7 +70,8 @@ vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: bossSend }),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -79,57 +81,59 @@ vi.mock("@synap-core/core", () => ({
 }));
 
 // Operators return inspectable markers so the predicate SHAPE is assertable.
-vi.mock("@synap/database", () => ({
-  db: {
-    query: {
-      focusSessions: { findFirst: () => Promise.resolve(null) },
-      links: { findMany: () => Promise.resolve([]) },
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: {
+        focusSessions: { findFirst: () => Promise.resolve(null) },
+        links: { findMany: () => Promise.resolve([]) },
+      },
+      select: (...args: unknown[]) => selectSpy(...args),
+      insert: () => makeThenable([{ id: "run-pod-wide" }]),
+      update: () => makeThenable(undefined),
     },
-    select: (...args: unknown[]) => selectSpy(...args),
-    insert: () => makeThenable([{ id: "run-pod-wide" }]),
-    update: () => makeThenable(undefined),
-  },
-  eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
-  and: (...args: unknown[]) => ({ op: "and", args }),
-  or: (...args: unknown[]) => ({ op: "or", args }),
-  isNull: (col: unknown) => ({ op: "isNull", col }),
-  inArray: (col: unknown, vals: unknown) => ({ op: "inArray", col, vals }),
-  drizzleSql: () => ({}),
-  // Decision 782c862e: the pod-wide branch answers to the event's PERSON. The
-  // event actor resolves to its person + that person's agents; the shared
-  // predicate is a marker carrying the ids it was handed.
-  actorsOfSamePerson: async (_db: unknown, id: string) => [
-    id,
-    `agent-of-${id}`,
-  ],
-  personsOfOwners: async () => new Map(),
-  podWideAutomationAnswersTo: (actorIds: string[]) => ({
-    op: "and",
-    args: [
-      { op: "isNull", col: "workspace_id" },
-      { op: "podWideAudience", actorIds },
+    eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
+    and: (...args: unknown[]) => ({ op: "and", args }),
+    or: (...args: unknown[]) => ({ op: "or", args }),
+    isNull: (col: unknown) => ({ op: "isNull", col }),
+    inArray: (col: unknown, vals: unknown) => ({ op: "inArray", col, vals }),
+    drizzleSql: () => ({}),
+    // Decision 782c862e: the pod-wide branch answers to the event's PERSON. The
+    // event actor resolves to its person + that person's agents; the shared
+    // predicate is a marker carrying the ids it was handed.
+    actorsOfSamePerson: async (_db: unknown, id: string) => [
+      id,
+      `agent-of-${id}`,
     ],
-  }),
-  // The membership holder the accessible floor reads (an agent's membership
-  // is its person's): a marker carrying the id it was handed.
-  membershipHolderIds: (userId: unknown) => ({ op: "holderIds", userId }),
-  // The ONE pod-visible workspace door the accessible floor reads (d6db364bb).
-  podVisibleWorkspaceWhere: (userId: unknown) => ({
-    op: "podVisibleWorkspace",
-    userId,
-  }),
-  automations: {
-    id: "id",
-    workspaceId: "workspace_id",
-    createdBy: "created_by",
-    runCount: 0,
-  },
-  automationRuns: {},
-  automationClaims: { id: "id" },
-  playbookAutomations: {},
-  workspaceMembers: { workspaceId: "ws_member_workspace_id", userId: "uid" },
-  workspaces: { id: "ws_id", settings: "settings" },
-}));
+    personsOfOwners: async () => new Map(),
+    podWideAutomationAnswersTo: (actorIds: string[]) => ({
+      op: "and",
+      args: [
+        { op: "isNull", col: "workspace_id" },
+        { op: "podWideAudience", actorIds },
+      ],
+    }),
+    // The membership holder the accessible floor reads (an agent's membership
+    // is its person's): a marker carrying the id it was handed.
+    membershipHolderIds: (userId: unknown) => ({ op: "holderIds", userId }),
+    // The ONE pod-visible workspace door the accessible floor reads (d6db364bb).
+    podVisibleWorkspaceWhere: (userId: unknown) => ({
+      op: "podVisibleWorkspace",
+      userId,
+    }),
+    automations: {
+      id: "id",
+      workspaceId: "workspace_id",
+      createdBy: "created_by",
+      runCount: 0,
+    },
+    automationRuns: {},
+    automationClaims: { id: "id" },
+    playbookAutomations: {},
+    workspaceMembers: { workspaceId: "ws_member_workspace_id", userId: "uid" },
+    workspaces: { id: "ws_id", settings: "settings" },
+  })
+);
 
 const { handleAutomationTriggerMatch } =
   await import("./automation-trigger-matcher.js");

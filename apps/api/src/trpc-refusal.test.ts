@@ -283,12 +283,15 @@ describe("index.ts mounts the envelope outermost and marks the adapter", () => {
     "ts"
   ) as string;
 
-  it("the first app.use of index.ts is the /trpc envelope", () => {
+  it("the /trpc envelope comes first, inside the response compression only", () => {
     const uses = [...src.matchAll(/^app\.use\(([^\n]*)$/gm)].map((m) =>
       m[1]!.trim()
     );
     expect(uses.length).toBeGreaterThan(5); // non-vacuity
-    expect(uses[0]).toBe('"/trpc/*", trpcEnvelope(appRouter));');
+    // Compression answers nothing itself: it only encodes the final answer,
+    // so the envelope still sees every refusal, as plain JSON.
+    expect(uses[0]).toBe('"*", responseCompression());');
+    expect(uses[1]).toBe('"/trpc/*", trpcEnvelope(appRouter));');
   });
 
   it("the /trpc adapter marks its answer; both tRPC adapters cap the batch", () => {

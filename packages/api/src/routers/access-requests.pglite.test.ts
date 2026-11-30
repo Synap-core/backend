@@ -1,0 +1,656 @@
+/**
+ * Access P3 — a refusal becomes ONE request that widens the EXISTING key
+ * (design 8a6437cb §5, founder decisions of 29 Nov 2026), through the REAL
+ * services, procedures and MCP handler on PGlite (every @synap/database
+ * table). Stubbed as in `access.pglite.test.ts`: the db handle, audit + side
+ * effects, who is a pod admin, the agent-limits governance check.
+ *
+ * Pinned:
+ *   - recording: one row per (key, permission set), counted; refusals inside
+ *     the window are counted in memory and land on the next write; an app's
+ *     key records but files nothing; a permission the key holds is never
+ *     asked; the write gate's grant rung records what a key holds nowhere;
+ *   - requests: one OPEN request per key, merged as refusals arrive; the
+ *     agent files explicitly (`synap_request_access`, a narrow key reaches
+ *     it) and a refused MCP read names the filed request;
+ *   - Allow widens the SAME key id in place; a key its computer holds back
+ *     needs `raiseComputer` (else PRECONDITION_FAILED, nothing written), and
+ *     the preview says the limit rises first; Dismiss closes it and a
+ *     refusal does not re-file it, while the agent still may;
+ *   - who: the owner and a pod admin read and decide; another member learns
+ *     nothing; a key or an agent caller is refused;
+ *   - "Refused lately" lists what is still missing, with the open request;
+ *     needs-you reads the open requests for their deciders.
+ */
+
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  db: null as unknown,
+  admins: new Set<string>(),
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  h.db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db: h.db,
+    getDb: async () => h.db,
+    eventRepository: { append: async () => undefined },
+    EventRepository: class {
+      async append() {
+        return undefined;
+      }
+    },
+  };
+});
+
+vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+}));
+vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (id: string) => h.admins.has(id),
+  getPodAdminRole: async (id: string) => (h.admins.has(id) ? "admin" : null),
+}));
+vi.mock("../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: async () => ({ granted: true }),
+}));
+
+import { is } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import {
+  GrantRepository,
+  runWithCallingKey,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
+import { accessRouter } from "./access.js";
+import {
+  noteAccessRefusal,
+  resetRefusalWindow,
+  REFUSAL_WINDOW_MS,
+} from "../services/access-requests/refusals.js";
+import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
+import { accessHandlers } from "./mcp/handlers/access.js";
+import { refusalWithRequest } from "./mcp/refusal-request.js";
+import { toolCallRefusal } from "./mcp/call-fence.js";
+import { mcpToolAllowed } from "../access/grant-door-fence.js";
+import { grantWriteDenial } from "../utils/grant-write-check.js";
+import { signalFromAccessWiden } from "../services/signals/needs-you-union.js";
+
+const OWNER = "owner-p3";
+const ADMIN = "admin-p3";
+const OTHER = "member-p3";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = t.endsWith("[]")
+      ? t
+      : BASIC.test(t)
+        ? t.replace(/\(.*\)/, "")
+        : "text";
+    const key = c.primary
+      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
+      : "";
+    const def =
+      c.name === "created_at" || c.name === "updated_at"
+        ? " default now()"
+        : "";
+    return `"${c.name}" ${type}${key}${def}`;
+  });
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const as = (userId: string, extra: Record<string, unknown> = {}) =>
+  accessRouter.createCaller({
+    db: h.db,
+    authenticated: true,
+    userId,
+    session: { identity: { id: userId } },
+    ...extra,
+  } as never);
+
+const repo = () =>
+  new GrantRepository(h.db as ConstructorParameters<typeof GrantRepository>[0]);
+
+async function addUser(
+  id: string,
+  fields: {
+    userType?: string;
+    agentType?: string | null;
+    hostUserId?: string | null;
+    createdBy?: string | null;
+    name?: string;
+  } = {}
+) {
+  await h.client!.query(
+    `insert into users (id, email, name, user_type, agent_type, host_user_id,
+       created_by_user_id, agent_metadata)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      id,
+      `${id}@pod.test`,
+      fields.name ?? id,
+      fields.userType ?? "human",
+      fields.agentType ?? null,
+      fields.hostUserId ?? null,
+      fields.createdBy ?? null,
+      JSON.stringify({ capabilities: ["entity.create"] }),
+    ]
+  );
+}
+
+async function addKey(userId: string, name: string, linked = OWNER) {
+  const id = randomUUID();
+  await h.client!.query(
+    `insert into api_keys
+       (id, user_id, linked_user_id, key_name, key_prefix, key_hash, key_type,
+        scope, is_active, usage_count, created_at)
+     values ($1, $2, $3, $4, 'synap_user_', $5, 'user_pat',
+        '{hub-protocol.read,hub-protocol.write}', true, 0, now())`,
+    [id, userId, linked, name, `hash-${id}`]
+  );
+  return id;
+}
+
+async function grant(keyId: string, principal: string, permissions: string[]) {
+  await repo().attach({
+    apiKeyId: keyId,
+    principalUserId: principal,
+    onBehalfOf: OWNER,
+    permissions,
+    workspaceIds: null,
+    expiresAt: null,
+    createdBy: OWNER,
+    clientId: null,
+  });
+}
+
+async function livePerms(keyId: string): Promise<string[]> {
+  const reach = (await repo().reachForKeys([keyId])).get(keyId);
+  return (reach?.grants ?? []).flatMap((g) => [...g.permissions]);
+}
+
+const narrow = (permissions: string[]): KeyGrant => ({
+  scopes: [{ permissions }] as unknown as KeyGrant["scopes"],
+  clientId: null,
+});
+
+async function refusals(keyId: string) {
+  return (
+    await h.client!.query<{
+      permissions: string[];
+      count: number;
+      door: string;
+    }>(
+      `select permissions, count, door from access_refusals
+       where api_key_id = $1 order by permissions_key`,
+      [keyId]
+    )
+  ).rows;
+}
+
+async function openRequests(keyId: string) {
+  return (
+    await h.client!.query<{ id: string; permissions: string[] }>(
+      `select id, permissions from access_requests
+       where api_key_id = $1 and status = 'open'`,
+      [keyId]
+    )
+  ).rows;
+}
+
+/** A fresh Mac (computer) hosting claude-code, both owned by OWNER. */
+async function world() {
+  const mac = `mac-${randomUUID()}`;
+  const agent = `agent-${randomUUID()}`;
+  await addUser(mac, {
+    userType: "agent",
+    agentType: "machine",
+    createdBy: OWNER,
+    name: "Mac",
+  });
+  await addUser(agent, {
+    userType: "agent",
+    agentType: "claude-code",
+    hostUserId: mac,
+    createdBy: OWNER,
+    name: "claude-code",
+  });
+  const macKey = await addKey(mac, "Mac worker");
+  const agentKey = await addKey(agent, "claude-code@Mac");
+  await grant(macKey, mac, ["entity.read", "entity.create"]);
+  await grant(agentKey, agent, ["entity.read", "entity.create"]);
+  const device = randomUUID();
+  await h.client!.query(
+    `insert into devices (id, owner_user_id, belongs_to, kind, name,
+       principal_user_id, connection, capability_reports, labels)
+     values ($1, $2, 'person', 'computer', 'Mac', $3, '{"mode":"manual"}',
+       '{}', '{}')`,
+    [device, OWNER, mac]
+  );
+  return { mac, agent, macKey, agentKey, device };
+}
+
+const T0 = Date.parse("2026-11-29T08:00:00Z");
+
+beforeAll(async () => {
+  for (const value of Object.values(schema)) {
+    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
+  }
+  // The one-open-request rule is the partial unique index, not the code.
+  await h.client!.exec(
+    `create unique index if not exists access_requests_open_key_uidx
+       on access_requests (api_key_id) where status = 'open';
+     create unique index if not exists access_refusals_key_set_uidx
+       on access_refusals (api_key_id, permissions_key);`
+  );
+  await addUser(OWNER);
+  await addUser(ADMIN);
+  await addUser(OTHER);
+  h.admins.add(ADMIN);
+});
+
+beforeEach(() => {
+  resetRefusalWindow();
+});
+
+describe("the refusal record", () => {
+  it("one row per key and permission set, counted; the window counts in memory", async () => {
+    const w = await world();
+    const note = (permissions: string[], at: number) =>
+      noteAccessRefusal({
+        keyId: w.macKey,
+        permissions,
+        door: "synap_list_agents",
+        now: at,
+      });
+    await note(["tool.read", "agent.read"], T0);
+    await note(["agent.read", "tool.read"], T0 + 1_000);
+    await note(["agent.read", "tool.read"], T0 + 2_000);
+    await note(["agent.read", "tool.read"], T0 + REFUSAL_WINDOW_MS + 1);
+    await note(["agent.read"], T0);
+    expect(await refusals(w.macKey)).toEqual([
+      { permissions: ["agent.read"], count: 1, door: "synap_list_agents" },
+      {
+        permissions: ["agent.read", "tool.read"],
+        count: 4,
+        door: "synap_list_agents",
+      },
+    ]);
+    // ONE open request for the key, with every permission it lacks.
+    const open = await openRequests(w.macKey);
+    expect(open).toHaveLength(1);
+    expect(open[0]!.permissions).toEqual(["agent.read", "tool.read"]);
+  });
+
+  it("merges a new permission into the key's one open request", async () => {
+    const w = await world();
+    const first = await noteAccessRefusal({
+      keyId: w.macKey,
+      permissions: ["agent.read"],
+      door: "synap_list_agents",
+      now: T0,
+    });
+    const second = await noteAccessRefusal({
+      keyId: w.macKey,
+      permissions: ["installation.read"],
+      door: "synap_list_installations",
+      now: T0,
+    });
+    expect(second).toBe(first);
+    const open = await openRequests(w.macKey);
+    expect(open).toHaveLength(1);
+    expect(open[0]!.permissions).toEqual(["agent.read", "installation.read"]);
+  });
+
+  it("an app's key records the refusal but files nothing; a held permission is never asked", async () => {
+    const w = await world();
+    await noteAccessRefusal({
+      keyId: w.macKey,
+      permissions: ["tool.read"],
+      door: "synap_list_tools",
+      app: true,
+      now: T0,
+    });
+    expect(await refusals(w.macKey)).toHaveLength(1);
+    expect(await openRequests(w.macKey)).toEqual([]);
+    const held = await noteAccessRefusal({
+      keyId: w.agentKey,
+      permissions: ["entity.read"],
+      door: "write",
+      now: T0,
+    });
+    expect(held).toBeNull();
+    expect(await openRequests(w.agentKey)).toEqual([]);
+  });
+
+  it("the write gate's grant rung records what the key holds nowhere, never a place refusal", async () => {
+    const w = await world();
+    const denial = await runWithCallingKey(w.macKey, () =>
+      runWithGrant(narrow(["entity.read"]), () =>
+        grantWriteDenial({ subjectType: "workspace", action: "create" })
+      )
+    );
+    expect(denial).toMatch(/does not allow "workspace\.create"/);
+    await vi.waitFor(async () =>
+      expect((await refusals(w.macKey)).map((r) => r.door)).toEqual(["write"])
+    );
+  });
+});
+
+describe("synap_request_access and the refused MCP read", () => {
+  const ctx = (args: Record<string, unknown>) =>
+    ({
+      toolName: "synap_request_access",
+      args,
+      userId: OWNER,
+      apiKeyScopes: ["mcp.read", "mcp.write"],
+    }) as never;
+  const body = (r: unknown) =>
+    JSON.parse(
+      (r as { content: Array<{ text: string }> }).content[0]!.text
+    ) as Record<string, unknown>;
+
+  it("a narrow key reaches it, and it files ONE request for the caller's own key", async () => {
+    const w = await world();
+    expect(
+      mcpToolAllowed("synap_request_access", false, narrow(["entity.read"]))
+    ).toBe(true);
+    const handler = accessHandlers.synap_request_access!;
+    const first = body(
+      await runWithCallingKey(w.agentKey, () =>
+        handler(ctx({ permissions: ["agent.read"], reason: "To list agents" }))
+      )
+    );
+    expect(first).toMatchObject({
+      status: "filed",
+      permissions: ["agent.read"],
+    });
+    const again = body(
+      await runWithCallingKey(w.agentKey, () =>
+        handler(ctx({ permissions: ["agent.read", "tool.read"] }))
+      )
+    );
+    expect(again).toMatchObject({
+      status: "merged",
+      requestId: first.requestId,
+    });
+    const held = body(
+      await runWithCallingKey(w.agentKey, () =>
+        handler(ctx({ permissions: ["entity.read"] }))
+      )
+    );
+    expect(held.status).toBe("held");
+    const open = await openRequests(w.agentKey);
+    expect(open.map((r) => r.id)).toEqual([first.requestId]);
+  });
+
+  it("a refused MCP read records it and names the filed request", async () => {
+    const w = await world();
+    const toolDefs = [
+      { name: "synap_list_installations", annotations: { readOnlyHint: true } },
+    ];
+    const principal = { grant: narrow(["entity.read"]) };
+    const refusal = toolCallRefusal(
+      "synap_list_installations",
+      toolDefs,
+      principal
+    );
+    expect(refusal).toContain("synap_request_access");
+    // The refusal also names the request's review page, built like
+    // `synap_request_access`'s `reviewUrl`, so the agent has a link to hand.
+    const envKeys = ["PUBLIC_URL", "POD_ADMIN_URL", "POD_ADMIN_DOMAIN"];
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    for (const k of envKeys) delete process.env[k];
+    process.env.PUBLIC_URL = "https://alice.pod.synap.live";
+    let said = "";
+    try {
+      said = await refusalWithRequest({
+        refusal: refusal!,
+        toolName: "synap_list_installations",
+        toolDefs,
+        principal,
+        keyId: w.macKey,
+      });
+    } finally {
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+    const [open] = await openRequests(w.macKey);
+    expect(open!.permissions).toEqual(["installation.read"]);
+    expect(said).toContain(
+      `Filed a request: ${open!.id}. The person allows it with one approval at https://admin.alice.pod.synap.live/access/requests/${open!.id}, and this same key gets it (no new key).`
+    );
+    expect(said).toContain("'installation.read'");
+  });
+});
+
+describe("access.requests", () => {
+  async function filed(keyId: string, permissions: string[]) {
+    await noteAccessRefusal({
+      keyId,
+      permissions,
+      door: "synap_list_agents",
+      now: Date.now(),
+    });
+    const [open] = await openRequests(keyId);
+    return open!.id;
+  }
+
+  it("Allow widens the SAME key in place: no new key", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["agent.read", "tool.read"]);
+    const read = await as(OWNER).requests.get({ id });
+    expect(read).toMatchObject({
+      status: "open",
+      key: { id: w.macKey, name: "Mac worker", ended: false },
+      holder: { kind: "computer", id: w.mac, name: "Mac" },
+      missing: ["agent.read", "tool.read"],
+    });
+    expect(read.lines.map((l) => [l.permission, l.area, l.level])).toEqual([
+      ["agent.read", "agents", "see"],
+      ["tool.read", "agents", "see"],
+    ]);
+    expect(read.refusals).toMatchObject({ count: 1 });
+    expect(read.preview?.ceilingRaise).toBeNull();
+    expect(read.preview?.described).toEqual(
+      expect.arrayContaining([{ key: "addSee", areas: ["agents"] }])
+    );
+    const keysBefore = (
+      await h.client!.query(`select id from api_keys where user_id = $1`, [
+        w.mac,
+      ])
+    ).rows;
+
+    const res = await as(OWNER).requests.allow({ id });
+    expect(res.status).toBe("applied");
+    expect(res.request).toMatchObject({ status: "allowed", missing: [] });
+    // The key keeps what it had (stored as `entity.*.read`) and gains these.
+    const after = await livePerms(w.macKey);
+    expect(after).toEqual(expect.arrayContaining(["agent.read", "tool.read"]));
+    expect(after).toHaveLength(4);
+    const keysAfter = (
+      await h.client!.query(`select id from api_keys where user_id = $1`, [
+        w.mac,
+      ])
+    ).rows;
+    expect(keysAfter).toEqual(keysBefore);
+    await expect(as(OWNER).requests.allow({ id })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+  });
+
+  it("a key its computer holds back: the preview says the limit rises, and Allow needs raiseComputer", async () => {
+    const w = await world();
+    const id = await filed(w.agentKey, ["agent.read"]);
+    const read = await as(ADMIN).requests.get({ id });
+    expect(read.preview?.ceilingRaise).toMatchObject({
+      computer: { kind: "computer", id: w.mac },
+      levels: { agents: "see" },
+    });
+    expect(read.preview?.described).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: "ceiling", areas: ["agents"] }),
+      ])
+    );
+    await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect(await livePerms(w.agentKey)).not.toContain("agent.read");
+    expect(await livePerms(w.macKey)).not.toContain("agent.read");
+
+    const res = await as(ADMIN).requests.allow({ id, raiseComputer: true });
+    expect(res.status).toBe("applied");
+    expect(await livePerms(w.macKey)).toContain("agent.read");
+    expect(await livePerms(w.agentKey)).toContain("agent.read");
+  });
+
+  it("Allow less: the levels the person chose in the editor", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["agent.read", "document.update"]);
+    const res = await as(OWNER).requests.allow({
+      id,
+      levels: { content: "see" },
+    });
+    expect(res.status).toBe("applied");
+    const perms = await livePerms(w.macKey);
+    expect(perms).toEqual(expect.arrayContaining(["document.read"]));
+    expect(perms).not.toContain("document.update");
+    expect(perms).not.toContain("agent.read");
+    expect(res.request.status).toBe("allowed");
+  });
+
+  it("Dismiss closes it; a refusal does not re-file it, the agent still may", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["agent.read"]);
+    const out = await as(OWNER).requests.dismiss({ id });
+    expect(out.status).toBe("dismissed");
+    resetRefusalWindow();
+    await noteAccessRefusal({
+      keyId: w.macKey,
+      permissions: ["agent.read"],
+      door: "synap_list_agents",
+    });
+    expect(await openRequests(w.macKey)).toEqual([]);
+    const r = await runWithCallingKey(w.macKey, () =>
+      accessHandlers.synap_request_access!({
+        toolName: "synap_request_access",
+        args: { permissions: ["agent.read"] },
+        userId: OWNER,
+        apiKeyScopes: ["mcp.write"],
+      } as never)
+    );
+    const said = (r as unknown as { content: Array<{ text: string }> })
+      .content[0]!.text;
+    expect(JSON.parse(said)).toMatchObject({
+      status: "filed",
+    });
+  });
+
+  it("who: the owner and an admin decide; another member learns nothing; a key is refused", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["agent.read"]);
+    expect((await as(OWNER).requests.list()).map((r) => r.id)).toContain(id);
+    expect((await as(ADMIN).requests.list()).map((r) => r.id)).toContain(id);
+    expect((await as(OTHER).requests.list()).map((r) => r.id)).not.toContain(
+      id
+    );
+    await expect(as(OTHER).requests.get({ id })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(as(OTHER).requests.allow({ id })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(as(OTHER).requests.dismiss({ id })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(
+      as(OWNER, { keyType: "user_pat", apiKeyId: w.macKey }).requests.get({
+        id,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      as(OWNER, { agentUserId: w.agent }).requests.dismiss({ id })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      as(OWNER, { agentUserId: w.agent }).requests.list()
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await livePerms(w.macKey)).not.toContain("agent.read");
+  });
+
+  it("needs-you reads the open requests for their deciders", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["agent.read"]);
+    const read = (viewerId: string) =>
+      listOpenAccessRequestRows({
+        viewerId,
+        isAdmin: async () => h.admins.has(viewerId),
+        limit: 100,
+      });
+    expect((await read(OWNER)).map((r) => r.id)).toContain(id);
+    expect((await read(ADMIN)).map((r) => r.id)).toContain(id);
+    expect((await read(OTHER)).map((r) => r.id)).not.toContain(id);
+    const row = (await read(OWNER)).find((r) => r.id === id)!;
+    expect(row).toMatchObject({ keyName: "Mac worker", holderName: "Mac" });
+    const signal = signalFromAccessWiden(row);
+    expect(signal).toMatchObject({
+      kind: "access-request",
+      class: "access",
+      target: { kind: "access-request", id },
+      access: { subject: "api_key", name: "Mac worker", from: "Mac" },
+    });
+  });
+});
+
+describe("access.refused — Refused lately", () => {
+  it("a device reads its computer's refusals, with the open request; an allowed one leaves", async () => {
+    const w = await world();
+    await noteAccessRefusal({
+      keyId: w.macKey,
+      permissions: ["agent.read", "tool.read"],
+      door: "synap_list_agents",
+    });
+    const rows = await as(OWNER).refused({
+      holder: { kind: "device", id: w.device },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      key: { id: w.macKey, name: "Mac worker" },
+      missing: ["agent.read", "tool.read"],
+      count: 1,
+      door: "synap_list_agents",
+    });
+    expect(rows[0]!.requestId).toBeTruthy();
+    await expect(
+      as(OTHER).refused({ holder: { kind: "device", id: w.device } })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    await as(OWNER).requests.allow({ id: rows[0]!.requestId! });
+    expect(
+      await as(OWNER).refused({ holder: { kind: "device", id: w.device } })
+    ).toEqual([]);
+  });
+});

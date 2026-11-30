@@ -36,8 +36,8 @@ describe("the event log in the grant catalog (Activity)", () => {
     );
   });
 
-  it("every other subject is named by itself", () => {
-    const others = GRANT_SUBJECT_CATALOG.filter((s) => s.subject !== "event");
+  it("every subject with no noun of its own is named by itself", () => {
+    const others = GRANT_SUBJECT_CATALOG.filter((s) => !s.noun);
     expect(others.length).toBeGreaterThan(5);
     for (const s of others) {
       expect(grantSubjectNoun(s.subject)).toBe(s.subject);
@@ -60,8 +60,20 @@ describe("the event log in the grant catalog (Activity)", () => {
     expect(s.what).toBe("Create Activity");
   });
 
-  it("was appended last, so no other subject's canonical order moved", () => {
-    expect(GRANT_SUBJECT_CATALOG.at(-1)?.subject).toBe("event");
+  it("was appended after Work, so no other subject's canonical order moved", () => {
+    expect(GRANT_SUBJECT_CATALOG.map((s) => s.subject).slice(0, 11)).toEqual([
+      "entity",
+      "document",
+      "view",
+      "relation",
+      "project",
+      "session",
+      "proposal",
+      "channel",
+      "automation",
+      "playbook",
+      "event",
+    ]);
     expect(
       normalizeGrantPermissions(["event.read", "playbook.read", "entity.read"])
     ).toEqual(["entity.*.read", "playbook.read", "event.read"]);
@@ -85,5 +97,95 @@ describe("a role on a record (facet)", () => {
     expect(grantPlainAction("entity", "transition")).toBe("transition");
     expect(grantPlainAction("tool", "attach")).toBe("attach");
     expect(grantPlainAction("facet", null)).toBeNull();
+  });
+});
+
+// Access in pod admin P0 (founder, 29 Nov 2026): the Mac's worker needs
+// `agent.read` and `tool.read`, and the key editor had no checkbox for either.
+describe("what a person gives a machine or an agent (Agents and tools)", () => {
+  const ADDED = [
+    "agent",
+    "skill",
+    "tool",
+    "installation",
+    "preference",
+    "facet",
+  ];
+
+  it("offers each subject with the actions its doors check", () => {
+    expect(ADDED.map((s) => [s, grantSubjectSpec(s)?.actions ?? null])).toEqual(
+      [
+        ["agent", ["read", "update"]],
+        ["skill", ["read", "create", "update", "delete"]],
+        ["tool", ["read", "create", "update", "delete"]],
+        ["installation", ["read"]],
+        ["preference", ["read", "update"]],
+        ["facet", ["read", "create", "update", "delete"]],
+      ]
+    );
+    for (const s of ADDED)
+      expect(
+        AGENT_GRANT_CATALOG.some((c) => c.subject === s),
+        s
+      ).toBe(true);
+  });
+
+  // Rules out: a raw token or an English-only humanized word on a row. Every
+  // label is a noun of the vocabulary catalog, in English and in French.
+  it("names each through the vocabulary, in English and in French", () => {
+    expect(ADDED.map((s) => grantSubjectLabel(s))).toEqual([
+      "Agents",
+      "Skills",
+      "Tools",
+      "Installations",
+      "Preferences",
+      "Roles",
+    ]);
+    expect(
+      ADDED.map((s) => resolveObjectNounPlural(grantSubjectNoun(s), "fr"))
+    ).toEqual([
+      "Agents",
+      "Compétences",
+      "Outils",
+      "Installations",
+      "Préférences",
+      "Rôles",
+    ]);
+  });
+
+  // The `skill` kind reads "Tools" (founder D2), as the `tool` subject does:
+  // two rows both called Tools would not say which is which.
+  it("never names two rows with the same word", () => {
+    const labels = GRANT_SUBJECT_CATALOG.map((s) =>
+      grantSubjectLabel(s.subject)
+    );
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it("an agent.read + tool.read grant reads as two named rows, never '+2 more'", () => {
+    const s = summarizeGrant({ permissions: ["agent.read", "tool.read"] });
+    expect(s.other).toEqual([]);
+    expect(s.rows.map((r) => [r.subject, r.label, r.actions])).toEqual([
+      ["agent", "Agents", ["read"]],
+      ["tool", "Tools", ["read"]],
+    ]);
+  });
+
+  it("sorts after every subject that was there before (canonical order)", () => {
+    expect(
+      normalizeGrantPermissions([
+        "facet.read",
+        "tool.read",
+        "event.read",
+        "agent.read",
+        "entity.read",
+      ])
+    ).toEqual([
+      "entity.*.read",
+      "event.read",
+      "agent.read",
+      "tool.read",
+      "facet.read",
+    ]);
   });
 });

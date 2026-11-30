@@ -422,6 +422,20 @@ describe("Refuse and never allow", () => {
   });
 });
 
+describe("Advanced (ids and the raw request) is a pod admin's", () => {
+  it("a pod admin sees it", () => {
+    state.role = "admin";
+    state.proposal = personCreate(null);
+    expect(text(render())).toMatch(/\bAdvanced\b/);
+  });
+
+  it("a member does not: no ids, no raw JSON", () => {
+    state.role = "member";
+    state.proposal = personCreate(null);
+    expect(text(render())).not.toMatch(/\bAdvanced\b/);
+  });
+});
+
 describe("the approve is bound to the revision this page drew", () => {
   it("sends the length of the revision history it rendered", () => {
     // An agent revised it twice before the page loaded; a third revise after
@@ -472,12 +486,19 @@ describe("a capture graph with a twin", () => {
 });
 
 describe("the record card", () => {
-  it("the record's name is the heading and its kind a mark — not rows", () => {
+  it("one record is named once, by the page header, and drawn without a box", () => {
     state.proposal = personCreate(null);
     const html = render();
+    // The header carries the name and, by its glyph, the kind.
+    expect(html).toContain('data-proposal-mark="person"');
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Create "Ada Lovelace"');
+    // No card inside the card: no second heading, no second kind mark.
     const card = html.slice(html.indexOf("data-proposed-record"));
-    expect(card).toMatch(/<h2[^>]*>Ada Lovelace<\/h2>/);
-    expect(card).toContain("data-record-kind");
+    expect(card).toContain("data-record-inline");
+    expect(card).not.toMatch(/<h2[^>]*>Ada Lovelace<\/h2>/);
+    expect(card).not.toContain("data-record-kind");
     expect(html).not.toContain('data-record-field="title"');
     expect(html).not.toContain('data-record-field="profileSlug"');
   });
@@ -1040,7 +1061,7 @@ describe("the decision bar on a phone: one row of verbs, nothing else", () => {
     );
   });
 
-  it("once decided, the outcome says where it is kept: the Audit log, a door for an admin", () => {
+  it("once decided, the outcome says where it is kept: the Audit log (a door) for an admin, Activity for a member", () => {
     state.proposal = { ...personCreate(null), status: "approved" };
     const recordedIn = (html: string) => {
       const at = html.indexOf("data-recorded-in");
@@ -1052,7 +1073,269 @@ describe("the decision bar on a phone: one row of verbs, nothing else", () => {
     expect(admin).toContain('href="/audit"');
     state.role = "member";
     const member = recordedIn(render());
-    expect(text(member)).toContain("Recorded in the Audit log");
+    // A member reads "Activity", never "Audit log", and gets no door to it.
+    expect(text(member)).toContain("Recorded in Activity.");
+    expect(text(member)).not.toContain("Audit log");
     expect(member).not.toContain('href="/audit"');
+  });
+});
+
+/*
+ * Founder dogfood, 29 Nov 2026: "Archive Automation" over an "Untitled ·
+ * Automation" card whose one field named the automation ("Automation ID →
+ * Generate report"): the kind written four times, the name hidden in a field.
+ * The row is that proposal's shape: no stored name, the pod's ref to it.
+ */
+function automationArchive() {
+  const id = "4f0c2a1e-1d2b-4c3d-8e9f-0a1b2c3d4e5f";
+  const base = personCreate(null);
+  return {
+    ...base,
+    targetType: "automation",
+    targetId: id,
+    targetName: null,
+    proposalType: "archive",
+    revertable: false,
+    data: {
+      data: { automationId: id },
+      changeType: "archive",
+      targetType: "automation",
+    },
+    request: {
+      targetType: "automation",
+      targetId: id,
+      changeType: "archive",
+      data: { automationId: id },
+    },
+    review: {
+      changes: [
+        {
+          path: "automationId",
+          label: "Automation ID",
+          operation: "create",
+          after: id,
+        },
+      ],
+    },
+    objectRefs: {
+      automationId: { id, kind: "automation", name: "Generate report" },
+    },
+  };
+}
+
+describe("an automation archive names its automation once", () => {
+  it("the header names it by the pod's ref; no card repeats it", () => {
+    state.proposal = automationArchive();
+    const html = render();
+    expect(html).toContain('data-proposal-mark="automation"');
+    expect(html).toContain('data-change-badge="archive"');
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Archive "Generate report"');
+    const page = text(html);
+    expect(page).not.toMatch(/Untitled/);
+    expect(page).not.toMatch(/Archive Automation/);
+    // The only field pointed back at the automation: nothing left to box.
+    expect(html).not.toContain("data-proposed-record");
+  });
+});
+
+/*
+ * Founder dogfood, 29 Nov 2026 (the "Move" page): the raw payload as fields
+ * ("To: merged · Property: changeStatus · Expected from: ready"), a "Closes
+ * it" chip nobody could read, and "What it made" repeating the object the
+ * title names. The row is that proposal's shape, approved.
+ */
+function mergedMove() {
+  const id = "0b6c2d1e-4f3a-4b5c-8d7e-9f0a1b2c3d4e";
+  const base = personCreate(null);
+  const payload = {
+    entityId: id,
+    property: "changeStatus",
+    expectedFrom: "ready",
+    to: "merged",
+  };
+  return {
+    ...base,
+    targetType: "entity",
+    targetId: id,
+    targetName: "lab/dev-flow-lab#7 Lane K dry-run change",
+    proposalType: "transition",
+    status: "approved",
+    governanceReason: "LIFECYCLE_TERMINAL",
+    data: { data: payload, changeType: "transition", targetType: "entity" },
+    request: {
+      targetType: "entity",
+      targetId: id,
+      changeType: "transition",
+      data: payload,
+    },
+    review: {
+      changes: [
+        { path: "to", label: "To", operation: "set", after: "merged" },
+        {
+          path: "property",
+          label: "Property",
+          operation: "set",
+          after: "changeStatus",
+        },
+        {
+          path: "expectedFrom",
+          label: "Expected from",
+          operation: "set",
+          after: "ready",
+        },
+      ],
+    },
+    statusMove: {
+      property: "changeStatus",
+      from: { key: "ready", label: "Ready", category: "active" },
+      to: { key: "merged", label: "Merged", category: "done" },
+      subjectKind: "dev_flow_lab_change",
+      subjectName: "lab/dev-flow-lab#7 Lane K dry-run change",
+    },
+    landed: [
+      {
+        id,
+        kind: "entity",
+        name: "lab/dev-flow-lab#7 Lane K dry-run change",
+        role: "updated",
+        profileSlug: "dev_flow_lab_change",
+      },
+    ],
+  };
+}
+
+describe("a lifecycle move reads as the move", () => {
+  it("draws Ready → Merged, final, never the raw payload or a 'Closes it' chip", () => {
+    state.proposal = mergedMove();
+    const html = render();
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Move "lab/dev-flow-lab#7 Lane K dry-run change" to Merged');
+    // The header's glyph is the moved thing's kind, from the pod's move.
+    expect(html).toContain('data-proposal-mark="dev_flow_lab_change"');
+    const move = html.slice(html.indexOf("data-status-move"));
+    expect(move).toContain('data-status-key="ready"');
+    expect(move).toContain('data-status-key="merged"');
+    expect(move).toContain("data-status-final");
+    const page = text(html);
+    expect(page).not.toMatch(/changeStatus|Expected from|Closes it/);
+    expect(html).not.toContain("data-proposed-record");
+  });
+
+  it("approved, its object is the outcome's door, not a 'What it made' row", () => {
+    state.proposal = mergedMove();
+    const html = render();
+    expect(html).not.toContain("data-made=");
+    expect(html).toContain(
+      'data-outcome-open="0b6c2d1e-4f3a-4b5c-8d7e-9f0a1b2c3d4e"'
+    );
+  });
+});
+
+/*
+ * Founder, 29 Nov 2026: a session update (the most common proposal) drew
+ * "Criteria" and "ExpectedOutputs" as raw arrays and "Complete output:
+ * pull-request". The row is a real `focus_session/update`'s shape.
+ */
+function sessionUpdate() {
+  const id = "2224a34e-2e05-4b09-9e13-adb611258a81";
+  const base = personCreate(null);
+  const was = {
+    criteria: [
+      { key: "kept", statement: "Typecheck passes", check: { kind: "judge" } },
+      {
+        key: "gone",
+        statement: "Screenshots attached",
+        check: { kind: "judge" },
+      },
+    ],
+    expectedOutputs: [{ key: "pull-request", label: "Backend PR #1420" }],
+  };
+  const payload = {
+    id,
+    sessionName: "Words lane: shared words follow-ups",
+    currentStage: "pr-opened",
+    completeOutput: "pull-request",
+    criteria: [
+      was.criteria[0],
+      {
+        key: "new",
+        statement: "The refused word lives in the vocabulary",
+        check: { kind: "judge" },
+      },
+    ],
+    expectedOutputs: [
+      {
+        key: "commit-browser-61dbf0a6",
+        kind: "commit",
+        label: "browser@61dbf0a6 refactor(settings): switch words",
+        ref: { url: "https://github.com/Synap-core/browser/commit/61dbf0a6" },
+      },
+    ],
+  };
+  return {
+    ...base,
+    targetType: "focus_session",
+    targetId: id,
+    targetName: "Words lane: shared words follow-ups",
+    proposalType: "update",
+    governanceReason: null,
+    before: was,
+    data: { data: payload, changeType: "update", targetType: "focus_session" },
+    request: {
+      targetType: "focus_session",
+      targetId: id,
+      changeType: "update",
+      data: payload,
+    },
+    review: {
+      changes: [
+        {
+          path: "criteria",
+          label: "Criteria",
+          operation: "update",
+          after: payload.criteria,
+        },
+        {
+          path: "expectedOutputs",
+          label: "ExpectedOutputs",
+          operation: "update",
+          after: payload.expectedOutputs,
+        },
+        {
+          path: "completeOutput",
+          label: "CompleteOutput",
+          operation: "update",
+          after: "pull-request",
+        },
+      ],
+    },
+  };
+}
+
+describe("a session update reads as what it changes", () => {
+  it("draws the step, what it marks done, the outputs and criteria it adds or drops", () => {
+    state.proposal = sessionUpdate();
+    const html = render();
+    const view = html.slice(html.indexOf("data-session-update"));
+    const seen = text(view);
+    expect(seen).toContain("Pr opened");
+    expect(seen).toContain("Backend PR #1420");
+    expect(view).toContain('data-session-output="commit-browser-61dbf0a6"');
+    expect(view).toContain(
+      'href="https://github.com/Synap-core/browser/commit/61dbf0a6"'
+    );
+    expect(view).toMatch(/data-session-criterion="new" data-change="added"/);
+    expect(view).toMatch(/data-session-criterion="gone" data-change="removed"/);
+    // The criterion kept as it was is counted, not repeated.
+    expect(view).not.toContain('data-session-criterion="kept"');
+    // Never the payload's machine words or a raw array.
+    const page = text(html);
+    expect(page).not.toMatch(
+      /ExpectedOutputs|CompleteOutput|pull-request|"key"/
+    );
+    expect(html).not.toContain("data-proposed-record");
   });
 });

@@ -24,6 +24,7 @@ import { HTTPException } from "hono/http-exception";
 
 import { logger } from "hono/logger";
 import { redactSecretPath } from "./middleware/redact-secret-path.js";
+import { responseCompression } from "./middleware/response-compression.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { POD_FEATURES } from "@synap-core/types/device";
 import { secureHeaders } from "hono/secure-headers";
@@ -284,6 +285,12 @@ if (!hasConfiguredOrigins() && process.env.NODE_ENV === "production") {
     "[SECURITY] Neither SYNAP_BASE_DOMAIN nor ALLOWED_ORIGINS is set — all cross-origin browser requests will be denied. Set SYNAP_BASE_DOMAIN to your pod's base domain (e.g. example.com) so first-party surfaces (studio., app., …) can reach the pod."
   );
 }
+
+// Compression OUTERMOST, before every other middleware: the ones below read
+// and rebuild bodies (tRPC envelope, 5xx sanitizer), so they must see plain
+// JSON, and the compressor must see the final answer. Streams are never
+// encoded; see middleware/response-compression.ts.
+app.use("*", responseCompression());
 
 // Every /trpc answer is a tRPC response, the refusals below included (the
 // CORS 403, the size limit's 413, the rate limit's 429, the session gate's
@@ -1141,6 +1148,12 @@ app.route("/api/provision", provisionRouter);
 
 import { federationRouter } from "./routers/federation.js";
 app.route("/api/federation", federationRouter);
+// Provider account access (contract b64cc9f4, Pod item 4): the federation
+// issuer's one-time setup/recovery link, `POST /api/federation/account-access`.
+// Contract: @synap-core/types/account-recovery (AccountAccess*).
+import { createAccountAccessRouter } from "./routers/federation-account-access.js";
+import { accountAccessDeps } from "./routers/federation-account-access-deps.js";
+app.route("/api/federation", createAccountAccessRouter(accountAccessDeps));
 
 // Account recovery (pod recovery codes, Cloud trust, "Can't sign in?" doors).
 // Contract: @synap-core/types/account-recovery.

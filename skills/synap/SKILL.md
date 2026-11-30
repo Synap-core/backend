@@ -2522,7 +2522,7 @@ Other subjects move through the same door and emit their own transition event, f
 
 ### Cron Expressions
 
-Standard 5-field cron (minute hour day month weekday), read in `triggerConfig.timezone` (an IANA zone such as `"Europe/Paris"`). Without a zone it runs in UTC, so the person's 9am needs their zone; an unknown zone is refused.
+Standard 5-field cron (minute hour day month weekday), read in `triggerConfig.timezone` (an IANA zone such as `"Europe/Paris"`). Without a zone it runs in the zone of the person it belongs to (UTC when they have set none), and an edit that leaves the zone out keeps the one it has; an unknown zone is refused.
 
 - `"0 9 * * *"` — daily at 9am
 - `"0 9 * * MON"` — every Monday at 9am
@@ -2970,12 +2970,19 @@ describing it:
   to focus it, `side` to keep the conversation in view.
 - You created a view or generated a cell → open the result, don't hand back a
   paragraph about it.
-- You proposed a graph of changes (a PR) → lay them out with
-  `place_on_whiteboard` so the review is spatial.
+- You proposed a graph of changes (a PR), or made a deck or a set of cards →
+  lay them out on a whiteboard with `synap_place_on_board` (Hub
+  `POST /api/hub/whiteboards/{viewId}/placements`): `resources` of
+  `{kind: entity|view|cellInstance|cellDefinition|html|url|automation|artboard-deck}`,
+  optional `options` `{x, y, frameId, layout}`. New shapes appear at once,
+  marked pending until the person keeps or rejects them; changing or removing
+  shapes (`update`, `remove`) is a proposal. Read the board first with
+  `synap_read_board`.
 
 **Rules:** show when it genuinely helps the user see or act — not every turn, one
 surface at a time. Lead with the direct answer, THEN open. `focus_surface` only
 navigates; it mutates nothing, so it needs no proposal — it runs like a read.
+`synap_place_on_board` WRITES the board (governed, see above).
 
 ---
 

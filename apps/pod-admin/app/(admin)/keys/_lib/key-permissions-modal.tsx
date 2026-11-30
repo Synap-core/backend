@@ -35,9 +35,9 @@ import {
   editProblems,
   keyEditDoor,
   setGrantsInput,
-  type ListedKey,
 } from "./key-edit-model";
 import { KeySections, type KeyPlace } from "./key-sections";
+import { useListedKey } from "./use-listed-key";
 import { useSetKeyGrants } from "../../../_lib/presence/use-sensitive-actions";
 
 /** The grant is all this editor changes: a draft shell around it for the shared sections. */
@@ -60,10 +60,9 @@ export function KeyPermissionsModal({
   onClose: () => void;
 }) {
   const t = useT(KEYS_CATALOGS);
-  const list = trpc.apiKeys.list.useQuery(undefined, { staleTime: 30_000 });
-  const listed = list.data?.find((k) => k.id === keyId) as
-    ListedKey | undefined;
-  const door = list.data ? keyEditDoor(listed) : null;
+  // The viewer's own read, and the pod's for a pod admin (`useListedKey`).
+  const list = useListedKey(keyId);
+  const door = list.ready ? keyEditDoor(list.listed) : null;
 
   return (
     <Modal
@@ -76,7 +75,7 @@ export function KeyPermissionsModal({
         <ModalHeader className="text-[15px]">
           {t("edit.title", { name: keyName })}
         </ModalHeader>
-        {list.isError ? (
+        {list.error ? (
           <>
             <ModalBody>
               <p role="alert" className="text-[12.5px] text-danger">
@@ -84,11 +83,7 @@ export function KeyPermissionsModal({
               </p>
             </ModalBody>
             <ModalFooter>
-              <Button
-                size="sm"
-                variant="flat"
-                onPress={() => void list.refetch()}
-              >
+              <Button size="sm" variant="flat" onPress={list.refetch}>
                 {t("edit.retry")}
               </Button>
               <Button size="sm" variant="light" onPress={onClose}>

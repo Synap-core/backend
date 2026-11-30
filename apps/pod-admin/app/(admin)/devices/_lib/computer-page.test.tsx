@@ -165,6 +165,115 @@ describe("/devices/[id] — the Wakes agents card", () => {
   });
 });
 
+// Access in pod admin P1 (founder, 29 Nov 2026; design 8a6437cb 2A): the
+// computer's areas with where each comes from, and the agents it hosts.
+describe("/devices/[id] — What it can do", () => {
+  const KEY = { id: "k-mac", state: "active", expiresAt: null };
+  const MAC_KEY = { kind: "key", id: "k-mac", name: "Mac worker" };
+  const area = (
+    id: string,
+    level: string,
+    extra: Record<string, unknown> = {}
+  ) => ({
+    area: id,
+    level,
+    partial: false,
+    places: level === "none" ? [] : [{ kind: "unbounded" }],
+    source: level === "none" ? null : MAC_KEY,
+    clippedBy: null,
+    ...extra,
+  });
+  const reading = (over: Record<string, unknown> = {}) => ({
+    holder: { kind: "computer", id: h.id, name: "Build box" },
+    state: "limited",
+    sentence: "Reads notes, changes people.",
+    areas: [
+      area("records", "change"),
+      area("content", "see"),
+      area("work", "none"),
+      area("activity", "none"),
+      area("schema", "none"),
+      area("agents", "none"),
+      area("secrets", "none"),
+    ],
+    where: { anywhere: true, spaces: [], projectIds: [] },
+    lines: [],
+    ceiling: null,
+    hosted: {
+      source: { kind: "computer", id: h.id, name: "Build box" },
+      levels: {},
+      agents: [
+        {
+          id: "a-1",
+          name: "Scout",
+          state: "limited",
+          sentence: "Reads notes.",
+          held: 1,
+        },
+      ],
+      total: 1,
+    },
+    mayChange: true,
+    changeDoor: "editor",
+    ...over,
+  });
+
+  it("reads each area with its level and the key it comes from, folds the rest, lists its agents", () => {
+    h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
+    h.answers.set("access.forHolder", reading());
+    const page = text(renderToStaticMarkup(<ComputerPage />));
+    h.answers.delete("access.forHolder");
+    expect(page).toContain("What it can do");
+    expect(page).toContain("Limited");
+    expect(page).toContain("Reads notes, changes people.");
+    expect(page).toContain("Records");
+    expect(page).toContain("key: Mac worker");
+    expect(page).toContain("in every space");
+    expect(page).toContain(
+      "Can’t touch: Work, Activity, Schema, Agents and tools and Secrets"
+    );
+    expect(page).toContain("Agents here can have at most this");
+    expect(page).toContain("Scout");
+    expect(page).toContain("held in 1 area");
+    // The owner or a pod admin is offered Change.
+    expect(page).toMatch(/Change(?! key lifetime)/);
+  });
+
+  it("a failed read is a failure with Retry, never “can’t touch anything”", () => {
+    h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
+    h.answers.delete("access.forHolder");
+    const page = text(renderToStaticMarkup(<ComputerPage />));
+    expect(page).toContain("Couldn’t read what it can do.");
+    expect(page).not.toContain("Can’t touch anything yet");
+  });
+
+  it("a computer that can touch nothing says so; with no Change for a viewer the pod refuses", () => {
+    h.answers.set("machines.adminList", [computer({ key: null, agents: [] })]);
+    h.answers.set(
+      "access.forHolder",
+      reading({
+        state: "nothing",
+        areas: [
+          "records",
+          "content",
+          "work",
+          "activity",
+          "schema",
+          "agents",
+          "secrets",
+        ].map((id) => area(id, "none")),
+        hosted: { ...reading().hosted, agents: [], total: 0 },
+        mayChange: false,
+      })
+    );
+    const page = text(renderToStaticMarkup(<ComputerPage />));
+    h.answers.delete("access.forHolder");
+    expect(page).toContain("Can’t touch anything yet");
+    expect(page).toContain("No agent on it yet.");
+    expect(page).toContain("Only its owner or a pod admin can change this.");
+  });
+});
+
 // Rules out (backend#779 follow-up): the CLI's refusal tells the person to
 // turn on "Installs from the pod" in pod admin › Computers, and no such
 // switch existed; `machines.setHostsServices` had no door anywhere.

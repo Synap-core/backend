@@ -6,7 +6,9 @@
  * and per floor family `setPodFloorDefault`), worded by the one catalog
  * (`podSwitchWords`, `@synap-core/types/governance-rules`); the governance
  * numbers the read lists (`setPodSetting`), each under the switch it is a
- * parameter of or on its own. Every write is a pod admin's act with its proof
+ * parameter of or on its own; and its governance choices (`setPodSetting`
+ * too, worded by `podChoiceWords`): which read-only recipes an agent runs
+ * without asking (0467). Every write is a pod admin's act with its proof
  * of presence. Under them the platform floors that still always ask
  * (`governanceRules.platformDefaults`, less what a switch that is on lifts).
  * Anyone signed in reads it; a member sees everything locked and who may
@@ -17,10 +19,18 @@
  */
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { Button, Input, Switch, addToast } from "@heroui/react";
+import {
+  Button,
+  Input,
+  Radio,
+  RadioGroup,
+  Switch,
+  addToast,
+} from "@heroui/react";
 import {
   OWN_ORGANISE_CLASS_PATTERN,
   REVERSIBLE_CLASS_PATTERN,
+  podChoiceWords,
   podSettingWords,
   podSwitchWords,
   type RootSwitchPattern,
@@ -43,6 +53,8 @@ import {
 } from "../../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 import {
+  choiceState,
+  choicesOf,
   dialState,
   floorDial,
   floorSave,
@@ -52,8 +64,10 @@ import {
   podDefaultsManageable,
   settingState,
   settingsOf,
+  type ChoiceState,
   type DialQuery,
   type DialSave,
+  type FloorsQuery,
   type PodSetting,
   type SettingState,
 } from "./pod-defaults-model";
@@ -196,6 +210,14 @@ export function PodDefaults() {
           </li>
         )}
         {settingRows(null)}
+        {choicesOf(switchable).map((c) => (
+          <ChoiceRow
+            key={c.key}
+            choiceKey={c.key}
+            read={switchable}
+            onRetry={() => void switchable.refetch()}
+          />
+        ))}
       </ul>
       {canManage === false && (
         <p className="mt-2 text-[12px] text-foreground/65">
@@ -444,6 +466,149 @@ function SettingModal({
         isInvalid={n === null}
         description={range}
       />
+    </FormModal>
+  );
+}
+
+/**
+ * One governance choice (e.g. which read-only recipes run without asking):
+ * the option in force, and Change for a pod admin (the options with their
+ * lines, in a small form). A failed read is the failed mark with its retry,
+ * never the default option.
+ */
+function ChoiceRow({
+  choiceKey,
+  read,
+  onRetry,
+}: {
+  choiceKey: string;
+  read: FloorsQuery;
+  onRetry: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const words = podChoiceWords(choiceKey, locale);
+  const [editing, setEditing] = useState(false);
+  const state = choiceState(read, choiceKey);
+  return (
+    <li className="flex min-h-14 items-center gap-3 px-3 py-2">
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-medium text-foreground">
+          {words.label}
+        </span>
+        {state.kind === "ready" && (
+          <span className="block text-[12px] text-foreground/65">
+            {words.option(state.value).label}
+          </span>
+        )}
+      </span>
+      {state.kind === "failed" ? (
+        <span className="flex shrink-0 items-center gap-2 text-[12px] text-status-down">
+          {t("podDefaults.failed")}
+          <button
+            type="button"
+            className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
+            onClick={onRetry}
+          >
+            {t("retry")}
+          </button>
+        </span>
+      ) : state.kind === "loading" ? (
+        <div className="h-6 w-16 shrink-0 rounded bg-foreground/10 shimmer-pulse" />
+      ) : (
+        <>
+          {state.canManage && (
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              aria-label={t("podDefaults.changeNamed", { name: words.label })}
+              onPress={() => setEditing(true)}
+            >
+              {t("podDefaults.change")}
+            </Button>
+          )}
+          {editing && (
+            <ChoiceModal
+              choiceKey={choiceKey}
+              words={words}
+              state={state}
+              onClose={() => setEditing(false)}
+            />
+          )}
+        </>
+      )}
+    </li>
+  );
+}
+
+function ChoiceModal({
+  choiceKey,
+  words,
+  state,
+  onClose,
+}: {
+  choiceKey: string;
+  words: ReturnType<typeof podChoiceWords>;
+  state: Extract<ChoiceState, { kind: "ready" }>;
+  onClose: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const utils = trpc.useUtils();
+  const [draft, setDraft] = useState(state.value);
+  const [error, setError] = useState<string | null>(null);
+  const save = useSetPodSetting({
+    onSuccess: () => {
+      void utils.governanceRules.podFloorDefaults.invalidate();
+      addToast({
+        title: t("podDefaults.saved", { name: words.label }),
+        color: "success",
+      });
+      onClose();
+    },
+    onError: (err) => {
+      if (err instanceof TRPCClientError && redirectToLoginIfUnauthorized(err))
+        return;
+      setError(t("podDefaults.notChanged"));
+    },
+  });
+  return (
+    <FormModal
+      title={words.label}
+      submitLabel={t("podDefaults.save")}
+      isPending={save.isPending}
+      canSubmit={draft !== state.value && state.options.includes(draft)}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => {
+        setError(null);
+        save.mutate({ key: choiceKey as SettingKey, value: draft });
+      }}
+    >
+      {words.line && (
+        <p className="text-[12.5px] leading-relaxed text-foreground/65">
+          {words.line}
+        </p>
+      )}
+      <RadioGroup
+        aria-label={words.label}
+        size="sm"
+        value={draft}
+        onValueChange={setDraft}
+      >
+        {state.options.map((value) => {
+          const option = words.option(value);
+          return (
+            <Radio
+              key={value}
+              value={value}
+              description={option.line ?? undefined}
+            >
+              {option.label}
+            </Radio>
+          );
+        })}
+      </RadioGroup>
     </FormModal>
   );
 }

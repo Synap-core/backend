@@ -12,10 +12,10 @@
  * THE SEAM: every one of those writers already emits a `proposal.created` side
  * effect through `emitSideEffects` (@synap/events). That emitter iterates a
  * REACTOR REGISTRY (`registerReactor`), and the reactors run in the process that
- * registered them — the API server process, which is also the process that
- * registers and runs every pg-boss worker (`apps/api/src/index.ts` →
- * `registerAllWorkers`). So an api-side reactor sees the jobs-side emit without
- * anyone importing across the boundary. Registering it is the same IoC move
+ * emits. apps/api registers every reactor in every process role (its
+ * side-effect-reactors starter), so on a one-process pod and on a split pod's
+ * worker alike an api-side reactor sees the jobs-side emit without anyone
+ * importing across the boundary. Registering it is the same IoC move
  * `registerImportCorpusHandler` makes at boot.
  *
  * CONSEQUENCE: any current or future writer of a pod-wide proposal is covered by

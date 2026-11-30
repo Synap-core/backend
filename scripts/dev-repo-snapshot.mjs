@@ -18,7 +18,9 @@
  *   main health         GitHub: the rollup of main's newest commits (one GraphQL call); else the newest
  *                       devbox baselines (`baseline-*` runs); else "unmeasured"
  *   live                backend: the pod's public /health buildSha; app-bases: the ghcr image tag;
- *                       synap-cli: the npm version; the others: null
+ *                       synap-cli: the npm version; the others: null. `behindBy` and `notLive` (the
+ *                       commits on main the live build lacks, when the list is complete) come from ONE
+ *                       GitHub compare of the live sha with main (`compareWithMain`)
  *
  * Run:   node dev-repo-snapshot.mjs                 post what changed (needs SYNAP_POD_URL + SYNAP_OBS_KEY)
  *        node dev-repo-snapshot.mjs --dry           print every snapshot, post nothing (also the default with no key)
@@ -746,7 +748,34 @@ function readCiResult(dir, sha) {
   }
 }
 
-async function commitsBehind(repo, liveSha) {
+/** How many commits of a compare are listed (GitHub pages of 100): the schema's list bound. */
+const NOT_LIVE_MAX = 300;
+/** Each listed commit is kept as this prefix: unique within one repo, a third of the bytes. */
+const NOT_LIVE_SHA_LEN = 12;
+
+/**
+ * The live build against main, from GitHub's compare (`<live>...main`): `behindBy` = commits on main the
+ * build lacks (`ahead_by`), `notLive` = those commits, ONLY when every one was listed (a list cut short
+ * is absent, never a partial list a reader would take for complete). Pure: the pages are read by
+ * `compareWithMain`.
+ */
+export function liveCompareOf(aheadBy, shas) {
+  if (!Number.isInteger(aheadBy) || aheadBy < 0) return { behindBy: null };
+  const complete =
+    Array.isArray(shas) && shas.length === aheadBy && aheadBy <= NOT_LIVE_MAX;
+  return {
+    behindBy: aheadBy,
+    ...(complete
+      ? {
+          notLive: shas.map((x) =>
+            String(x).slice(0, NOT_LIVE_SHA_LEN).toLowerCase()
+          ),
+        }
+      : {}),
+  };
+}
+
+async function compareWithMain(repo, liveSha) {
   try {
     // GitHub's compare 404s on a short sha: resolve it to the full one first.
     if (liveSha.length < 40) {
@@ -754,16 +783,29 @@ async function commitsBehind(repo, liveSha) {
         await gh(["api", `repos/${repo}/commits/${liveSha}`, "--jq", ".sha"])
       ).trim();
     }
-    const n = await gh([
-      "api",
-      `repos/${repo}/compare/${liveSha}...main`,
-      "--jq",
-      ".ahead_by",
-    ]);
-    const v = Number(n.trim());
-    return Number.isFinite(v) ? v : null;
+    let aheadBy = null;
+    const shas = [];
+    for (let page = 1; page <= NOT_LIVE_MAX / 100; page++) {
+      const out = JSON.parse(
+        await gh([
+          "api",
+          `repos/${repo}/compare/${liveSha}...main?per_page=100&page=${page}`,
+          "--jq",
+          "{ahead_by, commits: [.commits[].sha]}",
+        ])
+      );
+      aheadBy = Number(out.ahead_by);
+      shas.push(...(out.commits ?? []));
+      if (
+        !Number.isFinite(aheadBy) ||
+        shas.length >= aheadBy ||
+        (out.commits ?? []).length < 100
+      )
+        break;
+    }
+    return liveCompareOf(aheadBy, shas);
   } catch {
-    return null; // the sha is on no GitHub ref (404): unknown, not zero
+    return { behindBy: null }; // the sha is on no GitHub ref (404): unknown, not zero
   }
 }
 
@@ -771,7 +813,7 @@ async function commitsBehind(repo, liveSha) {
  * A service whose /health says its build: `buildSha` that is not a hex sha ("unknown", empty, absent: the deploy
  * does not stamp it) is an honest unknown (sha null), never a fake sha. An unreachable health still throws.
  */
-async function liveFromHealth(repo, kind, label, url, getJson_, behind) {
+async function liveFromHealth(repo, kind, label, url, getJson_, compare) {
   const health = await getJson_(url);
   const raw =
     typeof health?.buildSha === "string" ? health.buildSha.trim() : "";
@@ -780,14 +822,14 @@ async function liveFromHealth(repo, kind, label, url, getJson_, behind) {
     kind,
     sha,
     label,
-    behindBy: sha ? await behind(repo, sha) : null,
+    ...(sha ? await compare(repo, sha) : { behindBy: null }),
   };
 }
 
 /** What is deployed from this repo, when it can be read; null when it cannot be (the caller keeps the last good). */
 export async function readLive(repo, deps = {}) {
   const getJson_ = deps.getJson ?? getJson;
-  const behind = deps.commitsBehind ?? commitsBehind;
+  const compare = deps.compareWithMain ?? compareWithMain;
   if (repo === "Synap-core/control-plane-api") {
     return liveFromHealth(
       repo,
@@ -795,7 +837,7 @@ export async function readLive(repo, deps = {}) {
       "control plane",
       process.env.SNAPSHOT_CP_HEALTH_URL || "https://api.synap.live/health",
       getJson_,
-      behind
+      compare
     );
   }
   if (repo === "Synap-core/intelligence-hub") {
@@ -812,7 +854,7 @@ export async function readLive(repo, deps = {}) {
       "intelligence hub",
       url,
       getJson_,
-      behind
+      compare
     );
   }
   if (repo === "Synap-core/backend") {
@@ -823,7 +865,7 @@ export async function readLive(repo, deps = {}) {
       process.env.SNAPSHOT_POD_HEALTH_URL ||
         "https://pod.antoinesrvt.synap.live/health",
       getJson_,
-      behind
+      compare
     );
   }
   if (repo === "Synap-core/app-bases") {
@@ -843,7 +885,7 @@ export async function readLive(repo, deps = {}) {
         kind: "image",
         sha,
         label: "ghcr app image",
-        behindBy: await commitsBehind(repo, sha),
+        ...(await compare(repo, sha)),
       };
     }
     return {
@@ -861,7 +903,7 @@ export async function readLive(repo, deps = {}) {
       kind: "npm",
       sha,
       label: `@synap-core/cli ${version ?? ""}`.trim(),
-      behindBy: sha ? await commitsBehind(repo, sha) : null,
+      ...(sha ? await compare(repo, sha) : { behindBy: null }),
     };
   }
   return null;

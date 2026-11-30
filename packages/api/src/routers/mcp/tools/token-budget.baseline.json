@@ -3,6 +3,7 @@
   "tools": {
     "synap_add_track_stage": 1495,
     "synap_advance_track": 1779,
+    "synap_apply_package_update": 1728,
     "synap_archive_workspace": 1229,
     "synap_ask": 2756,
     "synap_ask_person": 5515,
@@ -93,6 +94,7 @@
     "synap_relay_answer": 2478,
     "synap_remember_fact": 1836,
     "synap_reopen_track": 1847,
+    "synap_request_access": 1394,
     "synap_request_deploy_approval": 2434,
     "synap_request_installation": 2515,
     "synap_request_upload": 997,

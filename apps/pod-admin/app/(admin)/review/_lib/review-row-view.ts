@@ -53,6 +53,8 @@ export interface ReviewRowView extends RequestRowView {
   action: ReviewRowVerb;
   /** May be approved from the row (routine, reversible, the viewer's own call). */
   inlineApprove: boolean;
+  /** An access request (P3) that may be allowed from the row. */
+  inlineAllow: boolean;
 }
 
 /** The kind tile's accessible name (its kind noun), when the row draws one. */
@@ -111,5 +113,6 @@ export function reviewRowView(
             ? { kind: "answer" }
             : { kind: "review" },
     inlineApprove: row.inlineApprove,
+    inlineAllow: row.inlineAllow,
   };
 }

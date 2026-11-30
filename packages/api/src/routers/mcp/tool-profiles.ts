@@ -131,6 +131,9 @@ export const TOOL_GROUPS = {
     "synap_request_deploy_approval",
     "synap_create_rule",
     "synap_update_rule",
+    // Access P3: a refused key asks the person to widen it (one approval).
+    // Listed here; callable by any key even unlisted (a refusal names it).
+    "synap_request_access",
   ],
   /** Kinds, roles and who may see them. */
   schema: [
@@ -149,6 +152,7 @@ export const TOOL_GROUPS = {
     "synap_list_workspaces",
     "synap_create_workspace",
     "synap_update_workspace",
+    "synap_apply_package_update",
     "synap_update_space_brief",
     "synap_archive_workspace",
     "synap_retire_workspace",

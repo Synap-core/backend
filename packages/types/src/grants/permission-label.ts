@@ -1,0 +1,168 @@
+/**
+ * One permission in words — the ONE wording for a grant-grammar permission
+ * that a person reads one at a time: the consent page, the key editor's
+ * "what changes", a refusal, an access request (Access in pod admin P1,
+ * design 8a6437cb §7.1: moved here from pod admin's consent model so the
+ * editor, the refusals and the requests say the same thing).
+ *
+ * Every noun and gate verb comes from the vocabulary door through
+ * `./catalog.ts`; the plain verbs are the consent page's ("Edit", never
+ * "Update"). Pure.
+ */
+
+import { intentRunLabel } from "../capability-intents/index.js";
+import {
+  grantActionLabel,
+  grantKindLabel,
+  grantPlainAction,
+  grantSubjectLabel,
+  isKindQualifiedGrantSubject,
+  resolveEventFamilyPermissionLabel,
+} from "./catalog.js";
+import { GRANT_ACTIONS, parsePermission } from "./grammar.js";
+import { FULL_ACCESS_LABEL } from "./summary.js";
+
+/**
+ * A permission's object and verb, read by the grammar's own parse
+ * (`<subject>[.<kind>].<action>`, a kind only on a qualified subject):
+ * `entity.post.read` → object `entity.post`, kind `post`, action `read`;
+ * `entity.read` → kind `*`; `document.update` → object `document`;
+ * `playbook.run` → object `playbook`, action `run`; a bare `entity.post`,
+ * `entity.*` or `proposal` → action null (it grants read, create, update and
+ * delete); `*` → subject `*`.
+ */
+export function permissionParts(permission: string): {
+  object: string;
+  subject: string;
+  kind: string | null;
+  action: string | null;
+} {
+  let segs: string[];
+  try {
+    segs = parsePermission(permission);
+  } catch {
+    segs = permission.split(".");
+  }
+  const subject = segs[0] ?? "";
+  const verb = (v: string | undefined) => (v && v !== "*" ? v : null);
+  // A capability's qualifier is an INTENT, not a kind: the object stays
+  // `capability` (one "Tools" row), the intent rides in `kind` for the label.
+  if (subject === "capability") {
+    return {
+      object: subject,
+      subject,
+      kind: verb(segs[1]),
+      action: verb(segs[2]),
+    };
+  }
+  // An activity FAMILY (`event.ci.create`) is not a kind either: one
+  // Activity row, the family named in the permission's label.
+  if (subject === "event") {
+    return {
+      object: subject,
+      subject,
+      kind: null,
+      action: verb(segs[2]),
+    };
+  }
+  if (isKindQualifiedGrantSubject(subject)) {
+    const kind = segs[1] ?? "*";
+    return {
+      object: `${subject}.${kind}`,
+      subject,
+      kind,
+      action: verb(segs[2]),
+    };
+  }
+  return {
+    object: subject,
+    subject,
+    kind: null,
+    // `facet.attach` IS `facet.create` (#411): one treatment for both.
+    action: grantPlainAction(subject, verb(segs[1])),
+  };
+}
+
+/**
+ * A DECISION permission: any verb a pattern NAMES beyond read / create /
+ * update / delete (`proposal.approve`, `entity.post.archive`, `playbook.run`),
+ * and full access (`*`).
+ */
+export function isDecisionPermission(permission: string): boolean {
+  const { subject, action } = permissionParts(permission);
+  if (subject === "*") return true;
+  return (
+    action !== null && !(GRANT_ACTIONS as readonly string[]).includes(action)
+  );
+}
+
+const ACTION_WORDS: Record<string, string> = {
+  read: "Read",
+  create: "Create",
+  update: "Edit",
+  delete: "Delete",
+};
+
+/**
+ * A role on a record (`facet.create`, `facet.delete`, and the door's spelling
+ * `facet.attach` / `facet.detach`): the person reads the act, not the row.
+ */
+const ROLE_ON_RECORD_WORDS: Record<string, string> = {
+  create: "Add roles to records",
+  delete: "Remove roles from records",
+};
+
+/**
+ * A bare subject or kind (`entity.post`, `entity.*`): every plain verb,
+ * "Read, create, edit and delete".
+ */
+const ALL_PLAIN_VERBS = GRANT_ACTIONS.map((a, i) =>
+  i === 0 ? ACTION_WORDS[a] : ACTION_WORDS[a]!.toLowerCase()
+)
+  .join(", ")
+  .replace(/, (\w+)$/, " and $1");
+
+/** A vocabulary noun mid-sentence: "Posts" → "posts"; "AI agents" stays. */
+const midSentence = (noun: string) =>
+  /^[A-Z]{2}/.test(noun) ? noun : noun.charAt(0).toLowerCase() + noun.slice(1);
+
+/**
+ * A plain-language line for a grant-grammar permission
+ * (`<subject>[.<kind>].<action>`), every noun and gate verb from the
+ * vocabulary door: `entity.post.create` → "Create posts", `document.update` →
+ * "Edit documents", `entity.read` → "Read everything in it",
+ * `proposal.approve` → "Approve changes waiting for your review",
+ * `entity.post.archive` → "Archive posts", `playbook.run` → "Run processes",
+ * `entity.deal.transition` → "Move deals", `entity.*` → "Read, create, edit
+ * and delete everything in it", `capability.publish_post.run` → "Publish
+ * posts with your tools", `*` → "Full access". The raw permission is
+ * shown beside it, so an unusual one is never hidden behind a friendly word.
+ */
+export function permissionLabel(permission: string): string {
+  const { subject, kind, action } = permissionParts(permission);
+  if (subject === "*") return FULL_ACCESS_LABEL;
+  if (subject === "proposal" && action && isDecisionPermission(permission)) {
+    return `${grantActionLabel(action)} changes waiting for your review`;
+  }
+  // A capability's qualifier is the INTENT a run serves, never a kind
+  // (decision 2A, 2026-10-28): `capability.publish_post.run` → "Publish posts
+  // with your tools". Every other capability permission reads as before
+  // (`capability.run` → "Run tools"): `permissionParts` gives it no kind.
+  if (subject === "capability" && action === "run" && kind)
+    return intentRunLabel(kind);
+  if (subject === "event" && action) {
+    const family = resolveEventFamilyPermissionLabel(permission);
+    if (family) return family;
+  }
+  if (subject === "facet" && action && ROLE_ON_RECORD_WORDS[action]) {
+    return ROLE_ON_RECORD_WORDS[action];
+  }
+  // A gate verb (archive, merge, run, …) in the vocabulary's words.
+  const verb =
+    action === null
+      ? ALL_PLAIN_VERBS
+      : (ACTION_WORDS[action] ?? grantActionLabel(action));
+  if (kind === "*") return `${verb} everything in it`;
+  const noun = kind ? grantKindLabel(kind) : grantSubjectLabel(subject);
+  return `${verb} ${midSentence(noun)}`;
+}

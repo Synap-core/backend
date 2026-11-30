@@ -19,6 +19,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // ─── Mock the DB layer the validator imports ────────────────────────────────
 // The legacy-row (bcrypt) query; the sha256 lookup query (`.limit(1)`) finds
@@ -27,27 +28,29 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockSelect = vi.fn();
 const mockLookup = vi.fn(async () => [] as unknown[]);
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: () => mockLookup(),
-          then: (
-            ok: (rows: unknown) => unknown,
-            ko: (err: unknown) => unknown
-          ) => (mockSelect() as Promise<unknown>).then(ok, ko),
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => mockLookup(),
+            then: (
+              ok: (rows: unknown) => unknown,
+              ko: (err: unknown) => unknown
+            ) => (mockSelect() as Promise<unknown>).then(ok, ko),
+          }),
         }),
       }),
-    }),
-    update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
-  },
-  and: (...args: unknown[]) => args,
-  eq: (...args: unknown[]) => args,
-  or: (...args: unknown[]) => args,
-  isNull: (...args: unknown[]) => args,
-  gt: (...args: unknown[]) => args,
-}));
+      update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
+    },
+    and: (...args: unknown[]) => args,
+    eq: (...args: unknown[]) => args,
+    or: (...args: unknown[]) => args,
+    isNull: (...args: unknown[]) => args,
+    gt: (...args: unknown[]) => args,
+  })
+);
 
 vi.mock("@synap/database/schema", () => ({
   apiKeys: {

@@ -6,7 +6,8 @@
  * single-computer read; the list is the same cache the Devices page holds).
  * The body is `ComputerObject`, the same page `/my-devices/[id]` draws for
  * the owner;
- * this route adds the admin's links out (the agent, the key, the owner).
+ * this route adds the admin's links out (the agent, the key, the owner) and
+ * "What it can do": each key's access, with the door to change it.
  */
 
 import { useParams } from "next/navigation";
@@ -52,6 +53,7 @@ export default function ComputerPage() {
       podDefaultDays={
         defaults.read.state === "ok" ? defaults.read.value.keyTtlDays : null
       }
+      accessView="keys"
     />
   );
 }

@@ -3,6 +3,7 @@ import {
   CRON_RECURRENCES,
   cronExpressionOf,
   cronWords,
+  OFFERED_ZONE_WORDS,
 } from "./cron-recurrence.js";
 import { flowToConditions } from "./sentence.js";
 import {
@@ -22,7 +23,19 @@ describe("cronWords ⇄ the shared recurrences", () => {
   it("names every offered recurrence exactly as its shared label", () => {
     expect(CRON_RECURRENCES.length).toBeGreaterThanOrEqual(4);
     for (const r of CRON_RECURRENCES) {
-      expect(cronWords(cronExpressionOf(r.trigger)), r.id).toBe(r.label);
+      expect(
+        cronWords(cronExpressionOf(r.trigger), OFFERED_ZONE_WORDS),
+        r.id
+      ).toBe(r.label);
+    }
+  });
+
+  it("an offer names no zone it would not run in (decision 4dd3094e)", () => {
+    // An offer carries no zone, so its rule runs in its owner's: no label may
+    // promise UTC, and no offer may carry a zone of its own.
+    for (const r of CRON_RECURRENCES) {
+      expect(r.label, r.id).not.toMatch(/\bUTC\b/);
+      expect(r.trigger.cronTimezone, r.id).toBeUndefined();
     }
   });
 

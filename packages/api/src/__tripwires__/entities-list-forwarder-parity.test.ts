@@ -48,10 +48,14 @@ const FORWARDER = join(
 );
 
 /** The keys of a `z.object({...})`-shaped input block, read as `name: z.…`. */
-function zodKeys(src: string, startMarker: string): string[] {
+function zodKeys(
+  src: string,
+  startMarker: string,
+  endMarker = "\n    )\n"
+): string[] {
   const start = src.indexOf(startMarker);
   if (start === -1) throw new Error(`marker not found: ${startMarker}`);
-  const end = src.indexOf("\n    )\n", start);
+  const end = src.indexOf(endMarker, start);
   const block = src.slice(start, end === -1 ? undefined : end);
   return [...block.matchAll(/^\s*([A-Za-z_][A-Za-z0-9_]*):\s*z\./gm)].map(
     (m) => m[1]!
@@ -62,7 +66,15 @@ describe("tripwire: the Hub entities forwarder passes on every filter it accepts
   const readSrc = stripComments(readFileSync(READ_DOOR, "utf8"), "ts");
   const fwdSrc = stripComments(readFileSync(FORWARDER, "utf8"), "ts");
 
-  const listKeys = new Set(zodKeys(readSrc, "  list: podProcedure"));
+  // `list` takes `entityListInput`, declared once beside the WHERE it feeds
+  // (`entityListConditions`, shared with `count`).
+  const listKeys = new Set(
+    zodKeys(
+      readSrc,
+      "const entityListInput = paginatedInput.extend({",
+      "\n});\n"
+    )
+  );
   const fwdKeys = zodKeys(fwdSrc, "  getEntities: scopedProcedure");
 
   /** The body of the `caller.list({ … })` call inside `getEntities`. */

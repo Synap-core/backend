@@ -118,6 +118,17 @@ vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
 
+// Whether a person is approving (0466's approval stamp) reads the users table
+// through the module `db`, which this suite does not run. It is not this
+// suite's subject: `automations.approved-flow-runs-as-owner.pglite.test.ts`
+// runs the real reading. The writer here stands for a person.
+vi.mock("../services/capabilities/skill-born-approved.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/capabilities/skill-born-approved.js")
+  >()),
+  personIsApproving: vi.fn(async () => true),
+}));
+
 // `../utils/workspace-write-access.js` is deliberately NOT mocked.
 //
 // It is the ONLY authorization floor on `automations.update` (automations.ts:

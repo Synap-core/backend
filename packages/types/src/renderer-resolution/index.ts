@@ -16,15 +16,27 @@
  * nothing).
  *
  * The precedence, per subject:
- *   - entity-card: the entity's own override (`systemData.renderer`) wins
- *     when that cell is installed, is an `entity-card` cell and is not the
- *     host itself; then the kind's binding (`pickEffectiveRenderer` with no
- *     local fallback: a system default wins too) when it is a cell other
- *     than the host; then the host's fallback.
- *   - entity-detail: the entity's override wins when that cell is installed;
- *     then the kind's binding, where an unconfigured kind (`source:
- *     "default"`) gives the host's fallback the first shot; a FAILED read
- *     gives the host's fallback, marked `readFailed`.
+ *   - entity-card: the entity's OWN look wins: the cell attached in its
+ *     `card` slot, else the cell attached in its `detail` slot when that cell
+ *     is an `entity-card` cell; each only when installed and not the host
+ *     itself. Then the kind's binding (`pickEffectiveRenderer` with no local
+ *     fallback: a system default wins too) when it is a cell other than the
+ *     host; then the host's fallback.
+ *   - entity-detail: the entity's own look wins: the cell attached in its
+ *     `detail` slot when installed, or the view or document attached there
+ *     (`kind: "surface"`, opened as the object's page on that surface). Then
+ *     the kind's binding, where an unconfigured kind (`source: "default"`)
+ *     gives the host's fallback the first shot; a FAILED read gives the
+ *     host's fallback, marked `readFailed`.
+ *   - The entity's own look is ONE store, its attached surfaces (`links
+ *     attaches`, metadata `slot`), answered by `profiles.getEffectiveRenderers`
+ *     as `attached` when the host names the object (`subjectId`). An answer
+ *     without `attached` (a host that does not name the object, a pod that
+ *     predates it) falls back to the LEGACY mirror `systemData.renderer`
+ *     (`card`: when it is an installed `entity-card` cell that is not the
+ *     host; `detail`: when installed). An answer WITH `attached` is the whole
+ *     truth: the mirror is not read, so a detached look is gone (decision D2
+ *     of the Display wave, 29 Nov 2026).
  *   - view: the view's bound cell (`render.rendererRef`, kind "cell") wins
  *     only when it is installed, runs in a frame and declares this view
  *     type; otherwise the host's fallback (its built-in adapter).
@@ -89,6 +101,7 @@ export type RendererResolution =
       kind: "cell";
       ref: RendererCellRef;
       via:
+        | "attached-surface"
         | "entity-override"
         | "view-binding"
         | "binding"
@@ -96,8 +109,59 @@ export type RendererResolution =
         | "host-fallback";
       readFailed: boolean;
     }
+  | {
+      /**
+       * The object opens on a view or a document attached in its `detail`
+       * slot: the host opens that surface as the object's page
+       * (`/open/<kind>/<id>?surface=<id>`), it never re-draws it.
+       */
+      kind: "surface";
+      surface: AttachedSurfaceRef;
+      body: string;
+      title?: string;
+      via: "attached-surface";
+      readFailed: boolean;
+    }
   | { kind: "builtin"; readFailed: boolean }
   | { kind: "none"; readFailed: boolean };
+
+// ── The object's own look: its attached surfaces ──────────────────────────
+
+/** An attached surface as the links graph stores it (`ATTACHABLE_SURFACE_TYPES`). */
+export interface AttachedSurfaceRef {
+  type: "view" | "document" | "cell_instance";
+  id: string;
+}
+
+/**
+ * One object's own look in one slot: the surface attached to it there.
+ * `body` is the surface body (`cell`, `view`, `bento`, `whiteboard`,
+ * `document`, `html`); a cell carries its type key and its instance's props.
+ * `surface` is null only for a look the pod could not fold into an
+ * attachment (an entity with no space keeps its legacy `systemData.renderer`,
+ * a cell lives in a space): the pod answers it here so the mirror is still
+ * read in one place.
+ */
+export interface AttachedLook {
+  surface: AttachedSurfaceRef | null;
+  body: string;
+  cellKey?: string;
+  props?: Record<string, unknown>;
+  title?: string;
+}
+
+/**
+ * What `profiles.getEffectiveRenderers` answers as `attached` when the host
+ * names the object (`subjectId`): its look per slot, null when nothing is
+ * attached there.
+ */
+export interface AttachedLooks {
+  "entity-detail": AttachedLook | null;
+  "entity-card": AttachedLook | null;
+}
+
+/** The answer key `profiles.getEffectiveRenderers` carries the looks under. */
+export const ATTACHED_LOOKS_KEY = "attached";
 
 export interface ResolveObjectRendererInput {
   subject: RendererSubject;
@@ -226,6 +290,69 @@ export function readBoundViewCellKey(render: unknown): string | undefined {
   return undefined;
 }
 
+// ── Reading the attached looks out of an answer ───────────────────────────
+
+const SURFACE_TYPES: readonly string[] = ["view", "document", "cell_instance"];
+
+function readLook(value: unknown): AttachedLook | null {
+  if (!isRecord(value) || typeof value.body !== "string") return null;
+  const s = value.surface;
+  const surface =
+    isRecord(s) &&
+    typeof s.type === "string" &&
+    SURFACE_TYPES.includes(s.type) &&
+    typeof s.id === "string" &&
+    s.id.length > 0
+      ? { type: s.type as AttachedSurfaceRef["type"], id: s.id }
+      : null;
+  const cellKey =
+    typeof value.cellKey === "string" && value.cellKey.length > 0
+      ? value.cellKey
+      : undefined;
+  // A cell needs its key; anything else needs the surface it opens.
+  if (value.body === "cell" ? !cellKey : !surface) return null;
+  return {
+    surface,
+    body: value.body,
+    ...(cellKey ? { cellKey } : {}),
+    ...(isRecord(value.props) ? { props: value.props } : {}),
+    ...(typeof value.title === "string" ? { title: value.title } : {}),
+  };
+}
+
+/**
+ * The object's own looks in a `getEffectiveRenderers` answer, or null when
+ * the answer does not carry them (the host did not name the object, or the
+ * pod predates the field): then, and only then, the legacy mirror is read.
+ * The one reading of that field: no host reads it itself.
+ */
+export function readAttachedLooks(result: unknown): AttachedLooks | null {
+  if (!isRecord(result)) return null;
+  const looks = result[ATTACHED_LOOKS_KEY];
+  if (!isRecord(looks)) return null;
+  return {
+    "entity-detail": readLook(looks["entity-detail"]),
+    "entity-card": readLook(looks["entity-card"]),
+  };
+}
+
+/** A look that is a cell, as a renderer ref; null for any other body. */
+function lookCell(
+  look: AttachedLook | null
+): (RendererCellRef & { cellKey: string }) | null {
+  if (!look || look.body !== "cell" || !look.cellKey) return null;
+  return {
+    kind: "cell",
+    cellKey: look.cellKey,
+    props: look.props ?? {},
+    ...(look.title !== undefined ? { title: look.title } : {}),
+  };
+}
+
+/** How a look was chosen: an attachment, or the legacy mirror the pod folded in. */
+const lookVia = (look: AttachedLook) =>
+  look.surface ? ("attached-surface" as const) : ("entity-override" as const);
+
 // ── The one resolution ─────────────────────────────────────────────────────
 
 function fromFallback(
@@ -267,14 +394,36 @@ export function resolveObjectRenderer(
     return fromFallback(host.localFallback(subject), false);
   }
 
-  const override = resolveEntityRendererOverride({
-    systemData: subject.systemData,
-  });
   const failed = input.effective?.state === "failed";
   const result =
     input.effective?.state === "ok" ? input.effective.result : undefined;
+  // The object's own look: its attachments when the pod answered them, else
+  // (legacy) the `systemData.renderer` mirror.
+  const looks = readAttachedLooks(result);
+  const override = looks
+    ? null
+    : resolveEntityRendererOverride({ systemData: subject.systemData });
 
   if (subject.slot === "entity-card") {
+    if (looks) {
+      // The card's own look; then the page's, when it is made for a card.
+      const card = looks["entity-card"];
+      const detail = looks["entity-detail"];
+      const cardRef = lookCell(card);
+      if (card && cardRef && !self.has(cardRef.cellKey)) {
+        if (installed(cardRef.cellKey)) {
+          const via = lookVia(card);
+          return { kind: "cell", ref: cardRef, via, readFailed: false };
+        }
+      }
+      const pageRef = lookCell(detail);
+      if (detail && pageRef && !self.has(pageRef.cellKey)) {
+        if (installed(pageRef.cellKey)?.contentKind === "entity-card") {
+          const via = lookVia(detail);
+          return { kind: "cell", ref: pageRef, via, readFailed: false };
+        }
+      }
+    }
     if (override && !self.has(override.cellKey)) {
       if (installed(override.cellKey)?.contentKind === "entity-card") {
         return {
@@ -307,7 +456,27 @@ export function resolveObjectRenderer(
     return fromFallback(host.localFallback(subject), failed);
   }
 
-  // entity-detail: any installed override wins (instance beats class).
+  // entity-detail: the object's own look wins (instance beats class): an
+  // installed cell, or the view or document it opens on.
+  const look = looks?.["entity-detail"] ?? null;
+  if (look) {
+    const ref = lookCell(look);
+    if (ref) {
+      if (installed(ref.cellKey)) {
+        return { kind: "cell", ref, via: lookVia(look), readFailed: false };
+      }
+    } else if (look.surface) {
+      return {
+        kind: "surface",
+        surface: look.surface,
+        body: look.body,
+        ...(look.title !== undefined ? { title: look.title } : {}),
+        via: "attached-surface",
+        readFailed: false,
+      };
+    }
+  }
+  // Legacy: any installed override wins.
   if (override && installed(override.cellKey)) {
     return {
       kind: "cell",
@@ -445,11 +614,50 @@ const answer = (
   result: { [slot]: ref, sources: { [slot]: source } },
 });
 const hostCard = cellRef("entity-detail-deal");
+const INSTANCE = "33333333-3333-4333-8333-333333333333";
+const attachedCard: InstalledRenderer = {
+  ...cardCell,
+  key: "cell:acme:deal-card-attached",
+};
+const attachedPage: InstalledRenderer = {
+  ...pageCell,
+  key: "cell:acme:deal-page-attached",
+};
+/** A cell instance attached to the entity (`links attaches`). */
+const cellLook = (cellKey: string): AttachedLook => ({
+  surface: { type: "cell_instance", id: INSTANCE },
+  body: "cell",
+  cellKey,
+  props: {},
+});
+/** An answer that carries the object's looks (the host named the object). */
+const withLooks = (
+  looks: Partial<AttachedLooks>,
+  bound?: { slot: string; ref: RendererCellRef; source: BindingSource }
+): EffectiveRenderersRead => ({
+  state: "ok",
+  result: {
+    ...(bound
+      ? { [bound.slot]: bound.ref, sources: { [bound.slot]: bound.source } }
+      : {}),
+    [ATTACHED_LOOKS_KEY]: {
+      "entity-detail": null,
+      "entity-card": null,
+      ...looks,
+    },
+  },
+});
 
 /**
  * Every branch of the precedence, as data. A host proves it DELEGATES by
  * running each case through its own adapter (not only through
  * `resolveObjectRenderer`) and getting `expected`.
+ *
+ * Two branches are pinned in this module's own test instead, until every
+ * host names the object (`subjectId`) and reads the looks from the answer:
+ * a page whose answer carries its looks ignores the legacy mirror (the
+ * desktop still reads its mirror before it asks), and a page that opens on
+ * an attached view or document (`kind: "surface"`; only pod admin opens it).
  */
 export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
   // ── entity-card ──
@@ -583,7 +791,112 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
     },
     expected: { kind: "builtin", readFailed: true },
   },
+  {
+    name: "card: the cell attached in its card slot wins over the binding",
+    input: {
+      subject: card(overrideTo(cardCell.key)),
+      effective: withLooks(
+        { "entity-card": cellLook(attachedCard.key) },
+        { slot: "entity-card", ref: cellRef(cardCell.key), source: "workspace" }
+      ),
+      installed: [cardCell, attachedCard],
+      selfKeys: [CARD_HOST],
+      localFallback: "builtin",
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(attachedCard.key),
+      via: "attached-surface",
+      readFailed: false,
+    },
+  },
+  {
+    name: "card: the page's attached look draws the card when it is a card cell",
+    input: {
+      subject: card(),
+      effective: withLooks({ "entity-detail": cellLook(attachedCard.key) }),
+      installed: [attachedCard],
+      selfKeys: [CARD_HOST],
+      localFallback: "builtin",
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(attachedCard.key),
+      via: "attached-surface",
+      readFailed: false,
+    },
+  },
+  {
+    name: "card: the page's attached look made for a page leaves the card to the kind",
+    input: {
+      subject: card(),
+      effective: withLooks(
+        { "entity-detail": cellLook(pageCell.key) },
+        { slot: "entity-card", ref: cellRef(cardCell.key), source: "profile" }
+      ),
+      installed: [cardCell, pageCell],
+      selfKeys: [CARD_HOST],
+      localFallback: "builtin",
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(cardCell.key),
+      via: "binding",
+      readFailed: false,
+    },
+  },
+  {
+    name: "card: an answer that carries the object's looks retires the legacy override",
+    input: {
+      subject: card(overrideTo(cardCell.key)),
+      effective: withLooks({}),
+      installed: [cardCell],
+      selfKeys: [CARD_HOST],
+      localFallback: "builtin",
+    },
+    expected: { kind: "builtin", readFailed: false },
+  },
   // ── entity-detail ──
+  {
+    name: "page: the cell attached in its detail slot wins over the binding",
+    input: {
+      subject: page(),
+      effective: withLooks(
+        { "entity-detail": cellLook(attachedPage.key) },
+        {
+          slot: "entity-detail",
+          ref: cellRef(pageCell.key),
+          source: "workspace",
+        }
+      ),
+      installed: [pageCell, attachedPage],
+      localFallback: hostCard,
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(attachedPage.key),
+      via: "attached-surface",
+      readFailed: false,
+    },
+  },
+  {
+    name: "page: an attached cell that is not installed falls through to the binding",
+    input: {
+      subject: page(),
+      effective: withLooks(
+        { "entity-detail": cellLook("cell:gone:page") },
+        { slot: "entity-detail", ref: cellRef(pageCell.key), source: "profile" }
+      ),
+      installed: [pageCell],
+      localFallback: hostCard,
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(pageCell.key),
+      via: "binding",
+      readFailed: false,
+    },
+  },
   {
     name: "page: any installed override wins, whatever slot it was made for",
     input: {

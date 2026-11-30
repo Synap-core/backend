@@ -24,7 +24,7 @@ export const en = {
   "channel.belongsToLabel": "What this conversation belongs to",
   "view.handoff.title": "This view is worked in the Synap app",
   "view.handoff.body":
-    "Pod admin runs the pod and does not draw boards, tables or dashboards. Open it in the app to see it with live data.",
+    "This console only manages your company’s setup and does not draw boards, tables or dashboards. Open it in the app to see it with live data.",
   "view.handoff.bodySnapshot":
     "This is a read-only summary. Moving cards and filtering happen in the app.",
   "view.handoff.cta": "Open view in the app",
@@ -54,7 +54,7 @@ export const en = {
   "connected.empty": "Nothing is connected yet. It could connect to",
   "connected.retry": "Try again",
   "connected.hidden": "Not visible to you",
-  "connected.pageNote": "Shown without reading your pod.",
+  "connected.pageNote": "Shown without reading your data.",
   "connected.reversed": "points here",
   "connected.previewFailed": "Preview couldn’t be read.",
   "connected.showAll": "Show all {n}",
@@ -107,7 +107,7 @@ export const fr: Catalog<typeof en> = {
   "channel.belongsToLabel": "Ce à quoi cette conversation est rattachée",
   "view.handoff.title": "Cette vue se travaille dans l’application Synap",
   "view.handoff.body":
-    "L’administration du pod fait tourner le pod : elle ne dessine ni tableaux, ni tableaux de bord. Ouvrez la vue dans l’application pour la voir avec les données en direct.",
+    "Cette console ne gère que la configuration de votre entreprise : elle ne dessine ni tableaux, ni tableaux de bord. Ouvrez la vue dans l’application pour la voir avec les données en direct.",
   "view.handoff.bodySnapshot":
     "Ceci est un résumé en lecture seule. Déplacer les cartes et filtrer se fait dans l’application.",
   "view.handoff.cta": "Ouvrir la vue dans l’application",
@@ -137,7 +137,7 @@ export const fr: Catalog<typeof en> = {
   "connected.empty": "Rien n’est encore lié. Il pourrait l’être à",
   "connected.retry": "Réessayer",
   "connected.hidden": "Non visible pour vous",
-  "connected.pageNote": "Affichée sans lire votre pod.",
+  "connected.pageNote": "Affichée sans lire vos données.",
   "connected.reversed": "pointe ici",
   "connected.previewFailed": "L’aperçu n’a pas pu être lu.",
   "connected.showAll": "Tout afficher ({n})",

@@ -2653,6 +2653,9 @@ ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "metadata" jsonb DEFAULT '{}'
 ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "version" integer NOT NULL DEFAULT 1;  -- 0198 (workflow-definition versioning)
+-- 0466: the person who approved this exact definition, and its content hash.
+ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "approved_by_user_id" text;
+ALTER TABLE "automations" ADD COLUMN IF NOT EXISTS "approved_definition_hash" text;
 
 CREATE INDEX IF NOT EXISTS "automations_workspace_id_idx"
   ON "automations" ("workspace_id");
@@ -5045,6 +5048,8 @@ ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'worker_irreversible_
 ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'linkedin_invitations_daily';
 ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'linkedin_actions_daily';
 ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'compute_spend_daily_cents';
+-- 0467: one agent's read-only recipe runs open at once for one person.
+ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'read_recipe_open_runs';
 CREATE TABLE IF NOT EXISTS "governance_ceilings" (
   "id"                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "axis"                governance_ceiling_axis NOT NULL,
@@ -6546,3 +6551,41 @@ DO $$ BEGIN
     FOREIGN KEY ("device_id") REFERENCES "devices"("id") ON DELETE SET NULL;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- 0465: Access P3 — what a key was refused (one row per key and permission
+-- set), and the ONE open request per key that widens it in place.
+CREATE TABLE IF NOT EXISTS "access_refusals" (
+  "id"              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "api_key_id"      uuid NOT NULL REFERENCES "api_keys"("id") ON DELETE CASCADE,
+  "user_id"         text NOT NULL,
+  "permissions"     text[] NOT NULL,
+  "permissions_key" text NOT NULL,
+  "door"            text NOT NULL,
+  "count"           integer NOT NULL DEFAULT 1,
+  "first_seen_at"   timestamp with time zone NOT NULL DEFAULT now(),
+  "last_seen_at"    timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "access_refusals_key_set_uidx"
+  ON "access_refusals" ("api_key_id", "permissions_key");
+CREATE INDEX IF NOT EXISTS "access_refusals_user_seen_idx"
+  ON "access_refusals" ("user_id", "last_seen_at");
+
+CREATE TABLE IF NOT EXISTS "access_requests" (
+  "id"                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "api_key_id"         uuid NOT NULL REFERENCES "api_keys"("id") ON DELETE CASCADE,
+  "user_id"            text NOT NULL,
+  "permissions"        text[] NOT NULL DEFAULT '{}'::text[],
+  "reason"             text,
+  "filed_by"           text NOT NULL DEFAULT 'refusal',
+  "status"             text NOT NULL DEFAULT 'open',
+  "decided_by_user_id" text,
+  "decided_at"         timestamp with time zone,
+  "created_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  "updated_at"         timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "access_requests_open_key_uidx"
+  ON "access_requests" ("api_key_id") WHERE "status" = 'open';
+CREATE INDEX IF NOT EXISTS "access_requests_status_idx"
+  ON "access_requests" ("status", "updated_at");

@@ -111,6 +111,31 @@ export function useSetKeyGrants(
   );
 }
 
+/** `access.change` (Access P1): what one holder can do, area by area. */
+export function useChangeAccess(
+  defaults?: ActionHandlers<typeof trpc.access.change.useMutation>
+) {
+  return useSensitiveAction(
+    "access.change",
+    trpc.access.change.useMutation(),
+    defaults
+  );
+}
+
+/**
+ * `access.requests.allow` (Access P3): a refusal's request widens its
+ * EXISTING key ("Allow", or "Allow less…" with area levels).
+ */
+export function useAllowAccessRequest(
+  defaults?: ActionHandlers<typeof trpc.access.requests.allow.useMutation>
+) {
+  return useSensitiveAction(
+    "access.requests.allow",
+    trpc.access.requests.allow.useMutation(),
+    defaults
+  );
+}
+
 export function useConnectIntegration(
   defaults?: ActionHandlers<typeof trpc.apiKeys.connectIntegration.useMutation>
 ) {
@@ -328,6 +353,19 @@ export function useAllowHost(
   return useSensitiveAction(
     "govConfig.allowHost",
     trpc.govConfig.allowHost.useMutation(),
+    defaults
+  );
+}
+
+// ── AI services ─────────────────────────────────────────────────────────
+
+/** Turn a registered AI service on or off (Intelligence › its page). */
+export function useUpdateIntelligenceService(
+  defaults?: ActionHandlers<typeof trpc.intelligenceRegistry.update.useMutation>
+) {
+  return useSensitiveAction(
+    "intelligenceRegistry.update",
+    trpc.intelligenceRegistry.update.useMutation(),
     defaults
   );
 }

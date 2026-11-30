@@ -185,6 +185,12 @@ export interface WorkReleasePr {
   autoMerge: boolean;
   updatedAt: string;
   mergedAt?: string | null;
+  /**
+   * On `on_main` only: whether the build this pod runs contains the merge
+   * (`PullRequestStateFacts.liveOnPod`, the ONE derivation); `null` = cannot
+   * be told. Absent when the pod recorded no merge fact for it.
+   */
+  liveOnPod?: boolean | null;
 }
 
 export interface WorkReleaseBlocker {
@@ -240,6 +246,15 @@ export interface FoldWorkReleaseOptions {
    * `sources`, whatever its input (pass an empty list for it).
    */
   withheld?: readonly WorkReleasePart[];
+}
+
+/** A merged PR's live mark, copied from its recorded facts when derived. */
+function liveOnPodOfFacts(facts: { liveOnPod?: boolean | null } | undefined): {
+  liveOnPod?: boolean | null;
+} {
+  return facts && facts.liveOnPod !== undefined
+    ? { liveOnPod: facts.liveOnPod }
+    : {};
 }
 
 /** A recorded fact that ends a PR, as the board reads it. */
@@ -521,6 +536,7 @@ export function foldWorkRelease(
           autoMerge: false,
           updatedAt: recorded!.at,
           mergedAt: recorded!.at,
+          ...liveOnPodOfFacts(recorded),
         });
         continue;
       }
@@ -573,6 +589,7 @@ export function foldWorkRelease(
         autoMerge: false,
         updatedAt: m.mergedAt,
         mergedAt: m.mergedAt,
+        ...liveOnPodOfFacts(factsOf(ref)),
       });
     }
     // A red main waits on the PR that fixes it, while that PR is open.

@@ -5,6 +5,7 @@
  * again (live pod 2026-09-25: approved request, stale "not turned on").
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import type { PresenceProof } from "@synap-core/types/presence";
 
 const state = vi.hoisted(() => ({
@@ -21,32 +22,35 @@ const enqueueSyncForCapability = vi.hoisted(() =>
   vi.fn(async () => ({ queued: 1, debounced: 0 }))
 );
 
-vi.mock("@synap/database", () => ({
-  db: {
-    query: { skills: { findFirst: async () => state.skill } },
-    update: () => ({
-      set: (v: unknown) => ({
-        where: () => ({
-          returning: async () => {
-            state.writes.push(v);
-            return [{ ...state.skill, ...(v as object) }];
-          },
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { skills: { findFirst: async () => state.skill } },
+      update: () => ({
+        set: (v: unknown) => ({
+          where: () => ({
+            returning: async () => {
+              state.writes.push(v);
+              return [{ ...state.skill, ...(v as object) }];
+            },
+          }),
         }),
       }),
-    }),
-    select: () => ({
-      from: () => ({ where: async () => state.packs }),
-    }),
-  },
-  and: (...a: unknown[]) => a,
-  eq: (...a: unknown[]) => a,
-  skills: { id: "id" },
-  links: {},
-  // No acting agent: these rows are a human's enable (the agent refusal is
-  // pinned in hub-protocol/rest/approve-doors.agent.test.ts).
-  getActingAgentUserId: () => undefined,
-}));
-vi.mock("@synap-core/core", () => ({
+      select: () => ({
+        from: () => ({ where: async () => state.packs }),
+      }),
+    },
+    and: (...a: unknown[]) => a,
+    eq: (...a: unknown[]) => a,
+    skills: { id: "id" },
+    links: {},
+    // No acting agent: these rows are a human's enable (the agent refusal is
+    // pinned in hub-protocol/rest/approve-doors.agent.test.ts).
+    getActingAgentUserId: () => undefined,
+  })
+);
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("../../utils/workspace-role.js", () => ({

@@ -1332,7 +1332,8 @@ export const sessionHandlers: McpHandlerMap = {
     // no automation sessions until they ask for automations"), like the Hub
     // REST door; unlike tRPC's `work`, because the runs an agent starts on a
     // playbook read `run` and it wants them, and the write receipts too.
-    // Asking for automations = naming a kind, an `automationId` or a subject.
+    // Asking for automations = naming a kind, a flow (`playbookId` or
+    // `automationId`: both name runs explicitly) or a subject.
     const kindNamed = args.kind as string | undefined;
     const kindArg = kindNamed ?? "all";
     if (
@@ -1390,10 +1391,12 @@ export const sessionHandlers: McpHandlerMap = {
         ? { kind: "entities", entityIds: [subjectEntityId] }
         : undefined,
       roster: false,
-      // Asking for automations: a kind, an automation, or one thing's
-      // sessions (its workers' runs are automation-opened and bounded).
+      // Asking for automations: a kind, a flow (a playbook's runs can be
+      // automation-opened), or one thing's sessions (its workers' runs are
+      // automation-opened and bounded).
       withoutAutomationSessions:
         kindNamed === undefined &&
+        !idArg(args.playbookId) &&
         !idArg(args.automationId) &&
         !subjectEntityId,
     });

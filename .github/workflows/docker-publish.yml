@@ -34,14 +34,11 @@ on:
   #               main-<sha7> of the commit whose post-merge CI run just
   #               finished (`workflow_run`), when that run is all green. A pod
   #               deploys a commit by PULLING its release instead of building
-  #               it on the host (a host build ran tsc at 150% CPU, load 18 on
-  #               4 CPUs, and the pod served slowly for every deploy). Like the
-  #               nightly: `nightly-fast` environment (no reviewer, main only),
-  #               no Control Plane notification (client pods stay on stable),
-  #               and channel-fast only moves forward.
-  # The old `workflow_run: CI completed` trigger (removed 2026-10-18) built a
-  # fast release and asked for a production approval after every merge; this
-  # one asks for none and notifies no one.
+  #               it on the host (a host build starves the pod it serves).
+  #               Like the nightly: `nightly-fast` environment (no reviewer,
+  #               main only), no Control Plane notification (client pods stay
+  #               on stable), and channel-fast only moves forward. It asks for
+  #               no production approval and notifies no one.
   push:
     tags:
       - "v*"

@@ -18,7 +18,7 @@
  * case through it.
  *
  * States: loading · failed (the status read failed: never "nothing to
- * draw") · resolved (a cell, or nothing, each with `readFailed` when the
+ * draw"; it carries its cause, step `resolve`) · resolved (a cell, or nothing, each with `readFailed` when the
  * bindings read failed).
  *
  * A pod with no frame cell that could draw the subject (a self-hosted pod
@@ -37,6 +37,7 @@ import {
   type RendererSubject,
 } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../../lib/trpc";
+import { readFailure, type DrawFailure } from "./draw-failure";
 
 /** `renderers.status`, as pod admin reads it. */
 export interface RenderersStatus {
@@ -190,7 +191,7 @@ export interface ReadLike {
 
 export type ObjectRendererState =
   | { state: "loading" }
-  | { state: "failed"; retry?: () => void }
+  | { state: "failed"; failure: DrawFailure; retry?: () => void }
   | {
       state: "resolved";
       resolution: RendererResolution;
@@ -211,14 +212,17 @@ export function objectRendererState(input: {
   effective?: ReadLike;
   retry?: () => void;
 }): ObjectRendererState {
-  const failed: ObjectRendererState = {
+  const failed = (failure: DrawFailure): ObjectRendererState => ({
     state: "failed",
+    failure,
     ...(input.retry ? { retry: input.retry } : {}),
-  };
-  if (input.status.error) return failed;
+  });
+  if (input.status.error) {
+    return failed(readFailure("resolve", input.status.error));
+  }
   if (input.status.isLoading) return { state: "loading" };
   const status = readRenderersStatus(input.status.data);
-  if (!status) return failed;
+  if (!status) return failed({ step: "resolve", unusable: true });
   if (!couldDrawHere(status, input.subject)) {
     return {
       state: "resolved",

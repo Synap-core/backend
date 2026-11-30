@@ -57,6 +57,7 @@ import {
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { readItemPackRefs } from "@synap-core/types/proposals/item-pack";
+import type { PlanStepOutcome } from "@synap-core/types/proposals";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
   StoredProposalData,
@@ -645,7 +646,7 @@ type ApproveManyItem = {
    * background job, as single approve does), `failed`, or `not_attempted`
    * (an earlier step did not apply, or is still being applied).
    */
-  outcome?: "applied" | "queued" | "failed" | "not_attempted";
+  outcome?: PlanStepOutcome;
   /** The approval was handed to the background job (`applyProposalApproval`). */
   queued?: true;
   error?: string;
@@ -1428,64 +1429,92 @@ export const proposalsRouter = router({
 
       // Resolve provenance labels ONCE, batched, so the pure collapse stays
       // DB-free: stepRunId → automationId (the workflow-attribution chain) and
-      // agentUserId → display name (same precedence the review UI uses).
+      // agentUserId → display name (same precedence the review UI uses). Each
+      // read below needs only `rows`, so they run together; any one failing
+      // fails the read, as before.
       const stepRunIds = [
         ...new Set(
           rows.map((r) => r.stepRunId).filter((x): x is string => Boolean(x))
         ),
       ];
-      const automationByStepRun = new Map<string, string>();
-      if (stepRunIds.length > 0) {
-        const arows = await db
-          .select({
-            stepRunId: automationStepRuns.id,
-            automationId: automationRuns.automationId,
-          })
-          .from(automationStepRuns)
-          .innerJoin(
-            automationRuns,
-            eq(automationRuns.id, automationStepRuns.runId)
-          )
-          .where(inArray(automationStepRuns.id, stepRunIds));
-        for (const a of arows)
-          automationByStepRun.set(a.stepRunId, a.automationId);
-      }
-
       const agentIds = [
         ...new Set(
           rows.map((r) => r.agentUserId).filter((x): x is string => Boolean(x))
         ),
       ];
+      const [
+        automationByStepRun,
+        keyComputers,
+        agents,
+        readableRows,
+        needsYouClasses,
+      ] = await Promise.all([
+        stepRunIds.length > 0
+          ? db
+              .select({
+                stepRunId: automationStepRuns.id,
+                automationId: automationRuns.automationId,
+              })
+              .from(automationStepRuns)
+              .innerJoin(
+                automationRuns,
+                eq(automationRuns.id, automationStepRuns.runId)
+              )
+              .where(inArray(automationStepRuns.id, stepRunIds))
+              .then(
+                (arows) =>
+                  new Map(arows.map((a) => [a.stepRunId, a.automationId]))
+              )
+          : Promise.resolve(new Map<string, string>()),
+        loadKeyComputerNames(rows.map((r) => r.apiKeyId)),
+        agentIds.length > 0
+          ? (async () => {
+              const urows = await db
+                .select({
+                  id: users.id,
+                  name: users.name,
+                  email: users.email,
+                  userType: users.userType,
+                  agentMetadata: users.agentMetadata,
+                  hostUserId: users.hostUserId,
+                })
+                .from(users)
+                .where(inArray(users.id, agentIds));
+              const hostNames = await loadMachineNames(
+                urows
+                  .map((u) => u.hostUserId)
+                  .filter((id): id is string => typeof id === "string")
+              );
+              return { urows, hostNames };
+            })()
+          : Promise.resolve(null),
+        // A cluster's label is read off `data` — withhold session content the
+        // viewer may not read (decision D1) before it is fingerprinted/labelled.
+        redactUnreadableSessionTargets(rows, {
+          userId,
+          roster: rosterReadFor(ctx),
+        }),
+        // THE needs-you rule, per pending member (decision E6). Read on the
+        // UNREDACTED rows: the waits read applies the session floor itself.
+        input.classifyNeedsYou && input.status === "pending"
+          ? classifyPendingProposals(
+              rows,
+              { userId, roster: rosterReadFor(ctx) },
+              undefined,
+              // The needs-you read's one open-PR read, when it calls here.
+              ctx.openPrRead ? { openPrRead: ctx.openPrRead } : {}
+            )
+          : Promise.resolve(null),
+      ]);
       // Labelled per (agent, key): one agent user serves every computer it is
       // connected from, and the filing key names which one (B7).
       const agentRowById = new Map<
         string,
         Parameters<typeof actorDisplayName>[0]
-      >();
-      let agentHostNames: Parameters<typeof actorDisplayName>[1] = new Map();
-      const keyComputers = await loadKeyComputerNames(
-        rows.map((r) => r.apiKeyId)
-      );
-      if (agentIds.length > 0) {
-        const urows = await db
-          .select({
-            id: users.id,
-            name: users.name,
-            email: users.email,
-            userType: users.userType,
-            agentMetadata: users.agentMetadata,
-            hostUserId: users.hostUserId,
-          })
-          .from(users)
-          .where(inArray(users.id, agentIds));
-        const hostNames = await loadMachineNames(
-          urows
-            .map((u) => u.hostUserId)
-            .filter((id): id is string => typeof id === "string")
-        );
-        for (const u of urows) agentRowById.set(u.id, u);
-        agentHostNames = hostNames;
-      }
+      >(agents ? agents.urows.map((u) => [u.id, u]) : []);
+      const agentHostNames: Parameters<typeof actorDisplayName>[1] = agents
+        ? agents.hostNames
+        : new Map();
       const agentLabelOf = (r: {
         agentUserId: string | null;
         apiKeyId: string | null;
@@ -1501,24 +1530,6 @@ export const proposalsRouter = router({
         );
       };
 
-      // A cluster's label is read off `data` — withhold session content the
-      // viewer may not read (decision D1) before it is fingerprinted/labelled.
-      const readableRows = await redactUnreadableSessionTargets(rows, {
-        userId,
-        roster: rosterReadFor(ctx),
-      });
-      // THE needs-you rule, per pending member (decision E6). Read on the
-      // UNREDACTED rows: the waits read applies the session floor itself.
-      const needsYouClasses =
-        input.classifyNeedsYou && input.status === "pending"
-          ? await classifyPendingProposals(
-              rows,
-              { userId, roster: rosterReadFor(ctx) },
-              undefined,
-              // The needs-you read's one open-PR read, when it calls here.
-              ctx.openPrRead ? { openPrRead: ctx.openPrRead } : {}
-            )
-          : null;
       const clusterRows: ClusterInputRow[] = readableRows.map((r) => {
         const needsYouClass = needsYouClasses?.get(r.id) ?? null;
         return {

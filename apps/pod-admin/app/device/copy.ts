@@ -37,6 +37,9 @@ export const en = {
   "failed.read": "Couldn't read this request: {message}",
   "failed.retry": "Retry",
   loading: "Reading…",
+  /** Under "Move your Claude Code here": one agent, not a second one. */
+  "move.keeps":
+    "The same agent, its history and rules, now on this computer with a new key. No second agent is made.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -65,6 +68,8 @@ export const fr: Catalog<typeof en> = {
   "failed.read": "Impossible de lire cette demande : {message}",
   "failed.retry": "Réessayer",
   loading: "Lecture…",
+  "move.keeps":
+    "Le même agent, avec son historique et ses règles, désormais sur cet ordinateur avec une nouvelle clé. Aucun second agent n’est créé.",
 };
 
 /** The words' translator, in the ambient catalog locale. */

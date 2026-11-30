@@ -70,7 +70,8 @@ import {
   permits,
   type GrantRequest,
 } from "@synap/governance-policy/grants";
-import { placeBeyondPodWideReads } from "@synap-core/types/grants";
+import { covers, placeBeyondPodWideReads } from "@synap-core/types/grants";
+import { noteAccessRefusal } from "../services/access-requests/refusals.js";
 
 export interface GrantWriteInput {
   subjectType: string;
@@ -430,5 +431,30 @@ export async function grantWriteDenial(
     workspaceId: denied.workspaceId,
     clientId: grant.clientId ?? null,
   });
+  // Access P3 (founder decision 3): a permission this key holds NOWHERE is
+  // recorded and files the key's ONE request to widen it. A key that holds it
+  // in other places was refused where, not what: no request (places are the
+  // key's page). Best-effort and never awaited: the refusal is the answer.
+  if (!grantHoldsAnywhere(grant, denied.key))
+    void noteAccessRefusal({
+      // The calling key, read inside (`getRequestApiKeyId`).
+      keyId: undefined,
+      permissions: [denied.key],
+      door: "write",
+      app: !!grant.clientId,
+    });
   return message;
+}
+
+/** Does any scope of the grant hold this permission, in any place? */
+function grantHoldsAnywhere(grant: KeyGrant, key: string): boolean {
+  return grant.scopes.some((scope) =>
+    scope.permissions.some((p) => {
+      try {
+        return covers(p, key);
+      } catch {
+        return false;
+      }
+    })
+  );
 }

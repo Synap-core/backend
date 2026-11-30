@@ -647,98 +647,146 @@ export async function listOwedSlots(
     );
   }
 
-  // The needs-you lens reads each session's agent evidence. Its `events`
-  // terms come from ONE grouped pass over the page's candidates (the same
-  // conditions), joined in: read per session, they decompressed the events
-  // hypertable once each (`sessionAgentEventClocks`).
-  const clocks = params.needsYouLens
-    ? sessionAgentEventClocks(
-        "focus_sessions",
+  // The needs-you lens reads each session's agent evidence from ONE grouped
+  // pass (`sessionAgentEventClocks`) over the PAGE, never per session (the
+  // events hypertable is not segmented by session) and never over every
+  // candidate. The page's ids are chosen ONCE, in a CTE with the page's own
+  // WHERE, order and limit (`ny_page`); the clocks and the page both read it.
+  const pageIds = params.needsYouLens
+    ? db.$with("ny_page").as(
         db
           .select({ id: focusSessions.id })
           .from(focusSessions)
           .where(and(...conditions))
-          .getSQL()
+          .orderBy(owedSlotOrder())
+          .limit(limit)
       )
     : undefined;
-  const page = db
-    .select({
-      id: focusSessions.id,
-      title: focusSessions.title,
-      goal: focusSessions.goal,
-      status: focusSessions.status,
-      workspaceId: focusSessions.workspaceId,
-      projectId: focusSessions.projectId,
-      subjectEntityId: focusSessions.subjectEntityId,
-      expectedOutputs: focusSessions.expectedOutputs,
-      ...(params.needsYouLens
-        ? {
-            isDraft: drizzleSql<boolean>`(${triagePendingWhere()})`,
-            startedAt: focusSessions.startedAt,
-            turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
-            lastAgentActivityAt: drizzleSql<
-              Date | string | null
-            >`${sessionLastAgentActivitySql("focus_sessions", clocks)}`,
-            lastAgentWorkAt: drizzleSql<
-              Date | string | null
-            >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
-          }
-        : {}),
-    })
-    .from(focusSessions)
-    .$dynamic();
-  const rows = await (clocks ? page.leftJoin(clocks.table, clocks.on) : page)
-    .where(and(...conditions))
-    // Oldest owed slot first, computed from the same predicate the WHERE uses.
-    // Rows are capped at `limit` because a session yields at least one slot, so
-    // `limit` rows can never yield fewer than `limit` slots when more exist —
-    // and the ones this cuts are, by this ordering, the NEWEST.
-    .orderBy(owedSlotOrder())
-    .limit(limit);
+  const clocks = pageIds
+    ? sessionAgentEventClocks(
+        "focus_sessions",
+        drizzleSql`SELECT ny_page.id FROM ny_page`
+      )
+    : undefined;
+  const fields = {
+    id: focusSessions.id,
+    title: focusSessions.title,
+    goal: focusSessions.goal,
+    status: focusSessions.status,
+    workspaceId: focusSessions.workspaceId,
+    projectId: focusSessions.projectId,
+    subjectEntityId: focusSessions.subjectEntityId,
+    expectedOutputs: focusSessions.expectedOutputs,
+    ...(params.needsYouLens
+      ? {
+          isDraft: drizzleSql<boolean>`(${triagePendingWhere()})`,
+          startedAt: focusSessions.startedAt,
+          turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
+          lastAgentActivityAt: drizzleSql<
+            Date | string | null
+          >`${sessionLastAgentActivitySql("focus_sessions", clocks)}`,
+          lastAgentWorkAt: drizzleSql<
+            Date | string | null
+          >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
+        }
+      : {}),
+  };
+  // Oldest owed slot first, computed from the same predicate the WHERE uses.
+  // Rows are capped at `limit` because a session yields at least one slot, so
+  // `limit` rows can never yield fewer than `limit` slots when more exist —
+  // and the ones this cuts are, by this ordering, the NEWEST.
+  const rows =
+    pageIds && clocks
+      ? await db
+          .with(pageIds)
+          .select(fields)
+          .from(focusSessions)
+          .leftJoin(clocks.table, clocks.on)
+          // The page IS `ny_page`: its rows already passed every condition.
+          .where(
+            drizzleSql`${focusSessions.id} IN (SELECT ny_page.id FROM ny_page)`
+          )
+          .orderBy(owedSlotOrder())
+          .limit(limit)
+      : await db
+          .select(fields)
+          .from(focusSessions)
+          .where(and(...conditions))
+          .orderBy(owedSlotOrder())
+          .limit(limit);
+
+  // The page's slots, oldest first, given the sessions that hold an open PR.
+  // Which slots it holds and in which order never depend on that fact (it
+  // moves only a slot's class and its `blocksOpenPr`).
+  const pageOf = (blocking: ReadonlySet<string>): OwedSlot[] =>
+    rows
+      .flatMap((r) => {
+        const owed = projectOwedSlots(
+          { ...(r as OwedRow), blocksOpenPr: blocking.has(r.id) },
+          params.now
+        );
+        // The needs-you lens: on a DRAFT only the slots with an ask count
+        // (`ask` here is already `effectiveSlotAsk`, see `projectOwedSlots`).
+        return params.needsYouLens && (r as OwedRow).isDraft
+          ? owed.filter((s) => s.ask != null)
+          : owed;
+      })
+      .sort((a, b) =>
+        a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
+      )
+      .slice(0, limit);
+  const stamp = (slots: OwedSlot[]) =>
+    stampOwedSlots(userId, slots, {
+      // An option flag, absent = off (the truthiness the read always used).
+      blockedThings:
+        params.needsYouLens === true && !params.withoutBlockedThings,
+    });
 
   // The needs-you rule reads whether the session blocks an open PR: one read
   // for the page, the same helper every other classifier calls (or the
   // caller's shared read). A failed read THROWS: never "no open PR".
-  const blocking =
-    params.needsYouLens && !params.withoutOpenPrFact
-      ? params.openPrRead
-        ? await params.openPrRead(rows.map((r) => r.id))
-        : await (
-            await import("../dev-loop/open-pr-blocking.js")
-          ).sessionIdsBlockingOpenPr(
-            { userId },
-            rows.map((r) => r.id)
-          )
-      : new Set<string>();
-  const slots = rows
-    .flatMap((r) => {
-      const owed = projectOwedSlots(
-        { ...(r as OwedRow), blocksOpenPr: blocking.has(r.id) },
-        params.now
-      );
-      // The needs-you lens: on a DRAFT only the slots with an ask count
-      // (`ask` here is already `effectiveSlotAsk`, see `projectOwedSlots`).
-      return params.needsYouLens && (r as OwedRow).isDraft
-        ? owed.filter((s) => s.ask != null)
-        : owed;
-    })
-    .sort((a, b) =>
-      a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
-    )
-    .slice(0, limit);
-  // The thing each ask holds up, for the need-you card (plan e7f753db §9):
-  // one entity read for the page, under THIS reader's floor. Loaded lazily,
-  // like the names below, and only on the needs-you read.
-  const placed =
-    params.needsYouLens && !params.withoutBlockedThings
-      ? await (
-          await import("./blocked-things.js")
-        ).withBlockedThings(userId, slots)
-      : slots;
-  // "What I looked at": names resolved through THIS reader's access floor.
-  // Loaded lazily, and only when some slot carries provenance, so the access
-  // registry stays out of this read's import graph on the common path (and out
-  // of every suite that mocks `@synap/database` around it).
+  if (!params.needsYouLens || params.withoutOpenPrFact) {
+    return stamp(pageOf(new Set()));
+  }
+  const ids = rows.map((r) => r.id);
+  // The page's names and things need only which slots it holds, so they are
+  // read beside the open-PR read (a shared one waits for its other
+  // consumers), then laid onto the classified slots one for one.
+  const [blocking, stamped] = await Promise.all([
+    params.openPrRead
+      ? params.openPrRead(ids)
+      : import("../dev-loop/open-pr-blocking.js").then((m) =>
+          m.sessionIdsBlockingOpenPr({ userId }, ids)
+        ),
+    stamp(pageOf(new Set())),
+  ]);
+  // `stamped` was projected with no open PR: only the class and the flag move.
+  return pageOf(blocking).map((slot, i) => ({
+    ...stamped[i]!,
+    ...("needsYouClass" in slot ? { needsYouClass: slot.needsYouClass } : {}),
+    ...(slot.blocksOpenPr ? { blocksOpenPr: slot.blocksOpenPr } : {}),
+  }));
+}
+
+/**
+ * What the owed page shows beside each slot, read once for the page: the
+ * thing an ask holds up (plan e7f753db §9; one entity read under THIS
+ * reader's floor, needs-you only), the askers' names, and "What I looked at"
+ * (names through the reader's access floor). Each stamp maps the page one for
+ * one and touches only its own field. Loaded lazily, so the access registry
+ * stays out of this read's import graph on the common path (and out of every
+ * suite that mocks `@synap/database` around it).
+ */
+async function stampOwedSlots(
+  userId: string,
+  slots: OwedSlot[],
+  opts: { blockedThings: boolean }
+): Promise<OwedSlot[]> {
+  const placed = opts.blockedThings
+    ? await (
+        await import("./blocked-things.js")
+      ).withBlockedThings(userId, slots)
+    : slots;
   const named = await withAskerNames(placed);
   if (!named.some((s) => s.ask?.lookedAt?.length)) return named;
   const { resolveLookedAtForReader } = await import("./looked-at.js");

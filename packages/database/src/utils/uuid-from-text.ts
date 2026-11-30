@@ -17,7 +17,7 @@
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 
 /** The exact text form of a uuid as Postgres prints it (`uuid::text`). */
-export const CANONICAL_UUID_TEXT_PATTERN =
+const CANONICAL_UUID_TEXT_PATTERN =
   "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
 const PATTERN_SQL = drizzleSql.raw(`'${CANONICAL_UUID_TEXT_PATTERN}'`);

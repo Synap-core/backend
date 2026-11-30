@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // Boundary mocks. handleEntityEmbedding is thin orchestration: load the entity
 // row, build the embedding text, fetch the vector from the IS, upsert it. We
@@ -33,66 +34,69 @@ const {
   },
 }));
 
-vi.mock("@synap/database", () => ({
-  sql: sqlMock,
-  resolveDefaultIntelligenceEndpoint: resolveEndpointMock,
-  // Like the real reader: the stored text, turned to prose by the caller's
-  // `markdownText` (the fixtures here are markdown bodies).
-  loadDocumentBodyTexts: vi.fn(
-    async (
-      _db: unknown,
-      ids: string[],
-      opts: { markdownText: (m: string) => string }
-    ) => ({
-      texts: new Map(
-        ids
-          .filter((id) => bodies.texts.has(id))
-          .map((id) => [id, opts.markdownText(bodies.texts.get(id)!)])
-      ),
-      failed: new Map(
-        ids
-          .filter((id) => bodies.failed.has(id))
-          .map((id) => [id, bodies.failed.get(id)!])
-      ),
-    })
-  ),
-  entities: {
-    id: "entities.id",
-    title: "entities.title",
-    type: "entities.type",
-    preview: "entities.preview",
-    properties: "entities.properties",
-    documentId: "entities.document_id",
-  },
-  // The worker also reads the linked document's latest version to fold its text
-  // into the embedding. Missing from this mock, the worker's destructuring threw
-  // `No "documentVersions" export is defined` — which is what made these two
-  // tests fail before they could assert anything.
-  documentVersions: {
-    content: "document_versions.content",
-    documentId: "document_versions.document_id",
-    version: "document_versions.version",
-  },
-  eq: vi.fn(),
-  desc: vi.fn(),
-  // The worker loads live facets (Kind+Facets) before deciding to embed. No
-  // facets attached in these boundary cases → the embedding text is title-only,
-  // which is what the assertions below pin. Present so the mock covers every
-  // `@synap/database` export the worker destructures.
-  getEffectiveFacets: vi.fn(async () => []),
-  db: {
-    // Minimal query-builder shape covering BOTH shapes the worker uses:
-    // .where().limit() (entity) and .where().orderBy().limit() (doc version).
-    select: vi.fn(() => {
-      const rows = selectRows.value.shift() ?? [];
-      const terminal = { limit: vi.fn(async () => rows) };
-      const afterWhere = { ...terminal, orderBy: vi.fn(() => terminal) };
-      return { from: vi.fn(() => ({ where: vi.fn(() => afterWhere) })) };
-    }),
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    sql: sqlMock,
+    resolveDefaultIntelligenceEndpoint: resolveEndpointMock,
+    // Like the real reader: the stored text, turned to prose by the caller's
+    // `markdownText` (the fixtures here are markdown bodies).
+    loadDocumentBodyTexts: vi.fn(
+      async (
+        _db: unknown,
+        ids: string[],
+        opts: { markdownText: (m: string) => string }
+      ) => ({
+        texts: new Map(
+          ids
+            .filter((id) => bodies.texts.has(id))
+            .map((id) => [id, opts.markdownText(bodies.texts.get(id)!)])
+        ),
+        failed: new Map(
+          ids
+            .filter((id) => bodies.failed.has(id))
+            .map((id) => [id, bodies.failed.get(id)!])
+        ),
+      })
+    ),
+    entities: {
+      id: "entities.id",
+      title: "entities.title",
+      type: "entities.type",
+      preview: "entities.preview",
+      properties: "entities.properties",
+      documentId: "entities.document_id",
+    },
+    // The worker also reads the linked document's latest version to fold its text
+    // into the embedding. Missing from this mock, the worker's destructuring threw
+    // `No "documentVersions" export is defined` — which is what made these two
+    // tests fail before they could assert anything.
+    documentVersions: {
+      content: "document_versions.content",
+      documentId: "document_versions.document_id",
+      version: "document_versions.version",
+    },
+    eq: vi.fn(),
+    desc: vi.fn(),
+    // The worker loads live facets (Kind+Facets) before deciding to embed. No
+    // facets attached in these boundary cases → the embedding text is title-only,
+    // which is what the assertions below pin. Present so the mock covers every
+    // `@synap/database` export the worker destructures.
+    getEffectiveFacets: vi.fn(async () => []),
+    db: {
+      // Minimal query-builder shape covering BOTH shapes the worker uses:
+      // .where().limit() (entity) and .where().orderBy().limit() (doc version).
+      select: vi.fn(() => {
+        const rows = selectRows.value.shift() ?? [];
+        const terminal = { limit: vi.fn(async () => rows) };
+        const afterWhere = { ...terminal, orderBy: vi.fn(() => terminal) };
+        return { from: vi.fn(() => ({ where: vi.fn(() => afterWhere) })) };
+      }),
+    },
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

@@ -13,6 +13,10 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
     "pod-mcp": "synap_advance_track",
     "cp-connector": "pod__advance_track",
   },
+  synap_apply_package_update: {
+    "pod-mcp": "synap_apply_package_update",
+    "cp-connector": null,
+  },
   synap_archive_workspace: {
     "pod-mcp": "synap_archive_workspace",
     "cp-connector": "pod__archive_workspace",
@@ -180,7 +184,10 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
     "pod-mcp": "synap_get_graph",
     "cp-connector": "pod__get_graph",
   },
-  synap_get_home: { "pod-mcp": "synap_get_home", "cp-connector": null },
+  synap_get_home: {
+    "pod-mcp": "synap_get_home",
+    "cp-connector": "pod__get_home",
+  },
   synap_get_project: {
     "pod-mcp": "synap_get_project",
     "cp-connector": "pod__get_project",
@@ -223,7 +230,7 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
   },
   synap_inspect_surface: {
     "pod-mcp": "synap_inspect_surface",
-    "cp-connector": null,
+    "cp-connector": "pod__inspect_surface",
   },
   synap_link_entities: {
     "pod-mcp": "synap_link_entities",
@@ -316,7 +323,7 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
   },
   synap_place_on_board: {
     "pod-mcp": "synap_place_on_board",
-    "cp-connector": null,
+    "cp-connector": "pod__place_on_board",
   },
   synap_post_message: {
     "pod-mcp": "synap_post_message",
@@ -357,6 +364,10 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
   synap_reopen_track: {
     "pod-mcp": "synap_reopen_track",
     "cp-connector": "pod__reopen_track",
+  },
+  synap_request_access: {
+    "pod-mcp": "synap_request_access",
+    "cp-connector": "pod__request_access",
   },
   synap_request_deploy_approval: {
     "pod-mcp": "synap_request_deploy_approval",

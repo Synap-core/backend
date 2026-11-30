@@ -93,6 +93,12 @@ import {
   BoardPlacementOptionsSchema,
 } from "./place-artboard-deck.js";
 import { VerbRefusal } from "./verb-refusal.js";
+import {
+  hostAdapter,
+  INBOUND_SOURCE_HOSTS,
+  VERCEL_TARGETS,
+  type HostConnectRequest,
+} from "../webhooks/hosts/index.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import type { QueueRecipeRunInput } from "../host-jobs/hosted-verbs.js";
 import { triageEmails } from "../mail-feed/triage.js";
@@ -125,6 +131,10 @@ import {
   pdfToMarkdownParams,
   pdfToPdfParams,
 } from "../pdf/params.js";
+import { createLogger } from "@synap-core/core";
+
+const logger = createLogger({ module: "builtin-verbs" });
+
 // marketplace-install.ts pulls in the full router graph (create-from-definition.ts
 // imports playbooksRouter/automationsRouter/toolsRouter/skillsRouter at top
 // level) — it and catalog-cache-query.ts are lazy-imported inside the two
@@ -169,7 +179,12 @@ export interface BuiltinVerbContext {
    * with the identity and run session decision D4 judges. Every other verb is
    * unchanged by it, and the capability gate never sees it.
    */
-  automationRun?: { sessionId: string; agentUserId: string | null } | null;
+  automationRun?: {
+    sessionId: string;
+    agentUserId: string | null;
+    /** The agent that wrote the automation: attribution only (0466). */
+    authorAgentUserId?: string | null;
+  } | null;
   /**
    * SELF-GATED verbs only (`SELF_GATED_BUILTIN_VERBS`, execute-capability.ts):
    * the outer capability gate decided this run needs the person's review and
@@ -187,6 +202,13 @@ export interface BuiltinVerbContext {
    * keeps which approval made its write (`http.allow_host`); never a gate input.
    */
   proposalId?: string | null;
+  /**
+   * `computer.run_recipe` only: the run was let through WITHOUT the person's
+   * approval because it is a read (`readRecipeRunAtAsk`). The recipe queued
+   * must be the one that was checked (its fingerprint), or nothing is queued.
+   * Set by `executeCapability` alone, never from a request field.
+   */
+  readRecipe?: { fingerprint: string } | null;
 }
 
 export type BuiltinVerbHandler = (
@@ -2528,7 +2550,10 @@ function recipeRunInput(
 const runRecipeHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = runRecipeParams.parse(params);
   const { queueRecipeRun } = await import("../host-jobs/hosted-verbs.js");
-  const out = await queueRecipeRun(recipeRunInput(input, ctx));
+  const out = await queueRecipeRun({
+    ...recipeRunInput(input, ctx),
+    expectRecipe: ctx.readRecipe?.fingerprint ?? null,
+  });
   // A refusal is a definite not-run with the next step (`verb-refusal.ts`):
   // an approval records its sentence and can be retried.
   if (!out.ok)
@@ -2600,6 +2625,7 @@ const RECIPE_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
   COMPUTER_AMBIGUOUS: "validation",
   BAD_PARAMS: "validation",
   NO_SPACE: "validation",
+  RECIPE_CHANGED: "conflict",
 };
 
 /**
@@ -2642,6 +2668,53 @@ export async function recipeRunRefusalAtFiling(
   )
     return null;
   return { reasonCode: planned.code, message: planned.error };
+}
+
+/**
+ * Is this AGENT's `computer.run_recipe` call a read that runs at once, without
+ * the person's approval (founder, 30 Nov 2026: "all read only search should
+ * runs freely")? Asked by `executeCapability` BEFORE the gate: a yes marks the
+ * run `readOnly` there, which still meets the person's "Never", origin trust
+ * and the approval of the verb itself. The plan is the SAME one the queue
+ * makes (`planRecipeRun`); the rule is `recipeReadVerdict`.
+ *
+ * Null = not a read: the run goes through the gate as before (and is filed
+ * for review). A call that does not parse, a plan that refuses, and a read
+ * that fails are all null: never run without asking on a fact not read.
+ */
+export async function readRecipeRunAtAsk(
+  params: Record<string, unknown>,
+  ctx: { userId: string; workspaceId: string | null; agentUserId: string }
+): Promise<{ computerId: string; fingerprint: string } | null> {
+  const parsed = runRecipeParams.safeParse(params);
+  if (!parsed.success) return null;
+  try {
+    const { planRecipeRun, recipeRunRead } =
+      await import("../host-jobs/hosted-verbs.js");
+    const planned = await planRecipeRun(
+      recipeRunInput(parsed.data, {
+        userId: ctx.userId,
+        workspaceId: ctx.workspaceId,
+        agentUserId: ctx.agentUserId,
+      })
+    );
+    if (!planned.ok) return null;
+    const read = await recipeRunRead({
+      plan: planned.plan,
+      capabilityKey: parsed.data.capability,
+      userId: ctx.userId,
+      agentUserId: ctx.agentUserId,
+    });
+    return read.read
+      ? { computerId: read.computerId, fingerprint: read.fingerprint }
+      : null;
+  } catch (err) {
+    logger.warn(
+      { err, capability: parsed.data.capability, recipe: parsed.data.recipe },
+      "read recipe check failed: the run asks as before"
+    );
+    return null;
+  }
 }
 
 const marketInstallHandler: BuiltinVerbHandler = async (params, ctx) => {
@@ -2696,14 +2769,19 @@ const marketInstallHandler: BuiltinVerbHandler = async (params, ctx) => {
 
 /**
  * inbound_source.connect — wire a space's inbound webhook source into the
- * site that posts to it (decision abaaa696): the pod mints the source and
- * sets its URL and secret in the host's environment, so no person pastes the
- * secret and no agent ever holds it. The handler NEVER acts: whatever the
- * caller and the verdict, it files the direct proposal
- * `webhook/inbound_source.connect` after a preflight, and the person's
- * console approval does the work (`executors/webhook.ts`). Self-gated
+ * sender that posts to it (decision abaaa696): the pod mints the source and
+ * hands its URL and secret to the host (a site's environment, a code host's
+ * webhook), so no person pastes the secret and no agent ever holds it. The
+ * handler NEVER acts: whatever the caller and the verdict, it files the direct
+ * proposal `webhook/inbound_source.connect` after a preflight, and the
+ * person's console approval does the work (`executors/webhook.ts`). Self-gated
  * (`SELF_GATED_BUILTIN_VERBS`) so a propose verdict reaches it instead of a
  * generic capability run, whose approval would store the secret's value.
+ *
+ * TWO SCHEMAS: this one is the verb's advertised contract (every host's
+ * fields, the host-specific ones optional, no host default but `host`); the
+ * named host's adapter (`webhooks/hosts/`) then parses its own fields
+ * strictly, with its defaults, and refuses another host's fields.
  */
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,254}$/;
 const inboundSourceConnectParams = z
@@ -2712,16 +2790,18 @@ const inboundSourceConnectParams = z
     workspaceId: z.string().uuid().optional(),
     /** The source name the space's automations declare. */
     name: z.string().trim().min(1).max(200),
-    host: z.enum(["vercel"]).default("vercel"),
-    /** The host project, by id or name. */
-    project: z.string().trim().min(1).max(200),
+    host: z.enum(INBOUND_SOURCE_HOSTS).default(INBOUND_SOURCE_HOSTS[0]),
+    /** vercel: the host project, by id or name. */
+    project: z.string().trim().min(1).max(200).optional(),
     teamId: z.string().trim().min(1).max(200).optional(),
-    urlEnvKey: z.string().regex(ENV_KEY),
-    secretEnvKey: z.string().regex(ENV_KEY),
-    target: z
-      .enum(["production", "preview", "development"])
-      .default("production"),
-    redeploy: z.boolean().default(true),
+    urlEnvKey: z.string().regex(ENV_KEY).optional(),
+    secretEnvKey: z.string().regex(ENV_KEY).optional(),
+    target: z.enum(VERCEL_TARGETS).optional(),
+    redeploy: z.boolean().optional(),
+    /** github: the organization's login. */
+    org: z.string().trim().min(1).max(39).optional(),
+    /** github: the webhook's events (GitHub's names; "*" = every event). */
+    events: z.array(z.string().trim().min(1).max(64)).min(1).max(50).optional(),
     replaceExistingSecret: z.boolean().default(false),
     /** Why, in the agent's words, for the card. */
     reasoning: z.string().max(2000).optional(),
@@ -2729,7 +2809,7 @@ const inboundSourceConnectParams = z
   .strict();
 
 const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
-  const { reasoning, workspaceId, ...rest } =
+  const { reasoning, workspaceId, name, replaceExistingSecret, ...rest } =
     inboundSourceConnectParams.parse(params);
   const space = workspaceId ?? ctx.workspaceId;
   if (!space) {
@@ -2737,6 +2817,24 @@ const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
       code: "BAD_REQUEST",
       message:
         "inbound_source.connect needs the space the source belongs to (workspaceId).",
+    });
+  }
+  // The host's own fields, strictly: its required fields and defaults, and
+  // no field of another host.
+  const hostFields = Object.fromEntries(
+    Object.entries(rest).filter(([, v]) => v !== undefined)
+  );
+  const parsedHost = hostAdapter(rest.host).schema.safeParse(hostFields);
+  if (!parsedHost.success) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `inbound_source.connect with host ${rest.host}: ${parsedHost.error.issues
+        .map((i) =>
+          i.code === "unrecognized_keys"
+            ? `${i.keys.join(", ")} ${i.keys.length > 1 ? "are not fields" : "is not a field"} of this host`
+            : `${i.path.join(".") || "request"}: ${i.message}`
+        )
+        .join("; ")}`,
     });
   }
   // An automation step has no one to show the card to at run time, and this
@@ -2751,7 +2849,12 @@ const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
   const { proposeInboundSourceConnect } =
     await import("../webhooks/connect-inbound-source.js");
   return proposeInboundSourceConnect({
-    request: { ...rest, workspaceId: space },
+    request: {
+      ...parsedHost.data,
+      workspaceId: space,
+      name,
+      replaceExistingSecret,
+    } as HostConnectRequest,
     userId: ctx.userId,
     agentUserId: ctx.agentUserId ?? null,
     sessionId: ctx.sessionId ?? null,
@@ -3528,8 +3631,13 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     });
   }
   // An automation's send is the automation's agent drafting: propose, never
-  // send as the owner (design §4).
-  const agentUserId = ctx.agentUserId ?? ctx.automationRun?.agentUserId ?? null;
+  // send as the owner (design §4). The drafting agent is the automation's
+  // author, also when its owner's approval judges the run (0466).
+  const agentUserId =
+    ctx.agentUserId ??
+    ctx.automationRun?.authorAgentUserId ??
+    ctx.automationRun?.agentUserId ??
+    null;
   const mustPropose = ctx.mustPropose === true || !!ctx.automationRun;
 
   let channelId = input.channelId ?? null;

@@ -18,7 +18,11 @@
  * (progress, stage, goal, output, metadata patch — see update-session.ts,
  * focus-sessions.ts PATCH, hub-protocol/rest/focus-sessions.ts PATCH) bumps
  * `updatedAt`, so a long-running-but-actively-worked session is never reaped
- * on age alone — only genuine silence trips this.
+ * on age alone — only genuine silence trips this. Its agent's own evidence of
+ * work is activity too (founder Q14, finding c573d32d): a lane that only
+ * reports in its room never moves `updatedAt`. That is the needs-you rule's
+ * Working clock, `sessionLastAgentWorkSql`, the one the playbook-run reaper
+ * and the runs feed read.
  */
 
 import {
@@ -36,6 +40,7 @@ import {
   personTouchedSubjectIds,
   setSessionStatus,
   onlyOpenPullRequestsWhere,
+  sessionLastAgentWorkSql,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -176,6 +181,14 @@ export function focusSessionHoldWaitsWhere(): SQL {
 }
 
 /**
+ * SQL boolean: the session's agent left evidence of work in the last `hours`
+ * (`sessionLastAgentWorkSql`; NULL, no evidence at all, reads false).
+ */
+function agentWorkedWithinHours(hours: number) {
+  return drizzleSql`coalesce(${sessionLastAgentWorkSql("focus_sessions")} > now() - (${hours}::int * interval '1 hour'), false)`;
+}
+
+/**
  * The staleness predicate, exported so a test can lock its SHAPE: it must key
  * off `updated_at` (bumped by every real touch — progress/stage/goal/output/
  * metadata patch), NEVER `started_at`, or a long-running-but-actively-worked
@@ -192,6 +205,8 @@ export function focusSessionHoldWaitsWhere(): SQL {
 export const SESSION_IS_STALE = and(
   drizzleSql`${focusSessions.status} IN ('active', 'paused')`,
   drizzleSql`${focusSessions.updatedAt} < now() - (${REAPER_STALE_HOURS}::int * interval '1 hour')`,
+  // Its agent's work is activity (the run reaper's clock, #1383).
+  drizzleSql`NOT ${agentWorkedWithinHours(REAPER_STALE_HOURS)}`,
   drizzleSql`NOT ${focusSessionWaitsOnPersonWhere()}`,
   // A step that waits on a child run or on tools being installed (0422) is
   // waiting, not idle (runner engine spec 7111934d, risk 3).
@@ -229,6 +244,8 @@ export const AGENT_SESSION_MAY_BE_ABANDONED = and(
   drizzleSql`${focusSessions.status} IN ('active', 'paused')`,
   drizzleSql`${focusSessions.origin} = 'agent'`,
   drizzleSql`${focusSessions.updatedAt} < now() - (${AGENT_SESSION_ABANDONED_DAYS}::int * interval '1 day')`,
+  // An agent still at work has not walked away.
+  drizzleSql`NOT ${agentWorkedWithinHours(AGENT_SESSION_ABANDONED_DAYS * 24)}`,
   focusSessionWaitsOnPersonWhere()
 );
 

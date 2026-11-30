@@ -136,6 +136,7 @@ import {
   registerBoxRunsRoutes,
   registerComputerWakesRoutes,
   registerComputerReportRoutes,
+  registerComputerAgentsRoutes,
   registerHostJobsRoutes,
   registerInstallationsRoutes,
   registerDiagnoseRoutes,
@@ -438,6 +439,7 @@ registerRunsRoutes(app); // /runs/:runId/capture (playbook run capture-back)
 registerBoxRunsRoutes(app); // /box-runs/lease (static first), /box-runs/:id/{heartbeat,uploads,finish} — computer + box.runner
 registerComputerWakesRoutes(app); // /computers/me/wakes — a computer's waker: its lease + which agents to wake
 registerComputerReportRoutes(app); // /computers/me/report — a computer describes itself (its device manifest)
+registerComputerAgentsRoutes(app); // /computers/me/agents/move — a computer binds a computer-less agent it runs
 registerInstallationsRoutes(app); // /installations/request (static first), GET /installations — person/agent; governed installation/request
 registerHostJobsRoutes(app); // /host-jobs/lease (static first), /host-jobs/:id/{heartbeat,report,finish} — computer + host.runner; GET /:id/logs — the owner
 registerDiagnoseRoutes(app); // /diagnose — the THIRD door (mode from payload shape)

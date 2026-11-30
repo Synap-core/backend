@@ -16,6 +16,24 @@ export const en = {
   "deferredWrites.unreadable":
     "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Advanced.",
   "toolRun.heading": "{action} · {tool}",
+  // The title door's own quotes (`vocabulary.title.verbOnly.named`).
+  "move.heading": '{verb} "{name}" to {status}',
+  "move.final": "Final",
+  "move.label": "Status",
+  "session.stage": "Moves to the step",
+  "session.completes": "Marks done",
+  "session.withdraws": "Withdraws",
+  "session.outputs": "Outputs",
+  "session.criteria": "What counts as done",
+  "session.goal": "Files it into the goal",
+  "session.progress": "Progress",
+  "session.progressValue": "{n}%",
+  "session.unchanged":
+    "{n, plural, one {# check unchanged} other {# checks unchanged}}",
+  "session.added": "Added",
+  "session.changed": "Changed",
+  "session.removed": "Removed",
+  "session.was": "Was: {text}",
   "toolRun.sends": "What it sends",
   "toolRun.noArguments": "It sends no arguments.",
   "toolRun.details": "Details",
@@ -68,7 +86,8 @@ export const en = {
   "decide.allowWithoutReviewHint":
     "Its runs stop coming here for review. You can take this back on its tool’s page.",
   "decide.recorded": "Recorded in the",
-  "outcome.approved": "You approved this change: it’s now in your pod.",
+  "decide.recordedMember": "Recorded in Activity.",
+  "outcome.approved": "You approved this change: it’s now in your company.",
   "outcome.auto_approved":
     "This matched an auto-approve rule and is already applied.",
   // One verb with the bar, its sheet and its consequence: reject.
@@ -154,11 +173,28 @@ export const fr: Catalog<typeof en> = {
   "deferredWrites.unreadable":
     "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Avancé.",
   "toolRun.heading": "{action} · {tool}",
+  "move.heading": "{verb} « {name} » vers {status}",
+  "move.final": "Final",
+  "move.label": "Statut",
+  "session.stage": "Passe à l’étape",
+  "session.completes": "Marque comme fait",
+  "session.withdraws": "Retire",
+  "session.outputs": "Livrables",
+  "session.criteria": "Ce qui compte comme fini",
+  "session.goal": "La classe dans l’objectif",
+  "session.progress": "Avancement",
+  "session.progressValue": "{n} %",
+  "session.unchanged":
+    "{n, plural, one {# contrôle inchangé} other {# contrôles inchangés}}",
+  "session.added": "Ajouté",
+  "session.changed": "Modifié",
+  "session.removed": "Retiré",
+  "session.was": "Avant : {text}",
   "toolRun.sends": "Ce qu’il envoie",
   "toolRun.noArguments": "Il n’envoie aucun argument.",
   "toolRun.details": "Détails",
   "toolRun.edit": "Modifier",
-  "toolRun.undoEdit": "Revenir à la proposition",
+  "toolRun.undoEdit": "Revenir à la demande",
   "toolRun.yourChange": "Votre modification, envoyée à l’approbation",
   "toolRun.proposedAs": "Proposé\u00a0:",
   "toolRun.through": "via {tool}",
@@ -205,8 +241,9 @@ export const fr: Catalog<typeof en> = {
   "decide.allowWithoutReviewHint":
     "Ses lancements ne passeront plus par votre revue. Vous pouvez revenir dessus sur la page de son outil.",
   "decide.recorded": "Enregistré dans",
+  "decide.recordedMember": "Enregistré dans l’Activité.",
   "outcome.approved":
-    "Vous avez approuvé ce changement\u00a0: il est maintenant dans votre pod.",
+    "Vous avez approuvé ce changement\u00a0: il est maintenant dans votre entreprise.",
   "outcome.auto_approved":
     "Cette demande correspondait à une règle d’approbation automatique et est déjà appliquée.",
   "outcome.rejected":
@@ -280,7 +317,7 @@ export const fr: Catalog<typeof en> = {
   "record.empty": "vide",
   "record.removed": "supprimé",
   "record.stale":
-    "Modifié depuis la proposition — la valeur d’avant n’est plus à jour.",
+    "Modifié depuis la demande — la valeur d’avant n’est plus à jour.",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */

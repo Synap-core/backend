@@ -70,11 +70,18 @@ export interface CronRecurrence {
 const AT = "09:00";
 
 /**
- * The zone every OFFERED label names: an offered recurrence is stored with
- * `timezone: "UTC"`, and a bare "09:00" is an hour nobody chose. A stored rule
- * with its own zone says that zone ({@link cronWords}).
+ * The zone every OFFERED label names. An offered recurrence carries no zone,
+ * so its rule runs in its owner's (decision 4dd3094e; UTC when they have set
+ * none): the person's own time, never a zone they did not choose. A stored
+ * rule says the zone it carries ({@link cronWords}).
  */
-const ZONE = "UTC";
+export const OFFERED_ZONE_WORDS = "your time";
+
+/**
+ * The zone a stored cron trigger with none is read in: a row from before 0464,
+ * or a replica from an older peer.
+ */
+const STORED_WITHOUT_ZONE = "UTC";
 
 /**
  * The offerable schedules, in the order they are shown.
@@ -95,17 +102,17 @@ export const CRON_RECURRENCES: readonly CronRecurrence[] = [
   },
   {
     id: "daily",
-    label: `Every day at ${AT} ${ZONE}`,
+    label: `Every day at ${AT} ${OFFERED_ZONE_WORDS}`,
     trigger: { triggerType: "cron", cronFrequency: "daily", cronTime: AT },
   },
   {
     id: "weekdays",
-    label: `Every weekday at ${AT} ${ZONE}`,
+    label: `Every weekday at ${AT} ${OFFERED_ZONE_WORDS}`,
     trigger: { triggerType: "cron", cronFrequency: "weekdays", cronTime: AT },
   },
   {
     id: "monday",
-    label: `Every Monday at ${AT} ${ZONE}`,
+    label: `Every Monday at ${AT} ${OFFERED_ZONE_WORDS}`,
     trigger: {
       triggerType: "cron",
       cronFrequency: "weekly",
@@ -115,7 +122,7 @@ export const CRON_RECURRENCES: readonly CronRecurrence[] = [
   },
   {
     id: "monthly",
-    label: `On the 1st of the month, at ${AT} ${ZONE}`,
+    label: `On the 1st of the month, at ${AT} ${OFFERED_ZONE_WORDS}`,
     trigger: {
       triggerType: "cron",
       cronFrequency: "monthly",
@@ -189,10 +196,11 @@ function joinWords(words: readonly string[]): string {
 
 /**
  * A cron expression as words, in the phrasing of {@link CRON_RECURRENCES}
- * ("Every day at 09:00 UTC", "Every Monday at 09:00 UTC", "On the 1st of the
- * month, at 09:00 UTC"), naming the zone the trigger is read in (`timezone`,
- * the stored `triggerConfig.timezone`; absent = UTC): "Every day at 06:50
- * Europe/Paris". Only the shapes `parseCron` round-trips are phrased — a step,
+ * ("Every day at 09:00 your time", "Every Monday at 09:00 Europe/Paris", "On
+ * the 1st of the month, at 09:00 UTC"), naming the zone the trigger is read in
+ * (`timezone`: the stored `triggerConfig.timezone`, or
+ * {@link OFFERED_ZONE_WORDS} for an offer; absent = a stored row with no zone,
+ * read in UTC): "Every day at 06:50 Europe/Paris". Only the shapes `parseCron` round-trips are phrased — a step,
  * range or list it would misread (`*\/15`) returns null, never a confident
  * wrong sentence.
  */
@@ -216,7 +224,7 @@ export function cronWords(
   if (h === "*") return dom === "*" && dow === "*" ? "Every hour" : null;
 
   const parsed = parseCron(expression.trim());
-  const at = `at ${parsed.cronTime} ${timezone || ZONE}`;
+  const at = `at ${parsed.cronTime} ${timezone || STORED_WITHOUT_ZONE}`;
   switch (parsed.cronFrequency) {
     case "daily":
       return `Every day ${at}`;

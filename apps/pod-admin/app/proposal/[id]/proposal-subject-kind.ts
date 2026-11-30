@@ -1,11 +1,19 @@
 /**
- * The kind a proposal is about — the ONE derivation the session page, Review's
- * rows and the review page read.
+ * The kind and the name a proposal is about — the ONE derivation the session
+ * page, Review's rows and the review page read.
  *
  * An entity proposal's `targetType` is the generic `entity`; the thing's own
  * kind is the profile slug its payload carries (`profileSlug`, else `type`).
+ * A surface proposal is about what the reviewer will get, never the plumbing
+ * word "surface": a create's body (a document, a view…), an attach's surface.
  * Anything else keeps its `targetType`.
  */
+
+import {
+  SURFACE_BODIES,
+  surfaceObjectKind,
+  type SurfaceBody,
+} from "@synap-core/types/surfaces";
 
 /** The profile slug a payload names (`profileSlug`, else `type`), or null. */
 export function proposalProfileSlug(payload: unknown): string | null {
@@ -17,11 +25,90 @@ export function proposalProfileSlug(payload: unknown): string | null {
   return null;
 }
 
+/**
+ * The kind of object a surface proposal makes or attaches: a create's body as
+ * the kind its own page opens (`surfaceObjectKind`: an HTML artifact is a
+ * document, a bento a view), an attach's surface type (`cell_instance` is a
+ * cell). Null when the payload names neither.
+ */
+function surfaceSubjectKind(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const { body, surface } = payload as Record<string, unknown>;
+  if (
+    typeof body === "string" &&
+    (SURFACE_BODIES as readonly string[]).includes(body)
+  ) {
+    return surfaceObjectKind(body as SurfaceBody);
+  }
+  const type =
+    surface && typeof surface === "object"
+      ? (surface as { type?: unknown }).type
+      : undefined;
+  if (type === "cell_instance") return "cell";
+  return typeof type === "string" && type.trim() ? type : null;
+}
+
 export function proposalSubjectKind(
   p: { targetType: string },
   payload: unknown
 ): string {
-  return p.targetType === "entity"
-    ? (proposalProfileSlug(payload) ?? p.targetType)
-    : p.targetType;
+  if (p.targetType === "entity") {
+    return proposalProfileSlug(payload) ?? p.targetType;
+  }
+  if (p.targetType === "surface") {
+    return surfaceSubjectKind(payload) ?? p.targetType;
+  }
+  return p.targetType;
+}
+
+function nonEmpty(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/**
+ * The name of the object a proposal is about, said once on the page (its
+ * title), or null when nothing names it.
+ *
+ *  1. A surface proposal: the payload's `name` (the body's title, the attached
+ *     surface's name). Its stored `targetName` was the door's sentence until
+ *     29 Nov 2026 ("Create Document "X"", wrapped again as `Create Surface
+ *     "Create Document "X""`), so a row filed before then still reads right.
+ *  2. The row's `targetName`.
+ *  3. The name the pod resolved for the object itself (`objectRefs`, the ref
+ *     whose id is the target): an automation archive carries only its id, and
+ *     was titled "Untitled" while the pod knew it as "Generate report".
+ *  4. Last, the payload's own `title` / `name`: what a create names the thing
+ *     it makes when the row stored no name. Last, because an update's patch
+ *     carries the NEW name, and the row's name is the one a reader knows.
+ */
+export function proposalSubjectName(
+  p: {
+    targetType?: string | null;
+    targetId?: string | null;
+    targetName?: string | null;
+    /** The pod's resolved refs (`proposals.get`'s `objectRefs`), unparsed. */
+    objectRefs?: unknown;
+  },
+  payload: unknown
+): string | null {
+  if (p.targetType === "surface" && payload && typeof payload === "object") {
+    const named = nonEmpty((payload as { name?: unknown }).name);
+    if (named) return named;
+  }
+  const stored = nonEmpty(p.targetName);
+  if (stored) return stored;
+  if (p.targetId && p.objectRefs && typeof p.objectRefs === "object") {
+    for (const ref of Object.values(p.objectRefs as Record<string, unknown>)) {
+      if (ref && typeof ref === "object") {
+        const { id, name } = ref as { id?: unknown; name?: unknown };
+        const resolved = id === p.targetId ? nonEmpty(name) : null;
+        if (resolved) return resolved;
+      }
+    }
+  }
+  if (payload && typeof payload === "object") {
+    const { title, name } = payload as { title?: unknown; name?: unknown };
+    return nonEmpty(title) ?? nonEmpty(name);
+  }
+  return null;
 }

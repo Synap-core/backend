@@ -806,13 +806,25 @@ async function endUnattendedRun(p: {
   return "stopped";
 }
 
-/** Why the run failed, in the words the room reads. */
-function failureWords(reason: RunFailureReason): string {
+/**
+ * Why the run failed, in the words the room reads. A broken turn names its AI
+ * provider only when the report says a provider answered (`modelAnswered`:
+ * the IS measured a first call or a model): a turn that threw before any
+ * model answered it (its report carries no measurement, `failedTurnReport`)
+ * never blames a provider that did not run (finding dd19a067: session
+ * 5e2a465b's notice said "the AI provider failed" of a turn with no model).
+ */
+export function failureWords(
+  reason: RunFailureReason,
+  modelAnswered = false
+): string {
   switch (reason) {
     case "read_failed":
       return "This run could not reach the pod: every read of its turn failed.";
     case "turn_error":
-      return "This run's turn broke before it finished (the AI provider failed, or the turn itself did).";
+      return modelAnswered
+        ? "This run's turn broke before it finished: its AI provider failed partway through."
+        : "This run's turn broke before any AI model answered it.";
     case "budget_exceeded":
       return "This run's turn could not start within its token budget.";
     case "could_not_continue":
@@ -838,8 +850,10 @@ async function endFailedRun(p: {
   session: SessionRoom;
   reason: RunFailureReason;
   turnRef: string;
+  /** The failed turn's report says a model answered ({@link failureWords}). */
+  modelAnswered?: boolean;
 }): Promise<CompleteRunStatus> {
-  const why = failureWords(p.reason);
+  const why = failureWords(p.reason, p.modelAnswered);
   const ended = await applyRunCapture({
     run: p.run,
     status: "failed",
@@ -1705,6 +1719,7 @@ export async function settleRunTurnEnd(p: {
       session,
       reason: isRunTurnFailureReason(body.reason) ? body.reason : "turn_error",
       turnRef: body.turnKey ?? String(recorded?.state.turns.length ?? 0),
+      modelAnswered: Boolean(body.turn?.firstCall || body.turn?.model),
     });
   }
 

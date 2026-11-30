@@ -53,37 +53,20 @@ const StorageConfigSchema = z.object({
   minioPublicUrl: z.string().optional(),
 });
 
-const AIModelOverrideSchema = z
-  .object({
-    chat: z.string().optional(),
-    intent: z.string().optional(),
-    planner: z.string().optional(),
-    responder: z.string().optional(),
-  })
-  .default({});
-
-const AIAnthropicConfigSchema = z.object({
-  apiKey: z.string().optional(),
-  model: z.string().default("claude-3-haiku-20240307"),
-  maxOutputTokens: z.coerce.number().default(2048),
-  temperature: z.coerce.number().min(0).max(2).default(0.7),
-  models: AIModelOverrideSchema,
-});
-
-const AIOpenAIConfigSchema = z.object({
-  apiKey: z.string().optional(),
-  baseUrl: z.string().optional(),
-  model: z.string().default("gpt-4o-mini"),
-  maxTokens: z.coerce.number().default(2048),
-  temperature: z.coerce.number().min(0).max(2).default(0.7),
-  models: AIModelOverrideSchema,
-});
-
+/**
+ * What the backend itself reads about AI: the embeddings it computes. Which
+ * model answers a chat or runs an agent is the pod's choice
+ * (`pod_settings.intelligenceDefaults`, the `ai_providers` table) and the
+ * Intelligence Service's, never this process's env. The provider, streaming,
+ * Anthropic and OpenAI model, token and temperature variables that used to
+ * fill this object had no reader but a boot warning; they were removed
+ * (wave W1 of the env-config plan, 29 Nov 2026).
+ */
 const AIConfigSchema = z.object({
-  provider: z.enum(["anthropic", "openai"]).optional(),
-  streaming: z.coerce.boolean().default(false),
-  anthropic: AIAnthropicConfigSchema,
-  openai: AIOpenAIConfigSchema,
+  openai: z.object({
+    /** Used by OpenAI embeddings (`@synap/ai-embeddings`). */
+    apiKey: z.string().optional(),
+  }),
   embeddings: z.object({
     provider: z.enum(["openai", "deterministic"]).default("deterministic"), // Default to deterministic (no API key needed)
     model: z.string().default("text-embedding-3-small"),
@@ -209,38 +192,8 @@ function loadConfig(): Config {
         minioPublicUrl: process.env.MINIO_PUBLIC_URL,
       },
       ai: {
-        // Only set provider if it's a valid value, otherwise undefined (AI disabled)
-        provider:
-          process.env.AI_PROVIDER &&
-          (process.env.AI_PROVIDER === "anthropic" ||
-            process.env.AI_PROVIDER === "openai")
-            ? (process.env.AI_PROVIDER as "anthropic" | "openai")
-            : undefined,
-        streaming: process.env.AI_STREAMING,
-        anthropic: {
-          apiKey: process.env.ANTHROPIC_API_KEY,
-          model: process.env.ANTHROPIC_MODEL,
-          maxOutputTokens: process.env.ANTHROPIC_MAX_TOKENS,
-          temperature: process.env.ANTHROPIC_TEMPERATURE,
-          models: {
-            chat: process.env.ANTHROPIC_CHAT_MODEL,
-            intent: process.env.ANTHROPIC_INTENT_MODEL,
-            planner: process.env.ANTHROPIC_PLANNER_MODEL,
-            responder: process.env.ANTHROPIC_RESPONDER_MODEL,
-          },
-        },
         openai: {
           apiKey: process.env.OPENAI_API_KEY,
-          baseUrl: process.env.OPENAI_BASE_URL,
-          model: process.env.OPENAI_MODEL,
-          maxTokens: process.env.OPENAI_MAX_TOKENS,
-          temperature: process.env.OPENAI_TEMPERATURE,
-          models: {
-            chat: process.env.OPENAI_CHAT_MODEL,
-            intent: process.env.OPENAI_INTENT_MODEL,
-            planner: process.env.OPENAI_PLANNER_MODEL,
-            responder: process.env.OPENAI_RESPONDER_MODEL,
-          },
         },
         embeddings: {
           // Auto-detect: use deterministic if no OpenAI key or provider, otherwise default to openai
@@ -396,27 +349,7 @@ export function validateConfig(
       break;
 
     case "ai": {
-      const { provider, anthropic, openai, embeddings } = config.ai;
-
-      // If no provider is set, AI features are disabled (this is OK)
-      if (!provider) {
-        configLogger.info(
-          "AI provider not configured. AI features will be disabled."
-        );
-        break;
-      }
-
-      if (provider === "anthropic" && !anthropic.apiKey) {
-        configLogger.warn(
-          "ANTHROPIC_API_KEY is missing. AI features using Anthropic will not work."
-        );
-      }
-
-      if (provider === "openai" && !openai.apiKey) {
-        configLogger.warn(
-          "OPENAI_API_KEY is missing. AI features using OpenAI will not work."
-        );
-      }
+      const { openai, embeddings } = config.ai;
 
       if (embeddings.provider === "openai" && !openai.apiKey) {
         configLogger.warn(

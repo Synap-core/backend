@@ -1345,6 +1345,19 @@ describe("playbookActivatorSentence — stage workers (work model L4)", () => {
     });
   });
 
+  it("a schedule that names no zone compiles with none: the insert gives it its owner's (decision 4dd3094e)", () => {
+    const daily = {
+      triggerType: "cron",
+      cronFrequency: "daily",
+      cronTime: "06:50",
+    } as const;
+    expect(toBackendTrigger(daily, []).triggerConfig.timezone).toBeUndefined();
+    expect(
+      toBackendTrigger({ ...daily, cronTimezone: "Europe/Paris" }, [])
+        .triggerConfig.timezone
+    ).toBe("Europe/Paris");
+  });
+
   it("a worker enabled for a project carries its filing; the node round-trips", () => {
     const sentence = playbookActivatorSentence({
       playbookId: PB,

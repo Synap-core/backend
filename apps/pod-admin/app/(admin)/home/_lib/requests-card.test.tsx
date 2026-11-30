@@ -71,7 +71,7 @@ describe("RequestsCardView", () => {
 
   it("states what the card is for, and draws the work link only when given", () => {
     expect(draw({ kind: "empty" })).toContain(
-      "Approve or refuse what agents want to change."
+      "Approve or refuse what your AIs want to change."
     );
     expect(draw({ kind: "empty" }, <a href="synap://x">Work</a>)).toContain(
       'href="synap://x"'

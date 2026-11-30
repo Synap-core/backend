@@ -26,24 +26,26 @@ first; the layout follows from them.
 1. **Discover what exists.** Query the component catalog before you design or build anything
    (`system.md`). If the thing exists, even imperfectly, the work is adopt, extend or consolidate,
    and the diff should shrink.
-2. **Design with real components.** A design is data, not a picture: Puck JSON whose every block is a
-   real component from the catalog, saved as a `ui-design` entity. Three genuinely different variants
-   by default. Lay out every state. A design is a canvas of frames, one per screen, each holding
-   a Puck page; a single screen is a canvas with one frame (`loop.md`).
+2. **Explore it as an HTML page** (founder, 29 Nov 2026). A new screen is one HTML page attached to
+   the `ui-page`, `ui-component` or `user-flow` it designs: components optional, `--synap-*` tokens
+   always, every state laid out. Hand the person the `link` the pod returned, never a devbox or
+   Design app address (`loop.md` section 0). The Design app board is frozen for new work; it keeps
+   the designs already on it.
 3. **Critique.** Run the three-tier rubric on each variant: Checked, Pattern, Opinion. Fix every
    Checked and Pattern blocker and critique again. Opinions go to the person, never applied by you.
-4. **Human review gate.** Move the design to `in-review` and wait. `approved` is a person's call; you
-   never set it, and you never implement from a draft.
-5. **Implement.** Build exactly the approved design from the same components and tokens. Do not
-   reinterpret it.
+4. **Human review gate.** The person reviews at the link and validates; a board design moves to
+   `in-review` and waits. `approved` is a person's call; you never set it, and you never implement
+   from a draft.
+5. **Implement.** Build the validated design from real components and tokens. Do not reinterpret
+   it.
 6. **Verify against the design.** Run the gates yourself, then compare Today, Design and Built side
    by side, and walk the screen in the running app. Report what is VERIFIED (a gate proved it)
    separately from what NEEDS-DOGFOOD (only a running app can show it).
 
 ## Files
 
-| File            | Read it for                                                                                                            |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `principles.md` | how a screen is arranged: marks, empty states, doors, lists, order, actions, disclosure, colour, depth                 |
-| `system.md`     | what you build with: the catalog, tokens, the primitive table, labels, motion presets                                  |
-| `loop.md`       | the design-to-code loop: the `ui-design` entity, variants, critique tiers, approval, implement, compare, where to view |
+| File            | Read it for                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `principles.md` | how a screen is arranged: marks, empty states, doors, lists, order, actions, disclosure, colour, depth                |
+| `system.md`     | what you build with: the catalog, tokens, the primitive table, labels, motion presets                                 |
+| `loop.md`       | the design-to-code loop: an HTML exploration and its link, the board (frozen), critique, approval, implement, compare |

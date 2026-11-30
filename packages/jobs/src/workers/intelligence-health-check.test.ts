@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * The verdict must LEAVE this worker. It classified degraded/unhealthy
@@ -12,22 +13,27 @@ const h = vi.hoisted(() => ({
   where: vi.fn(),
 }));
 
-vi.mock("@synap/database", () => {
-  const mk = (name: string) =>
-    new Proxy(
-      { __table: name },
-      { get: (t, p) => (p in t ? (t as never)[p] : `${name}.${String(p)}`) }
-    );
-  return {
-    db: {
-      query: { intelligenceServices: { findMany: h.findMany } },
-      update: () => ({ set: h.set }),
-    },
-    intelligenceServices: mk("intelligence_services"),
-    eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
-    and: (...xs: unknown[]) => ({ op: "and", xs }),
-  };
-});
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      const mk = (name: string) =>
+        new Proxy(
+          { __table: name },
+          { get: (t, p) => (p in t ? (t as never)[p] : `${name}.${String(p)}`) }
+        );
+      return {
+        db: {
+          query: { intelligenceServices: { findMany: h.findMany } },
+          update: () => ({ set: h.set }),
+        },
+        intelligenceServices: mk("intelligence_services"),
+        eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
+        and: (...xs: unknown[]) => ({ op: "and", xs }),
+      };
+    })()
+  )
+);
 
 import {
   handleIntelligenceHealthCheck,

@@ -81,6 +81,7 @@ import type {
   PullRequestChecks,
   PullRequestState,
 } from "../events/pr-state.js";
+import type { PlanStepOutcome } from "../proposals/index.js";
 
 /**
  * The object-kind identity registry lives in `./object-kinds` and is re-exported
@@ -1068,6 +1069,22 @@ const OBJECT_NOUN_ROWS = {
   // `other` keeps the word it humanized to, so no other "other" token reads
   // differently; only its French is new.
   other: "Other",
+  // The subjects a person gives a machine or an agent from the key editor
+  // (`GRANT_SUBJECT_CATALOG`, Access in pod admin P0, 29 Nov 2026) that the
+  // registry has no kind for. Each humanized to the same English before; the
+  // row gives it its French.
+  // A role worn by a record (the `facet` subject, "Users see Role, not
+  // Facet"). Not the `role` grant subject's stored role definitions' kind.
+  role: "Role",
+  // What is installed on a person's computers (`installations`, 0409).
+  installation: "Installation",
+  // A person's own settings and what they last opened (`user_preferences`).
+  preference: "Preference",
+  // The `skill` grant subject: the instructions an agent loads (and the runs
+  // of a box skill). The `skill` KIND reads "Tool" (founder D2), as does the
+  // `tool` subject (integrations), so a permission row needs the word the
+  // detail page uses (`TOOL_KIND_PLURALS`): "Skills".
+  agent_skill: "Skill",
 } satisfies Readonly<Record<string, string>>;
 
 export const OBJECT_NOUNS: Readonly<Record<string, string>> = OBJECT_NOUN_ROWS;
@@ -1123,6 +1140,10 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   camera: "Cameras",
   sensor: "Sensors",
   other: "Others",
+  role: "Roles",
+  installation: "Installations",
+  preference: "Preferences",
+  agent_skill: "Skills",
 };
 
 // A backend-only noun never shares a slug with a registry kind: both live in
@@ -3944,6 +3965,30 @@ export function resolveDoNotContactRefusal(params: {
 }
 
 /**
+ * The word for ONE step of "Approve the plan", by the pod's answer for it
+ * ({@link PlanStepOutcome}). Only `failed` has a step word: the pod refused
+ * the step and it stays pending ("Not approved"), the same word on the desk
+ * and the phone. The other outcomes are never a step's word: the surfaces
+ * count them in their own sentences ("Approved 2 of 3", the steps not tried),
+ * so they read null here, never a second word beside that copy.
+ */
+export function resolvePlanStepOutcomeLabel(
+  outcome: "failed",
+  opts?: { locale?: Locale }
+): string;
+export function resolvePlanStepOutcomeLabel(
+  outcome: PlanStepOutcome,
+  opts?: { locale?: Locale }
+): string | null;
+export function resolvePlanStepOutcomeLabel(
+  outcome: PlanStepOutcome,
+  opts?: { locale?: Locale }
+): string | null {
+  if (outcome !== "failed") return null;
+  return sentences(catalogLocaleOf(opts?.locale))("vocabulary.planStep.failed");
+}
+
+/**
  * Who holds a slot that was HANDED to an agent (`delegatedTo`, an agent TYPE
  * token) — past mood, because the hand-off already happened. ONE spelling for
  * the session page's outcome row, the hand-off toast and Relay's owed rows.
@@ -3971,6 +4016,22 @@ export function resolveJobsStartedHereLabel(
   return sentences(catalogLocaleOf(locale))("vocabulary.job.startedHere", {
     n,
   });
+}
+
+/** The four levels of access a holder has in one area (`@synap-core/types/grants`). */
+export type AccessLevelWord = "none" | "see" | "change" | "full";
+
+/**
+ * A level's ONE word, on every access screen (founder, 29 Nov 2026): the
+ * segment of the level control, the mark beside an area, the summary.
+ * None · See · Change · Full ("Full" = changing, deleting and approving in
+ * that area; the red "Full access" chip is only for everything).
+ */
+export function resolveAccessLevelLabel(
+  level: AccessLevelWord,
+  locale?: Locale
+): string {
+  return sentences(catalogLocaleOf(locale))(`vocabulary.accessLevel.${level}`);
 }
 
 // ─── The one-line aim of a sitting (decision D3, 2026-10-23) ────────────────
@@ -4581,3 +4642,11 @@ function vocabularyT(locale: Locale): TFunction<VocabularyEn> {
   }
   return t;
 }
+
+export {
+  foundKindToken,
+  foundObjectNoun,
+  foundObjectProse,
+  foundObjectSubtitle,
+  type FoundObjectLike,
+} from "./found-object.js";

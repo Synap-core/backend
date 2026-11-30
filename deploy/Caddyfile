@@ -28,6 +28,47 @@
     }
 }
 
+# ─── Response compression: ONE definition, imported by the API host's blocks ──
+# zstd, else gzip, for the API host's text answers: its JSON reads (the work
+# graph, entity lists) are large and compress several times over. Imported by
+# {$DOMAIN} and {$DOMAIN}:80 only; pod-admin's Next.js server compresses its own
+# answers (encode never re-encodes an answer that has a Content-Encoding).
+# Never on a stream, whose every chunk must reach the client when it is written:
+#   - a streamed tRPC batch is `application/json` + chunked, told apart only by
+#     the REQUEST (`trpc-accept: application/jsonl`, or `application/jsonl` in
+#     Accept; @trpc/server getAcceptHeader), so the request matcher skips it;
+#   - server-sent events (chat turns, MCP, admin events, pod-agent) are left
+#     out of the response `match` list (text/event-stream);
+#   - Socket.IO (websocket and polling) and MinIO blobs (/synap-storage/*,
+#     whose ETag, Content-Length and ranges clients rely on) are skipped by path.
+# caddy-routes.test.sh pins all of this and, with a caddy binary, proves a JSON
+# answer is encoded and a stream is neither encoded nor held back.
+(compression) {
+    @compressible {
+        not header Trpc-Accept application/jsonl
+        not header Accept *application/jsonl*
+        not path /socket.io/* /synap-storage/*
+    }
+    encode @compressible zstd gzip {
+        match {
+            header Content-Type application/json*
+            header Content-Type application/javascript*
+            header Content-Type application/ld+json*
+            header Content-Type application/manifest+json*
+            header Content-Type application/wasm*
+            header Content-Type application/xml*
+            header Content-Type image/svg+xml*
+            header Content-Type text/css*
+            header Content-Type text/csv*
+            header Content-Type text/html*
+            header Content-Type text/javascript*
+            header Content-Type text/markdown*
+            header Content-Type text/plain*
+            header Content-Type text/xml*
+        }
+    }
+}
+
 # ─── Cloudflare Tunnel Handler ────────────────────────────────────────────────
 # Handles HTTP traffic from cloudflared (Cloudflare Tunnel connector).
 # IMPORTANT: Place BEFORE {$DOMAIN} to prevent redirect loops.
@@ -38,6 +79,7 @@
 # ────────────────────────────────────────────────────────────────────────────────────────────────
 {$DOMAIN}:80 {
     import security_headers DENY
+    import compression
 
     # Only the tunnel connector (cloudflared, on the compose network) is served
     # in cleartext. Anyone else reaching :80 of a directly exposed pod is sent
@@ -233,6 +275,7 @@
     }
 
     import security_headers DENY
+    import compression
 
     # Logging
     log {

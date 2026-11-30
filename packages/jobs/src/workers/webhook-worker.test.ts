@@ -23,6 +23,7 @@
  * test asserts the options handed to `send`, and simulates the retry loop.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import { createHmac } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -39,45 +40,50 @@ const h = vi.hoisted(() => ({
   inserted: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("@synap/database", () => {
-  // `eq(col, val)` is recorded so a `where` can answer by value: the fan-out
-  // reads by owner (`user_id = …`), the delivery by subscription id.
-  const where = (cond: { col?: string; val?: unknown }) => {
-    const rows =
-      cond?.col === "user_id"
-        ? h.subs.filter((s) => s.userId === cond.val && s.active)
-        : cond?.col === "id"
-          ? h.subs.filter((s) => s.id === cond.val)
-          : [{ n: h.inserted.length }];
-    return Object.assign(Promise.resolve(rows), {
-      limit: async (n: number) => rows.slice(0, n),
-    });
-  };
-  const chain = {
-    select: () => chain,
-    from: () => chain,
-    where,
-    update: () => chain,
-    set: () => chain,
-    insert: () => ({
-      values: async (v: Record<string, unknown>) => {
-        h.inserted.push(v);
-      },
-    }),
-  };
-  return {
-    db: chain,
-    webhookSubscriptions: { id: "id", userId: "user_id", active: "active" },
-    webhookDeliveries: {
-      subscriptionId: "subscription_id",
-      eventId: "event_id",
-    },
-    // `and(a, b)` keeps the first condition so owner reads still filter by owner.
-    eq: (col: string, val: unknown) => ({ col, val }),
-    and: (first: unknown) => first,
-    drizzleSql: () => ({}),
-  };
-});
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      // `eq(col, val)` is recorded so a `where` can answer by value: the fan-out
+      // reads by owner (`user_id = …`), the delivery by subscription id.
+      const where = (cond: { col?: string; val?: unknown }) => {
+        const rows =
+          cond?.col === "user_id"
+            ? h.subs.filter((s) => s.userId === cond.val && s.active)
+            : cond?.col === "id"
+              ? h.subs.filter((s) => s.id === cond.val)
+              : [{ n: h.inserted.length }];
+        return Object.assign(Promise.resolve(rows), {
+          limit: async (n: number) => rows.slice(0, n),
+        });
+      };
+      const chain = {
+        select: () => chain,
+        from: () => chain,
+        where,
+        update: () => chain,
+        set: () => chain,
+        insert: () => ({
+          values: async (v: Record<string, unknown>) => {
+            h.inserted.push(v);
+          },
+        }),
+      };
+      return {
+        db: chain,
+        webhookSubscriptions: { id: "id", userId: "user_id", active: "active" },
+        webhookDeliveries: {
+          subscriptionId: "subscription_id",
+          eventId: "event_id",
+        },
+        // `and(a, b)` keeps the first condition so owner reads still filter by owner.
+        eq: (col: string, val: unknown) => ({ col, val }),
+        and: (first: unknown) => first,
+        drizzleSql: () => ({}),
+      };
+    })()
+  )
+);
 vi.mock("@synap/shared-utils", () => ({ safePublicFetch: h.fetch }));
 
 import { getReactors } from "@synap/events";

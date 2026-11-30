@@ -61,6 +61,12 @@ export const ListRelationsQuerySchema = z
       .optional()
       .describe("Filter to relations involving this entity (either side)."),
     type: z.string().optional().describe("Filter by relation type."),
+    sourceIds: z
+      .string()
+      .optional()
+      .describe(
+        "Comma-separated entity ids, at most 200: only the edges whose source is one of them (the links of a page of rows in one call). Not with `entityId`."
+      ),
     limit: z.string().optional().describe("Page size, 1-200 (default 100)."),
     offset: z
       .string()

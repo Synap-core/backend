@@ -188,7 +188,7 @@ describe("first connect (design A)", () => {
     expect(out).toContain(
       "Every space and every project, including ones you create later"
     );
-    expect(out).toMatch(/View<\/span> records \(3 kinds\)/);
+    expect(out).toMatch(/See<\/span> records \(3 kinds\)/);
     expect(out).not.toContain("Customize");
     // One set for both counts: what it reaches under "In" (re-check #1).
     expect(out).toContain(
@@ -207,7 +207,7 @@ describe("first connect (design A)", () => {
     expect(button).toContain("disabled");
     expect(button).toMatch(/aria-describedby="[^"]+-blocked"/);
     expect(out).toContain(
-      "Pick where it can make changes, or set Jobs to View."
+      "Pick where it can make changes, or set Jobs to See."
     );
   });
 

@@ -14,6 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 
@@ -55,7 +56,8 @@ vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: bossSend }),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -64,34 +66,36 @@ vi.mock("@synap-core/core", () => ({
   }),
 }));
 
-vi.mock("@synap/database", () => ({
-  // The pod-wide branch answers to the event's PERSON (decision 782c862e):
-  // the event actor alone here, no person lookup consuming select results.
-  actorsOfSamePerson: async (_db: unknown, id: string) => [id],
-  personsOfOwners: async () => new Map(),
-  podWideAutomationAnswersTo: () => ({}),
-  db: {
-    query: {
-      focusSessions: { findFirst: () => Promise.resolve(sessionRow) },
-      links: { findMany: () => Promise.resolve([]) },
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The pod-wide branch answers to the event's PERSON (decision 782c862e):
+    // the event actor alone here, no person lookup consuming select results.
+    actorsOfSamePerson: async (_db: unknown, id: string) => [id],
+    personsOfOwners: async () => new Map(),
+    podWideAutomationAnswersTo: () => ({}),
+    db: {
+      query: {
+        focusSessions: { findFirst: () => Promise.resolve(sessionRow) },
+        links: { findMany: () => Promise.resolve([]) },
+      },
+      select: (...args: unknown[]) => selectSpy(...args),
+      insert: () => makeThenable([{ id: "run-child" }]),
+      update: () => makeThenable(undefined),
     },
-    select: (...args: unknown[]) => selectSpy(...args),
-    insert: () => makeThenable([{ id: "run-child" }]),
-    update: () => makeThenable(undefined),
-  },
-  eq: () => ({}),
-  and: () => ({}),
-  or: () => ({}),
-  isNull: () => ({}),
-  inArray: () => ({}),
-  drizzleSql: () => ({}),
-  automations: { id: "id", workspaceId: "workspace_id", runCount: 0 },
-  automationRuns: {},
-  automationClaims: { id: "id" },
-  playbookAutomations: {},
-  workspaceMembers: {},
-  workspaces: {},
-}));
+    eq: () => ({}),
+    and: () => ({}),
+    or: () => ({}),
+    isNull: () => ({}),
+    inArray: () => ({}),
+    drizzleSql: () => ({}),
+    automations: { id: "id", workspaceId: "workspace_id", runCount: 0 },
+    automationRuns: {},
+    automationClaims: { id: "id" },
+    playbookAutomations: {},
+    workspaceMembers: {},
+    workspaces: {},
+  })
+);
 
 const { handleAutomationTriggerMatch } =
   await import("./automation-trigger-matcher.js");

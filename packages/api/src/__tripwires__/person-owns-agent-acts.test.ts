@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
 import { join, relative } from "path";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { is } from "drizzle-orm";
+import * as schema from "@synap/database/schema";
 
 /**
  * TRIPWIRE — a person owns what an agent makes; the agent is only the actor.
@@ -13,6 +16,12 @@ import { join, relative } from "path";
  *
  * The actor tables are DERIVED from the `ADD COLUMN ... "agent_user_id"`
  * lines of the actor migrations ({@link ACTOR_MIGRATIONS}).
+ *
+ * 0. EVERY schema table with an `agent_user_id` column (derived from the
+ *    Drizzle schema, never a hand list) is either one of those checked actor
+ *    tables or CLASSIFIED in {@link AGENT_COLUMN_NOT_OWNER_ACTOR} with what
+ *    its column means. A new table that records an agent joins the scan by
+ *    existing: it fails here until someone decides which it is.
  *
  *  1. Every `.insert(<table>)` of a table 0442 or 0446 gave an actor column
  *     stamps
@@ -62,6 +71,50 @@ const FILER_NOT_OWNER = new Set<string>([
   "api/src/services/proposals/dev-approval.ts",
 ]);
 
+/**
+ * Tables whose `agent_user_id` is NOT the actor of a person-owned row the
+ * per-insert checks 1 / 1b can read, each with what it means instead. Keyed
+ * by SQL table name; exact both ways (a table that loses its column, or joins
+ * the checked set, leaves the list). Check 2 (no `agentUserId ?? <person>`
+ * owner) still scans every one of their writes.
+ */
+const AGENT_COLUMN_NOT_OWNER_ACTOR = new Map<string, string>([
+  // The owner is the repository's `userId` parameter, stamped by the governed
+  // write door that calls it; the agent is provenance (Wave B3, 0107).
+  ["entities", "provenance: owner is the repository's userId parameter"],
+  ["entity_facets", "provenance: owner is the repository's userId parameter"],
+  ["relations", "provenance: owner is the repository's userId parameter"],
+  ["documents", "provenance: owner is the repository's userId parameter"],
+  // The agent that ASKED; the row's person (`user_id`) is the caller's own.
+  ["host_jobs", "requester: user_id is the person, the agent asked"],
+  ["compute_leases", "requester: user_id is the identity the start ran as"],
+  ["box_runs", "requester: user_id is the person, the agent asked"],
+  ["session_runners", "requester: user_id is the session owner"],
+  // The row's OWN minted agent identity, not an author.
+  ["installations", "identity: the installation's own agent user"],
+  ["installation_bindings", "identity: the binding's own agent user"],
+  ["apps", "identity: the app's own agent user"],
+  // The agent the row is ABOUT (principal_kind = 'agent').
+  ["governance_rules", "subject: the agent the rule governs"],
+  ["governance_ceilings", "subject: the agent the ceiling caps"],
+  // Who FILED it; the owner floor is `subject_user_id`.
+  ["proposals", "filer: the owner floor is subject_user_id"],
+  // A log of what happened, not an owned object.
+  ["events", "log: the actor of the event"],
+  ["server_faults", "log: the caller of the failed request"],
+]);
+
+/** SQL names of every schema table with an `agent_user_id` column. */
+function schemaAgentColumnTables(): string[] {
+  const out = new Set<string>();
+  for (const value of Object.values(schema)) {
+    if (!is(value, PgTable)) continue;
+    const cfg = getTableConfig(value as PgTable);
+    if (cfg.columns.some((c) => c.name === "agent_user_id")) out.add(cfg.name);
+  }
+  return [...out].sort();
+}
+
 /** A replica: copies a peer pod's row verbatim, never authors one. */
 const REPLICA = new Set<string>(["api/src/routers/sync.ts"]);
 
@@ -85,19 +138,23 @@ const FILES = SCANNED.flatMap((d) => tsFiles(join(PACKAGES, d))).map((f) => ({
   src: readFileSync(f, "utf8"),
 }));
 
-/** Tables a migration gave an actor column, as their drizzle export names. */
-function actorTables(migration: string): string[] {
+/** Tables a migration gave an actor column, as their SQL names. */
+function actorSqlTables(migration: string): string[] {
   const sql = readFileSync(
     join(PACKAGES, "database/migrations", migration),
     "utf8"
   );
-  const tables = [
+  return [
     ...sql.matchAll(
       /ALTER TABLE "(\w+)" ADD COLUMN IF NOT EXISTS "agent_user_id"/g
     ),
   ].map((m) => m[1]!);
+}
+
+/** Tables a migration gave an actor column, as their drizzle export names. */
+function actorTables(migration: string): string[] {
   // snake_case table → camelCase drizzle export (`playbook_runs` → `playbookRuns`).
-  return tables.map((t) =>
+  return actorSqlTables(migration).map((t) =>
     t.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())
   );
 }
@@ -188,6 +245,32 @@ describe("tripwire: a person owns what an agent makes", () => {
     );
   const tables = tablesOf("every");
   const laterTables = tablesOf("names");
+
+  it("every schema table with an agent column is checked or classified", () => {
+    const derived = schemaAgentColumnTables();
+    // Non-vacuity: the derivation still sees the actor tables and a sample
+    // of the classified ones (the schema walk did not come back empty).
+    expect(derived).toEqual(
+      expect.arrayContaining(["automations", "playbooks", "proposals"])
+    );
+    expect(derived.length).toBeGreaterThanOrEqual(20);
+    const checked = new Set(
+      ACTOR_MIGRATIONS.flatMap((m) => actorSqlTables(m.file))
+    );
+    const unclassified = derived.filter(
+      (t) => !checked.has(t) && !AGENT_COLUMN_NOT_OWNER_ACTOR.has(t)
+    );
+    expect(
+      unclassified,
+      "A table records an agent: stamp owner + actor from `ownerAndActor` and add its migration to ACTOR_MIGRATIONS, or classify what its agent_user_id means in AGENT_COLUMN_NOT_OWNER_ACTOR."
+    ).toEqual([]);
+    // Exact both ways: a classified table still has the column and is not
+    // also a checked actor table.
+    const stale = [...AGENT_COLUMN_NOT_OWNER_ACTOR.keys()].filter(
+      (t) => !derived.includes(t) || checked.has(t)
+    );
+    expect(stale, "remove it from AGENT_COLUMN_NOT_OWNER_ACTOR").toEqual([]);
+  });
 
   it("derives the actor tables from the actor migrations (non-vacuity)", () => {
     expect(tables).toEqual(
