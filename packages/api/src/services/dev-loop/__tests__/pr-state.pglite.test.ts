@@ -171,6 +171,9 @@ beforeAll(async () => {
   });
 });
 
+// These reads pass no running build: the test process carries no image stamp
+// (SYNAP_GIT_SHA / SYNAP_GIT_REPO), so every merge reads liveOnPod null,
+// "build_unstamped" (not known, and why), never absent.
 describe("readPullRequestStates — the recorded dev facts, under the reader's floor", () => {
   it("folds each PR from its own facts: state, checks on the head sha, deployed on the merge sha", async () => {
     const states = await readPullRequestStates(
@@ -182,6 +185,8 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
     );
     expect(states.get(pullRequestKey({ repo: REPO, number: 285 }))).toEqual({
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       // The sha-only run is the PR's (its head), and it failed.
       checks: "failed",
       checksOn: HEAD.slice(0, 7),
@@ -207,11 +212,15 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
     );
     expect(states.get(pullRequestKey({ repo: REPO, number: 287 }))).toEqual({
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       deployed: true,
       at: at(10),
     });
     expect(states.get(pullRequestKey({ repo: REPO, number: 288 }))).toEqual({
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       at: at(20),
     });
   });
@@ -231,6 +240,8 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
     });
     expect(states.get(pullRequestKey({ repo: REPO, number: 286 }))).toEqual({
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       at: at(8),
     });
   });
@@ -384,6 +395,8 @@ describe("withPullRequestStates — the packet's PR work units", () => {
       status: "ok",
       label: "Merged",
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       checks: "failed",
       checksOn: HEAD.slice(0, 7),
       intoDefault: true,
