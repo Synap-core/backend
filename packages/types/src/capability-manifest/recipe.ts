@@ -11,6 +11,7 @@
  *   needs               ffmpeg filters / encoders the computer must have (checked
  *                       against its verify record before a run)
  *   gotchas             what goes wrong, in plain words
+ *   effect              `read` or `write` (absent: `write`), see RECIPE_EFFECTS
  *
  * Placeholders in `args` are `{name}` (the agent-wake grammar): a declared param,
  * `{workdir}` (the run's scratch folder), `{script:<file>}` (the path the runner
@@ -33,6 +34,27 @@ export const RECIPE_PARAM_TYPES = [
   "time",
 ] as const;
 export type RecipeParamType = (typeof RECIPE_PARAM_TYPES)[number];
+/**
+ * What a recipe changes (founder, 30 Nov 2026: "all read only search should
+ * runs freely, don't hardcode only for sound"):
+ *
+ *   read    it changes nothing outside the run's own folder, which the runner
+ *           throws away: no file written elsewhere on the computer, nothing
+ *           downloaded, nothing installed, nothing sent. Its result comes back
+ *           as the run's log and output files. An agent's run of a `read`
+ *           recipe may run without the person's approval (the pod decides
+ *           when: `recipeRunRead` in the api).
+ *   write   anything else. The default: a recipe that says nothing is a write,
+ *           so every recipe written before this field asks as before.
+ *
+ * A declaration, not a proof: the runner does not confine a `read` recipe
+ * yet. Who may declare it is the pod's rule: Synap's own catalog, and the
+ * person's approved recipes when the pod's `governance.read_recipe_trust`
+ * setting says so.
+ */
+export const RECIPE_EFFECTS = ["read", "write"] as const;
+export type RecipeEffect = (typeof RECIPE_EFFECTS)[number];
+
 /** Placeholders the runner fills, never the caller. */
 export const RECIPE_RESERVED = ["workdir"] as const;
 export const RECIPE_PLACEHOLDER = /\{([^{}]*)\}/g;
@@ -154,6 +176,7 @@ export const recipeSchema = z
       .strict()
       .optional(),
     gotchas: z.array(z.string().min(1)).min(1),
+    effect: z.enum(RECIPE_EFFECTS).optional(),
   })
   .strict()
   .superRefine((r, ctx) => {
@@ -211,6 +234,11 @@ export const recipeSchema = z
         });
   });
 export type Recipe = z.infer<typeof recipeSchema>;
+
+/** A recipe's effect: what it declares, `write` when it declares none. */
+export function recipeEffect(recipe: Pick<Recipe, "effect">): RecipeEffect {
+  return recipe.effect ?? "write";
+}
 
 function valueProblem(param: RecipeParam, value: unknown): string | null {
   switch (param.type) {

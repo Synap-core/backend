@@ -64,6 +64,8 @@ const setInput = z.object({
       "pending_proposal_cap",
       // 0430: the day's compute spend maximums (opt-in per pod).
       "compute_spend_daily_cents",
+      // 0467: one agent's read-only recipe runs open at once (default 5).
+      "read_recipe_open_runs",
     ])
     .optional(),
   limitValue: z.number().optional(),

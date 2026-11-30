@@ -119,13 +119,33 @@ export const recoveryApi = {
 
 export type RecoveryDoorKind = "code" | "email" | "cloud";
 
-/** The doors to render, in the one order every surface uses. */
+/**
+ * The doors to render, in the one order every surface uses. "Continue with
+ * Synap Cloud" shows whenever Synap Cloud may sign people in here
+ * (`cloudSignIn`), not only when it may also recover (`cloud`): a person with
+ * no recovery code of their own still gets in that way, and sets a first
+ * password in Security when their account has none. A pod-wide recovery-code
+ * door (someone on the pod holds codes) must not hide it.
+ */
 export function visibleDoors(doors: RecoveryDoors): RecoveryDoorKind[] {
   const out: RecoveryDoorKind[] = [];
   if (doors.recoveryCode) out.push("code");
   if (doors.email) out.push("email");
-  if (doors.cloud) out.push("cloud");
+  if (doors.cloud || doors.cloudSignIn === true) out.push("cloud");
   return out;
+}
+
+/**
+ * The only way back is a Synap Cloud sign-in that cannot recover: the hub then
+ * explains it in full ("then set a password in Security") instead of one row.
+ */
+export function onlyCloudSignIn(doors: RecoveryDoors): boolean {
+  return (
+    !doors.recoveryCode &&
+    !doors.email &&
+    !doors.cloud &&
+    doors.cloudSignIn === true
+  );
 }
 
 /**

@@ -103,9 +103,10 @@ describe("validateRendererBundleDefinition", () => {
   });
 
   it("the kit's budget sits between the kit as last measured and the ceiling", () => {
-    // 2,864,519 bytes on 22 Nov 2026 (plan cb8470f2): a budget under the
+    // 3,362,097 bytes on 30 Nov 2026 (app-bases 27bf767e, publish run
+    // 46323438199; 2,864,519 on 22 Nov, plan cb8470f2): a budget under the
     // measure would refuse today's build; at the ceiling it would budget nothing.
-    expect(RENDERER_BUNDLE_KIT_BUDGET_BYTES).toBeGreaterThan(2_864_519);
+    expect(RENDERER_BUNDLE_KIT_BUDGET_BYTES).toBeGreaterThan(3_362_097);
     expect(RENDERER_BUNDLE_KIT_BUDGET_BYTES).toBeLessThan(
       RENDERER_BUNDLE_MAX_MODULE_BYTES
     );

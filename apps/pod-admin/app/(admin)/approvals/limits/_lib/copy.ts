@@ -1,21 +1,26 @@
 /**
- * Approvals › Daily write limits, as catalogs (`@synap-core/types/i18n`):
+ * Approvals › Limits (daily writes, read-only runs at once), as catalogs (`@synap-core/types/i18n`):
  * English is the source and the type. DRAFT French ("vous"), awaiting the
  * founder's review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  title: "Daily write limits",
+  title: "Limits",
   description:
-    "How many writes an agent may run on its own each day. Past the limit, its writes ask you first until midnight (UTC). With no limit, there is none.",
+    "How much an agent may do on its own before it asks you first: writes a day (none unless you add one, until midnight UTC) and read-only recipe runs at once (5 unless you change it).",
   back: "Approvals",
   add: "Add limit",
   "list.title": "Every limit",
-  "list.failed": "Couldn’t load the daily write limits.",
+  "list.failed": "Couldn’t load the limits.",
   "list.empty":
     "No limit. Agents run as many writes on their own as their approvals allow.",
   "row.perDay": "{count, plural, one {# write a day} other {# writes a day}}",
+  "row.readsOpen":
+    "{count, plural, one {# read-only run at once} other {# read-only runs at once}}",
+  "row.other": "{name}: {count}",
+  "row.default": "Default",
+  "row.defaultHint": "Holds where no limit you added applies.",
   "who.any": "Every agent",
   "who.computers": "Every computer",
   "who.unnamed": "An agent",
@@ -32,10 +37,19 @@ export const en = {
   "takeBack.title": "Take back this limit?",
   "takeBack.consequence":
     "From now on {who} is no longer held to {limit} writes a day here. A broader limit, if one exists, applies instead.",
+  "takeBack.consequenceReads":
+    "From now on {who} is no longer held to {limit} read-only runs at once here. A broader limit applies instead, or the default.",
+  "takeBack.consequenceOther":
+    "From now on {who} is no longer held to this limit here. A broader limit, if one exists, applies instead.",
   "takeBack.done": "Limit taken back",
   "takeBack.failed": "Couldn’t take it back",
-  "form.title": "Add a daily write limit",
+  "form.title": "Add a limit",
   "form.submit": "Add limit",
+  "form.axis": "Limit",
+  "form.axisWrites": "Writes a day",
+  "form.axisReads": "Read-only runs at once",
+  "form.axisReadsHint":
+    "Read-only recipes an agent runs on a computer without asking. Past the limit, its next run asks you.",
   "form.who": "Applies to",
   "form.whoAny": "Every agent",
   "form.whoAgent": "One agent",
@@ -46,24 +60,32 @@ export const en = {
   "form.whereSpace": "One space",
   "form.space": "Space",
   "form.value": "Writes per day",
+  "form.valueReads": "Runs at once",
   "form.valueHint": "A whole number from 1.",
   "form.done":
     "Limit added: {count, plural, one {# write a day} other {# writes a day}}",
+  "form.doneReads":
+    "Limit added: {count, plural, one {# read-only run at once} other {# read-only runs at once}}",
   "form.failed": "Couldn’t add the limit",
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  title: "Limites d’écritures par jour",
+  title: "Limites",
   description:
-    "Combien d’écritures un agent peut exécuter seul chaque jour. Au-delà, ses écritures vous demandent d’abord jusqu’à minuit (UTC). Sans limite, il n’y en a aucune.",
+    "Ce qu’un agent peut faire seul avant de vous demander : des écritures par jour (aucune limite sauf si vous en ajoutez une, jusqu’à minuit UTC) et des exécutions de recettes en lecture seule en même temps (5 sauf si vous changez).",
   back: "Approbations",
   add: "Ajouter une limite",
   "list.title": "Toutes les limites",
-  "list.failed": "Impossible de charger les limites d’écritures par jour.",
+  "list.failed": "Impossible de charger les limites.",
   "list.empty":
     "Aucune limite. Les agents exécutent seuls autant d’écritures que leurs approbations le permettent.",
   "row.perDay":
     "{count, plural, one {# écriture par jour} other {# écritures par jour}}",
+  "row.readsOpen":
+    "{count, plural, one {# exécution en lecture seule à la fois} other {# exécutions en lecture seule à la fois}}",
+  "row.other": "{name} : {count}",
+  "row.default": "Par défaut",
+  "row.defaultHint": "S’applique là où aucune limite ajoutée ne s’applique.",
   "who.any": "Tous les agents",
   "who.computers": "Tous les ordinateurs",
   "who.unnamed": "Un agent",
@@ -80,10 +102,19 @@ export const fr: Catalog<typeof en> = {
   "takeBack.title": "Retirer cette limite ?",
   "takeBack.consequence":
     "Désormais {who} n’est plus tenu à {limit} écritures par jour ici. Une limite plus large, s’il en existe une, s’applique à la place.",
+  "takeBack.consequenceReads":
+    "Désormais {who} n’est plus tenu à {limit} exécutions en lecture seule à la fois ici. Une limite plus large s’applique à la place, sinon celle par défaut.",
+  "takeBack.consequenceOther":
+    "Désormais {who} n’est plus tenu à cette limite ici. Une limite plus large, s’il en existe une, s’applique à la place.",
   "takeBack.done": "Limite retirée",
   "takeBack.failed": "Impossible de la retirer",
-  "form.title": "Ajouter une limite d’écritures par jour",
+  "form.title": "Ajouter une limite",
   "form.submit": "Ajouter la limite",
+  "form.axis": "Limite",
+  "form.axisWrites": "Écritures par jour",
+  "form.axisReads": "Exécutions en lecture seule à la fois",
+  "form.axisReadsHint":
+    "Les recettes en lecture seule qu’un agent exécute sur un ordinateur sans demander. Au-delà, sa prochaine exécution vous demande.",
   "form.who": "S’applique à",
   "form.whoAny": "Tous les agents",
   "form.whoAgent": "Un agent",
@@ -94,8 +125,11 @@ export const fr: Catalog<typeof en> = {
   "form.whereSpace": "Un espace",
   "form.space": "Espace",
   "form.value": "Écritures par jour",
+  "form.valueReads": "Exécutions à la fois",
   "form.valueHint": "Un nombre entier à partir de 1.",
   "form.done":
     "Limite ajoutée : {count, plural, one {# écriture par jour} other {# écritures par jour}}",
+  "form.doneReads":
+    "Limite ajoutée : {count, plural, one {# exécution en lecture seule à la fois} other {# exécutions en lecture seule à la fois}}",
   "form.failed": "Impossible d’ajouter la limite",
 };

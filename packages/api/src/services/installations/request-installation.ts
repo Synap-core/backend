@@ -54,6 +54,7 @@ import {
   repairKindFor,
   requestNeedsApproval,
   definitionChange,
+  readRecipeNamesOf,
   type DefinitionChange,
   type ComputerRef,
   type InstallableCapability,
@@ -513,12 +514,36 @@ function readableVersion(version: string | null): string | null {
   return version && !version.startsWith("h-") ? version : null;
 }
 
+/**
+ * The card's word on the recipes that will run WITHOUT the person's approval
+ * once this is approved (`effect: "read"` recipes an agent may run at once,
+ * `recipeReadVerdict`): approving the install is approving that, so it is
+ * said, never implied.
+ */
+function readsClause(reads: readonly string[]): string {
+  if (reads.length === 0) return "";
+  return ` ${reads.length === 1 ? "Its read-only recipe" : "Its read-only recipes"} ${reads.join(", ")} will run when an agent asks, without asking you.`;
+}
+
 /** The sentence the approval card shows. */
 function reasoningFor(
   input: InstallationAskInput,
   live: boolean,
   addition: CatalogAddition | null,
-  change: DefinitionChange | null = null
+  change: DefinitionChange | null = null,
+  reads: readonly string[] = []
+): string {
+  return (
+    reasoningSentence(input, live, addition, change) +
+    (input.action === "remove" ? "" : readsClause(reads))
+  );
+}
+
+function reasoningSentence(
+  input: InstallationAskInput,
+  live: boolean,
+  addition: CatalogAddition | null,
+  change: DefinitionChange | null
 ): string {
   const { capabilityKey: key, computer } = input;
   if (input.action === "remove")
@@ -670,6 +695,13 @@ export async function requestInstallation(
       ? definitionChange(live.manifest ?? {}, capability.manifest)
       : null;
 
+  // The recipes that start running without asking once this is approved:
+  // reads the computer's approved copy does not have as reads yet.
+  const readBefore = new Set(readRecipeNamesOf(live?.manifest ?? {}));
+  const newReads = readRecipeNamesOf(manifest).filter(
+    (n) => !readBefore.has(n)
+  );
+
   // Approved once for this pair at this definition: a repair asks nobody.
   if (
     live &&
@@ -704,11 +736,12 @@ export async function requestInstallation(
     // The pod's own sentence; a marketplace addition still says so.
     reasoning: input.filedByPod
       ? addition
-        ? `${input.filedByPod.reasoning} ${reasoningFor(input, !!live, addition, change)}`
-        : input.filedByPod.reasoning
+        ? `${input.filedByPod.reasoning} ${reasoningFor(input, !!live, addition, change, newReads)}`
+        : input.filedByPod.reasoning +
+          (input.action === "remove" ? "" : readsClause(newReads))
       : input.reasoning
-        ? `${reasoningFor(input, !!live, addition, change)} Why: ${input.reasoning}`
-        : reasoningFor(input, !!live, addition, change),
+        ? `${reasoningFor(input, !!live, addition, change, newReads)} Why: ${input.reasoning}`
+        : reasoningFor(input, !!live, addition, change, newReads),
     data: {
       id: computer.id,
       computerId: computer.id,
@@ -725,6 +758,7 @@ export async function requestInstallation(
               to: capability.version,
               recipesAdded: change.recipesAdded,
               recipesRemoved: change.recipesRemoved,
+              recipesNowRead: change.recipesNowRead,
             },
           }
         : {}),

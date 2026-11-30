@@ -24,7 +24,7 @@ export const en = {
   "brief.failed": "Couldn’t load the morning brief.",
   "brief.history": "See what was decided",
   "requests.title": "Requests waiting",
-  "requests.hint": "Approve or refuse what agents want to change.",
+  "requests.hint": "Approve or refuse what your AIs want to change.",
   "requests.seeAll":
     "{n, plural, one {See the request} other {See all # requests}}",
   "requests.seeAllFloor": "See all {n}+ requests",
@@ -53,7 +53,7 @@ export const en = {
   "access.title": "My access",
   "access.hint": "The spaces you are in, your devices and your keys",
   "access.spaces.empty":
-    "You’re not in any space yet. A pod admin adds you to one.",
+    "You’re not in any space yet. An admin adds you to one.",
   "access.spaces.failed": "Couldn’t load your spaces.",
   "access.spaces.showAll": "Show all {n} spaces",
   "access.computers": "Devices",
@@ -90,7 +90,7 @@ export const fr: Catalog<typeof en> = {
   "brief.failed": "Impossible de charger le point du matin.",
   "brief.history": "Voir ce qui a été décidé",
   "requests.title": "Demandes en attente",
-  "requests.hint": "Acceptez ou refusez ce que les agents veulent changer.",
+  "requests.hint": "Acceptez ou refusez ce que vos IA veulent changer.",
   "requests.seeAll":
     "{n, plural, one {Voir la demande} other {Voir les # demandes}}",
   "requests.seeAllFloor": "Voir les {n}+ demandes",
@@ -121,7 +121,7 @@ export const fr: Catalog<typeof en> = {
   "access.title": "Mes accès",
   "access.hint": "Vos espaces, vos appareils et vos clés",
   "access.spaces.empty":
-    "Vous n’êtes encore dans aucun espace. Un administrateur du pod vous y ajoute.",
+    "Vous n’êtes encore dans aucun espace. Un administrateur vous y ajoute.",
   "access.spaces.failed": "Impossible de charger vos espaces.",
   "access.spaces.showAll": "Voir les {n} espaces",
   "access.computers": "Appareils",
