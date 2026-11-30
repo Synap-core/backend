@@ -21,7 +21,7 @@
  */
 
 import { z } from "zod";
-import { router, protectedProcedure } from "../trpc.js";
+import { router, protectedProcedure, podAdminProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { AccessContext } from "../access/context.js";
 import { buildRendererUsage } from "../services/surfaces/renderer-usage.js";
@@ -41,6 +41,10 @@ import {
   type SurfaceRefusal,
 } from "../services/surfaces/attach.js";
 import { createSurface } from "../services/surfaces/create.js";
+import {
+  POD_ATTACHED_PAGE_MAX,
+  listPodAttachedSurfaces,
+} from "../services/surfaces/pod-attached.js";
 import { surfaceKeyRefusal } from "../services/surfaces/key-binding.js";
 import {
   INSPECT_SURFACE_KINDS,
@@ -263,6 +267,32 @@ export const surfacesRouter = router({
             input
           ))
       )
+    ),
+
+  /**
+   * Every surface attached to an object, across the pod (pod admins only):
+   * one lean keyset page of `attaches` edges, newest first, with the object's
+   * and the surface's names read in one grouped read per table. Pod admin's
+   * Display › Attached surfaces. `forObject` stays the door for ONE object.
+   */
+  listAttached: podAdminProcedure
+    .input(
+      z
+        .object({
+          limit: z.number().int().min(1).max(POD_ATTACHED_PAGE_MAX).default(50),
+          cursor: z.string().max(200).nullish(),
+          slot: z.string().min(1).max(40).nullish(),
+          workspaceId: z.string().uuid().nullish(),
+        })
+        .optional()
+    )
+    .query(({ input }) =>
+      listPodAttachedSurfaces({
+        limit: input?.limit ?? 50,
+        cursor: input?.cursor ?? null,
+        slot: input?.slot ?? null,
+        workspaceId: input?.workspaceId ?? null,
+      })
     ),
 
   /** Take a surface off one object (`surface/detach`); the body stays. */
