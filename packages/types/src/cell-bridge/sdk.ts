@@ -62,6 +62,11 @@ export const CELL_BRIDGE_SDK = `(function () {
   var pending = Object.create(null);
   var seq = 0;
   var TIMEOUT_MS = 30000;
+  // A read nobody has answered is asked again, on a fresh reply channel: the
+  // host may have started listening after the page asked (its hello and its
+  // question were lost together), or lost the channel. Reads only: asking a
+  // read twice is harmless, a write is never repeated.
+  var RETRY_AFTER_MS = [2000, 6000, 14000];
   var doc = window.document;
   var SLIDE = ${JSON.stringify(FRAME_SLIDE_ATTRIBUTE)};
   var slideAt = -1;
@@ -144,6 +149,7 @@ export const CELL_BRIDGE_SDK = `(function () {
     if (!call) return;
     delete pending[msg.id];
     clearTimeout(call.timer);
+    for (var r = 0; r < call.retries.length; r++) clearTimeout(call.retries[r]);
     if (typeof msg.error === "string") call.reject(new Error(msg.error));
     else call.resolve(msg.data);
   });
@@ -151,11 +157,13 @@ export const CELL_BRIDGE_SDK = `(function () {
     return new Promise(function (resolve, reject) {
       var id = "synap-" + (++seq) + "-" + Date.now().toString(36);
       var name = String(operation);
+      var retries = [];
       var timer = setTimeout(function () {
         delete pending[id];
+        for (var r = 0; r < retries.length; r++) clearTimeout(retries[r]);
         reject(new Error("The pod did not answer \\"" + name + "\\" in time."));
       }, TIMEOUT_MS);
-      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      pending[id] = { resolve: resolve, reject: reject, timer: timer, retries: retries };
       var msg = { type: type, id: id };
       if (type !== "synap:context") msg.operation = name;
       if (type === "synap:query") msg.params = body || {};
@@ -166,7 +174,16 @@ export const CELL_BRIDGE_SDK = `(function () {
         delete pending[id];
         clearTimeout(timer);
         reject(err);
+        return;
       }
+      if (type === "synap:mutate") return;
+      RETRY_AFTER_MS.forEach(function (after) {
+        retries.push(setTimeout(function () {
+          if (!pending[id]) return;
+          if (typeof window.__synapReconnect === "function") window.__synapReconnect();
+          try { parentWindow.postMessage(msg, "*"); } catch (err) {}
+        }, after));
+      });
     });
   }
   window.synap = Object.freeze({

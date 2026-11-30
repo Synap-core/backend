@@ -154,10 +154,12 @@ export function resetFrameChannel(frame: CellBridgeTarget): void {
   channels.delete(frame);
 }
 
-/** How many times the frame says hello before it gives up on a host. */
+/** Hellos at the fast pace before the frame slows down (it never gives up). */
 const HELLO_TRIES = 20;
-/** Between two hellos while no host answered. */
+/** Between two hellos while no host answered, at first. */
 const HELLO_RETRY_MS = 250;
+/** Between two hellos once the fast ones are spent: a host can start late. */
+const HELLO_SLOW_MS = 2000;
 
 /**
  * The frame half, as a script string a host injects FIRST, before every SDK
@@ -165,7 +167,11 @@ const HELLO_RETRY_MS = 250;
  * generated-app srcdoc). It makes a MessageChannel, keeps one end, and posts
  * `synap:hello` with the other to `window.parent`; until the host says
  * `synap:channel:ready` it says hello again (a host that started listening a
- * moment late). What arrives on its port is re-dispatched as a window
+ * moment late: at 250 ms, then every 2 s, for as long as the page lives, so a
+ * late host never leaves a reply queued with no port to go to).
+ * `window.__synapReconnect()` says one more hello on a fresh channel at any
+ * time (the page SDK calls it when a read stays unanswered: the host takes
+ * the latest port and hands over what waited). What arrives on its port is re-dispatched as a window
  * `message` event from `window.parent`, so every SDK reads it as before.
  *
  * Plain ES5 in a string; it never contains a closing script tag (a test pins
@@ -196,17 +202,22 @@ export const CELL_FRAME_CHANNEL_SCRIPT = `(function () {
     }
     window.dispatchEvent(copy);
   }
-  function hello() {
-    if (ready) return;
+  function sayHello() {
     var channel = new Channel();
     channel.port1.onmessage = relay;
     try {
       parentWindow.postMessage({ type: ${JSON.stringify(FRAME_HELLO_TYPE)} }, "*", [channel.port2]);
     } catch (err) {
-      return;
+      return false;
     }
-    tries += 1;
-    if (tries < ${HELLO_TRIES}) window.setTimeout(hello, ${HELLO_RETRY_MS});
+    return true;
   }
+  function hello() {
+    if (ready) return;
+    if (!sayHello()) return;
+    tries += 1;
+    window.setTimeout(hello, tries < ${HELLO_TRIES} ? ${HELLO_RETRY_MS} : ${HELLO_SLOW_MS});
+  }
+  window.__synapReconnect = function () { sayHello(); };
   hello();
 })();`;
