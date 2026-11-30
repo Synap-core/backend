@@ -1138,7 +1138,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "Author a NEW marketplace package: generate its skeleton and SAVE it on the pod as a draft `document` entity you can open and edit (the CLI equivalent writes a file to disk, which an agent door cannot). category defaults to 'workspace' (a workspace template); cell/view/workflow/capability produce a standalone package file. 'skill' is refused — the Control Plane's package schema has no standalone slot for one; scaffold a capability and edit its skills[] instead. Goes through the governed entities.create door, so an agent call may come back { status: 'proposed' } — that is SUCCESS, it is queued for review. Pass projectId to file it into a project, or omit it and the door resolves one. Returns { status, entityId, url, proposalId?, slug, category, fileName, summary } — NOT the definition body; open the url to edit it, then `synap market validate` / `synap market publish`.",
+        "Author a NEW marketplace package: generate its skeleton and SAVE it on the pod as a draft `document` entity you can open and edit (the CLI equivalent writes a file to disk, which an agent door cannot). category defaults to 'workspace' (a workspace template); cell/view/workflow/capability/skill produce a standalone package file. A capability that calls an outside service: pass auth: 'api-key' for a key kept in the pod's vault; for OAuth through Nango or an MCP server, and for what the person must do, load_skill('system/synap-market/connect-a-capability') first. Goes through the governed entities.create door, so an agent call may come back { status: 'proposed' } — that is SUCCESS, it is queued for review. Pass projectId to file it into a project, or omit it and the door resolves one. Returns { status, entityId, url, proposalId?, slug, category, fileName, summary, connect? } — NOT the definition body; open the url to edit it, then `synap market validate` / `synap market publish`.",
       parameters: {
         type: "object",
         required: ["slug"],
@@ -1146,8 +1146,16 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           slug: { type: "string" },
           category: {
             type: "string",
-            enum: ["workspace", "cell", "view", "workflow", "capability"],
+            enum: [
+              "workspace",
+              "cell",
+              "view",
+              "workflow",
+              "capability",
+              "skill",
+            ],
           },
+          auth: { type: "string", enum: ["none", "api-key"] },
           workspaceId: { type: "string", format: "uuid" },
           projectId: { type: "string", format: "uuid" },
         },
