@@ -1,5 +1,5 @@
 /**
- * A landed record EXPIRES the agent's other pending copies of the SAME record
+ * A landed record (`retireProposalsSatisfiedBy`, fact `record_landed`) EXPIRES the agent's other pending copies of the SAME record
  * (live 2026-10-18/19: five copies of one decision create, one approved, four
  * left pending against the agent's cap).
  *
@@ -18,7 +18,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { makeLifecyclePglite } from "../services/lifecycle/__tests__/lifecycle-pglite.js";
-import { expirePendingCreatesOfLandedRecord } from "./expire-pending-creates.js";
+import { retireProposalsSatisfiedBy } from "./retire-satisfied-proposals.js";
 
 let h: Awaited<ReturnType<typeof makeLifecyclePglite>>;
 
@@ -76,7 +76,7 @@ const row = async (id: string) =>
     )
   ).rows[0]!;
 
-describe("expirePendingCreatesOfLandedRecord", () => {
+describe("retireProposalsSatisfiedBy: record_landed", () => {
   it("expires only the agent's pending copies of the same record", async () => {
     const landing = await file(record("minted-landing"));
     const copy = await file(record("minted-copy"));
@@ -99,8 +99,9 @@ describe("expirePendingCreatesOfLandedRecord", () => {
       record("minted-note", { profileSlug: "note" })
     );
 
-    const expired = await expirePendingCreatesOfLandedRecord(
+    const expired = await retireProposalsSatisfiedBy(
       {
+        kind: "record_landed",
         record: record("minted-landing"),
         entityId: "entity-landed",
         ownerUserId: OWNER,
@@ -147,8 +148,9 @@ describe("expirePendingCreatesOfLandedRecord", () => {
     const approved = await file(record("minted-ap", { title: "Third" }), {
       status: "approved",
     });
-    const expired = await expirePendingCreatesOfLandedRecord(
+    const expired = await retireProposalsSatisfiedBy(
       {
+        kind: "record_landed",
         record: record("minted-landing-3", { title: "Third" }),
         entityId: "entity-3",
         ownerUserId: OWNER,
@@ -170,8 +172,9 @@ describe("expirePendingCreatesOfLandedRecord", () => {
   it("never expires the proposal that landed it, named by id", async () => {
     const approved = await file(record("minted-a2", { title: "Second" }));
     const sibling = await file(record("minted-b2", { title: "Second" }));
-    const expired = await expirePendingCreatesOfLandedRecord(
+    const expired = await retireProposalsSatisfiedBy(
       {
+        kind: "record_landed",
         // The replay input carries a different minted id than the stored copy.
         record: record("replay-id", { title: "Second" }),
         entityId: "entity-2",

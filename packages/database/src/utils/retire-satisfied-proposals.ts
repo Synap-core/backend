@@ -1,0 +1,245 @@
+/**
+ * THE ONE RETIRE RULE: a fact landed, so the undecided proposals it already
+ * satisfied, or made impossible, are EXPIRED (never decided, its moment
+ * passed: not scored), each stamped with why on the one end stamp
+ * (`data.ended`, through the status door `transitionProposal`).
+ *
+ * It replaces three helpers that had drifted apart (wave 73ecd5cb, decision
+ * plan 4c68f882 D1): `expireProposalsStaleAfterMove` (a person's move only,
+ * pending only, no partly-applied guard), `expirePendingCreatesOfLandedRecord`
+ * and `expirePendingHandOffsOfAttachedAgent`. One rule now holds for every
+ * fact; each fact keeps only its WHERE and its end reason:
+ *
+ *   - `status_move`: a thing moved, BY ANY ACTOR (a person, an agent, an
+ *     automation, a hold resume, a reaction, a webhook). Called by the one
+ *     transition reactor (`@synap/api` `retire-satisfied-reactor.ts`), which
+ *     sees every move of every writer. A pending agent `entity/transition`
+ *     on that thing (same facet) whose `expectedFrom` is no longer the status
+ *     is ended `lifecycle_move`. That one test covers both rules of D1:
+ *       (a) its effect is already there or passed: it expected the old status,
+ *           and the thing has left it;
+ *       (b) its from-status no longer holds: the approval replays `moveStatus`
+ *           with `expectedFrom` as a STRICT compare-and-set (a missing one is
+ *           `null`), so it could only fail "Stale" (`entity-transition.ts`).
+ *     A proposal that expects the status just reached stays: it is still
+ *     answerable. Only entity transitions today; a goal's, a session's or a
+ *     run's move retires nothing yet (next step: a status-only
+ *     `focus_session/update` / `track/update` whose `expectedStatus` is no
+ *     longer the status).
+ *   - `record_landed`: a created record exists; the agent's other undecided
+ *     creates of the SAME record (`createdRecordIdentity`, the rule the dedup
+ *     hash applies), same owner, are ended `record_landed`.
+ *   - `agent_attached`: an agent is on a session; the undecided hand-offs of
+ *     that (session, agent) pair are ended `agent_attached`.
+ *
+ * Common to every fact, each a bound this does NOT widen:
+ *   - undecided only (pending, or an approval that failed: plan 8032a127 D2),
+ *     re-checked at the write, so a row decided meanwhile keeps its decision;
+ *   - never a connected plan that PARTLY applied (`NOT_PARTLY_APPLIED`);
+ *   - never what a PERSON touched: a row a person commented on or revised
+ *     (`proposals.comments`, a `revision_history` entry by anyone but its
+ *     agent) stays for that person to decide (Renovate's rule: never close
+ *     what a person edited). Read off the row itself: no events read;
+ *   - never the proposal that made the fact land (`landedByProposalId`, or the
+ *     move's own `proposalId`): an approval replay moves the thing while its
+ *     proposal is still pending;
+ *   - it only RETIRES: it never applies a proposal, so a human-only status is
+ *     never reached by this path.
+ *
+ * Returns the expired ids (the caller clears their notifications). Throws on a
+ * failed read or write: an empty answer and a failed one are different facts.
+ */
+import { and, eq, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
+import type { ProposalEndReason } from "@synap-core/types/proposals/ended";
+import type { TransitionSubjectType } from "@synap-core/types/lifecycle";
+import { db } from "../client-pg.js";
+import { proposals, ProposalStatus } from "../schema/proposals.js";
+import { createdRecordIdentity } from "./insert-pending-proposal.js";
+import {
+  endedByNoPersonSet,
+  NOT_PARTLY_APPLIED,
+  transitionProposal,
+  UNDECIDED_PROPOSAL_STATUSES,
+  type ProposalStatusWriter,
+} from "./proposal-transition.js";
+import { stableStringify } from "./stable-stringify.js";
+
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Executor = typeof db | DbTx;
+
+/** A fact that may have satisfied, or made impossible, undecided proposals. */
+export type SatisfyingFact =
+  | {
+      kind: "status_move";
+      /** The move, as its transition carries it (`AnyTransitionPayload`). */
+      transition: {
+        subjectType: TransitionSubjectType;
+        /** The entity, for an entity's move. */
+        subjectId: string;
+        /** A role's move: the facet whose status moved; null for the kind's. */
+        facetId?: string | null;
+        to: string;
+        /** The proposal whose approval made this move, when one did. */
+        proposalId?: string | null;
+      };
+    }
+  | {
+      kind: "record_landed";
+      /** The record the create door was handed (`{ id, profileSlug, title, … }`). */
+      record: Record<string, unknown>;
+      /** The entity the record landed as. */
+      entityId: string;
+      /** The human whose data it is. */
+      ownerUserId: string;
+      /** The proposal that landed it, when one did. */
+      landedByProposalId?: string | null;
+    }
+  | {
+      kind: "agent_attached";
+      sessionId: string;
+      agentId: string;
+      /** The hand-off proposal that attached the agent, when one did. */
+      landedByProposalId?: string | null;
+    };
+
+/**
+ * Not touched by a person: no reviewer comment, and no revision by anyone but
+ * the proposal's own agent. Both are columns of the row (bounded by the rows
+ * the fact's WHERE already matched).
+ */
+export const NOT_TOUCHED_BY_A_PERSON: SQL = sql`(CASE WHEN jsonb_typeof(${proposals.comments}) = 'array' THEN jsonb_array_length(${proposals.comments}) = 0 ELSE true END)
+  AND NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${proposals.revisionHistory}) = 'array' THEN ${proposals.revisionHistory} ELSE '[]'::jsonb END) AS rev(entry)
+     WHERE rev.entry ->> 'by' IS NOT NULL
+       AND rev.entry ->> 'by' IS DISTINCT FROM ${proposals.agentUserId})`;
+
+/** What one fact retires: its rows' WHERE and why they ended. */
+interface RetirePlan {
+  where: SQL | undefined;
+  ended: { reason: ProposalEndReason; landedEntityId?: string };
+  /** The proposal that made the fact land: never retired by it. */
+  landedBy: string | null;
+}
+
+/** Expire the undecided proposals `fact` satisfied or made impossible; their ids. */
+export async function retireProposalsSatisfiedBy(
+  fact: SatisfyingFact,
+  executor: Executor = db
+): Promise<string[]> {
+  const plan = await planFor(fact, executor);
+  if (!plan) return [];
+  const expired = await transitionProposal(
+    executor as unknown as ProposalStatusWriter,
+    {
+      to: ProposalStatus.EXPIRED,
+      from: UNDECIDED_PROPOSAL_STATUSES,
+      ended: plan.ended,
+      set: {
+        ...endedByNoPersonSet(),
+        updatedAt: new Date(),
+      },
+      where: and(
+        plan.where,
+        NOT_PARTLY_APPLIED,
+        NOT_TOUCHED_BY_A_PERSON,
+        ...(plan.landedBy ? [ne(proposals.id, plan.landedBy)] : [])
+      ),
+    }
+  ).returning({ id: proposals.id });
+  return expired.map((row) => row.id);
+}
+
+async function planFor(
+  fact: SatisfyingFact,
+  executor: Executor
+): Promise<RetirePlan | null> {
+  switch (fact.kind) {
+    case "status_move": {
+      const t = fact.transition;
+      // Only an entity's move has a retire rule today (see the header).
+      if (t.subjectType !== "entity") return null;
+      return {
+        where: and(
+          eq(proposals.targetType, "entity"),
+          eq(proposals.proposalType, "transition"),
+          eq(proposals.targetId, t.subjectId),
+          isNotNull(proposals.agentUserId),
+          sql`COALESCE(${proposals.data}->'data'->>'facetId', ${proposals.data}->>'facetId', '')
+               = COALESCE(${t.facetId ?? null}::text, '')`,
+          sql`COALESCE(${proposals.data}->'data'->>'expectedFrom', ${proposals.data}->>'expectedFrom')
+               IS DISTINCT FROM ${t.to}`
+        ),
+        ended: { reason: "lifecycle_move" },
+        landedBy: t.proposalId ?? null,
+      };
+    }
+    case "record_landed": {
+      const ids = await sameRecordCreates(fact, executor);
+      if (ids.length === 0) return null;
+      return {
+        where: inArray(proposals.id, ids),
+        ended: { reason: "record_landed", landedEntityId: fact.entityId },
+        landedBy: fact.landedByProposalId ?? null,
+      };
+    }
+    case "agent_attached":
+      return {
+        where: and(
+          eq(proposals.targetType, "focus_session"),
+          eq(proposals.proposalType, "assign_agent"),
+          eq(proposals.targetId, fact.sessionId),
+          sql`${proposals.data}->'data'->>'addAgentId' = ${fact.agentId}`
+        ),
+        ended: { reason: "agent_attached" },
+        landedBy: fact.landedByProposalId ?? null,
+      };
+  }
+}
+
+/**
+ * The agent's undecided creates of the SAME record, same owner: narrowed by
+ * kind + exact title in SQL, then compared whole (`createdRecordIdentity`).
+ * Never the copy carrying the landing record's minted id: on an approval
+ * replay that proposal is still pending while `entities.create` runs (matched
+ * on the MINTED id, which is not always the landed id: a strong identity
+ * merge lands on an existing entity). Reads only the record (`data -> 'data'`).
+ */
+async function sameRecordCreates(
+  fact: Extract<SatisfyingFact, { kind: "record_landed" }>,
+  executor: Executor
+): Promise<string[]> {
+  const { profileSlug, title, id: mintedId } = fact.record;
+  if (typeof profileSlug !== "string" || typeof title !== "string") return [];
+  const identity = stableStringify(createdRecordIdentity(fact.record));
+  const candidates = await executor
+    .select({
+      id: proposals.id,
+      record: sql<unknown>`${proposals.data} -> 'data'`,
+    })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
+        eq(proposals.targetType, "entity"),
+        eq(proposals.proposalType, "create"),
+        isNotNull(proposals.agentUserId),
+        eq(proposals.subjectUserId, fact.ownerUserId),
+        sql`${proposals.data}->'data'->>'profileSlug' = ${profileSlug}`,
+        sql`${proposals.data}->'data'->>'title' = ${title}`,
+        ...(typeof mintedId === "string"
+          ? [sql`${proposals.data}->'data'->>'id' IS DISTINCT FROM ${mintedId}`]
+          : [])
+      )
+    );
+  return candidates
+    .filter(
+      (row) =>
+        row.record !== null &&
+        typeof row.record === "object" &&
+        !Array.isArray(row.record) &&
+        stableStringify(
+          createdRecordIdentity(row.record as Record<string, unknown>)
+        ) === identity
+    )
+    .map((row) => row.id);
+}
