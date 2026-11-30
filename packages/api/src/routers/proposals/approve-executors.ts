@@ -61,6 +61,7 @@ import { registerProviderExecutors } from "./executors/provider.js";
 // connector HTTP actions (`provider.action`). This one materializes AI MODEL
 // provider config (`aiProvider/*`). Same English word, unrelated doors.
 import { registerAiProviderExecutors } from "./executors/ai-provider.js";
+import { registerPersonalityExecutors } from "./executors/personality.js";
 import { registerWidgetExecutors } from "./executors/widget.js";
 import { registerPodHygieneExecutors } from "./executors/pod-hygiene.js";
 import { registerVaultExecutors } from "./executors/vault.js";
@@ -119,6 +120,7 @@ export function registerApproveExecutors(): void {
   registerPackageUpdateExecutors();
   registerProviderExecutors();
   registerAiProviderExecutors();
+  registerPersonalityExecutors();
   registerWidgetExecutors();
   registerPodHygieneExecutors();
   registerVaultExecutors();

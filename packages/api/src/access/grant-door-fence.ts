@@ -1043,6 +1043,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // space holds, so it is a PERSON door: the app asks for `agent.read` and the
   // person ticks it. `agent` is the subject `agent_configs` reads under.
   [/^\/agent-users\/?$/, PERSON("agent")],
+  // The personalities Synap AI can wear on a chat turn (0471, design
+  // 880e6ec7): the pod-wide ones and the person's own (registry rule on
+  // `personalities`). The person's roster, which no space holds: a PERSON door
+  // on `agent`, the subject `personalities` reads under (grant-read.ts).
+  [/^\/personalities(?:\/[^/]+)?\/?$/, PERSON("agent")],
   // What is installed on the person's computers (installations, 0409). The
   // ROUTE bounds it (`rest/installations.ts`), as the waker poll below: a
   // key whose grant reads `installation` (`installationsReadableByGrant`,

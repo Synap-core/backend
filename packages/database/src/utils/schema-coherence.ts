@@ -809,6 +809,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "status",
     addedBy: "0465_access_requests.sql",
   },
+  // Personalities, slice 1: every chat turn that names or inherits one reads
+  // this table before it reaches the IS.
+  {
+    table: "personalities",
+    column: "slug",
+    addedBy: "0471_personalities.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {

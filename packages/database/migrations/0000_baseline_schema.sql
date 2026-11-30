@@ -6610,3 +6610,45 @@ CREATE TABLE IF NOT EXISTS "agent_duties" (
 
 CREATE UNIQUE INDEX IF NOT EXISTS "agent_duties_slug_unique"
   ON "agent_duties" ("slug");
+
+-- 0471: personalities, slice 1 (design 880e6ec7, decision 5c657b30): a stored
+-- way Synap AI works, picked on a chat turn. The four lenses are seeded by
+-- 0471 itself (it runs on a fresh pod too: it is not in the legacy list above).
+CREATE TABLE IF NOT EXISTS "personalities" (
+  "id"                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "slug"               text NOT NULL,
+  "name"               text NOT NULL,
+  "icon"               text,
+  "description"        text,
+  "instructions"       text NOT NULL DEFAULT '',
+  "skills"             text[] NOT NULL DEFAULT '{}'::text[],
+  "context_refs"       jsonb NOT NULL DEFAULT '[]'::jsonb,
+  "tool_emphasis"      text[] NOT NULL DEFAULT '{}'::text[],
+  "model_tier"         text,
+  "scope"              text NOT NULL DEFAULT 'person',
+  "owner_user_id"      text,
+  "origin"             text NOT NULL DEFAULT 'person',
+  "updated_by_user_id" text,
+  "archived_at"        timestamp with time zone,
+  "created_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  "updated_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "personalities_scope_check"
+    CHECK ("scope" IN ('pod', 'person')),
+  CONSTRAINT "personalities_owner_check"
+    CHECK (("scope" = 'pod' AND "owner_user_id" IS NULL)
+        OR ("scope" = 'person' AND "owner_user_id" IS NOT NULL)),
+  CONSTRAINT "personalities_origin_check"
+    CHECK ("origin" IN ('system', 'person', 'package')),
+  CONSTRAINT "personalities_model_tier_check"
+    CHECK ("model_tier" IS NULL
+        OR "model_tier" IN ('free', 'balanced', 'advanced', 'complex')),
+  CONSTRAINT "personalities_slug_check"
+    CHECK ("slug" ~ '^[a-z0-9][a-z0-9-]{0,62}$')
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "personalities_pod_slug_uidx"
+  ON "personalities" ("slug") WHERE "scope" = 'pod';
+CREATE UNIQUE INDEX IF NOT EXISTS "personalities_person_slug_uidx"
+  ON "personalities" ("owner_user_id", "slug") WHERE "scope" = 'person';
+CREATE INDEX IF NOT EXISTS "personalities_owner_idx"
+  ON "personalities" ("owner_user_id");

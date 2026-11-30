@@ -2650,6 +2650,11 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "library/organize": "disruptive",
   "messaging/delete_account": "disruptive", // destroy: removes the account at the provider
   "messaging/import_history": "disruptive", // effect: reads every chat of an account into people's channels
+  // A personality (0471): instructions Synap AI wears on a turn, a prompt
+  // surface like a rule (gov). Archive is the soft destroy.
+  "personality/archive": "disruptive", // destroy (soft: the row stays)
+  "personality/create": "disruptive", // gov: instructs the AI
+  "personality/update": "disruptive", // gov: instructs the AI
   "playbook/archive": "disruptive", // destroy
   "playbook/create": "disruptive", // struct (2.09)
   "playbook/promote": "disruptive", // struct (2.09)
@@ -2987,6 +2992,12 @@ export const GATE_WRITE_DOORS = {
   // who must own it (`routers/proposals/executors/messaging.ts`).
   "messaging/delete_account": "gate",
   "messaging/import_history": "gate",
+  // Personalities (0471, design 880e6ec7): a stored way Synap AI works,
+  // worn on a chat turn. A prompt surface, so every write is governed.
+  // Approved by `routers/proposals/executors/personality.ts`.
+  "personality/archive": "gate",
+  "personality/create": "gate",
+  "personality/update": "gate",
   "playbook/archive": "gate",
   "playbook/create": "gate",
   "playbook/promote": "gate",

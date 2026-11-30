@@ -188,6 +188,10 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
     "Sets where prompts are sent: a credential-shaped write.",
   "agent.update_capabilities":
     "Governance: an AI never widens an agent's limits.",
+  "personality.create":
+    "Instructs Synap AI on every turn that wears it (a prompt surface): a person writes it; no AI door in slice 1 (design 880e6ec7).",
+  "personality.update":
+    "Instructs Synap AI on every turn that wears it (a prompt surface): a person writes it; no AI door in slice 1 (design 880e6ec7).",
   "app.connect": "Access: what an app may reach is a person's approval.",
   "session.grant_capability": "Access: widens what a session's agent may do.",
   "profile.grant_access": "Access: shares a kind with another space.",

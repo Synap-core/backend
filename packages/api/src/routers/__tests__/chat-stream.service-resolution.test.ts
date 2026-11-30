@@ -37,6 +37,12 @@ const h = vi.hoisted(() => ({
   })),
   fetch: vi.fn(async () => new Response("data: {}\n\n", { status: 200 })),
   overrides: vi.fn(async (): Promise<unknown> => null),
+  personality: vi.fn(
+    async (_opts: unknown, _onError: unknown): Promise<unknown> => ({
+      ok: true,
+      personality: null,
+    })
+  ),
 }));
 
 vi.mock("@synap/auth", () => ({
@@ -105,6 +111,10 @@ vi.mock("../channels.js", () => ({
 vi.mock("../../services/chat-turns/chat-turn-store.js", () => ({}));
 vi.mock("../../services/chat-turns/chat-turn-runtime.js", () => ({}));
 vi.mock("../../utils/query-channel-messages.js", () => ({}));
+vi.mock("../../services/personalities/personalities.js", () => ({
+  resolveTurnPersonalityForDoor: (opts: unknown, onError: unknown) =>
+    h.personality(opts, onError),
+}));
 
 import { chatStreamApp } from "../chat-stream.js";
 
@@ -121,6 +131,7 @@ beforeEach(() => {
   h.legacyByAgent.mockClear();
   h.fetch.mockClear();
   h.overrides.mockReset().mockResolvedValue(null);
+  h.personality.mockReset().mockResolvedValue({ ok: true, personality: null });
   vi.stubGlobal("fetch", h.fetch);
 });
 
@@ -220,5 +231,68 @@ describe("/api/chat/stream — the turn carries the person's overrides", () => {
       channelId: "11111111-1111-4111-8111-111111111111",
     });
     expect(isBody()).not.toHaveProperty("agentOverrides");
+  });
+});
+
+// The personality the turn wears (design 880e6ec7 §4): resolved by the pod
+// (pick › channel › space › none) and sent whole on the IS body.
+describe("/api/chat/stream — the turn wears a stored personality", () => {
+  const CHANNEL = "11111111-1111-4111-8111-111111111111";
+  const CRITIC = {
+    slug: "critic",
+    name: "Critic",
+    instructions: "Pressure-test every idea.",
+    skills: [],
+    contextRefs: [],
+    toolEmphasis: [],
+    modelTier: null,
+  };
+  const isBody = () =>
+    JSON.parse(
+      (h.fetch.mock.calls[0] as unknown as [string, { body: string }])[1].body
+    );
+
+  it("the pick is resolved for this person, channel and space and rides the IS body", async () => {
+    h.assignedAgentId = null;
+    h.personality.mockResolvedValue({ ok: true, personality: CRITIC });
+    const res = await stream({
+      query: "hi",
+      channelId: CHANNEL,
+      personality: "critic",
+    });
+    expect(res.status).toBe(200);
+    expect(h.personality).toHaveBeenCalledWith(
+      {
+        userId: "user-1",
+        pick: "critic",
+        channelId: CHANNEL,
+        workspaceId: "ws-1",
+      },
+      expect.any(Function)
+    );
+    expect(isBody().personality).toEqual(CRITIC);
+  });
+
+  it("none resolved: the IS body carries no personality", async () => {
+    h.assignedAgentId = null;
+    await stream({ query: "hi", channelId: CHANNEL });
+    expect(isBody()).not.toHaveProperty("personality");
+  });
+
+  it("a refused pick is a 400 with its sentence; nothing reaches the IS", async () => {
+    h.assignedAgentId = null;
+    h.personality.mockResolvedValue({
+      ok: false,
+      status: 400,
+      error: 'No personality "nope" is available to you',
+    });
+    const res = await stream({
+      query: "hi",
+      channelId: CHANNEL,
+      personality: "nope",
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('No personality "nope"');
+    expect(h.fetch).not.toHaveBeenCalled();
   });
 });
