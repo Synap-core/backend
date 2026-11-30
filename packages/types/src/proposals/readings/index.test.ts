@@ -56,6 +56,22 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       },
     },
   },
+  duty: {
+    targetType: "agentDuty",
+    targetId: "support-desk",
+    proposalType: "create",
+    data: {
+      changeType: "create",
+      duty: {
+        slug: "support-desk",
+        label: "Support desk",
+        sentence: "Answers customer questions from your inbox.",
+        skills: [],
+        writeMode: "ask-first",
+        worker: false,
+      },
+    },
+  },
 };
 
 describe("the registry and the readers agree", () => {
