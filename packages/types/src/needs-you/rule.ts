@@ -32,7 +32,9 @@
  *                         A pending proposal on that session waits there too,
  *                         unless a gate waits on it (F2).
  *   `review_later`      — a real ask, owed more than 7 days, not a commitment,
- *                         blocking no open PR.
+ *                         blocking no open PR. A pending message to send
+ *                         outside the pod is a commitment: it never lands
+ *                         here unless its person set it aside (fee32117).
  *   `changes_to_review` — a pending proposal nothing waits on: bookkeeping,
  *                         batch-approved, its own count (E6).
  *
@@ -81,7 +83,10 @@ import {
 import { isOwedByYouIn } from "../units/deliverable.js";
 import { runnerStateWaitKind } from "../units/runner-state.js";
 import { WAIT_KIND_BALL } from "../units/wait-kind.js";
-import { REVIEW_LATER_AFTER_MS } from "../proposals/fate.js";
+import {
+  REVIEW_LATER_AFTER_MS,
+  isOutboundSendProposal,
+} from "../proposals/fate.js";
 import type { ProposalWaits } from "../proposals/fate.js";
 import { SESSION_WORKING_WINDOW_MS } from "../run-activity/live.js";
 import { WORK_CLOCK } from "../work-clock/index.js";
@@ -507,6 +512,11 @@ export interface NeedsYouProposalFacts {
    * account's daily limit). Absent / `false` = not held.
    */
   held?: boolean;
+  /**
+   * The proposal's type: a message to send outside the pod
+   * (`isOutboundSendProposal`) is a commitment. Absent = not one.
+   */
+  proposalType?: string | null;
 }
 
 /**
@@ -514,7 +524,8 @@ export interface NeedsYouProposalFacts {
  * apply yet, `held`) is a change to review, never the headline: nobody can
  * approve it into applying now. A request the reader set aside ("Later")
  * is Review later for them until that time, whatever else holds: they chose
- * it. Otherwise it needs you only when something WAITS on
+ * it. A message to send outside the pod needs you (a commitment, never
+ * aged: finding fee32117). Otherwise it needs you only when something WAITS on
  * it (a gate, an owed slot, a parked run) on work that has not ended. A gate
  * is a commitment: it never waits behind a working agent and never ages. Any
  * other wait waits with its session while an agent works it (F2, E2's
@@ -533,6 +544,10 @@ export function classifyPendingProposal(
   const at = now instanceof Date ? now.getTime() : now;
   const snoozedUntil = timeOf(p.snoozedUntil);
   if (snoozedUntil !== null && snoozedUntil > at) return "review_later";
+  // A message to send outside the pod is the person's to send, whatever
+  // became of the session that drafted it, however old (finding fee32117):
+  // a commitment, like a gate. Held and "Later" are decided above.
+  if (isOutboundSendProposal(p.proposalType)) return "needs_you";
   if (!p.waits.waits) return "changes_to_review";
   if (p.sessionId !== null && sessionEnded(p.sessionStatus)) {
     return "changes_to_review";
