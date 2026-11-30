@@ -50,11 +50,8 @@ import {
   ne,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
-import {
-  AGENT_ROLE_LABEL_MAX,
-  MACHINE_AGENT_TYPE,
-  agentRoleLabel,
-} from "@synap-core/types/agents";
+import { MACHINE_AGENT_TYPE, type AgentDuty } from "@synap-core/types/agents";
+import { resolveAgentDuty, syncAgentDutyPractices } from "./agent-duties.js";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { SYNAP_ACCOUNT_KEY_ORIGIN } from "./synap-account-client.js";
 import { clipHostedAgentGrants } from "./key-grant.js";
@@ -73,11 +70,12 @@ export interface MoveAgentInput {
   agentType?: string | null;
   door: AgentMoveDoor;
   /**
-   * A job it takes with the move (the Job door's slug and name,
-   * `setAgentJob`): its owner only, signed in (the person door). The door
-   * checks the slug (`isAgentRoleSlug`).
+   * A duty it takes with the move (a slug of the pod's duty catalog, the
+   * Duty door's rule, `setAgentJob`): its owner only, signed in (the person
+   * door). An unknown duty throws `UnknownAgentDutyError` (the tRPC door
+   * resolves it first, `UNKNOWN_AGENT_DUTY`); it never renames.
    */
-  job?: { role: string; label?: string | null } | null;
+  job?: { role: string } | null;
 }
 
 export type AgentMoveRefusalCode =
@@ -217,12 +215,12 @@ export async function moveAgentToComputer(
   )
     return refuse(
       "NOT_ALLOWED",
-      "Only the person who connected this agent can give it a job."
+      "Only the person who connected this agent can give it a duty."
     );
   if (job && agent.hostUserId === machine.id)
     return refuse(
       "ALREADY_ON_A_COMPUTER",
-      `${engine} already runs on ${computerName}. Give it its job on its own page.`
+      `${engine} already runs on ${computerName}. Give it its duty on its own page.`
     );
 
   if (agent.hostUserId === machine.id)
@@ -263,16 +261,16 @@ export async function moveAgentToComputer(
       `${engine} is reached through your Synap account, so it runs on no computer.`
     );
 
-  // Its OS user belongs to the computer it leaves; its job goes with it,
-  // or the job the move gives it.
+  // Only a duty the pod lists (never free text); the duty never renames it.
+  const duty: AgentDuty | null = job
+    ? await resolveAgentDuty({ role: job.role })
+    : null;
+
+  // Its OS user belongs to the computer it leaves; its duty goes with it,
+  // or the duty the move gives it.
   const seat = agent.hostUserId ? null : agent.hostSeat;
-  const role = job ? job.role : agent.agentRole;
-  const name = job
-    ? agentRoleLabel(
-        job.role,
-        job.label?.trim().slice(0, AGENT_ROLE_LABEL_MAX) || null
-      )
-    : agent.name;
+  const role = job ? (duty?.slug ?? null) : agent.agentRole;
+  const name = agent.name;
 
   // The place it takes must be free (0395's unique index, checked first so
   // the refusal names the holder).
@@ -301,7 +299,7 @@ export async function moveAgentToComputer(
       .set({
         hostUserId: machine.id,
         hostSeat: seat,
-        ...(job ? { agentRole: role, name } : {}),
+        ...(job ? { agentRole: role } : {}),
         updatedAt: new Date(),
       })
       .where(
@@ -326,6 +324,10 @@ export async function moveAgentToComputer(
       "TAKEN",
       `${engine} was moved by someone else just now. Look again before moving it.`
     );
+
+  // The duty given with the move brings its skills (its `duty` preset).
+  if (job && role !== agent.agentRole)
+    await syncAgentDutyPractices(db, agent.id, duty);
 
   const by = input.door.kind === "person" ? input.door.callerId : machine.id;
   // Its keys minted before now are cut to the computer's reach at once.
@@ -365,7 +367,7 @@ export async function moveAgentToComputer(
 }
 
 /**
- * The place is held. Say what frees it: a job (same agent, same key) or
+ * The place is held. Say what frees it: a duty (same agent, same key) or
  * removing one of them. Never "retire" or "disconnect": a disconnected or
  * paused agent still holds its place (0395's index counts every row).
  */
@@ -379,8 +381,8 @@ function taken(
   return refuse(
     "TAKEN",
     role
-      ? `${who ?? `Another ${engine}`} already has this job on ${computerName}. Give one of them another job, or remove one of them.`
-      : `${who ?? `Another ${engine}`} already runs on ${computerName} in this place. To free it, give one of them a job, or remove one of them: a job keeps the same agent and key. Disconnecting or pausing an agent does not free its place.`,
+      ? `${who ?? `Another ${engine}`} already has this duty on ${computerName}. Give one of them another duty, or remove one of them.`
+      : `${who ?? `Another ${engine}`} already runs on ${computerName} in this place. To free it, give one of them a duty, or remove one of them: a duty keeps the same agent and key. Disconnecting or pausing an agent does not free its place.`,
     holder ? { agentUserId: holder.id, name: holder.name } : undefined
   );
 }

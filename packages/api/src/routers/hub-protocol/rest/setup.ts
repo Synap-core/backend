@@ -28,13 +28,18 @@ import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { PENDING_APPROVAL_BATCH_MAX } from "@synap-core/types/external-connect";
 import {
-  AGENT_ROLE_LABEL_MAX,
   AGENT_WRITE_MODES,
   SURFACE_HARNESS_SLUGS,
-  agentRoleLabel,
+  UNKNOWN_AGENT_DUTY,
   isAgentRoleSlug,
   resolveAgentWriteMode,
+  type AgentDuty,
 } from "@synap-core/types/agents";
+import {
+  UnknownAgentDutyError,
+  resolveAgentDuty,
+  syncAgentDutyPractices,
+} from "../../../services/agent-duties.js";
 
 import {
   db,
@@ -781,28 +786,50 @@ export function registerSetupRoutes(app: HubHono): void {
       const refusal = await checkConnectTemplate(connectTemplate, agentType);
       if (refusal) return c.json({ error: refusal }, 400);
     }
-    // 0395 — the agent's JOB, optional: `role` a slug ("crm-worker"),
-    // `roleLabel` its name ("CRM worker"). Part of the agent's identity: the
-    // same engine with another job on the same computer and seat is another
-    // agent, with its own key, permissions and history. Omitted: the
-    // engine's plain agent, as before.
-    const role: string | null =
+    // 0395 — the agent's DUTY, optional (0469, 30 Nov 2026): `role` a slug
+    // of the pod's duty catalog ("crm-worker"); `roleLabel` the name an
+    // older CLI sent beside the slug it derived from free text ("CRM
+    // keeper" → `crm-keeper`), matched against the duties' names. Part of
+    // the agent's identity: the same engine with another duty on the same
+    // computer and seat is another agent, with its own key, permissions and
+    // history. Omitted: the engine's plain agent, as before. A value the pod
+    // does not list is REFUSED with the list (D5): nothing is created from
+    // free text.
+    const askedRole: string | null =
       typeof body.role === "string" && body.role.trim()
         ? body.role.trim()
         : null;
-    if (role !== null && !isAgentRoleSlug(role)) {
+    const askedRoleLabel: string | null =
+      typeof body.roleLabel === "string" && body.roleLabel.trim()
+        ? body.roleLabel.trim()
+        : null;
+    if (askedRole !== null && !isAgentRoleSlug(askedRole)) {
       return c.json(
         {
           error:
-            "Invalid `role` — a job slug: lowercase letters, digits and dashes (e.g. crm-worker).",
+            "Invalid `role` — a duty's slug: lowercase letters, digits and dashes (e.g. reviewer).",
         },
         400
       );
     }
-    const roleLabel: string | null =
-      role && typeof body.roleLabel === "string" && body.roleLabel.trim()
-        ? body.roleLabel.trim().slice(0, AGENT_ROLE_LABEL_MAX)
+    let duty: AgentDuty | null;
+    try {
+      duty = askedRole
+        ? await resolveAgentDuty({ role: askedRole, label: askedRoleLabel })
         : null;
+    } catch (err) {
+      if (err instanceof UnknownAgentDutyError)
+        return c.json(
+          {
+            error: err.message,
+            code: UNKNOWN_AGENT_DUTY,
+            duties: err.duties.map((d) => ({ slug: d.slug, label: d.label })),
+          },
+          400
+        );
+      throw err;
+    }
+    const role: string | null = duty?.slug ?? null;
     const requestedWorkspaceId: string | undefined =
       typeof body.workspaceId === "string" ? body.workspaceId : undefined;
     const linkedUserId: string | undefined =
@@ -937,10 +964,10 @@ export function registerSetupRoutes(app: HubHono): void {
     }
 
     // The engine's name from the one registry ("Claude Code", never
-    // "Claude-code"), the same the device flow names its agents with.
-    const agentLabel = role
-      ? agentRoleLabel(role, roleLabel)
-      : resolveServiceName(agentType);
+    // "Claude-code"), the same the device flow names its agents with. A duty
+    // never names the agent (founder, 30 Nov 2026): it shows beside it.
+    const agentLabel = resolveServiceName(agentType);
+    const shownLabel = duty ? `${duty.label} · ${agentLabel}` : agentLabel;
 
     try {
       // ── Resolve linkedUserId (human the agent acts for) ─────────────────────
@@ -1307,9 +1334,9 @@ export function registerSetupRoutes(app: HubHono): void {
         // an agentCommand on the row makes the renderer try to launch a local
         // terminal, which is wrong for a remote agent.
         ensureRegistryRow: authMethod === "api_key_surface",
-        agentDescription: `${agentLabel} — external agent (${authMethod === "jwt" ? "issuer-managed" : "Pod-local"} setup)`,
-        keyName: `${agentLabel} Hub Key`,
-        keyDescription: `Hub Protocol auth token for ${agentLabel} agent — created via ${authMethod === "jwt" ? "issuer-managed" : "Pod-local"} setup`,
+        agentDescription: `${shownLabel} — external agent (${authMethod === "jwt" ? "issuer-managed" : "Pod-local"} setup)`,
+        keyName: `${shownLabel} Hub Key`,
+        keyDescription: `Hub Protocol auth token for ${shownLabel} agent — created via ${authMethod === "jwt" ? "issuer-managed" : "Pod-local"} setup`,
         hubId: jwtIssuerUrl
           ? integrationHubIdFromIssuerUrl(jwtIssuerUrl)
           : undefined,
@@ -1323,6 +1350,10 @@ export function registerSetupRoutes(app: HubHono): void {
       });
 
       const agentUserId = provisioned.agentUserId;
+      // Its duty's skills ride with it (its `duty` preset); a preset is no
+      // grant, so it is attached at filing like the template's practices.
+      if (duty && !provisioned.alreadyValid)
+        await syncAgentDutyPractices(db, agentUserId, duty);
 
       if (provisioned.alreadyValid) {
         return c.json({
@@ -1421,7 +1452,7 @@ export function registerSetupRoutes(app: HubHono): void {
             keyId: apiKey.id,
             agentUserId,
             ownerUserId: resolvedLinkedUserId ?? agentCreatorId!,
-            agentName: agentLabel,
+            agentName: shownLabel,
             agentType,
             instanceId,
             expiresAt: apiKey.expiresAt ?? null,

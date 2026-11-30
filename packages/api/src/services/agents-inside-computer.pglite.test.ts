@@ -77,6 +77,10 @@ import {
   resetDeviceCodeMissesForTests,
 } from "./machine-connect.js";
 import { findOrCreateServiceAgentUser } from "./agent-identity-service.js";
+import {
+  officialAgentDutiesSeedSql,
+  podDutySql,
+} from "../__tests__/agent-duties-seed.js";
 
 const HUMAN = "human-seats";
 const here = dirname(fileURLToPath(import.meta.url));
@@ -217,6 +221,10 @@ beforeAll(async () => {
     );
     if (index) await h.client!.exec(index[0]);
   }
+  // The duty catalog (0469): the official duties, and the dev worker's
+  // value as 0469 backfills it (a pod-local duty, same slug).
+  await h.client!.exec(officialAgentDutiesSeedSql());
+  await h.client!.exec(podDutySql("dev-worker", "Dev worker"));
   await q(
     `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
      values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
@@ -311,13 +319,16 @@ describe("2. two jobs, one engine, one seat", () => {
     ]);
     await approvePageDefaults(res, null);
     const body = await collect(res.device_code);
+    // A duty never names the agent (30 Nov 2026): it shows beside it, in
+    // the catalog's words (the official `crm-worker` is "CRM keeper").
     expect(body.agents.map((a) => [a.role, a.name])).toEqual([
-      ["crm-worker", "CRM worker"],
-      ["dev-worker", "Dev worker"],
+      ["crm-worker", "Claude Code"],
+      ["dev-worker", "Claude Code"],
     ]);
-    expect(body.agents[0]!.displayName).toBe(
-      "CRM worker · Claude Code on devbox-2"
-    );
+    expect(body.agents.map((a) => a.displayName)).toEqual([
+      "CRM keeper · Claude Code on devbox-2",
+      "Dev worker · Claude Code on devbox-2",
+    ]);
     const [crm, dev] = body.agents;
     expect(crm!.agentUserId).not.toBe(dev!.agentUserId);
     expect(await liveKeysOf(crm!.agentUserId)).toHaveLength(1);

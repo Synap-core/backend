@@ -236,6 +236,12 @@ export const readHandlers: McpHandlerMap = {
     // forwarded as-is so an `unavailable` read is never dropped here.
     const spacesBlock =
       keepSpaces && retrieved.spaces ? { spaces: retrieved.spaces } : {};
+    // Which libraries to search for this (`ask`'s libraries pointer): a few
+    // rows and the door, kept under `brief` too — it is what tells an agent a
+    // library exists at all (Libraries design b6ad886c, D5).
+    const librariesBlock = retrieved.libraries
+      ? { libraries: retrieved.libraries }
+      : {};
     // A queue question's answer (what is waiting on the person), additive.
     const queueBlock = retrieved.queue ? { queue: retrieved.queue } : {};
 
@@ -256,6 +262,7 @@ export const readHandlers: McpHandlerMap = {
         ...sourcesBlock,
         ...pendingBlock,
         ...spacesBlock,
+        ...librariesBlock,
         ...queueBlock,
         degraded: retrieved.degraded,
         lens: retrieved.lens,
@@ -290,18 +297,50 @@ export const readHandlers: McpHandlerMap = {
         ? {
             answer: untrusted(
               synthesis.answer,
-              "an answer built from pages and files kept in the Library"
+              "an answer built from pages and files kept in the Personal library"
             ),
           }
         : {}),
       ...sourcesBlock,
       ...pendingBlock,
       ...spacesBlock,
+      ...librariesBlock,
       ...queueBlock,
       degraded: retrieved.degraded,
       lens: retrieved.lens,
       ...windowBlock,
     });
+  },
+  /**
+   * Search INSIDE one library (or every library of a kind): Libraries design
+   * b6ad886c, P2. The service (`services/libraries/search.ts`) owns the floors,
+   * the filter grammar and the ranking; a caller mistake (no such library, a
+   * field the item kind does not declare) is an error naming what to do,
+   * with `validFields` when a field was wrong.
+   */
+  synap_search_library: async (
+    ctx: McpToolContext
+  ): Promise<CallToolResult> => {
+    const { toolName, args, userId, apiKeyScopes } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    const { searchLibrary } =
+      await import("../../../services/libraries/search.js");
+    const result = await searchLibrary({
+      userId,
+      ...(typeof args.library === "string" ? { library: args.library } : {}),
+      ...(typeof args.kind === "string" ? { kind: args.kind } : {}),
+      ...(typeof args.query === "string" ? { query: args.query } : {}),
+      ...(args.filters !== undefined ? { filters: args.filters } : {}),
+      ...(args.limit !== undefined ? { limit: args.limit as number } : {}),
+    });
+    if (!result.ok) {
+      return ok({
+        error: result.error,
+        ...(result.validFields ? { validFields: result.validFields } : {}),
+      });
+    }
+    const { ok: _ok, ...reply } = result;
+    return ok(reply);
   },
   synap_get_entities: async (ctx: McpToolContext): Promise<CallToolResult> => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;

@@ -2638,6 +2638,15 @@ export interface CapabilityToolDef {
    * template-local vault `ref` (resolved to the created `vault://<id>`).
    */
   credentialRef?: string;
+  /**
+   * Whose credential the tool runs with; omitted = "static". Mirrors
+   * `TOOL_AUTH_BINDINGS` (@synap-core/types/capability-manifest), which this
+   * package does not depend on: the applier hands it to `tools.create`, whose
+   * input is that enum, so a value missing there does not compile.
+   */
+  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  /** What the login will be allowed to do (display only). */
+  scopes?: string[];
   /** A tool is never a one-shot playbook: `generate` is a playbook executor only. */
   executor?: Exclude<ExecutorRef, "generate">;
   config?: Record<string, unknown>;

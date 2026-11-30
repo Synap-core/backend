@@ -171,6 +171,9 @@ beforeAll(async () => {
   });
 });
 
+// These reads pass no running build: the test process carries no image stamp
+// (SYNAP_GIT_SHA / SYNAP_GIT_REPO), so every merge reads liveOnPod null,
+// "build_unstamped" (not known, and why), never absent.
 describe("readPullRequestStates — the recorded dev facts, under the reader's floor", () => {
   it("folds each PR from its own facts: state, checks on the head sha, deployed on the merge sha", async () => {
     const states = await readPullRequestStates(
@@ -182,6 +185,8 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
     );
     expect(states.get(pullRequestKey({ repo: REPO, number: 285 }))).toEqual({
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       // The sha-only run is the PR's (its head), and it failed.
       checks: "failed",
       checksOn: HEAD.slice(0, 7),
@@ -207,11 +212,15 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
     );
     expect(states.get(pullRequestKey({ repo: REPO, number: 287 }))).toEqual({
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       deployed: true,
       at: at(10),
     });
     expect(states.get(pullRequestKey({ repo: REPO, number: 288 }))).toEqual({
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       at: at(20),
     });
   });
@@ -231,6 +240,8 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
     });
     expect(states.get(pullRequestKey({ repo: REPO, number: 286 }))).toEqual({
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       at: at(8),
     });
   });
@@ -384,6 +395,8 @@ describe("withPullRequestStates — the packet's PR work units", () => {
       status: "ok",
       label: "Merged",
       state: "merged",
+      liveOnPod: null,
+      liveOnPodUnknown: "build_unstamped",
       checks: "failed",
       checksOn: HEAD.slice(0, 7),
       intoDefault: true,
@@ -514,6 +527,30 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
       now: new Date(Date.now() + 2 * LIVE_BUILD_LOOKBACK_MS),
     });
     expect(liveOf(later, 401)).toBeNull();
+  });
+
+  it("an image that names no repo (built from source) reads the measure that saw its sha: the mark, not absent", async () => {
+    const fromSource = await readPullRequestStates(asked, reader, db, {
+      runningBuild: { sha: BUILD, repo: null },
+    });
+    expect(liveOf(fromSource, 401)).toBe(true);
+    expect(liveOf(fromSource, 402)).toBe(false);
+    // no measure saw this sha: "not known", with why, on every merge
+    const unseen = await readPullRequestStates(asked, reader, db, {
+      runningBuild: { sha: "6".repeat(40), repo: null },
+    });
+    const facts = unseen.get(pullRequestKey({ repo: REPO, number: 401 }));
+    expect(facts).toMatchObject({
+      liveOnPod: null,
+      liveOnPodUnknown: "no_measure",
+    });
+    // the unknown build of the test above says why too
+    const unstamped = await readPullRequestStates(asked, reader, db, {
+      runningBuild: { sha: null, repo: pod.repo },
+    });
+    expect(
+      unstamped.get(pullRequestKey({ repo: REPO, number: 402 }))
+    ).toMatchObject({ liveOnPod: null, liveOnPodUnknown: "build_unstamped" });
   });
 
   it("the session's work units carry it, from the build this process runs (SYNAP_GIT_SHA / SYNAP_GIT_REPO)", async () => {

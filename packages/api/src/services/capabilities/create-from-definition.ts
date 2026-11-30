@@ -85,7 +85,11 @@ import { createLogger } from "@synap-core/core";
 // the SAME grammar the honest-menu "catalog"/"declared" tiers use. Sub-path
 // import for the same tsup code-splitting reason routers/automations.ts cites.
 import { validateEventPattern } from "@synap-core/types/events/unified";
-import { pickComputerSpec } from "@synap-core/types/capability-manifest";
+import {
+  capabilityAuthProblems,
+  pickComputerSpec,
+} from "@synap-core/types/capability-manifest";
+import { TRPCError } from "@trpc/server";
 import { canonicalNeedSlug } from "@synap-core/types/needs";
 import { playbooksRouter } from "../../routers/playbooks.js";
 import { automationsRouter } from "../../routers/automations.js";
@@ -828,12 +832,6 @@ export async function createCapabilityFromDefinition(
     });
   }
 
-  // A required PROVIDER connection that is not connected. Installing anyway
-  // produced a capability whose every verb 401s, filed as a raw sentence nobody
-  // could act on. Derived through the SAME `deriveConnection` the catalog card
-  // and the read-side `setup` use — three readers, one rule.
-  await assertProviderConnected(rawDef, userId);
-
   const def = interpolateDeep(rawDef, effectiveParams);
 
   // NORMALIZE the two collection fields the applier iterates unguarded below
@@ -895,6 +893,21 @@ export async function createCapabilityFromDefinition(
   // `{{vault:<ref>}}` names one of THIS template's own `vault[]` entries —
   // checked BEFORE anything is written (see `assertVaultPlaceholdersDeclared`).
   assertVaultPlaceholdersDeclared(def);
+
+  // Each credentialRef names a scheme the runtime calls or a vault[] entry of
+  // THIS definition, and a per-principal authBinding sits on a vault key — the
+  // ONE rule the control plane's publish and the install card share. Checked on
+  // the interpolated definition, before anything is written: an unmapped ref
+  // used to be stored as is and fail at the tool's first call.
+  assertCapabilityAuth(def);
+
+  // A required PROVIDER connection that is not connected. Installing anyway
+  // produced a capability whose every verb 401s, filed as a raw sentence nobody
+  // could act on. Derived through the SAME `deriveConnection` the catalog card
+  // and the read-side `setup` use — three readers, one rule. Asked only once
+  // the definition itself is valid: a manifest that cannot work is refused
+  // (above), never turned into "connect <provider>" the person cannot fix.
+  await assertProviderConnected(rawDef, userId);
 
   // An MCP server row is a COMMAND the Intelligence Service may spawn, so
   // writing one needs the same role as the settings door
@@ -1134,6 +1147,10 @@ export async function createCapabilityFromDefinition(
       description: t.description,
       inputSchema: t.inputSchema,
       credentialRef,
+      // The declared binding lands on the row at create. A re-apply (the
+      // branch above) leaves an existing row's binding alone: after install it
+      // is the owner's (`tools.setAuthBinding`, which re-asks approval).
+      ...(t.authBinding ? { authBinding: t.authBinding } : {}),
       executor: t.executor ?? "is-agent",
       config: t.config,
       metadata: t.metadata,
@@ -2242,6 +2259,27 @@ export function assertVaultPlaceholdersDeclared(
       );
     }
   }
+}
+
+/**
+ * Refuse a definition whose auth declarations cannot work
+ * (`capabilityAuthProblems`, @synap-core/types/capability-manifest), naming
+ * every problem at once. BAD_REQUEST: the caller's manifest is wrong, so the
+ * Hub door answers 400 with the message, never a retryable 500.
+ */
+export function assertCapabilityAuth(
+  def: Pick<CapabilityDefinitionWithPlaybooks, "key" | "vault" | "tools"> & {
+    mcpServers?: CapabilityMcpServerDef[];
+  }
+): void {
+  const problems = capabilityAuthProblems(def);
+  if (problems.length === 0) return;
+  throw new TRPCError({
+    code: "BAD_REQUEST",
+    message: `Capability "${def.key}" cannot be installed: ${problems
+      .map((p) => `${p.message} (at ${p.path})`)
+      .join(" ")} Nothing was installed.`,
+  });
 }
 
 /**

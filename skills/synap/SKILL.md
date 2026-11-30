@@ -97,7 +97,7 @@ The ONE glossary; other skills point here. Word = what the user sees; internal =
 | **Questions**       | owed slot ask                             | what did an agent ask me?                  | an Inbox filter · answer it, the work resumes                                                                                                                                                              |
 | **Routine changes** | reversible proposal                       | what can I approve in a batch?             | an Inbox filter · only reversible changes batch; undo says what it cannot restore                                                                                                                          |
 | **Broken**          | failed or stuck work                      | what needs a fix?                          | an Inbox filter · a failed run, a run nobody claimed (`blocked`), a stuck session                                                                                                                          |
-| **Library**         | data (things, files)                      | what did we bring in?                      | what you and your agents kept or made: things, files, imports · not a space                                                                                                                                |
+| **Library**         | data (things, files)                      | what did we bring in?                      | what you and your agents kept or made, the Personal library (links, files, pages you kept), and the libraries you search (`search_library`) · not a space                                                  |
 | **Unfiled**         | entity in no project                      | what is not filed yet?                     | things outside every project · file them into one                                                                                                                                                          |
 | **Agents**          | agent users + keys                        | who acts for me?                           | Claude Code, Codex, any MCP client; each has its own page · not a Tool                                                                                                                                     |
 | **Getting started** | first-run Home card                       | what do I try first?                       | goes away once done                                                                                                                                                                                        |
@@ -2025,7 +2025,7 @@ POST /api/hub/knowledge/ask   body: { query, workspaceId?, limit? }
   → { query, routedTo: [...], primary, answers: [{ substrate, items, status }], degraded, understanding, verdict }
 ```
 
-A link the person kept is in their Library: `ask` finds it (a `library` block — title, source URL, a snippet of what was read, who read it; `degraded: ["library"]` means the Library could not be read, never "nothing kept"). To read any URL use the `read_webpage` intent (builtin `web.read`).
+A link the person kept is in their Personal library: `ask` finds it (a `library` block — title, source URL, a snippet of what was read, who read it; `degraded: ["library"]` means the Personal library could not be read, never "nothing kept"). Other libraries (sounds, snippets, assets) are not searched by `ask`: its `libraries` block points to them, and `search_library` searches inside one (`libraries`). To read any URL use the `read_webpage` intent (builtin `web.read`).
 
 Low-level doors (`ask` routes to these — graph-based, not semantic; type filter →
 relations → neighborhood):
@@ -2058,6 +2058,24 @@ GET /api/hub/memory?userId={userId}&query={keywords}
 No SQL joins. The graph is the join.
 
 **Narrow a list: `filters` and `includeFacets`.** `synap_get_entities`, Hub `GET /entities` and `GET /users/{id}/entities` share one grammar. `filters` is an array (on REST, its JSON in the query string) of `{field, operator, value}`, ANDed, at most 10. `field` is `title`, `preview`, `type`, `createdAt`, `updatedAt` or `properties.<slug>`; `operator` is `equals`, `not_equals`, `contains`, `not_contains`, `in`, `not_in`, `greater_than`, `greater_than_or_equal`, `less_than`, `less_than_or_equal`, `is_empty` or `is_not_empty`. A `properties.<slug>` clause needs `profileSlug` naming a kind that declares the property. An unknown or secret property, a malformed filter or too many clauses is an error, never an ignored filter. A filter only narrows what you already read. `includeFacets: true` adds each row's role facets (`facetSlugs`, and `facets` with overlay properties and status). Example: `synap_get_entities {profileSlug: "deal", filters: [{field: "properties.stage", operator: "equals", value: "won"}]}`.
+
+---
+
+## Libraries: find a library, read its card, search inside it
+
+A **library** is a set of items of one kind (sounds, snippets, brand assets, design tokens), stored in one place, searched by one door and described by one card. It is **any entity wearing the `library` role**, never a new object: the Ocular sound library is a content-asset with the role. The person's **Personal library** (what they kept: links, files, pages) is a library too; its tables and tools keep their names (`organize_library`, the `library` block of `ask`).
+
+**The role's fields** (on the facet): `itemKind` (the kind of the items: their fields are the values you filter on), `storage` (`pod`: every item is an entity `part_of` the library · `computer`: the files and their index stay on a computer · `provider`: an outside service), `location` (`devbox:/data/…`; empty for the pod), `engine` (`text` = the pod's own word and meaning search · `structured` = filters only · a recipe key), `searchVerb`, `filterFields`, `licence`, `licensee`, `restrictions`, `itemCount`, `indexedAt`, `cardBuiltAt`.
+
+**Find one.** `find` with catalog `libraries` lists every library you can read, the Personal library among them: item kind, count, storage and the `door` that searches it. `ask` never searches inside libraries; when a hit is a library or one of its items, or the question names one, its `libraries` block points to it.
+
+**Read the card before you search.** The card is the library entity's body (`get_entity`): what is in it (counts by value), the fields and how they spread, the gaps (thin values, searches that found nothing), what is loved or replaced, how to search it (three example calls), the licence and when it was last indexed. Answer "how many, what is missing, which door" from the card.
+
+**Search inside it.** `search_library({library, query?, filters?, limit?})`: `library` is its id, or `"personal"` for the Personal library; `kind` instead of `library` searches every library of that item kind. `query` matches words and meaning; `filters` are the `get_entities` grammar on the item kind's fields (a wrong field is refused with `validFields`). Each row: `key`, `itemId` (a pod entity), `title`, `kind`, `values`, `why` (what matched), `score`, `location`, `licence`. A library stored on a computer or a provider answers `searched: false` and why, never an empty list.
+
+**Make one.** Pick or define the item kind (its fields are the library's values), pick a host entity and `attach_facet` the `library` role with its storage and engine, then add items: `create_entity` or `store_file`, each linked `part_of` the library. Write the card as the host's body.
+
+**Items outside the pod** become pod entities only when used or rated, never on indexing.
 
 ---
 

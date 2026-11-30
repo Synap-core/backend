@@ -30,7 +30,7 @@
  * Words come from the vocabulary door; nothing here names a kind by hand.
  */
 
-import { proposalSubjectKind } from "../../../proposal/[id]/proposal-subject-kind";
+import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import {
   DESTRUCTIVE_ACTIONS,
   isDestructiveAction,

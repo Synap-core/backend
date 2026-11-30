@@ -26,8 +26,11 @@
  * newest measure of that repo's live build (the `live` part of its newest
  * `dev.repo_snapshot`, projected, from the last {@link LIVE_BUILD_LOOKBACK_MS}),
  * which the fold compares with the build this process runs
- * ({@link runningBuild}). That read failing leaves `liveOnPod` null (not
- * measured), never false, and never fails the PR states.
+ * ({@link runningBuild}). An image that names no repo (built from source:
+ * `synap` passes `GIT_SHA` only) reads the newest measure that saw its sha on
+ * a pod instead, which names the repo. That read failing leaves `liveOnPod`
+ * null with `liveOnPodUnknown: "no_measure"`, never false, and never fails the
+ * PR states.
  */
 
 import {
@@ -262,18 +265,28 @@ async function readStates(
     Infinity
   );
   const since = new Date(firstFactAt - FOLLOW_UP_LEAD_MS);
-  // The live build is measured only when a PR of the repo this pod runs
-  // merged: no other PR can carry the mark.
+  // The live build is measured only when a merge can carry the mark: a PR of
+  // the repo the image names, or, when it names none (a build from source),
+  // any merge: the measure that saw this very sha then names the repo.
   const builtFrom = build.repo?.toLowerCase();
-  const measureLive =
-    build.sha !== null && builtFrom !== undefined && mergedRepos.has(builtFrom);
+  const builtSha = build.sha;
+  const measureBy: LiveBuildMatch | null =
+    builtSha === null
+      ? null
+      : builtFrom !== undefined
+        ? mergedRepos.has(builtFrom)
+          ? { repo: builtFrom }
+          : null
+        : merged
+          ? { sha: builtSha }
+          : null;
   const [laterRows, liveBuild] = await Promise.all([
     database
       .select(FACT_SELECT)
       .from(events)
       .where(and(gte(events.timestamp, since), or(...followUps), visible)),
-    measureLive && builtFrom
-      ? readLiveBuild(builtFrom, visible, now, database)
+    measureBy
+      ? readLiveBuild(measureBy, visible, now, database)
       : Promise.resolve(null),
   ]);
 
@@ -288,22 +301,36 @@ async function readStates(
   return out;
 }
 
+/** Which measure to read: of a repo, or the one that saw a build sha on a pod. */
+type LiveBuildMatch = { repo: string } | { sha: string };
+
 /**
- * The producer's newest measure of `repo`'s live build: its newest snapshot's
- * `observedAt` and `live`, projected (never the whole payload), under the
- * reader's floor, from the last {@link LIVE_BUILD_LOOKBACK_MS}. `null` when
- * none was recorded, or the read FAILED (logged): `liveOnPod` is then not
- * measured, which the fold says as `null`.
+ * The producer's newest measure of a live build: its newest snapshot's
+ * `repo`, `observedAt` and `live`, projected (never the whole payload), under
+ * the reader's floor, from the last {@link LIVE_BUILD_LOOKBACK_MS}: of the
+ * stamped repo, or (an image that names no repo) the newest whose `live` is
+ * this sha on a pod. `null` when none was recorded, or the read FAILED
+ * (logged): the fold then says `liveOnPod: null`, `no_measure`.
  */
 async function readLiveBuild(
-  repo: string,
+  match: LiveBuildMatch,
   visible: SQL,
   now: Date,
   database: typeof db
 ): Promise<LiveBuildMeasure | null> {
+  const which =
+    "repo" in match
+      ? eq(repoOf, match.repo)
+      : and(
+          sql`${events.data}->'live'->>'kind' = 'pod'`,
+          sql`lower(left(${events.data}->'live'->>'sha', ${SHORT})) = ${match.sha
+            .slice(0, SHORT)
+            .toLowerCase()}`
+        );
   try {
     const [row] = await database
       .select({
+        repo: sql<unknown>`${events.data}->>'repo'`,
         observedAt: sql<unknown>`${events.data}->>'observedAt'`,
         live: sql<unknown>`${events.data}->'live'`,
       })
@@ -315,15 +342,15 @@ async function readLiveBuild(
             events.timestamp,
             new Date(now.getTime() - LIVE_BUILD_LOOKBACK_MS)
           ),
-          eq(repoOf, repo),
+          which,
           visible
         )
       )
       .orderBy(desc(events.timestamp))
       .limit(1);
-    return row ? liveBuildOf(repo, row.observedAt, row.live) : null;
+    return row ? liveBuildOf(row.repo, row.observedAt, row.live) : null;
   } catch (err) {
-    logger.warn({ err, repo }, "the live build measure could not be read");
+    logger.warn({ err, match }, "the live build measure could not be read");
     return null;
   }
 }
@@ -336,11 +363,16 @@ const SHA_RE = /^[0-9a-f]{7,40}$/i;
  * list holding anything but shas is not a complete list: it is dropped.
  */
 function liveBuildOf(
-  repo: string,
+  repo: unknown,
   observedAt: unknown,
   live: unknown
 ): LiveBuildMeasure | null {
-  if (typeof observedAt !== "string" || !live || typeof live !== "object") {
+  if (
+    typeof repo !== "string" ||
+    typeof observedAt !== "string" ||
+    !live ||
+    typeof live !== "object"
+  ) {
     return null;
   }
   const l = live as Record<string, unknown>;

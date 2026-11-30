@@ -275,7 +275,9 @@ const GET_CHANNEL = READS("channel");
  * documents; `find-objects.ts`) AND the key's grant row by row
  * (`grantReadPredicate`; guarded by
  * `services/capabilities/__tests__/find-objects.grants.pglite.test.ts`),
- * except skills, which have no read subject yet (as LOAD_SKILL). The spaces
+ * except skills, which have no read subject yet (as LOAD_SKILL). The
+ * libraries catalog (`services/libraries/discover.ts`) ANDs the key's grant on
+ * entities and on the Personal library's documents the same way. The spaces
  * catalog reads the person's member spaces (name, purpose, kinds), which no
  * subject here names (`/workspaces` declares entity, project, proposal). A key
  * pinned to a space, project or object never passes it.
@@ -1577,6 +1579,13 @@ export const MCP_READ_TOOL_DOORS: Readonly<Record<string, FencedReadDoor>> = {
   synap_orient: ORIENT,
   // Same door as `GET /find` (FIND).
   synap_find: FIND,
+  // Search INSIDE a library (`services/libraries/search.ts`): the library
+  // entity and its `library` facet, the items `part_of` it (entities and
+  // relations), and the Personal library's kept documents. Its reads AND the
+  // key's grant on entities and documents, but the facet lens and the recall
+  // index are read beside the seams, so it declares what it reads (an
+  // aggregate door, as synap_get_entity).
+  synap_search_library: READS("entity", "relation", "facet", "document"),
   synap_get_entity: READS("entity", "relation", "facet", "document"),
   synap_get_graph: READS(
     "entity",

@@ -25,7 +25,18 @@ import type {
  */
 export type SetupBlock =
   | { kind: "fill"; name: string }
-  | { kind: "connect"; hint: string; url: string | null }
+  | {
+      kind: "connect";
+      hint: string;
+      url: string | null;
+      /**
+       * The provider account to connect (an integration key, `google`), for
+       * the web Connect (`useProviderConnect`); null = not a provider account.
+       */
+      provider: string | null;
+      /** The card's word on it: `expired` is a reconnect. */
+      state: "missing" | "expired" | "unavailable";
+    }
   | { kind: "unreadable" }
   | null;
 
@@ -71,6 +82,8 @@ export function proposalSetupBlock(
         setup.nextAction?.hint?.trim() ||
         humanizeToken(c.provider ?? "connection"),
       url: safeHref(setup.nextAction?.url),
+      provider: c.kind === "provider" ? (c.provider ?? null) : null,
+      state: c.state,
     };
   }
   return { kind: "unreadable" };
