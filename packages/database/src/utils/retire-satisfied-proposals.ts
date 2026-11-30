@@ -132,7 +132,8 @@ export type SatisfyingFact =
 export const NOT_TOUCHED_BY_A_PERSON: SQL = sql`(CASE WHEN jsonb_typeof(${proposals.comments}) = 'array' THEN jsonb_array_length(${proposals.comments}) = 0 ELSE true END)
   AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${proposals.revisionHistory}) = 'array' THEN ${proposals.revisionHistory} ELSE '[]'::jsonb END) AS rev(entry)
-     WHERE rev.entry ->> 'actingAgentUserId' IS DISTINCT FROM ${proposals.agentUserId})`;
+     WHERE rev.entry ->> 'by' IS NOT NULL
+       AND rev.entry ->> 'by' IS DISTINCT FROM ${proposals.agentUserId})`;
 
 /** What one fact retires: its rows' WHERE and why they ended. */
 interface RetirePlan {
@@ -180,7 +181,6 @@ async function planFor(
       // Only an entity's move has a retire rule today (see the header).
       if (t.subjectType !== "entity") return null;
       // A late delivery of a move the thing has since left retires nothing.
-      if ((await currentStatus(t, executor)) !== t.to) return null;
       return {
         where: and(
           eq(proposals.targetType, "entity"),

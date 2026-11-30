@@ -512,12 +512,7 @@ export async function findExistingPendingDuplicate(
   const [existing] = await executor
     .select()
     .from(proposals)
-    .where(
-      and(
-        eq(proposals.status, ProposalStatus.PENDING),
-        eq(proposals.dedupHash, dedupHash)
-      )
-    )
+    .where(and(eq(proposals.dedupHash, dedupHash)))
     .limit(1);
 
   return existing ?? null;
