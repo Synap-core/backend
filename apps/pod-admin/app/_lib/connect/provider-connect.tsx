@@ -119,6 +119,7 @@ export function useProviderConnect(
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
+      // empty-ok: a nudge for the pod to mirror the new connection; the providers re-read below is the answer, and its failure is a tick, never "connected"
       await utils.connectors.connections
         .fetch(undefined, { staleTime: 0 })
         .catch(() => undefined);
