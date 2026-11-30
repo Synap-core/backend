@@ -31,7 +31,6 @@ function shareActorOf(ctx: McpToolContext) {
   return {
     userId: ctx.userId,
     agentUserId: ctx.agentUserId ?? null,
-    keyType: ctx.keyType ?? null,
     source: "mcp",
     ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
   };
