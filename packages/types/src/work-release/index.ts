@@ -58,6 +58,7 @@ import {
 import {
   pullRequestKey,
   sameCommit,
+  type LiveOnPodUnknown,
   type PullRequestStateFacts,
 } from "../events/pr-state.js";
 import {
@@ -191,6 +192,14 @@ export interface WorkReleasePr {
    * be told. Absent when the pod recorded no merge fact for it.
    */
   liveOnPod?: boolean | null;
+  /** Only with `liveOnPod: null`: why it cannot be told. */
+  liveOnPodUnknown?: LiveOnPodUnknown;
+}
+
+/** The two live fields a row copies from the recorded facts. */
+interface LiveOnPodFacts {
+  liveOnPod?: boolean | null;
+  liveOnPodUnknown?: LiveOnPodUnknown;
 }
 
 export interface WorkReleaseBlocker {
@@ -248,13 +257,17 @@ export interface FoldWorkReleaseOptions {
   withheld?: readonly WorkReleasePart[];
 }
 
-/** A merged PR's live mark, copied from its recorded facts when derived. */
-function liveOnPodOfFacts(facts: { liveOnPod?: boolean | null } | undefined): {
-  liveOnPod?: boolean | null;
-} {
-  return facts && facts.liveOnPod !== undefined
-    ? { liveOnPod: facts.liveOnPod }
-    : {};
+/** A merged PR's live mark (and why it is not known), copied from its facts. */
+function liveOnPodOfFacts(
+  facts: Pick<LiveOnPodFacts, "liveOnPod" | "liveOnPodUnknown"> | undefined
+): Pick<LiveOnPodFacts, "liveOnPod" | "liveOnPodUnknown"> {
+  if (!facts || facts.liveOnPod === undefined) return {};
+  return {
+    liveOnPod: facts.liveOnPod,
+    ...(facts.liveOnPodUnknown
+      ? { liveOnPodUnknown: facts.liveOnPodUnknown }
+      : {}),
+  };
 }
 
 /** A recorded fact that ends a PR, as the board reads it. */
