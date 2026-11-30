@@ -106,6 +106,18 @@ describe("providerConnectView — where the account stands", () => {
     expect(disconnectableId(v)).toBe("conn-1");
   });
 
+  it("a reconnect this page just saw land is connected, though the card still says expired", () => {
+    expect(
+      view(
+        read([{ id: "google", connected: true, connectionId: "conn-new" }]),
+        {
+          cardState: "expired",
+          wait: { phase: "idle", note: "connected" },
+        }
+      )
+    ).toEqual({ kind: "connected", connectionId: "conn-new" });
+  });
+
   it("connected but its tools wait on an approval: not 'connected', a door to the approval", () => {
     expect(
       view(
@@ -126,18 +138,21 @@ describe("providerConnectView — where the account stands", () => {
       startedAt: 0,
       link: "https://connect.example/x",
       blocked: true,
+      reconnect: false,
       baseline: null,
     };
     expect(view({ state: "failed" }, { wait })).toEqual({
       kind: "waiting",
       link: "https://connect.example/x",
       blocked: true,
+      reconnect: false,
     });
   });
 });
 
 describe("connectWaitReducer — the wait for the sign-in", () => {
-  const started = (baseline: string | null = null): ConnectWait =>
+  /** A connect, or a reconnect from `baseline` (`undefined` = a connect). */
+  const started = (baseline?: string | null): ConnectWait =>
     connectWaitReducer(
       connectWaitReducer(CONNECT_WAIT_IDLE, { type: "start" }),
       {
@@ -145,7 +160,8 @@ describe("connectWaitReducer — the wait for the sign-in", () => {
         now: 1_000,
         link: "https://connect.example/x",
         blocked: false,
-        baseline,
+        reconnect: baseline !== undefined,
+        baseline: baseline ?? null,
       }
     );
 
@@ -199,6 +215,24 @@ describe("connectWaitReducer — the wait for the sign-in", () => {
         connectionId: "conn-new",
       })
     ).toEqual({ phase: "idle", note: "connected" });
+  });
+
+  it("a reconnect whose listed connection is unknown never ends on 'connected': the person ends it", () => {
+    const s = started(null);
+    expect(s).toMatchObject({ reconnect: true, baseline: null });
+    for (const connectionId of ["conn-any", null]) {
+      expect(
+        connectWaitReducer(s, {
+          type: "tick",
+          now: 5_000,
+          connected: true,
+          connectionId,
+        })
+      ).toBe(s);
+    }
+    expect(connectWaitReducer(s, { type: "cancel" })).toEqual(
+      CONNECT_WAIT_IDLE
+    );
   });
 
   it("gives up with the pod's own life for a pending connect", () => {

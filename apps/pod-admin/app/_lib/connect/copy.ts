@@ -25,6 +25,9 @@ export const en = {
     "Finish signing in to {service} in the other tab. This page updates by itself.",
   "waiting.open": "Open the {service} sign-in",
   "waiting.stop": "Stop waiting",
+  "waiting.whyReconnect":
+    "Sign in to {service} again in the other tab. This page can’t always tell when a reconnect is done: press Done once you have signed in.",
+  "waiting.done": "Done",
   "note.connected": "{service} is connected.",
   "note.expired": "The {service} sign-in didn’t finish in time. Try again.",
   "start.failed": "The {service} sign-in couldn’t be opened. Try again.",
@@ -67,6 +70,9 @@ export const fr: Catalog<typeof en> = {
     "Terminez la connexion à {service} dans l’autre onglet. Cette page se met à jour toute seule.",
   "waiting.open": "Ouvrir la connexion {service}",
   "waiting.stop": "Arrêter d’attendre",
+  "waiting.whyReconnect":
+    "Reconnectez-vous à {service} dans l’autre onglet. Cette page ne voit pas toujours la fin d’une reconnexion : appuyez sur Terminé une fois connecté.",
+  "waiting.done": "Terminé",
   "note.connected": "{service} est connecté.",
   "note.expired":
     "La connexion à {service} ne s’est pas terminée à temps. Réessayez.",

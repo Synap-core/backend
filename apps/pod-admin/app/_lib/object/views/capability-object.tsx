@@ -33,7 +33,8 @@
  * connected, carries "Connect <service>" as the header's one primary
  * (`useProviderConnect`: `connectors.session` with whichever broker the pod
  * has, the sign-in in a new tab, then a re-read). Until then that step was a
- * "Connect in app" exit.
+ * "Connect in app" exit, which it still is for a credential that is not a
+ * provider account.
  *
  * "When an AI uses it" (lane W3, decision b387ca45 D2, D3, D5): the approval
  * rows that name this tool, read from `governanceRules.listAll` (the same
@@ -557,14 +558,18 @@ export function CapabilityObject({
               health: composition?.health ?? null,
             }),
       breadcrumb: frame.breadcrumb?.(card?.name ?? cap.name),
-      // The next move when its account is not connected: connect it, here.
+      // The next move when its account is not connected: a provider account
+      // is connected here; any other credential still in the app.
       primaryAction:
         providerConnect && connectActionOf(providerConnect.view) ? (
           <ConnectProviderButton connect={providerConnect} />
+        ) : !providerConnect && next?.kind === "connect" ? (
+          <ExitLink exit={appExit} label={objectViewsT()("cap.connect")} />
         ) : undefined,
-      secondaryActions: (
-        <ExitLink exit={appExit} label={objectViewsT()("cap.openApp")} />
-      ),
+      secondaryActions:
+        !providerConnect && next?.kind === "connect" ? undefined : (
+          <ExitLink exit={appExit} label={objectViewsT()("cap.openApp")} />
+        ),
     },
     facts: [
       ...(parent

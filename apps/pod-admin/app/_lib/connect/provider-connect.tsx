@@ -52,7 +52,6 @@ import {
   type CardConnectionState,
   type ConnectWait,
   type ProviderConnectView,
-  type ProvidersAnswerLike,
   type ProvidersRead,
 } from "./provider-connect-model";
 import { connectT } from "./copy";
@@ -126,17 +125,17 @@ export function useProviderConnect(
       if (stopped) return;
       const again = await providers.refetch();
       if (stopped) return;
-      const answer = again.data as ProvidersAnswerLike | undefined;
-      // A failed re-read decides nothing: the wait goes on.
-      if (!again.error && answer) {
-        const row = answer.providers.find((p) => p.id === providerId);
-        dispatch({
-          type: "tick",
-          now: Date.now(),
-          connected: Boolean(row?.connected),
-          connectionId: row?.connectionId ?? null,
-        });
-      }
+      // A failed re-read decides nothing but the wait's age: it ticks as not
+      // connected, so a read that keeps failing still ends the wait in time.
+      const row = again.error
+        ? undefined
+        : again.data?.providers.find((p) => p.id === providerId);
+      dispatch({
+        type: "tick",
+        now: Date.now(),
+        connected: Boolean(row?.connected),
+        connectionId: row?.connectionId ?? null,
+      });
       timer = setTimeout(() => void tick(), CONNECT_POLL_MS);
     };
     timer = setTimeout(() => void tick(), CONNECT_POLL_MS);
@@ -157,7 +156,7 @@ export function useProviderConnect(
   const read: ProvidersRead = providers.error
     ? { state: "failed" }
     : providers.data
-      ? { state: "read", answer: providers.data as ProvidersAnswerLike }
+      ? { state: "read", answer: providers.data }
       : { state: "loading" };
   const view = providerConnectView({
     read,
@@ -175,7 +174,8 @@ export function useProviderConnect(
     // pointed at the sign-in once the pod hands the link over.
     const tab = window.open("", "_blank");
     if (tab) tab.opener = null;
-    const baseline = view.kind === "reconnect" ? view.connectionId : null;
+    const reconnect = view.kind === "reconnect";
+    const baseline = reconnect ? view.connectionId : null;
     dispatch({ type: "start" });
     session.mutate(
       { providerId },
@@ -194,6 +194,7 @@ export function useProviderConnect(
             now: Date.now(),
             link,
             blocked: !tab || tab.closed,
+            reconnect,
             baseline,
           });
         },
@@ -240,7 +241,14 @@ export function useProviderConnect(
     wait,
     startError,
     connect,
-    stopWaiting: () => dispatch({ type: "cancel" }),
+    stopWaiting: () => {
+      dispatch({ type: "cancel" });
+      // A reconnect this page cannot see land: read the account again.
+      if (wait.phase === "waiting" && wait.reconnect) {
+        void providers.refetch();
+        onChange.current?.();
+      }
+    },
     retry: () => void providers.refetch(),
     disconnect: {
       connectionId,
@@ -470,7 +478,11 @@ function SectionBody({
       return (
         <div role="status" aria-live="polite" className="flex flex-col gap-2">
           <p className={LINE}>{t("waiting.line", { service })}</p>
-          <p className={WHY}>{t("waiting.why", { service })}</p>
+          <p className={WHY}>
+            {t(view.reconnect ? "waiting.whyReconnect" : "waiting.why", {
+              service,
+            })}
+          </p>
           <div className="flex flex-wrap items-center gap-3">
             {view.blocked && (
               <a
@@ -489,7 +501,7 @@ function SectionBody({
               radius="md"
               onPress={connect.stopWaiting}
             >
-              {t("waiting.stop")}
+              {t(view.reconnect ? "waiting.done" : "waiting.stop")}
             </Button>
           </div>
         </div>

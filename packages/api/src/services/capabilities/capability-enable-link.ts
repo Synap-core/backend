@@ -38,10 +38,11 @@
  * opens the broker's sign-in in a new tab and re-reads the connection
  * (`apps/pod-admin/app/_lib/connect/provider-connect.tsx`). Until then its
  * page said "Connect in app" and this said `"desktop"`. `opensIn` still
- * states which client can perform THIS action, and is now `"web"` for every
- * action that has a link; `"desktop"` stays in the wire type for an action
- * the web page cannot do. The URL is the same either way; never mint a second
- * URL shape for it.
+ * states which client can perform THIS action: `"web"` for every action that
+ * has a link, a provider account's connect included; `"desktop"` for
+ * connecting a credential that is not a provider account (a vault key), which
+ * the web page still hands to the app. The URL is the same either way; never
+ * mint a second URL shape for it.
  */
 
 import { openTypedLink } from "../../utils/deep-links.js";
@@ -53,20 +54,24 @@ import type {
 /**
  * Which client can perform the action the link is for. `"web"`: the pod's own
  * `/open/capability/<id>` page does it in any browser (turning verbs on,
- * connecting an account, or reading a capability that needs nothing).
- * `"desktop"`: only the desktop app can (no action today; kept in the wire
- * type so a client that branches on it keeps compiling).
+ * connecting a provider account, or reading a capability that needs
+ * nothing). `"desktop"`: only the desktop app can (connecting a credential
+ * that is not a provider account).
  */
 export type CapabilityActionSurface = "web" | "desktop";
 
 /**
- * The ONE rule: every action a capability card links to is done on its web
- * page, connecting an account included (pod-admin's Connect, lane A3).
+ * The ONE rule: connecting a credential that is not a provider (OAuth)
+ * account needs the app; everything else, a provider account's connect
+ * included (pod-admin's Connect, lane A3), is on the web.
  */
 export function capabilityActionSurface(
-  _kind: CapabilityNextAction["kind"]
+  kind: CapabilityNextAction["kind"],
+  connection?: Pick<CapabilityCardConnection, "kind"> | null
 ): CapabilityActionSurface {
-  return "web";
+  return kind === "connect" && connection?.kind !== "provider"
+    ? "desktop"
+    : "web";
 }
 
 export interface CapabilityNextAction {
@@ -93,12 +98,13 @@ export interface CapabilityNextAction {
  */
 export function capabilityCardLink(
   containerId: string | null | undefined,
-  kind: CapabilityNextAction["kind"]
+  kind: CapabilityNextAction["kind"],
+  connection?: Pick<CapabilityCardConnection, "kind"> | null
 ): Pick<CapabilityNextAction, "url" | "opensIn"> {
   if (!containerId) return {};
   return {
     url: openTypedLink("capability", containerId),
-    opensIn: capabilityActionSurface(kind),
+    opensIn: capabilityActionSurface(kind, connection),
   };
 }
 
@@ -126,7 +132,7 @@ export function capabilityNextAction(
   toolsOff = 0
 ): CapabilityNextAction {
   const link = (kind: CapabilityNextAction["kind"]) =>
-    capabilityCardLink(containerId, kind);
+    capabilityCardLink(containerId, kind, connection);
   // Connected (or needing none), but a tool row it calls through is off (the
   // person's word: its ACCESS to the service): every run is refused until a
   // person turns it on, whatever its actions say.

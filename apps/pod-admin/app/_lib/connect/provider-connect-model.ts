@@ -66,9 +66,14 @@ export type ConnectWait =
       /** The sign-in page, for a browser that blocked the new tab. */
       link: string;
       blocked: boolean;
+      /** A reconnect: the account is already listed, so "connected" proves nothing. */
+      reconnect: boolean;
       /**
-       * The connection already listed when a RECONNECT started: it still reads
-       * connected, so only a different one ends the wait. Null for a connect.
+       * The connection listed when a reconnect started; only a DIFFERENT one
+       * ends the wait. A broker that re-authorises the same connection keeps
+       * its id, and the pod clears "expired" only after a real call succeeds,
+       * so such a reconnect cannot be seen: the person ends the wait. Null when
+       * the id is unknown (then nothing but the person ends it).
        */
       baseline: string | null;
     };
@@ -80,10 +85,14 @@ export type ConnectWaitEvent =
       now: number;
       link: string;
       blocked: boolean;
+      reconnect: boolean;
       baseline: string | null;
     }
   | { type: "start_failed" }
-  /** A re-read while waiting: the provider's row as it reads now. */
+  /**
+   * A re-read while waiting: the provider's row as it reads now. A FAILED
+   * re-read ticks too, as not connected, so the wait still expires.
+   */
   | {
       type: "tick";
       now: number;
@@ -108,6 +117,7 @@ export function connectWaitReducer(
             startedAt: event.now,
             link: event.link,
             blocked: event.blocked,
+            reconnect: event.reconnect,
             baseline: event.baseline,
           }
         : state;
@@ -119,7 +129,7 @@ export function connectWaitReducer(
       if (state.phase !== "waiting") return state;
       if (
         event.connected &&
-        (state.baseline === null || event.connectionId !== state.baseline)
+        (!state.reconnect || isNewConnection(state, event))
       ) {
         return { phase: "idle", note: "connected" };
       }
@@ -129,6 +139,18 @@ export function connectWaitReducer(
   }
 }
 
+/** A reconnect ends only on a connection other than the one it started from. */
+function isNewConnection(
+  state: { baseline: string | null },
+  event: { connectionId: string | null }
+): boolean {
+  return (
+    state.baseline !== null &&
+    event.connectionId !== null &&
+    event.connectionId !== state.baseline
+  );
+}
+
 export type ProviderConnectView =
   | { kind: "loading" }
   | { kind: "failed" }
@@ -136,7 +158,7 @@ export type ProviderConnectView =
   | { kind: "not_offered" }
   | { kind: "not_connected" }
   | { kind: "reconnect"; connectionId: string | null }
-  | { kind: "waiting"; link: string; blocked: boolean }
+  | { kind: "waiting"; link: string; blocked: boolean; reconnect: boolean }
   | { kind: "pending_install"; proposalIds: string[] }
   | { kind: "connected"; connectionId: string | null };
 
@@ -157,7 +179,12 @@ export function providerConnectView(input: {
 }): ProviderConnectView {
   const { read, providerId, wait, cardState } = input;
   if (wait.phase === "waiting") {
-    return { kind: "waiting", link: wait.link, blocked: wait.blocked };
+    return {
+      kind: "waiting",
+      link: wait.link,
+      blocked: wait.blocked,
+      reconnect: wait.reconnect,
+    };
   }
   if (read.state === "loading") return { kind: "loading" };
   if (read.state === "failed") return { kind: "failed" };
@@ -172,7 +199,10 @@ export function providerConnectView(input: {
       proposalIds: row.pendingInstall.proposalIds,
     };
   }
-  if (cardState === "expired") {
+  // The card still says expired until it is read again: a reconnect this page
+  // just saw land is not drawn as expired meanwhile.
+  const justConnected = wait.phase === "idle" && wait.note === "connected";
+  if (cardState === "expired" && !justConnected) {
     return { kind: "reconnect", connectionId: row.connectionId ?? null };
   }
   if (row.connected) {

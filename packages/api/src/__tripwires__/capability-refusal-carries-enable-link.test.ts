@@ -333,11 +333,13 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
     expect(kinds![1]).toContain('"capability"');
   });
 
-  it("the link says which client can do the fix: every action, connect included, → web", () => {
-    // Connecting an account is on the web since lane A3 (30 Nov 2026):
-    // pod-admin's capability page starts it through `connectors.session`.
-    // Until then this said "desktop", and a phone-only human was told to
-    // find a computer for a step the pod's own website now does.
+  it("the link says which client can do the fix: a provider account's connect → web, another credential's → desktop", () => {
+    // Connecting a provider (OAuth) account is on the web since lane A3
+    // (30 Nov 2026): pod-admin's capability page starts it through
+    // `connectors.session`. Until then this said "desktop", and a phone-only
+    // human was told to find a computer for a step the pod's own website now
+    // does. A credential that is not a provider account (a vault key) is
+    // still connected in the app: that page hands it over ("Connect in app").
     const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     const connection = {
       required: true,
@@ -359,6 +361,17 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
         id
       ).opensIn
     ).toBe("web");
+    expect(
+      capabilityNextAction(
+        "needs_connection",
+        "X",
+        { required: true, kind: "vault", state: "missing" },
+        id
+      ).opensIn
+    ).toBe("desktop");
+    expect(
+      capabilityNextAction("needs_connection", "X", undefined, id).opensIn
+    ).toBe("desktop");
     for (const status of ["connected", "draft", "partial"] as const) {
       const action = capabilityNextAction(status, "X", undefined, id);
       expect(action.kind).toBe("enable");
