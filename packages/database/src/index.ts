@@ -119,6 +119,7 @@ export * from "./utils/control-plane-link.js";
 export * from "./utils/onboarding-milestones.js";
 export * from "./utils/is-delegation.js";
 export * from "./utils/agent-turn-overrides.js";
+export * from "./utils/model-overrides.js";
 export * from "./utils/personal-agent-user.js";
 export * from "./utils/workspace-client-projection.js";
 export * from "./utils/workspace-identity.js";
@@ -253,6 +254,7 @@ export {
   resolveDefaultIntelligenceEndpoint,
   type IntelligenceEndpoint,
 } from "./utils/default-intelligence-endpoint.js";
+export { readPodEmbeddingModel } from "./utils/pod-embedding-model.js";
 // Explicit export for ensureDefaultWhiteboard to ensure TypeScript picks it up
 export {
   ensureDefaultWhiteboard,

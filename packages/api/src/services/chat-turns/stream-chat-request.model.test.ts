@@ -4,7 +4,8 @@
  *    overrides (prompt append, tools, steps) kept: the request's overrides replace what the IS would read itself;
  *  - a model the pod has not enabled (a disabled provider's, or one nobody lists) is a 400 and NO turn is reserved,
  *    nothing is sent to the IS;
- *  - no `model` = the IS body carries no `agentOverrides` and the overrides are not even read (today's behaviour);
+ *  - no `model` = the person's stored overrides ride as they are (their model: person > space > pod default, W3);
+ *    a failed read omits them and the turn still runs (the IS reads them itself), never sent as "no overrides";
  *  - a failed read of the person's overrides refuses the turn (503) instead of sending "no overrides".
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -167,19 +168,41 @@ describe("POST chat/stream with a model", () => {
 });
 
 describe("POST chat/stream without a model", () => {
-  it("the IS body is unchanged: no agentOverrides, overrides not read", async () => {
+  const BASE_BODY = {
+    query: "hello",
+    threadId: "ch",
+    userId: "person",
+    // The turn acts as the person's personal AI (decision 6b45c6c3).
+    agentUserId: "synap-ai",
+    workspaceId: "ws",
+    agentType: "meta",
+    stream: true,
+  };
+
+  it("the person's stored overrides reach the IS as they are (their model included)", async () => {
     const res = await post({});
     expect(res.status).toBe(200);
     expect(sentBody()).toEqual({
-      query: "hello",
-      threadId: "ch",
+      ...BASE_BODY,
+      agentOverrides: PERSON_OVERRIDES,
+    });
+    expect(spies.overrides).toHaveBeenCalledWith({
       userId: "person",
-      // The turn acts as the person's personal AI (decision 6b45c6c3).
-      agentUserId: "synap-ai",
       workspaceId: "ws",
       agentType: "meta",
-      stream: true,
     });
-    expect(spies.overrides).not.toHaveBeenCalled();
+  });
+
+  it("no override row: the IS is told there is none (null)", async () => {
+    spies.overrides.mockResolvedValue(null);
+    await post({});
+    expect(sentBody()).toEqual({ ...BASE_BODY, agentOverrides: null });
+  });
+
+  it("a failed read is omitted, never sent as 'no overrides': the turn still runs", async () => {
+    spies.overrides.mockResolvedValue(undefined);
+    const res = await post({});
+    expect(res.status).toBe(200);
+    expect(sentBody()).toEqual(BASE_BODY);
   });
 });

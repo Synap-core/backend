@@ -2,7 +2,7 @@
 
 /**
  * A lifecycle move, drawn as the move: (Ready) → (✓ Merged) Final. Each pill
- * is the kind's own option (its label, its category's tone, `status-move-model`).
+ * is the kind's own option (its label, its category's tone, `statusMoveView`).
  * A final move carries its own mark, and the reason a final move waits for a
  * person (`LIFECYCLE_TERMINAL`: "a final status always needs you") sits
  * behind it, on hover and for a screen reader, never as a second chip
@@ -12,7 +12,10 @@
 import { ArrowRight, Check } from "lucide-react";
 import { toneMarkClass } from "../../_lib/tone";
 import { proposalPageT } from "./copy";
-import type { StatusMoveView, StatusSide } from "./status-move-model";
+import type {
+  StatusMoveView,
+  StatusSide,
+} from "@synap-core/types/proposals/readings";
 
 function StatusPill({ side, final }: { side: StatusSide; final?: boolean }) {
   return (

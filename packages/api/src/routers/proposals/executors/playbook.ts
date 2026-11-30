@@ -280,7 +280,7 @@ export function registerPlaybookExecutors(): void {
   //
   // Replays through the SAME playbooksRouter.update the direct path uses, as
   // the APPROVER (no agentUserId ⇒ the re-entrant gate auto-grants), so the
-  // definition-version bump, cron re-materialization and events are identical
+  // definition-version bump, activator convergence and events are identical
   // to a direct update.
   registerProposalExecutor({
     key: "playbook/update",

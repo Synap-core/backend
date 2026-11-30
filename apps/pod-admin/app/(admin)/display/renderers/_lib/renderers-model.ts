@@ -1,5 +1,5 @@
 /**
- * Pod updates' Renderers card: ONE pure function from what the pod answered
+ * Display › Renderers: ONE pure function from what the pod answered
  * to what the card shows (`renderersCardView`): the mark, a short secondary
  * line, the quiet lines under it, ONE primary act and the ⋯ menu.
  *
@@ -23,8 +23,8 @@ import {
   type PackageUpdateReceipt,
   type RendererBundleUpdateState,
 } from "@synap-core/types/package-updates";
-import type { RenderersStatus } from "../../../_lib/object/content/use-object-renderer";
-import { updateFailureOf } from "../../marketplace/updates/_lib/updates-model";
+import type { RenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
+import { updateFailureOf } from "../../../marketplace/updates/_lib/updates-model";
 import type { en } from "./copy";
 
 /** Synap's own renderer bundle (published from app-bases `renderer-bundles/`). */
@@ -82,6 +82,13 @@ export function renderersActFailureOf(err: unknown): RenderersActFailure {
 }
 
 // ─── The wire ───────────────────────────────────────────────────────────────
+
+/** A tRPC error the pod answered 403 (not a pod admin): omit, never fail. */
+export function isForbidden(err: unknown): boolean {
+  const data = (err as { data?: { code?: unknown; httpStatus?: unknown } })
+    ?.data;
+  return data?.code === "FORBIDDEN" || data?.httpStatus === 403;
+}
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 const strOrNull = (v: unknown): string | null => (isStr(v) ? v : null);
@@ -169,7 +176,7 @@ export type RenderersPrimary =
   | { kind: "install" }
   | { kind: "open-request"; proposalId: string }
   | { kind: "update"; version: string }
-  /** A door to this page's "How to update now" card. */
+  /** A door to Pod updates' "How to update now" card. */
   | { kind: "update-pod" }
   | { kind: "undo"; receiptId: string; version: string }
   | { kind: "resume" };
@@ -183,7 +190,7 @@ export interface RenderersCardView {
   secondary: RenderersLine;
   /** Quiet lines under the row: why it waits, what was done. */
   notes: RenderersLine[];
-  /** A door after the notes: the Auto-update card on this page. */
+  /** A door after the notes: Pod updates' Auto-update card. */
   door: "auto-update" | null;
   primary: RenderersPrimary | null;
   overflow: RenderersOverflow[];
@@ -459,4 +466,80 @@ export function renderersCardView(
     updates: updatesPart,
     proposalId,
   };
+}
+
+// ─── Needs attention (the Display page's strip) ─────────────────────────────
+
+/** How `renderers.status` read, for the strip. */
+export type RenderersStatusRead =
+  | { read: "ok"; status: RenderersStatus }
+  | { read: "loading" }
+  | { read: "failed" };
+
+/** One strip item of this tab, in this catalog's words. */
+export interface RenderersAttention {
+  key: string;
+  tone: "down" | "stale" | "unknown";
+  line: RenderersLine;
+  mark: RenderersLine;
+}
+
+/** A hold that waits on a person (an undone version is their own choice). */
+const ATTENTION_HOLDS: ReadonlySet<string> = new Set([
+  "requires",
+  "kit",
+  "failed",
+]);
+
+/**
+ * What on this tab needs a person: the pod's own install or update refused,
+ * or a newer version held; a read that failed is its own item ("couldn't
+ * check"), never "nothing to fix". Empty while a read loads, and for a
+ * viewer the updates read refuses (not a pod admin).
+ */
+export function renderersAttention(input: {
+  status: RenderersStatusRead;
+  updates: RenderersUpdatesRead;
+}): RenderersAttention[] {
+  const items: RenderersAttention[] = [];
+  const unchecked = (key: string, l: RenderersCopyKey) =>
+    items.push({
+      key,
+      tone: "unknown",
+      line: line(l),
+      mark: line("attention.unchecked"),
+    });
+  if (input.status.read === "failed") {
+    unchecked("renderers.status", "renderers.read.failed");
+  }
+  if (input.updates.read === "failed") {
+    unchecked("renderers.updates", "renderers.updates.failed");
+  }
+  if (input.status.read !== "ok" || input.updates.read !== "ok") return items;
+  const state = input.updates.state;
+  if (state?.slug !== SYNAP_RENDERERS_SLUG) return items;
+  const bundle = input.status.status.bundle;
+  if (bundle && bundle.slug !== SYNAP_RENDERERS_SLUG) return items;
+  if (state.refusal) {
+    items.push({
+      key: "renderers.refused",
+      tone: "down",
+      line: line("attention.refused"),
+      mark: line("attention.refused.mark"),
+    });
+  }
+  const hold = state.hold;
+  if (
+    hold &&
+    ATTENTION_HOLDS.has(hold.reason) &&
+    (!bundle || packageHasUpdate(bundle.version, hold.version))
+  ) {
+    items.push({
+      key: "renderers.held",
+      tone: "stale",
+      line: line("attention.held", { version: hold.version }),
+      mark: line("attention.held.mark"),
+    });
+  }
+  return items;
 }

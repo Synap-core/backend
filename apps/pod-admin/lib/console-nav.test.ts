@@ -68,9 +68,9 @@ describe("navFor: the client scope of the one table", () => {
   const ids = (groups: ReturnType<typeof navFor>) =>
     groups.map((g) => g.items.map((i) => i.id));
 
-  it("shows a client (an admin with All tools off) the six client places, in one list", () => {
+  it("shows a client (an admin with All tools off) the seven client places, in one list", () => {
     expect(ids(navFor("admin", { allTools: false }))).toEqual([
-      ["home", "review", "history", "agents", "members", "settings"],
+      ["home", "review", "history", "agents", "members", "display", "settings"],
     ]);
   });
 
@@ -289,5 +289,30 @@ describe("Pod group", () => {
   it("opens a server error on its own page, the path a 5xx body links to", () => {
     expect(serverErrorHref("a74f6adc-012e")).toBe("/errors/a74f6adc-012e");
     expect(activeNavId("/errors/a74f6adc-012e")).toBe("errors");
+  });
+});
+
+describe("Display (plan ed393d79 W2, decision D1)", () => {
+  const ids = (groups: ReturnType<typeof navFor>) =>
+    groups.flatMap((g) => g.items.map((i) => i.id));
+
+  it("is in an admin's menu without All tools, and never in a member's", () => {
+    expect(ids(navFor("admin", { allTools: false }))).toContain("display");
+    for (const allTools of [false, true]) {
+      expect(ids(navFor("member", { allTools }))).not.toContain("display");
+    }
+  });
+
+  it("is listed once with All tools on: in the client places, not again under Data", () => {
+    const groups = navFor("admin", { allTools: true });
+    expect(ids(groups).filter((id) => id === "display")).toEqual(["display"]);
+    expect(groups[0]?.items.map((i) => i.id)).toContain("display");
+  });
+
+  it("opens /display and lights up on every tab", () => {
+    expect(navHref("display")).toBe("/display");
+    expect(navLabel("display")).toBe("Display");
+    expect(activeNavId("/display")).toBe("display");
+    expect(activeNavId("/display/renderers")).toBe("display");
   });
 });
