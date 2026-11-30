@@ -41703,6 +41703,29 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminListPages: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				attached?: boolean | undefined;
+				limit?: number | undefined;
+				offset?: number | undefined;
+				search?: string | undefined;
+				type?: "document" | "html" | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				items: {
+					attachedCount: number;
+					id: string;
+					title: string;
+					type: string;
+					updatedAt: Date;
+					workspaceId: string | null;
+					workspaceName: string | null;
+				}[];
+				total: number;
+			};
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				content?: string | undefined;
@@ -65451,6 +65474,41 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminList: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				layouts?: {
+					render: unknown;
+					type: string;
+				}[] | undefined;
+				limit?: number | undefined;
+				offset?: number | undefined;
+				search?: string | undefined;
+				types?: string[] | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				items: {
+					id: string;
+					name: string;
+					render: {} | null;
+					type: string;
+					updatedAt: Date;
+					workspaceId: string | null;
+					workspaceName: string | null;
+				}[];
+				layoutCounts: {
+					count: number;
+					render: {} | null;
+					type: string;
+				}[];
+				total: number;
+				typeCounts: {
+					count: number;
+					type: string;
+				}[];
+			};
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;
