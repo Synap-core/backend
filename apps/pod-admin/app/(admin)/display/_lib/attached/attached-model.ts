@@ -8,9 +8,11 @@
  * object ON that surface (`/open/<kind>/<id>?surface=<id>`, the same address
  * the object's own Surfaces list gives), the object opens its own page.
  *
- * A gone object or surface (its row was deleted, the edge stayed) is still
- * listed and said so: Detach is not offered for it, since the detach door
- * checks both ends and would refuse.
+ * The list is the caller's spaces, not the whole pod (`surfaces.listAttached`
+ * reads through the access layer; finding 3dfff220). An object or surface
+ * with no name (deleted, the edge stayed, or not readable by the caller) is
+ * still listed and said so: Detach is not offered for it, since the detach
+ * door checks both ends and would refuse.
  */
 
 import {

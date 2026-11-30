@@ -1,11 +1,11 @@
 /**
- * Every surface attached to an object, across the pod: the pod admin's
- * "Attached surfaces" list (`surfaces.listAttached`, pod admins only).
+ * Every surface attached to an object, in the caller's spaces: the pod
+ * admin's "Attached surfaces" list (`surfaces.listAttached`, pod admins only).
  *
  * `surfaces.forObject` answers for ONE object; this answers "which objects
- * open on their own surface, pod-wide?" over the same store, the `links`
- * edges `<anchor> --attaches--> view | document | cell_instance`
- * (`attach.ts`, the one writer). Lean and paged:
+ * open on their own surface?" over the same store, the `links` edges
+ * `<anchor> --attaches--> view | document | cell_instance` (`attach.ts`, the
+ * one writer). Lean and paged:
  *
  *   1. one keyset page of edges (newest first, `limit + 1` to know a next
  *      page), narrowed by slot and by space;
@@ -13,11 +13,18 @@
  *      names (anchors by kind, surfaces by type, the people who attached),
  *      all at once: never one read per row.
  *
- * Pod-admin altitude, like `entities.adminList`: the reads are pod-wide. A
- * name that is not there any more (a deleted object or surface) is `null`,
- * never a dropped row: the edge is still on the graph and the admin can see
- * it. A table read that fails fails the whole page (a failed read is never an
- * empty list).
+ * SCOPE: every registered table (links and the objects and surfaces it names)
+ * is read through `scopedDb(access)`, so the list is the caller's: the spaces
+ * they own or are a member of, plus pod-wide rows. An attachment in a space
+ * the admin is not a member of is not listed, and a name the caller may not
+ * read is `null`, like a gone one. The access layer has no pod-admin read mode
+ * yet (finding 3dfff220): that mode is the path to the full pod-wide list; a
+ * raw read here would hide a scoped read from the access guard.
+ * `profiles`, `workspaces` and `users` are not access-scoped tables.
+ *
+ * A name that is `null` (an object or surface deleted, or not readable by the
+ * caller) is never a dropped row: the edge is still listed. A table read that
+ * fails fails the whole page (a failed read is never an empty list).
  */
 
 import { db, and, eq, inArray, desc } from "@synap/database";
@@ -45,6 +52,13 @@ import {
   type SurfaceBody,
 } from "@synap-core/types/surfaces";
 import { isLikelyUUID } from "@synap-core/types/proposals";
+import type { AccessContext } from "../../access/context.js";
+import { scopedDb } from "../../access/scoped-db.js";
+import {
+  decodeInstantCursor,
+  encodeInstantCursor,
+  INSTANT_CURSOR_FORMAT,
+} from "../../utils/keyset-cursor.js";
 
 /** The largest page one call answers. */
 export const POD_ATTACHED_PAGE_MAX = 100;
@@ -55,7 +69,7 @@ export interface PodAttachedSurfaceRow {
   anchor: {
     kind: AnchorKind;
     id: string;
-    /** null = the object is gone (or was never readable by id). */
+    /** null = the object is gone, or not readable by the caller. */
     title: string | null;
     /** An entity's kind slug; null for any other anchor kind. */
     entityKind: string | null;
@@ -63,7 +77,7 @@ export interface PodAttachedSurfaceRow {
   surface: {
     type: AttachableSurfaceType;
     id: string;
-    /** The body it draws as; null when the surface is gone. */
+    /** The body it draws as; null when the surface is gone or not readable. */
     body: SurfaceBody | null;
     /** The attachment's own label, else the surface's title; null = gone. */
     title: string | null;
@@ -86,23 +100,6 @@ export interface PodAttachedSurfacesInput {
   cursor?: string | null;
   slot?: string | null;
   workspaceId?: string | null;
-}
-
-/** `<createdAt ISO>|<link id>`, base64url: opaque to the caller. */
-export function encodeAttachedCursor(createdAt: Date, id: string): string {
-  return Buffer.from(`${createdAt.toISOString()}|${id}`).toString("base64url");
-}
-
-export function decodeAttachedCursor(
-  cursor: string
-): { createdAt: Date; id: string } | null {
-  const raw = Buffer.from(cursor, "base64url").toString("utf8");
-  const bar = raw.indexOf("|");
-  if (bar < 0) return null;
-  const createdAt = new Date(raw.slice(0, bar));
-  const id = raw.slice(bar + 1);
-  if (Number.isNaN(createdAt.getTime()) || !isLikelyUUID(id)) return null;
-  return { createdAt, id };
 }
 
 const isAnchorKind = (v: string): v is AnchorKind =>
@@ -131,43 +128,61 @@ async function readNames(
   return new Map(rows.map((r) => [r.id, r]));
 }
 
+interface EdgeRow {
+  id: string;
+  fromType: string;
+  fromId: string;
+  toType: string;
+  toId: string;
+  metadata: unknown;
+  workspaceId: string | null;
+  createdBy: string | null;
+  createdAt: Date;
+  /** `created_at` at microsecond precision, for the keyset cursor. */
+  cursorAt: string;
+}
+
 export async function listPodAttachedSurfaces(
+  access: AccessContext,
   input: PodAttachedSurfacesInput
 ): Promise<PodAttachedSurfacesPage> {
   const limit = Math.max(1, Math.min(input.limit, POD_ATTACHED_PAGE_MAX));
-  const after = input.cursor ? decodeAttachedCursor(input.cursor) : null;
+  const after = input.cursor ? decodeInstantCursor(input.cursor) : null;
+  const scoped = scopedDb(access);
 
-  const edges = await db
-    .select({
-      id: links.id,
-      fromType: links.fromType,
-      fromId: links.fromId,
-      toType: links.toType,
-      toId: links.toId,
-      metadata: links.metadata,
-      workspaceId: links.workspaceId,
-      createdBy: links.createdBy,
-      createdAt: links.createdAt,
-    })
-    .from(links)
-    .where(
-      and(
-        eq(links.linkType, "attaches"),
-        inArray(links.fromType, [...ANCHOR_KINDS]),
-        inArray(links.toType, [...ATTACHABLE_SURFACE_TYPES]),
-        input.slot
-          ? drizzleSql`${links.metadata}->>'slot' = ${input.slot}`
-          : undefined,
-        input.workspaceId
-          ? eq(links.workspaceId, input.workspaceId)
-          : undefined,
-        after
-          ? drizzleSql`(${links.createdAt}, ${links.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id}::uuid)`
-          : undefined
-      )
-    )
-    .orderBy(desc(links.createdAt), desc(links.id))
-    .limit(limit + 1);
+  const edges = await scoped.findMany<EdgeRow>(links, {
+    columns: {
+      id: true,
+      fromType: true,
+      fromId: true,
+      toType: true,
+      toId: true,
+      metadata: true,
+      workspaceId: true,
+      createdBy: true,
+      createdAt: true,
+    },
+    extras: {
+      cursorAt:
+        drizzleSql<string>`to_char(${links.createdAt} at time zone 'UTC', ${INSTANT_CURSOR_FORMAT})`.as(
+          "cursor_at"
+        ),
+    },
+    where: and(
+      eq(links.linkType, "attaches"),
+      inArray(links.fromType, [...ANCHOR_KINDS]),
+      inArray(links.toType, [...ATTACHABLE_SURFACE_TYPES]),
+      input.slot
+        ? drizzleSql`${links.metadata}->>'slot' = ${input.slot}`
+        : undefined,
+      input.workspaceId ? eq(links.workspaceId, input.workspaceId) : undefined,
+      after
+        ? drizzleSql`(${links.createdAt}, ${links.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`
+        : undefined
+    ),
+    orderBy: [desc(links.createdAt), desc(links.id)],
+    limit: limit + 1,
+  });
 
   const more = edges.length > limit;
   const page = more ? edges.slice(0, limit) : edges;
@@ -192,15 +207,16 @@ export async function listPodAttachedSurfaces(
     cellNames,
     people,
   ] = await Promise.all([
-    readNames(anchorIds("entity"), (ids) =>
-      db
-        .select({
-          id: entities.id,
-          title: entities.title,
-          extra: entities.type,
-        })
-        .from(entities)
-        .where(inArray(entities.id, ids))
+    readNames(anchorIds("entity"), async (ids) =>
+      (
+        await scoped.findMany<{ id: string; title: string | null; type: string }>(
+          entities,
+          {
+            where: inArray(entities.id, ids),
+            columns: { id: true, title: true, type: true },
+          }
+        )
+      ).map((r) => ({ id: r.id, title: r.title, extra: r.type }))
     ),
     readNames(anchorIds("profile"), (ids) =>
       db
@@ -214,55 +230,78 @@ export async function listPodAttachedSurfaces(
         .from(workspaces)
         .where(inArray(workspaces.id, ids))
     ),
-    readNames(anchorIds("project"), (ids) =>
-      db
-        .select({ id: projects.id, title: projects.name })
-        .from(projects)
-        .where(inArray(projects.id, ids))
-    ),
-    readNames(anchorIds("track"), (ids) =>
-      db
-        .select({ id: projectTracks.id, title: projectTracks.name })
-        .from(projectTracks)
-        .where(inArray(projectTracks.id, ids))
-    ),
-    readNames(anchorIds("playbook"), (ids) =>
-      db
-        .select({ id: playbooks.id, title: playbooks.name })
-        .from(playbooks)
-        .where(inArray(playbooks.id, ids))
-    ),
-    readNames(anchorIds("session"), (ids) =>
-      db
-        .select({ id: focusSessions.id, title: focusSessions.title })
-        .from(focusSessions)
-        .where(inArray(focusSessions.id, ids))
-    ),
-    readNames(surfaceIds("view"), (ids) =>
-      db
-        .select({ id: views.id, title: views.name, extra: views.type })
-        .from(views)
-        .where(inArray(views.id, ids))
-    ),
-    readNames(surfaceIds("document"), (ids) =>
-      db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          extra: documents.type,
+    readNames(anchorIds("project"), async (ids) =>
+      (
+        await scoped.findMany<{ id: string; name: string | null }>(projects, {
+          where: inArray(projects.id, ids),
+          columns: { id: true, name: true },
         })
-        .from(documents)
-        .where(inArray(documents.id, ids))
+      ).map((r) => ({ id: r.id, title: r.name }))
     ),
-    readNames(surfaceIds("cell_instance"), (ids) =>
-      db
-        .select({
-          id: cellInstances.id,
-          title: cellInstances.name,
-          extra: cellInstances.cellType,
+    readNames(anchorIds("track"), async (ids) =>
+      (
+        await scoped.findMany<{ id: string; name: string | null }>(
+          projectTracks,
+          {
+            where: inArray(projectTracks.id, ids),
+            columns: { id: true, name: true },
+          }
+        )
+      ).map((r) => ({ id: r.id, title: r.name }))
+    ),
+    readNames(anchorIds("playbook"), async (ids) =>
+      (
+        await scoped.findMany<{ id: string; name: string | null }>(playbooks, {
+          where: inArray(playbooks.id, ids),
+          columns: { id: true, name: true },
         })
-        .from(cellInstances)
-        .where(inArray(cellInstances.id, ids))
+      ).map((r) => ({ id: r.id, title: r.name }))
+    ),
+    readNames(anchorIds("session"), async (ids) =>
+      (
+        await scoped.findMany<{ id: string; title: string | null }>(
+          focusSessions,
+          {
+            where: inArray(focusSessions.id, ids),
+            columns: { id: true, title: true },
+          }
+        )
+      ).map((r) => ({ id: r.id, title: r.title }))
+    ),
+    readNames(surfaceIds("view"), async (ids) =>
+      (
+        await scoped.findMany<{ id: string; name: string | null; type: string }>(
+          views,
+          {
+            where: inArray(views.id, ids),
+            columns: { id: true, name: true, type: true },
+          }
+        )
+      ).map((r) => ({ id: r.id, title: r.name, extra: r.type }))
+    ),
+    readNames(surfaceIds("document"), async (ids) =>
+      (
+        await scoped.findMany<{
+          id: string;
+          title: string | null;
+          type: string | null;
+        }>(documents, {
+          where: inArray(documents.id, ids),
+          columns: { id: true, title: true, type: true },
+        })
+      ).map((r) => ({ id: r.id, title: r.title, extra: r.type }))
+    ),
+    readNames(surfaceIds("cell_instance"), async (ids) =>
+      (
+        await scoped.findMany<{
+          id: string;
+          name: string | null;
+          cellType: string;
+        }>(cellInstances, {
+          where: inArray(cellInstances.id, ids),
+          columns: { id: true, name: true, cellType: true },
+        })
+      ).map((r) => ({ id: r.id, title: r.name, extra: r.cellType }))
     ),
     readNames(
       idsWhere(page, (e) => e.createdBy),
@@ -317,7 +356,7 @@ export async function listPodAttachedSurfaces(
         attachedBy: e.createdBy
           ? { id: e.createdBy, name: person?.title ?? null }
           : null,
-        attachedAt: e.createdAt.toISOString(),
+        attachedAt: new Date(e.createdAt).toISOString(),
       },
     ];
   });
@@ -325,7 +364,9 @@ export async function listPodAttachedSurfaces(
   const last = page[page.length - 1]!;
   return {
     rows,
-    nextCursor: more ? encodeAttachedCursor(last.createdAt, last.id) : null,
+    nextCursor: more
+      ? encodeInstantCursor({ at: last.cursorAt, id: last.id })
+      : null,
   };
 }
 

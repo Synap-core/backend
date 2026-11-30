@@ -1,10 +1,11 @@
 /**
  * Pod admin's two Display reads, on PGlite, through the REAL tRPC doors:
  *
- *   - `surfaces.listAttached`: every `attaches` edge across the pod, newest
- *     first, paged by keyset, narrowed by slot and space, with the object's,
- *     the surface's and the person's names; a gone surface is `null`, never a
- *     dropped row.
+ *   - `surfaces.listAttached`: every `attaches` edge in the caller's spaces
+ *     (through the access layer: not a space the admin is not a member of,
+ *     finding 3dfff220), newest first, paged by a microsecond keyset, narrowed
+ *     by slot and space, with the object's, the surface's and the person's
+ *     names; a gone or unreadable name is `null`, never a dropped row.
  *   - `profiles.kindLooks`: a page of kinds, each kind's card and detail
  *     renderer and its source through the one resolution.
  *
@@ -50,8 +51,11 @@ import { profilesRouter } from "../../routers/profiles.js";
 
 const ADMIN = randomUUID();
 const MEMBER = randomUUID();
+const OTHER = randomUUID(); // owns a space the admin is not a member of
 const W = randomUUID();
 const W2 = randomUUID();
+const W3 = randomUUID(); // OTHER's space
+const SECRET = randomUUID(); // OTHER's entity in W3
 const DEAL = randomUUID();
 const NOTE = randomUUID();
 const PROJECT = randomUUID();
@@ -79,9 +83,20 @@ beforeAll(async () => {
   await q(`insert into users (id, email, name) values ($1,'a@x.test','Ada')`, [
     ADMIN,
   ]);
+  await q(`insert into users (id, email, name) values ($1,'o@x.test','Otto')`, [
+    OTHER,
+  ]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Sales',$3,'{}'::jsonb), ($2,'Builder',$3,'{}'::jsonb)`,
     [W, W2, ADMIN]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Otto''s space',$2,'{}'::jsonb)`,
+    [W3, OTHER]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, title) values ($1,$2,$3,'deal','Otto private deal')`,
+    [SECRET, OTHER, W3]
   );
   await q(
     `insert into entities (id, user_id, workspace_id, type, title) values ($1,$3,$4,'deal','Seed round'), ($2,$3,$4,'note','Kickoff')`,
@@ -244,6 +259,63 @@ describe("surfaces.listAttached: every attached surface across the pod", () => {
     await expect(surfaces(MEMBER).listAttached({})).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
+  });
+
+  it("refuses a cursor it did not give", async () => {
+    await expect(
+      surfaces().listAttached({ cursor: "not-a-cursor" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  // The scope is the caller's spaces (the access layer), not the whole pod:
+  // finding 3dfff220 (no pod-admin read mode yet). Inserted last, so the
+  // tests above see only the four seeded attachments.
+  it("lists only the caller's spaces: another's space is not listed, a name the caller cannot read is null", async () => {
+    const hidden = randomUUID();
+    const unreadable = randomUUID();
+    // In OTHER's space: the admin is not a member, the attachment is not listed.
+    await q(
+      `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
+       values ($1,$2,'entity',$3,'document',$4,'attaches','{"slot":"scope"}'::jsonb,$5, now())`,
+      [hidden, W3, SECRET, PAGE, OTHER]
+    );
+    // In the admin's space, anchored on OTHER's private entity: listed, its
+    // name unreadable, so null (never the private title).
+    await q(
+      `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
+       values ($1,$2,'entity',$3,'document',$4,'attaches','{"slot":"scope"}'::jsonb,$5, now() - interval '1 minute')`,
+      [unreadable, W, SECRET, PAGE, ADMIN]
+    );
+    const page = await surfaces().listAttached({ slot: "scope" });
+    expect(page.rows.map((r) => r.linkId)).toEqual([unreadable]);
+    expect(page.rows[0]).toMatchObject({
+      anchor: { kind: "entity", id: SECRET, title: null, entityKind: null },
+      surface: { id: PAGE, title: "Q4 investor update" },
+    });
+    // Unfiltered too: the scope is the access layer's, not the slot filter.
+    const all = await surfaces().listAttached({ limit: 100 });
+    expect(all.rows.map((r) => r.linkId)).not.toContain(hidden);
+  });
+
+  it("pages two attachments of the same millisecond without a gap", async () => {
+    const [a, b] = [randomUUID(), randomUUID()];
+    // Same millisecond, different microseconds: a Date (ms) cursor would cut
+    // between them and skip b.
+    await q(
+      `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
+       values ($1,$3,'entity',$4,'document',$5,'attaches','{"slot":"tie"}'::jsonb,$6,'2026-01-01T00:00:00.123456Z'),
+              ($2,$3,'entity',$4,'document',$5,'attaches','{"slot":"tie"}'::jsonb,$6,'2026-01-01T00:00:00.123100Z')`,
+      [a, b, W, DEAL, PAGE, ADMIN]
+    );
+    const first = await surfaces().listAttached({ slot: "tie", limit: 1 });
+    expect(first.rows.map((r) => r.linkId)).toEqual([a]);
+    const second = await surfaces().listAttached({
+      slot: "tie",
+      limit: 1,
+      cursor: first.nextCursor,
+    });
+    expect(second.rows.map((r) => r.linkId)).toEqual([b]);
+    expect(second.nextCursor).toBeNull();
   });
 });
 

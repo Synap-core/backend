@@ -270,10 +270,13 @@ export const surfacesRouter = router({
     ),
 
   /**
-   * Every surface attached to an object, across the pod (pod admins only):
-   * one lean keyset page of `attaches` edges, newest first, with the object's
-   * and the surface's names read in one grouped read per table. Pod admin's
-   * Display › Attached surfaces. `forObject` stays the door for ONE object.
+   * Every surface attached to an object in the caller's spaces (pod admins
+   * only): one lean keyset page of `attaches` edges, newest first, with the
+   * object's and the surface's names read in one grouped read per table, all
+   * through the access layer (`scopedDb`): the caller's spaces and pod-wide
+   * rows, not the whole pod (finding 3dfff220: no pod-admin read mode yet).
+   * Pod admin's Display › Attached surfaces. `forObject` stays the door for
+   * ONE object.
    */
   listAttached: podAdminProcedure
     .input(
@@ -286,8 +289,8 @@ export const surfacesRouter = router({
         })
         .optional()
     )
-    .query(({ input }) =>
-      listPodAttachedSurfaces({
+    .query(({ ctx, input }) =>
+      listPodAttachedSurfaces(AccessContext.from(ctx), {
         limit: input?.limit ?? 50,
         cursor: input?.cursor ?? null,
         slot: input?.slot ?? null,

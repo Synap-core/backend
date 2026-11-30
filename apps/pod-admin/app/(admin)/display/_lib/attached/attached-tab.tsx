@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * Display › Attached surfaces: every object across the pod that opens on its
- * own surface (`links` `attaches`), read from `surfaces.listAttached`, ONE
+ * Display › Attached surfaces: every object in the admin's spaces that opens
+ * on its own surface (`links` `attaches`; the access layer's scope, finding
+ * 3dfff220), read from `surfaces.listAttached`, ONE
  * lean keyset page at a time ("Show more" reads the next). Shaping in
  * `attached-model.ts`.
  *
