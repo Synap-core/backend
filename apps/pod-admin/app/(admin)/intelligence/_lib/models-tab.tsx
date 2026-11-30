@@ -5,7 +5,8 @@
  * each opening its page (`/intelligence/providers/[id]`); the flat list of
  * the models apps can choose with the default marked (`aiProviders.selectable`,
  * the resolver apps and the chat turn use); the image and embedding model
- * pickers (`pod_settings.intelligenceDefaults`). The chat and reasoning
+ * pickers (`pod_settings.intelligenceDefaults`); the overrides, which model a
+ * person's or a space's AI runs on (`overrides-section.tsx`). The chat and reasoning
  * defaults are gone (founder, 28 Nov 2026): they are implied by the AI the
  * person runs. Primary: Add provider.
  */
@@ -32,6 +33,7 @@ import {
   providerRowView,
   type SelectableLike,
 } from "./intelligence-model";
+import { OverridesSection } from "./overrides-section";
 import { ProactiveDefaultsSection } from "./proactive-section";
 
 export function ModelsTab() {
@@ -39,6 +41,7 @@ export function ModelsTab() {
     <div className="flex flex-col gap-6">
       <ProvidersCard />
       <SelectableModelsCard />
+      <OverridesSection />
       <ModelPickersCard />
       <ProactiveDefaultsSection />
     </div>

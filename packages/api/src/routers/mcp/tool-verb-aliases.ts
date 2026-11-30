@@ -22,6 +22,7 @@
 export const MCP_TOOL_TEACHING_KEYS: Record<string, string[]> = {
   synap_ask: ["search_unified", "synap_ask"],
   synap_get_entities: ["list_entities", "synap_get_entities"],
+  synap_search_library: ["search_library", "synap_search_library"],
   synap_get_entity: ["get_entity", "synap_get_entity"],
   synap_create_entity: ["entity.create", "create_entity"],
   synap_update_entity: ["entity.update", "update_entity"],

@@ -15,21 +15,18 @@ export const en = {
     "Show all {n, plural, one {# write} other {# writes}}",
   "deferredWrites.unreadable":
     "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Advanced.",
-  "toolRun.heading": "{action} · {tool}",
-  // The title door's own quotes (`vocabulary.title.verbOnly.named`).
-  "move.heading": '{verb} "{name}" to {status}',
   "move.final": "Final",
   "move.label": "Status",
   "session.stage": "Moves to the step",
   "session.completes": "Marks done",
   "session.withdraws": "Withdraws",
   "session.outputs": "Outputs",
-  "session.criteria": "Criteria",
+  "session.criteria": "What counts as done",
   "session.goal": "Files it into the goal",
   "session.progress": "Progress",
   "session.progressValue": "{n}%",
   "session.unchanged":
-    "{n, plural, one {# criterion unchanged} other {# criteria unchanged}}",
+    "{n, plural, one {# check unchanged} other {# checks unchanged}}",
   "session.added": "Added",
   "session.changed": "Changed",
   "session.removed": "Removed",
@@ -86,7 +83,8 @@ export const en = {
   "decide.allowWithoutReviewHint":
     "Its runs stop coming here for review. You can take this back on its tool’s page.",
   "decide.recorded": "Recorded in the",
-  "outcome.approved": "You approved this change: it’s now in your pod.",
+  "decide.recordedMember": "Recorded in Activity.",
+  "outcome.approved": "You approved this change: it’s now in your company.",
   "outcome.auto_approved":
     "This matched an auto-approve rule and is already applied.",
   // One verb with the bar, its sheet and its consequence: reject.
@@ -148,8 +146,36 @@ export const en = {
   "made.title": "What it made",
   "made.showAll":
     "Show all {n, plural, one {# object} other {# objects}} it made",
-  "doc.content": "Content",
   "doc.preview": "Document preview",
+  // The document drawn with its proposed change on it (wave 7, design
+  // fe9803a4 §2.3-§3.4): the frame's corner mark, drift, the live read.
+  "frame.create": "Proposed · New",
+  "frame.replace": "Proposed · New version",
+  "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
+  "frame.drift": "Changed since asked",
+  "doc.loading": "Reading the document…",
+  "doc.hidden":
+    "You can’t open this document, so only the parts this request changes are shown.",
+  "doc.unreadable":
+    "The document couldn’t be read, so only the parts this request changes are shown.",
+  "doc.driftedRegion":
+    "This part no longer reads as it did when it was asked, so it is shown on its own.",
+  "doc.landedHidden":
+    "You can’t open this document now, so this is what was approved.",
+  "doc.landedUnreadable":
+    "The document couldn’t be read as it is now, so this is what was approved.",
+  // The one line a decided document request shows (design §3.4).
+  "decided.approvedByYou": "Approved by you",
+  "decided.approvedBy": "Approved by {who}",
+  "decided.approvedByRule": "Approved by a standing rule",
+  "decided.approved": "Approved",
+  "decided.rejectedByYou": "Rejected by you",
+  "decided.rejectedBy": "Rejected by {who}",
+  "decided.rejected": "Rejected",
+  "decided.undo": "Undo",
+  "decided.undoConfirm":
+    "Undo this change? What it changed goes back to how it was.",
+  "decided.undoKeep": "Keep it",
   "doc.showLess": "Show less",
   "doc.readWhole": "Read the whole document",
   "doc.truncated":
@@ -162,6 +188,14 @@ export const en = {
   "record.removed": "removed",
   "record.stale":
     "Edited since this was proposed — the value before is out of date.",
+  /** An agent's ask to add a duty (`agentDuty/create`), its fields. */
+  "duty.sentence": "What it does",
+  "duty.skills": "Skills it loads",
+  "duty.writeMode": "How its changes land, suggested at approval",
+  "duty.asApproved": "As the person approves it",
+  "duty.worker": "Runs as a worker",
+  "duty.yes": "Yes",
+  "duty.no": "No",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -171,20 +205,18 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Afficher l’écriture} other {Afficher les # écritures}}",
   "deferredWrites.unreadable":
     "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Avancé.",
-  "toolRun.heading": "{action} · {tool}",
-  "move.heading": "{verb} « {name} » vers {status}",
   "move.final": "Final",
   "move.label": "Statut",
   "session.stage": "Passe à l’étape",
   "session.completes": "Marque comme fait",
   "session.withdraws": "Retire",
   "session.outputs": "Livrables",
-  "session.criteria": "Critères",
+  "session.criteria": "Ce qui compte comme fini",
   "session.goal": "La classe dans l’objectif",
   "session.progress": "Avancement",
   "session.progressValue": "{n} %",
   "session.unchanged":
-    "{n, plural, one {# critère inchangé} other {# critères inchangés}}",
+    "{n, plural, one {# contrôle inchangé} other {# contrôles inchangés}}",
   "session.added": "Ajouté",
   "session.changed": "Modifié",
   "session.removed": "Retiré",
@@ -193,7 +225,7 @@ export const fr: Catalog<typeof en> = {
   "toolRun.noArguments": "Il n’envoie aucun argument.",
   "toolRun.details": "Détails",
   "toolRun.edit": "Modifier",
-  "toolRun.undoEdit": "Revenir à la proposition",
+  "toolRun.undoEdit": "Revenir à la demande",
   "toolRun.yourChange": "Votre modification, envoyée à l’approbation",
   "toolRun.proposedAs": "Proposé\u00a0:",
   "toolRun.through": "via {tool}",
@@ -240,8 +272,9 @@ export const fr: Catalog<typeof en> = {
   "decide.allowWithoutReviewHint":
     "Ses lancements ne passeront plus par votre revue. Vous pouvez revenir dessus sur la page de son outil.",
   "decide.recorded": "Enregistré dans",
+  "decide.recordedMember": "Enregistré dans l’Activité.",
   "outcome.approved":
-    "Vous avez approuvé ce changement\u00a0: il est maintenant dans votre pod.",
+    "Vous avez approuvé ce changement\u00a0: il est maintenant dans votre entreprise.",
   "outcome.auto_approved":
     "Cette demande correspondait à une règle d’approbation automatique et est déjà appliquée.",
   "outcome.rejected":
@@ -302,8 +335,34 @@ export const fr: Catalog<typeof en> = {
   "made.title": "Ce qui a été fait",
   "made.showAll":
     "Voir {n, plural, one {l’objet} other {les # objets}} concernés",
-  "doc.content": "Contenu",
   "doc.preview": "Aperçu du document",
+  "frame.create": "Proposé · Nouveau",
+  "frame.replace": "Proposé · Nouvelle version",
+  "frame.update":
+    "Proposé · {n, plural, one {# changement} other {# changements}}",
+  "frame.drift": "Modifié depuis la demande",
+  "doc.loading": "Lecture du document…",
+  "doc.hidden":
+    "Vous ne pouvez pas ouvrir ce document : seules les parties que cette demande modifie sont affichées.",
+  "doc.unreadable":
+    "Le document n’a pas pu être lu : seules les parties que cette demande modifie sont affichées.",
+  "doc.driftedRegion":
+    "Cette partie a changé depuis la demande : elle est affichée à part.",
+  "doc.landedHidden":
+    "Vous ne pouvez pas ouvrir ce document maintenant : voici ce qui a été approuvé.",
+  "doc.landedUnreadable":
+    "Le document n’a pas pu être lu tel qu’il est maintenant : voici ce qui a été approuvé.",
+  "decided.approvedByYou": "Approuvé par vous",
+  "decided.approvedBy": "Approuvé par {who}",
+  "decided.approvedByRule": "Approuvé par une règle permanente",
+  "decided.approved": "Approuvé",
+  "decided.rejectedByYou": "Rejeté par vous",
+  "decided.rejectedBy": "Rejeté par {who}",
+  "decided.rejected": "Rejeté",
+  "decided.undo": "Annuler",
+  "decided.undoConfirm":
+    "Annuler ce changement ? Ce qu’il a modifié revient à l’état d’avant.",
+  "decided.undoKeep": "Le garder",
   "doc.showLess": "Afficher moins",
   "doc.readWhole": "Lire tout le document",
   "doc.truncated":
@@ -315,7 +374,14 @@ export const fr: Catalog<typeof en> = {
   "record.empty": "vide",
   "record.removed": "supprimé",
   "record.stale":
-    "Modifié depuis la proposition — la valeur d’avant n’est plus à jour.",
+    "Modifié depuis la demande — la valeur d’avant n’est plus à jour.",
+  "duty.sentence": "Ce qu’elle fait",
+  "duty.skills": "Compétences chargées",
+  "duty.writeMode": "Comment ses changements arrivent, suggéré à l’approbation",
+  "duty.asApproved": "Comme la personne l’approuve",
+  "duty.worker": "Tourne en tâche de fond",
+  "duty.yes": "Oui",
+  "duty.no": "Non",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */

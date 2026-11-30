@@ -278,6 +278,10 @@
       "types": "./dist/proposals/review-package.d.ts",
       "import": "./dist/proposals/review-package.js"
     },
+    "./proposals/readings": {
+      "types": "./dist/proposals/readings/index.d.ts",
+      "import": "./dist/proposals/readings/index.js"
+    },
     "./text": {
       "types": "./dist/text/index.d.ts",
       "import": "./dist/text/index.js"

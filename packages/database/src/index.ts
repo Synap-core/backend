@@ -119,6 +119,7 @@ export * from "./utils/control-plane-link.js";
 export * from "./utils/onboarding-milestones.js";
 export * from "./utils/is-delegation.js";
 export * from "./utils/agent-turn-overrides.js";
+export * from "./utils/model-overrides.js";
 export * from "./utils/personal-agent-user.js";
 export * from "./utils/workspace-client-projection.js";
 export * from "./utils/workspace-identity.js";
@@ -253,11 +254,24 @@ export {
   resolveDefaultIntelligenceEndpoint,
   type IntelligenceEndpoint,
 } from "./utils/default-intelligence-endpoint.js";
+export { readPodEmbeddingModel } from "./utils/pod-embedding-model.js";
 // Explicit export for ensureDefaultWhiteboard to ensure TypeScript picks it up
 export {
   ensureDefaultWhiteboard,
   type CreateDefaultWhiteboardResult,
 } from "./utils/create-default-whiteboard.js";
+
+// The `library` role (Libraries design b6ad886c): seeded at boot.
+export {
+  ensureLibraryRoleProfile,
+  libraryRoleFieldDefs,
+  LIBRARY_ROLE_SLUG,
+  LIBRARY_ROLE_FIELDS,
+  LIBRARY_STORAGES,
+  LIBRARY_DEFAULT_POD_ENGINE,
+  LIBRARY_ITEM_RELATION,
+  type LibraryStorage,
+} from "./utils/ensure-library-role.js";
 
 // Export ensureSystemProfiles utility
 export {
@@ -284,6 +298,12 @@ export {
   ensureMachineWrittenPropertiesReadOnly,
   type MachineWrittenPropertySlug,
 } from "./utils/machine-written-properties.js";
+// The conversations that worked an entity (migration 0468, server-derived)
+export {
+  WORKED_IN_PROPERTY,
+  WORKED_IN_ALL_PROPERTY,
+  SERVER_DERIVED_PROPERTY_KEYS,
+} from "./utils/worked-in.js";
 // provenance / provider — the `source` split (decision 2026-09-14)
 export { PROVENANCE_VALUES, type Provenance } from "./utils/provenance.js";
 // A person's LinkedIn reach (CRM wave 2, S4a): the system person kind's values.

@@ -158,19 +158,6 @@ export function changedDrafts(
   return out;
 }
 
-/** The call in the review's own read (`review.toolRun`), or `null`. */
-export function reviewToolRun(review: unknown): ProposalToolRun | null {
-  const run =
-    review && typeof review === "object"
-      ? (review as { toolRun?: unknown }).toolRun
-      : undefined;
-  if (!run || typeof run !== "object") return null;
-  const r = run as Partial<ProposalToolRun>;
-  return typeof r.action === "string" && Array.isArray(r.parameters)
-    ? (r as ProposalToolRun)
-    : null;
-}
-
 /** A run's own status words: what the outcome mark already says. */
 const RUN_STATUS_KEYS = new Set(["success", "proposed"]);
 

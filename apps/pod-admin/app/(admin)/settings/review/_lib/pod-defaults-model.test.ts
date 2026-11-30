@@ -9,6 +9,8 @@ import {
   settingState,
   settingsOf,
   parseSetting,
+  choiceState,
+  choicesOf,
 } from "./pod-defaults-model";
 
 const idle = { isPending: false, variables: undefined };
@@ -199,5 +201,71 @@ describe("the floors that still always ask", () => {
         data: undefined,
       })
     ).toHaveLength(4);
+  });
+});
+
+// 0467 (founder, 30 Nov 2026: "mine too, but make it a setting we can
+// update"): which read-only recipes an agent runs without asking.
+describe("a governance choice", () => {
+  const TRUST = "governance.read_recipe_trust";
+  const withChoice = (value: string) => ({
+    ...floorsRead,
+    data: {
+      ...floorsRead.data,
+      choices: [
+        {
+          key: TRUST,
+          value,
+          options: ["official", "official_and_mine"],
+          default: "official",
+        },
+      ],
+    },
+  });
+
+  it("reads the pod's pick, its options and who may change it", () => {
+    expect(choiceState(withChoice("official_and_mine"), TRUST)).toEqual({
+      kind: "ready",
+      value: "official_and_mine",
+      options: ["official", "official_and_mine"],
+      canManage: true,
+      saving: false,
+    });
+    expect(choicesOf(withChoice("official")).map((c) => c.key)).toEqual([
+      TRUST,
+    ]);
+  });
+
+  it("a failed read, or a choice the pod did not answer for, is failed: never its default", () => {
+    expect(
+      choiceState({ isLoading: false, isError: true, data: undefined }, TRUST)
+    ).toEqual({ kind: "failed" });
+    expect(choiceState(floorsRead, TRUST)).toEqual({ kind: "failed" });
+    expect(choicesOf(floorsRead)).toEqual([]);
+    expect(
+      choiceState({ isLoading: true, isError: false, data: undefined }, TRUST)
+    ).toEqual({ kind: "loading" });
+  });
+
+  it("shows the pick while it saves; another setting's save, or an unknown option, does not move it", () => {
+    const read = withChoice("official");
+    expect(
+      choiceState(read, TRUST, {
+        isPending: true,
+        variables: { key: TRUST, value: "official_and_mine" },
+      })
+    ).toMatchObject({ value: "official_and_mine", saving: true });
+    expect(
+      choiceState(read, TRUST, {
+        isPending: true,
+        variables: { key: HOURS, value: 48 },
+      })
+    ).toMatchObject({ value: "official", saving: false });
+    expect(
+      choiceState(read, TRUST, {
+        isPending: true,
+        variables: { key: TRUST, value: "everything" },
+      })
+    ).toMatchObject({ value: "official" });
   });
 });

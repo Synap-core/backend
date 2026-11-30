@@ -50,6 +50,8 @@ import {
   installKind,
   CapabilityComputerSpecSchema,
   placementRefusal,
+  recipeEffect,
+  recipeSchema,
 } from "@synap-core/types/capability-manifest";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
@@ -531,21 +533,45 @@ export interface DefinitionChange {
   same: boolean;
   recipesAdded: string[];
   recipesRemoved: string[];
+  /**
+   * The recipes that run WITHOUT the person's approval after the update and
+   * did not before: new recipes declaring `effect: "read"`, and recipes that
+   * now declare it. Named on the card: approving them is approving that.
+   */
+  recipesNowRead: string[];
 }
 
-/** The recipe names a computer block declares (flat, or under `spec`). */
-function recipeNamesOf(manifest: Record<string, unknown>): string[] {
+/** The raw recipes a computer block declares (flat, or under `spec`). */
+function rawRecipesOf(manifest: Record<string, unknown>): unknown[] {
   const spec =
     manifest.spec && typeof manifest.spec === "object"
       ? (manifest.spec as Record<string, unknown>)
       : manifest;
-  return Array.isArray(spec.recipes)
-    ? spec.recipes
-        .map((r) =>
-          r && typeof r === "object" ? (r as { name?: unknown }).name : null
-        )
-        .filter((n): n is string => typeof n === "string")
-    : [];
+  return Array.isArray(spec.recipes) ? spec.recipes : [];
+}
+
+/** The recipe names a computer block declares (flat, or under `spec`). */
+function recipeNamesOf(manifest: Record<string, unknown>): string[] {
+  return rawRecipesOf(manifest)
+    .map((r) =>
+      r && typeof r === "object" ? (r as { name?: unknown }).name : null
+    )
+    .filter((n): n is string => typeof n === "string");
+}
+
+/**
+ * The recipes a computer block declares as READS (`effect: "read"`), each
+ * checked by the one schema: an agent's run of one may run without asking
+ * (`recipeReadVerdict`), so the install and update cards name them.
+ */
+export function readRecipeNamesOf(manifest: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const raw of rawRecipesOf(manifest)) {
+    const parsed = recipeSchema.safeParse(raw);
+    if (parsed.success && recipeEffect(parsed.data) === "read")
+      out.push(parsed.data.name);
+  }
+  return out;
 }
 
 /**
@@ -559,10 +585,14 @@ export function definitionChange(
 ): DefinitionChange {
   const before = new Set(recipeNamesOf(approved));
   const after = new Set(recipeNamesOf(current));
+  const readBefore = new Set(readRecipeNamesOf(approved));
   return {
     same: deepEqual(approved, current),
     recipesAdded: [...after].filter((n) => !before.has(n)),
     recipesRemoved: [...before].filter((n) => !after.has(n)),
+    recipesNowRead: readRecipeNamesOf(current).filter(
+      (n) => !readBefore.has(n)
+    ),
   };
 }
 

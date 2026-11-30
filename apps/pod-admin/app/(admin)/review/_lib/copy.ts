@@ -30,16 +30,16 @@ export const en = {
   "always.doneHint": "Take it back in Review settings.",
   "always.failed": "The rule wasn’t saved",
   // What each package asks of the person: the line under its name.
-  "package.ask.questions": "an agent waits on your answer",
+  "package.ask.questions": "an AI waits on your answer",
   "package.ask.access": "who may act or see · one at a time",
   "package.ask.releases": "go or no-go on a deploy",
   "package.ask.how-things-work":
-    "rules and playbooks agents follow · read each",
+    "rules and processes your AIs follow · read each",
   "package.ask.data-changes": "changes to your records",
-  "package.ask.hand-offs": "work handed to an agent",
+  "package.ask.hand-offs": "work handed to an AI",
   "package.ask.knowledge":
-    "what agents learned · skim, keep, reject the odd one",
-  "package.ask.bookkeeping": "agents’ notes on their own sessions",
+    "what your AIs learned · skim, keep, reject the odd one",
+  "package.ask.bookkeeping": "your AIs’ notes on their own jobs",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -64,14 +64,14 @@ export const fr: Catalog<typeof en> = {
   "always.thisAgent": "Cette IA",
   "always.doneHint": "Vous pouvez le retirer dans les réglages des demandes.",
   "always.failed": "La règle n’a pas été enregistrée",
-  "package.ask.questions": "un agent attend votre réponse",
+  "package.ask.questions": "une IA attend votre réponse",
   "package.ask.access": "qui peut agir ou voir · une par une",
   "package.ask.releases": "feu vert ou non pour un déploiement",
   "package.ask.how-things-work":
-    "les règles et procédures que suivent les agents · à lire une par une",
+    "les règles et procédures que suivent vos IA · à lire une par une",
   "package.ask.data-changes": "des changements dans vos fiches",
-  "package.ask.hand-offs": "du travail confié à un agent",
+  "package.ask.hand-offs": "du travail confié à une IA",
   "package.ask.knowledge":
-    "ce que les agents ont appris · parcourez, gardez, rejetez l’intrus",
-  "package.ask.bookkeeping": "les notes des agents sur leurs propres sessions",
+    "ce que vos IA ont appris · parcourez, gardez, rejetez l’intrus",
+  "package.ask.bookkeeping": "les notes de vos IA sur leurs propres travaux",
 };

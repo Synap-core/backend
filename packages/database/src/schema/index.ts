@@ -115,6 +115,9 @@ export * from "./agent-configs.js";
 // Agent Templates (0404): AI programs installed by the catalog kind `agent`
 export * from "./agent-templates.js";
 
+// Agent Duties (0469): what an agent is for, chosen from a catalog
+export * from "./agent-duties.js";
+
 // NEW: MCP Servers (workspace-level Model Context Protocol server registry)
 export * from "./mcp-servers.js";
 

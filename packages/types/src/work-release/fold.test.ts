@@ -213,6 +213,26 @@ describe("the snapshot contract (`dev.repo_snapshot`)", () => {
     };
     expect(repoSnapshotEventSchema.safeParse(badHealth).success).toBe(false);
   });
+
+  it("live.notLive: the commits the live build lacks, as shas, at most 300", () => {
+    const withList = (notLive: unknown) => ({
+      ...backend(),
+      live: { ...backend().live, notLive },
+    });
+    const ok = withList(["0671cd7d168f", SHA(2)]);
+    expect(repoSnapshotEventSchema.safeParse(ok).success).toBe(true);
+    expect(repoSnapshotEventSchema.parse(ok).live?.notLive).toEqual([
+      "0671cd7d168f",
+      SHA(2),
+    ]);
+    expect(repoSnapshotEventSchema.safeParse(withList(["main"])).success).toBe(
+      false
+    );
+    expect(
+      repoSnapshotEventSchema.safeParse(withList(Array(301).fill(SHA(3))))
+        .success
+    ).toBe(false);
+  });
 });
 
 describe("stage, verdict, fold — the rows each wrong rule would get wrong", () => {
@@ -368,6 +388,43 @@ describe("one PR fact model: the recorded facts over the snapshot", () => {
       repo: BE,
       number: 363,
     });
+  });
+
+  it("an on_main row carries the merge's liveOnPod as recorded (true, false, null), absent when none", () => {
+    const merged = (
+      at: string,
+      liveOnPod: boolean | null
+    ): PullRequestStateFacts => ({
+      state: "merged",
+      intoDefault: true,
+      liveOnPod,
+      at,
+    });
+    const read = foldWorkRelease(TONIGHT(), [], [], {
+      now: NOW,
+      pullRequests: facts([
+        // an open PR of the snapshot that merged, live on this pod
+        [BE, 363, merged(min(1), true)],
+        // merged today (snapshot's mergedToday), not in the running build yet
+        [BE, 329, merged(min(120), false)],
+        [BE, 274, { ...merged(min(1), null), liveOnPodUnknown: "no_measure" }],
+      ]),
+    });
+    expect(prOf(read, BE, 363)).toMatchObject({
+      stage: "on_main",
+      liveOnPod: true,
+    });
+    expect(prOf(read, BE, 329)).toMatchObject({
+      stage: "on_main",
+      liveOnPod: false,
+    });
+    expect(prOf(read, BE, 274).liveOnPod).toBeNull();
+    // "not known" carries why, for the board to say it
+    expect(prOf(read, BE, 274).liveOnPodUnknown).toBe("no_measure");
+    expect(prOf(read, BE, 363)).not.toHaveProperty("liveOnPodUnknown");
+    // no recorded mark: nothing drawn, never a guessed false
+    const bare = foldWorkRelease(TONIGHT(), [], [], { now: NOW });
+    expect(prOf(bare, BE, 329)).not.toHaveProperty("liveOnPod");
   });
 
   it("closed, or merged into another branch: off the board", () => {

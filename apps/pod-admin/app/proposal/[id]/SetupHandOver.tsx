@@ -12,7 +12,10 @@
  * and the page they start on, from the manifest's `obtain`), and the
  * hand-over itself: one of the person's saved vault keys, a NEW key typed
  * masked (the pod saves it in the vault first and keeps only its pointer),
- * or a plain value. A required connection says the pod's own next step.
+ * or a plain value. A required connection says the pod's own next step,
+ * and a provider account is connected right here (lane A3: the same
+ * `ProviderConnectSection` as the capability page); once it reads connected,
+ * the setup is read again and Approve stops waiting.
  * "Hand it over" sends `proposals.repair` with `setup`; the pod writes ONE
  * revision carrying refs only and answers its number, which the host
  * approves with (`FailedApproval`) or reads again (a pending one).
@@ -49,6 +52,10 @@ import {
   setupRows,
   type SetupRowView,
 } from "./proposal-setup-model";
+import {
+  ProviderConnectSection,
+  useProviderConnect,
+} from "../../_lib/connect/provider-connect";
 
 type Mode = "existing" | "new" | "value";
 
@@ -219,6 +226,16 @@ export function SetupHandOver({
       });
     },
   });
+  // A provider account to connect, read before any early return (a hook).
+  const connectBlock = proposalSetupBlock(options.data?.setup);
+  const providerConnect = useProviderConnect(
+    connectBlock?.kind === "connect" ? connectBlock.provider : null,
+    {
+      cardState: connectBlock?.kind === "connect" ? connectBlock.state : null,
+      // Connected (or disconnected): the pod's setup says what still holds.
+      onChange: () => void utils.proposals.invalidate(),
+    }
+  );
 
   if (options.isError) {
     return (
@@ -286,7 +303,13 @@ export function SetupHandOver({
       <span className="text-[13px] font-medium text-foreground/80">
         {t("story.needs")}
       </span>
-      {block?.kind === "connect" && (
+      {block?.kind === "connect" && providerConnect && (
+        <div data-setup-connect="" className="flex flex-col gap-2">
+          <p className="text-[13.5px]">{block.hint}</p>
+          <ProviderConnectSection connect={providerConnect} withAction />
+        </div>
+      )}
+      {block?.kind === "connect" && !providerConnect && (
         <p
           data-setup-connect=""
           className="flex flex-wrap items-center gap-2 text-[13.5px]"

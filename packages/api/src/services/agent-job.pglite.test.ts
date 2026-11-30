@@ -1,8 +1,11 @@
 /**
- * The Job door (0395, plan "Computer once, agents inside" §10 test 8) on
- * PGlite with 0395's unique index: it sets an agent's job, name and (for an
- * agent made before seats) its OS user IN PLACE — same id, same key — refuses
- * a combination another agent holds, refuses moving a seated agent to another
+ * The Duty door (0395, plan "Computer once, agents inside" §10 test 8;
+ * duties, 30 Nov 2026) on PGlite with 0395's unique index and 0469's duty
+ * catalog: it sets an agent's duty and (for an agent made before seats) its
+ * OS user IN PLACE — same id, same key, SAME NAME (a duty never renames) —
+ * attaches the duty's skills as its `duty` preset, accepts only a duty the
+ * pod lists (D5: anything else is refused with the list), refuses a
+ * combination another agent holds, refuses moving a seated agent to another
  * OS user, and refuses every key (person-only, signed in).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -48,6 +51,10 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { setAgentJob } from "./agent-job.js";
+import {
+  officialAgentDutiesSeedSql,
+  podDutySql,
+} from "../__tests__/agent-duties-seed.js";
 
 const HUMAN = "human-job";
 const OTHER = "human-job-other";
@@ -110,6 +117,10 @@ beforeAll(async () => {
     );
     if (index) await h.client!.exec(index[0]);
   }
+  // The catalog: the official duties, and the dev worker's value as 0469
+  // backfills it (a pod-local duty, same slug).
+  await h.client!.exec(officialAgentDutiesSeedSql());
+  await h.client!.exec(podDutySql("dev-worker", "Dev worker"));
   for (const id of [HUMAN, OTHER])
     await q(
       `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
@@ -134,26 +145,40 @@ beforeAll(async () => {
   );
 }, 120_000);
 
-describe("the Job door", () => {
-  it("sets the job, name and seat of an agent made before seats — in place, keys kept", async () => {
+const dutyPreset = async (id: string) =>
+  q<{ preset_label: string; skill_slugs: string[] }>(
+    `select preset_label, skill_slugs from agent_configs where user_id = $1 and preset_key = 'duty'`,
+    [id]
+  );
+
+describe("the Duty door", () => {
+  it("sets the duty and seat of an agent made before seats — in place, keys kept, name kept", async () => {
     const res = await setAgentJob({
       callerId: HUMAN,
       agentUserId: CRM,
       role: "crm-worker",
-      label: "CRM worker",
       seat: "antoine",
     });
     expect(res).toEqual({
       agentUserId: CRM,
       role: "crm-worker",
-      name: "CRM worker",
+      duty: { slug: "crm-worker", label: "CRM keeper" },
+      name: "Claude Code",
       seat: "antoine",
     });
+    // A duty never renames the agent (founder, 30 Nov 2026).
     expect(await agentRow(CRM)).toEqual({
-      name: "CRM worker",
+      name: "Claude Code",
       agent_role: "crm-worker",
       host_seat: "antoine",
     });
+    // Its skills ride with it.
+    expect(await dutyPreset(CRM)).toEqual([
+      {
+        preset_label: "From the CRM keeper duty",
+        skill_slugs: ["system/synap/crm", "system/synap/multi-entity-capture"],
+      },
+    ]);
     const keys = await q<{ revoked_at: Date | null }>(
       `select revoked_at from api_keys where user_id = $1`,
       [CRM]
@@ -167,7 +192,6 @@ describe("the Job door", () => {
         callerId: HUMAN,
         agentUserId: CRM,
         role: "dev-worker",
-        label: "Dev worker",
       })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect((await agentRow(CRM)).agent_role).toBe("crm-worker");
@@ -185,13 +209,38 @@ describe("the Job door", () => {
     expect((await agentRow(DEV)).host_seat).toBe("antoine");
   });
 
-  it("refuses a job that is not a slug, and someone else's agent", async () => {
+  it("refuses a duty the pod does not list, with the list (D5), and someone else's agent", async () => {
+    for (const role of ["Dev Worker!", "sound-mixer", "CRM keeper"]) {
+      const err = await setAgentJob({
+        callerId: HUMAN,
+        agentUserId: DEV,
+        role,
+      }).catch((e: unknown) => e);
+      expect(err).toMatchObject({
+        code: "BAD_REQUEST",
+        cause: { reasonCode: "UNKNOWN_AGENT_DUTY" },
+      });
+      expect((err as Error).message).toContain("is not a duty on this pod");
+      expect((err as Error).message).toContain("reviewer (Reviewer)");
+    }
+    expect((await agentRow(DEV)).agent_role).toBe("dev-worker");
     await expect(
-      setAgentJob({ callerId: HUMAN, agentUserId: DEV, role: "Dev Worker!" })
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await expect(
-      setAgentJob({ callerId: OTHER, agentUserId: DEV, role: "x" })
+      setAgentJob({ callerId: OTHER, agentUserId: DEV, role: "reviewer" })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("General clears the duty and its skills; the name stays", async () => {
+    const res = await setAgentJob({
+      callerId: HUMAN,
+      agentUserId: CRM,
+      role: null,
+    });
+    expect(res).toMatchObject({ role: null, duty: null, name: "Claude Code" });
+    expect(await agentRow(CRM)).toMatchObject({
+      name: "Claude Code",
+      agent_role: null,
+    });
+    expect(await dutyPreset(CRM)).toEqual([]);
   });
 
   it("refuses every key: an agent's key, a computer key, a person's own key", async () => {

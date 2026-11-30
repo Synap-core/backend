@@ -61,7 +61,6 @@ describe("pod-local playbook refs", () => {
         executor: "is-agent",
         inputStrategy: null,
         channelSpec: null,
-        schedule: null,
         subjectProfile: podLocal.subjectProfile,
         status: "active",
         scope: null,
@@ -81,9 +80,9 @@ describe("pod-local playbook refs", () => {
     expect(out.subjectProfile).toEqual({ profileSlug: "app" });
     // What this pod's runs taught stays on the pod; the rest of the bag travels.
     expect(out.metadata).toEqual({ proposeOnly: true });
-    // What a package door then reads of it passes (the row's null schedule
-    // and channel are the exporter's own business, not this check's).
-    const { schedule: _s, channelSpec: _c, ...portable } = out;
+    // What a package door then reads of it passes (the row's null channel is
+    // the exporter's own business, not this check's).
+    const { channelSpec: _c, ...portable } = out;
     expect(packagePlaybookDefinitionSchema.safeParse(portable).success).toBe(
       true
     );
