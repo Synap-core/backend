@@ -29,6 +29,7 @@ import {
   verdictLabel,
   writePatternTitle,
   POD_SWITCH_WORDS,
+  podChoiceWords,
   podSettingWords,
   podSwitchWords,
 } from "./index.js";
@@ -341,5 +342,26 @@ describe("POD_SWITCH_WORDS — one catalog for every switch, en and fr", () => {
     expect(unknown.label).toBe("Some new limit");
     expect(unknown.line).toBeNull();
     expect(unknown.value(3)).toBe("3");
+  });
+
+  it("a governance choice has its words in both languages; an unknown one humanizes", () => {
+    const en = podChoiceWords("governance.read_recipe_trust");
+    expect(en.label).toBe("Read-only recipes that run without asking");
+    expect(en.option("official").label).toBe("Official Synap recipes only");
+    expect(en.option("official_and_mine").label).toBe(
+      "Official, and recipes from my sources and my own"
+    );
+    expect(en.option("official_and_mine").line).toMatch(
+      /never approved still asks/
+    );
+    const fr = podChoiceWords("governance.read_recipe_trust", "fr");
+    expect(fr.option("official").label).toBe(
+      "Recettes officielles Synap uniquement"
+    );
+    // A value the pod adds later never leaks as a raw token.
+    expect(en.option("every_source").label).toBe("Every source");
+    const unknown = podChoiceWords("governance.some_new_choice");
+    expect(unknown.label).toBe("Some new choice");
+    expect(unknown.option("a_b").label).toBe("A b");
   });
 });

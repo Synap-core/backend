@@ -366,6 +366,17 @@ export const LINKEDIN_ACTIONS_DAILY_LIMIT = 50;
 export const DEFAULT_COMPUTE_SPEND_DAILY_CEILING_CENTS: number | null = null;
 
 /**
+ * How many of ONE agent's read-only recipe runs (`effect: "read"`, run
+ * without the person's approval) may wait or run at once for one person
+ * (0467). Past it, the agent's next run asks, as every run did before reads
+ * ran freely: nothing else stops a looping agent from queueing hundreds of
+ * runs on a computer. The default of the `read_recipe_open_runs` axis
+ * (founder, 30 Nov 2026: "Make it a real setting"); a row sets another value
+ * per agent, per space or pod-wide.
+ */
+export const READ_RECIPE_OPEN_RUNS_DEFAULT = 5;
+
+/**
  * THE CAPS FOLD (agent routing W1c, 0330): the fallback value of every
  * `governance_ceilings` axis, in ONE table. A stored row overrides it for its
  * (subject, principal, scope); `resolveCeiling` (@synap/database) is the one
@@ -387,6 +398,7 @@ export const CEILING_DEFAULTS = {
   linkedin_actions_daily: LINKEDIN_ACTIONS_DAILY_LIMIT,
   /** No ceiling by default: opt-in per pod (a stored row). */
   compute_spend_daily_cents: DEFAULT_COMPUTE_SPEND_DAILY_CEILING_CENTS,
+  read_recipe_open_runs: READ_RECIPE_OPEN_RUNS_DEFAULT,
 } as const;
 
 /**

@@ -185,11 +185,11 @@ describe("an open ask", () => {
     expect(text(html)).toMatch(/Question from Launch plan\s+·\s+\S/);
   });
 
-  it("is a labelled, polite region and drops 'Message the agent' (the session page keeps it)", () => {
+  it("is a labelled, polite region and drops 'Message the AI' (the session page keeps it)", () => {
     const { html } = draw(openRead());
     expect(html).toContain('aria-label="Question waiting for your answer"');
     expect(html).toContain('aria-live="polite"');
-    expect(text(html)).not.toContain("Message the agent");
+    expect(text(html)).not.toContain("Message the AI");
     expect(text(html)).toContain("Your answer");
   });
 
@@ -241,7 +241,7 @@ describe("an open ask", () => {
       />
     );
     expect(answered()).toBe(1);
-    expect(text(html)).toContain("Message the agent");
+    expect(text(html)).toContain("Message the AI");
   });
 
   it("each way the shared card settles passes its kind (attest, hand-back, refusal, answer)", () => {

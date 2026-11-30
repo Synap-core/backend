@@ -87,6 +87,38 @@ describe("sessionUpdateView", () => {
     ).toEqual(["Pull request"]);
   });
 
+  it("the step and outputs read by the names the session declares (`sessionStage`, `sessionOutputs`)", () => {
+    const v = sessionUpdateView(
+      {
+        currentStage: "pr-opened",
+        completeOutput: "pull-request",
+        retireOutput: "screenshots",
+      },
+      null,
+      {
+        stage: { key: "pr-opened", label: "PR opened and gated" },
+        outputs: [
+          { key: "pull-request", label: "Pull request on backend" },
+          { key: "screenshots", label: "Screenshots of the page" },
+        ],
+      }
+    )!;
+    expect(v.stage).toBe("PR opened and gated");
+    expect(v.completes).toEqual(["Pull request on backend"]);
+    expect(v.withdraws).toEqual(["Screenshots of the page"]);
+  });
+
+  it("no declared name (an older pod, an unreadable session): the key's words", () => {
+    const v = sessionUpdateView(
+      { currentStage: "pr-opened", completeOutput: "pull-request" },
+      null,
+      // A name for ANOTHER key never names this one.
+      { stage: { key: "review", label: "Review" }, outputs: [] }
+    )!;
+    expect(v.stage).toBe("Pr opened");
+    expect(v.completes).toEqual(["Pull request"]);
+  });
+
   it("a patch that restates every criterion still owns them: no raw array falls through", () => {
     const v = sessionUpdateView(
       { criteria: [C("a", "One")] },

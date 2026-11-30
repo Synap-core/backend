@@ -328,7 +328,8 @@ export async function readWorkRelease(
       return await readPullRequestStates(
         snapshotPullRequests(snapshots),
         reader,
-        database
+        database,
+        { now }
       );
     } catch (err) {
       logger.error({ err }, "work-release: the PR facts read failed");

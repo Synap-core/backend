@@ -243,6 +243,9 @@ export {
   notifyFactorChanged,
 } from "./services/presence/factors.js";
 export { redeemPasskeyChangeGrant } from "./services/presence/passkey-change.js";
+// Provider account access (contract b64cc9f4): the person hears that the
+// pod's federation issuer asked for a one-time password link.
+export { notifyProviderAccountLink } from "./notifications/provider-account-link-notice.js";
 // New recovery codes (`/api/account-recovery/codes`) are a new proof factor:
 // a person who holds one proves presence through the same gate.
 export { assertPresenceForRequest } from "./services/presence/gate.js";

@@ -21,6 +21,7 @@ import {
   mergeableFrom,
   mergedTodayFrom,
   podSessionFromBody,
+  liveCompareOf,
   readLive,
   snapshotObservation,
   startOfDayMs,
@@ -529,24 +530,26 @@ test("readLive reads the control plane and IS /health: sha + behindBy, unknown -
     urls.push(url);
     return { status: "healthy", buildSha };
   };
-  const behind = async (repo, sha) => (sha === SHA ? 4 : 99);
+  const behind = async (repo, sha) =>
+    sha === SHA ? { behindBy: 4, notLive: ["aaaaaaaaaaaa"] } : { behindBy: 99 };
 
   const live = await readLive(CP, {
     getJson: health(SHA.toUpperCase()),
-    commitsBehind: behind,
+    compareWithMain: behind,
   });
   assert.deepEqual(live, {
     kind: "site",
     sha: SHA,
     label: "control plane",
     behindBy: 4,
+    notLive: ["aaaaaaaaaaaa"],
   });
   assert.equal(urls[0], "https://api.synap.live/health");
 
   for (const bad of ["unknown", "", "  ", "v1.2.3", "dev", undefined, 42]) {
     const l = await readLive(CP, {
       getJson: health(bad),
-      commitsBehind: behind,
+      compareWithMain: behind,
     });
     assert.equal(l.sha, null, `buildSha ${JSON.stringify(bad)}`);
     assert.equal(l.behindBy, null);
@@ -556,7 +559,7 @@ test("readLive reads the control plane and IS /health: sha + behindBy, unknown -
   delete process.env.SNAPSHOT_IS_HEALTH_URL;
   const before = urls.length;
   assert.equal(
-    await readLive(IS, { getJson: health(SHA), commitsBehind: behind }),
+    await readLive(IS, { getJson: health(SHA), compareWithMain: behind }),
     null
   );
   assert.equal(urls.length, before, "no request without a configured URL");
@@ -564,7 +567,7 @@ test("readLive reads the control plane and IS /health: sha + behindBy, unknown -
   try {
     const is = await readLive(IS, {
       getJson: health(SHA),
-      commitsBehind: behind,
+      compareWithMain: behind,
     });
     assert.equal(is.kind, "site");
     assert.equal(is.sha, SHA);
@@ -573,7 +576,7 @@ test("readLive reads the control plane and IS /health: sha + behindBy, unknown -
       (
         await readLive(IS, {
           getJson: health("unknown"),
-          commitsBehind: behind,
+          compareWithMain: behind,
         })
       ).sha,
       null
@@ -585,7 +588,7 @@ test("readLive reads the control plane and IS /health: sha + behindBy, unknown -
   // the pod's own health goes through the same hex check
   const pod = await readLive("Synap-core/backend", {
     getJson: health("unknown"),
-    commitsBehind: behind,
+    compareWithMain: behind,
   });
   assert.deepEqual(pod, {
     kind: "pod",
@@ -599,8 +602,30 @@ test("readLive reads the control plane and IS /health: sha + behindBy, unknown -
       getJson: async () => {
         throw new Error("HTTP 502");
       },
-      commitsBehind: behind,
+      compareWithMain: behind,
     }),
     /502/
   );
+});
+
+test("liveCompareOf: notLive only when the compare listed EVERY commit the live build lacks", () => {
+  const sha = (n) => n.toString(16).padStart(40, "A");
+  // complete: every commit listed, kept as lowercase 12-character prefixes
+  assert.deepEqual(liveCompareOf(2, [sha(1), sha(2)]), {
+    behindBy: 2,
+    notLive: [
+      sha(1).slice(0, 12).toLowerCase(),
+      sha(2).slice(0, 12).toLowerCase(),
+    ],
+  });
+  // up to date: an empty list is a complete list (nothing missing)
+  assert.deepEqual(liveCompareOf(0, []), { behindBy: 0, notLive: [] });
+  // cut short (GitHub listed fewer than ahead_by): no list, never a partial one
+  assert.deepEqual(liveCompareOf(3, [sha(1), sha(2)]), { behindBy: 3 });
+  // past the schema's bound (300): no list
+  const many = Array.from({ length: 301 }, (_, i) => sha(i + 1));
+  assert.deepEqual(liveCompareOf(301, many), { behindBy: 301 });
+  // unreadable count: unknown, not zero
+  assert.deepEqual(liveCompareOf(Number.NaN, []), { behindBy: null });
+  assert.deepEqual(liveCompareOf(null, []), { behindBy: null });
 });

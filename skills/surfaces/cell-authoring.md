@@ -243,7 +243,7 @@ A view per type of work (its state and plan, the work running now, what finished
 
 #### Open an object from an HTML page
 
-A page knows no address: no pod URL reaches the frame. To open a session, an entity, a document, a playbook, a goal (`track`) or a proposal, ask the host by kind and id; it opens the object where it opens everywhere (the console's page, the app's route). Nothing comes back. Call it from a click: without one the host may ignore it.
+A page knows no address: no pod URL reaches the frame. To open a session, an entity, a document, a saved view, a playbook, a goal (`track`) or a proposal, ask the host by kind and id; it opens the object where it opens everywhere (the console's page, the app's route). Nothing comes back. Call it from a click: without one the host may ignore it.
 
 ```html
 <button id="open">Open the session</button>

@@ -66,21 +66,24 @@ export function InDecisionBar({ children }: { children: ReactNode }) {
 export function RecordedInAuditLog() {
   const role = useConsoleRole();
   const audit = navItem("audit");
-  const log =
-    role === "admin" ? (
-      <a
-        href={audit.href}
-        className="underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground/70"
-      >
-        {audit.label}
-      </a>
-    ) : (
-      audit.label
-    );
   const t = proposalPageT();
+  // A member has no door to the admin-only Audit log, and "Audit log" is not
+  // their word: they read that the decision is in "Activity", as plain text.
   return (
     <span data-recorded-in="audit" className="text-[12px] text-foreground/70">
-      {t("decide.recorded")} {log}
+      {role === "admin" ? (
+        <>
+          {t("decide.recorded")}{" "}
+          <a
+            href={audit.href}
+            className="underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground/70"
+          >
+            {audit.label}
+          </a>
+        </>
+      ) : (
+        t("decide.recordedMember")
+      )}
     </span>
   );
 }

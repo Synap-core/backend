@@ -15,6 +15,11 @@
  *   - its owner, signed in, moves it from one computer to another (its OS
  *     user stays behind), and a move onto where it already runs writes
  *     nothing;
+ *   - a held place (TAKEN) has a way out that keeps the agent: its owner
+ *     gives it a job with the move, in one write (same id; a job another
+ *     agent holds there is still refused, and nothing is written), and the
+ *     refusal says what frees a place (a job, or removing one), never
+ *     "retire"; the move's list names who holds its place on each computer;
  *   - through the doors: `POST /computers/me/agents/move` with the
  *     computer's own key (any other key is NOT_A_COMPUTER), and
  *     `agentUsers.move`, which every key is refused.
@@ -93,6 +98,12 @@ const CURSOR_ON_MAC = "agent-move-cursor-mac";
 const VIA_ACCOUNT = "agent-move-account";
 /** The other person's agent on no computer. */
 const THEIRS = "agent-move-theirs";
+/** An OpenCode on no computer (the founder's case: its Mac place is held). */
+const OPEN = "agent-move-opencode";
+/** Holds the Mac's plain OpenCode place. */
+const OPEN_ON_MAC = "agent-move-opencode-mac";
+/** Holds the Mac's OpenCode "crm-worker" place. */
+const OPEN_CRM_ON_MAC = "agent-move-opencode-crm-mac";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MIGRATION = join(
@@ -109,6 +120,14 @@ const hostOf = async (id: string) =>
       `select host_user_id, host_seat from users where id = $1`,
       [id]
     )
+  )[0]!;
+const jobOf = async (id: string) =>
+  (
+    await q<{
+      host_user_id: string | null;
+      agent_role: string | null;
+      name: string | null;
+    }>(`select host_user_id, agent_role, name from users where id = $1`, [id])
   )[0]!;
 
 async function addKey(userId: string, origin: string | null = null) {
@@ -156,13 +175,14 @@ beforeAll(async () => {
     name: string,
     agentType: string,
     host: string | null = null,
-    seat: string | null = null
+    seat: string | null = null,
+    role: string | null = null
   ) =>
     q(
       `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id, host_seat,
-         email_verified, timezone, locale, is_personal_agent, created_at, updated_at)
-       values ($1, $1 || '@x', $2, 'agent', $3, $4, $5, $6, true, 'UTC', 'en', false, now(), now())`,
-      [id, name, agentType, owner, host, seat]
+         agent_role, email_verified, timezone, locale, is_personal_agent, created_at, updated_at)
+       values ($1, $1 || '@x', $2, 'agent', $3, $4, $5, $6, $7, true, 'UTC', 'en', false, now(), now())`,
+      [id, name, agentType, owner, host, seat, role]
     );
   await agent(DEVBOX, PERSON, "devbox", "machine");
   await agent(MAC, PERSON, "MacBook-Pro", "machine");
@@ -173,6 +193,17 @@ beforeAll(async () => {
   await agent(CURSOR_ON_MAC, PERSON, "Cursor", "cursor", MAC, "antoine");
   await agent(VIA_ACCOUNT, PERSON, "Claude", "claude-ai");
   await agent(THEIRS, OTHER, "Their Claude Code", "claude-code");
+  await agent(OPEN, PERSON, "OpenCode (old)", "opencode");
+  await agent(OPEN_ON_MAC, PERSON, "OpenCode", "opencode", MAC);
+  await agent(
+    OPEN_CRM_ON_MAC,
+    PERSON,
+    "CRM worker",
+    "opencode",
+    MAC,
+    null,
+    "crm-worker"
+  );
   await addKey(VIA_ACCOUNT, "synap-account");
 
   // Devbox may read entities only; the agent's key was minted wide open.
@@ -325,7 +356,7 @@ describe("moving an agent onto a computer", () => {
     });
     expect(targets).toEqual({
       current: { id: MAC, name: "MacBook-Pro" },
-      computers: [{ id: DEVBOX, name: "devbox" }],
+      computers: [{ id: DEVBOX, name: "devbox", holder: null }],
     });
     expect(
       await agentMoveTargets({ callerId: ADMIN, agentUserId: CURSOR_ON_MAC })
@@ -333,6 +364,113 @@ describe("moving an agent onto a computer", () => {
     expect(
       await agentMoveTargets({ callerId: OTHER, agentUserId: CURSOR_ON_MAC })
     ).toBeNull();
+  });
+});
+
+// The founder's dead end (29 Nov 2026): a computer-less agent whose place on
+// the Mac another agent of its engine holds. "Retire it" freed nothing (a
+// disconnected or paused agent keeps its row, so its place), and the agent
+// had no Job section to take a job before moving.
+describe("a held place: a job is the way out", () => {
+  it("the move's list names who holds its place on each computer", async () => {
+    expect(
+      await agentMoveTargets({ callerId: PERSON, agentUserId: OPEN })
+    ).toEqual({
+      current: null,
+      computers: [
+        { id: DEVBOX, name: "devbox", holder: null },
+        {
+          id: MAC,
+          name: "MacBook-Pro",
+          holder: { id: OPEN_ON_MAC, name: "OpenCode" },
+        },
+      ],
+    });
+  });
+
+  it("the refusal says what frees the place, never 'retire'", async () => {
+    const res = await moveAgentToComputer({
+      machineUserId: MAC,
+      agentUserId: OPEN,
+      door: { kind: "person", callerId: PERSON },
+    });
+    expect(res).toMatchObject({
+      ok: false,
+      code: "TAKEN",
+      holder: { agentUserId: OPEN_ON_MAC, name: "OpenCode" },
+    });
+    const message = res.ok ? "" : res.message;
+    expect(message).toContain("give one of them a job");
+    expect(message).toContain("a job keeps the same agent and key");
+    expect(message).toContain("does not free its place");
+    expect(message).not.toMatch(/retire/i);
+  });
+
+  it("a job another agent holds there is still refused, and nothing is written", async () => {
+    const res = await moveAgentToComputer({
+      machineUserId: MAC,
+      agentUserId: OPEN,
+      door: { kind: "person", callerId: PERSON },
+      job: { role: "crm-worker", label: "CRM worker" },
+    });
+    expect(res).toMatchObject({
+      ok: false,
+      code: "TAKEN",
+      holder: { agentUserId: OPEN_CRM_ON_MAC },
+    });
+    expect(res.ok ? "" : res.message).toContain("already has this job");
+    expect(await jobOf(OPEN)).toEqual({
+      host_user_id: null,
+      agent_role: null,
+      name: "OpenCode (old)",
+    });
+  });
+
+  it("only its owner gives it a job: a pod admin and the computer's key are refused", async () => {
+    for (const door of [
+      { kind: "person", callerId: ADMIN },
+      { kind: "computer" },
+    ] as const)
+      expect(
+        await moveAgentToComputer({
+          machineUserId: MAC,
+          agentUserId: OPEN,
+          door,
+          job: { role: "reviewer" },
+        })
+      ).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+    expect(await jobOf(OPEN)).toEqual({
+      host_user_id: null,
+      agent_role: null,
+      name: "OpenCode (old)",
+    });
+  });
+
+  it("its owner gives it a job and moves it in one write: the SAME agent", async () => {
+    const res = await moveAgentToComputer({
+      machineUserId: MAC,
+      agentUserId: OPEN,
+      door: { kind: "person", callerId: PERSON },
+      job: { role: "reviewer", label: "Reviewer" },
+    });
+    expect(res).toMatchObject({
+      ok: true,
+      agentUserId: OPEN,
+      machineUserId: MAC,
+      fromMachineUserId: null,
+      moved: true,
+    });
+    expect(await jobOf(OPEN)).toEqual({
+      host_user_id: MAC,
+      agent_role: "reviewer",
+      name: "Reviewer",
+    });
+    // The holder is untouched.
+    expect(await jobOf(OPEN_ON_MAC)).toEqual({
+      host_user_id: MAC,
+      agent_role: null,
+      name: "OpenCode",
+    });
   });
 });
 
@@ -426,6 +564,14 @@ describe("the doors", () => {
       } as never);
       await expect(
         caller.move({ agentUserId: randomUUID(), computerId: randomUUID() })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      // A job with the move is no way around it.
+      await expect(
+        caller.move({
+          agentUserId: randomUUID(),
+          computerId: randomUUID(),
+          role: "reviewer",
+        })
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
   });

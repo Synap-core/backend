@@ -580,7 +580,7 @@ describe("A criterion's grade — once, in the rail", () => {
     expect(labels).toEqual(["Pass", "Fail", "Add a note"]);
     // Founder, 2026-10-30: two clicks, not the generic answer card.
     expect(labels).not.toContain("Send answer");
-    expect(labels).not.toContain("Message the agent");
+    expect(labels).not.toContain("Message the AI");
     expect(seenText).not.toContain("Your answer");
     expect(seenText).not.toContain("From the session");
     // Under its own statement: the why is not said a second time.

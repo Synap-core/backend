@@ -1037,6 +1037,7 @@ declare const repoSnapshotEventSchema: z.ZodObject<{
 			site: "site";
 		}>;
 		label: z.ZodString;
+		notLive: z.ZodOptional<z.ZodArray<z.ZodString>>;
 		sha: z.ZodNullable<z.ZodString>;
 	}, z.core.$strip>>>;
 	main: z.ZodObject<{
@@ -1149,6 +1150,18 @@ export interface PullRequestStateFacts {
 	 * from the merge commit). Never `false`: see the file header.
 	 */
 	deployed?: true;
+	/**
+	 * The build THIS pod runs contains the merge (its merge commit is an
+	 * ancestor of the running build): a DERIVED mark, never a lifecycle step.
+	 * `true` / `false` only when measured, `null` when it cannot be told (the
+	 * pod's build is not stamped, no snapshot measured this build, the list was
+	 * cut short, no merge commit was recorded). Only on a PR merged into the
+	 * default branch of the repo the pod's build was made from (its stamped
+	 * `repo`), and only when the reader passed the running build; absent
+	 * otherwise (an image that names no repo marks nothing). See
+	 * {@link liveOnPodOf}.
+	 */
+	liveOnPod?: boolean | null;
 	/** When the fact that set `state` happened (ISO). */
 	at: string;
 }
@@ -10814,7 +10827,8 @@ declare const GOVERNANCE_CEILING_AXES: [
 	"worker_irreversible_sends_daily",
 	"linkedin_invitations_daily",
 	"linkedin_actions_daily",
-	"compute_spend_daily_cents"
+	"compute_spend_daily_cents",
+	"read_recipe_open_runs"
 ];
 export type GovernanceCeilingAxis = (typeof GOVERNANCE_CEILING_AXES)[number];
 declare const DeviceConnectionSchema: z.ZodDiscriminatedUnion<[
@@ -13153,6 +13167,16 @@ declare const POD_NUMBER_SETTINGS: {
 	};
 };
 export type PodNumberSettingKey = keyof typeof POD_NUMBER_SETTINGS;
+declare const POD_CHOICE_SETTINGS: {
+	readonly "governance.read_recipe_trust": {
+		readonly default: "official";
+		readonly options: readonly [
+			"official",
+			"official_and_mine"
+		];
+	};
+};
+export type PodChoiceSettingKey = keyof typeof POD_CHOICE_SETTINGS;
 declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"purpose",
 	"goal",
@@ -14509,6 +14533,12 @@ export interface WorkReleasePr {
 	autoMerge: boolean;
 	updatedAt: string;
 	mergedAt?: string | null;
+	/**
+	 * On `on_main` only: whether the build this pod runs contains the merge
+	 * (`PullRequestStateFacts.liveOnPod`, the ONE derivation); `null` = cannot
+	 * be told. Absent when the pod recorded no merge fact for it.
+	 */
+	liveOnPod?: boolean | null;
 }
 export interface WorkReleaseBlocker {
 	ref: BlockRef;
@@ -19333,6 +19363,31 @@ export interface ProposalStatusMove {
 	/** The role slug for a facet move, else the entity's kind (profile slug). */
 	subjectKind: string | null;
 	subjectName: string | null;
+}
+/**
+ * `sessionStage` / `sessionOutputs` — a session update (`focus_session`,
+ * `update`) that moves the session's step or marks one of its outputs done or
+ * withdrawn, read with the names the SESSION itself declares: the step's
+ * authored name ("PR opened"), the output's label ("Pull request on backend").
+ *
+ * WHY. The patch carries only keys (`currentStage: "pr-opened"`,
+ * `completeOutput: "pull-request"`). Read off the row, a card can only turn a
+ * key into words ("Pr opened"); the names are on the session.
+ *
+ * SOURCE. The session's own `stages` and `expectedOutputs` — what the session
+ * is doing, seeded from its playbook and authorable afterwards, never read
+ * back off the template for display (`focus_sessions.stages`). A key the
+ * session does not declare, or a stage with no authored name, gets nothing
+ * (absent = the card says the key's words, never a guess).
+ *
+ * VISIBILITY. One batched read floored by the ONE session read rule
+ * (`sessionReadableWhere`, decision D1) — a session the viewer may not read
+ * names nothing.
+ */
+export interface ProposalSessionName {
+	key: string;
+	/** The name the session declares for this key. */
+	label: string;
 }
 /**
  * `before` — for a PENDING session update that rewrites the session's
@@ -27622,6 +27677,14 @@ export interface AgentMoveTargets {
 		name: string;
 	} | null;
 	computers: Array<{
+		/**
+		 * The agent already in its place there (same engine, OS user and job),
+		 * so a move there is refused (TAKEN) unless it takes a job; null = free.
+		 */
+		holder: {
+			id: string;
+			name: string | null;
+		} | null;
 		id: string;
 		name: string;
 	}>;
@@ -27774,10 +27837,17 @@ export interface SettingsUpdateProposalData {
 	capabilityId?: string | null;
 	text?: string;
 	posture?: "auto" | "propose";
-	/** A pod number the governance reads (`POD_NUMBER_SETTINGS`), versioned. */
+	/**
+	 * A pod setting the governance reads, versioned: a number
+	 * (`POD_NUMBER_SETTINGS`) or one of a choice's options
+	 * (`POD_CHOICE_SETTINGS`, e.g. `governance.read_recipe_trust`).
+	 */
 	podSetting?: {
 		key: PodNumberSettingKey;
 		value: number;
+	} | {
+		key: PodChoiceSettingKey;
+		value: string;
 	};
 	targetId?: string;
 	agentName?: string | null;
@@ -32943,6 +33013,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				agentUserId: string;
 				computerId: string;
+				label?: string | null | undefined;
+				role?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -47196,7 +47268,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		set: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | null | undefined;
-				axis?: "compute_spend_daily_cents" | "daily_write_count" | "pending_proposal_cap" | undefined;
+				axis?: "compute_spend_daily_cents" | "daily_write_count" | "pending_proposal_cap" | "read_recipe_open_runs" | undefined;
 				capabilityId?: string | null | undefined;
 				configScopeKind?: string | undefined;
 				limitValue?: number | undefined;
@@ -47279,6 +47351,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;
+				axis?: "daily_write_count" | "read_recipe_open_runs" | undefined;
 				expiresAt?: unknown;
 				limitValue: number;
 				principalClass?: "machine" | undefined;
@@ -47291,7 +47364,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				ceiling: {
 					agentUserId: string | null;
-					axis: "automation_ai_dispatch_daily" | "automation_ai_dispatch_per_run" | "compute_spend_daily_cents" | "daily_write_count" | "linkedin_actions_daily" | "linkedin_invitations_daily" | "pending_proposal_cap" | "worker_irreversible_sends_daily" | "worker_pending_approvals";
+					axis: "automation_ai_dispatch_daily" | "automation_ai_dispatch_per_run" | "compute_spend_daily_cents" | "daily_write_count" | "linkedin_actions_daily" | "linkedin_invitations_daily" | "pending_proposal_cap" | "read_recipe_open_runs" | "worker_irreversible_sends_daily" | "worker_pending_approvals";
 					createdAt: Date;
 					createdBy: string;
 					expiresAt: Date | null;
@@ -47317,7 +47390,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				ceilings: {
 					agentLabel: string | null;
 					agentUserId: string | null;
-					axis: "automation_ai_dispatch_daily" | "automation_ai_dispatch_per_run" | "compute_spend_daily_cents" | "daily_write_count" | "linkedin_actions_daily" | "linkedin_invitations_daily" | "pending_proposal_cap" | "worker_irreversible_sends_daily" | "worker_pending_approvals";
+					axis: "automation_ai_dispatch_daily" | "automation_ai_dispatch_per_run" | "compute_spend_daily_cents" | "daily_write_count" | "linkedin_actions_daily" | "linkedin_invitations_daily" | "pending_proposal_cap" | "read_recipe_open_runs" | "worker_irreversible_sends_daily" | "worker_pending_approvals";
 					createdAt: Date;
 					createdBy: string;
 					expiresAt: Date | null;
@@ -47329,6 +47402,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sourceProposalId: string | null;
 					workspaceId: string | null;
 				}[];
+				defaults: {
+					axis: "daily_write_count" | "read_recipe_open_runs";
+					value: number | null;
+				}[];
 			};
 		}>;
 		revoke: import("@trpc/server").TRPCMutationProcedure<{
@@ -47339,7 +47416,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				ceiling: {
 					agentUserId: string | null;
-					axis: "automation_ai_dispatch_daily" | "automation_ai_dispatch_per_run" | "compute_spend_daily_cents" | "daily_write_count" | "linkedin_actions_daily" | "linkedin_invitations_daily" | "pending_proposal_cap" | "worker_irreversible_sends_daily" | "worker_pending_approvals";
+					axis: "automation_ai_dispatch_daily" | "automation_ai_dispatch_per_run" | "compute_spend_daily_cents" | "daily_write_count" | "linkedin_actions_daily" | "linkedin_invitations_daily" | "pending_proposal_cap" | "read_recipe_open_runs" | "worker_irreversible_sends_daily" | "worker_pending_approvals";
 					createdAt: Date;
 					createdBy: string;
 					expiresAt: Date | null;
@@ -47652,6 +47729,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				canManage: boolean;
+				choices: {
+					default: string;
+					key: string;
+					options: string[];
+					value: string;
+				}[];
 				families: {
 					actions: readonly string[];
 					enabled: boolean;
@@ -47853,7 +47936,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		setPodSetting: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				key: "governance.own_work_fresh_hours" | "governance.project_evidence_min";
+				key: "governance.own_work_fresh_hours" | "governance.project_evidence_min" | "governance.read_recipe_trust";
 				presence?: {
 					challengeId: string;
 					keyId: string;
@@ -47884,11 +47967,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					code: string;
 					kind: "recovery_code";
 				} | undefined;
-				value: number;
+				value: string | number;
 			};
 			meta: object;
 			output: {
-				value: number;
+				value: number | "official" | "official_and_mine";
 			};
 		}>;
 		setReversibleDefault: import("@trpc/server").TRPCMutationProcedure<{
@@ -59228,7 +59311,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revisionHistory: ProposalRevision[];
 				sessionGoal?: string;
 				sessionId: string | null;
+				sessionOutputs?: ProposalSessionName[];
 				sessionPrivate?: true;
+				sessionStage?: ProposalSessionName;
 				setup?: ProposalSetup;
 				sourceMessageId: string | null;
 				status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -59384,7 +59469,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					revisionHistory: ProposalRevision[];
 					sessionGoal?: string;
 					sessionId: string | null;
+					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
+					sessionStage?: ProposalSessionName;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -59477,7 +59564,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					revisionHistory: ProposalRevision[];
 					sessionGoal?: string;
 					sessionId: string | null;
+					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
+					sessionStage?: ProposalSessionName;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";

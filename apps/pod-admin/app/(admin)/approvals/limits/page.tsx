@@ -1,22 +1,27 @@
 "use client";
 
 /**
- * Approvals › Daily write limits — the one place pod admin sets how many
- * writes an agent may run on its own per UTC day (`governance_ceilings`, axis
- * `daily_write_count`). It moved here from the desktop's Settings › Approvals
- * › Daily write limits (decision b387ca45 D5: pod admin edits approvals, the
- * desktop and the phone show them).
+ * Approvals › Limits — the one place pod admin sets how much an agent may do
+ * on its own (`governance_ceilings`): how many writes per UTC day (axis
+ * `daily_write_count`; it moved here from the desktop's Settings › Approvals
+ * › Daily write limits, decision b387ca45 D5: pod admin edits approvals, the
+ * desktop and the phone show them), and how many read-only recipe runs may be
+ * open at once (axis `read_recipe_open_runs`, 0467, default 5).
  *
  *   list      every active limit the reader can see (`governanceCeilings.list`
  *             with `workspaceId: []`: the pod's and every space's), each with
  *             who it caps, where, today's use for one agent's limit
  *             (`usageToday`, the same counter the gate reads), and Take back
  *             (`governanceCeilings.revoke`, re-checked by the pod);
- *   Add limit `governanceCeilings.create`: every agent or one agent, the whole
- *             pod or one space, a whole number of writes per day.
+ *   defaults  an axis's default where no pod-wide row for every agent
+ *             replaces it (`list`'s `defaults`: 5 read-only runs at once;
+ *             the daily writes have none);
+ *   Add limit `governanceCeilings.create`: which limit, every agent or one
+ *             agent, the whole pod or one space, a whole number.
  *
- * A limit is opt-in: with no row there is none. The pod has no update door,
- * so changing a limit is adding the new one and taking the old one back.
+ * The daily write limit is opt-in: with no row there is none. The pod has no
+ * update door, so changing a limit is adding the new one and taking the old
+ * one back.
  */
 
 import { Button, addToast } from "@heroui/react";
@@ -29,6 +34,8 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import {
+  defaultLimitLines,
+  limitAxis,
   limitSpaceId,
   limitWho,
   type LimitRowLike,
@@ -41,12 +48,12 @@ import {
   PageShell,
 } from "../../components/page-header";
 import { en, fr } from "./_lib/copy";
-import { LimitLine, useWhoWords } from "./_lib/limit-line";
+import { DefaultLimitLine, LimitLine, useWhoWords } from "./_lib/limit-line";
 import { AddLimitModal } from "./_lib/add-limit-modal";
 
 const CATALOGS = { en, fr };
 
-export default function DailyWriteLimitsPage() {
+export default function LimitsPage() {
   return (
     <Suspense fallback={<PageFallback />}>
       <LimitsInner />
@@ -73,6 +80,7 @@ function LimitsInner() {
   }, [limits.error]);
 
   const rows: LimitRowLike[] = limits.data?.ceilings ?? [];
+  const defaults = defaultLimitLines(rows, limits.data?.defaults);
   const agentNames = useMemo(
     () =>
       new Map((agents.data ?? []).map((a) => [a.id, a.name ?? ""] as const)),
@@ -142,11 +150,14 @@ function LimitsInner() {
         isError={limits.isError}
         onRetry={() => void limits.refetch()}
         errorMessage={t("list.failed")}
-        rowCount={rows.length}
+        rowCount={rows.length + defaults.length}
         emptyMessage={t("list.empty")}
         skeletonRows={3}
       >
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
+          {defaults.map((d) => (
+            <DefaultLimitLine key={d.axis} axis={d.axis} value={d.value} />
+          ))}
           {rows.map((row) => {
             const spaceId = limitSpaceId(row);
             return (
@@ -188,10 +199,19 @@ function LimitsInner() {
         title={t("takeBack.title")}
         consequence={
           pending
-            ? t("takeBack.consequence", {
-                who: whoWords(limitWho(pending, agentNames)),
-                limit: pending.limitValue,
-              })
+            ? limitAxis(pending) === "read_recipe_open_runs"
+              ? t("takeBack.consequenceReads", {
+                  who: whoWords(limitWho(pending, agentNames)),
+                  limit: pending.limitValue,
+                })
+              : limitAxis(pending) === "other"
+                ? t("takeBack.consequenceOther", {
+                    who: whoWords(limitWho(pending, agentNames)),
+                  })
+                : t("takeBack.consequence", {
+                    who: whoWords(limitWho(pending, agentNames)),
+                    limit: pending.limitValue,
+                  })
             : null
         }
         confirmLabel={t("takeBack.label")}

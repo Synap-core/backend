@@ -27,7 +27,12 @@
  * After the move every key the agent holds is clipped to the computer's live
  * grants (`clipHostedAgentGrants`), and from then on narrowing or revoking
  * the computer reaches it. An agent leaving another computer leaves its OS
- * user there (a seat names an OS user OF that computer); its job stays.
+ * user there (a seat names an OS user OF that computer); its job stays,
+ * unless the move gives it one (`job`): its owner, signed in, may give it a
+ * job in the same write, so a place its plain agent cannot take (another
+ * agent of its engine already runs there) is taken under that job instead.
+ * One write, so a refused move leaves its job as it was. Only the place
+ * frees a place: a disconnected or paused agent still holds its own.
  *
  * A refusal is a value (`ok: false`, a stable `code`, one sentence, and the
  * agent already holding the place when that is why) so each door words it
@@ -45,7 +50,11 @@ import {
   ne,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
-import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
+import {
+  AGENT_ROLE_LABEL_MAX,
+  MACHINE_AGENT_TYPE,
+  agentRoleLabel,
+} from "@synap-core/types/agents";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { SYNAP_ACCOUNT_KEY_ORIGIN } from "./synap-account-client.js";
 import { clipHostedAgentGrants } from "./key-grant.js";
@@ -63,6 +72,12 @@ export interface MoveAgentInput {
   /** When named, the agent's engine must be this one. */
   agentType?: string | null;
   door: AgentMoveDoor;
+  /**
+   * A job it takes with the move (the Job door's slug and name,
+   * `setAgentJob`): its owner only, signed in (the person door). The door
+   * checks the slug (`isAgentRoleSlug`).
+   */
+  job?: { role: string; label?: string | null } | null;
 }
 
 export type AgentMoveRefusalCode =
@@ -193,6 +208,23 @@ export async function moveAgentToComputer(
       );
   }
 
+  // A job given with the move: the Job door's rule (owner only, signed in).
+  const job = input.job ?? null;
+  if (
+    job &&
+    (input.door.kind !== "person" ||
+      agent.createdByUserId !== input.door.callerId)
+  )
+    return refuse(
+      "NOT_ALLOWED",
+      "Only the person who connected this agent can give it a job."
+    );
+  if (job && agent.hostUserId === machine.id)
+    return refuse(
+      "ALREADY_ON_A_COMPUTER",
+      `${engine} already runs on ${computerName}. Give it its job on its own page.`
+    );
+
   if (agent.hostUserId === machine.id)
     return {
       ok: true,
@@ -231,9 +263,16 @@ export async function moveAgentToComputer(
       `${engine} is reached through your Synap account, so it runs on no computer.`
     );
 
-  // Its OS user belongs to the computer it leaves; its job goes with it.
+  // Its OS user belongs to the computer it leaves; its job goes with it,
+  // or the job the move gives it.
   const seat = agent.hostUserId ? null : agent.hostSeat;
-  const role = agent.agentRole;
+  const role = job ? job.role : agent.agentRole;
+  const name = job
+    ? agentRoleLabel(
+        job.role,
+        job.label?.trim().slice(0, AGENT_ROLE_LABEL_MAX) || null
+      )
+    : agent.name;
 
   // The place it takes must be free (0395's unique index, checked first so
   // the refusal names the holder).
@@ -253,13 +292,18 @@ export async function moveAgentToComputer(
       )
     )
     .limit(1);
-  if (holder) return taken(holder, engine, computerName);
+  if (holder) return taken(holder, engine, computerName, role);
 
   let updated: { id: string }[];
   try {
     updated = await db
       .update(users)
-      .set({ hostUserId: machine.id, hostSeat: seat, updatedAt: new Date() })
+      .set({
+        hostUserId: machine.id,
+        hostSeat: seat,
+        ...(job ? { agentRole: role, name } : {}),
+        updatedAt: new Date(),
+      })
       .where(
         and(
           eq(users.id, agent.id),
@@ -274,7 +318,7 @@ export async function moveAgentToComputer(
   } catch (err) {
     // A concurrent change took the place between the check and the write.
     if (/unique|duplicate/i.test(String((err as Error)?.message)))
-      return taken(null, engine, computerName);
+      return taken(null, engine, computerName, role);
     throw err;
   }
   if (updated.length === 0)
@@ -297,8 +341,13 @@ export async function moveAgentToComputer(
     data: {
       kind: "agent_move",
       door: input.door.kind,
-      before: { hostUserId: agent.hostUserId, seat: agent.hostSeat },
-      after: { hostUserId: machine.id, seat },
+      before: {
+        hostUserId: agent.hostUserId,
+        seat: agent.hostSeat,
+        role: agent.agentRole,
+        name: agent.name,
+      },
+      after: { hostUserId: machine.id, seat, role, name },
       clippedKeys,
     },
   });
@@ -315,16 +364,23 @@ export async function moveAgentToComputer(
   };
 }
 
+/**
+ * The place is held. Say what frees it: a job (same agent, same key) or
+ * removing one of them. Never "retire" or "disconnect": a disconnected or
+ * paused agent still holds its place (0395's index counts every row).
+ */
 function taken(
   holder: { id: string; name: string | null } | null,
   engine: string,
-  computerName: string
+  computerName: string,
+  role: string | null
 ): AgentMoveRefusal {
+  const who = holder ? `${holder.name?.trim() || engine} (${holder.id})` : null;
   return refuse(
     "TAKEN",
-    holder
-      ? `${holder.name?.trim() || engine} (${holder.id}) already runs on ${computerName} in this place. Retire it, or give one of them a job, before moving this one there.`
-      : `Another ${engine} already runs on ${computerName} in this place.`,
+    role
+      ? `${who ?? `Another ${engine}`} already has this job on ${computerName}. Give one of them another job, or remove one of them.`
+      : `${who ?? `Another ${engine}`} already runs on ${computerName} in this place. To free it, give one of them a job, or remove one of them: a job keeps the same agent and key. Disconnecting or pausing an agent does not free its place.`,
     holder ? { agentUserId: holder.id, name: holder.name } : undefined
   );
 }
@@ -415,7 +471,15 @@ export async function computerlessAgentsOf(args: {
 export interface AgentMoveTargets {
   /** The computer it runs on now; null = none. */
   current: { id: string; name: string } | null;
-  computers: Array<{ id: string; name: string }>;
+  computers: Array<{
+    id: string;
+    name: string;
+    /**
+     * The agent already in its place there (same engine, OS user and job),
+     * so a move there is refused (TAKEN) unless it takes a job; null = free.
+     */
+    holder: { id: string; name: string | null } | null;
+  }>;
 }
 
 export async function agentMoveTargets(args: {
@@ -430,6 +494,8 @@ export async function agentMoveTargets(args: {
       isPersonalAgent: users.isPersonalAgent,
       createdByUserId: users.createdByUserId,
       hostUserId: users.hostUserId,
+      hostSeat: users.hostSeat,
+      agentRole: users.agentRole,
     })
     .from(users)
     .where(eq(users.id, args.agentUserId))
@@ -461,12 +527,49 @@ export async function agentMoveTargets(args: {
     ...machines.map((m) => m.id),
     ...(agent.hostUserId ? [agent.hostUserId] : []),
   ]);
+  const targetIds = machines
+    .map((m) => m.id)
+    .filter((id) => id !== agent.hostUserId);
+  // Who holds its place on each: the same check as the move's (its seat
+  // stays only when it runs on no computer; its job goes with it).
+  const seat = agent.hostUserId ? null : agent.hostSeat;
+  const holders: Array<{
+    id: string;
+    name: string | null;
+    hostUserId: string | null;
+  }> =
+    targetIds.length === 0
+      ? []
+      : await db
+          .select({
+            id: users.id,
+            name: users.name,
+            hostUserId: users.hostUserId,
+          })
+          .from(users)
+          .where(
+            and(
+              ne(users.id, agent.id),
+              eq(users.userType, "agent"),
+              eq(users.createdByUserId, agent.createdByUserId),
+              eq(users.agentType, agent.agentType),
+              eq(users.isPersonalAgent, false),
+              inArray(users.hostUserId, targetIds),
+              seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat),
+              agent.agentRole
+                ? eq(users.agentRole, agent.agentRole)
+                : isNull(users.agentRole)
+            )
+          );
+  const holderOn = new Map<string, { id: string; name: string | null }>();
+  for (const h of holders)
+    if (h.hostUserId) holderOn.set(h.hostUserId, { id: h.id, name: h.name });
   return {
     current: agent.hostUserId ? (names.get(agent.hostUserId) ?? null) : null,
-    computers: machines
-      .filter((m) => m.id !== agent.hostUserId)
-      .map((m) => names.get(m.id))
+    computers: targetIds
+      .map((id) => names.get(id))
       .filter((m): m is { id: string; name: string } => !!m)
+      .map((m) => ({ ...m, holder: holderOn.get(m.id) ?? null }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   };
 }

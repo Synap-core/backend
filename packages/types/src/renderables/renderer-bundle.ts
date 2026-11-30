@@ -29,16 +29,25 @@ export const RENDERER_BUNDLE_KIND = "renderer-bundle" as const;
 export const RENDERER_BUNDLE_MAX_MODULE_BYTES = 4 * 1024 * 1024;
 
 /**
- * The KIT's working budget: 3.2 MiB of UTF-8, under the 4 MiB ceiling. Every
+ * The KIT's working budget: 3.9 MiB of UTF-8, under the 4 MiB ceiling. Every
  * frame whose cell imports the kit carries it again (base64 in its srcdoc)
  * and parses it again, so the kit's size is every such frame's boot cost
- * (plan cb8470f2 §3). Measured 22 Nov 2026: 2,864,519 bytes. Synap's official
- * build refuses a kit over it (app-bases `build-renderer-bundle.mjs`, which
- * reads this constant); the pod's install check does not (another bundle may
- * still use the whole ceiling). Raise it on purpose, with the new measure,
- * never to make a build pass.
+ * (plan cb8470f2 §3). Synap's official build refuses a kit over it (app-bases
+ * `build-renderer-bundle.mjs`, which reads this constant); the pod's install
+ * check does not (another bundle may still use the whole ceiling). Raise it
+ * on purpose, with the new measure, never to make a build pass.
+ *
+ * Raised from 3.2 MiB on 30 Nov 2026 (founder decision: shrink only where it
+ * costs no feature, otherwise raise the limit; about 1 MB of headroom is
+ * acceptable). Measured 30 Nov 2026 at app-bases 27bf767e: 3,362,097 bytes,
+ * 6,654 over the old budget, which stopped the renderer bundle's publish.
+ * The kit grew with features (2,864,519 bytes on 22 Nov; the bento cell
+ * added about 350 KiB on 26 Nov). 3.9 MiB, not 3.2 + 1, because a kit over
+ * the 4 MiB ceiling is refused by every pod's install check: this is the
+ * most headroom (about 0.69 MiB) that stays installable, and leaves 0.1 MiB
+ * between the build's refusal and the pod's.
  */
-export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.2 * 1024 * 1024);
+export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
 
 /** One host module's source and its declared sha256 (hex). */
 export interface RendererBundleModule {

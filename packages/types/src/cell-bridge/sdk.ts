@@ -62,6 +62,11 @@ export const CELL_BRIDGE_SDK = `(function () {
   var pending = Object.create(null);
   var seq = 0;
   var TIMEOUT_MS = 30000;
+  // A read nobody has answered is asked again, on a fresh reply channel: the
+  // host may have started listening after the page asked (its hello and its
+  // question were lost together), or lost the channel. Reads only: asking a
+  // read twice is harmless, a write is never repeated.
+  var RETRY_AFTER_MS = [2000, 6000, 14000];
   var doc = window.document;
   var SLIDE = ${JSON.stringify(FRAME_SLIDE_ATTRIBUTE)};
   var slideAt = -1;
@@ -144,29 +149,52 @@ export const CELL_BRIDGE_SDK = `(function () {
     if (!call) return;
     delete pending[msg.id];
     clearTimeout(call.timer);
+    for (var r = 0; r < call.retries.length; r++) clearTimeout(call.retries[r]);
     if (typeof msg.error === "string") call.reject(new Error(msg.error));
     else call.resolve(msg.data);
   });
+  // The host's channel came up. A read that has waited more than a second
+  // (a host that listened late never saw it) is asked again, on it; a read
+  // just sent is on its way, as a normal start has it. Never a write.
+  window.__synapOnChannelReady = function () {
+    for (var id in pending) {
+      if (pending[id].msg && Date.now() - pending[id].at > 1000) {
+        try { parentWindow.postMessage(pending[id].msg, "*"); } catch (err) {}
+      }
+    }
+  };
   function ask(type, operation, body) {
     return new Promise(function (resolve, reject) {
       var id = "synap-" + (++seq) + "-" + Date.now().toString(36);
       var name = String(operation);
+      var retries = [];
       var timer = setTimeout(function () {
         delete pending[id];
+        for (var r = 0; r < retries.length; r++) clearTimeout(retries[r]);
         reject(new Error("The pod did not answer \\"" + name + "\\" in time."));
       }, TIMEOUT_MS);
-      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+
       var msg = { type: type, id: id };
       if (type !== "synap:context") msg.operation = name;
       if (type === "synap:query") msg.params = body || {};
       else if (type === "synap:mutate") msg.payload = body || {};
+      pending[id] = { resolve: resolve, reject: reject, timer: timer, retries: retries, msg: type === "synap:mutate" ? null : msg, at: Date.now() };
       try {
         parentWindow.postMessage(msg, "*");
       } catch (err) {
         delete pending[id];
         clearTimeout(timer);
         reject(err);
+        return;
       }
+      if (type === "synap:mutate") return;
+      RETRY_AFTER_MS.forEach(function (after) {
+        retries.push(setTimeout(function () {
+          if (!pending[id]) return;
+          if (typeof window.__synapReconnect === "function") window.__synapReconnect();
+          try { parentWindow.postMessage(msg, "*"); } catch (err) {}
+        }, after));
+      });
     });
   }
   window.synap = Object.freeze({

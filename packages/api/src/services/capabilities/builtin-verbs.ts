@@ -131,6 +131,10 @@ import {
   pdfToMarkdownParams,
   pdfToPdfParams,
 } from "../pdf/params.js";
+import { createLogger } from "@synap-core/core";
+
+const logger = createLogger({ module: "builtin-verbs" });
+
 // marketplace-install.ts pulls in the full router graph (create-from-definition.ts
 // imports playbooksRouter/automationsRouter/toolsRouter/skillsRouter at top
 // level) — it and catalog-cache-query.ts are lazy-imported inside the two
@@ -198,6 +202,13 @@ export interface BuiltinVerbContext {
    * keeps which approval made its write (`http.allow_host`); never a gate input.
    */
   proposalId?: string | null;
+  /**
+   * `computer.run_recipe` only: the run was let through WITHOUT the person's
+   * approval because it is a read (`readRecipeRunAtAsk`). The recipe queued
+   * must be the one that was checked (its fingerprint), or nothing is queued.
+   * Set by `executeCapability` alone, never from a request field.
+   */
+  readRecipe?: { fingerprint: string } | null;
 }
 
 export type BuiltinVerbHandler = (
@@ -2539,7 +2550,10 @@ function recipeRunInput(
 const runRecipeHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = runRecipeParams.parse(params);
   const { queueRecipeRun } = await import("../host-jobs/hosted-verbs.js");
-  const out = await queueRecipeRun(recipeRunInput(input, ctx));
+  const out = await queueRecipeRun({
+    ...recipeRunInput(input, ctx),
+    expectRecipe: ctx.readRecipe?.fingerprint ?? null,
+  });
   // A refusal is a definite not-run with the next step (`verb-refusal.ts`):
   // an approval records its sentence and can be retried.
   if (!out.ok)
@@ -2611,6 +2625,7 @@ const RECIPE_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
   COMPUTER_AMBIGUOUS: "validation",
   BAD_PARAMS: "validation",
   NO_SPACE: "validation",
+  RECIPE_CHANGED: "conflict",
 };
 
 /**
@@ -2653,6 +2668,53 @@ export async function recipeRunRefusalAtFiling(
   )
     return null;
   return { reasonCode: planned.code, message: planned.error };
+}
+
+/**
+ * Is this AGENT's `computer.run_recipe` call a read that runs at once, without
+ * the person's approval (founder, 30 Nov 2026: "all read only search should
+ * runs freely")? Asked by `executeCapability` BEFORE the gate: a yes marks the
+ * run `readOnly` there, which still meets the person's "Never", origin trust
+ * and the approval of the verb itself. The plan is the SAME one the queue
+ * makes (`planRecipeRun`); the rule is `recipeReadVerdict`.
+ *
+ * Null = not a read: the run goes through the gate as before (and is filed
+ * for review). A call that does not parse, a plan that refuses, and a read
+ * that fails are all null: never run without asking on a fact not read.
+ */
+export async function readRecipeRunAtAsk(
+  params: Record<string, unknown>,
+  ctx: { userId: string; workspaceId: string | null; agentUserId: string }
+): Promise<{ computerId: string; fingerprint: string } | null> {
+  const parsed = runRecipeParams.safeParse(params);
+  if (!parsed.success) return null;
+  try {
+    const { planRecipeRun, recipeRunRead } =
+      await import("../host-jobs/hosted-verbs.js");
+    const planned = await planRecipeRun(
+      recipeRunInput(parsed.data, {
+        userId: ctx.userId,
+        workspaceId: ctx.workspaceId,
+        agentUserId: ctx.agentUserId,
+      })
+    );
+    if (!planned.ok) return null;
+    const read = await recipeRunRead({
+      plan: planned.plan,
+      capabilityKey: parsed.data.capability,
+      userId: ctx.userId,
+      agentUserId: ctx.agentUserId,
+    });
+    return read.read
+      ? { computerId: read.computerId, fingerprint: read.fingerprint }
+      : null;
+  } catch (err) {
+    logger.warn(
+      { err, capability: parsed.data.capability, recipe: parsed.data.recipe },
+      "read recipe check failed: the run asks as before"
+    );
+    return null;
+  }
 }
 
 const marketInstallHandler: BuiltinVerbHandler = async (params, ctx) => {
