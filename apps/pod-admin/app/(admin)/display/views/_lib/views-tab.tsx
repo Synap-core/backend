@@ -52,6 +52,7 @@ import {
 } from "../../../components/list-search-box";
 import { ResourceRow } from "../../../components/resource-row";
 import { CATALOGS } from "./copy";
+import { useUndrawnViews } from "./use-views-attention";
 import {
   DRAWN_PARAM,
   drawsViewHere,
@@ -59,49 +60,14 @@ import {
   layoutsLine,
   readDrawnFilter,
   typesFilter,
-  undrawnSummary,
   type AdminViewRow,
   type DrawnFilter,
-  type UndrawnSummary,
 } from "./views-model";
 
 const LIMIT = 50;
 /** The Space chip's id for "no space"; a space id is a UUID, so no clash. */
 const POD_WIDE = "pod-wide";
 const ViewIcon = kindIcon("view");
-
-/**
- * The pod-wide census (`typeCounts`) and the installed renderers: what the
- * tab's notice, its Drawn filter and the Needs attention entry read. One
- * cached answer for all three.
- */
-export function useUndrawnViews():
-  | { state: "loading" }
-  | { state: "failed"; retry: () => void }
-  | { state: "ready"; summary: UndrawnSummary } {
-  const census = trpc.views.adminList.useQuery(
-    { limit: 1 },
-    { staleTime: 60_000 }
-  );
-  const status = trpc.renderers.status.useQuery(undefined, {
-    retry: false,
-    staleTime: 60_000,
-  });
-  const parsed = readRenderersStatus(status.data);
-  if (census.isError || status.isError || (status.data && !parsed))
-    return {
-      state: "failed",
-      retry: () => {
-        void census.refetch();
-        void status.refetch();
-      },
-    };
-  if (!census.data || !parsed) return { state: "loading" };
-  return {
-    state: "ready",
-    summary: undrawnSummary(parsed, census.data.typeCounts),
-  };
-}
 
 export function ViewsTab() {
   const t = useT(CATALOGS);
@@ -122,10 +88,7 @@ export function ViewsTab() {
     { limit: 1 },
     { staleTime: 60_000 }
   );
-  const status = trpc.renderers.status.useQuery(undefined, {
-    retry: false,
-    staleTime: 60_000,
-  });
+  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const parsed = readRenderersStatus(status.data);
   const statusFailed = status.isError || (!!status.data && !parsed);
   const undrawn = useUndrawnViews();

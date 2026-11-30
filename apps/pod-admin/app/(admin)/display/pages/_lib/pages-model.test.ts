@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { catalogProblems } from "@synap-core/types/i18n";
+import { en, fr } from "./copy";
 import {
   pageSecondary,
   pageTitle,
@@ -60,5 +62,11 @@ describe("pagesFilterInput", () => {
       type: "document",
       attached: true,
     });
+  });
+});
+
+describe("catalogs", () => {
+  it("French has every English key, with the same placeholders", () => {
+    expect(catalogProblems({ en, fr })).toEqual([]);
   });
 });

@@ -6,7 +6,6 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  "tab.label": "Views and boards",
   search: "Search views and boards",
   "filter.space": "Space",
   "filter.space.all": "All spaces",
@@ -31,8 +30,8 @@ export const en = {
   "notice.retry": "Try again",
   "attention.title":
     "{n, plural, one {# view opens} other {# views open}} only in the app",
-  "attention.body": "This console does not draw their layout yet.",
-  "attention.action": "See them",
+  "attention.unchecked": "Couldn't check which views this console draws",
+  "attention.uncheckedMark": "Not checked",
   "row.untitled": "Untitled view",
   "row.podWide": "Pod-wide",
   "row.changed": "changed {when}",
@@ -56,7 +55,6 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "tab.label": "Vues et tableaux",
   search: "Rechercher des vues et tableaux",
   "filter.space": "Espace",
   "filter.space.all": "Tous les espaces",
@@ -81,9 +79,9 @@ export const fr: Catalog<typeof en> = {
   "notice.retry": "Réessayer",
   "attention.title":
     "{n, plural, one {# vue ne s’ouvre} other {# vues ne s’ouvrent}} que dans l’app",
-  "attention.body":
-    "Cette console n’affiche pas encore leur mise en page.",
-  "attention.action": "Les voir",
+  "attention.unchecked":
+    "Impossible de vérifier quelles vues cette console affiche",
+  "attention.uncheckedMark": "Non vérifié",
   "row.untitled": "Vue sans titre",
   "row.podWide": "Tout le pod",
   "row.changed": "modifiée {when}",

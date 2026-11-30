@@ -1,0 +1,47 @@
+"use client";
+
+/**
+ * The Views tab's reads of the pod-wide census (`views.adminList` typeCounts)
+ * and the installed renderers (`renderers.status`), and its source for the
+ * Display page's "Needs attention" strip (`../../_lib/use-display-attention.ts`).
+ * The tab's notice and the strip share these queries, so the strip costs no
+ * extra request.
+ */
+import { trpc } from "../../../../../lib/trpc";
+import { useT } from "../../../../../lib/i18n/locale-provider";
+import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
+import type { AttentionItem } from "../../_lib/attention";
+import { CATALOGS } from "./copy";
+import { undrawnSummary, viewsAttention, type UndrawnRead } from "./views-model";
+
+/** The census (`limit: 1`: only its counts are read) and the renderers. */
+export function useUndrawnViews(): UndrawnRead & { retry: () => void } {
+  const census = trpc.views.adminList.useQuery(
+    { limit: 1 },
+    { staleTime: 60_000 }
+  );
+  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const parsed = readRenderersStatus(status.data);
+  const retry = () => {
+    void census.refetch();
+    void status.refetch();
+  };
+  if (census.isError || status.isError || (status.data && !parsed))
+    return { state: "failed", retry };
+  if (!census.data || !parsed) return { state: "loading", retry };
+  return {
+    state: "ready",
+    summary: undrawnSummary(parsed, census.data.typeCounts),
+    retry,
+  };
+}
+
+export function useViewsAttention(): AttentionItem[] {
+  const t = useT(CATALOGS);
+  return viewsAttention(useUndrawnViews(), {
+    undrawn: (n) => t("attention.title", { n }),
+    undrawnMark: t("mark.app"),
+    unchecked: t("attention.unchecked"),
+    uncheckedMark: t("attention.uncheckedMark"),
+  }).map((item) => ({ ...item, tab: "views" }));
+}

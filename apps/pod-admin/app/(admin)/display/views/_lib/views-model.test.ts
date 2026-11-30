@@ -5,10 +5,12 @@
  * Drawn filter becomes the `types` the door reads.
  */
 import { describe, expect, it, vi } from "vitest";
+import { catalogProblems } from "@synap-core/types/i18n";
 
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
+import { en, fr } from "./copy";
 import {
   drawsLayoutHere,
   drawsViewHere,
@@ -17,6 +19,7 @@ import {
   readDrawnFilter,
   typesFilter,
   undrawnSummary,
+  viewsAttention,
 } from "./views-model";
 
 const BOARD = "cell:synap-renderers:board";
@@ -156,5 +159,50 @@ describe("words", () => {
     expect(readDrawnFilter("yes")).toBe("yes");
     expect(readDrawnFilter("maybe")).toBeNull();
     expect(readDrawnFilter(null)).toBeNull();
+  });
+});
+
+describe("viewsAttention — the Needs attention source", () => {
+  const words = {
+    undrawn: (n: number) => `${n} views open only in the app`,
+    undrawnMark: "Opens in the app",
+    unchecked: "Couldn't check",
+    uncheckedMark: "Not checked",
+  };
+  it("omits itself while loading and when every view is drawn", () => {
+    expect(viewsAttention({ state: "loading" }, words)).toEqual([]);
+    expect(
+      viewsAttention(
+        { state: "ready", summary: { count: 0, layouts: [] } },
+        words
+      )
+    ).toEqual([]);
+  });
+  it("names the undrawn views when there are some", () => {
+    const summary = undrawnSummary(status(), CENSUS);
+    expect(viewsAttention({ state: "ready", summary }, words)).toEqual([
+      {
+        key: "views.undrawn",
+        tone: "stale",
+        text: "39 views open only in the app",
+        mark: "Opens in the app",
+      },
+    ]);
+  });
+  it("says it could not check: a failed read is never 'nothing'", () => {
+    expect(viewsAttention({ state: "failed" }, words)).toEqual([
+      {
+        key: "views.undrawn-unchecked",
+        tone: "unknown",
+        text: "Couldn't check",
+        mark: "Not checked",
+      },
+    ]);
+  });
+});
+
+describe("catalogs", () => {
+  it("French has every English key, with the same placeholders", () => {
+    expect(catalogProblems({ en, fr })).toEqual([]);
   });
 });
