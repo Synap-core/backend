@@ -3734,6 +3734,7 @@
           "marketplace": { "type": "object", "additionalProperties": {} },
           "playbooks": { "type": "object", "additionalProperties": {} },
           "spaces": { "type": "object", "additionalProperties": {} },
+          "libraries": { "type": "object", "additionalProperties": {} },
           "noConfidentMatch": { "type": "object", "additionalProperties": {} },
           "skills": {
             "anyOf": [
@@ -22747,7 +22748,7 @@
       "post": {
         "tags": ["Loops"],
         "summary": "Apply a loop (autonomy) template",
-        "description": "Instantiates an autonomy loop ({playbooks · triggers}) from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each playbook/trigger is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). A playbook's inline `schedule` materializes its backing cron automation for free. Requires hub-protocol.write scope.",
+        "description": "Instantiates an autonomy loop ({playbooks · triggers}) from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each playbook/trigger is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). A playbook's schedule is a `schedule` activator (subjectProfile.activators); a `cron` trigger is folded into one (status `folded`), never a cron automation. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -28558,7 +28559,7 @@
       "get": {
         "tags": ["Knowledge"],
         "summary": "Find what is there for this: verbs, playbooks, spaces, objects",
-        "description": "The find door (the same service as MCP synap_find and tRPC knowledge.find): runnable capabilities, intents, playbooks, spaces, and the objects that can be opened (skills and rules, automations, sessions, goals, projects, views, documents, entities), each object with its `open` link. A catalog absent from the answer was not searched; `matches: []` was searched and nothing fit; `error` means that catalog's read failed. To recall CONTENT (runbooks, captures, the Library) use POST /knowledge/search. Requires hub-protocol.read.",
+        "description": "The find door (the same service as MCP synap_find and tRPC knowledge.find): runnable capabilities, intents, playbooks, spaces, libraries (each with the door that searches it), and the objects that can be opened (skills and rules, automations, sessions, goals, projects, views, documents, entities), each object with its `open` link. A catalog absent from the answer was not searched; `matches: []` was searched and nothing fit; `error` means that catalog's read failed. To recall CONTENT (runbooks, captures, the Personal library) use POST /knowledge/search. Requires hub-protocol.read.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -28576,10 +28577,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all."
+              "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, libraries, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all."
             },
             "required": false,
-            "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all.",
+            "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, libraries, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all.",
             "name": "catalogs",
             "in": "query"
           },
