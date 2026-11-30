@@ -927,3 +927,179 @@ describe("a decided Create document: the document as it is, one line", () => {
     expect(headingOf(html)).toContain('Create "Launch plan"');
   });
 });
+
+/* ── Slice 1b: a rule's or a skill's text, drawn as a Markdown document ─────
+   Shaped like proposal f6cfb602 (an edit of the rule "ui-start"): one change,
+   path `body`, label "Body", the whole instruction on each side; the pod
+   sends `before` only while the request is to decide. */
+const SKILL_ID = "77777777-7777-4777-8777-777777777777";
+const RULE = (line: string) =>
+  [
+    "---",
+    "paths:",
+    '  - "**/*.tsx"',
+    "---",
+    "",
+    "# UI start",
+    "",
+    "FIRST-INTRO paragraph.",
+    "",
+    "Second intro paragraph.",
+    "",
+    line,
+    "",
+    "Never HeroUI outside pod admin.",
+    "",
+    "Keep the tokens.",
+    "",
+    "Marks are never colour alone.",
+    "",
+    "LAST-RULE of the text.",
+  ].join("\n");
+const RULE_BEFORE = RULE("Build pages from spatial-ui components.");
+const RULE_AFTER = RULE(
+  "Build pages from spatial-ui components, and explore a design in HTML."
+);
+
+function skillText(
+  status: string,
+  over: {
+    action?: "create" | "update";
+    before?: string;
+    after?: string;
+    landed?: boolean;
+  } = {}
+) {
+  const action = over.action ?? "update";
+  const after = over.after ?? RULE_AFTER;
+  const data = { id: SKILL_ID, body: after };
+  const title = action === "create" ? "Create rule" : 'Update Rule "ui-start"';
+  return {
+    id: ids.PROPOSAL,
+    workspaceId: null,
+    targetType: "skill",
+    targetId: SKILL_ID,
+    targetName: "ui-start",
+    proposalType: action,
+    status,
+    agentUserId: ids.AGENT,
+    governanceReason: null,
+    createdAt: new Date(Date.now() - 3 * 3_600_000),
+    authorName: "Claude-code",
+    agentActorName: "Claude-code",
+    principal: { kind: "delegated", name: "Grace Hopper" },
+    approverName: "Grace Hopper",
+    reviewedAt: new Date(Date.now() - 5 * 60_000),
+    revertable: false,
+    data: { data, changeType: action, targetType: "skill", summary: title },
+    request: {
+      targetType: "skill",
+      targetId: SKILL_ID,
+      changeType: action,
+      summary: title,
+      data,
+    },
+    landed: over.landed
+      ? [
+          {
+            id: SKILL_ID,
+            kind: "skill",
+            name: "ui-start",
+            role: action === "create" ? "created" : "updated",
+            next: null,
+          },
+        ]
+      : [],
+    review: {
+      changes: [
+        {
+          path: "body",
+          label: "Body",
+          operation: action,
+          ...(over.before !== undefined ? { before: over.before } : {}),
+          after,
+          valueType: "string",
+        },
+      ],
+    },
+  };
+}
+
+/** No field label over the text: the request's "Body" plumbing is gone. */
+const noBodyLabel = (html: string) => {
+  expect(html).not.toMatch(/>\s*Body\s*</);
+  expect(html).not.toContain('data-record-field="body"');
+};
+
+describe("a rule or skill edit, drawn as its text in the proposed frame (slice 1b)", () => {
+  it("the instruction itself, its change inline: an underlined addition and a struck removal", () => {
+    state.proposal = skillText("pending", { before: RULE_BEFORE });
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(html).toContain('data-proposed-frame="proposed"');
+    expect(frame).toContain('data-proposed-mark="update"');
+    expect(text(frame)).toContain("Proposed · 1 change");
+    const inline = frame.slice(frame.indexOf('data-object-text="change"'));
+    expect(frame).toContain('data-object-text="change"');
+    // The addition underlined, the removal struck, each with its glyph.
+    const ins = inline.match(/<ins\b[^>]*>/)?.[0] ?? "";
+    expect(ins).toContain("underline");
+    expect(inline).toMatch(/<ins[^>]*>.*explore/);
+    expect(inline).toMatch(/<del\b/);
+    expect(inline).toMatch(/data-change-gutter="(change|add)"/);
+    // The text around it is there; far unchanged paragraphs are folded.
+    expect(text(inline)).toContain("Never HeroUI outside pod admin.");
+    expect(text(inline)).toMatch(/Show \d+ unchanged paragraphs/);
+    expect(text(inline)).not.toContain("LAST-RULE");
+    noBodyLabel(html);
+    // Still to decide: no decided line; read at a document's width.
+    expect(html).not.toContain("data-decided-line");
+    expect(html).toContain(`${READS_WIDE_ATTR}=""`);
+  });
+
+  it("a skill create is its text whole in the frame, the front matter as code", () => {
+    state.proposal = skillText("pending", {
+      action: "create",
+      after: RULE_BEFORE,
+    });
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(frame).toContain('data-proposed-mark="create"');
+    expect(text(frame)).toContain("Proposed · New");
+    expect(frame).toContain('data-proposed-document-body="whole"');
+    expect(text(frame)).toContain("FIRST-INTRO");
+    expect(text(frame)).toContain("LAST-RULE");
+    expect(frame).toMatch(/<code[^>]*>[^<]*paths:/);
+    expect(frame).not.toMatch(/<hr\b/);
+    noBodyLabel(html);
+  });
+
+  it("decided: the decided line and the skill's name, never the request's verb", () => {
+    // Applied, the pod sends only the new text (proposal f6cfb602).
+    state.proposal = skillText("approved", { landed: true });
+    const html = render();
+    expect(headingOf(html)).toBe("ui-start");
+    const line = html.slice(html.indexOf("data-decided-line"));
+    expect(line.startsWith('data-decided-line="approved"')).toBe(true);
+    expect(text(line)).toContain("Approved by you");
+    expect(line).toContain(`data-outcome-open="${SKILL_ID}"`);
+    // The pod cannot take it back: no Undo.
+    expect(presses.has("undo")).toBe(false);
+    expect(html).toContain('data-proposed-frame="applied"');
+    expect(html).not.toContain("data-proposed-mark");
+    // The text as approved, whole; the outcome block is not drawn again.
+    expect(text(html)).toContain("LAST-RULE");
+    expect(text(html)).not.toContain("it’s now in your pod");
+    noBodyLabel(html);
+  });
+
+  it("rejected: set aside, the decided line, the request's title kept", () => {
+    state.proposal = skillText("rejected", { before: RULE_BEFORE });
+    const html = render();
+    expect(html).toContain('data-proposed-frame="set-aside"');
+    expect(text(html.slice(html.indexOf("data-decided-line")))).toContain(
+      "Rejected by you"
+    );
+    expect(headingOf(html)).not.toBe("ui-start");
+  });
+});

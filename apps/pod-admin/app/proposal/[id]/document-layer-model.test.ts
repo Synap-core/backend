@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  carriesObjectText,
+  changeRuns,
   cornerMarkWords,
   decidedLineOf,
   documentLayerTitle,
+  fenceFrontMatter,
   frameStateOf,
+  objectTextPath,
   landedDocumentOf,
+  recordTextLayer,
+  textPairOf,
   undoNeedsConfirm,
 } from "./document-layer-model";
 
@@ -153,5 +159,160 @@ describe("landedDocumentOf: what an applied request made or changed", () => {
         targetId: "d2",
       })
     ).toBeNull();
+  });
+});
+
+/* ── Slice 1b: a rule's or a skill's text, both sides on the row ──────────── */
+const RULE_BEFORE = [
+  "---",
+  "paths:",
+  '  - "**/*.tsx"',
+  "---",
+  "",
+  "# UI start",
+  "",
+  "Use spatial-ui.",
+  "",
+  "Never HeroUI outside pod admin.",
+  "",
+  "Keep tokens.",
+].join("\n");
+const RULE_AFTER = RULE_BEFORE.replace(
+  "Use spatial-ui.",
+  "Use spatial-ui, or HTML to explore a design."
+);
+
+describe("textPairOf: one text with both sides, as the document layer reads it", () => {
+  it("an update with both sides is the whole text with its changes in place", () => {
+    const pair = textPairOf({
+      op: "update",
+      before: RULE_BEFORE,
+      after: RULE_AFTER,
+    });
+    expect(pair && "change" in pair).toBe(true);
+    const lines = pair && "change" in pair ? pair.change.lines : [];
+    // The unchanged blocks stay in the text, in place.
+    expect(lines.filter((l) => l.op === "same").length).toBeGreaterThan(2);
+    expect(lines.some((l) => l.op !== "same")).toBe(true);
+    expect(changeRuns(lines)).toBe(1);
+  });
+
+  it("a create, or an update the pod sent no before for, is the text whole", () => {
+    expect(
+      textPairOf({ op: "create", before: undefined, after: "# A" })
+    ).toEqual({ whole: "# A" });
+    expect(
+      textPairOf({ op: "update", before: undefined, after: "# A" })
+    ).toEqual({ whole: "# A" });
+  });
+
+  it("nothing to draw: a removal, an empty text, the same text", () => {
+    expect(
+      textPairOf({ op: "delete", before: "# A", after: undefined })
+    ).toBeNull();
+    expect(textPairOf({ op: "update", before: "# A", after: "  " })).toBeNull();
+    expect(
+      textPairOf({ op: "update", before: "# A", after: "# A" })
+    ).toBeNull();
+  });
+
+  it("a rule's front matter is read as the code it is, never as Markdown", () => {
+    const pair = textPairOf({
+      op: "create",
+      before: undefined,
+      after: RULE_BEFORE,
+    });
+    const whole = pair && "whole" in pair ? pair.whole : "";
+    expect(whole.startsWith('```yaml\npaths:\n  - "**/*.tsx"\n```\n')).toBe(
+      true
+    );
+    expect(whole).toContain("# UI start");
+    expect(whole).not.toMatch(/^---/m);
+    // A text with no front matter is left as written.
+    expect(fenceFrontMatter("# Title\n\n---\n\nBody")).toBe(
+      "# Title\n\n---\n\nBody"
+    );
+  });
+});
+
+describe("changeRuns: each stretch of changed blocks is one change", () => {
+  it("counts runs, not blocks", () => {
+    expect(
+      changeRuns([
+        { op: "same", text: "a" },
+        { op: "del", text: "b" },
+        { op: "add", text: "c" },
+        { op: "same", text: "d" },
+        { op: "add", text: "e" },
+      ])
+    ).toBe(2);
+    expect(changeRuns([{ op: "same", text: "a" }])).toBe(0);
+  });
+});
+
+describe("recordTextLayer: the corner mark of a record carrying its text", () => {
+  it("its changes, a new text, a new version; nothing without a text", () => {
+    const pair = textPairOf({
+      op: "update",
+      before: RULE_BEFORE,
+      after: RULE_AFTER,
+    });
+    const change = pair && "change" in pair ? pair.change : undefined;
+    expect(recordTextLayer({ op: "update", bodyChange: change })).toEqual({
+      op: "update",
+      changes: 1,
+    });
+    expect(recordTextLayer({ op: "create", body: "# A" })).toEqual({
+      op: "create",
+    });
+    expect(recordTextLayer({ op: "update", body: "# A" })).toEqual({
+      op: "replace",
+    });
+    expect(recordTextLayer({ op: "update" })).toBeNull();
+  });
+});
+
+describe("objectTextPath / carriesObjectText: whose text is the object", () => {
+  it("an instruction skill's body; never another kind's, never beside code", () => {
+    const body = [{ path: "body" }, { path: "description" }];
+    expect(objectTextPath("skill", body)).toBe("body");
+    expect(objectTextPath("skill", undefined)).toBe("body");
+    expect(objectTextPath("note", body)).toBeNull();
+    expect(objectTextPath(null, body)).toBeNull();
+    // A code skill is its code: the body stays a field beside it.
+    expect(objectTextPath("skill", [...body, { path: "code" }])).toBeNull();
+    expect(
+      objectTextPath("skill", [...body, { path: "rendererSource" }])
+    ).toBeNull();
+  });
+
+  it("carries the text only when there is one to draw", () => {
+    const body = (before: unknown, after: unknown) => [
+      { path: "body", before, after },
+    ];
+    expect(
+      carriesObjectText({
+        kind: "skill",
+        action: "update",
+        changes: body(RULE_BEFORE, RULE_AFTER),
+      })
+    ).toBe(true);
+    expect(
+      carriesObjectText({
+        kind: "skill",
+        action: "update",
+        changes: body(undefined, "# A"),
+      })
+    ).toBe(true);
+    expect(
+      carriesObjectText({
+        kind: "skill",
+        action: "update",
+        changes: [{ path: "category", after: "rule" }],
+      })
+    ).toBe(false);
+    expect(
+      carriesObjectText({ kind: "skill", action: "update", changes: undefined })
+    ).toBe(false);
   });
 });
