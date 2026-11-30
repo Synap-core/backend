@@ -54,7 +54,7 @@ export function AttentionStrip({ items }: { items: AttentionItem[] }) {
               Icon={AlertTriangle}
               primary={item.text}
               status={{ kind: item.tone, label: item.mark }}
-              onSelect={() => router.push(displayTabHref(item.tab))}
+              onSelect={() => router.push(displayTabHref(item.tab, item.query))}
               wrap
             />
           ))}

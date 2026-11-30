@@ -6,6 +6,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+// Only useRouter and usePathname are mocked: a frame part that starts
+// reading useSearchParams must add it here, or these renders throw.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => "/display/renderers",

@@ -16,6 +16,7 @@ export const en = {
   "cells.origin.custom": "Custom",
   "cells.space.pod": "Every space",
   "cells.space.one": "One space",
+  "cells.space.unread": "Space not read",
   "cells.used": "Used by {names}",
   "cells.used.more": "Used by {names} and {more} more",
   "cells.unused": "Not used",
@@ -24,6 +25,7 @@ export const en = {
   "cells.noMatch": "No cell matches these filters.",
   "cells.custom.failed":
     "Couldn’t read this pod’s custom cells. Built-in cells are listed.",
+  "cells.custom.failed.only": "Couldn’t read this pod’s custom cells.",
   "cells.usage.failed": "Couldn’t read where cells are used.",
   "cells.retire.title": "Retire {name}?",
   "cells.retire.consequence":
@@ -42,6 +44,7 @@ export const fr: Catalog<typeof en> = {
   "cells.origin.custom": "Sur mesure",
   "cells.space.pod": "Tous les espaces",
   "cells.space.one": "Un espace",
+  "cells.space.unread": "Espace non lu",
   "cells.used": "Utilisée par {names}",
   "cells.used.more": "Utilisée par {names} et {more} autres",
   "cells.unused": "Inutilisée",
@@ -50,6 +53,8 @@ export const fr: Catalog<typeof en> = {
   "cells.noMatch": "Aucune cellule ne correspond à ces filtres.",
   "cells.custom.failed":
     "Impossible de lire les cellules sur mesure de ce pod. Les cellules intégrées sont listées.",
+  "cells.custom.failed.only":
+    "Impossible de lire les cellules sur mesure de ce pod.",
   "cells.usage.failed": "Impossible de lire où les cellules sont utilisées.",
   "cells.retire.title": "Retirer {name} ?",
   "cells.retire.consequence":

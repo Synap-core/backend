@@ -19,6 +19,8 @@ export interface AttentionItem {
   key: string;
   /** The tab that fixes it: the item opens it. */
   tab: DisplayTabKey;
+  /** The tab's query the item opens it with (a filter: `{ drawn: "no" }`). */
+  query?: Record<string, string>;
   /** down = broken, stale = waits on a person, unknown = could not check. */
   tone: AttentionTone;
   /** The line, already in the person's language. */
