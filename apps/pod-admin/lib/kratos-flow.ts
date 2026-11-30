@@ -414,7 +414,7 @@ export function unconfirmedSessionCopy(
       body:
         n > 0
           ? libT()("rateLimited.wait", { n })
-          : "The pod asked for a short pause. You can continue now.",
+          : "Synap asked for a short pause. You can continue now.",
       actionLabel: "Continue",
       action: "continue",
     };

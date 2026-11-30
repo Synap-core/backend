@@ -444,7 +444,7 @@ describe("ConnectedObjects", () => {
     const frames = html.match(/<iframe\b[^>]*>/gi) ?? [];
     expect(frames).toHaveLength(1);
     expect(frames[0]).toMatch(/sandbox="allow-scripts"/);
-    expect(html).toContain("Shown without reading your pod.");
+    expect(html).toContain("Shown without reading your data.");
     expect(html).not.toContain("reads nothing from your pod until approved");
     const m = /srcDoc="([^"]*)"|srcdoc="([^"]*)"/i.exec(html);
     const srcdoc = (m?.[1] ?? m?.[2] ?? "").replace(/&quot;/g, '"');
