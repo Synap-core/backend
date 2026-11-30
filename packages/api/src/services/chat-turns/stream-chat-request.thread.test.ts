@@ -170,6 +170,7 @@ describe("an app chat is one pod conversation", () => {
       channelId: EXISTING,
     });
     const res = await post({ newChannelId: EXISTING });
+    await res.body?.cancel();
     expect(res.status).toBe(200);
     expect(spies.create).not.toHaveBeenCalled();
     expect(spies.begin).toHaveBeenCalledWith(
@@ -180,6 +181,8 @@ describe("an app chat is one pod conversation", () => {
   it("an id taken meanwhile by a channel that is not the person's thread: 404, nothing reserved", async () => {
     spies.create.mockResolvedValue(false);
     const res = await post({ newChannelId: NEW });
+    // A body the test does not read is cancelled: an unread stream would hold the worker open.
+    await res.body?.cancel();
     expect(res.status).toBe(404);
     expect(spies.begin).not.toHaveBeenCalled();
     expect(spies.fetch).not.toHaveBeenCalled();
@@ -187,6 +190,7 @@ describe("an app chat is one pod conversation", () => {
 
   it("channelId and newChannelId together: 400 before anything is resolved", async () => {
     const res = await post({ newChannelId: NEW, channelId: EXISTING });
+    await res.body?.cancel();
     expect(res.status).toBe(400);
     expect(spies.target).not.toHaveBeenCalled();
   });
