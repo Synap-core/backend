@@ -463,6 +463,8 @@ describe("liveOnPod — is the merge in the build THIS pod runs (derived, never 
     expect(
       mark([merged(10, OLDER)], fromSource, measure({ kind: "image" }))
     ).toEqual([null, "no_measure"]);
+    // the running build IS this merge commit: live, with no measure at all
+    expect(mark([merged(25, BUILD)], fromSource, null)).toEqual([true, null]);
     // nothing stamped at all
     expect(mark([merged(10, OLDER)], { sha: null, repo: null })).toEqual([
       null,

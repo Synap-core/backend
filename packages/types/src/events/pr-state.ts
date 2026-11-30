@@ -335,6 +335,15 @@ function liveOnPodMarkOf(
   const build = options.runningBuild;
   if (build === undefined) return undefined;
   const measure = options.liveBuild ?? null;
+  // The running build IS this merge commit: it is live, and this PR is of
+  // the repo the pod runs, whatever the stamps and measures say.
+  if (
+    build.sha &&
+    merge.sha !== undefined &&
+    sameCommit(merge.sha, build.sha)
+  ) {
+    return { liveOnPod: true };
+  }
   const podRepo = podRepoOf(build, measure);
   if (podRepo === null) {
     // Which repo the pod runs is not known: every merge is "not known".
