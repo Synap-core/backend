@@ -1061,7 +1061,7 @@ describe("the decision bar on a phone: one row of verbs, nothing else", () => {
     );
   });
 
-  it("once decided, the outcome says where it is kept: the Audit log, a door for an admin", () => {
+  it("once decided, the outcome says where it is kept: the Audit log (a door) for an admin, Activity for a member", () => {
     state.proposal = { ...personCreate(null), status: "approved" };
     const recordedIn = (html: string) => {
       const at = html.indexOf("data-recorded-in");
@@ -1073,7 +1073,9 @@ describe("the decision bar on a phone: one row of verbs, nothing else", () => {
     expect(admin).toContain('href="/audit"');
     state.role = "member";
     const member = recordedIn(render());
-    expect(text(member)).toContain("Recorded in the Audit log");
+    // A member reads "Activity", never "Audit log", and gets no door to it.
+    expect(text(member)).toContain("Recorded in Activity.");
+    expect(text(member)).not.toContain("Audit log");
     expect(member).not.toContain('href="/audit"');
   });
 });
