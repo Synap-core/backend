@@ -35,13 +35,9 @@ import { kindIcon } from "../../../../_lib/object/kind-icon";
 import { detachReceipt } from "../../../../_lib/object/surfaces-row-actions";
 import { openT } from "../../../../open/copy";
 import { ConfirmModal } from "../../../components/confirm-modal";
-import { FilterChip, FilterRow } from "../../../components/filter-chip";
-import {
-  ResourceRow,
-  ResourceRowEmpty,
-  ResourceRowError,
-  ResourceRowSkeleton,
-} from "../../../components/resource-row";
+import { FilterChip } from "../../../components/filter-chip";
+import { ListCard, ListToolbar } from "../../../components/list-page";
+import { ResourceRow } from "../../../components/resource-row";
 import { attachedT } from "./copy";
 import {
   attachedListRows,
@@ -128,7 +124,7 @@ export function AttachedSurfacesTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <FilterRow
+      <ListToolbar
         filters={
           <>
             <FilterChip<Slot>
@@ -154,27 +150,42 @@ export function AttachedSurfacesTab() {
           </>
         }
       />
-      <p className="px-1 text-[12.5px] leading-relaxed text-foreground/65">
-        {t("explain")}
-      </p>
-
-      <section
-        aria-label={t("explain")}
-        className="divide-y divide-foreground/[0.05] rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10"
+      <ListCard
+        title={t("list.title")}
+        hint={t("explain")}
+        loading={list.isLoading}
+        isError={list.isError && rows.length === 0}
+        onRetry={() => void list.refetch()}
+        errorMessage={t("list.failed")}
+        rowCount={rows.length}
+        emptyMessage={filtered ? t("list.noMatch") : t("list.empty")}
+        pagination={{
+          kind: "more",
+          hasNext: !!list.hasNextPage,
+          isFetchingNext: list.isFetchingNextPage,
+          onLoadMore: () => void list.fetchNextPage(),
+        }}
+        footer={
+          list.isFetchNextPageError ? (
+            <p
+              role="status"
+              className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
+            >
+              <span>{t("list.moreFailed")}</span>
+              <Button
+                size="sm"
+                variant="light"
+                radius="md"
+                onPress={() => void list.fetchNextPage()}
+              >
+                {t("list.retry")}
+              </Button>
+            </p>
+          ) : null
+        }
       >
-        {list.isLoading ? (
-          <ResourceRowSkeleton count={4} />
-        ) : list.isError && rows.length === 0 ? (
-          <ResourceRowError
-            message={t("list.failed")}
-            onRetry={() => void list.refetch()}
-          />
-        ) : rows.length === 0 ? (
-          <ResourceRowEmpty
-            message={filtered ? t("list.noMatch") : t("list.empty")}
-          />
-        ) : (
-          rows.map((row) => (
+        <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+          {rows.map((row) => (
             <AttachedRowView
               key={row.key}
               row={row}
@@ -182,36 +193,9 @@ export function AttachedSurfacesTab() {
               onOpen={() => row.openHref && router.push(row.openHref)}
               onDetach={() => setConfirming(row)}
             />
-          ))
-        )}
-      </section>
-      {list.hasNextPage && (
-        <Button
-          size="sm"
-          variant="light"
-          className="self-start"
-          isLoading={list.isFetchingNextPage}
-          onPress={() => void list.fetchNextPage()}
-        >
-          {t("list.more")}
-        </Button>
-      )}
-      {list.isFetchNextPageError && (
-        <p
-          role="status"
-          className="flex flex-wrap items-center gap-2 px-1 text-[12.5px] text-status-down"
-        >
-          <span>{t("list.moreFailed")}</span>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            onPress={() => void list.fetchNextPage()}
-          >
-            {t("list.retry")}
-          </Button>
-        </p>
-      )}
+          ))}
+        </div>
+      </ListCard>
 
       <ConfirmModal
         isOpen={confirming !== null}

@@ -35,15 +35,11 @@ import { trpc } from "../../../../../lib/trpc";
 import { navHref } from "../../../../../lib/console-nav";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
 import { ConfirmModal } from "../../../components/confirm-modal";
-import { FilterChip, FilterRow } from "../../../components/filter-chip";
+import { FilterChip } from "../../../components/filter-chip";
+import { ListCard, ListToolbar } from "../../../components/list-page";
 import { FormModal } from "../../../components/form-modal";
 import { ListSearch } from "../../../components/list-search-box";
-import {
-  ResourceRow,
-  ResourceRowEmpty,
-  ResourceRowError,
-  ResourceRowSkeleton,
-} from "../../../components/resource-row";
+import { ResourceRow } from "../../../components/resource-row";
 import { SegmentedChoice } from "../../../components/segmented-choice";
 import { kindLooksT } from "./copy";
 import {
@@ -237,7 +233,7 @@ export function KindLooksTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <FilterRow
+      <ListToolbar
         search={
           <ListSearch
             value={search}
@@ -277,69 +273,65 @@ export function KindLooksTab() {
           </>
         }
       />
-      <p className="px-1 text-[12.5px] leading-relaxed text-foreground/65">
-        {t("explain")}
-      </p>
-
-      <section
-        aria-label={t("filter.chosenBy")}
-        className="divide-y divide-foreground/[0.05] rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10"
+      <ListCard
+        title={t("list.title")}
+        hint={t("explain")}
+        count={profiles.isSuccess ? filtered.length : null}
+        loading={profiles.isLoading}
+        isError={profiles.isError}
+        onRetry={() => void profiles.refetch()}
+        errorMessage={t("list.failed")}
+        rowCount={filtered.length}
+        emptyMessage={rows.length === 0 ? t("list.empty") : t("list.noMatch")}
+        footer={
+          <>
+            {filtered.length > KIND_LOOKS_CAP && (
+              <Button
+                size="sm"
+                variant="light"
+                className="mt-2 self-start"
+                aria-expanded={expanded}
+                onPress={() => setExpanded((v) => !v)}
+              >
+                {expanded
+                  ? t("list.showLess")
+                  : t("list.showAll", { n: filtered.length })}
+              </Button>
+            )}
+            {anyPageFailed && (
+              <p
+                role="status"
+                className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
+              >
+                <span>{t("list.looksFailed")}</span>
+                <Button
+                  size="sm"
+                  variant="light"
+                  radius="md"
+                  onPress={() =>
+                    pages.forEach((p) => p.isError && void p.refetch())
+                  }
+                >
+                  {t("list.retry")}
+                </Button>
+              </p>
+            )}
+          </>
+        }
       >
-        {profiles.isLoading ? (
-          <ResourceRowSkeleton count={6} />
-        ) : profiles.isError ? (
-          <ResourceRowError
-            message={t("list.failed")}
-            onRetry={() => void profiles.refetch()}
-          />
-        ) : rows.length === 0 ? (
-          <ResourceRowEmpty message={t("list.empty")} />
-        ) : filtered.length === 0 ? (
-          <ResourceRowEmpty message={t("list.noMatch")} />
-        ) : (
-          shown.map((row) => (
+        <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+          {shown.map((row) => (
             <KindLookRowView
               key={row.slug}
               row={row}
               state={states[row.slug]}
               chosenLabel={row.chosenBy ? chosenLabel(row.chosenBy) : null}
               onChange={() => setChanging(row)}
-              onReset={(part, source) =>
-                setResetting({ row, part, source })
-              }
+              onReset={(part, source) => setResetting({ row, part, source })}
             />
-          ))
-        )}
-      </section>
-      {filtered.length > KIND_LOOKS_CAP && (
-        <Button
-          size="sm"
-          variant="light"
-          className="self-start"
-          aria-expanded={expanded}
-          onPress={() => setExpanded((v) => !v)}
-        >
-          {expanded
-            ? t("list.showLess")
-            : t("list.showAll", { n: filtered.length })}
-        </Button>
-      )}
-      {anyPageFailed && (
-        <p
-          role="status"
-          className="flex flex-wrap items-center gap-2 px-1 text-[12.5px] text-status-down"
-        >
-          <span>{t("list.looksFailed")}</span>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            onPress={() => pages.forEach((p) => p.isError && void p.refetch())}
-          >
-            {t("list.retry")}
-          </Button>
-        </p>
-      )}
+          ))}
+        </div>
+      </ListCard>
 
       {changing && (
         <ChangeLookModal

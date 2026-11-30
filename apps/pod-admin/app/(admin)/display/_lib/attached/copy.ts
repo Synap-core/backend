@@ -27,11 +27,11 @@ export const en = {
   "action.openObject": "Open {name}",
   "action.openRequest": "Open request",
   "state.sentForReview": "Sent for review",
+  "list.title": "Attached surfaces",
   "list.failed": "Couldn't load the attached surfaces.",
   "list.empty":
     "No object opens on its own surface yet. Each one opens on its kind's look.",
   "list.noMatch": "No attached surface matches these filters.",
-  "list.more": "Show more",
   "list.moreFailed": "Couldn't load more.",
   "list.retry": "Try again",
 } as const;
@@ -53,11 +53,11 @@ export const fr: Catalog<typeof en> = {
   "action.openObject": "Ouvrir {name}",
   "action.openRequest": "Ouvrir la demande",
   "state.sentForReview": "Envoyé en relecture",
+  "list.title": "Surfaces attachées",
   "list.failed": "Impossible de charger les surfaces attachées.",
   "list.empty":
     "Aucun objet ne s’ouvre encore sur sa propre surface. Chacun s’ouvre avec l’apparence de son type.",
   "list.noMatch": "Aucune surface attachée ne correspond à ces filtres.",
-  "list.more": "Afficher plus",
   "list.moreFailed": "Impossible d’en charger plus.",
   "list.retry": "Réessayer",
 };
