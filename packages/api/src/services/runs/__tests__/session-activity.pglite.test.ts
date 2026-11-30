@@ -554,6 +554,38 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
     expect(new Date(q1.lastAt!).toISOString()).toBe(at(32));
   });
 
+  it("a session started in a BORROWED room: the room's older agent notes are its activity, whatever its creation date", async () => {
+    // `channelId` on start borrows an existing room; its notes are read room
+    // wide, as the activity read reads them. Only the events read is floored
+    // by the sessions' creation (a day before it): a floor here would drop a
+    // note three days older than the session.
+    const BORROWED = randomUUID();
+    const BORROWED_ROOM = randomUUID();
+    const noteAt = new Date(Date.UTC(2026, 9, 1, 10, 0)).toISOString();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, channel_id, created_at, updated_at, started_at)
+       values ($1, $2, $3, 'Borrowed room', 'active', '{}'::jsonb, '[]'::jsonb, $4, $5, $5, $5)`,
+      [BORROWED, OWNER, WS, BORROWED_ROOM, at(30)]
+    );
+    await q(
+      `insert into messages (id, channel_id, role, author_type, content, user_id, timestamp)
+       values ($1, $2, 'assistant', 'ai_agent', 'Earlier work in this room', $3, $4)`,
+      [randomUUID(), BORROWED_ROOM, OWNER, noteAt]
+    );
+    const rows = (
+      await q(
+        `select id, channel_id as "channelId", expected_outputs as "expectedOutputs", started_at as "startedAt", created_at as "createdAt" from focus_sessions where id = $1`,
+        [BORROWED]
+      )
+    ).rows as Array<{ id: string; channelId: string | null }>;
+    expect(rows).toHaveLength(1);
+    const live = await loadSessionLiveness(
+      { userId: OWNER, roster: true },
+      rows
+    );
+    expect(new Date(live.get(BORROWED)!.lastAt!).toISOString()).toBe(noteAt);
+  });
+
   it("batched: every id answered, nothing bleeds between sessions; nothing at all is null lastAt, not 'now'", async () => {
     const live = await loadSessionLiveness(
       { userId: OWNER, roster: true },
