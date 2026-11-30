@@ -25,7 +25,10 @@ import { formatRelative, formatUntil } from "@synap-core/types/value-format";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { navHref } from "../../../../../lib/console-nav";
-import { useConsoleLocale, useT } from "../../../../../lib/i18n/locale-provider";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
 import { CommandLine } from "../../../../_lib/command-line";
 import { ErrorNote, errorDetail } from "../../../../_lib/copy-button";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";

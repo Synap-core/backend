@@ -45,11 +45,13 @@ export function useRenderersAttention(): AttentionItem[] {
       l.key,
       l.params
     );
-  return renderersAttention({ status: statusRead, updates }).map((a) => ({
-    key: a.key,
-    tab: "renderers",
-    tone: a.tone,
-    text: say(a.line),
-    mark: say(a.mark),
-  }));
+  return renderersAttention({ status: statusRead, updates }).map(
+    (a): AttentionItem => ({
+      key: a.key,
+      tab: "renderers",
+      tone: a.tone,
+      text: say(a.line),
+      mark: say(a.mark),
+    })
+  );
 }

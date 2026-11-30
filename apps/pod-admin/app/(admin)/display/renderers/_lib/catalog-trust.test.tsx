@@ -6,6 +6,8 @@
  * mode, a check that did not verify) shows with no mark. Also the card's
  * failed read: an error with Retry, never a mark.
  */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { officialCatalogStanding } from "@synap-core/types/marketplace-source";
@@ -75,12 +77,47 @@ describe("catalogTrustView", () => {
   });
 
   it("invents no mark for any other sentence (report mode, a failed check)", () => {
-    const report = "Synap's catalog couldn't be checked. This pod only reports the check for now, so installs still work.";
+    const report =
+      "Synap's catalog couldn't be checked. This pod only reports the check for now, so installs still work.";
     const v = catalogTrustView([official({ message: report })]);
     expect(v?.trust).toBeNull();
     expect(v?.mark).toBeNull();
     expect(v?.line).toEqual({ text: report });
     expect(catalogTrustView([official()])?.mark).toBeNull();
+  });
+});
+
+describe("Signed means verified", () => {
+  it("the official source stores no key, so its row's key is the verified one only", () => {
+    // marketplace.sources.list sends `source.keyFingerprint ?? (verified ?
+    // the verified index's key : null)`; for the official source the first
+    // is always null, so a key on its row means the standing verified.
+    const sync = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../../../../../../../packages/jobs/src/workers/cp-catalog-sync.ts",
+          import.meta.url
+        )
+      ),
+      "utf8"
+    );
+    const block = sync.match(
+      /const official: CatalogSource = \{([\s\S]*?)\n {2}\};/
+    )?.[1];
+    expect(block).toBeDefined();
+    expect(block).toMatch(/keyFingerprint: null,/);
+    const router = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../../../../../../../packages/api/src/routers/marketplace.ts",
+          import.meta.url
+        )
+      ),
+      "utf8"
+    );
+    expect(router).toMatch(
+      /source\.keyFingerprint \?\?\s*\(view\.signature\?\.standing\.verified/
+    );
   });
 });
 

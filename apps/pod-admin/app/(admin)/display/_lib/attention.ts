@@ -19,6 +19,8 @@ export interface AttentionItem {
   key: string;
   /** The tab that fixes it: the item opens it. */
   tab: DisplayTabKey;
+  /** The tab's query the item opens it with (a filter: `{ drawn: "no" }`). */
+  query?: Record<string, string>;
   /** down = broken, stale = waits on a person, unknown = could not check. */
   tone: AttentionTone;
   /** The line, already in the person's language. */
@@ -44,6 +46,8 @@ export function attentionStrip(
   if (items.length === 0) return null;
   return items
     .map((item, i) => ({ item, i }))
-    .sort((a, b) => TONE_ORDER[a.item.tone] - TONE_ORDER[b.item.tone] || a.i - b.i)
+    .sort(
+      (a, b) => TONE_ORDER[a.item.tone] - TONE_ORDER[b.item.tone] || a.i - b.i
+    )
     .map(({ item }) => item);
 }

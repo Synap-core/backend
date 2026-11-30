@@ -32,7 +32,10 @@ export function DisplayFrame({ children }: { children: ReactNode }) {
   const strip = attentionStrip(useDisplayAttention());
   return (
     <PageShell>
-      <PageHeader title={navLabel("display")} description={t("page.description")} />
+      <PageHeader
+        title={navLabel("display")}
+        description={t("page.description")}
+      />
       {strip && <AttentionStrip items={strip} />}
       <DisplayTabNav active={activeDisplayTab(pathname)} />
       <div className="pt-5">{children}</div>
@@ -54,7 +57,7 @@ export function AttentionStrip({ items }: { items: AttentionItem[] }) {
               Icon={AlertTriangle}
               primary={item.text}
               status={{ kind: item.tone, label: item.mark }}
-              onSelect={() => router.push(displayTabHref(item.tab))}
+              onSelect={() => router.push(displayTabHref(item.tab, item.query))}
               wrap
             />
           ))}

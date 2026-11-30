@@ -32,9 +32,17 @@ export const DISPLAY_TABS = [
 
 export type DisplayTabKey = (typeof DISPLAY_TABS)[number]["key"];
 
-/** The ONE spelling of a link to a Display tab. */
-export function displayTabHref(key: DisplayTabKey): string {
-  return `${navHref("display")}/${key}`;
+/**
+ * The ONE spelling of a link to a Display tab, with the tab's own query
+ * (`?drawn=no`), encoded here so no caller hand-builds a query string.
+ */
+export function displayTabHref(
+  key: DisplayTabKey,
+  query?: Record<string, string>
+): string {
+  const href = `${navHref("display")}/${key}`;
+  const qs = new URLSearchParams(query).toString();
+  return qs ? `${href}?${qs}` : href;
 }
 
 /** Where `/display` lands: the first tab of the list. */
@@ -46,6 +54,6 @@ export function defaultDisplayTabHref(): string {
 export function activeDisplayTab(pathname: string): DisplayTabKey | null {
   const base = `${navHref("display")}/`;
   if (!pathname.startsWith(base)) return null;
-  const segment = pathname.slice(base.length).split("/")[0];
+  const segment = pathname.slice(base.length).split(/[/?#]/)[0];
   return DISPLAY_TABS.find((t) => t.key === segment)?.key ?? null;
 }

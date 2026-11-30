@@ -3,7 +3,11 @@
  * renderers are installed and updated from, is signed. Read from the ONE
  * place the pod states it, the official row of `marketplace.sources.list`
  * (its `toWire`, `@synap/api` routers/marketplace.ts), never guessed:
- *   - Signed:         the row carries the key of the last verified index;
+ *   - Signed:         the row carries the key of the last verified index
+ *                     (the official source stores no key of its own:
+ *                     `describeCatalogSources`, @synap/jobs
+ *                     cp-catalog-sync.ts, so its row's key is set only when
+ *                     the standing is verified; pinned by the test);
  *   - Held:           the signature check paused installs and updates (the
  *                     row's state says why: enforce mode only);
  *   - Not signed yet: the row's sentence is the one the pod gives when no
@@ -45,10 +49,14 @@ export interface CatalogTrustView {
   trust: CatalogTrust | null;
   mark: { kind: StatusKind; label: CatalogTrustLabel } | null;
   /** The key's fingerprint (Signed), else the pod's own sentence. */
-  line: { key: "trust.signed.line"; fingerprint: string } | { text: string } | null;
+  line:
+    { key: "trust.signed.line"; fingerprint: string } | { text: string } | null;
 }
 
-const MARK: Record<CatalogTrust, { kind: StatusKind; label: CatalogTrustLabel }> = {
+const MARK: Record<
+  CatalogTrust,
+  { kind: StatusKind; label: CatalogTrustLabel }
+> = {
   signed: { kind: "healthy", label: "trust.signed" },
   unsigned: { kind: "unknown", label: "trust.unsigned" },
   held: { kind: "down", label: "trust.held" },
