@@ -146,8 +146,36 @@ export const en = {
   "made.title": "What it made",
   "made.showAll":
     "Show all {n, plural, one {# object} other {# objects}} it made",
-  "doc.content": "Content",
   "doc.preview": "Document preview",
+  // The document drawn with its proposed change on it (wave 7, design
+  // fe9803a4 §2.3-§3.4): the frame's corner mark, drift, the live read.
+  "frame.create": "Proposed · New",
+  "frame.replace": "Proposed · New version",
+  "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
+  "frame.drift": "Changed since asked",
+  "doc.loading": "Reading the document…",
+  "doc.hidden":
+    "You can’t open this document, so only the parts this request changes are shown.",
+  "doc.unreadable":
+    "The document couldn’t be read, so only the parts this request changes are shown.",
+  "doc.driftedRegion":
+    "This part no longer reads as it did when it was asked, so it is shown on its own.",
+  "doc.landedHidden":
+    "You can’t open this document now, so this is what was approved.",
+  "doc.landedUnreadable":
+    "The document couldn’t be read as it is now, so this is what was approved.",
+  // The one line a decided document request shows (design §3.4).
+  "decided.approvedByYou": "Approved by you",
+  "decided.approvedBy": "Approved by {who}",
+  "decided.approvedByRule": "Approved by a standing rule",
+  "decided.approved": "Approved",
+  "decided.rejectedByYou": "Rejected by you",
+  "decided.rejectedBy": "Rejected by {who}",
+  "decided.rejected": "Rejected",
+  "decided.undo": "Undo",
+  "decided.undoConfirm":
+    "Undo this change? What it changed goes back to how it was.",
+  "decided.undoKeep": "Keep it",
   "doc.showLess": "Show less",
   "doc.readWhole": "Read the whole document",
   "doc.truncated":
@@ -299,8 +327,34 @@ export const fr: Catalog<typeof en> = {
   "made.title": "Ce qui a été fait",
   "made.showAll":
     "Voir {n, plural, one {l’objet} other {les # objets}} concernés",
-  "doc.content": "Contenu",
   "doc.preview": "Aperçu du document",
+  "frame.create": "Proposé · Nouveau",
+  "frame.replace": "Proposé · Nouvelle version",
+  "frame.update":
+    "Proposé · {n, plural, one {# changement} other {# changements}}",
+  "frame.drift": "Modifié depuis la demande",
+  "doc.loading": "Lecture du document…",
+  "doc.hidden":
+    "Vous ne pouvez pas ouvrir ce document : seules les parties que cette demande modifie sont affichées.",
+  "doc.unreadable":
+    "Le document n’a pas pu être lu : seules les parties que cette demande modifie sont affichées.",
+  "doc.driftedRegion":
+    "Cette partie a changé depuis la demande : elle est affichée à part.",
+  "doc.landedHidden":
+    "Vous ne pouvez pas ouvrir ce document maintenant : voici ce qui a été approuvé.",
+  "doc.landedUnreadable":
+    "Le document n’a pas pu être lu tel qu’il est maintenant : voici ce qui a été approuvé.",
+  "decided.approvedByYou": "Approuvé par vous",
+  "decided.approvedBy": "Approuvé par {who}",
+  "decided.approvedByRule": "Approuvé par une règle permanente",
+  "decided.approved": "Approuvé",
+  "decided.rejectedByYou": "Rejeté par vous",
+  "decided.rejectedBy": "Rejeté par {who}",
+  "decided.rejected": "Rejeté",
+  "decided.undo": "Annuler",
+  "decided.undoConfirm":
+    "Annuler ce changement ? Ce qu’il a modifié revient à l’état d’avant.",
+  "decided.undoKeep": "Le garder",
   "doc.showLess": "Afficher moins",
   "doc.readWhole": "Lire tout le document",
   "doc.truncated":
