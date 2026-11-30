@@ -69,6 +69,8 @@
     "onboarding.startFirstSession",
     "onboarding.undoSetup",
     "onboardingMilestones.set",
+    "personalities.archive",
+    "personalities.upsert",
     "playbooks.automations.addAutomation",
     "playbooks.automations.removeAutomation",
     "playbooks.enrollments.enroll",
