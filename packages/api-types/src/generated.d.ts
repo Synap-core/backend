@@ -16921,6 +16921,11 @@ kind?: string): {
 	targetWorkspaceId: string | null;
 };
 export type MoveStatusResult = ApplyStatusMoveResult | {
+	/**
+	 * The same move (same thing, same destination) was already pending: it
+	 * was folded into that open proposal, whose id is `proposalId`.
+	 */
+	deduped?: true;
 	proposalId: string;
 	proposalType: string;
 	reviewUrl?: string;
@@ -43106,6 +43111,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reviewUrl: string | undefined;
 				status: string;
 				statusMove: {
+					deduped?: true;
 					proposalId: string;
 					proposalType: string;
 					reviewUrl?: string;
@@ -43204,6 +43210,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reviewUrl: string | undefined;
 				status: "proposed";
 				statusMove: {
+					deduped?: true;
 					proposalId: string;
 					proposalType: string;
 					reviewUrl?: string;
