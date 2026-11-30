@@ -7416,6 +7416,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"limit"
 	];
+	readonly "automations.list": readonly [
+		"status",
+		"limit",
+		"offset"
+	];
+	readonly "automations.runs": readonly [
+		"automationId",
+		"limit"
+	];
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
@@ -7477,6 +7486,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "playbook.scorecard": readonly [
 		"playbookId"
 	];
+	readonly "playbooks.list": readonly [
+		"status",
+		"limit",
+		"cursor"
+	];
 	readonly "profiles.get": readonly [
 		"identifier",
 		"fill"
@@ -7499,6 +7513,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"status",
 		"kind",
 		"limit"
+	];
+	readonly "surfaces.of": readonly [
+		"kind",
+		"id"
 	];
 	readonly "views.execute": readonly [
 		"id",

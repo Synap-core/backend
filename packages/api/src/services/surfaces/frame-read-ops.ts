@@ -18,10 +18,14 @@
  */
 
 import {
+  automationRunsAnswer,
+  automationsListAnswer,
   cellBridgeReadRefusal,
   cellBridgeViewPage,
   narrowHomeToSpace,
+  playbooksListAnswer,
   projectPillarsAnswer,
+  surfacesOfAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
@@ -339,6 +343,66 @@ export async function runFrameReadOp(
               ? direction
               : ("both" as const),
           limit: int(p.limit, 1, 100),
+        })
+      );
+    }
+    // ── What a space runs (the machinery reads, decision d2389fad). Each answer
+    // goes through its allowlist in `@synap-core/types/cell-bridge`, so a
+    // frame never receives a flow definition, a trigger's settings, a run's
+    // payload or a surface's address.
+    case "automations.list": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      const status = str(p.status);
+      return automationsListAnswer(
+        await automationsRouter.createCaller(ctx).list(
+          defined({
+            workspaceId: workspaceId ?? undefined,
+            // The procedure validates it (draft, active, paused, error).
+            status: status as never,
+            limit: int(p.limit, 1, 100) ?? 50,
+            offset: int(p.offset, 0, 100_000),
+          })
+        )
+      );
+    }
+    case "automations.runs": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      return automationRunsAnswer(
+        await automationsRouter.createCaller(ctx).listRuns(
+          defined({
+            automationId: required(op, "an automationId", str(p.automationId)),
+            workspaceId: workspaceId ?? undefined,
+            limit: int(p.limit, 1, 100) ?? 20,
+          })
+        )
+      );
+    }
+    case "playbooks.list": {
+      // `listAllPage` narrows to the playbooks usable in the space
+      // (`usableInSpaceWhere`: its home, pod-wide, or shared with it).
+      const { playbooksRouter } = await import("../../routers/playbooks.js");
+      const status = str(p.status);
+      return playbooksListAnswer(
+        await playbooksRouter.createCaller(ctx).listAllPage(
+          defined({
+            workspaceId: workspaceId ?? undefined,
+            status: status as never,
+            limit: int(p.limit, 1, 100) ?? 50,
+            cursor: str(p.cursor),
+          })
+        )
+      );
+    }
+    case "surfaces.of": {
+      const { surfacesRouter } = await import("../../routers/surfaces.js");
+      return surfacesOfAnswer(
+        await surfacesRouter.createCaller(ctx).forObject({
+          // The procedure validates the kind against its anchor kinds.
+          kind: required(op, "a kind", str(p.kind)) as never,
+          id: required(op, "an id", str(p.id)),
+          workspaceId,
         })
       );
     }
