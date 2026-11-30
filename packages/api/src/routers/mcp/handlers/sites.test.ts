@@ -17,7 +17,8 @@ const h = vi.hoisted(() => ({
   statusResult: null as Record<string, unknown> | null,
 }));
 
-vi.mock("../../../services/sharing/site-service.js", () => ({
+vi.mock("../../../services/sharing/site-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   configureSite: async (actor: Record<string, unknown>, req: Record<string, unknown>) => {
     h.configureCalls.push({ actor, req });
     if (h.configureError) throw h.configureError;

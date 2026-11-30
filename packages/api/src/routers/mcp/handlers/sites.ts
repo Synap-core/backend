@@ -27,13 +27,13 @@ import {
 
 /** The share actor an MCP call is: the person, the agent acting for them, and the key's type. */
 function shareActorOf(ctx: McpToolContext) {
-  const reasoning = readReasoning(ctx.args);
+  const { args } = ctx;
   return {
     userId: ctx.userId,
     agentUserId: ctx.agentUserId ?? null,
     keyType: ctx.keyType ?? null,
     source: "mcp",
-    ...(reasoning ? { reasoning } : {}),
+    ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
   };
 }
 
