@@ -27,6 +27,7 @@ import {
   CELL_FRAME_SANDBOX,
   createCellBridgeHost,
   frameNetworkCodeRefusal,
+  resetFrameChannel,
   type CellBridgeEventLike,
   type CellBridgeTarget,
   type SurfaceContext,
@@ -36,6 +37,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -244,6 +246,14 @@ export function HtmlFrame({
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
   const waiting = context.state === "loading";
+  // A new srcdoc replaces the document in this same iframe: forget the old
+  // document's reply port (it dies with it) in the commit that sets the new
+  // one, before the new document can say hello, so no answer is posted down
+  // a dead port and the new document's hello is the one that is kept.
+  useLayoutEffect(() => {
+    const frame = frameRef.current?.contentWindow;
+    if (frame) resetFrameChannel(frame);
+  }, [srcDoc]);
   useEffect(() => {
     loads.current = 0;
   }, [srcDoc, waiting]);

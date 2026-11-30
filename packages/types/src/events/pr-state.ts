@@ -21,6 +21,11 @@
  *    may still contain it. Deployed is stated when a deploy of the PR's repo
  *    was built from a commit made at or after the merge (`builtAt`), or
  *    names the PR's merge commit itself.
+ *
+ * `liveOnPod` is another fact: whether the build THIS pod runs contains the
+ * merge (`liveOnPodOf`), measured from the producer's compare of that build
+ * with main. It may say `false` (the compare lists the merge as missing), and
+ * says `null` when it cannot be measured.
  */
 
 import { record } from "./fact-record.js";
@@ -75,6 +80,18 @@ export interface PullRequestStateFacts {
    * from the merge commit). Never `false`: see the file header.
    */
   deployed?: true;
+  /**
+   * The build THIS pod runs contains the merge (its merge commit is an
+   * ancestor of the running build): a DERIVED mark, never a lifecycle step.
+   * `true` / `false` only when measured, `null` when it cannot be told (the
+   * pod's build is not stamped, no snapshot measured this build, the list was
+   * cut short, no merge commit was recorded). Only on a PR merged into the
+   * default branch of the repo the pod's build was made from (its stamped
+   * `repo`), and only when the reader passed the running build; absent
+   * otherwise (an image that names no repo marks nothing). See
+   * {@link liveOnPodOf}.
+   */
+  liveOnPod?: boolean | null;
   /** When the fact that set `state` happened (ISO). */
   at: string;
 }
@@ -128,13 +145,52 @@ function isAbout(ref: PullRequestRef, data: Record<string, unknown>): boolean {
 }
 
 /**
+ * The build a pod runs, as its image stamps it (`SYNAP_GIT_SHA`,
+ * `SYNAP_GIT_REPO`); `null` for what the image does not say.
+ */
+export interface RunningBuild {
+  sha: string | null;
+  /** `owner/name` of the repository it was built from. */
+  repo: string | null;
+}
+
+/**
+ * What a producer measured of a live build (its newest `dev.repo_snapshot`
+ * of the repo: `observedAt` and `live`): the build it saw and, when complete,
+ * the commits on main that build lacks (`live.notLive`).
+ */
+export interface LiveBuildMeasure {
+  /** `owner/name` of the repository measured. */
+  repo: string;
+  /** When the producer began measuring (ISO): the compare ran after it. */
+  observedAt: string;
+  /** Where that build is live (`pod`, `image`...). */
+  kind: string;
+  /** The live build it saw; null when it could not tell. */
+  sha: string | null;
+  /** The commits on main that build lacks; absent when not complete. */
+  notLive?: readonly string[];
+}
+
+export interface FoldStateOptions {
+  /**
+   * The build THIS pod runs. Absent: `liveOnPod` is not derived (the caller
+   * is not answering for a pod).
+   */
+  runningBuild?: RunningBuild;
+  /** The producer's newest measure of that build's repo; null = none read. */
+  liveBuild?: LiveBuildMeasure | null;
+}
+
+/**
  * Fold the recorded facts about `ref` into its state. `rows` may hold events
  * about other PRs and other types: only this PR's are read. `null` when no
  * `dev.pr_*` fact about it was recorded.
  */
 export function foldPullRequestState(
   ref: PullRequestRef,
-  rows: readonly DevLoopEventRowLike[]
+  rows: readonly DevLoopEventRowLike[],
+  options: FoldStateOptions = {}
 ): PullRequestStateFacts | null {
   let newest: {
     state: PullRequestState;
@@ -182,6 +238,15 @@ export function foldPullRequestState(
     merge !== null && rows.some((row) => containsMerge(ref, merge, row));
   const queued =
     newest.state === "open" && queuedAt !== undefined && queuedAt >= newest.at;
+  const build = options.runningBuild;
+  const live =
+    merge !== null &&
+    merge.intoDefault !== false &&
+    build !== undefined &&
+    build.repo !== null &&
+    sameRepo(build.repo, ref.repo)
+      ? liveOnPodOf(ref.repo, merge, build, options.liveBuild ?? null)
+      : undefined;
 
   return {
     state: newest.state,
@@ -197,8 +262,52 @@ export function foldPullRequestState(
       ? { intoDefault: merge.intoDefault }
       : {}),
     ...(deployed ? { deployed: true as const } : {}),
+    ...(live !== undefined ? { liveOnPod: live } : {}),
     at: new Date(newest.at).toISOString(),
   };
+}
+
+function sameRepo(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * Is the merge in the build this pod runs? The pod has no git history, so the
+ * ancestry is the producer's: its newest measure of the repo (`measure`, a
+ * `dev.repo_snapshot`) saw the live build (`live.sha`) and listed the commits
+ * main has that the build lacks (`live.notLive`, GitHub's compare of the live
+ * sha with main, the call `behindBy` is read from).
+ *  - `true`: the running build IS the merge commit; or the measure saw THIS
+ *    build on this pod, its list is complete, does not name the merge, and
+ *    the PR merged before the measure began (so the merge was on main when it
+ *    was compared: on main and not missing = contained);
+ *  - `false`: that measure lists the merge commit as missing;
+ *  - `null`: anything else (no stamped build, a measure of another build or
+ *    repo, no complete list, no merge sha, merged after it looked).
+ */
+export function liveOnPodOf(
+  repo: string,
+  merge: { at: number; sha?: string },
+  build: RunningBuild,
+  measure: LiveBuildMeasure | null
+): boolean | null {
+  if (!build.sha) return null;
+  if (merge.sha !== undefined && sameCommit(merge.sha, build.sha)) return true;
+  if (
+    measure === null ||
+    merge.sha === undefined ||
+    !sameRepo(measure.repo, repo) ||
+    measure.kind !== "pod" ||
+    measure.sha === null ||
+    !sameCommit(measure.sha, build.sha) ||
+    measure.notLive === undefined
+  ) {
+    return null;
+  }
+  const mergeSha = merge.sha;
+  if (measure.notLive.some((s) => sameCommit(s, mergeSha))) return false;
+  const observedAt = new Date(measure.observedAt).getTime();
+  return merge.at < observedAt ? true : null;
 }
 
 /**

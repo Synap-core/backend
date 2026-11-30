@@ -160,6 +160,17 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     expect(calls).toEqual([`here /open/session/${ID}`]);
   });
 
+  it("a saved view a frame opens (a dashboard tile it cannot draw) lands on the view's console page", () => {
+    const { e, calls } = env();
+    const done = handleFrameOpen(
+      { source: FRAME, data: open("view") },
+      FRAME,
+      e
+    );
+    expect(done).toEqual({ action: "here", href: `/open/view/${ID}` });
+    expect(calls).toEqual([`here /open/view/${ID}`]);
+  });
+
   it("every kind a page may open has a console page (none is a dead door)", () => {
     for (const kind of FRAME_OPEN_KINDS) {
       const { e, calls } = env();
