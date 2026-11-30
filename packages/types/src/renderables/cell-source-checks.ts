@@ -69,6 +69,21 @@ export const HOST_PROVIDED_FRAME_SPECIFIERS: readonly string[] = [
   "@synap/view-sdk",
 ];
 
+/**
+ * A kit LAYER the host may provide (frame contract v5): `@synap/kit/<layer>`,
+ * the bundle's `kit:<layer>` host module. Whether THIS host has it is the
+ * frame's question (`cellModuleHostModulesRefusal`), not the source's.
+ */
+export const HOST_KIT_LAYER_SPECIFIER = /^@synap\/kit\/[a-z][a-z0-9-]{0,31}$/;
+
+/** Whether a frame cell may import `specifier` from its host. */
+export function isHostProvidedFrameSpecifier(specifier: string): boolean {
+  return (
+    HOST_PROVIDED_FRAME_SPECIFIERS.includes(specifier) ||
+    HOST_KIT_LAYER_SPECIFIER.test(specifier)
+  );
+}
+
 /** The mechanisms whose source this check reads. `builtin` and `mcp-app` are not drawn in a Synap frame. */
 export type CellSourceMechanism = "frame" | "iframe";
 
@@ -242,7 +257,6 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
   const advice: CellSourceFinding<CellSourceAdviceCode>[] = [];
   const source = input.source ?? "";
   const isPage = input.mechanism === "iframe";
-  const provided = new Set(HOST_PROVIDED_FRAME_SPECIFIERS);
   const refuse = (
     code: CellSourceRefusalCode,
     line: number | null,
@@ -251,7 +265,7 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
 
   // ── deps: a frame resolves no runtime dependency the host does not provide.
   const remoteDeps = Object.keys(input.deps ?? {}).filter(
-    (name) => !provided.has(name)
+    (name) => !isHostProvidedFrameSpecifier(name)
   );
   if (remoteDeps.length > 0) {
     refuse(
@@ -317,7 +331,7 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
         line,
         `Line ${line} imports "${s}", and an HTML page gets no host modules.`
       );
-    } else if (!provided.has(s)) {
+    } else if (!isHostProvidedFrameSpecifier(s)) {
       refuse(
         "unprovided_import",
         line,

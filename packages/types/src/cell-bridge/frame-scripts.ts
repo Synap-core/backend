@@ -44,7 +44,8 @@ export const FRAME_BLOB_URLS_SCRIPT = `(function () {
 
 /**
  * Classic script: register the iframe import map from the host modules' blob URLs
- * (React, its JSX runtimes, react-dom, the view SDK, the kit). Nothing remote.
+ * (React, its JSX runtimes, react-dom, the view SDK, the kit and its layers).
+ * Nothing remote.
  *
  * Must run after FRAME_BLOB_URLS_SCRIPT and before the first <script type="module">.
  */
@@ -61,6 +62,12 @@ export const FRAME_IMPORT_MAP_SCRIPT = `(function () {
   if (blobs.viewSdk) imports['@synap/view-sdk'] = blobs.viewSdk;
   // The shared kit a space package imports (space-packages/kit.ts).
   if (blobs.kit) imports['@synap/kit'] = blobs.kit;
+  // Its layers (frame contract v5): blob "kit:<layer>" is "@synap/kit/<layer>".
+  for (var name in blobs) {
+    if (Object.prototype.hasOwnProperty.call(blobs, name) && name.indexOf('kit:') === 0) {
+      imports['@synap/kit/' + name.slice(4)] = blobs[name];
+    }
+  }
   var tag = document.createElement('script');
   tag.type = 'importmap';
   tag.textContent = JSON.stringify({ imports: imports });

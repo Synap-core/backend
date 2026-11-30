@@ -17,6 +17,7 @@ import {
   CELL_FRAME_MAX_BYTES,
   htmlByteLength,
 } from "../cell-bridge/frame-size.js";
+import { FRAME_ROOM_OP } from "../cell-bridge/live-room.js";
 import { checkCellSource } from "./cell-source-checks.js";
 
 /** The bundle API this version of the contract reads. */
@@ -49,6 +50,48 @@ export const RENDERER_BUNDLE_MAX_MODULE_BYTES = 4 * 1024 * 1024;
  */
 export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
 
+/**
+ * KIT LAYERS (frame contract v5, design 03ceae14 §1): extra host modules a
+ * bundle may carry beside the base kit, each named `kit:<layer>` and imported
+ * by a cell as `@synap/kit/<layer>`. Only a frame whose cell imports a layer
+ * carries it (`buildCellModuleFrameSrcdoc`), so a heavy layer (the document
+ * editor) costs nothing to the board and card frames. A layer is built with
+ * React and the base kit external: it shares the frame's one React and the
+ * kit's one bridge link.
+ */
+export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
+/** The most kit layers one bundle carries. */
+export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 4;
+/**
+ * A kit layer's working budget: 2 MiB of UTF-8, under the 4 MiB ceiling every
+ * host module has. Like `RENDERER_BUNDLE_KIT_BUDGET_BYTES`, Synap's official
+ * build refuses a layer over it; the pod's install check holds the ceiling.
+ */
+export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = 2 * 1024 * 1024;
+
+const KIT_LAYER_SPECIFIER = /["']@synap\/kit\/([a-z][a-z0-9-]{0,31})["']/g;
+
+/** The host-module name of a kit layer (`editor` → `kit:editor`). */
+export function rendererKitLayerModule(layer: string): `kit:${string}` {
+  return `kit:${layer}`;
+}
+
+/** The layer a host-module name holds (`kit:editor` → `editor`), or null. */
+export function rendererKitLayerOf(module: string): string | null {
+  return RENDERER_BUNDLE_KIT_LAYER.exec(module)?.[1] ?? null;
+}
+
+/**
+ * The kit layers a cell's code imports (`@synap/kit/<layer>`), sorted, each
+ * once. Read the way the base kit's import is read (`cellModuleNeedsKit`): a
+ * quoted specifier anywhere in the source.
+ */
+export function kitLayersImportedBy(code: string): string[] {
+  const layers = new Set<string>();
+  for (const m of code.matchAll(KIT_LAYER_SPECIFIER)) layers.add(m[1]!);
+  return [...layers].sort();
+}
+
 /** One host module's source and its declared sha256 (hex). */
 export interface RendererBundleModule {
   source: string;
@@ -64,6 +107,18 @@ export interface RendererBundleHostModules {
   jsxDevRuntime?: RendererBundleModule;
   kit?: RendererBundleModule;
   tokensCss: RendererBundleModule;
+  /** A kit layer (`kit:editor`), imported as `@synap/kit/<layer>` (contract v5). */
+  [layer: `kit:${string}`]: RendererBundleModule | undefined;
+}
+
+/**
+ * One write a bundle cell declares (`CellBridgeDeclaredWrite` in
+ * `@synap-core/types/cell-bridge`, which this leaf may not import): its op is
+ * checked against the write and live ceilings by the pod's install
+ * (`parseDeclaredWrites`), this check reads its shape.
+ */
+export interface RendererBundleCellWrite {
+  op: string;
 }
 
 /** One frame cell of the bundle (installed as `cell:<slug>:<key>`). */
@@ -81,6 +136,23 @@ export interface RendererBundleCell {
   minSize?: { w: number; h: number };
   /** The kit names the cell imports: each must be in `kitExports`. */
   kitImports: string[];
+  /**
+   * The names it imports from each kit layer (`@synap/kit/<layer>`): each
+   * layer must be in the bundle, each name in `kitLayerExports[layer]`, and
+   * every layer its code imports must be named here (contract v5).
+   */
+  kitLayerImports?: Record<string, string[]>;
+  /**
+   * The writes its frame declares (e.g. `[{ op: "document.room" }]`, the
+   * live room, `cell-bridge/live-room.ts`). Absent: it declares none.
+   */
+  writes?: RendererBundleCellWrite[];
+  /**
+   * The editor schema its editor writes (`EDITOR_SCHEMA_VERSION`), sent as
+   * the room handshake's `editorSchema`. Required when it declares
+   * `document.room`.
+   */
+  editorSchema?: number;
 }
 
 /**
@@ -91,6 +163,8 @@ export interface RendererBundleDefaults {
   "entity-card"?: string;
   "entity-detail"?: string;
   views?: Record<string, string>;
+  /** The cell that draws a text document (`contentKind: "document"`, contract v5). */
+  document?: string;
 }
 
 /**
@@ -121,6 +195,8 @@ export interface RendererBundleDefinition {
   setSha256: string;
   /** Every name the kit exports. */
   kitExports: string[];
+  /** Every name each kit layer exports, by layer (`editor`); one key per layer. */
+  kitLayerExports?: Record<string, string[]>;
   hostModules: RendererBundleHostModules;
   cells: RendererBundleCell[];
   defaults: RendererBundleDefaults;
@@ -221,6 +297,8 @@ export function validateRendererBundleDefinition(
 
   const modules = d.hostModules;
   const hasKit = isRecord(modules) && modules.kit !== undefined;
+  /** The kit layers the bundle carries (`editor` for `kit:editor`). */
+  const layers = new Set<string>();
   if (!isRecord(modules)) add("hostModules", "hostModules is missing.");
   else {
     for (const name of [...REQUIRED_MODULES, ...OPTIONAL_MODULES]) {
@@ -242,11 +320,62 @@ export function validateRendererBundleDefinition(
     }
     for (const name of Object.keys(modules)) {
       if (
-        !(REQUIRED_MODULES as readonly string[]).includes(name) &&
-        !(OPTIONAL_MODULES as readonly string[]).includes(name)
+        (REQUIRED_MODULES as readonly string[]).includes(name) ||
+        (OPTIONAL_MODULES as readonly string[]).includes(name)
       )
-        add(`hostModules.${name}`, `"${name}" is not a host module.`);
+        continue;
+      const path = `hostModules.${name}`;
+      const layer = rendererKitLayerOf(name);
+      if (layer === null) {
+        add(
+          path,
+          name.startsWith("kit:")
+            ? `"${name}" is not a kit layer name (kit:<lowercase letters, digits, dashes>).`
+            : `"${name}" is not a host module.`
+        );
+        continue;
+      }
+      layers.add(layer);
+      const m = modules[name];
+      if (!isRecord(m) || !text(m.source)) {
+        add(path, `The ${name} module has no source.`);
+        continue;
+      }
+      if (typeof m.sha256 !== "string" || !SHA256.test(m.sha256))
+        add(`${path}.sha256`, "sha256 must be a sha256 in hex.");
+      if (htmlByteLength(m.source) > RENDERER_BUNDLE_MAX_MODULE_BYTES)
+        add(path, `The ${name} module is larger than 4 MB.`);
+      if (!hasKit)
+        add(path, `The ${name} layer needs the base kit module.`);
     }
+    if (layers.size > RENDERER_BUNDLE_MAX_KIT_LAYERS)
+      add(
+        "hostModules",
+        `A bundle carries at most ${RENDERER_BUNDLE_MAX_KIT_LAYERS} kit layers.`
+      );
+  }
+
+  /** Each layer's exports, by layer (only the well-formed lists). */
+  const layerExports = new Map<string, Set<string>>();
+  if (d.kitLayerExports !== undefined) {
+    if (!isRecord(d.kitLayerExports))
+      add("kitLayerExports", "kitLayerExports must map a layer to its names.");
+    else
+      for (const [layer, names] of Object.entries(d.kitLayerExports)) {
+        const path = `kitLayerExports.${layer}`;
+        if (!layers.has(layer))
+          add(path, `"${layer}" is not a kit layer of this bundle.`);
+        else if (!isStringList(names))
+          add(path, "A layer's exports must be a list of names.");
+        else layerExports.set(layer, new Set(names));
+      }
+  }
+  for (const layer of [...layers].sort()) {
+    if (!isRecord(d.kitLayerExports) || !(layer in d.kitLayerExports))
+      add(
+        `kitLayerExports.${layer}`,
+        `The ${layer} layer's exports are missing.`
+      );
   }
 
   /** Each cell by its key (the first cell that holds a key). */
@@ -294,9 +423,78 @@ export function validateRendererBundleDefinition(
             `The kit does not export ${unknown.join(", ")}.`
           );
       }
+      const layerImports = cell.kitLayerImports;
+      if (layerImports !== undefined) {
+        if (!isRecord(layerImports))
+          add(
+            `${path}.kitLayerImports`,
+            "kitLayerImports must map a kit layer to the names imported."
+          );
+        else
+          for (const [layer, names] of Object.entries(layerImports)) {
+            const at = `${path}.kitLayerImports.${layer}`;
+            if (!isStringList(names))
+              add(at, "kitLayerImports must be lists of names.");
+            else if (!layers.has(layer))
+              add(
+                at,
+                `The cell imports the ${layer} kit layer, and the bundle has no kit:${layer} module.`
+              );
+            else {
+              const exported = layerExports.get(layer);
+              const unknown = exported
+                ? (names as string[]).filter((n) => !exported.has(n))
+                : [];
+              if (unknown.length > 0)
+                add(
+                  at,
+                  `The ${layer} layer does not export ${unknown.join(", ")}.`
+                );
+            }
+          }
+      }
+      if (cell.writes !== undefined) {
+        if (
+          !Array.isArray(cell.writes) ||
+          cell.writes.length > 50 ||
+          !cell.writes.every((w) => isRecord(w) && text(w.op))
+        )
+          add(
+            `${path}.writes`,
+            "writes must be a list of at most 50 { op } entries."
+          );
+      }
+      const joinsRoom =
+        Array.isArray(cell.writes) &&
+        cell.writes.some((w) => isRecord(w) && w.op === FRAME_ROOM_OP);
+      if (cell.editorSchema !== undefined) {
+        if (
+          !Number.isInteger(cell.editorSchema) ||
+          (cell.editorSchema as number) <= 0
+        )
+          add(
+            `${path}.editorSchema`,
+            "editorSchema must be an editor schema version (a whole number above 0)."
+          );
+      } else if (joinsRoom)
+        add(
+          `${path}.editorSchema`,
+          `A cell that declares ${FRAME_ROOM_OP} names the editor schema it writes.`
+        );
       if (!text(cell.code)) {
         add(`${path}.code`, "The cell has no code.");
         return;
+      }
+      // Every layer the code imports is declared, so the frame carries it.
+      const declaredLayers = isRecord(layerImports)
+        ? new Set(Object.keys(layerImports))
+        : new Set<string>();
+      for (const layer of kitLayersImportedBy(cell.code)) {
+        if (!declaredLayers.has(layer))
+          add(
+            `${path}.kitLayerImports`,
+            `The cell's code imports @synap/kit/${layer}, which its kitLayerImports does not name.`
+          );
       }
       if (htmlByteLength(cell.code) > CELL_FRAME_MAX_BYTES)
         add(`${path}.code`, "The cell is larger than a frame runs (2 MB).");
@@ -346,7 +544,7 @@ export function validateRendererBundleDefinition(
       if (!cell) add(path, `"${String(key)}" is not a cell of this bundle.`);
       else if (!draws(cell)) add(path, `"${key}" does not draw ${slot}.`);
     };
-    for (const slot of ["entity-card", "entity-detail"] as const)
+    for (const slot of ["entity-card", "entity-detail", "document"] as const)
       names(
         defaults[slot],
         `defaults.${slot}`,
@@ -368,7 +566,7 @@ export function validateRendererBundleDefinition(
           );
     }
     for (const name of Object.keys(defaults)) {
-      if (!["entity-card", "entity-detail", "views"].includes(name))
+      if (!["entity-card", "entity-detail", "views", "document"].includes(name))
         add(`defaults.${name}`, `"${name}" is not a default slot.`);
     }
   }

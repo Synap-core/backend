@@ -8,22 +8,28 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   CELL_BRIDGE_CONTRACT_VERSION,
+  CELL_BRIDGE_LIVE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_CONTEXT_TYPE,
+  FRAME_ROOM_MESSAGE_TYPES,
+  FRAME_ROOM_PROTOCOL_VERSION,
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
+import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
 
 /**
  * sha256 of the contract's shape at each version (only the current one is
  * checked). Up to 2 the shape was the op tables alone; from 3 it is the op
- * tables, the context's fields and the context messages.
+ * tables, the context's fields and the context messages; from 5 also the
+ * live ops, the room messages and their version, and the kit layer name.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
   3: "bb0cb24f896deb40614855a370d227a32114bfd2b2690a0a90ba4af2ea6f75c4",
   4: "b8670c8df5a85e7e03437e995b314af9346bbd25a1d2675bab86b19d367e9fdf",
+  5: "SHAPE5",
 };
 
 describe("the frame contract's version", () => {
@@ -35,6 +41,9 @@ describe("the frame contract's version", () => {
           write: CELL_BRIDGE_WRITE_OPS,
           context: SURFACE_CONTEXT_FIELDS,
           messages: [FRAME_CONTEXT_TYPE, FRAME_CONTEXT_RESULT_TYPE],
+          live: CELL_BRIDGE_LIVE_OPS,
+          room: [FRAME_ROOM_PROTOCOL_VERSION, ...FRAME_ROOM_MESSAGE_TYPES],
+          kitLayer: RENDERER_BUNDLE_KIT_LAYER.source,
         })
       )
       .digest("hex");

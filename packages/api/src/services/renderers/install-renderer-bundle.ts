@@ -26,6 +26,16 @@
  * `RENDERER_BUNDLE_REQUIRES_UNMET`, nothing written (the update pass holds it
  * for the owner instead: the bundle is built against backend `main`).
  *
+ * DECLARED WRITES (frame contract v5): each cell's `writes` is parsed against
+ * the write and live ceilings (`parseDeclaredWrites`, the one parser every
+ * cell door uses; a bad op is RENDERER_BUNDLE_INVALID) and stored on the cell
+ * (`widget_definitions.writes`), its `editorSchema` in the cell's config. A
+ * cell may declare the live room (`document.room`: a direct edit of the
+ * page's document, the person's own power, not a proposal) only in a bundle
+ * from source `synap` (`FRAME_ROOM_SOURCE`, design 03ceae14 §2): from any
+ * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
+ * nothing written. The room-ticket door checks it again.
+ *
  * KEPT VERSIONS (0449). The same transaction records the definition with
  * the digest computed here (`officialContentHash`, what Synap's index lists)
  * in `renderer_bundle_versions` and on the bundle row, and keeps only the new
@@ -68,7 +78,13 @@ import {
   type RendererBundleDefinition,
   type RendererBundleHostModules,
 } from "@synap-core/types/renderables";
-import { unmetRendererBundleRequirements } from "@synap-core/types/cell-bridge";
+import {
+  FRAME_ROOM_OP,
+  FRAME_ROOM_SOURCE,
+  parseDeclaredWrites,
+  unmetRendererBundleRequirements,
+  type CellBridgeDeclaredWrites,
+} from "@synap-core/types/cell-bridge";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import { installCellFromDefinition } from "../cells/install-cell-from-definition.js";
 import { emitCellWritten } from "../cells/define-cell.js";
@@ -82,6 +98,8 @@ export const RENDERER_BUNDLE_INSTALL_RACED =
   "RENDERER_BUNDLE_INSTALL_RACED" as const;
 export const RENDERER_BUNDLE_REQUIRES_UNMET =
   "RENDERER_BUNDLE_REQUIRES_UNMET" as const;
+export const RENDERER_BUNDLE_ROOM_NOT_SYNAP =
+  "RENDERER_BUNDLE_ROOM_NOT_SYNAP" as const;
 
 /** Serialises renderer bundle installs (`pg_advisory_xact_lock`). */
 const INSTALL_LOCK_KEY = "renderer-bundles:install";
@@ -216,6 +234,41 @@ export async function installRendererBundle(
     });
   }
   const def = definition as RendererBundleDefinition;
+  // Each cell's declared writes, through the one parser (the renderables
+  // check reads only their shape: it may not import the op tables).
+  const writesByKey = new Map<string, CellBridgeDeclaredWrites | null>();
+  const writeProblems: Array<{ path: string; message: string }> = [];
+  def.cells.forEach((cell, i) => {
+    if (cell.writes === undefined) {
+      writesByKey.set(cell.key, null);
+      return;
+    }
+    const parsed = parseDeclaredWrites(cell.writes, { liveOps: true });
+    if (parsed.ok) writesByKey.set(cell.key, parsed.value);
+    else writeProblems.push({ path: `cells[${i}].writes`, message: parsed.error });
+  });
+  if (writeProblems.length > 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `The renderer bundle cannot be installed: ${writeProblems
+        .slice(0, 5)
+        .map((p) => `${p.path}: ${p.message}`)
+        .join(" ")}`,
+      cause: { reasonCode: RENDERER_BUNDLE_INVALID, problems: writeProblems },
+    });
+  }
+  const roomCells = def.cells
+    .filter((cell) =>
+      (writesByKey.get(cell.key) ?? []).some((w) => w.op === FRAME_ROOM_OP)
+    )
+    .map((cell) => cell.key);
+  if (roomCells.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only a renderer bundle from Synap may join a document's live room (${FRAME_ROOM_OP}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
+      cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
+    });
+  }
   const mismatches = rendererBundleHashMismatches(def);
   if (mismatches.length > 0) {
     throw new TRPCError({
@@ -291,6 +344,15 @@ export async function installRendererBundle(
           packageVersion: version,
           userId: options.userId,
           tx,
+          // A bundle states its cells whole: no writes declared = none.
+          writes: writesByKey.get(cell.key) ?? null,
+          ...(roomCells.includes(cell.key)
+            ? { liveRoomAllowed: true as const }
+            : {}),
+          defaultConfig:
+            cell.editorSchema !== undefined
+              ? { editorSchema: cell.editorSchema }
+              : {},
         });
         written.push({
           typeKey: result.typeKey,

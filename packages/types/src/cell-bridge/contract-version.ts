@@ -18,5 +18,9 @@
  *      `filters` / `brand`, and the brand's CSS after the host's tokens
  *   4  `graph.of`: an entity's graph neighbours (semantic relations and
  *      structural property links) for HTML pages and frames
+ *   5  kit layers (`@synap/kit/<layer>`, a bundle's `kit:<layer>` host
+ *      modules, embedded only in a frame whose cell imports them) and the
+ *      live room (`live-room.ts`: the `document.room` op a cell declares,
+ *      the `synap:room:*` messages)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 4;
+export const CELL_BRIDGE_CONTRACT_VERSION = 5;

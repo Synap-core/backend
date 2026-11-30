@@ -18,6 +18,7 @@ import {
   buildCellModuleFrameCsp,
   buildCellModuleFrameSrcdoc,
   cellModuleHostModulesRefusal,
+  cellModuleKitLayers,
   cellModuleNeedsJsxDev,
   cellModuleNeedsKit,
   cellModuleNetworkRefusal,
@@ -278,3 +279,91 @@ describe("what a module frame needs", () => {
     ).toMatch(/@synap\/kit/);
   });
 });
+
+describe("kit layers (frame contract v5)", () => {
+  const EDITOR = "export const DocumentEditorFrame = () => null;";
+  const LAYERED: CellFrameHostModules = {
+    ...MODULES,
+    kitLayers: { editor: EDITOR, charts: "export const Chart = 1;" },
+  };
+  const BOARD = `import { Board } from "@synap/kit";\n${CELL}`;
+  const DOCUMENT = `import { DocumentEditorFrame } from "@synap/kit/editor";\n${CELL}`;
+  const build = (code: string, hostModules: CellFrameHostModules) =>
+    buildCellModuleFrameSrcdoc({
+      code,
+      language: "react",
+      theme: "light",
+      hostModules,
+    });
+
+  it("reads the layers a cell imports, each once, sorted", () => {
+    expect(cellModuleKitLayers(BOARD)).toEqual([]);
+    expect(cellModuleKitLayers(DOCUMENT)).toEqual(["editor"]);
+    expect(
+      cellModuleKitLayers(
+        `import a from '@synap/kit/editor'; import b from "@synap/kit/charts"; import c from "@synap/kit/editor";`
+      )
+    ).toEqual(["charts", "editor"]);
+    // Not a layer: the base kit, a deeper path, an upper-case name.
+    expect(
+      cellModuleKitLayers(
+        `import a from "@synap/kit"; import b from "@synap/kit/editor/x"; import c from "@synap/kit/Editor";`
+      )
+    ).toEqual([]);
+  });
+
+  it("a frame whose cell imports no layer is byte-identical to before: the host's layers never reach it", () => {
+    for (const code of [CELL, BOARD]) {
+      const withLayers = build(code, LAYERED);
+      expect(withLayers).toBe(build(code, MODULES));
+      expect(Object.keys(payload(withLayers)).some((k) => k.startsWith("kit:"))).toBe(false);
+      expect(withLayers).not.toContain(utf8ToBase64(EDITOR));
+    }
+  });
+
+  it("a frame whose cell imports a layer carries that layer, and the base kit it imports, and no other layer", () => {
+    const p = payload(build(DOCUMENT, LAYERED));
+    expect(p["kit:editor"]).toBe(EDITOR);
+    expect(p.kit).toBe(MODULES.kit);
+    expect(p["kit:charts"]).toBeUndefined();
+  });
+
+  it("refuses a frame whose host lacks a layer it imports, or the base kit a layer needs", () => {
+    expect(cellModuleHostModulesRefusal(DOCUMENT, LAYERED)).toBe(null);
+    expect(cellModuleHostModulesRefusal(DOCUMENT, MODULES)).toMatch(
+      /@synap\/kit\/editor/
+    );
+    const { kit: _kit, ...noKit } = LAYERED;
+    expect(cellModuleHostModulesRefusal(DOCUMENT, noKit)).toMatch(
+      /needs @synap\/kit, which/
+    );
+  });
+
+  it("the import map maps each kit:<layer> blob to @synap/kit/<layer>", () => {
+    const appended: Array<{ type: string; textContent: string }> = [];
+    const fakeWindow = {
+      __synapModuleBlobs: {
+        react: "blob:null/react",
+        kit: "blob:null/kit",
+        "kit:editor": "blob:null/editor",
+      },
+    };
+    const fakeDocument = {
+      createElement: () => ({ type: "", textContent: "" }),
+      head: { appendChild: (t: { type: string; textContent: string }) => appended.push(t) },
+    };
+    new Function("window", "document", FRAME_IMPORT_MAP_SCRIPT)(
+      fakeWindow,
+      fakeDocument
+    );
+    expect(appended).toHaveLength(1);
+    expect(JSON.parse(appended[0]!.textContent)).toEqual({
+      imports: {
+        react: "blob:null/react",
+        "@synap/kit": "blob:null/kit",
+        "@synap/kit/editor": "blob:null/editor",
+      },
+    });
+  });
+});
+
