@@ -10,6 +10,17 @@
  *   governance.project_evidence_min  the entities an agent's project names
  *                                    as evidence before it is not MARKED
  *                                    for the reviewer (never a refusal).
+ *
+ * And pod-wide CHOICE settings, the same row shape with a string value
+ * (`value: { value: "<option>" }`), one of a closed list of options:
+ *
+ *   governance.read_recipe_trust     which read-only recipes an agent may
+ *                                    run without asking (0467,
+ *                                    `recipeReadVerdict` in the api):
+ *                                    `official` (Synap's own catalog only)
+ *                                    or `official_and_mine` (also a recipe
+ *                                    from a source the person added or
+ *                                    their own, as they approved it).
  */
 
 import { and, desc, eq, isNull } from "drizzle-orm";
@@ -40,7 +51,49 @@ export const POD_NUMBER_SETTING_KEYS = Object.keys(POD_NUMBER_SETTINGS) as [
 /** `created_by` of a seeded row (machine namespace, as the class defaults). */
 export const POD_SETTING_SEED_CREATED_BY = "system:pod-setting-default";
 
-const activeRow = (key: PodNumberSettingKey) =>
+/**
+ * The pod's choice settings: each its closed options and its default (what a
+ * missing, revoked or unknown value reads as). `official` is the default for
+ * a new pod (the safer one: only what Synap reviewed runs without asking);
+ * 0467 seeds `official_and_mine` on a pod that already had a person.
+ */
+export const POD_CHOICE_SETTINGS = {
+  "governance.read_recipe_trust": {
+    options: ["official", "official_and_mine"],
+    default: "official",
+  },
+} as const satisfies Record<
+  string,
+  { options: readonly [string, ...string[]]; default: string }
+>;
+export type PodChoiceSettingKey = keyof typeof POD_CHOICE_SETTINGS;
+export const POD_CHOICE_SETTING_KEYS = Object.keys(POD_CHOICE_SETTINGS) as [
+  PodChoiceSettingKey,
+  ...PodChoiceSettingKey[],
+];
+/** One choice setting's options, as a type. */
+export type PodChoiceValue<K extends PodChoiceSettingKey> =
+  (typeof POD_CHOICE_SETTINGS)[K]["options"][number];
+
+/** Which read-only recipes run without asking (`governance.read_recipe_trust`). */
+export type ReadRecipeTrust = PodChoiceValue<"governance.read_recipe_trust">;
+
+export function isPodChoiceSettingKey(key: string): key is PodChoiceSettingKey {
+  return Object.prototype.hasOwnProperty.call(POD_CHOICE_SETTINGS, key);
+}
+
+/** Is this one of the setting's options? */
+export function isPodChoiceValue<K extends PodChoiceSettingKey>(
+  key: K,
+  value: unknown
+): value is PodChoiceValue<K> {
+  return (
+    typeof value === "string" &&
+    (POD_CHOICE_SETTINGS[key].options as readonly string[]).includes(value)
+  );
+}
+
+const activeRow = (key: PodNumberSettingKey | PodChoiceSettingKey) =>
   and(
     eq(configSettings.key, key),
     eq(configSettings.scopeKind, "default"),
@@ -108,6 +161,19 @@ export async function writePodNumberSetting(
       `${input.key} must be a whole number from ${min} to ${max}.`
     );
   }
+  return writeSettingVersion(db, input);
+}
+
+/** The one versioned write of a pod setting row (number or choice). */
+async function writeSettingVersion<V extends number | string>(
+  db: DbHandle,
+  input: {
+    key: PodNumberSettingKey | PodChoiceSettingKey;
+    value: V;
+    createdBy: string;
+    source?: string;
+  }
+): Promise<{ id: string; value: V }> {
   return db.transaction(async (tx) => {
     const [previous] = await tx
       .update(configSettings)
@@ -128,5 +194,61 @@ export async function writePodNumberSetting(
       })
       .returning({ id: configSettings.id });
     return { id: row!.id, value: input.value };
+  });
+}
+
+/** The choice setting's value: the newest active row, else its default. */
+export async function readPodChoiceSetting<K extends PodChoiceSettingKey>(
+  db: DbHandle,
+  key: K
+): Promise<PodChoiceValue<K>> {
+  const [row] = await db
+    .select({ value: configSettings.value })
+    .from(configSettings)
+    .where(activeRow(key))
+    .orderBy(desc(configSettings.createdAt))
+    .limit(1);
+  const value = (row?.value as { value?: unknown } | undefined)?.value;
+  return isPodChoiceValue(key, value)
+    ? value
+    : (POD_CHOICE_SETTINGS[key].default as PodChoiceValue<K>);
+}
+
+/** Every choice setting's value. */
+export async function readPodChoiceSettings(
+  db: DbHandle
+): Promise<Record<PodChoiceSettingKey, string>> {
+  const values = await Promise.all(
+    POD_CHOICE_SETTING_KEYS.map((key) => readPodChoiceSetting(db, key))
+  );
+  return Object.fromEntries(
+    POD_CHOICE_SETTING_KEYS.map((key, i) => [key, values[i]!])
+  ) as Record<PodChoiceSettingKey, string>;
+}
+
+/**
+ * Write a new version of a choice setting, as `writePodNumberSetting` writes
+ * a number (versioned, one transaction, the gov-config store-write only).
+ * Refuses a value that is not one of its options.
+ */
+export async function writePodChoiceSetting(
+  db: DbHandle,
+  input: {
+    key: PodChoiceSettingKey;
+    value: string;
+    createdBy: string;
+    source?: string;
+  }
+): Promise<{ id: string; value: string }> {
+  if (!isPodChoiceValue(input.key, input.value)) {
+    throw new RangeError(
+      `${input.key} must be one of: ${POD_CHOICE_SETTINGS[input.key].options.join(", ")}.`
+    );
+  }
+  return writeSettingVersion(db, {
+    key: input.key,
+    value: input.value,
+    createdBy: input.createdBy,
+    source: input.source,
   });
 }

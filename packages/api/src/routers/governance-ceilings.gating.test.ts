@@ -238,6 +238,45 @@ describe("governanceCeilings.create gating", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(h.insertedValues).toHaveLength(0);
   });
+
+  // 0467 (founder, 30 Nov 2026: "Make it a real setting"): the read-only
+  // recipe runs one agent may have open is a limit a person sets here too,
+  // gated exactly as the daily write limit. No other axis is set by hand.
+  it("stores a read-only runs limit on its axis, under the same gate", async () => {
+    (db.query.workspaces as unknown as { findFirst: unknown }).findFirst =
+      async () => ({ id: POD_ADMIN_WS_ID });
+    setMembership(async () => ({ role: "admin" }));
+
+    await caller(POD_ADMIN_ID).create({
+      axis: "read_recipe_open_runs",
+      principalKind: "any",
+      scopeKind: "pod",
+      limitValue: 3,
+    });
+    expect(h.insertedValues[0]).toMatchObject({
+      axis: "read_recipe_open_runs",
+      limitValue: 3,
+    });
+
+    setMembership(async () => undefined); // not a pod admin
+    await expect(
+      caller(OUTSIDER_ID).create({
+        axis: "read_recipe_open_runs",
+        principalKind: "any",
+        scopeKind: "pod",
+        limitValue: 3,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      caller(POD_ADMIN_ID).create({
+        axis: "worker_irreversible_sends_daily" as never,
+        principalKind: "any",
+        scopeKind: "pod",
+        limitValue: 3,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.insertedValues).toHaveLength(1);
+  });
 });
 
 describe("governanceCeilings.revoke gating", () => {

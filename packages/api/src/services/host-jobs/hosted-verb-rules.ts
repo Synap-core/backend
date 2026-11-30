@@ -13,11 +13,14 @@
  */
 
 import {
+  recipeEffect,
   recipeSchema,
   renderRecipe,
   type Recipe,
 } from "@synap-core/types/capability-manifest";
 import { isUuid } from "@synap-core/types/property-render";
+import type { ReadRecipeTrust } from "@synap/database";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   matchComputer,
   type ComputerMatch,
@@ -277,4 +280,87 @@ export function inputFileName(
     .slice(-100);
   const name = base && /\.[A-Za-z0-9]{1,8}$/.test(base) ? base : `${fallback}`;
   return `${index}-${name}`;
+}
+
+// ── Read recipes: which agent runs need nobody's approval ──────────────────
+
+/**
+ * Why an agent's run of a recipe asks the person instead of running as a
+ * read. Each is a fact about the APPROVED manifest, the pod's setting or the
+ * run, never a guess from the recipe's name.
+ *   declared-write     the approved recipe declares no `effect: "read"`
+ *   not-official       it is not, byte for byte, Synap's catalog recipe of
+ *                      that name (a recipe from a source the person added, a
+ *                      local one, or a copy that changed), and the pod's
+ *                      setting trusts Synap's own recipes only
+ *                      (`governance.read_recipe_trust` = `official`)
+ *   not-approved       the pod trusts the person's recipes too, but the copy
+ *                      on the computer is not one the person approved there
+ *                      (an agent-written recipe the person never approved)
+ *   carries-pod-files  it hands a pod file to the computer (the pod file
+ *                      floor, decision 7d42be8c: an agent's file send asks)
+ *   read-ceiling       as many of this agent's reads as the
+ *                      `read_recipe_open_runs` limit allows are still open
+ */
+export type RecipeReadRefusal =
+  | "declared-write"
+  | "not-official"
+  | "not-approved"
+  | "carries-pod-files"
+  | "read-ceiling";
+
+/** The recipe's content, compared key-order free: what is checked is what runs. */
+export function recipeFingerprint(recipe: Recipe): string {
+  return stableStringify(recipe);
+}
+
+/**
+ * May an agent's run of this recipe run at once, as a read? PURE: the reads
+ * (`recipeRunRead` in hosted-verbs.ts) hand it the approved recipe, the
+ * official one, who approved the installed copy, the pod's setting, the
+ * limit and the open runs.
+ *
+ * The recipe must say `effect: "read"` in the copy the person approved on
+ * their computer. Then, by the pod's setting (founder, 30 Nov 2026: "mine
+ * too, but make it a setting we can update"):
+ *   - `official`: that copy IS Synap's catalog recipe (same content): Synap
+ *     reviewed the declaration with the recipe;
+ *   - `official_and_mine`: Synap's recipe as above, or any recipe whose
+ *     installed copy the PERSON approved on that computer (a source they
+ *     added, their own recipe, or an agent's they said yes to). An
+ *     agent-written recipe the person never approved never counts.
+ * Either way the person approved the install whose card named the read
+ * (`readRecipeNamesOf`, installations.ts).
+ */
+export function recipeReadVerdict(input: {
+  /** The recipe as the installation's APPROVED manifest has it. */
+  recipe: Recipe;
+  /** The run's values, as `normalizeRecipeValues` left them. */
+  values: Record<string, unknown>;
+  /** Synap's catalog recipe of that name, or null when the catalog has none. */
+  official: Recipe | null;
+  /** The pod's `governance.read_recipe_trust` setting. */
+  trust: ReadRecipeTrust;
+  /** The installed copy was approved on that computer by the person who runs it. */
+  approvedByPerson: boolean;
+  /** This agent's read runs for this person still queued or running. */
+  openReadRuns: number;
+  /** The `read_recipe_open_runs` limit resolved for this agent. */
+  ceiling: number;
+}): { read: true } | { read: false; why: RecipeReadRefusal } {
+  if (recipeEffect(input.recipe) !== "read")
+    return { read: false, why: "declared-write" };
+  const official =
+    !!input.official &&
+    recipeFingerprint(input.official) === recipeFingerprint(input.recipe);
+  if (!official) {
+    if (input.trust !== "official_and_mine")
+      return { read: false, why: "not-official" };
+    if (!input.approvedByPerson) return { read: false, why: "not-approved" };
+  }
+  if (Object.keys(fileIdsOf(input.recipe, input.values)).length > 0)
+    return { read: false, why: "carries-pod-files" };
+  if (input.openReadRuns >= input.ceiling)
+    return { read: false, why: "read-ceiling" };
+  return { read: true };
 }
