@@ -119,6 +119,8 @@ import { assertPodAdmin } from "../../trpc.js";
 import { openLink } from "../../utils/deep-links.js";
 import {
   buildPackageSkeleton,
+  CONNECT_A_CAPABILITY_SKILL,
+  SCAFFOLD_AUTH_KINDS,
   SCAFFOLDABLE_CATEGORIES,
 } from "./market-scaffold.js";
 import {
@@ -2898,9 +2900,13 @@ const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
  * carries the package name + category), the BODY (which carries `meta.slug`
  * verbatim), the PROJECT link, and the entity row itself.
  *
- * `category: "skill"` is NOT offered, matching the CLI: the Control Plane's
- * package schema has no standalone slot for a skill, so a skeleton for one
- * could never publish.
+ * `category: "skill"` scaffolds a standalone skill package (the CP's singular
+ * `skill:` slot, the CLI's skeleton). It was refused until 30 Nov 2026 on the
+ * stale claim that the CP had no slot for one.
+ *
+ * `auth` (capability only): `api-key` scaffolds a vault-backed key; the reply
+ * of every capability scaffold names the skill that teaches every connection
+ * kind (`CONNECT_A_CAPABILITY_SKILL`), the OAuth/Nango and MCP arms included.
  *
  * This is a WRITE verb: it is absent from READ_ONLY_BUILTIN_VERBS and flows
  * through the full capability gate as well.
@@ -2919,6 +2925,8 @@ const marketScaffoldParams = z
       ),
     /** Which package shape to scaffold. Defaults to a workspace template. */
     category: z.enum(SCAFFOLDABLE_CATEGORIES).default("workspace"),
+    /** Capability only: how it authenticates. Defaults to `none`. */
+    auth: z.enum(SCAFFOLD_AUTH_KINDS).optional(),
     /** Optional explicit workspace lens; defaults to the acting workspace (or pod-wide). */
     workspaceId: z.string().uuid().optional(),
     /**
@@ -2931,18 +2939,24 @@ const marketScaffoldParams = z
   .strict();
 
 const marketScaffoldHandler: BuiltinVerbHandler = async (params, ctx) => {
-  // Honour the CLI's known refusal WITH ITS REASON rather than letting the enum
-  // emit a generic "invalid value" — the caller is asking for something that
-  // cannot exist, not something misspelled.
-  if ((params as { category?: unknown }).category === "skill") {
+  const input = marketScaffoldParams.parse(params);
+  if (input.auth && input.category !== "capability") {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message:
-        "A skill is not scaffoldable: the Control Plane's package schema has no standalone slot for one (skills only exist nested inside a capability's skills[]). Scaffold a capability instead and edit its skills[].",
+      message: `auth applies to category "capability" only, not "${input.category}".`,
     });
   }
-  const input = marketScaffoldParams.parse(params);
-  const skeleton = buildPackageSkeleton(input.slug, input.category);
+  const skeleton = buildPackageSkeleton(
+    input.slug,
+    input.category,
+    input.auth ?? "none"
+  );
+  // Where an agent learns to connect what it just scaffolded (the OAuth arm has
+  // no skeleton: its example lives in the skill).
+  const connect =
+    input.category === "capability"
+      ? `Connections (API key, OAuth through Nango, MCP server), what the person must do, and the checks before market_publish: load_skill("${CONNECT_A_CAPABILITY_SKILL}").${input.auth === "api-key" ? "" : ' For an API key, scaffold with auth: "api-key".'}`
+      : undefined;
 
   // Mirrors entityCreateHandler exactly: entities.create is a podProcedure, so
   // membership is pre-checked only when a workspace lens IS in play (a
@@ -3018,6 +3032,7 @@ const marketScaffoldHandler: BuiltinVerbHandler = async (params, ctx) => {
       category: input.category,
       fileName: skeleton.fileName,
       summary: `Skeleton for ${input.category} package "${input.slug}" (${skeleton.body.length} chars) is awaiting your review. Open the url to approve it, then edit and publish with \`synap market publish\`.`,
+      ...(connect ? { connect } : {}),
     };
   }
 
@@ -3031,6 +3046,7 @@ const marketScaffoldHandler: BuiltinVerbHandler = async (params, ctx) => {
     fileName: skeleton.fileName,
     // ONE LINE. The body is deliberately not returned — open the url to edit it.
     summary: `Skeleton for ${input.category} package "${input.slug}" saved as a draft document entity (${skeleton.body.length} chars). Open the url to edit, then publish with \`synap market publish\`.`,
+    ...(connect ? { connect } : {}),
   };
 };
 

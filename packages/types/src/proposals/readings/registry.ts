@@ -14,6 +14,7 @@ export const READING_KINDS = [
   "statusMove",
   "sessionUpdate",
   "capture",
+  "duty",
 ] as const;
 export type ReadingKind = (typeof READING_KINDS)[number];
 
@@ -26,6 +27,8 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   // A graph filed by a capture (`graphSource: "capture"`), read from
   // `review.graph`. The same type filed by another producer reads generic.
   "entity/import.graph": "capture",
+  // An agent's ask to add a duty: the duty itself, from the stored payload.
+  "agentDuty/create": "duty",
 };
 
 const has = (key: string) => Object.hasOwn(PROPOSAL_READINGS, key);

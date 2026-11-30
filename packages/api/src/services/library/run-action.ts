@@ -69,7 +69,7 @@ export function libraryActionEntity(
   item: { title: string }
 ): LibraryActionEntity {
   const v = action.value;
-  const from = `From your Library: ${item.title}`;
+  const from = `From your Personal library: ${item.title}`;
   switch (action.kind) {
     case "date": {
       const date = textOf(v.date)!;

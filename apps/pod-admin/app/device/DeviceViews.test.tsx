@@ -20,6 +20,11 @@ import {
 import type { DeviceRequest } from "./device-model";
 import { sendDecision } from "./DeviceFlow";
 import { denyDecision } from "./device-model";
+import {
+  OFFICIAL_AGENT_DUTIES,
+  buildDutyPicker,
+} from "@synap-core/types/agents";
+import { DutyPickerView } from "../_lib/duty-picker";
 
 /** Views render inside ReceiverShell's Card, as on the page. */
 const renderToStaticMarkup = (el: ReactElement) => render(<Card>{el}</Card>);
@@ -264,6 +269,20 @@ const ADD = {
   agentId: null,
 };
 
+/** The ONE duty picker over the official duties (the flow passes the live one). */
+const dutyPicker: PendingViewProps["dutyPicker"] = (slot) => (
+  <DutyPickerView
+    model={buildDutyPicker({
+      duties: OFFICIAL_AGENT_DUTIES,
+      current: slot.value,
+      locale: "en",
+    })}
+    label={slot.label}
+    onChange={(role) => slot.onChange(role, null)}
+    onAdd={noop}
+  />
+);
+
 describe("page-shows-agents (0395)", () => {
   const seated = (over: Partial<PendingViewProps> = {}) =>
     text(
@@ -272,11 +291,12 @@ describe("page-shows-agents (0395)", () => {
         reuseId: "m-1",
         actions: [ADD],
         onActions: noop,
+        dutyPicker,
         ...over,
       })
     );
 
-  it("shows the computer, its agents with last seen, and the one agent being added with its job and permission choice", () => {
+  it("shows the computer, its agents with last seen, and the one agent being added with its duty and permission choice", () => {
     const t = seated();
     expect(t).toContain("Add an agent to devbox?");
     expect(t).toContain('by OS user "agent" (new on this computer)');
@@ -286,10 +306,18 @@ describe("page-shows-agents (0395)", () => {
       "CRM worker · Claude Code on devbox · antoine · seen 2m ago, runs a worker"
     );
     expect(t).toContain("Codex on devbox · antoine · never seen");
-    // The one agent being added, its job field and the permission choice.
+    // The one agent being added, its duty (the ONE picker, never free
+    // text: General first, each duty with its sentence) and the permission
+    // choice.
     expect(t).toContain('For OS user "agent"');
     expect(t).toContain("Add Claude Code on devbox · agent");
-    expect(t).toContain("Job (optional)");
+    expect(t).toContain("Its duty");
+    expect(t).toContain("General");
+    expect(t).toContain(
+      "Writes and fixes code in the repositories on its computer."
+    );
+    expect(t).toContain("Add a duty…");
+    expect(t).not.toContain("Job (optional)");
     expect(t).toContain("How the added agents' changes land");
     expect(t).toContain("Normal (recommended)");
     expect(t).toContain("Nothing else on devbox changes.");
@@ -300,14 +328,21 @@ describe("page-shows-agents (0395)", () => {
     );
   });
 
-  it("a job typed for the added agent names it", () => {
-    expect(
-      seated({
-        actions: [
-          { ...ADD, role: "agent-sessions", roleLabel: "Agent sessions" },
-        ],
-      })
-    ).toContain("Add Agent sessions · Claude Code on devbox · agent");
+  it("a duty chosen for the added agent names it, and shows the write mode it suggests (D6)", () => {
+    const t = seated({
+      actions: [
+        {
+          ...ADD,
+          role: "reviewer",
+          roleLabel: "Reviewer",
+          writeMode: "ask-first",
+        },
+      ],
+    });
+    expect(t).toContain("Add Reviewer · Claude Code on devbox · agent");
+    expect(t).toContain(
+      "How Reviewer · Claude Code on devbox · agent’s changes land (its duty suggests this)"
+    );
   });
 
   it("reconnecting ONE agent keeps its permission unless changed, and lists the rest as kept", () => {

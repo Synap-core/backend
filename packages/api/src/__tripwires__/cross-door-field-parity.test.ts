@@ -1210,6 +1210,19 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "DELIBERATE — same tier boundary as `intent`. The CRAG verdict rates the RETRIEVAL, and MCP callers never see the retrieval: they get the synthesized answer plus `degraded` (the retrieval-health signal that IS forwarded, since it changes what the agent should tell the user).",
   },
+  ...(
+    [
+      "routers/hub-protocol/rest/knowledge.ts:handleRetrieval",
+      "routers/hub-protocol/rest/knowledge.ts:/knowledge/answer",
+      "routers/knowledge.ts:answer",
+    ] as const
+  ).map((door): Gap => ({
+    service: "ask",
+    field: "libraries",
+    door,
+    reason:
+      "NOT YET, NO DOOR TO POINT AT — `libraries` (Libraries design b6ad886c, P1) is a pointer whose every row names its search door as an MCP tool call (`door: { tool: SEARCH_LIBRARY_TOOL, args }` in `services/libraries/discover.ts`). The app doors (Hub REST, tRPC) expose no library search route that takes a library id (`routers/library.ts` and `rest/library.ts` search only the Personal library), so forwarding the pointer here would hand an app a door it cannot open. `synap_ask` forwards it. When a REST/tRPC library search route exists, forward `libraries` on these doors and remove this entry.",
+  })),
   {
     service: "agent-scorecard",
     field: "mode",

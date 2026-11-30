@@ -281,7 +281,9 @@ export const GET_CHANNEL = READS("channel");
  * documents; `find-objects.ts`) AND the key's grant row by row
  * (`grantReadPredicate`; guarded by
  * `services/capabilities/__tests__/find-objects.grants.pglite.test.ts`),
- * except skills, which have no read subject yet (as LOAD_SKILL). The spaces
+ * except skills, which have no read subject yet (as LOAD_SKILL). The
+ * libraries catalog (`services/libraries/discover.ts`) ANDs the key's grant on
+ * entities and on the Personal library's documents the same way. The spaces
  * catalog reads the person's member spaces (name, purpose, kinds), which no
  * subject here names (`/workspaces` declares entity, project, proposal). A key
  * pinned to a space, project or object never passes it.

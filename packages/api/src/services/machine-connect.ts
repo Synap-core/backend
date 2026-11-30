@@ -92,6 +92,11 @@ import {
   type AgentWriteMode,
 } from "@synap-core/types/agents";
 import {
+  listAgentDuties,
+  resolveAgentDutyForTrpc,
+  syncAgentDutyPractices,
+} from "./agent-duties.js";
+import {
   DEVICE_IN_USE_WINDOW_MS,
   DEVICE_MAX_AGENTS,
   recommendRowAction,
@@ -862,18 +867,23 @@ async function resolveAgentActions(args: {
       });
       continue;
     }
-    const role = a.role ?? null;
+    // Only a duty the pod lists, by its slug (the picker's value): anything
+    // else is refused with the list (UNKNOWN_AGENT_DUTY).
+    const duty = a.role
+      ? await resolveAgentDutyForTrpc({ role: a.role })
+      : null;
+    const role = duty?.slug ?? null;
     const key = rowKey(a.agentType, role);
     if (addKeys.has(key))
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "The same agent is added twice. Give each a different job.",
+        message: "The same agent is added twice. Give each a different duty.",
       });
     addKeys.add(key);
     out.push({
       agentType: a.agentType,
       role,
-      roleLabel: role ? agentRoleLabel(role, a.roleLabel) : null,
+      roleLabel: duty?.label ?? null,
       action: "add",
       agentId: null,
       writeMode: a.writeMode ?? null,
@@ -1511,9 +1521,9 @@ async function mintForApprovedRequest(
             agentId: null,
           };
     const engine = agentTypeName(action.agentType);
-    const label = action.role
-      ? agentRoleLabel(action.role, action.roleLabel)
-      : engine;
+    // A duty never names the agent (founder, 30 Nov 2026): it shows beside
+    // it (`shown`, "Reviewer · Claude Code on devbox").
+    const label = engine;
     const shown = agentInComputerName({
       agentType: action.agentType,
       role: target.role,
@@ -1560,6 +1570,12 @@ async function mintForApprovedRequest(
       throw new Error("Agent key provisioning returned no fresh key");
     if (provisioned.registration.outcome !== "CONNECTED_VERIFIED")
       throw new Error(`Agent key for ${action.agentType} failed verification`);
+    // An added agent's duty brings its skills (its `duty` preset).
+    if (kind === "add" && target.role) {
+      const duty =
+        (await listAgentDuties()).find((d) => d.slug === target.role) ?? null;
+      await syncAgentDutyPractices(db, provisioned.agentUserId, duty);
+    }
     agents.push({
       agentType: action.agentType,
       agentUserId: provisioned.agentUserId,

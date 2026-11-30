@@ -69,3 +69,34 @@ describe("DocumentChanges — a document edit, one diff per section it touches",
     expect(out).toMatch(/<ins[^>]*>.*Friday\.<\/ins>/);
   });
 });
+
+/* Wave 7 (design fe9803a4 §2.5): a mark is never colour alone. An added word
+   is underlined (it was `no-underline`), and a changed block carries a gutter
+   glyph: "+" added, "−" removed, "✎" rewritten. */
+describe("TextDiff — marks that do not rest on colour", () => {
+  it("an added word is underlined; a rewritten paragraph has the ✎ glyph", () => {
+    const out = html(
+      <TextDiff change={change("Ship on Monday.", "Ship on Friday.")} />
+    );
+    const ins = out.match(/<ins\b[^>]*>/)?.[0] ?? "";
+    expect(ins).toContain("underline");
+    expect(ins).not.toContain("no-underline");
+    expect(out).toMatch(/data-change-gutter="change"[^>]*>✎</);
+  });
+
+  it("an added block has '+', a removed block '−', each beside its words", () => {
+    const out = html(
+      <TextDiff
+        change={change(
+          "Kept.\n\n## Old section\n\nGone text.",
+          "Kept.\n\n## Old section\n\nGone text.\n\n```js\nnew();\n```"
+        )}
+      />
+    );
+    expect(out).toMatch(/data-change-gutter="add"[^>]*>\+</);
+    const removed = html(
+      <TextDiff change={change("Kept.\n\n```js\nold();\n```", "Kept.")} />
+    );
+    expect(removed).toMatch(/data-change-gutter="del"[^>]*>−</);
+  });
+});

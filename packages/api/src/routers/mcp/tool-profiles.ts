@@ -103,6 +103,8 @@ const SKILL_STEM_GROUPS: Readonly<Record<string, readonly ToolGroup[]>> = {
   "escalation-ladder": ["capabilities", "schema"],
   showing: ["build"],
   "document-embeds": ["build", "data"],
+  // The libraries skill teaches find's libraries catalog and search_library.
+  libraries: ["read"],
 };
 
 /**

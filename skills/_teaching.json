@@ -1241,5 +1241,16 @@
       "cliBundle": true,
       "capability": null
     }
+  },
+  "synap/libraries": {
+    "teachesTools": ["synap_search_library", "synap_find", "synap_ask"],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "Libraries: find a library (find's libraries catalog, ask's pointer), read its card, search inside it with search_library; the Personal library is one of them.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
   }
 }

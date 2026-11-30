@@ -1231,7 +1231,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "library.build_suggestion",
     category: "data",
-    label: "Build a Library group",
+    label: "Build a Personal library group",
     icon: "library",
     priority: "low",
     titleTemplate: "Build {{groupName}}?",
@@ -1260,10 +1260,10 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "library.resurface",
     category: "data",
-    label: "From your Library",
+    label: "From your Personal library",
     icon: "library",
     priority: "low",
-    titleTemplate: "From your Library, for {{projectName}}",
+    titleTemplate: "From your Personal library, for {{projectName}}",
     bodyTemplate: "{{count}} kept item(s) look related: {{titles}}",
     defaultChannels: ["in_app"],
     ttl: 0,

@@ -347,6 +347,8 @@ const ACCESS_TARGETS: ReadonlySet<string> = new Set([
 /** Targets whose writes change what agents and the pod FOLLOW. */
 const HOW_TARGETS: ReadonlySet<string> = new Set([
   "agentTemplate",
+  // A pod-local duty an agent asked to add: what agents are FOR.
+  "agentDuty",
   // A capability asked for one of the person's computers (installation/request).
   "installation",
   "skill",

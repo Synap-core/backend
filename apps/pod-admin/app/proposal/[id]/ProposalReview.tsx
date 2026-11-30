@@ -14,7 +14,9 @@ import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import {
   proposalHeading,
   proposalSubjectKind,
+  proposalSubjectName,
 } from "@synap-core/types/proposals/readings";
+import { documentLayerTitle } from "./document-layer-model";
 import { changeBadge } from "./proposal-review-model";
 import { ProposalMark } from "./ProposalMark";
 import {
@@ -133,7 +135,7 @@ export function ProposalReview({
   const payload = p.request.data ?? p.data;
   // The header names the object once: its glyph says the kind, the badge the
   // change, the title the verb and the name (founder, 29 Nov 2026).
-  const { title } = proposalHeading(p, payload);
+  const { title: requestTitle } = proposalHeading(p, payload);
   // A move's payload names no kind; the pod's move names its subject's.
   const moveKind = (p as { statusMove?: { subjectKind?: unknown } | null })
     .statusMove?.subjectKind;
@@ -144,9 +146,21 @@ export function ProposalReview({
           { targetType: String(p.targetType ?? "") },
           payload
         );
-  const badge = changeBadge(
-    resolveProposalAction({ proposalType: p.proposalType, data: p.data })
-  );
+  const action = resolveProposalAction({
+    proposalType: p.proposalType,
+    data: p.data,
+  });
+  const badge = changeBadge(action);
+  /* A document a request made or changed is, once applied, that document:
+     the header names it, never "Create…" (wave 7, design fe9803a4 §3.4). */
+  const title =
+    subjectKind === "document" && (action === "create" || action === "update")
+      ? documentLayerTitle({
+          status,
+          requestTitle,
+          name: proposalSubjectName(p, payload),
+        })
+      : requestTitle;
 
   return shell(
     <>
