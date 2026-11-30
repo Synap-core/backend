@@ -405,13 +405,32 @@ describe("M1: a granted filing is written whatever the rest of the patch decides
       })
     );
 
-    expect(res.status).toBe("proposed");
-    expect((res as { filing?: { status: string } }).filing?.status).toBe(
-      "proposed"
-    );
+    // Split (`updateSplittingCriteria`): the rest is the filing ALONE, so it
+    // answers as a lone filing does (its proposal IS the answer); the
+    // criteria change is its own proposal beside it, named in `criteriaChange`.
+    const proposed = res as {
+      status: string;
+      proposalId?: string;
+      criteriaChange?: { status: string; proposalId?: string };
+    };
+    expect(proposed.status).toBe("proposed");
+    expect(proposed.criteriaChange?.status).toBe("proposed");
     expect((await sessionRow(sessionId)).project_id).toBeNull();
+    expect((await sessionRow(sessionId)).criteria).toEqual([]);
     const rows = await proposalsFor(sessionId);
     expect(rows.some((r) => r.status === "auto_approved")).toBe(false);
+    const pending = rows.filter((r) => r.status === "pending");
+    expect(pending).toHaveLength(2);
+    // The filing's proposal carries the filing and NOT the criteria…
+    const filingRow = pending.find((r) => r.id === proposed.proposalId)!;
+    expect(payloadOf(filingRow).projectId).toBe(projectId);
+    expect(payloadOf(filingRow).criteria).toBeUndefined();
+    // …and the criteria's carries the criteria and NOT the filing.
+    const criteriaRow = pending.find(
+      (r) => r.id === proposed.criteriaChange!.proposalId
+    )!;
+    expect(payloadOf(criteriaRow).criteria).toEqual([C1]);
+    expect(payloadOf(criteriaRow).projectId).toBeUndefined();
   });
 });
 
