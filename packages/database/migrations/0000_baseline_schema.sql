@@ -5420,19 +5420,29 @@ CREATE INDEX IF NOT EXISTS "compute_leases_created_idx"
 CREATE INDEX IF NOT EXISTS "compute_leases_resource_idx"
   ON "compute_leases" ("user_id", "resource_id") WHERE "state" = 'active';
 
--- Realtime room tickets (0438): a pod app's single-use, 60 s ticket for ONE
--- document's live Yjs room (sha256 only). Mirrors 0438.
+-- Realtime room tickets (0438): a single-use, 60 s ticket for ONE document's
+-- live Yjs room (sha256 only), held by a pod app's connection key or, from
+-- 0470, by a signed-in Kratos session for one cell (`for_cell`,
+-- `kratos_session_id`, `session_expires_at`). Mirrors 0438 + 0470.
 CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   "ticket_hash"  text        PRIMARY KEY,
   "user_id"      text        NOT NULL,
   "document_id"  uuid        NOT NULL,
   "access"       text        NOT NULL,
-  "api_key_id"   uuid        NOT NULL,
+  "api_key_id"   uuid,
+  "for_cell"     text,
+  "kratos_session_id"  text,
+  "session_expires_at" timestamptz,
   "expires_at"   timestamptz NOT NULL,
   "consumed_at"  timestamptz,
   "created_at"   timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT "realtime_room_tickets_access_check"
-    CHECK ("access" IN ('read', 'edit'))
+    CHECK ("access" IN ('read', 'edit')),
+  CONSTRAINT "realtime_room_tickets_holder_check"
+    CHECK (
+      ("api_key_id" IS NOT NULL AND "for_cell" IS NULL AND "kratos_session_id" IS NULL)
+      OR ("api_key_id" IS NULL AND "for_cell" IS NOT NULL AND "kratos_session_id" IS NOT NULL)
+    )
 );
 CREATE INDEX IF NOT EXISTS "realtime_room_tickets_expires_idx"
   ON "realtime_room_tickets" ("expires_at");

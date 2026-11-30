@@ -44,6 +44,7 @@ import { profilesRouter } from "./routers/profiles.js";
 import { surfacesRouter } from "./routers/surfaces.js";
 import { surfaceContextRouter } from "./routers/surface-context.js";
 import { surfaceFrameReadRouter } from "./routers/surface-frame-read.js";
+import { realtimeRouter } from "./routers/realtime.js";
 import { propertyDefsRouter } from "./routers/property-defs.js";
 import { profilePropertiesRouter } from "./routers/profile-properties.js";
 import { relationDefsRouter } from "./routers/relation-defs.js";
@@ -184,6 +185,8 @@ export const coreRouter = router({
     surfaceContextRouter,
     surfaceFrameReadRouter
   ),
+  // A signed-in session's ticket to one document's live room (0470).
+  realtime: realtimeRouter,
   propertyDefs: propertyDefsRouter,
   profileProperties: profilePropertiesRouter,
   relationDefs: relationDefsRouter,
