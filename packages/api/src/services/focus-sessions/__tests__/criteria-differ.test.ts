@@ -1,0 +1,91 @@
+/**
+ * `criteriaDiffer` — is a session update's criteria list a CHANGE? An agent's
+ * change files a CRITERIA_CHANGE proposal, so an echo read as a change files
+ * one for nothing (lane f0d016fb).
+ *
+ * The incident shape: a playbook-born session's list is copied by the
+ * tolerant reader (`collectPlaybookCriteria`), never through the write schema,
+ * so an evidence check is stored without `evidenceKey`. The agent re-sends the
+ * list as it read it; the door parses it with the write schema, which fills
+ * `evidenceKey`, and a raw comparison read that as a change.
+ *
+ * Pure: the real function and the real write schema. The door is driven in
+ * `governance-seams.pglite.test.ts` ("a criteria change is filed alone").
+ */
+import { describe, it, expect } from "vitest";
+import type { SessionCriterion } from "@synap/playbooks";
+import { sessionCriteriaSchema } from "../../../schemas/session-criteria.js";
+import { criteriaDiffer, criteriaSplitMessage } from "../update-session.js";
+
+/** As `collectPlaybookCriteria` stores it: no `evidenceKey`. */
+const STORED = [
+  {
+    key: "typecheck",
+    statement: "Typecheck passes",
+    check: { kind: "evidence" },
+    stageKey: "build",
+  },
+  {
+    key: "deployed",
+    statement: "The change is deployed",
+    check: { kind: "human" },
+    stageKey: "deploy",
+  },
+];
+
+/** What the door compares: the agent's list after the write schema. */
+const parsed = (list: unknown) =>
+  sessionCriteriaSchema.parse(list) as SessionCriterion[];
+
+describe("criteriaDiffer", () => {
+  it("an echo of a playbook-copied list is NOT a change", () => {
+    const echo = parsed(JSON.parse(JSON.stringify([...STORED].reverse())));
+    // The schema filled the key the stored copy lacks: the raw lists differ.
+    expect(echo.find((c) => c.key === "typecheck")?.check.evidenceKey).toBe(
+      "typecheck"
+    );
+    expect(criteriaDiffer(STORED, echo)).toBe(false);
+  });
+
+  it("a changed statement IS a change", () => {
+    const next = parsed([
+      { ...STORED[0], statement: "Typecheck passes in the api package" },
+      STORED[1],
+    ]);
+    expect(criteriaDiffer(STORED, next)).toBe(true);
+  });
+
+  it("a dropped criterion IS a change", () => {
+    expect(criteriaDiffer(STORED, parsed([STORED[0]]))).toBe(true);
+  });
+
+  it("a stored list the write schema refuses is compared raw: any rewrite is a change (fail-closed)", () => {
+    const malformed = [{ ...STORED[1], unknownField: true }];
+    expect(criteriaDiffer(malformed, parsed([STORED[1]]))).toBe(true);
+  });
+
+  it("no stored list at all is a change", () => {
+    expect(criteriaDiffer(null, parsed([STORED[1]]))).toBe(true);
+  });
+});
+
+describe("criteriaSplitMessage", () => {
+  it("says what applied and what was filed", () => {
+    expect(
+      criteriaSplitMessage(
+        { status: "updated" },
+        { status: "proposed", proposalId: "p-1" }
+      )
+    ).toBe(
+      "The rest of this update applied. The criteria change was filed on its own for review (proposal p-1); the criteria stay as they were until a person approves it."
+    );
+    expect(
+      criteriaSplitMessage(
+        { status: "proposed", proposalId: "p-2" },
+        { status: "not_filed", reason: "Agent proposal limit reached" }
+      )
+    ).toBe(
+      "The rest of this update was filed for review on its own (proposal p-2). The criteria change was not filed: Agent proposal limit reached. Send the criteria again on their own to file them."
+    );
+  });
+});

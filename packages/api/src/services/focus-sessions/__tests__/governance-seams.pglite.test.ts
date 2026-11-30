@@ -13,7 +13,8 @@
  * an organise write the class row applies (an applied receipt, R1); the
  * criteria change is a contract change floored to a proposal (rung 2.1). The
  * defect: the door returned at the criteria proposal, so R1 said "applied"
- * while the session stayed unfiled, with no Undo.
+ * while the session stayed unfiled, with no Undo. (Since lane f0d016fb the
+ * criteria change is filed alone and the filing applies with the rest.)
  *
  * M6 — an agent's `retireOutput` on a slot it handed to the PERSON (`owner:
  * "human"`) is that person's gate: it is proposed, never applied. The
@@ -261,6 +262,14 @@ const payloadOf = (row: { data: Record<string, unknown> }) =>
   ((row.data.data as Record<string, unknown> | undefined) ??
     row.data) as Record<string, unknown>;
 
+/** A person's rule: this agent's session updates wait on them (rung 2.8). */
+const agentUpdatesPropose = () =>
+  q(
+    `insert into governance_rules (principal_kind, agent_user_id, scope_kind, target_kind, target_pattern, verdict, created_by)
+     values ('agent', $1, 'pod', 'action', 'focus_session.update', 'propose', $2)`,
+    [AGENT, `user:${USER}`]
+  );
+
 beforeAll(async () => {
   await h.init();
   for (const value of Object.values(schema)) {
@@ -342,8 +351,12 @@ describe("M1: a granted filing is written whatever the rest of the patch decides
       })
     );
 
-    // The rest proposes (criteria = a contract change, rung 2.1)…
-    expect(res.status).toBe("proposed");
+    // The rest (the filing) applies; the criteria change (a contract change,
+    // rung 2.1) is filed on its own (`updateSplittingCriteria`)…
+    expect(res.status).toBe("updated");
+    expect(
+      (res as { criteriaChange?: { status: string } }).criteriaChange?.status
+    ).toBe("proposed");
     // …and the reply says the filing was granted, on its receipt.
     const filing = (res as { filing?: { status: string; receiptId?: string } })
       .filing;
@@ -508,14 +521,18 @@ describe("M5: an agent's outputs proposal is applied against the row as it is at
       JSON.stringify(outputs),
     ]);
 
-  /** The agent adds B beside a criteria change, so the whole rest proposes. */
+  /**
+   * The agent adds B while a person's rule makes its session updates wait
+   * (rung 2.8). A criteria change no longer carries the rest into its
+   * proposal: it is filed alone (`updateSplittingCriteria`).
+   */
   async function fileAgentProposal(sessionId: string) {
+    await agentUpdatesPropose();
     const res = await updateFocusSession({
       sessionId,
       userId: USER,
       agentUserId: AGENT,
       expectedOutputs: [B] as never,
-      criteria: CHANGED as never,
     });
     expect(res.status).toBe("proposed");
     const pending = (await proposalsFor(sessionId)).filter(
@@ -630,12 +647,12 @@ describe("M5: an agent's outputs proposal is applied against the row as it is at
 
   it("M5b: an echo of a slot's stamps is filed without them, and applies after the slot moved on", async () => {
     const sessionId = await seedOwed();
+    await agentUpdatesPropose();
     const res = await updateFocusSession({
       sessionId,
       userId: USER,
       agentUserId: AGENT,
       expectedOutputs: JSON.parse(JSON.stringify([OWED, B])),
-      criteria: CHANGED as never,
     });
     expect(res.status).toBe("proposed");
     const [row] = (await proposalsFor(sessionId)).filter(
@@ -670,6 +687,8 @@ describe("M5: an agent's outputs proposal is applied against the row as it is at
     });
   });
 
+  // Sent WITH a criteria change: the split's rest goes first and is refused,
+  // so the criteria change is not filed either (`updateSplittingCriteria`).
   it("M5b: a list that CHANGES a stamp is refused to the agent at filing, and no proposal is filed", async () => {
     const sessionId = await seedOwed();
     const res = await updateFocusSession({
@@ -688,6 +707,215 @@ describe("M5: an agent's outputs proposal is applied against the row as it is at
       ),
     });
     expect(await proposalsFor(sessionId)).toEqual([]);
+  });
+});
+
+/**
+ * A criteria change is filed ALONE (lane f0d016fb; proposals b1e2fedb,
+ * f4bfd4a3, c70eea70, a329e465). An agent working a PLAYBOOK-born session
+ * (`origin: "playbook"`, never "its own" for criteria: `isAgentsOwnSession`)
+ * sends one patch: the criteria re-sent whole or with some dropped, plus the
+ * progress it made (a PR record, progress). The whole patch used to become one
+ * pending CRITERIA_CHANGE proposal, holding the progress hostage (session
+ * 2c2942ab closed with its records inside it). Through the REAL door and gate.
+ * The refused-rest case rides M5b above (a forged stamp sent with criteria).
+ */
+describe("a criteria change is filed alone; the rest of the patch applies", () => {
+  // As `collectPlaybookCriteria` copies a playbook's list onto the session:
+  // through the tolerant reader, never the write schema, so an evidence check
+  // carries no `evidenceKey`.
+  const TYPECHECK = {
+    key: "typecheck",
+    statement: "Typecheck passes",
+    check: { kind: "evidence" },
+    stageKey: "build",
+  };
+  const DEPLOYED = {
+    key: "deployed",
+    statement: "The change is deployed",
+    check: { kind: "human" },
+    stageKey: "deploy",
+  };
+  const DOGFOODED = {
+    key: "dogfooded",
+    statement: "The change was walked in the app",
+    check: { kind: "human" },
+    stageKey: "dogfood",
+  };
+  const STORED = [TYPECHECK, DEPLOYED, DOGFOODED];
+  const PR = {
+    key: "pr-backend-1369",
+    kind: "pull_request",
+    label: "backend#1369",
+    ref: { url: "https://github.com/Synap-core/backend/pull/1369" },
+  };
+
+  async function seedPlaybookSession(): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions
+         (id, user_id, title, goal, status, origin, project_id, expected_outputs, criteria, metadata, agent_ids, progress, started_at, created_at, updated_at)
+       values ($1, $2, 'Ship a change', 'Ship the fix', 'active', 'playbook', null,
+               '[]'::jsonb, $3::jsonb, '{}'::jsonb, $4::text[], 10, now(), now(), now())`,
+      [id, USER, JSON.stringify(STORED), `{${AGENT}}`]
+    );
+    return id;
+  }
+  const rowOf = async (id: string) =>
+    (
+      await q<{
+        criteria: unknown;
+        progress: number | null;
+        expected_outputs: Array<Record<string, unknown>>;
+      }>(
+        `select criteria, progress, expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows[0]!;
+  const pendingFor = async (id: string) =>
+    (await proposalsFor(id)).filter((r) => r.status === "pending");
+  type Split = {
+    status: string;
+    criteriaChange?: { status: string; proposalId?: string; message: string };
+  };
+
+  it("a mixed patch: the progress applies now, and ONLY the criteria change is filed", async () => {
+    const sessionId = await seedPlaybookSession();
+    const changed = [
+      { ...TYPECHECK, statement: "Typecheck passes in the api package" },
+      DEPLOYED,
+      DOGFOODED,
+    ];
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      criteria: changed as never,
+      progress: 60,
+      expectedOutputs: [PR] as never,
+    })) as Split;
+
+    expect(res.status).toBe("updated");
+    const row = await rowOf(sessionId);
+    expect(row.progress).toBe(60);
+    expect(row.expected_outputs.map((o) => o.key)).toContain(PR.key);
+    // The criteria are the person's to change: not written.
+    expect(row.criteria).toEqual(STORED);
+
+    const pending = await pendingFor(sessionId);
+    expect(pending).toHaveLength(1);
+    const payload = payloadOf(pending[0]!);
+    expect(
+      (payload.criteria as Array<{ key: string; statement: string }>).find(
+        (c) => c.key === "typecheck"
+      )?.statement
+    ).toBe("Typecheck passes in the api package");
+    // The proposal carries the criteria and nothing that already applied.
+    expect(payload.progress).toBeUndefined();
+    expect(payload.expectedOutputs).toBeUndefined();
+    // The reply says what applied and what was filed.
+    expect(res.criteriaChange).toMatchObject({
+      status: "proposed",
+      proposalId: pending[0]!.id,
+    });
+    expect(res.criteriaChange!.message).toMatch(
+      /^The rest of this update applied\. The criteria change was filed on its own for review/
+    );
+  });
+
+  it("DROPPED criteria (14 -> 12) still file CRITERIA_CHANGE; the PR record lands", async () => {
+    const sessionId = await seedPlaybookSession();
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      // The agent drops `deployed` and `dogfooded`: a weaker contract.
+      criteria: [TYPECHECK] as never,
+      expectedOutputs: [PR] as never,
+    })) as Split;
+
+    expect(res.status).toBe("updated");
+    const row = await rowOf(sessionId);
+    expect(row.expected_outputs.map((o) => o.key)).toContain(PR.key);
+    expect(row.criteria).toEqual(STORED);
+    const pending = await pendingFor(sessionId);
+    expect(pending).toHaveLength(1);
+    expect(
+      (payloadOf(pending[0]!).criteria as Array<{ key: string }>).map(
+        (c) => c.key
+      )
+    ).toEqual(["typecheck"]);
+    expect(res.criteriaChange?.status).toBe("proposed");
+  });
+
+  it("CONTROL: a criteria-only change still proposes, and nothing is written", async () => {
+    const sessionId = await seedPlaybookSession();
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      criteria: [TYPECHECK] as never,
+    })) as Split;
+    expect(res.status).toBe("proposed");
+    expect(res.criteriaChange).toBeUndefined();
+    expect((await rowOf(sessionId)).criteria).toEqual(STORED);
+    const pending = await pendingFor(sessionId);
+    expect(pending).toHaveLength(1);
+    expect(payloadOf(pending[0]!).criteria).toBeDefined();
+  });
+
+  it("an ECHO of the stored criteria is no change: the progress applies and nothing is filed", async () => {
+    const sessionId = await seedPlaybookSession();
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      // Re-sent as read, in another order.
+      criteria: JSON.parse(JSON.stringify([DOGFOODED, TYPECHECK, DEPLOYED])),
+      progress: 40,
+    })) as Split;
+    expect(res.status).toBe("updated");
+    expect(res.criteriaChange).toBeUndefined();
+    const row = await rowOf(sessionId);
+    expect(row.progress).toBe(40);
+    expect(row.criteria).toEqual(STORED);
+    expect(await pendingFor(sessionId)).toEqual([]);
+  });
+
+  it("CONTROL: a patch with no criteria is unchanged: applied, nothing filed", async () => {
+    const sessionId = await seedPlaybookSession();
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      progress: 70,
+      expectedOutputs: [PR] as never,
+    })) as Split;
+    expect(res.status).toBe("updated");
+    expect(res.criteriaChange).toBeUndefined();
+    expect((await rowOf(sessionId)).progress).toBe(70);
+    expect(await pendingFor(sessionId)).toEqual([]);
+  });
+
+  it("the rest's own rung proposes it: two proposals, each carrying only its half", async () => {
+    const sessionId = await seedPlaybookSession();
+    await agentUpdatesPropose();
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      criteria: [TYPECHECK] as never,
+      progress: 60,
+    })) as Split;
+    expect(res.status).toBe("proposed");
+    expect(res.criteriaChange?.status).toBe("proposed");
+    expect((await rowOf(sessionId)).progress).toBe(10);
+    const payloads = (await pendingFor(sessionId)).map(payloadOf);
+    expect(payloads).toHaveLength(2);
+    const rest = payloads.find((p) => p.criteria === undefined)!;
+    const criteria = payloads.find((p) => p.criteria !== undefined)!;
+    expect(rest.progress).toBe(60);
+    expect(criteria.progress).toBeUndefined();
   });
 });
 
