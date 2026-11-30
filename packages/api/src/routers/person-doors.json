@@ -81,6 +81,7 @@
     "propertyDefs.proposeRetire",
     "proposals.submit",
     "proposals.withdraw",
+    "realtime.roomTicket",
     "relations.backfill",
     "relations.batchCreate",
     "relations.exposeToAnchor",
