@@ -27646,6 +27646,7 @@ export interface SurfaceInspection {
 		status: "unavailable";
 	};
 }
+export type RoomTicketAccess = "edit" | "read";
 export interface PropertyDefDependents {
 	/** `entity_property_index` rows for this def. */
 	indexedValues: number;
@@ -27858,6 +27859,28 @@ export interface AgentMoveTargets {
 		id: string;
 		name: string;
 	}>;
+}
+/** What a reader gets (the tRPC list and the Hub door, one shape). */
+export interface PersonalityView {
+	id: string;
+	slug: string;
+	name: string;
+	icon: string | null;
+	description: string | null;
+	instructions: string;
+	skills: string[];
+	contextRefs: {
+		id: string;
+		kind: string;
+	}[];
+	toolEmphasis: string[];
+	modelTier: string | null;
+	scope: "person" | "pod";
+	/** True when the reader may edit it (their own, or a pod admin on a pod row). */
+	mine: boolean;
+	origin: string;
+	archived: boolean;
+	updatedAt: string;
 }
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
@@ -40591,6 +40614,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				onboardingSkill?: "agent-os" | "onboard" | undefined;
 				parentChannelId?: string | undefined;
+				personality?: string | undefined;
 				projectId?: string | undefined;
 				turnContext?: {
 					entries?: {
@@ -53862,6 +53886,85 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: PackageUpdateApplyResult;
 		}>;
 	}>>;
+	personalities: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		archive: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				scope?: "person" | "pod" | undefined;
+				slug: string;
+			};
+			meta: object;
+			output: {
+				status: "applied";
+			};
+		}>;
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				slug: string;
+			};
+			meta: object;
+			output: PersonalityView;
+		}>;
+		list: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				includeArchived?: boolean | undefined;
+			} | undefined;
+			meta: object;
+			output: {
+				personalities: PersonalityView[];
+			};
+		}>;
+		upsert: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				contextRefs?: {
+					id: string;
+					kind: "document" | "entity" | "space";
+				}[] | undefined;
+				description?: string | null | undefined;
+				icon?: string | null | undefined;
+				instructions?: string | undefined;
+				modelTier?: "advanced" | "balanced" | "complex" | "free" | null | undefined;
+				name: string;
+				scope?: "person" | "pod" | undefined;
+				skills?: string[] | undefined;
+				slug: string;
+				toolEmphasis?: string[] | undefined;
+			};
+			meta: object;
+			output: {
+				personality: PersonalityView | null;
+				status: "applied";
+			};
+		}>;
+	}>>;
 	places: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -60224,6 +60327,53 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				success: boolean;
+			};
+		}>;
+	}>>;
+	realtime: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		roomTicket: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				access?: "edit" | "read" | undefined;
+				documentId: string;
+				forCell: string;
+			};
+			meta: object;
+			output: {
+				access: RoomTicketAccess;
+				documentId: string;
+				expiresAt: string;
+				room: string;
+				ticket: string;
+				userId: string;
 			};
 		}>;
 	}>>;

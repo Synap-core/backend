@@ -41,6 +41,8 @@ import {
   setSessionStatus,
   onlyOpenPullRequestsWhere,
   sessionLastAgentWorkSql,
+  sessionHeldOnAiWhere,
+  sessionCurrentHoldWhere,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -131,31 +133,14 @@ export const REAPER_STALE_HOURS = workClockIn("stale", "hours");
  * in that status. Raw table names, as `stageRunWaitsWhere`.
  */
 export function focusSessionHoldWaitsWhere(): SQL {
-  const moves = drizzleSql.raw(`(hw.transition->'hold'->'until'->>'moves')`);
-  const subjectId = (a: string) =>
-    drizzleSql.raw(
-      `coalesce(${a}.transition->>'subjectId', ${a}.transition->>'entityId')`
-    );
-  const subjectType = (a: string) =>
-    drizzleSql.raw(`coalesce(${a}.transition->>'subjectType', 'entity')`);
-  const recorded = (a: string) =>
-    drizzleSql.raw(
-      `coalesce((${a}.transition->>'recordedAt')::timestamptz, ${a}.created_at)`
-    );
-  return drizzleSql`EXISTS (
-    SELECT 1 FROM lifecycle_transition_outbox hw
-     WHERE ${subjectType("hw")} = 'focus_session'
-       AND ${subjectId("hw")} = ${focusSessions.id}::text
-       AND hw.transition->>'category' = 'paused'
-       AND hw.transition->>'to' = ${focusSessions.status}
-       AND ${moves} ~ '^(answer|proposal):'
-       AND NOT EXISTS (
-         SELECT 1 FROM lifecycle_transition_outbox hn
-          WHERE ${subjectId("hn")} = ${subjectId("hw")}
-            AND ${subjectType("hn")} = ${subjectType("hw")}
-            AND (${recorded("hn")}, hn.created_at, hn.transition_id)
-              > (${recorded("hw")}, hw.created_at, hw.transition_id)
-       )
+  return sessionCurrentHoldWhere(
+    focusSessions.id,
+    focusSessions.status,
+    (a) => {
+      const moves = drizzleSql.raw(
+        `(${a}.transition->'hold'->'until'->>'moves')`
+      );
+      return drizzleSql`${moves} ~ '^(answer|proposal):'
        AND (
          EXISTS (
            SELECT 1 FROM proposals wp
@@ -176,8 +161,9 @@ export function focusSessionHoldWaitsWhere(): SQL {
                        IN (lower(trim(slot->>'key')), lower(trim(slot->>'label')))
               )
          )
-       )
-  )`;
+       )`;
+    }
+  );
 }
 
 /**
@@ -215,6 +201,10 @@ export const SESSION_IS_STALE = and(
   // for an orchestrator's plan-approval, asleep on its own ask) is waiting,
   // not idle.
   drizzleSql`NOT ${focusSessionHoldWaitsWhere()}`,
+  // A session held on AI (its run's AI turn was refused: out of credits, the
+  // AI budget paused...) waits for AI to come back, not idle: a payer's wait
+  // has no end the pod sets (founder decision 3, AI credits wave).
+  drizzleSql`NOT ${sessionHeldOnAiWhere(focusSessions.id)}`,
   // An open import waits on the person (curating can take days): its
   // `importCuration.phase` is the liveness signal, not `updatedAt`. A LIBRARY
   // run ("Kept from <device>, <day>") is not a curation: it is done once its

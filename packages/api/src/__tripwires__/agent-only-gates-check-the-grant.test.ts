@@ -48,6 +48,12 @@ const EXEMPT = new Set<string>([
   // ticket is read-only. Proven red without it: room-ticket.test.ts "read
   // when the grant only reads" / "... only in ANOTHER space".
   "hub-protocol/rest/realtime.ts:post /realtime/room-ticket",
+  // The session twin (0470): the agent branch is a refusal, and so is every
+  // key (`keyType`, a Hub caller) and a device session: only a person's
+  // Kratos session, which holds no grant, gets a ticket. Proven red without
+  // it: realtime.room-ticket.pglite.test.ts "refuses an agent, a key, a Hub
+  // caller and a device session".
+  "realtime.ts:roomTicket",
 ]);
 
 function walk(dir: string): string[] {

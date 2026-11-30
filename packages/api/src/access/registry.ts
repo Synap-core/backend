@@ -52,6 +52,7 @@ import {
   userResourceState,
   libraryGroups,
   agentConfigs,
+  personalities,
   focusSessions,
   sessionEvaluations,
   sessionRunners,
@@ -73,6 +74,7 @@ import {
   sessionRunnerReadableWhere,
 } from "./session-visibility.js";
 import { eventVisibleWhere } from "./event-visibility.js";
+import { personalityVisibleWhere } from "./personality-visibility.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
 import {
@@ -894,6 +896,19 @@ registerVisibility({
     workspaceColumn: agentConfigs.workspaceId,
     userColumn: agentConfigs.userId,
     nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+
+// A personality (0471, design 880e6ec7) is a pod-wide row every person may
+// wear, or a person's own. No workspace column: a personality is not filed in
+// a space. ONE predicate, `personalityVisibleWhere`, shared with the chat-turn
+// resolver (access/personality-visibility.ts).
+registerVisibility({
+  table: personalities,
+  query: () => db.query.personalities,
+  rule: {
+    kind: "custom",
+    predicate: (access) => personalityVisibleWhere(access.userId),
   },
 });
 

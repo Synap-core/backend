@@ -12,6 +12,12 @@
  *
  * Only a sha256 of the ticket is stored (the `mcp_connect_codes` rule): the
  * raw ticket is answered once and never persisted.
+ *
+ * 0470: pod admin, signed in with the Kratos cookie and holding no token in
+ * its page, asks for the same ticket through its session for ONE cell that
+ * declares the `document.room` write (`forCell` + `kratosSessionId`, no
+ * `apiKeyId`); the socket then lives no longer than that session and its
+ * person's access to the pod.
  */
 import { pgTable, text, timestamp, uuid, index } from "drizzle-orm/pg-core";
 
@@ -30,8 +36,31 @@ export const realtimeRoomTickets = pgTable(
     documentId: uuid("document_id").notNull(),
     /** `read` or `edit`: the most the socket may do in that room. */
     access: text("access").$type<RoomTicketAccess>().notNull(),
-    /** The connection's key that asked for it: the socket ends with it. */
-    apiKeyId: uuid("api_key_id").notNull(),
+    /**
+     * The connection's key that asked for it: the socket ends with it. NULL
+     * for a session ticket (0470), which carries `forCell` instead: exactly
+     * one of the two is set (`realtime_room_tickets_holder_check`).
+     */
+    apiKeyId: uuid("api_key_id"),
+    /**
+     * 0470: a ticket a signed-in SESSION asked for (pod admin, tRPC
+     * `realtime.roomTicket`): the cell type key of the frame it relays the
+     * room to, a cell that declares the `document.room` write. NULL for a pod
+     * app's key ticket.
+     */
+    forCell: text("for_cell"),
+    /**
+     * 0470: the Kratos session that asked for a session ticket. Its socket is
+     * bound to it: the realtime ticket sweep drops the socket once the
+     * session has expired (`sessionExpiresAt`) or its person no longer holds
+     * access to the pod. Set exactly when `forCell` is.
+     */
+    kratosSessionId: text("kratos_session_id"),
+    /** 0470: when that Kratos session expires (NULL: Kratos said nothing). */
+    sessionExpiresAt: timestamp("session_expires_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     expiresAt: timestamp("expires_at", {
       mode: "date",
       withTimezone: true,
