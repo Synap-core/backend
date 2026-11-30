@@ -10,8 +10,9 @@
  * counted different automations depending on the carrier it read. Now:
  *   - every WRITER goes through this module or the join table directly;
  *   - every backend READER reads the join table only;
- *   - the driving automation (the one `flow_automation_id` named) is the join
- *     row with role `schedule` (a cron backing row) or `flow` (the canvas);
+ *   - the canvas flow (what `flow_automation_id` named) is the join row with
+ *     role `flow`. A schedule is an activator, never a driver: the role
+ *     `schedule` rows a retired column left are for the retirement fold only;
  *   - a by-name `playbook_run` node is resolved to an id at save
  *     (`routers/automations.ts`, `injectPlaybookIdsFromNames`).
  *
@@ -23,21 +24,16 @@
 import {
   and,
   asc,
-  automations,
   eq,
-  inArray,
   playbookAutomations,
   playbooks,
   type getDb,
 } from "@synap/database";
-import type { AutomationStatusValue } from "@synap-core/types/units";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 /** A transaction passes too: it is the same database surface. */
 type Writer = Pick<Db, "update" | "delete">;
 
-/** The role of the automation a retired `schedule` drove (folded into an activator; rows may remain). */
-export const SCHEDULE_ROLE = "schedule";
 /** The role of the automation a playbook canvas saved (rows may still exist; no door writes it any more). */
 export const FLOW_ROLE = "flow";
 /**
@@ -46,11 +42,8 @@ export const FLOW_ROLE = "flow";
  * other activators' automations carry `activator`.
  */
 export const LINK_ROLE = "link";
-/** The two roles `flow_automation_id` stood for: the playbook's driving automation. */
-export const DRIVER_ROLES: readonly string[] = [SCHEDULE_ROLE, FLOW_ROLE];
-
-/** The automation that drives a playbook (its schedule or canvas flow), or null. */
-export async function readDriverAutomationId(
+/** The automation a playbook canvas saved (role `flow`), or null. */
+export async function readFlowAutomationId(
   db: Pick<Db, "select">,
   playbookId: string
 ): Promise<string | null> {
@@ -60,7 +53,7 @@ export async function readDriverAutomationId(
     .where(
       and(
         eq(playbookAutomations.playbookId, playbookId),
-        inArray(playbookAutomations.role, [...DRIVER_ROLES])
+        eq(playbookAutomations.role, FLOW_ROLE)
       )
     )
     .orderBy(asc(playbookAutomations.createdAt))
@@ -68,48 +61,18 @@ export async function readDriverAutomationId(
   return row?.automationId ?? null;
 }
 
-/** The automation a retired `schedule` drove, as the fold needs it. */
-export interface ScheduleDriver {
-  id: string;
-  status: AutomationStatusValue;
-  metadata: Record<string, unknown> | null;
-  triggerConfig: unknown;
-}
+/**
+ * The role of the join row a retired `playbooks.schedule` left (its cron
+ * automation). Read and unlinked only by the retirement fold
+ * (`playbook-activators.ts`); goes with the column drop.
+ */
+export const RETIRED_SCHEDULE_ROLE = "schedule";
 
-/** The playbook's role-`schedule` automation, or null. */
-export async function readScheduleDriver(
-  db: Pick<Db, "select">,
-  playbookId: string
-): Promise<ScheduleDriver | null> {
-  const [row] = await db
-    .select({
-      id: automations.id,
-      status: automations.status,
-      metadata: automations.metadata,
-      triggerConfig: automations.triggerConfig,
-    })
-    .from(playbookAutomations)
-    .innerJoin(
-      automations,
-      eq(automations.id, playbookAutomations.automationId)
-    )
-    .where(
-      and(
-        eq(playbookAutomations.playbookId, playbookId),
-        eq(playbookAutomations.role, SCHEDULE_ROLE)
-      )
-    )
-    .limit(1);
-  return row
-    ? {
-        ...row,
-        metadata: (row.metadata as Record<string, unknown> | null) ?? null,
-      }
-    : null;
-}
-
-/** The playbook has no driving automation any more (its schedule was turned off). */
-export async function clearDriverAutomation(
+/**
+ * The retired schedule's automation is no longer the playbook's. Here, not in
+ * the fold, because this module is the one writer of `flow_automation_id`.
+ */
+export async function unlinkRetiredScheduleAutomation(
   db: Writer,
   playbookId: string
 ): Promise<void> {
@@ -118,7 +81,7 @@ export async function clearDriverAutomation(
     .where(
       and(
         eq(playbookAutomations.playbookId, playbookId),
-        inArray(playbookAutomations.role, [...DRIVER_ROLES])
+        eq(playbookAutomations.role, RETIRED_SCHEDULE_ROLE)
       )
     );
   // KEPT ONE RELEASE: the old browser reads it. Drop owed to W5.

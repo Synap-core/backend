@@ -84,7 +84,7 @@ import {
   type PasskeyRoute,
 } from "../../../lib/passkey";
 import { CopyButton } from "../copy-button";
-import { proposalHeading } from "../../proposal/[id]/proposal-heading";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { PASSKEYS_PATH } from "../../settings/security/passkeys-path";
 import { presenceT } from "./copy";
 import { failedPromptWord, presenceDialogView } from "./dialog-model";

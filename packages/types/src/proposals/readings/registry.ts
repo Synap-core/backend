@@ -1,0 +1,64 @@
+/**
+ * Which request types have a shared reading, keyed by the declared door key
+ * (`${targetType}/${proposalType}`, `GOVERNED_WRITE_DOORS` in
+ * `@synap/governance-policy`, or a proposalType-only executor key).
+ *
+ * A type absent from this map reads `generic`. The coverage tripwire
+ * (`proposal-readings-coverage.tripwire.test.ts` in that package) holds every
+ * declared type to an entry here or to a stated reason it stays generic, so a
+ * new type cannot slip in unread. Pure, leaf.
+ */
+
+/** The body kinds a reading can carry beyond `generic`. Closed. */
+export const READING_KINDS = [
+  "statusMove",
+  "sessionUpdate",
+  "capture",
+] as const;
+export type ReadingKind = (typeof READING_KINDS)[number];
+
+/** Declared door key → its reading. */
+export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
+  // A lifecycle move (`moveStatus`), read from the pod's `statusMove`.
+  "entity/transition": "statusMove",
+  // A session's patch, read from the payload, `before` and the session's names.
+  "focus_session/update": "sessionUpdate",
+  // A graph filed by a capture (`graphSource: "capture"`), read from
+  // `review.graph`. The same type filed by another producer reads generic.
+  "entity/import.graph": "capture",
+};
+
+const has = (key: string) => Object.hasOwn(PROPOSAL_READINGS, key);
+
+/**
+ * The declared key a row is read under: its `${targetType}/${proposalType}`,
+ * else its proposalType alone (a proposalType-only executor key), else the
+ * door a flat receipt spells dotted (`entity.transition` on an `entity` row is
+ * `entity/transition`). Unregistered: the row's own pair.
+ */
+export function readingKeyOf(row: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): string {
+  const target =
+    typeof row.targetType === "string" ? row.targetType.trim() : "";
+  const type =
+    typeof row.proposalType === "string" ? row.proposalType.trim() : "";
+  const pair = `${target}/${type}`;
+  if (has(pair)) return pair;
+  if (has(type)) return type;
+  if (target && type.startsWith(`${target}.`)) {
+    const door = `${target}/${type.slice(target.length + 1)}`;
+    if (has(door)) return door;
+  }
+  return pair;
+}
+
+/** The reading a row's type is registered for, or null (it reads generic). */
+export function readingKindOf(row: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): ReadingKind | null {
+  const key = readingKeyOf(row);
+  return has(key) ? PROPOSAL_READINGS[key]! : null;
+}

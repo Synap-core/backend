@@ -13,6 +13,7 @@ const {
   fetchMock,
   buildTextMock,
   resolveEndpointMock,
+  podEmbeddingModel,
   bodies,
 } = vi.hoisted(() => ({
   // The worker issues up to TWO selects per job (the entity row, then the
@@ -27,6 +28,8 @@ const {
     endpoint: "http://is.local",
     apiKey: "test-key",
   })),
+  // The pod's embedding model (`intelligenceDefaults.embeddingModelId`).
+  podEmbeddingModel: { value: undefined as string | undefined },
   // The STORED body (`loadDocumentBodyTexts`), per document id.
   bodies: {
     texts: new Map<string, string>(),
@@ -38,6 +41,7 @@ vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     sql: sqlMock,
     resolveDefaultIntelligenceEndpoint: resolveEndpointMock,
+    readPodEmbeddingModel: async () => podEmbeddingModel.value,
     // Like the real reader: the stored text, turned to prose by the caller's
     // `markdownText` (the fixtures here are markdown bodies).
     loadDocumentBodyTexts: vi.fn(
@@ -111,12 +115,51 @@ const asJob = (data: Record<string, unknown>) =>
 
 beforeEach(() => {
   selectRows.value = [];
+  podEmbeddingModel.value = undefined;
   bodies.texts.clear();
   bodies.failed.clear();
   sqlMock.mockClear();
   buildTextMock.mockClear();
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
+});
+
+/** The JSON body of the one IS embeddings call. */
+const sentBody = () =>
+  JSON.parse(
+    (fetchMock.mock.calls[0] as [string, { body: string }])[1].body
+  ) as Record<string, unknown>;
+
+describe("handleEntityEmbedding — the pod's embedding model (BYOK)", () => {
+  const okVector = () =>
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ embedding: new Array(1536).fill(0.1) }),
+    });
+
+  it("sends the pod's embedding model to the IS when one is set", async () => {
+    podEmbeddingModel.value = "openai/text-embedding-3-small";
+    okVector();
+
+    await handleEntityEmbedding(
+      asJob({ entityId: "e-byok", userId: "u", title: "Sample note" })
+    );
+
+    expect(sentBody()).toEqual({
+      text: "text-to-embed",
+      model: "openai/text-embedding-3-small",
+    });
+  });
+
+  it("sends no model when none is set: the IS default, as before", async () => {
+    okVector();
+
+    await handleEntityEmbedding(
+      asJob({ entityId: "e-default", userId: "u", title: "Sample note" })
+    );
+
+    expect(sentBody()).toEqual({ text: "text-to-embed" });
+  });
 });
 
 describe("handleEntityEmbedding", () => {

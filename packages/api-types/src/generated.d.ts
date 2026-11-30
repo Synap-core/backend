@@ -7678,6 +7678,15 @@ export type WidgetTrustLevel = "generated" | "installed" | "trusted";
  *   - "panel"           → side or floating panel surface
  */
 export type WidgetRole = "entity-renderer" | "panel" | "view-renderer" | "widget";
+export interface PodIntelligenceDefaults {
+	/**
+	 * The embedding model the IS runs on the pod's own provider that lists it
+	 * (BYOK). Read by `readPodEmbeddingModel`; validated at save.
+	 */
+	embeddingModelId: string | null;
+	/** The preferred vision model (`readPodVisionModelPreference`). */
+	visionModelId: string | null;
+}
 export interface PodProactiveDefaults {
 	enabled: boolean;
 	nudgeDensity: "high" | "low" | "medium";
@@ -32751,6 +32760,30 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		clearAgentChoiceModel: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: {
+				cleared: number;
+			};
+		}>;
+		clearModelOverride: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				target: {
+					kind: "space";
+					workspaceId: string;
+				} | {
+					kind: "person";
+					userId: string;
+				};
+			};
+			meta: object;
+			output: {
+				removed: number;
+			};
+		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentType: string;
@@ -32807,6 +32840,58 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				}[];
+			};
+		}>;
+		modelOverrides: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				agentChoices: {
+					agentType: string;
+					id: string;
+					modelId: string;
+					personName: string | null;
+					spaceName: string | null;
+					updatedAt: Date;
+					userId: string;
+					workspaceId: string;
+				}[];
+				people: {
+					email: string | null;
+					modelId: string;
+					personName: string | null;
+					updatedAt: Date;
+					userId: string;
+				}[];
+				spaces: {
+					modelId: string;
+					spaceName: string | null;
+					updatedAt: Date;
+					workspaceId: string;
+				}[];
+			};
+		}>;
+		setModelOverride: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				modelId: string;
+				target: {
+					kind: "space";
+					workspaceId: string;
+				} | {
+					kind: "person";
+					userId: string;
+				};
+			};
+			meta: object;
+			output: {
+				modelId: string;
+				target: {
+					kind: "space";
+					workspaceId: string;
+				} | {
+					kind: "person";
+					userId: string;
+				};
 			};
 		}>;
 		upsert: import("@trpc/server").TRPCMutationProcedure<{
@@ -41778,6 +41863,29 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminListPages: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				attached?: boolean | undefined;
+				limit?: number | undefined;
+				offset?: number | undefined;
+				search?: string | undefined;
+				type?: "document" | "html" | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				items: {
+					attachedCount: number;
+					id: string;
+					title: string;
+					type: string;
+					updatedAt: Date;
+					workspaceId: string | null;
+					workspaceName: string | null;
+				}[];
+				total: number;
+			};
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				content?: string | undefined;
@@ -49885,12 +49993,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
-				defaults: {
-					chatModelId: string | null;
-					embeddingModelId: string | null;
-					reasoningModelId: string | null;
-					visionModelId: string | null;
-				};
+				defaults: PodIntelligenceDefaults;
 			};
 		}>;
 		getRun: import("@trpc/server").TRPCQueryProcedure<{
@@ -50197,17 +50300,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		setPodDefaults: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				chatModelId?: string | null | undefined;
 				embeddingModelId?: string | null | undefined;
-				reasoningModelId?: string | null | undefined;
 				visionModelId?: string | null | undefined;
 			};
 			meta: object;
 			output: {
 				defaults: {
-					chatModelId?: string | null | undefined;
 					embeddingModelId?: string | null | undefined;
-					reasoningModelId?: string | null | undefined;
 					visionModelId?: string | null | undefined;
 				};
 			};
@@ -65526,6 +65625,41 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminList: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				layouts?: {
+					render: unknown;
+					type: string;
+				}[] | undefined;
+				limit?: number | undefined;
+				offset?: number | undefined;
+				search?: string | undefined;
+				types?: string[] | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				items: {
+					id: string;
+					name: string;
+					render: {} | null;
+					type: string;
+					updatedAt: Date;
+					workspaceId: string | null;
+					workspaceName: string | null;
+				}[];
+				layoutCounts: {
+					count: number;
+					render: {} | null;
+					type: string;
+				}[];
+				total: number;
+				typeCounts: {
+					count: number;
+					type: string;
+				}[];
+			};
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;

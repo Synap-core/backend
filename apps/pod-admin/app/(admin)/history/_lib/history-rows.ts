@@ -29,7 +29,7 @@ import {
 import type { StatusKind } from "../../components/status-pill";
 import type { WorkEntry } from "@synap-core/types/work-view";
 import { decisionEntry } from "../../../_lib/timeline/timeline-model";
-import { proposalHeading } from "../../../proposal/[id]/proposal-heading";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import {
   proposalRequesterParts,
   type ProposalRequesterFacts,

@@ -27,7 +27,7 @@
 
 import { ADMIN_ACTIONS, isDestructiveAction } from "@synap/governance-policy";
 import type { Locale } from "@synap-core/types/i18n";
-import { proposalSubjectKind } from "../../app/proposal/[id]/proposal-subject-kind";
+import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import {
   resolveActionLabel,
   resolveObjectNoun,

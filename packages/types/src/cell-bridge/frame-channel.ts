@@ -201,7 +201,17 @@ export const CELL_FRAME_CHANNEL_SCRIPT = `(function () {
     try {
       copy = new Message("message", { data: data, origin: "", source: parentWindow });
     } catch (err) {
-      return;
+      // Firefox refuses a cross-origin window as a MessageEvent's source (a
+      // TypeError), so every answer used to be dropped here, silently. A plain
+      // event carrying the same three fields reads the same to every listener.
+      try {
+        copy = new window.Event("message");
+        Object.defineProperty(copy, "data", { value: data });
+        Object.defineProperty(copy, "origin", { value: "" });
+        Object.defineProperty(copy, "source", { value: parentWindow });
+      } catch (err2) {
+        return;
+      }
     }
     window.dispatchEvent(copy);
   }

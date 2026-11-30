@@ -286,6 +286,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.capture.graph.past": "Capturé",
   "action.import.graph.imperative": "Importer",
   "action.import.graph.past": "Importé",
+  "action.save.imperative": "Enregistrer",
+  "action.save.past": "Enregistré",
   "action.send.imperative": "Envoyer",
   "action.send.past": "Envoyé",
   "action.send.progressive": "Envoi en cours",
