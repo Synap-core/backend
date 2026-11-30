@@ -33,6 +33,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
+import { useT } from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../../lib/format";
 import { openIn } from "../../../../../lib/open-in";
@@ -50,7 +51,7 @@ import {
   useDebouncedQuery,
 } from "../../../components/list-search-box";
 import { ResourceRow } from "../../../components/resource-row";
-import { viewsT } from "./copy";
+import { CATALOGS } from "./copy";
 import {
   DRAWN_PARAM,
   drawsViewHere,
@@ -103,7 +104,7 @@ export function useUndrawnViews():
 }
 
 export function ViewsTab() {
-  const t = viewsT();
+  const t = useT(CATALOGS);
   const utils = trpc.useUtils();
   const params = useSearchParams();
   const drawn = readDrawnFilter(params.get(DRAWN_PARAM));
@@ -182,7 +183,7 @@ export function ViewsTab() {
   });
   const remove = trpc.views.delete.useMutation({
     onSuccess: () => {
-      const name = deleting ? viewName(deleting) : "";
+      const name = deleting ? viewName(deleting, t("row.untitled")) : "";
       setDeleting(null);
       invalidate();
       addToast({ title: t("delete.done", { name }) });
@@ -332,7 +333,7 @@ export function ViewsTab() {
         isOpen={deleting !== null}
         onClose={() => setDeleting(null)}
         onConfirm={() => deleting && remove.mutate({ id: deleting.id })}
-        title={t("delete.title", { name: deleting ? viewName(deleting) : "" })}
+        title={t("delete.title", { name: deleting ? viewName(deleting, t("row.untitled")) : "" })}
         consequence={t("delete.consequence")}
         confirmLabel={t("delete.confirm")}
         isPending={remove.isPending}
@@ -341,8 +342,8 @@ export function ViewsTab() {
   );
 }
 
-function viewName(row: AdminViewRow): string {
-  return row.name?.trim() || viewsT()("row.untitled");
+function viewName(row: AdminViewRow, untitled: string): string {
+  return row.name?.trim() || untitled;
 }
 
 function ViewRowView({
@@ -357,8 +358,8 @@ function ViewRowView({
   onRename: () => void;
   onDelete: () => void;
 }) {
-  const t = viewsT();
-  const name = viewName(row);
+  const t = useT(CATALOGS);
+  const name = viewName(row, t("row.untitled"));
   const href = openIn({ kind: "object", objectKind: "view", id: row.id }).href;
   return (
     <div data-row-id={row.id}>
@@ -444,12 +445,12 @@ function RenameModal({
   onClose: () => void;
   onSubmit: (name: string) => void;
 }) {
-  const t = viewsT();
+  const t = useT(CATALOGS);
   const [name, setName] = useState(view.name ?? "");
   const next = name.trim();
   return (
     <FormModal
-      title={t("rename.title", { name: viewName(view) })}
+      title={t("rename.title", { name: viewName(view, t("row.untitled")) })}
       submitLabel={t("rename.submit")}
       isPending={isPending}
       canSubmit={next.length > 0 && next.length <= 100 && next !== view.name}

@@ -13,6 +13,7 @@ import { Building2, Globe } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { trpc } from "../../../../../lib/trpc";
+import { useT } from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { formatRelative } from "../../../../../lib/format";
 import { openIn } from "../../../../../lib/open-in";
@@ -27,7 +28,7 @@ import {
   useDebouncedQuery,
 } from "../../../components/list-search-box";
 import { ResourceRow } from "../../../components/resource-row";
-import { pagesT } from "./copy";
+import { CATALOGS } from "./copy";
 import {
   pageSecondary,
   pageTitle,
@@ -42,7 +43,7 @@ const POD_WIDE = "pod-wide";
 const PageIcon = kindIcon("document");
 
 export function PagesTab() {
-  const t = pagesT();
+  const t = useT(CATALOGS);
   const searchBox = useDebouncedQuery();
   const [scope, setScope] = useState<string | null>(null);
   const [type, setType] = useState<PageTypeFilter | null>(null);

@@ -3,11 +3,7 @@
  * (`@synap-core/types/i18n`). English is the source and the type. DRAFT
  * French ("vous"), awaiting the founder's review.
  */
-import {
-  ambientCatalogLocale,
-  createT,
-  type Catalog,
-} from "@synap-core/types/i18n";
+import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   "tab.label": "Views and boards",
@@ -110,7 +106,4 @@ export const fr: Catalog<typeof en> = {
   "delete.done": "{name} supprimée",
 };
 
-/** The views tab's translator, in the ambient catalog locale. */
-export function viewsT() {
-  return createT(ambientCatalogLocale(), { en, fr });
-}
+export const CATALOGS = { en, fr };
