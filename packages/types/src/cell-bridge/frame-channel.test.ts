@@ -347,7 +347,7 @@ function runFrame(
   host = makeHost(() => frameWindow, read);
   for (const script of scripts)
     new Function("window", "document", script)(win, win.document);
-  return { win, windowPosted, timers, listeners, hostState };
+  return { win, windowPosted, timers, listeners, hostState, read };
 }
 
 describe("the frame half (CELL_FRAME_CHANNEL_SCRIPT)", () => {
@@ -474,6 +474,23 @@ describe("a host that is late, or a document that is reloaded: every read gets a
       const settled = expect(answer).rejects.toThrow(/did not answer/);
       await vi.advanceTimersByTimeAsync(31_000);
       await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a normal start asks each read once (the re-ask is only for a read that waited)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, read } = runFrame(
+        [CELL_FRAME_CHANNEL_SCRIPT, CELL_BRIDGE_SDK],
+        HOSTS[0]![1],
+        { realTimers: true }
+      );
+      const answer = synapOf(win).query("entities.list");
+      await vi.advanceTimersByTimeAsync(20_000);
+      await expect(answer).resolves.toEqual({ items: ["one"] });
+      expect(read).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

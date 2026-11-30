@@ -192,6 +192,9 @@ export const CELL_FRAME_CHANNEL_SCRIPT = `(function () {
     var data = event.data;
     if (data && data.type === ${JSON.stringify(FRAME_CHANNEL_READY_TYPE)}) {
       ready = true;
+      // A host that listened late has not seen what the page asked before
+      // now: the SDK asks its unanswered reads again on this channel.
+      if (typeof window.__synapOnChannelReady === "function") window.__synapOnChannelReady();
       return;
     }
     var copy;
