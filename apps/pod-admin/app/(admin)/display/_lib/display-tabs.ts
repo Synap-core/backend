@@ -24,6 +24,7 @@ export interface DisplayTab {
 }
 
 export const DISPLAY_TABS = [
+  { key: "cells", label: "tab.cells" },
   { key: "renderers", label: "tab.renderers" },
 ] as const satisfies readonly DisplayTab[];
 
