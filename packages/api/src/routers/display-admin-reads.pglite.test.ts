@@ -8,7 +8,8 @@
  * member who is not a pod admin is refused; rows are lean (only
  * `config.render` of the config); `typeCounts` is the whole pod whatever the
  * filter; the filters are WHERE clauses before the page; a page is an HTML
- * document OR an attached one, never a plain document or a deleted page.
+ * document OR an attached one, never a plain document or a deleted page;
+ * `type` and `attached` narrow that set, never widen it.
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -279,13 +280,14 @@ describe("documents.adminListPages", () => {
     ).rejects.toThrow(/Pod admin access required/);
   });
 
-  it("shownAs, space and search narrow before the page", async () => {
-    expect(
-      (await listPages({ shownAs: "html" })).items.map((d) => d.id).sort()
-    ).toEqual([D.html, D.both].sort());
-    expect(
-      (await listPages({ shownAs: "surface" })).items.map((d) => d.id).sort()
-    ).toEqual([D.attached, D.both].sort());
+  it("type, attached, space and search narrow before the page", async () => {
+    const ids = async (input: Record<string, unknown>) =>
+      (await listPages(input)).items.map((d) => d.id).sort();
+    expect(await ids({ type: "html" })).toEqual([D.html, D.both].sort());
+    expect(await ids({ type: "document" })).toEqual([D.attached]);
+    expect(await ids({ attached: true })).toEqual([D.attached, D.both].sort());
+    expect(await ids({ attached: false })).toEqual([D.html]);
+    expect(await ids({ type: "html", attached: true })).toEqual([D.both]);
     expect(
       (await listPages({ workspaceId: null })).items.map((d) => d.id)
     ).toEqual([D.both]);

@@ -26,6 +26,7 @@ import {
   ilike,
   inArray,
   isNull,
+  not,
   drizzleSql,
   documents,
   links,
@@ -38,8 +39,8 @@ import { escapeLikePattern } from "../utils/like-pattern.js";
 
 export const DOCUMENTS_ADMIN_PAGES_MAX_LIMIT = 100;
 
-/** What a page is to the pod: an HTML page, a surface on objects, or both. */
-export const ADMIN_PAGE_KINDS = ["html", "surface"] as const;
+/** A page's type: an HTML artifact, or any other document (attached). */
+export const ADMIN_PAGE_TYPES = ["html", "document"] as const;
 
 export const documentsAdminListPagesInput = z.object({
   limit: z
@@ -51,8 +52,10 @@ export const documentsAdminListPagesInput = z.object({
   offset: z.number().int().min(0).max(100_000).default(0),
   /** Words in the document's title. */
   search: z.string().trim().max(200).optional(),
-  /** `html` = HTML pages only; `surface` = attached to an object. */
-  shownAs: z.enum(ADMIN_PAGE_KINDS).optional(),
+  /** `html` = HTML artifacts; `document` = any other (attached) document. */
+  type: z.enum(ADMIN_PAGE_TYPES).optional(),
+  /** `true` = attached to at least one object; `false` = attached to none. */
+  attached: z.boolean().optional(),
   /** One space; `null` = pod-wide documents (no space). Omitted = all. */
   workspaceId: z.string().uuid().nullable().optional(),
 });
@@ -72,14 +75,12 @@ export const documentsAdminListPages = podAdminProcedure
   .query(async ({ input }) => {
     const isHtml = eq(documents.type, "html");
     const isAttached = inArray(documents.id, attachedDocumentIds());
-    const where: SQL[] = [isNull(documents.deletedAt)];
-    where.push(
-      input.shownAs === "html"
-        ? isHtml
-        : input.shownAs === "surface"
-          ? isAttached
-          : or(isHtml, isAttached)!
-    );
+    // A page is an HTML artifact OR an attached document; the filters narrow.
+    const where: SQL[] = [isNull(documents.deletedAt), or(isHtml, isAttached)!];
+    if (input.type === "html") where.push(isHtml);
+    else if (input.type === "document") where.push(not(isHtml));
+    if (input.attached === true) where.push(isAttached);
+    else if (input.attached === false) where.push(not(isAttached));
     const term = input.search?.trim();
     if (term)
       where.push(ilike(documents.title, `%${escapeLikePattern(term)}%`));
