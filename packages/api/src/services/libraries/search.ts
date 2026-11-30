@@ -20,13 +20,23 @@
  *   - The PERSONAL library (`library: "personal"`, founder D1): what the
  *     person kept, through the ask library lane (`searchLibraryForAsk`). It
  *     takes words only, no filters.
- *   - COMPUTER and PROVIDER storage: not searched here yet (P3: a read recipe
- *     on the computer that holds the files, waited for up to 10 s, D4). The
- *     reply names the library with `searched: false` and why, never an empty
- *     list that reads as "nothing matched".
+ *   - COMPUTER storage (P3, founder decision D4): the library's engine is a
+ *     capability installed on the computer its `location` names
+ *     (`devbox:/data/…`), and its READ recipe `library-search` (or the
+ *     role's `searchVerb`) searches the files there and prints the rows. It
+ *     runs through `computer.run_recipe`'s own gate (`executeCapability`,
+ *     `suppressProposal`: a recipe that is not a trusted read is refused,
+ *     never filed for review) and is waited for up to 10 s. Past that the
+ *     library answers `searched: false` with its `hostJobId`: the same call
+ *     with that `hostJobId` reads its rows.
+ *   - PROVIDER storage: the role's `searchVerb` (a capability verb) is run the
+ *     same way with `{query, limit}`, and its rows are read leniently.
+ *   A library that could not be searched is named with `searched: false` and
+ *   why, never an empty list that reads as "nothing matched".
  *
  * Every row has ONE shape whatever the library: `key`, `title`, `kind`,
- * `values`, `why` (what matched), `score`, `location` (where the item is),
+ * `values`, `why` (what matched), `score`, `location` (where the item is: a
+ * pod link, a kept URL, or a computer path `devbox:/…`, never the bytes),
  * `itemId` when the item is a pod entity, `licence` when the library has one.
  * An item outside the pod becomes an entity only when it is used or rated
  * (D3); nothing here writes.
@@ -85,6 +95,14 @@ const VALUE_MAX = 200;
 
 export interface SearchLibraryInput {
   userId: string;
+  /** The agent asking (a computer search meets that agent's read rule). */
+  agentUserId?: string | null;
+  /** The session the search serves (a computer run is filed in it). */
+  sessionId?: string | null;
+  /** The space the run is asked in (none: pod-wide). */
+  workspaceId?: string | null;
+  /** A pending computer search's handle (`searched: false` gave it): read its rows. */
+  hostJobId?: string;
   /** A library id, or `"personal"`. */
   library?: string;
   /** Every library whose items are this kind (when `library` is absent). */
@@ -109,8 +127,11 @@ export interface LibraryResultRow {
   /** RRF score over this search's legs; relative, not a probability. */
   score: number;
   library: string;
-  /** Where the item is: `/open/<id>` for a pod entity, or the URL it was kept from. */
-  location: { open?: string; url?: string };
+  /**
+   * Where the item is: `/open/<id>` for a pod entity, the URL it was kept
+   * from, or its path on the computer that holds it (`devbox:/data/…`).
+   */
+  location: { open?: string; url?: string; path?: string };
   licence?: string;
 }
 
@@ -129,6 +150,13 @@ export interface SearchedLibrary {
   capped?: boolean;
   /** Items the viewer can read in it. */
   itemCount?: number | null;
+  /**
+   * A computer search still running when the wait ended: call again with
+   * this `hostJobId` (and the same library) for its rows.
+   */
+  hostJobId?: string;
+  /** A computer search: how long the computer took to take it, and to run it. */
+  timing?: { pickupMs: number | null; runMs: number | null };
 }
 
 export type SearchLibraryResult =
@@ -430,6 +458,408 @@ async function searchPodLibrary(
   };
 }
 
+// ── Libraries held elsewhere: a computer's read recipe, a provider's verb ────
+
+/** The read recipe a computer library is searched by, unless its role names another. */
+export const LIBRARY_SEARCH_RECIPE = "library-search";
+
+/** Engines that are the pod's own: a computer library must name a capability instead. */
+const POD_ENGINES = new Set(["text", "structured"]);
+
+/** `devbox:/data/media-library/sfx/ocular` → the computer and the path on it. */
+export function computerLocation(
+  location: string | null
+): { computer: string; path: string } | null {
+  const m = /^([^:/\s][^:]*):(\/.*)$/.exec((location ?? "").trim());
+  return m ? { computer: m[1]!.trim(), path: m[2]! } : null;
+}
+
+/** What one search elsewhere gave back. */
+type ElsewhereSearch =
+  | {
+      searched: true;
+      rows: LibraryResultRow[];
+      matched?: number;
+      note?: string;
+      timing?: { pickupMs: number | null; runMs: number | null };
+    }
+  | { searched: false; reason: string; hostJobId?: string }
+  | { refused: string; validFields?: string[] };
+
+/** One recipe or verb run, as the capability door answered it. */
+export type ElsewhereRun = (req: {
+  userId: string;
+  agentUserId: string | null;
+  sessionId: string | null;
+  workspaceId: string | null;
+  verbId: string;
+  parameters: Record<string, unknown>;
+  reasoning: string;
+}) => Promise<
+  { kind: "run"; result: unknown } | { kind: "refused"; reason: string }
+>;
+
+/**
+ * The ONE capability door (`executeCapability`), never a proposal: a search
+ * that would need the person's review is refused with why
+ * (`suppressProposal`), and it leaves no recall fact (`mirror`).
+ */
+const defaultElsewhereRun: ElsewhereRun = async (req) => {
+  const { executeCapability } =
+    await import("../capabilities/execute-capability.js");
+  const out = await executeCapability({
+    verbId: req.verbId,
+    parameters: req.parameters,
+    userId: req.userId,
+    agentUserId: req.agentUserId,
+    workspaceId: req.workspaceId,
+    sessionId: req.sessionId,
+    reasoning: req.reasoning,
+    suppressProposal: true,
+    observability: "mirror",
+  });
+  if (out.kind === "run") return { kind: "run", result: out.result };
+  if (out.kind === "deny") return { kind: "refused", reason: out.reason };
+  if (out.kind === "error" || out.kind === "not_found")
+    return { kind: "refused", reason: out.message };
+  return {
+    kind: "refused",
+    reason: "It would need the person's review, so it was not run.",
+  };
+};
+
+/** Is this computer library's recipe a READ on the computer it names? Null = yes; else why not. */
+export type ComputerReadCheck = (req: {
+  userId: string;
+  workspaceId: string | null;
+  capabilityKey: string;
+  recipe: string;
+  computer: string;
+  values: Record<string, unknown>;
+}) => Promise<string | null>;
+
+/**
+ * The plan the run will make (`planRecipeRun`), read-only: the tool installed
+ * and checked on that computer, the recipe in its APPROVED copy, the values
+ * filling it, and the recipe declaring `effect: "read"`. A search door runs
+ * reads only, whoever asks: a role pointing `searchVerb` at a write recipe is
+ * refused here, never run.
+ */
+const defaultComputerReadCheck: ComputerReadCheck = async (req) => {
+  const [{ planRecipeRun }, { recipeEffect }] = await Promise.all([
+    import("../host-jobs/hosted-verbs.js"),
+    import("@synap-core/types/capability-manifest"),
+  ]);
+  const plan = await planRecipeRun({
+    userId: req.userId,
+    workspaceId: req.workspaceId,
+    capabilityKey: req.capabilityKey,
+    recipe: req.recipe,
+    values: req.values,
+    computer: req.computer,
+  });
+  if (!plan.ok) return plan.error;
+  if (recipeEffect(plan.plan.recipe) !== "read")
+    return `“${req.recipe}” (${req.capabilityKey}) on ${req.computer} does not declare itself a read (effect: "read"), and a search runs reads only.`;
+  return null;
+};
+
+function str(v: unknown): string | null {
+  return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+}
+
+/**
+ * The rows an engine printed, in the one row shape. Lenient on what it
+ * reads, strict on what it lets out: a computer row's location is its PATH
+ * only (never a URL or bytes, the licence of a computer library forbids it),
+ * and the library's own licence wins over a row's.
+ */
+function rowsFromEngine(
+  lib: LibraryRow,
+  raw: unknown[],
+  limit: number,
+  where: "computer" | "provider"
+): LibraryResultRow[] {
+  const rows: LibraryResultRow[] = [];
+  for (const [i, item] of raw.entries()) {
+    if (rows.length >= limit) break;
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const loc =
+      r.location && typeof r.location === "object"
+        ? (r.location as Record<string, unknown>)
+        : {};
+    const path = str(loc.path) ?? (where === "computer" ? str(r.path) : null);
+    const url = where === "provider" ? (str(loc.url) ?? str(r.url)) : null;
+    const key = str(r.key) ?? str(r.id) ?? str(r.sha256) ?? path ?? url ?? null;
+    if (!key) continue;
+    const valuesRaw =
+      r.values && typeof r.values === "object" && !Array.isArray(r.values)
+        ? (r.values as Record<string, unknown>)
+        : {};
+    const values: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(valuesRaw)) {
+      if (v === null || v === undefined || v === "") continue;
+      values[k] = cutValue(v);
+    }
+    const score = Number(r.score);
+    const licence = lib.licence ?? str(r.licence);
+    rows.push({
+      key,
+      title: str(r.title) ?? str(r.name) ?? "Untitled",
+      kind: lib.itemKind ?? str(r.kind) ?? "item",
+      values,
+      why: Array.isArray(r.why)
+        ? r.why.filter((w): w is string => typeof w === "string").slice(0, 10)
+        : [],
+      score: Number.isFinite(score)
+        ? Math.round(score * 10_000) / 10_000
+        : Math.round((1 / (60 + i + 1)) * 10_000) / 10_000,
+      library: lib.id,
+      location: path ? { path } : url ? { url } : {},
+      ...(licence ? { licence } : {}),
+    });
+  }
+  return rows;
+}
+
+/** A computer engine's printed answer → the search's outcome. */
+function computerAnswer(
+  lib: LibraryRow,
+  output: unknown,
+  limit: number,
+  timing?: { pickupMs: number | null; runMs: number | null }
+): ElsewhereSearch {
+  if (!output || typeof output !== "object" || Array.isArray(output)) {
+    return {
+      searched: false,
+      reason:
+        typeof output === "string"
+          ? `Its engine printed no JSON answer: ${output.slice(0, 200)}`
+          : "Its engine printed no answer (the computer's runner may predate read answers: update synap-cli there).",
+    };
+  }
+  const o = output as Record<string, unknown>;
+  const error = str(o.error);
+  if (error) {
+    const validFields = Array.isArray(o.validFields)
+      ? o.validFields.filter((f): f is string => typeof f === "string")
+      : undefined;
+    return validFields
+      ? {
+          refused: `${error}. Filter "${lib.title}" on one of: ${validFields.join(", ")}.`,
+          validFields,
+        }
+      : { searched: false, reason: `Its engine refused: ${error}` };
+  }
+  const rows = rowsFromEngine(
+    lib,
+    Array.isArray(o.rows) ? o.rows : [],
+    limit,
+    "computer"
+  );
+  const matched = Number(o.matched);
+  return {
+    searched: true,
+    rows,
+    ...(Number.isFinite(matched) ? { matched } : {}),
+    ...(str(o.note) ? { note: str(o.note)! } : {}),
+    ...(timing ? { timing } : {}),
+  };
+}
+
+/** A run the capability door answered → the search's outcome. */
+async function computerOutcome(
+  lib: LibraryRow,
+  out: Awaited<ReturnType<ElsewhereRun>>,
+  limit: number
+): Promise<ElsewhereSearch> {
+  if (out.kind === "refused") return { searched: false, reason: out.reason };
+  const { isDoneHostVerbResult, isQueuedHostVerbResult } =
+    await import("../host-jobs/hosted-verbs.js");
+  if (isDoneHostVerbResult(out.result)) {
+    return computerAnswer(
+      lib,
+      out.result.truncated ? String(out.result.output) : out.result.output,
+      limit,
+      out.result.timing
+    );
+  }
+  if (isQueuedHostVerbResult(out.result)) {
+    return {
+      searched: false,
+      hostJobId: out.result.hostJobId,
+      reason: `Still searching on ${out.result.computer.name} after 10 s. Call again with hostJobId "${out.result.hostJobId}" (and this library) for its rows.`,
+    };
+  }
+  return {
+    searched: false,
+    reason: "Its search answered nothing the door can read.",
+  };
+}
+
+/** Search ONE computer-held library on its computer, or read a pending search. */
+async function searchComputerLibrary(
+  lib: LibraryRow,
+  input: {
+    userId: string;
+    agentUserId: string | null;
+    sessionId: string | null;
+    workspaceId: string | null;
+    query: string | null;
+    filters: ViewFilter[] | undefined;
+    limit: number;
+    hostJobId: string | null;
+  },
+  run: ElsewhereRun,
+  check: ComputerReadCheck
+): Promise<ElsewhereSearch> {
+  const capabilityKey =
+    lib.engine && !POD_ENGINES.has(lib.engine) ? lib.engine : null;
+  if (!capabilityKey) {
+    return {
+      searched: false,
+      reason: `"${lib.title}" is on a computer but names no engine (its library role's engine is the capability that indexes the files there, e.g. soundlib).`,
+    };
+  }
+  if (input.hostJobId) {
+    const { readHostVerbAnswer } = await import("../host-jobs/hosted-verbs.js");
+    const answer = await readHostVerbAnswer(input.userId, input.hostJobId);
+    const spec = (
+      answer && answer.state !== "done" ? answer.job.spec : null
+    ) as { capabilityKey?: string } | null;
+    if (
+      !answer ||
+      (answer.state === "done"
+        ? answer.result.capabilityKey
+        : spec?.capabilityKey) !== capabilityKey
+    ) {
+      return {
+        searched: false,
+        reason: `No search ${input.hostJobId} of "${lib.title}" that is yours.`,
+      };
+    }
+    if (answer.state === "done")
+      return computerAnswer(
+        lib,
+        answer.result.truncated
+          ? String(answer.result.output)
+          : answer.result.output,
+        input.limit,
+        answer.result.timing
+      );
+    if (answer.state === "failed")
+      return { searched: false, reason: `Its search failed: ${answer.error}` };
+    return {
+      searched: false,
+      hostJobId: input.hostJobId,
+      reason: `Still searching. Call again with hostJobId "${input.hostJobId}" in a few seconds.`,
+    };
+  }
+  const where = computerLocation(lib.location);
+  if (!where) {
+    return {
+      searched: false,
+      reason: `"${lib.title}" is on a computer, but its location (${lib.location ?? "empty"}) does not say which: write it <computer>:/path (devbox:/data/media-library/sfx/ocular).`,
+    };
+  }
+  const recipe = lib.searchVerb ?? LIBRARY_SEARCH_RECIPE;
+  const values = {
+    location: lib.location!,
+    query: input.query ?? "",
+    // The engine's own field names: `properties.pack` is `pack` there.
+    filters: JSON.stringify(
+      (input.filters ?? []).map((f) => ({
+        ...f,
+        field: f.field.replace(/^properties\./, ""),
+      }))
+    ),
+    limit: input.limit,
+  };
+  const notRead = await check({
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    capabilityKey,
+    recipe,
+    computer: where.computer,
+    values,
+  });
+  if (notRead) return { searched: false, reason: notRead };
+  const out = await run({
+    userId: input.userId,
+    agentUserId: input.agentUserId,
+    sessionId: input.sessionId,
+    workspaceId: input.workspaceId,
+    verbId: "computer.run_recipe",
+    parameters: {
+      capability: capabilityKey,
+      recipe,
+      computer: where.computer,
+      params: values,
+    },
+    reasoning: `search_library: "${input.query ?? ""}" in ${lib.title}`,
+  });
+  return computerOutcome(lib, out, input.limit);
+}
+
+/** Search ONE provider-held library through its verb (`searchVerb`). */
+async function searchProviderLibrary(
+  lib: LibraryRow,
+  input: {
+    userId: string;
+    agentUserId: string | null;
+    sessionId: string | null;
+    workspaceId: string | null;
+    query: string | null;
+    limit: number;
+  },
+  run: ElsewhereRun
+): Promise<ElsewhereSearch> {
+  if (!lib.searchVerb) {
+    return {
+      searched: false,
+      reason: `"${lib.title}" is held by a provider but names no searchVerb (the verb that searches it, from synap_list_capabilities).`,
+    };
+  }
+  if (!input.query) {
+    return {
+      searched: false,
+      reason: `"${lib.title}" is held by a provider: search it by words (query).`,
+    };
+  }
+  const out = await run({
+    userId: input.userId,
+    agentUserId: input.agentUserId,
+    sessionId: input.sessionId,
+    workspaceId: input.workspaceId,
+    verbId: lib.searchVerb,
+    parameters: { query: input.query, limit: input.limit },
+    reasoning: `search_library: "${input.query}" in ${lib.title}`,
+  });
+  if (out.kind === "refused") return { searched: false, reason: out.reason };
+  const r = out.result as Record<string, unknown> | unknown[] | null;
+  const items = Array.isArray(r)
+    ? r
+    : r && typeof r === "object"
+      ? ((Array.isArray(r.rows)
+          ? r.rows
+          : Array.isArray(r.results)
+            ? r.results
+            : Array.isArray(r.items)
+              ? r.items
+              : null) as unknown[] | null)
+      : null;
+  if (!items)
+    return {
+      searched: false,
+      reason: `${lib.searchVerb} answered no list of items.`,
+    };
+  return {
+    searched: true,
+    rows: rowsFromEngine(lib, items, input.limit, "provider"),
+  };
+}
+
 /** The Personal library through the ask library lane. */
 async function searchPersonalLibrary(
   userId: string,
@@ -492,7 +922,13 @@ async function searchPersonalLibrary(
  */
 export async function searchLibrary(
   input: SearchLibraryInput,
-  deps: { hybrid?: Hybrid } = {}
+  deps: {
+    hybrid?: Hybrid;
+    /** Runs a computer recipe or a provider verb (default: the capability door). */
+    elsewhere?: ElsewhereRun;
+    /** Checks a computer library's recipe is a read there (default: its plan). */
+    computerRead?: ComputerReadCheck;
+  } = {}
 ): Promise<SearchLibraryResult> {
   const limit = clampLimit(input.limit);
   const query =
@@ -561,6 +997,26 @@ export async function searchLibrary(
   }
 
   const hybrid = deps.hybrid ?? defaultHybrid;
+  const elsewhere = deps.elsewhere ?? defaultElsewhereRun;
+  const computerRead = deps.computerRead ?? defaultComputerReadCheck;
+  const hostJobId =
+    typeof input.hostJobId === "string" && input.hostJobId.trim() !== ""
+      ? input.hostJobId.trim()
+      : null;
+  if (hostJobId && !libraryArg) {
+    return {
+      ok: false,
+      error:
+        "A hostJobId reads a pending search of ONE library: name it with library too.",
+    };
+  }
+  const who = {
+    userId: input.userId,
+    agentUserId: input.agentUserId ?? null,
+    sessionId: input.sessionId ?? null,
+    workspaceId: input.workspaceId ?? null,
+  };
+  const notes: string[] = [];
   const searched: SearchedLibrary[] = [];
   const perLibrary: LibraryResultRow[][] = [];
   let meaning: "searched" | "unavailable" | undefined;
@@ -574,12 +1030,51 @@ export async function searchLibrary(
       itemCount: counts.get(lib.id) ?? null,
     };
     if (lib.storage !== "pod") {
+      const r =
+        lib.storage === "computer"
+          ? await searchComputerLibrary(
+              lib,
+              { ...who, query, filters: parsed.filters, limit, hostJobId },
+              elsewhere,
+              computerRead
+            )
+          : await searchProviderLibrary(
+              lib,
+              { ...who, query, limit },
+              elsewhere
+            );
+      if ("refused" in r) {
+        return {
+          ok: false,
+          error: r.refused,
+          ...(r.validFields ? { validFields: r.validFields } : {}),
+        };
+      }
+      if (!r.searched) {
+        searched.push({
+          ...base,
+          searched: false,
+          reason: r.reason,
+          ...(r.hostJobId ? { hostJobId: r.hostJobId } : {}),
+        });
+        continue;
+      }
       searched.push({
         ...base,
-        searched: false,
-        reason: `Its items live on a ${lib.storage}${lib.location ? ` (${lib.location})` : ""}, searched by ${lib.searchVerb ?? lib.engine}. This door searches pod-held libraries today; the search that runs where the files are comes next. Read its card meanwhile: synap_get_entity("${lib.id}").`,
+        // What the engine counted beats a count the pod cannot make.
+        ...(r.matched !== undefined ? { matched: r.matched } : {}),
+        searched: true,
+        ...(r.timing ? { timing: r.timing } : {}),
       });
+      if (r.note) notes.push(`${lib.title}: ${r.note}`);
+      perLibrary.push(r.rows);
       continue;
+    }
+    if (hostJobId) {
+      return {
+        ok: false,
+        error: `"${lib.title}" is held in the pod: its search answers at once, so it has no hostJobId to read.`,
+      };
     }
     const r = await searchPodLibrary(
       lib,
@@ -622,5 +1117,6 @@ export async function searchLibrary(
     rows,
     count: rows.length,
     ...(query && meaning ? { meaning } : {}),
+    ...(notes.length ? { note: notes.join(" ") } : {}),
   };
 }

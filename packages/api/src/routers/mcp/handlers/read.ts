@@ -327,6 +327,14 @@ export const readHandlers: McpHandlerMap = {
       await import("../../../services/libraries/search.js");
     const result = await searchLibrary({
       userId,
+      // A computer library is searched by its read recipe on that computer,
+      // through the capability door as this agent, in this session.
+      agentUserId: ctx.agentUserId ?? null,
+      sessionId: ctx.sessionId ?? null,
+      workspaceId: ctx.lensWorkspaceId ?? null,
+      ...(typeof args.hostJobId === "string"
+        ? { hostJobId: args.hostJobId }
+        : {}),
       ...(typeof args.library === "string" ? { library: args.library } : {}),
       ...(typeof args.kind === "string" ? { kind: args.kind } : {}),
       ...(typeof args.query === "string" ? { query: args.query } : {}),

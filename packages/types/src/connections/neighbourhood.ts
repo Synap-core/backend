@@ -293,6 +293,10 @@ export const RELATION_EDGE_ROLES = {
   affiliated_with: RELATED,
   knows: RELATED,
   discussed_with: RELATED,
+  // item --part_of--> whole (a sound of a library, a scene of a film): from
+  // the item, the whole is what it belongs to (read like belongs_to_project);
+  // from the whole, its parts are related, never work or a wait.
+  part_of: { outgoing: "servesAndBlocks", incoming: "related" },
   // new file --derived_from--> source (PDF tools W1): from the new file, the
   // source is where it came from; from the source, the copy is what it became.
   derived_from: { outgoing: "cameFrom", incoming: "became" },
