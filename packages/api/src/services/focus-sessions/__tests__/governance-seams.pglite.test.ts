@@ -845,7 +845,7 @@ describe("a criteria change is filed alone; the rest of the patch applies", () =
     );
   });
 
-  it("DROPPED criteria (14 -> 12) still file CRITERIA_CHANGE; the PR record lands", async () => {
+  it("DROPPED criteria (3 -> 1) still file CRITERIA_CHANGE; the PR record lands", async () => {
     const sessionId = await seedPlaybookSession();
     const res = (await updateFocusSession({
       sessionId,
@@ -918,6 +918,40 @@ describe("a criteria change is filed alone; the rest of the patch applies", () =
     expect((await rowOf(sessionId)).progress).toBe(70);
     expect(await pendingFor(sessionId)).toEqual([]);
   });
+
+  // A FOLLOW merges the playbook's criteria onto the row after the field
+  // write: criteria filed apart from it would replace that merge when
+  // approved. So a patch carrying any follow field is held WHOLE, as before.
+  it.each([
+    ["followPlaybookId", { followPlaybookId: randomUUID() }],
+    ["followStageKey", { followStageKey: "build" }],
+    ["params", { params: { repo: "backend" } }],
+  ])(
+    "a patch carrying %s is NOT split: one proposal holds the criteria with the rest",
+    async (field, follow) => {
+      const sessionId = await seedPlaybookSession();
+      const res = (await updateFocusSession({
+        sessionId,
+        userId: USER,
+        agentUserId: AGENT,
+        criteria: [TYPECHECK] as never,
+        progress: 60,
+        ...follow,
+      })) as Split;
+      expect(res.status).toBe("proposed");
+      expect(res.criteriaChange).toBeUndefined();
+      // Nothing applied: the progress waits with the criteria.
+      expect((await rowOf(sessionId)).progress).toBe(10);
+      expect((await rowOf(sessionId)).criteria).toEqual(STORED);
+      const pending = await pendingFor(sessionId);
+      expect(pending).toHaveLength(1);
+      const payload = payloadOf(pending[0]!);
+      expect(payload.criteria).toBeDefined();
+      expect(payload.progress).toBe(60);
+      const sent = (follow as Record<string, unknown>)[field];
+      expect(payload[field]).toEqual(sent);
+    }
+  );
 
   it("the rest's own rung proposes it: two proposals, each carrying only its half", async () => {
     const sessionId = await seedPlaybookSession();

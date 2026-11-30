@@ -387,7 +387,7 @@ function stageConflictOf(err: unknown): StageConflictResult | null {
  * from the rest of the patch (`updateSplittingCriteria`). `message` says in
  * one plain sentence what applied and what was filed (`criteriaSplitMessage`).
  */
-export type CriteriaChangeOutcome =
+type CriteriaChangeOutcome =
   | {
       status: "proposed";
       message: string;
@@ -2383,6 +2383,12 @@ export function mergeSessionMetadataSql(patch: Record<string, unknown>): SQL {
  * The one sentence a split patch's reply carries: what applied, what was
  * filed. Pure: every word is here.
  */
+/** A reason as one sentence: closed by a stop unless it already ends in one. */
+function asSentence(text: string): string {
+  const t = text.trimEnd();
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
 export function criteriaSplitMessage(
   rest: { status: "updated" } | { status: "proposed"; proposalId: string },
   criteria:
@@ -2400,7 +2406,7 @@ export function criteriaSplitMessage(
     case "applied":
       return `${restLine} The criteria change applied too.`;
     case "not_filed":
-      return `${restLine} The criteria change was not filed: ${criteria.reason.replace(/[.\s]*$/, ".")} Send the criteria again on their own to file them.`;
+      return `${restLine} The criteria change was not filed: ${asSentence(criteria.reason)} Send the criteria again on their own to file them.`;
   }
 }
 
@@ -2434,7 +2440,7 @@ async function updateSplittingCriteria(
   if (rest.status === "denied") {
     return {
       ...rest,
-      reason: `${rest.reason.replace(/[.\s]*$/, ".")} The criteria change sent with it was not filed either.`,
+      reason: `${asSentence(rest.reason)} The criteria change sent with it was not filed either.`,
     };
   }
   if (rest.status !== "updated" && rest.status !== "proposed") return rest;
@@ -2603,10 +2609,20 @@ export async function updateFocusSession(
   // ALONE; the rest of the patch takes its own decision first
   // (`updateSplittingCriteria`). The compare-and-set keys are preconditions,
   // not asks: a criteria change sent with only them is not split.
+  // NEVER with a playbook FOLLOW (`followPlaybookId`, `followStageKey`,
+  // `params`): the follow MERGES the playbook's criteria onto the row after
+  // the field write, so a criteria list filed apart from it would replace
+  // that merge when approved (or win by approval order). Such a patch is held
+  // whole, as before.
+  const followsPlaybook =
+    params.followPlaybookId !== undefined ||
+    params.followStageKey !== undefined ||
+    params.params !== undefined;
   if (
     agentUserId &&
     criteriaChange &&
     !ownSessionCriteria &&
+    !followsPlaybook &&
     params.criteria !== undefined &&
     patchAsksForMore(
       {

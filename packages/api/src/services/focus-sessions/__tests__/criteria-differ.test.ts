@@ -90,5 +90,12 @@ describe("criteriaSplitMessage", () => {
     ).toBe(
       "The rest of this update was filed for review on its own (proposal p-2). The criteria change was not filed: Agent proposal limit reached. Send the criteria again on their own to file them."
     );
+    // A reason that already ends a sentence gets no second stop.
+    expect(
+      criteriaSplitMessage(
+        { status: "updated" },
+        { status: "not_filed", reason: "Is the session still open?" }
+      )
+    ).toContain("not filed: Is the session still open? Send");
   });
 });
