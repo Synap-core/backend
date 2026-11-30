@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import {
+  modelWords,
+  overrideRows,
+  podDefaultWords,
+  targetOptions,
+  type OverridesLike,
+} from "./overrides-model";
+
+const MODELS = [
+  {
+    id: "anthropic/claude-sonnet-4.5",
+    label: "claude-sonnet-4.5",
+    providerName: "Anthropic",
+    isDefault: true,
+  },
+  {
+    id: "openrouter/google/gemini-2.5-pro",
+    label: "google/gemini-2.5-pro",
+    providerName: "OpenRouter",
+    isDefault: false,
+  },
+];
+
+const DATA: OverridesLike = {
+  spaces: [
+    {
+      workspaceId: "w1",
+      spaceName: "Builder",
+      modelId: "openrouter/google/gemini-2.5-pro",
+    },
+    { workspaceId: "w-gone", spaceName: null, modelId: "gone/model" },
+  ],
+  people: [
+    {
+      userId: "u1",
+      personName: "Ann",
+      email: "ann@example.com",
+      modelId: "anthropic/claude-sonnet-4.5",
+    },
+  ],
+  agentChoices: [
+    {
+      id: "c1",
+      userId: "u2",
+      personName: "Bob",
+      workspaceId: "w1",
+      spaceName: "Builder",
+      agentType: "researcher",
+      modelId: "anthropic/claude-sonnet-4.5",
+    },
+  ],
+};
+
+describe("overrideRows", () => {
+  it("lists people first, then spaces, then per-agent choices: the order they win in", () => {
+    expect(overrideRows(DATA, MODELS).map((r) => r.key)).toEqual([
+      "person:u1",
+      "space:w1",
+      "space:w-gone",
+      "agent:c1",
+    ]);
+  });
+
+  it("says each model in words, and a model no longer offered as such", () => {
+    const rows = overrideRows(DATA, MODELS);
+    expect(rows[0]).toMatchObject({
+      title: "Ann",
+      model: "claude-sonnet-4.5 · Anthropic",
+      missing: false,
+    });
+    expect(rows[2]).toMatchObject({
+      title: "A space that no longer exists",
+      model: "gone/model (no longer offered)",
+      missing: true,
+    });
+    expect(rows[3]).toMatchObject({
+      title: "Bob in Builder, researcher agent",
+    });
+  });
+
+  it("nothing stored: no rows (the section says the pod default runs)", () => {
+    expect(
+      overrideRows({ spaces: [], people: [], agentChoices: [] }, MODELS)
+    ).toEqual([]);
+  });
+});
+
+describe("modelWords and podDefaultWords", () => {
+  it("name the default model, or say no model is on", () => {
+    expect(podDefaultWords(MODELS)).toBe("claude-sonnet-4.5 · Anthropic");
+    expect(podDefaultWords([])).toMatch(/no model is on/);
+    expect(modelWords("x/y", MODELS)).toEqual({
+      text: "x/y (no longer offered)",
+      missing: true,
+    });
+  });
+});
+
+describe("targetOptions", () => {
+  it("marks a target that already has a model so choosing it changes it", () => {
+    const opts = targetOptions(
+      "space",
+      [
+        { id: "w1", label: "Builder" },
+        { id: "w2", label: "Content OS" },
+      ],
+      DATA
+    );
+    expect(opts).toEqual([
+      { key: "w1", label: "Builder (has a model: change it)" },
+      { key: "w2", label: "Content OS" },
+    ]);
+    expect(
+      targetOptions("person", [{ id: "u1", label: "Ann" }], DATA)[0]!.label
+    ).toMatch(/has a model/);
+  });
+});

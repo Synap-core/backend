@@ -32693,6 +32693,30 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		clearAgentChoiceModel: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: {
+				cleared: number;
+			};
+		}>;
+		clearModelOverride: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				target: {
+					kind: "space";
+					workspaceId: string;
+				} | {
+					kind: "person";
+					userId: string;
+				};
+			};
+			meta: object;
+			output: {
+				removed: number;
+			};
+		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentType: string;
@@ -32749,6 +32773,58 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				}[];
+			};
+		}>;
+		modelOverrides: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				agentChoices: {
+					agentType: string;
+					id: string;
+					modelId: string;
+					personName: string | null;
+					spaceName: string | null;
+					updatedAt: Date;
+					userId: string;
+					workspaceId: string;
+				}[];
+				people: {
+					email: string | null;
+					modelId: string;
+					personName: string | null;
+					updatedAt: Date;
+					userId: string;
+				}[];
+				spaces: {
+					modelId: string;
+					spaceName: string | null;
+					updatedAt: Date;
+					workspaceId: string;
+				}[];
+			};
+		}>;
+		setModelOverride: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				modelId: string;
+				target: {
+					kind: "space";
+					workspaceId: string;
+				} | {
+					kind: "person";
+					userId: string;
+				};
+			};
+			meta: object;
+			output: {
+				modelId: string;
+				target: {
+					kind: "space";
+					workspaceId: string;
+				} | {
+					kind: "person";
+					userId: string;
+				};
 			};
 		}>;
 		upsert: import("@trpc/server").TRPCMutationProcedure<{

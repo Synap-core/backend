@@ -47,6 +47,7 @@ import {
   eq,
   and,
   inArray,
+  agentOverridesForTurn,
   isDelegationHeaders,
   membershipHolderIds,
 } from "@synap/database";
@@ -424,15 +425,24 @@ chatStreamApp.post("/stream", async (c) => {
   // IS calls channels "threads" in its own vocabulary. Prefer the explicit
   // client-supplied threadId if present (for cross-session continuity),
   // otherwise fall back to the resolved channel id.
+  const agentType = input.agentType ?? channelAgentSlug ?? "meta";
+  // The person's overrides for this turn (model: person > space > pod
+  // default). A failed read is omitted, never sent as "no overrides".
+  const agentOverrides = await agentOverridesForTurn({
+    userId,
+    workspaceId: resolvedWorkspaceId,
+    agentType,
+  });
   const isBody = {
     query: input.query,
     threadId: input.threadId ?? resolvedChannelId,
     userId,
     ...(actingAgentUserId ? { agentUserId: actingAgentUserId } : {}),
     workspaceId: resolvedWorkspaceId,
-    agentType: input.agentType ?? channelAgentSlug ?? "meta",
+    agentType,
     ...getPodCallback(),
     stream: true,
+    ...(agentOverrides !== undefined ? { agentOverrides } : {}),
   };
 
   // ── Proxy to IS and pipe SSE back ────────────────────────────────────────

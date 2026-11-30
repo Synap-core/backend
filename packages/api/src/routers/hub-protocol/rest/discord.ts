@@ -48,6 +48,7 @@ import {
   MessageCategory,
   persistAssistantReply,
   drizzleSql,
+  agentOverridesForTurn,
 } from "@synap/database";
 import { resolveClientBinding } from "../../../utils/resolve-client-binding.js";
 import type { AIStep } from "@synap-core/types";
@@ -799,6 +800,13 @@ export function registerDiscordRoutes(app: HubHono): void {
         }
       }
 
+      // The caller's overrides (model: person > space > pod default); a
+      // failed read is omitted, never sent as "no overrides".
+      const agentOverrides = await agentOverridesForTurn({
+        userId: actingUserId,
+        workspaceId,
+        agentType: "meta",
+      });
       try {
         const stream = resolvedService.client.sendMessageStream({
           query,
@@ -809,6 +817,7 @@ export function registerDiscordRoutes(app: HubHono): void {
           userId: actingUserId,
           agentId,
           agentType: "meta",
+          ...(agentOverrides !== undefined ? { agentOverrides } : {}),
           // CONTRACT: workspaceId is `string | null`. A null/absent workspaceId
           // means a POD-WIDE turn — the IS scopes its Hub reads to the user floor
           // (omits workspaceId → backend returns the caller's accessible

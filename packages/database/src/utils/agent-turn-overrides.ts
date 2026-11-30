@@ -12,13 +12,22 @@
  * A failed read is never forwarded as `null` — that would tell the IS "no
  * overrides" when the truth is "unknown".
  *
- * The key is (userId, workspaceId, agentType): the human the turn runs for,
- * the workspace it runs in, the agent type it runs as. A pod-wide turn (no
- * workspace) has no row — every writer (`agentConfigs.upsert`) keys a workspace.
+ * Three rows can shape one turn (none is a preset: `preset_key` is NULL):
+ *   - the person's row for this agent in this space (userId, workspaceId,
+ *     agentType), written by `agentConfigs.upsert`: prompt append, tools,
+ *     steps and model;
+ *   - the person's MODEL override, every space and agent type (userId,
+ *     workspace NULL, agent type `*`), set in pod admin;
+ *   - the space's MODEL override, every person and agent type (user `*`,
+ *     workspaceId, agent type `*`), set in pod admin.
+ * The model is the first set of: the person's row for this agent, the
+ * person's override, the space's override; none set = the pod default (the
+ * IS's route). A pod-wide turn (no workspace) reads only the person's
+ * override. Writers of the two override rows: `utils/model-overrides.ts`.
  */
 
 import { createLogger } from "@synap-core/core";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, or, type SQL } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { agentConfigs, type AgentConfig } from "../schema/agent-configs.js";
 
@@ -53,25 +62,133 @@ export function toAgentTurnOverrides(
   };
 }
 
+/** `agent_type` of a model override that holds for every agent type. */
+export const ANY_AGENT_TYPE = "*";
+/** `user_id` of a space's model override: every person in that space. */
+export const EVERY_MEMBER = "*";
+
+/** The columns of an `agent_configs` row that shape a turn. */
+export type TurnOverrideRow = Pick<
+  AgentConfig,
+  | "userId"
+  | "workspaceId"
+  | "agentType"
+  | "modelOverride"
+  | "promptAppend"
+  | "extraToolIds"
+  | "disabledToolIds"
+  | "maxStepsOverride"
+>;
+
 /**
- * Read the effective overrides for a turn. Resolves `null` when there is no
- * row; THROWS when the read fails — the caller then omits `agentOverrides`
- * from the request (see the module doc).
+ * The overrides ONE turn runs with, from the rows that may shape it (see the
+ * module doc): the person's row for this agent in this space gives everything
+ * it sets; the model is that row's, else the person's override, else the
+ * space's. `null` when none of the three rows exists (defaults apply).
  */
-export async function loadAgentTurnOverrides(input: {
-  userId: string;
-  workspaceId: string | null | undefined;
-  agentType: string;
-}): Promise<AgentTurnOverrides | null> {
-  if (!input.workspaceId) return null;
-  const row = await db.query.agentConfigs.findFirst({
-    where: and(
+export function resolveAgentTurnOverrides(
+  rows: readonly TurnOverrideRow[],
+  input: {
+    userId: string;
+    workspaceId: string | null | undefined;
+    agentType: string;
+  }
+): AgentTurnOverrides | null {
+  const ws = input.workspaceId ?? null;
+  const agentRow = ws
+    ? rows.find(
+        (r) =>
+          r.userId === input.userId &&
+          r.workspaceId === ws &&
+          r.agentType === input.agentType
+      )
+    : undefined;
+  const personRow = rows.find(
+    (r) =>
+      r.userId === input.userId &&
+      r.workspaceId === null &&
+      r.agentType === ANY_AGENT_TYPE
+  );
+  const spaceRow = ws
+    ? rows.find(
+        (r) =>
+          r.userId === EVERY_MEMBER &&
+          r.workspaceId === ws &&
+          r.agentType === ANY_AGENT_TYPE
+      )
+    : undefined;
+  if (!agentRow && !personRow && !spaceRow) return null;
+  const base: AgentTurnOverrides = agentRow
+    ? toAgentTurnOverrides(agentRow)
+    : {
+        modelOverride: null,
+        promptAppend: null,
+        extraToolIds: [],
+        disabledToolIds: [],
+        maxStepsOverride: null,
+      };
+  return {
+    ...base,
+    modelOverride:
+      agentRow?.modelOverride ||
+      personRow?.modelOverride ||
+      spaceRow?.modelOverride ||
+      null,
+  };
+}
+
+/**
+ * Read the effective overrides for a turn. Resolves `null` when no row
+ * shapes it; THROWS when the read fails — the caller then omits
+ * `agentOverrides` from the request (see the module doc).
+ */
+export async function loadAgentTurnOverrides(
+  input: {
+    userId: string;
+    workspaceId: string | null | undefined;
+    agentType: string;
+  },
+  database: Pick<typeof db, "select"> = db
+): Promise<AgentTurnOverrides | null> {
+  const ws = input.workspaceId ?? null;
+  const shapes: SQL[] = [
+    and(
       eq(agentConfigs.userId, input.userId),
-      eq(agentConfigs.workspaceId, input.workspaceId),
-      eq(agentConfigs.agentType, input.agentType)
-    ),
-  });
-  return row ? toAgentTurnOverrides(row) : null;
+      isNull(agentConfigs.workspaceId),
+      eq(agentConfigs.agentType, ANY_AGENT_TYPE)
+    )!,
+  ];
+  if (ws) {
+    shapes.push(
+      and(
+        eq(agentConfigs.userId, input.userId),
+        eq(agentConfigs.workspaceId, ws),
+        eq(agentConfigs.agentType, input.agentType)
+      )!,
+      and(
+        eq(agentConfigs.userId, EVERY_MEMBER),
+        eq(agentConfigs.workspaceId, ws),
+        eq(agentConfigs.agentType, ANY_AGENT_TYPE)
+      )!
+    );
+  }
+  const rows = await database
+    .select({
+      userId: agentConfigs.userId,
+      workspaceId: agentConfigs.workspaceId,
+      agentType: agentConfigs.agentType,
+      modelOverride: agentConfigs.modelOverride,
+      promptAppend: agentConfigs.promptAppend,
+      extraToolIds: agentConfigs.extraToolIds,
+      disabledToolIds: agentConfigs.disabledToolIds,
+      maxStepsOverride: agentConfigs.maxStepsOverride,
+    })
+    .from(agentConfigs)
+    .where(and(isNull(agentConfigs.presetKey), or(...shapes)))
+    // A person's override has no unique index (its workspace is NULL); its
+    // writer serializes, and the newest row wins should two ever exist.
+    .orderBy(desc(agentConfigs.updatedAt));
+  return resolveAgentTurnOverrides(rows, input);
 }
 
 /**
