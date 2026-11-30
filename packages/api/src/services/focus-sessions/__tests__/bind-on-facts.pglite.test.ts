@@ -169,6 +169,12 @@ const HOMED_PROJECT = randomUUID();
 const HOMELESS_PROJECT = randomUUID();
 const IN_SPACE = randomUUID(); // active, no subject, lives in SPACE
 const MAIN_RED = randomUUID(); // active, no subject, lives in SPACE
+// Required params (E3: a server bind answers them from facts or offers).
+const WAVE = randomUUID(); // active, no subject, requires `waveName`
+const CHORE_PROFILE = randomUUID();
+const CHORE = randomUUID(); // active, runs on a chore-kind, requires text `chore`
+const BUG_PROFILE = randomUUID();
+const BUG = randomUUID(); // active, runs on a bug-kind, requires entity `bug`
 
 async function insertPlaybook(
   id: string,
@@ -176,13 +182,14 @@ async function insertPlaybook(
   status: string,
   subjectProfile: unknown,
   workspaceId: string | null = null,
-  stages: unknown[] = []
+  stages: unknown[] = [],
+  params: unknown[] = []
 ) {
   await q(
     `insert into playbooks
        (id, workspace_id, created_by, name, goal_template, executor, stages, criteria, expected_outputs, params, subject_profile, version, status, scope, created_at, updated_at)
      values ($1, $7, $2, $3, $3, 'external-agent', $8::jsonb,
-             $4::jsonb, '[]'::jsonb, '[]'::jsonb, $5::jsonb, 1, $6, 'session', now(), now())`,
+             $4::jsonb, '[]'::jsonb, $9::jsonb, $5::jsonb, 1, $6, 'session', now(), now())`,
     [
       id,
       USER,
@@ -198,6 +205,7 @@ async function insertPlaybook(
       status,
       workspaceId,
       JSON.stringify(stages),
+      JSON.stringify(params),
     ]
   );
 }
@@ -224,6 +232,14 @@ const rowOf = async (id: string): Promise<Row> =>
       [id]
     )
   ).rows[0]!;
+/** The param questions a session owes a person (`paramOwedSlots`). */
+const paramSlotsOf = async (id: string) =>
+  (
+    await q<{ expected_outputs: Array<Record<string, unknown>> | null }>(
+      `select expected_outputs from focus_sessions where id = $1`,
+      [id]
+    )
+  ).rows[0]!.expected_outputs?.filter((o) => o.kind === "playbook_param") ?? [];
 const runsOf = async (id: string) =>
   (
     await q<{ playbook_id: string }>(
@@ -268,6 +284,8 @@ beforeAll(async () => {
     [NOTE_PROFILE, "note"],
     [TASK_PROFILE, "task"],
     [GRANT_PROFILE, "grant-kind"],
+    [CHORE_PROFILE, "chore-kind"],
+    [BUG_PROFILE, "bug-kind"],
   ] as const) {
     await q(
       `insert into profiles (id, slug, display_name, scope, created_at, updated_at) values ($1, $2, $2, 'system', now(), now())`,
@@ -299,6 +317,40 @@ beforeAll(async () => {
     { key: "claim", name: "Claim" },
     { key: "fix", name: "Fix" },
   ]);
+  await insertPlaybook(
+    WAVE,
+    "Run a wave",
+    "active",
+    null,
+    null,
+    [],
+    [
+      {
+        name: "waveName",
+        label: "What the wave ships, in a few words",
+        type: "text",
+        required: true,
+      },
+    ]
+  );
+  await insertPlaybook(
+    CHORE,
+    "Maintain",
+    "active",
+    { profileSlug: "chore-kind" },
+    null,
+    [],
+    [{ name: "chore", type: "text", required: true }]
+  );
+  await insertPlaybook(
+    BUG,
+    "Fix a bug kind",
+    "active",
+    { profileSlug: "bug-kind" },
+    null,
+    [],
+    [{ name: "bug", type: "entity", required: true }]
+  );
   await q(
     `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
      values ($1, null, 'playbook', $2, 'tool', 'some-tool', 'grants', '{}'::jsonb, $3, now())`,
@@ -552,6 +604,75 @@ describe("later: the first subject re-runs the facts, once", () => {
     expect(up.session.playbookId).toBe(OTHER);
     expect(up.binding).toBeUndefined();
     expect((await rowOf(res.session.id)).metadata.boundBy).toBeUndefined();
+  });
+});
+
+describe("a server bind never puts a param in a person's Needs you (E3)", () => {
+  it("a lane of a wave whose parent has no waveName is OFFERED the wave, binds nothing and owes nothing", async () => {
+    const parent = await start({ templateId: WAVE });
+    const child = await start({ parentSessionId: parent.session.id });
+    const row = await rowOf(child.session.id);
+    expect(row.playbook_id).toBeNull();
+    expect(row.metadata.boundBy).toBeUndefined();
+    expect(await runsOf(child.session.id)).toEqual([]);
+    expect(await paramSlotsOf(child.session.id)).toEqual([]);
+    expect(child.binding).toContain(WAVE);
+    expect(child.binding).toContain("with params waveName");
+  });
+
+  it("the parent's stored waveName answers it: the lane binds the wave with the value, no slot", async () => {
+    const parent = await start({
+      templateId: WAVE,
+      params: { waveName: "loop and typing" },
+    });
+    const child = await start({ parentSessionId: parent.session.id });
+    const row = await rowOf(child.session.id);
+    expect(row.playbook_id).toBe(WAVE);
+    expect(row.metadata.boundBy).toMatchObject({ rung: "parent" });
+    expect(row.metadata.params).toMatchObject({ waveName: "loop and typing" });
+    expect(await paramSlotsOf(child.session.id)).toEqual([]);
+  });
+
+  it("an EXPLICIT templateId with the param missing still owes it to the person (unchanged)", async () => {
+    const res = await start({ templateId: WAVE });
+    expect((await rowOf(res.session.id)).playbook_id).toBe(WAVE);
+    const slots = await paramSlotsOf(res.session.id);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      owner: "human",
+      paramName: "waveName",
+      label: "Answer: What the wave ships, in a few words",
+    });
+  });
+
+  it("the late re-resolve follows the same rule: an unanswerable param offers, owes nothing", async () => {
+    const res = await start();
+    const up = await updateFocusSession({
+      sessionId: res.session.id,
+      userId: USER,
+      subjectEntityId: await entityOf(CHORE_PROFILE),
+    });
+    if (up.status !== "updated") throw new Error(up.status);
+    expect(up.session.playbookId ?? null).toBeNull();
+    expect(up.binding).toContain(CHORE);
+    expect(up.binding).toContain("with params chore");
+    expect((await rowOf(res.session.id)).playbook_id).toBeNull();
+    expect(await paramSlotsOf(res.session.id)).toEqual([]);
+  });
+
+  it("the late re-resolve fills an entity param from the subject and binds, owing nothing", async () => {
+    const res = await start();
+    const bug = await entityOf(BUG_PROFILE);
+    const up = await updateFocusSession({
+      sessionId: res.session.id,
+      userId: USER,
+      subjectEntityId: bug,
+    });
+    if (up.status !== "updated") throw new Error(up.status);
+    expect(up.session.playbookId).toBe(BUG);
+    const row = await rowOf(res.session.id);
+    expect(row.metadata.params).toMatchObject({ bug });
+    expect(await paramSlotsOf(res.session.id)).toEqual([]);
   });
 });
 

@@ -10,9 +10,12 @@
  * Going through `followPlaybook` keeps every rule of a follow: criteria and
  * deliverables MERGE (nothing is overwritten), no stage is seeded mid-flight
  * (a bind at the start is a birth: it enters the first stage),
- * the definition is pinned on a run row, an unanswered required param becomes
- * a slot owed by the person. Two extra floors here, because nobody asked for
- * this bind:
+ * the definition is pinned on a run row. Extra floors here, because nobody
+ * asked for this bind:
+ *   - every required param is answered from the facts, or the server does not
+ *     bind and offers the playbook instead (`answerParamsFromFacts` in the
+ *     ladder): a server bind never puts a param in a person's Needs you
+ *     (founder decision E3); only a follow the caller asked for owes one;
  *   - a playbook that GRANTS capabilities is not bound for the caller (the
  *     follow would file a widening proposal the agent never asked for); the
  *     reply says it fits and how to follow it;
@@ -45,6 +48,7 @@ import {
 } from "../links/links-service.js";
 import { mergeSessionMetadata } from "./session-metadata.js";
 import { UNFOLLOWED_AT_METADATA_KEY } from "./follow-playbook.js";
+import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import { PARENT_PLAYBOOK_DECLINED_AT_METADATA_KEY } from "./follow-markers.js";
 import {
   bindingLine,
@@ -127,6 +131,8 @@ export async function loadBindingFacts(input: {
     const [row] = await db
       .select({
         kind: profiles.slug,
+        title: entities.title,
+        preview: entities.preview,
         properties: entities.properties,
       })
       .from(entities)
@@ -137,6 +143,8 @@ export async function loadBindingFacts(input: {
       subject = {
         id: input.subjectEntityId.toLowerCase(),
         kind: row.kind ?? null,
+        title: row.title ?? null,
+        preview: row.preview ?? null,
         properties: (row.properties as Record<string, unknown> | null) ?? {},
       };
     }
@@ -149,6 +157,7 @@ export async function loadBindingFacts(input: {
         id: focusSessions.id,
         playbookId: focusSessions.playbookId,
         currentStage: focusSessions.currentStage,
+        metadata: focusSessions.metadata,
       })
       .from(focusSessions)
       .where(
@@ -158,7 +167,20 @@ export async function loadBindingFacts(input: {
         )
       )
       .limit(1);
-    parent = row ?? null;
+    if (row) {
+      const stored = (row.metadata as Record<string, unknown> | null)?.[
+        RUN_PARAMS_METADATA_KEY
+      ];
+      parent = {
+        id: row.id,
+        playbookId: row.playbookId,
+        currentStage: row.currentStage,
+        params:
+          stored && typeof stored === "object" && !Array.isArray(stored)
+            ? (stored as Record<string, unknown>)
+            : null,
+      };
+    }
   }
 
   // The session's own space: the session space ladder placed it from the
@@ -218,6 +240,7 @@ export async function bindOnFacts(
         kind: "offer",
         reason: decision.reason,
         candidates: decision.candidates,
+        ...(decision.needs ? { needs: decision.needs } : {}),
       }),
     };
   }

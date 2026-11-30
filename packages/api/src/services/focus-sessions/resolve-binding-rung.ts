@@ -39,14 +39,26 @@
  *   - a playbook of another space than the session's;
  *   - a playbook that declares a subject kind the session does not have (rungs
  *     3 and 4: binding it would run a subject process with no subject).
- * Required params the facts do not answer are NOT invented: the follow door
- * files them as slots owed by the person, as for any follow.
+ * Required params are answered from FACTS only, then the bind is final
+ * ({@link answerParamsFromFacts}, the ONE place, so every server rung and the
+ * late re-resolve obey it): the `main red:` title grammar (rung 4), the
+ * subject through the run funnel's own fill (`fillParamsFromSubject`: a
+ * `from: subject…` param, or the playbook's one entity param), and the
+ * parent's stored answers when the parent follows the SAME playbook. A
+ * required param no fact answers is never invented and never put in a
+ * person's Needs you (founder decision E3, `param-slots.ts`): the server does
+ * not bind and OFFERS the playbook instead, naming what to pass. Only a
+ * caller who named the playbook (rung 1, `update_session followPlaybookId`)
+ * gets the owed slot.
  */
 import {
   readSubjectLifecycle,
   stageForSubjectStatus,
   stagesMapSubjectStatus,
   readPlaybookParams,
+  validatePlaybookParams,
+  fillParamsFromSubject,
+  isAbsentParamValue,
 } from "@synap/playbooks";
 import { evaluateSubjectFilter } from "../playbooks/subject-filter.js";
 import {
@@ -81,6 +93,9 @@ export interface BindingSituation {
     id?: string | null;
     /** The subject's kind (profile slug). */
     kind: string | null;
+    /** Read by a param declared `from: subject.title` / `subject.preview`. */
+    title?: string | null;
+    preview?: string | null;
     properties: Record<string, unknown>;
   } | null;
   /** The parent session, when this one has one the caller owns. */
@@ -88,6 +103,8 @@ export interface BindingSituation {
     id: string;
     playbookId: string | null;
     currentStage: string | null;
+    /** The parent's stored answers (`metadata.params`). */
+    params?: Record<string, unknown> | null;
   } | null;
 }
 
@@ -98,14 +115,16 @@ export type BindingDecision =
       playbookId: string;
       playbookName: string;
       reason: string;
-      /** Param answers read from the facts (rung 4: the title). */
-      params?: Record<string, string>;
+      /** Param answers read from the facts ({@link answerParamsFromFacts}). */
+      params?: Record<string, unknown>;
     }
   | {
       kind: "offer";
       rung: BindingRung;
       reason: string;
       candidates: Array<{ id: string; name: string }>;
+      /** Required params no fact answered: pass them to follow it. */
+      needs?: string[];
     }
   | { kind: "none" };
 
@@ -190,6 +209,84 @@ function coversSubject(
 }
 
 export function resolveBindingRung(
+  situation: BindingSituation,
+  pool: readonly BindingPlaybook[]
+): BindingDecision {
+  return answerParamsFromFacts(
+    pickBindingRung(situation, pool),
+    situation,
+    pool
+  );
+}
+
+/**
+ * THE rule for a bind the server makes on its own: every required param of
+ * the picked playbook is answered from the facts, or there is no bind. In
+ * order, a value from an earlier source wins:
+ *   1 the title grammar (rung 4 already parsed it into `decision.params`);
+ *   2 the subject, through the run funnel's fill (`fillParamsFromSubject`);
+ *   3 the parent's stored answers, only when the parent follows THIS playbook
+ *     (the same param names mean the same thing; another playbook's do not).
+ * The free title answers nothing: a param that would take it has to declare
+ * so (not built). Defaults count, as they do on every run. A required param
+ * still missing turns the bind into an OFFER of that playbook that names
+ * what to pass, so nothing is lost and nothing is owed by a person (E3).
+ */
+function answerParamsFromFacts(
+  decision: BindingDecision,
+  situation: BindingSituation,
+  pool: readonly BindingPlaybook[]
+): BindingDecision {
+  if (decision.kind !== "bind") return decision;
+  const playbook = pool.find((p) => p.id === decision.playbookId);
+  const declared = readPlaybookParams(playbook?.params);
+  if (declared.length === 0) return decision;
+
+  const subject = situation.subject;
+  const { values: fromTitleAndSubject } = fillParamsFromSubject(
+    declared,
+    decision.params,
+    subject?.id
+      ? {
+          id: subject.id,
+          title: subject.title ?? null,
+          preview: subject.preview ?? null,
+          properties: subject.properties,
+          kinds: subject.kind ? [subject.kind] : [],
+        }
+      : null
+  );
+  const parent = situation.parent;
+  const fromParent =
+    parent && parent.playbookId === decision.playbookId
+      ? (parent.params ?? {})
+      : {};
+
+  const answers: Record<string, unknown> = {};
+  for (const p of declared) {
+    const value = !isAbsentParamValue(fromTitleAndSubject[p.name])
+      ? fromTitleAndSubject[p.name]
+      : fromParent[p.name];
+    if (!isAbsentParamValue(value)) answers[p.name] = value;
+  }
+
+  const { missingRequired } = validatePlaybookParams(declared, answers);
+  if (missingRequired.length > 0) {
+    const named = missingRequired.map((p) => `"${p.name}" (${p.type})`);
+    return {
+      kind: "offer",
+      rung: decision.rung,
+      reason: `${decision.reason}, but no fact answers ${named.join(", ")}`,
+      candidates: [{ id: decision.playbookId, name: decision.playbookName }],
+      needs: missingRequired.map((p) => p.name),
+    };
+  }
+  return Object.keys(answers).length > 0
+    ? { ...decision, params: answers }
+    : decision;
+}
+
+function pickBindingRung(
   situation: BindingSituation,
   pool: readonly BindingPlaybook[]
 ): BindingDecision {
@@ -302,6 +399,8 @@ export type BindingLineOutcome =
       kind: "offer";
       reason: string;
       candidates: Array<{ id: string; name: string }>;
+      /** Required params the follow must pass (never clipped, like ids). */
+      needs?: string[];
     }
   | {
       /** A fact named it but the follow door did not attach it. */
@@ -325,7 +424,9 @@ export function bindingLine(outcome: BindingLineOutcome): string {
         return `No playbook bound${withReason ? `: ${outcome.reason}` : ""}. To follow one: update_session followPlaybookId: ${outcome.candidates
           .slice(0, OFFER_IDS_MAX)
           .map((c) => `${c.id} (${clip(c.name)})`)
-          .join(", ")}.`;
+          .join(
+            ", "
+          )}${outcome.needs?.length ? ` with params ${outcome.needs.join(", ")}` : ""}.`;
       case "not_bound":
         return `Not bound to "${clip(outcome.playbookName)}" (${outcome.playbookId})${withReason ? `: ${outcome.reason}` : ""}. To follow it: update_session followPlaybookId.`;
     }
