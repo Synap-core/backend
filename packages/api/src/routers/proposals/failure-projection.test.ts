@@ -236,15 +236,16 @@ describe("door — MCP synap_list_proposals detail:'full'", () => {
 
   it("NON-VACUITY: the scan can see the handler it is judging", () => {
     expect(src).toContain("synap_list_proposals:");
-    expect(src).toContain('(args.detail as string) === "full"');
+    // The typed input (define-tool): `detail` is the tool's enum, no cast.
+    expect(src).toMatch(/args\.detail === "full"/);
   });
 
   it("projects before answering, and no longer returns the raw result", () => {
     // Through the Hub `view=full` door, whose projection is tested above.
     expect(src).toContain("return ok(rows.map(withProposalClass));");
     // The pre-fix line was a bare passthrough.
-    expect(src).not.toContain(
-      'if ((args.detail as string) === "full") return ok(result);'
+    expect(src).not.toMatch(
+      /if \(\(?args\.detail( as string\))? === "full"\)? return ok\(result\);/
     );
   });
 });
