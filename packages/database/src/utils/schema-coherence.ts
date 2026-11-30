@@ -44,6 +44,7 @@ import { documentPassages } from "../schema/document-passages.js";
 import { statusWaitEpisode } from "../schema/status-wait-episode.js";
 import { agentConfigs } from "../schema/agent-configs.js";
 import { agentTemplates } from "../schema/agent-templates.js";
+import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 
 /**
@@ -2706,6 +2707,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
   },
+  // Agent duties (0469): every door that sets a role reads the catalog.
+  {
+    table: "agent_duties",
+    column: "sentence",
+    addedBy: "0469_agent_duties.sql",
+  },
+  {
+    table: "agent_duties",
+    column: "write_mode",
+    addedBy: "0469_agent_duties.sql",
+  },
   {
     table: "automation_runs",
     column: "definition_snapshot",
@@ -3271,6 +3283,9 @@ const REQUIRED_INDEX_TABLES = [
   // Agent templates (0404): the install conflicts on `agent_templates_slug_unique`
   // (ON CONFLICT DO NOTHING), which IS "one installed template per slug".
   agentTemplates,
+  // Agent duties (0469): adding a duty conflicts on `agent_duties_slug_unique`
+  // (ON CONFLICT DO NOTHING), which IS "one duty per slug on the pod".
+  agentDuties,
   // One live run per object (0427): `uniq_focus_sessions_one_live_run` IS
   // "one live run of a playbook per object and person"; without it two
   // clicks that both read "nothing live" start two runs. Every other index

@@ -40,6 +40,9 @@ export const en = {
   /** Under "Move your Claude Code here": one agent, not a second one. */
   "move.keeps":
     "The same agent, its history and rules, now on this computer with a new key. No second agent is made.",
+  /** The added agent's duty (the ONE duty picker), and what it suggests (D6). */
+  "duty.label": "Its duty",
+  "duty.writeMode": "How {agent}’s changes land (its duty suggests this)",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -70,6 +73,9 @@ export const fr: Catalog<typeof en> = {
   loading: "Lecture…",
   "move.keeps":
     "Le même agent, avec son historique et ses règles, désormais sur cet ordinateur avec une nouvelle clé. Aucun second agent n’est créé.",
+  "duty.label": "Sa fonction",
+  "duty.writeMode":
+    "Comment arrivent les changements de {agent} (suggéré par sa fonction)",
 };
 
 /** The words' translator, in the ambient catalog locale. */

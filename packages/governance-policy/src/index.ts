@@ -3144,6 +3144,11 @@ export const DIRECT_PROPOSAL_DOORS = {
   // `routers/proposals/executors/agent.ts` (activates that key with the
   // approved, never wider, reach).
   "agent/connect": "direct",
+  // An AGENT's "Add a duty" (`services/agent-duties.ts`, `addAgentDuty`):
+  // a pod-local duty is a person's to add (founder, 30 Nov 2026), so an
+  // agent's ask is always filed, never gated. A person or a pod admin adds
+  // one directly. Approved by `routers/proposals/executors/agent-duty.ts`.
+  "agentDuty/create": "direct",
   // W-B1: the writes an agent made past its daily write ceiling (rung 2.56)
   // on one UTC day, kept on ONE pack by the gate (`fileHeldWrites`,
   // packages/api/src/utils/permission-check.ts) instead of one proposal each.

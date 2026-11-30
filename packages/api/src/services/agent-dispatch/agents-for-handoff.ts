@@ -73,6 +73,8 @@ import { actorComputer } from "../actor-computer.js";
 import { loadAgentDispatchSummaries } from "./agent-binding.js";
 import { deriveAgentWake, resolveAgentTemplate } from "./agent-wake.js";
 import { loadInstalledAgentTemplates } from "../agent-templates/installed.js";
+import { listAgentDuties } from "../agent-duties.js";
+import type { AgentDuty } from "@synap-core/types/agents";
 import {
   computerWakerOf,
   loadWakerSeenAt,
@@ -109,6 +111,14 @@ export interface HandoffAgent {
   agentUserId: string;
   name: string | null;
   agentType: string | null;
+  /**
+   * What it is FOR: its duty (`users.agent_role`, a slug of the pod's duty
+   * catalog, 0469) with the catalog's name and sentence, so another agent
+   * can hand work "to my reviewer" without guessing from names. `null` =
+   * General, the engine's own agent. A value the catalog no longer lists
+   * shows its slug, never null.
+   */
+  duty: { slug: string; label: string; sentence: string | null } | null;
   /** The computer it runs on (`host_user_id`); null = it runs on none. */
   computer: HandoffComputer | null;
   /**
@@ -192,6 +202,7 @@ export async function readAgentsForHandoff(
           agentType: users.agentType,
           templateSlug: users.agentTemplateSlug,
           hostUserId: users.hostUserId,
+          role: users.agentRole,
         })
         .from(users)
         .where(inArray(users.id, ids))
@@ -241,26 +252,45 @@ export async function readAgentsForHandoff(
     machineRows.map((m) => [m.id, wakesAgentsOf(m.agentMetadata)] as const)
   );
 
-  const [presence, dispatch, verdicts, gate, installedTemplates, wakerSeenAt] =
-    await Promise.all([
-      loadAgentPresence(agentIds, now),
-      loadAgentDispatchSummaries(agentIds),
-      namedVerdicts({ ownerId: userId, accept: HAND_OFF_ACCEPT }, agentIds),
-      // A person staffing their own session is never gated (agent-hand-off.ts).
-      caller
-        ? dryRunAgentGovernanceDecision({
-            db,
-            userId,
-            agentUserId: caller,
-            workspaceId: null,
-            subjectType: "focus_session",
-            action: "assign_agent",
-            door: "chat",
-          })
-        : null,
-      loadInstalledAgentTemplates(),
-      loadWakerSeenAt(machineIds),
-    ]);
+  const [
+    presence,
+    dispatch,
+    verdicts,
+    gate,
+    installedTemplates,
+    wakerSeenAt,
+    duties,
+  ] = await Promise.all([
+    loadAgentPresence(agentIds, now),
+    loadAgentDispatchSummaries(agentIds),
+    namedVerdicts({ ownerId: userId, accept: HAND_OFF_ACCEPT }, agentIds),
+    // A person staffing their own session is never gated (agent-hand-off.ts).
+    caller
+      ? dryRunAgentGovernanceDecision({
+          db,
+          userId,
+          agentUserId: caller,
+          workspaceId: null,
+          subjectType: "focus_session",
+          action: "assign_agent",
+          door: "chat",
+        })
+      : null,
+    loadInstalledAgentTemplates(),
+    loadWakerSeenAt(machineIds),
+    // The duty catalog names each agent's duty; a failed read never costs
+    // the roster (the slug still shows).
+    agentRows.some((r) => kindOf.get(r.id)?.role)
+      ? listAgentDuties().catch((): AgentDuty[] => [])
+      : Promise.resolve<AgentDuty[]>([]),
+  ]);
+  const dutyOf = (role: string | null | undefined) => {
+    if (!role) return null;
+    const d = duties.find((x) => x.slug === role);
+    return d
+      ? { slug: d.slug, label: d.label, sentence: d.sentence }
+      : { slug: role, label: role, sentence: null };
+  };
 
   // At its proposal limit the caller's proposed hand-off is REFUSED, not
   // asked — the gate's own pair, read only when the gate would propose.
@@ -369,6 +399,7 @@ export async function readAgentsForHandoff(
       agentUserId: r.id,
       name: r.name,
       agentType: kindOf.get(r.id)?.agentType ?? null,
+      duty: dutyOf(kindOf.get(r.id)?.role),
       computer,
       lastSeenOn,
       reach,

@@ -6589,3 +6589,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS "access_requests_open_key_uidx"
   ON "access_requests" ("api_key_id") WHERE "status" = 'open';
 CREATE INDEX IF NOT EXISTS "access_requests_status_idx"
   ON "access_requests" ("status", "updated_at");
+
+-- 0469: agent duties — what an agent is for, chosen from a catalog. The
+-- official rows and the backfill of values already held are 0469's (it runs
+-- after the baseline on a new pod); the baseline only carries the table.
+CREATE TABLE IF NOT EXISTS "agent_duties" (
+  "id"                 uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
+  "slug"               text    NOT NULL,
+  "label"              text    NOT NULL,
+  "sentence"           text,
+  "skills"             jsonb   NOT NULL DEFAULT '[]',
+  "write_mode"         text,
+  "worker"             boolean NOT NULL DEFAULT false,
+  "source"             text    NOT NULL DEFAULT 'pod',
+  "created_by_user_id" text,
+  "metadata"           jsonb   NOT NULL DEFAULT '{}',
+  "created_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  "updated_at"         timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "agent_duties_slug_unique"
+  ON "agent_duties" ("slug");

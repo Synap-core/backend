@@ -188,6 +188,14 @@ export const en = {
   "record.removed": "removed",
   "record.stale":
     "Edited since this was proposed — the value before is out of date.",
+  /** An agent's ask to add a duty (`agentDuty/create`), its fields. */
+  "duty.sentence": "What it does",
+  "duty.skills": "Skills it loads",
+  "duty.writeMode": "How its changes land, suggested at approval",
+  "duty.asApproved": "As the person approves it",
+  "duty.worker": "Runs as a worker",
+  "duty.yes": "Yes",
+  "duty.no": "No",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -367,6 +375,13 @@ export const fr: Catalog<typeof en> = {
   "record.removed": "supprimé",
   "record.stale":
     "Modifié depuis la demande — la valeur d’avant n’est plus à jour.",
+  "duty.sentence": "Ce qu’elle fait",
+  "duty.skills": "Compétences chargées",
+  "duty.writeMode": "Comment ses changements arrivent, suggéré à l’approbation",
+  "duty.asApproved": "Comme la personne l’approuve",
+  "duty.worker": "Tourne en tâche de fond",
+  "duty.yes": "Oui",
+  "duty.no": "Non",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */
