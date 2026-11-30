@@ -149,6 +149,8 @@ describe("retire-satisfied-proposals reactor", () => {
           facetId: null,
           to: "fixed",
           proposalId: null,
+          transitionId: "t-1",
+          cause: null,
         },
       });
       expect(h.actioned).toHaveBeenCalledWith(["p-stale"]);
@@ -168,6 +170,21 @@ describe("retire-satisfied-proposals reactor", () => {
     );
     expect(h.retire.mock.calls[0]![0]).toMatchObject({
       transition: { proposalId: "p-approving", facetId: "facet-1" },
+    });
+  });
+
+  // The move's transition rides along, so each expiry can record which move
+  // retired it; a move a reaction made keeps its chain.
+  it("hands the rule the move's transition and its own cause", async () => {
+    const cause = {
+      transitionId: "t-0",
+      chainId: "chain-1",
+      depth: 1,
+      reactionId: "builtin:approved-output-reaches-status",
+    };
+    await reactor.handler(entityMove({ cause }), deps);
+    expect(h.retire.mock.calls[0]![0]).toMatchObject({
+      transition: { transitionId: "t-1", cause },
     });
   });
 

@@ -30,19 +30,31 @@
 import { createLogger } from "@synap-core/core";
 import { registerReactor, type Reactor } from "@synap/events";
 import { retireProposalsSatisfiedBy } from "@synap/database";
-import type { TransitionSubjectType } from "@synap-core/types/lifecycle";
+import type {
+  TransitionCause,
+  TransitionSubjectType,
+} from "@synap-core/types/lifecycle";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 
 const logger = createLogger({ module: "retire-satisfied-reactor" });
 
-const SUBJECT_TYPES: ReadonlySet<string> = new Set<TransitionSubjectType>([
-  "entity",
-  "track",
-  "focus_session",
-  "playbook_run",
-  "proposal",
-  "slot",
-]);
+/** The move's own cause, when the transition carries a well-formed one. */
+function causeOf(raw: unknown): TransitionCause | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Record<string, unknown>;
+  return typeof c.transitionId === "string" &&
+    typeof c.chainId === "string" &&
+    typeof c.depth === "number"
+    ? {
+        transitionId: c.transitionId,
+        chainId: c.chainId,
+        depth: c.depth,
+        ...(typeof c.reactionId === "string"
+          ? { reactionId: c.reactionId }
+          : {}),
+      }
+    : null;
+}
 
 export const retireSatisfiedProposalsReactor: Reactor = {
   id: "retire-satisfied-proposals",
@@ -53,9 +65,10 @@ export const retireSatisfiedProposalsReactor: Reactor = {
     const subjectId =
       typeof d.subjectId === "string" ? d.subjectId : payload.subjectId;
     const to = d.to;
+    // Which subject types have a retire rule is the rule's to say (entity
+    // only today): every transition is handed over.
     if (
       typeof subjectType !== "string" ||
-      !SUBJECT_TYPES.has(subjectType) ||
       typeof subjectId !== "string" ||
       typeof to !== "string"
     ) {
@@ -70,6 +83,10 @@ export const retireSatisfiedProposalsReactor: Reactor = {
           facetId: typeof d.facetId === "string" ? d.facetId : null,
           to,
           proposalId: typeof d.proposalId === "string" ? d.proposalId : null,
+          // Recorded on each expiry as its cause: which move retired it.
+          transitionId:
+            typeof d.transitionId === "string" ? d.transitionId : null,
+          cause: causeOf(d.cause),
         },
       });
       if (expired.length > 0) {
