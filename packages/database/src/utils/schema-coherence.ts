@@ -2441,6 +2441,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "api_key_id",
     addedBy: "0438_realtime_room_tickets.sql",
   },
+  // Session room tickets (0470): pod admin's ticket for a cell's live room
+  // records its cell here; absence means every session ticket fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "for_cell",
+    addedBy: "0470_session_room_tickets.sql",
+  },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
   // install and every host-module read would fail (42P01).

@@ -32,7 +32,9 @@
  *     connection; `/presence` never takes a ticket. The ticket store is a
  *     table here with the store's rules (claim: this document, unclaimed,
  *     unexpired); the store itself runs on PGlite in
- *     `packages/database/src/realtime-room-tickets.pglite.test.ts`.
+ *     `packages/database/src/realtime-room-tickets.pglite.test.ts`. A signed-in
+ *     session's ticket (0470, no connection key) opens its one room the same
+ *     way and is not tracked by the key sweep.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -87,7 +89,8 @@ const mocks = vi.hoisted(() => ({
       userId: string;
       documentId: string;
       access: "read" | "edit";
-      apiKeyId: string;
+      /** null: a signed-in session's ticket (0470). */
+      apiKeyId: string | null;
       expiresAt: number;
       consumed: boolean;
     }
@@ -425,7 +428,7 @@ function ticket(
     userId: string;
     documentId: string;
     access: "read" | "edit";
-    apiKeyId: string;
+    apiKeyId: string | null;
     expiresAt: number;
   }> = {}
 ): string {
@@ -560,6 +563,61 @@ describe("a pod app's room ticket opens one room, once", () => {
     const r = await verifyHandshakeUser({ userId: EDITOR, token: ticket() });
     expect(r.ok).toBe(false);
     expect(mocks.byToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("a signed-in session's room ticket (0470) opens one room, once", () => {
+  const session = (over: Parameters<typeof ticket>[0] = {}) =>
+    ticket({ apiKeyId: null, ...over });
+
+  it("an editor's session ticket opens its document's room as edit, untracked by the key sweep", async () => {
+    await sweepTicketSockets(async () => new Set());
+    const r = await connect(DOC, { userId: EDITOR, token: session() });
+    expect(r.err).toBeUndefined();
+    expect(r.data.yjsAccess).toBe("edit");
+    expect(mocks.byToken).not.toHaveBeenCalled();
+    // No connection key to end with: the key sweep tracks nothing for it.
+    expect(trackedTicketConnections()).toEqual([]);
+  });
+
+  it("refuses it for ANOTHER document, and once used", async () => {
+    const other = await connect(DOC, {
+      userId: EDITOR,
+      token: session({ documentId: DOC_POD }),
+    });
+    expect(other.err).toBeInstanceOf(Error);
+    const raw = session();
+    expect((await connect(DOC, { userId: EDITOR, token: raw })).err).toBe(
+      undefined
+    );
+    const again = await connect(DOC, { userId: EDITOR, token: raw });
+    expect(again.err).toBeInstanceOf(Error);
+    expect(again.data.yjsAccess).toBeUndefined();
+  });
+
+  it("refuses an expired one", async () => {
+    const r = await connect(DOC, {
+      userId: EDITOR,
+      token: session({ expiresAt: Date.now() - 1 }),
+    });
+    expect(r.err).toBeInstanceOf(Error);
+  });
+
+  it("a reader's edit ticket stays read-only (the floor lowers it)", async () => {
+    const r = await connect(DOC, {
+      userId: READER,
+      token: session({ userId: READER }),
+    });
+    expect(r.err).toBeUndefined();
+    expect(r.data.yjsAccess).toBe("read");
+  });
+
+  it("refuses a person the floor does not admit", async () => {
+    const r = await connect(DOC, {
+      userId: STRANGER,
+      token: session({ userId: STRANGER }),
+    });
+    expect(r.err).toBeInstanceOf(Error);
   });
 });
 

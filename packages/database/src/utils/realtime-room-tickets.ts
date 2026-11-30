@@ -1,12 +1,13 @@
 /**
- * Realtime room tickets (0438) — the ONE store behind how a pod app opens a
- * live Yjs room. Shared by the api (`POST /api/hub/realtime/room-ticket`
- * mints) and the realtime server (the `/yjs` gate claims, the ticket sweep
+ * Realtime room tickets (0438) — the ONE store behind how a pod app, or pod
+ * admin's signed-in session (0470), opens a live Yjs room. Shared by the api
+ * (`POST /api/hub/realtime/room-ticket` and tRPC `realtime.roomTicket` mint)
+ * and the realtime server (the `/yjs` gate claims, the ticket sweep
  * re-checks), which run as two processes: the ticket is a row, never memory.
  *
  *   mint   → a raw `synap_rt_…` ticket, answered once; its sha256 is stored
- *            with the person, ONE document, the access (read | edit) and the
- *            connection's key, for 60 s.
+ *            with the person, ONE document, the access (read | edit) and its
+ *            holder (a connection's key, or a session's cell), for 60 s.
  *   peek   → the handshake gate: is this a live ticket of this person? It
  *            consumes nothing (the handshake does not know the room yet).
  *   claim  → the room gate: one UPDATE flips `consumed_at` for THIS document
@@ -50,20 +51,32 @@ export function hashRoomTicket(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
 }
 
-export interface MintRoomTicketInput {
+/**
+ * Who holds a ticket: a pod app's connection key (the socket lives no longer
+ * than it), or a signed-in session asking for ONE cell that relays the room
+ * (0470). Exactly one (`realtime_room_tickets_holder_check`).
+ */
+export type RoomTicketHolder =
+  | { apiKeyId: string; forCell?: undefined }
+  | { forCell: string; apiKeyId?: undefined };
+
+export type MintRoomTicketInput = {
   userId: string;
   documentId: string;
   access: RoomTicketAccess;
-  /** The connection's key that asked: the socket lives no longer than it. */
-  apiKeyId: string;
   now?: Date;
-}
+} & RoomTicketHolder;
 
 /** Make a ticket. Expired rows are cleared on the way (nothing else does). */
 export async function mintRoomTicket(
   db: Executor,
   input: MintRoomTicketInput
 ): Promise<{ ticket: string; expiresAt: Date }> {
+  if (!input.apiKeyId === !input.forCell) {
+    throw new Error(
+      "A room ticket is held by a connection key or a session's cell, exactly one."
+    );
+  }
   const now = input.now ?? new Date();
   const ticket = `${ROOM_TICKET_PREFIX}${randomBytes(32).toString("base64url")}`;
   const expiresAt = new Date(now.getTime() + ROOM_TICKET_TTL_MS);
@@ -75,7 +88,8 @@ export async function mintRoomTicket(
     userId: input.userId,
     documentId: input.documentId,
     access: input.access,
-    apiKeyId: input.apiKeyId,
+    apiKeyId: input.apiKeyId ?? null,
+    forCell: input.forCell ?? null,
     expiresAt,
   });
   return { ticket, expiresAt };
@@ -117,7 +131,8 @@ export async function peekRoomTicket(
 export interface ClaimedRoomTicket {
   userId: string;
   access: RoomTicketAccess;
-  apiKeyId: string;
+  /** The connection's key; null for a session's ticket (0470). */
+  apiKeyId: string | null;
 }
 
 /**

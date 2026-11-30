@@ -225,13 +225,17 @@ const verifiedTickets = new WeakMap<object, string>();
  * was made) and what the document's own floor allows now: a read ticket never
  * writes, and an edit ticket of a person demoted since is read-only.
  *
+ * `apiKeyId` is the pod app's connection key the socket must end with; null
+ * for a ticket pod admin's signed-in session asked for (0470), whose socket
+ * lives like any Kratos-token socket of `/yjs`.
+ *
  * Exported for `__tests__/yjs-room-auth.test.ts`.
  */
 export async function authorizeTicketRoomAccess(
   roomName: string,
   userId: string,
   ticket: string
-): Promise<{ access: RoomAccess; apiKeyId?: string }> {
+): Promise<{ access: RoomAccess; apiKeyId?: string | null }> {
   const documentId = parseRoomName(roomName);
   if (!documentId || !isUuid(documentId)) return { access: "none" };
   const claimed = await claimRoomTicket(db, ticket, documentId);
@@ -1152,9 +1156,11 @@ export function setupYjsServer(config: YjsServerConfig): YjsServerInstance {
     if (ticket) {
       void authorizeTicketRoomAccess(roomName, userId, ticket)
         .then(({ access, apiKeyId }) => {
-          if (access !== "none" && apiKeyId) {
+          if (access !== "none") {
             data.yjsAccess = access;
-            trackTicketSocket(socket, apiKeyId);
+            // A pod app's socket ends with its connection; a session's
+            // ticket (0470) has no key to sweep.
+            if (apiKeyId) trackTicketSocket(socket, apiKeyId);
             return next();
           }
           console.warn(
