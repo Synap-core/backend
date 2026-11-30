@@ -142,6 +142,8 @@ export interface ResolveAgentGovernanceInput {
   subjectUoValidated?: boolean | null;
   /** Force a proposal even on an otherwise auto-approved write (chat door). Automation omits. */
   forcePropose?: boolean;
+  /** Rung 2.1's words when the force stands for a batch member's reason (`capture.execute`). Automation omits. */
+  forcedForMemberReason?: string;
   /** Rung 2.1 (criteria) — an AI write that CHANGES a focus session's criteria (chat door). Automation omits. */
   criteriaChange?: boolean;
   /** Rung 2.1 (duplicate) — an AI create the duplicate door found a possible twin of. Automation omits. */
@@ -167,6 +169,8 @@ export interface ResolveAgentGovernanceInput {
     humanOnly: boolean;
     outOfTerminal?: boolean;
     atSessionBirth?: boolean;
+    /** Born in this status (create/attach floor), not moved into it. */
+    born?: boolean;
   };
   /**
    * Rung 2.07 — the write links a required field or a default onto a
@@ -2301,6 +2305,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     subjectProfileSlug: input.subjectProfileSlug,
     subjectUoValidated: input.subjectUoValidated,
     forcePropose: input.forcePropose,
+    forcedForMemberReason: input.forcedForMemberReason,
     criteriaChange: input.criteriaChange,
     possibleDuplicate: input.possibleDuplicate,
     lifecycleMove: input.lifecycleMove,
@@ -2651,6 +2656,8 @@ export function reasonToRung(reason: string): string {
       return "human-only-status";
     case PROPOSE_REASON.LIFECYCLE_TERMINAL:
       return "lifecycle-terminal";
+    case PROPOSE_REASON.BORN_FINAL:
+      return "born-final";
     case PROPOSE_REASON.LIFECYCLE_REOPEN:
       return "lifecycle-reopen";
     case PROPOSE_REASON.ADMIN:

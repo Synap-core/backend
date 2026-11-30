@@ -1189,6 +1189,14 @@ export interface PermissionCheckBaseOpts {
    */
   forcePropose?: boolean;
   /**
+   * The reason the ONE resolver gave a MEMBER of this batch, when the caller
+   * forces the batch because that member proposes (`capture.execute`, from
+   * `captureGraphMemberVerdict`). With `forcePropose`, rung 2.1 names it
+   * instead of SCOPE_IDENTITY_CHANGE, so the text capture door files a graph
+   * with the same why the graph door (`submitCaptureGraph`) stores. Words only.
+   */
+  forcedForMemberReason?: string | null;
+  /**
    * The POD files this proposal on its own, not the person it is filed for
    * (code-core F3, 2026-10-24): a `system:<producer>` author stamped as the
    * row's `createdBy` — the machine marker the codebase already reads
@@ -1265,6 +1273,8 @@ export interface PermissionCheckBaseOpts {
     humanOnly: boolean;
     outOfTerminal?: boolean;
     atSessionBirth?: boolean;
+    /** Born in this status (`initialStatusFloor`): `BORN_FINAL`, not `LIFECYCLE_TERMINAL`. */
+    born?: boolean;
   };
   /**
    * An AGENT's write its key's grant does not permit is filed as a PENDING
@@ -1461,6 +1471,7 @@ interface AnonymousPolicyFacts {
         humanOnly: boolean;
         outOfTerminal?: boolean;
         atSessionBirth?: boolean;
+        born?: boolean;
       }
     | undefined;
   /** rung 2.07 — 4d's pod-admin schema-change floor, resolved on the human principal. */
@@ -1606,6 +1617,9 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     // The host step's second pass judges an agent AS its computer; an
     // unattributed key has no agent and runs on no computer.
     hostPass: undefined,
+    // A batch member's reason comes from the AGENT's member verdict
+    // (`capture.execute` asks it only for an attributed agent).
+    forcedForMemberReason: undefined,
   };
   return input;
 }
@@ -2246,6 +2260,9 @@ async function evaluatePermission(
               : null,
         subjectUoValidated,
         forcePropose: effectiveForcePropose,
+        ...(opts.forcedForMemberReason
+          ? { forcedForMemberReason: opts.forcedForMemberReason }
+          : {}),
         criteriaChange: isAgentCriteriaChange,
         possibleDuplicate: isAgentPossibleDuplicate,
         lifecycleMove: opts.lifecycleMove,
