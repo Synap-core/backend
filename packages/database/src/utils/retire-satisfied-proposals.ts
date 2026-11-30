@@ -165,9 +165,7 @@ async function planFor(
           eq(proposals.targetId, t.subjectId),
           isNotNull(proposals.agentUserId),
           sql`COALESCE(${proposals.data}->'data'->>'facetId', ${proposals.data}->>'facetId', '')
-               = COALESCE(${t.facetId ?? null}::text, '')`,
-          sql`COALESCE(${proposals.data}->'data'->>'expectedFrom', ${proposals.data}->>'expectedFrom')
-               IS DISTINCT FROM ${t.to}`
+               = COALESCE(${t.facetId ?? null}::text, '')`
         ),
         ended: { reason: "lifecycle_move" },
         landedBy: t.proposalId ?? null,
