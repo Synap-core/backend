@@ -47,10 +47,12 @@ import {
   isNull,
   like,
   max,
+  min,
   or,
   drizzleSql as sql,
   chatTurns,
   events,
+  focusSessions,
   messages,
   MessageAuthorType,
   proposals,
@@ -71,6 +73,8 @@ export interface LivenessSession {
   channelId: string | null;
   expectedOutputs?: unknown;
   startedAt?: Date | string | null;
+  /** When the row was created; read from the table when a caller omits it. */
+  createdAt?: Date | string | null;
 }
 
 export interface LivenessReader {
@@ -96,6 +100,43 @@ function toTime(value: Date | string | null | undefined): number | null {
   if (!value) return null;
   const t = value instanceof Date ? value.getTime() : new Date(value).getTime();
   return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * How far a session's activity may predate its row's `created_at`. An event
+ * is stamped when it happened, and the work that opens a session can be
+ * recorded under it a few seconds later (team pod, 30 Nov 2026: events at
+ * most 14 s before `created_at`, proposals 40 ms, agent messages never).
+ * `started_at` is no floor: a planned session's moves to its first status
+ * (41 events there predated it).
+ */
+export const SESSION_ACTIVITY_LEAD_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The time floor of the activity reads when the caller gives no `since`: the
+ * earliest `created_at` of the sessions, less {@link SESSION_ACTIVITY_LEAD_MS}.
+ * A constant, so the planner excludes the `events` chunks before it instead of
+ * planning every one. Read from the table only when a row does not carry it.
+ * A session none of whose rows exist has no activity to read: the floor is now.
+ */
+async function activityFloor(
+  sessions: readonly LivenessSession[],
+  ids: readonly string[]
+): Promise<Date> {
+  const carried = sessions.map((s) => toTime(s.createdAt));
+  let earliest: number | null;
+  if (carried.every((t): t is number => t !== null)) {
+    earliest = Math.min(...carried);
+  } else {
+    const [row] = await db
+      .select({ at: min(focusSessions.createdAt) })
+      .from(focusSessions)
+      .where(inArray(focusSessions.id, [...ids]));
+    earliest = toTime(row?.at ?? null);
+  }
+  return new Date(
+    earliest === null ? Date.now() : earliest - SESSION_ACTIVITY_LEAD_MS
+  );
 }
 
 /** The newest owed-slot hand-back on the row — the `asks` source. */
@@ -129,6 +170,13 @@ function newestAsk(session: LivenessSession): number | null {
  * `isSessionWorkingNow` answer is unchanged by it; `lastAt` is then null for
  * a session with no activity since then (an owed slot's hand-back, read off
  * the row, still counts). The running-turn fact is never bounded.
+ *
+ * With no `since`, the events, proposals and agent messages are still read
+ * from a constant floor: the earliest session's creation less
+ * {@link SESSION_ACTIVITY_LEAD_MS} ({@link activityFloor}). `lastAt` is
+ * unchanged by it as long as no activity is recorded under a session more
+ * than that long before the session was created (an import that backdates
+ * events into an existing session would be cut).
  */
 export async function loadSessionLiveness(
   reader: LivenessReader,
@@ -147,6 +195,7 @@ export async function loadSessionLiveness(
   ];
 
   try {
+    const floor = since ?? (await activityFloor(sessions, ids));
     const [turnRows, runningRows, eventRows, proposalRows, noteRows, workRows] =
       await Promise.all([
         channelIds.length
@@ -185,7 +234,7 @@ export async function loadSessionLiveness(
           .where(
             and(
               inArray(events.sessionId, ids),
-              since ? gte(events.timestamp, since) : undefined,
+              gte(events.timestamp, floor),
               like(events.type, "%.completed"),
               // Session-row bookkeeping is not activity; its lifecycle
               // bookends are (the activity read's own exclusion).
@@ -214,12 +263,10 @@ export async function loadSessionLiveness(
           .where(
             and(
               inArray(proposals.sessionId, ids),
-              since
-                ? or(
-                    gte(proposals.createdAt, since),
-                    gte(proposals.reviewedAt, since)
-                  )
-                : undefined,
+              or(
+                gte(proposals.createdAt, floor),
+                gte(proposals.reviewedAt, floor)
+              ),
               proposalUserFloor(reader.userId)
             )
           )
@@ -234,7 +281,7 @@ export async function loadSessionLiveness(
               .where(
                 and(
                   inArray(messages.channelId, channelIds),
-                  since ? gte(messages.timestamp, since) : undefined,
+                  gte(messages.timestamp, floor),
                   eq(messages.authorType, MessageAuthorType.AI_AGENT),
                   isNull(messages.deletedAt)
                 )

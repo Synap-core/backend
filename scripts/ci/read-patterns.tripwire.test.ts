@@ -157,6 +157,35 @@ await db.select().from(events).where(where);`,
       ).toHaveLength(1);
     });
 
+    it("a bound on one branch of a ternary is no bound (the work graph's liveness read)", () => {
+      const read = (bound: string) =>
+        `${IMPORTS}await db.select({ s: events.sessionId }).from(events).where(and(inArray(events.sessionId, ids), ${bound})).groupBy(events.sessionId);`;
+      expect(
+        sitesIn(
+          read("since ? gte(events.timestamp, since) : undefined"),
+          "events-unbounded"
+        )
+      ).toHaveLength(1);
+      expect(
+        sitesIn(
+          read("...(since ? [gte(events.timestamp, since)] : [])"),
+          "events-unbounded"
+        )
+      ).toHaveLength(1);
+      expect(
+        sitesIn(read("gte(events.timestamp, floor)"), "events-unbounded")
+      ).toHaveLength(0);
+      // An optional upper bound beside a constant lower bound is still bounded.
+      expect(
+        sitesIn(
+          read(
+            "gte(events.timestamp, from), until ? lt(events.timestamp, until) : undefined"
+          ),
+          "events-unbounded"
+        )
+      ).toHaveLength(0);
+    });
+
     it("sees an aliased import, a join, the relational API and a plain SQL string", () => {
       expect(
         sitesIn(
