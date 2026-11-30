@@ -24,8 +24,10 @@
  *     A proposal that expects the status just reached stays: it is still
  *     answerable. LEVEL, not edge: the outbox may deliver a move late and out
  *     of order (a retried delivery after a later move), so the move retires
- *     nothing unless the thing (or the facet) is STILL at its `to`; the later
- *     move's own delivery decides. (A `created_at <= recordedAt` bound would
+ *     nothing unless the thing (or the facet) is STILL at its `to`, checked
+ *     inside the one expiring statement (no read-then-write gap); the later
+ *     move's own delivery decides. Each expiry records the move that retired
+ *     it as its transition's `cause` (`proposal.transition.completed`). (A `created_at <= recordedAt` bound would
  *     not do: a proposal filed before an A→B→A bounce is answerable again,
  *     and the late A→B delivery would still expire it.) Only entity
  *     transitions today; a goal's, a session's or a
@@ -42,11 +44,12 @@
  *   - undecided only (pending, or an approval that failed: plan 8032a127 D2),
  *     re-checked at the write, so a row decided meanwhile keeps its decision;
  *   - never a connected plan that PARTLY applied (`NOT_PARTLY_APPLIED`);
- *   - never what a PERSON touched: a row a person commented on or revised
- *     (`proposals.comments`, a `revision_history` entry its own agent did
- *     not make, read off `actingAgentUserId`) stays for that person to decide
- *     (Renovate's rule: never close what a person edited). Read off the row
- *     itself: no events read;
+ *   - never what a PERSON revised: a row with a `revision_history` entry its
+ *     own agent did not make (read off `actingAgentUserId`) stays for that
+ *     person to decide (Renovate's rule: never close what a person edited).
+ *     A row with a reviewer note (`proposals.comments`) stays too, but today
+ *     that note is written only once an approval succeeded, so an undecided
+ *     row never has one. Read off the row itself: no events read;
  *   - never the proposal that made the fact land (`landedByProposalId`, or the
  *     move's own `proposalId`): an approval replay moves the thing while its
  *     proposal is still pending;
@@ -67,7 +70,10 @@ import {
   type SQL,
 } from "drizzle-orm";
 import type { ProposalEndReason } from "@synap-core/types/proposals/ended";
-import type { TransitionSubjectType } from "@synap-core/types/lifecycle";
+import type {
+  TransitionCause,
+  TransitionSubjectType,
+} from "@synap-core/types/lifecycle";
 import { db } from "../client-pg.js";
 import { entities } from "../schema/entities.js";
 import { entityFacets } from "../schema/entity-facets.js";
@@ -78,7 +84,6 @@ import {
   NOT_PARTLY_APPLIED,
   transitionProposal,
   UNDECIDED_PROPOSAL_STATUSES,
-  type ProposalStatusWriter,
 } from "./proposal-transition.js";
 import { stableStringify } from "./stable-stringify.js";
 
@@ -99,6 +104,10 @@ export type SatisfyingFact =
         to: string;
         /** The proposal whose approval made this move, when one did. */
         proposalId?: string | null;
+        /** The move's transition: recorded as the expiry's `cause`. */
+        transitionId?: string | null;
+        /** What caused the move, when something did (its chain goes on). */
+        cause?: TransitionCause | null;
       };
     }
   | {
@@ -140,6 +149,8 @@ interface RetirePlan {
   ended: { reason: ProposalEndReason; landedEntityId?: string };
   /** The proposal that made the fact land: never retired by it. */
   landedBy: string | null;
+  /** The move that retired them, recorded on each expiry's transition. */
+  cause?: TransitionCause;
 }
 
 /** Expire the undecided proposals `fact` satisfied or made impossible; their ids. */
@@ -149,24 +160,22 @@ export async function retireProposalsSatisfiedBy(
 ): Promise<string[]> {
   const plan = await planFor(fact, executor);
   if (!plan) return [];
-  const expired = await transitionProposal(
-    executor as unknown as ProposalStatusWriter,
-    {
-      to: ProposalStatus.EXPIRED,
-      from: UNDECIDED_PROPOSAL_STATUSES,
-      ended: plan.ended,
-      set: {
-        ...endedByNoPersonSet(),
-        updatedAt: new Date(),
-      },
-      where: and(
-        plan.where,
-        NOT_PARTLY_APPLIED,
-        NOT_TOUCHED_BY_A_PERSON,
-        ...(plan.landedBy ? [ne(proposals.id, plan.landedBy)] : [])
-      ),
-    }
-  ).returning({ id: proposals.id });
+  const expired = await transitionProposal(executor, {
+    to: ProposalStatus.EXPIRED,
+    from: UNDECIDED_PROPOSAL_STATUSES,
+    ended: plan.ended,
+    cause: plan.cause ?? null,
+    set: {
+      ...endedByNoPersonSet(),
+      updatedAt: new Date(),
+    },
+    where: and(
+      plan.where,
+      NOT_PARTLY_APPLIED,
+      NOT_TOUCHED_BY_A_PERSON,
+      ...(plan.landedBy ? [ne(proposals.id, plan.landedBy)] : [])
+    ),
+  }).returning({ id: proposals.id });
   return expired.map((row) => row.id);
 }
 
@@ -179,10 +188,12 @@ async function planFor(
       const t = fact.transition;
       // Only an entity's move has a retire rule today (see the header).
       if (t.subjectType !== "entity") return null;
-      // A late delivery of a move the thing has since left retires nothing.
-      if ((await currentStatus(t, executor)) !== t.to) return null;
       return {
         where: and(
+          // A late delivery of a move the thing has since left retires
+          // nothing: checked IN the write, so a move committed between a
+          // separate read and the write cannot slip past it.
+          stillHolds(t),
           eq(proposals.targetType, "entity"),
           eq(proposals.proposalType, "transition"),
           eq(proposals.targetId, t.subjectId),
@@ -194,6 +205,15 @@ async function planFor(
         ),
         ended: { reason: "lifecycle_move" },
         landedBy: t.proposalId ?? null,
+        ...(t.transitionId
+          ? {
+              cause: {
+                transitionId: t.transitionId,
+                chainId: t.cause?.chainId ?? t.transitionId,
+                depth: (t.cause?.depth ?? 0) + 1,
+              },
+            }
+          : {}),
       };
     }
     case "record_landed": {
@@ -220,31 +240,25 @@ async function planFor(
 }
 
 /**
- * The status the moved thing holds NOW: the facet's for a role's move, the
- * entity's for its kind's; undefined when it is gone.
+ * The moved thing STILL holds the move's `to` (the facet's status for a
+ * role's move, the entity's for its kind's; a thing that is gone holds
+ * nothing): an EXISTS evaluated in the expiring statement itself.
  */
-async function currentStatus(
-  t: Extract<SatisfyingFact, { kind: "status_move" }>["transition"],
-  executor: Executor
-): Promise<string | null | undefined> {
-  const [row] = t.facetId
-    ? await executor
-        .select({ status: entityFacets.status })
-        .from(entityFacets)
-        .where(
-          and(
-            eq(entityFacets.id, t.facetId),
-            eq(entityFacets.entityId, t.subjectId),
-            isNull(entityFacets.deletedAt)
-          )
-        )
-        .limit(1)
-    : await executor
-        .select({ status: entities.status })
-        .from(entities)
-        .where(and(eq(entities.id, t.subjectId), isNull(entities.deletedAt)))
-        .limit(1);
-  return row ? row.status : undefined;
+function stillHolds(
+  t: Extract<SatisfyingFact, { kind: "status_move" }>["transition"]
+): SQL {
+  return t.facetId
+    ? sql`EXISTS (SELECT 1 FROM ${entityFacets} WHERE ${and(
+        eq(entityFacets.id, t.facetId),
+        eq(entityFacets.entityId, t.subjectId),
+        isNull(entityFacets.deletedAt),
+        eq(entityFacets.status, t.to)
+      )})`
+    : sql`EXISTS (SELECT 1 FROM ${entities} WHERE ${and(
+        eq(entities.id, t.subjectId),
+        isNull(entities.deletedAt),
+        eq(entities.status, t.to)
+      )})`;
 }
 
 /**
