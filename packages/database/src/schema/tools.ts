@@ -40,10 +40,13 @@ export type ToolExecutorRef = "is-agent" | "external-agent" | "hybrid";
  *                `entity(subjectId) --provides_credential--> secret` link.
  * Dynamic bindings let ONE tool ("Email", "LinkedIn") run against many accounts.
  */
-// The ONE list lives in @synap-core/types/capability-manifest (TOOL_AUTH_BINDINGS):
-// the column, the install check and the capability manifest read it. Declared
-// here (not re-exported) so @synap-core/api-types keeps exporting the name.
-export type ToolAuthBinding = (typeof TOOL_AUTH_BINDINGS)[number];
+// The ONE list is TOOL_AUTH_BINDINGS (@synap-core/types/capability-manifest):
+// the column, the install check and the capability manifest read it. This
+// union is spelled out so @synap-core/api-types keeps exporting the name (an
+// alias derived from the const is inlined away by its bundler); the column's
+// `satisfies` below fails the build if the list gains a value it lacks.
+export type ToolAuthBinding =
+  "static" | "per_user" | "per_agent" | "per_entity";
 
 /**
  * The CLOSED vocabulary of abstract intents — the ROUTING axis over the verb
@@ -144,7 +147,9 @@ export const tools = pgTable(
      * credential is resolved per principal at execution. */
     credentialRef: text("credential_ref"),
     /** How the credential is resolved at execution — see ToolAuthBinding. */
-    authBinding: text("auth_binding", { enum: TOOL_AUTH_BINDINGS })
+    authBinding: text("auth_binding", {
+      enum: TOOL_AUTH_BINDINGS satisfies readonly ToolAuthBinding[],
+    })
       .$type<ToolAuthBinding>()
       .notNull()
       .default("static"),
