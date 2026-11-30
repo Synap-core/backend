@@ -17255,6 +17255,19 @@
                               "additionalProperties": {}
                             },
                             "credentialRef": { "type": "string" },
+                            "authBinding": {
+                              "type": "string",
+                              "enum": [
+                                "static",
+                                "per_user",
+                                "per_agent",
+                                "per_entity"
+                              ]
+                            },
+                            "scopes": {
+                              "type": "array",
+                              "items": { "type": "string", "minLength": 1 }
+                            },
                             "executor": {
                               "type": "string",
                               "enum": ["is-agent", "external-agent", "hybrid"]
