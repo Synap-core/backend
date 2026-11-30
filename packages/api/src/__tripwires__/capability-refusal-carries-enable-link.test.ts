@@ -333,11 +333,13 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
     expect(kinds![1]).toContain('"capability"');
   });
 
-  it("the link says which client can do the fix: connect → desktop, the rest → web", () => {
-    // Connecting an account has no web flow (pod-admin has no Connect
-    // frontend); turning verbs on does. A refusal that sends a phone-only human
-    // to the web for a connect, or a desktop-less one away from the web page
-    // that could enable it, names the wrong door.
+  it("the link says which client can do the fix: a provider account's connect → web, another credential's → desktop", () => {
+    // Connecting a provider (OAuth) account is on the web since lane A3
+    // (30 Nov 2026): pod-admin's capability page starts it through
+    // `connectors.session`. Until then this said "desktop", and a phone-only
+    // human was told to find a computer for a step the pod's own website now
+    // does. A credential that is not a provider account (a vault key) is
+    // still connected in the app: that page hands it over ("Connect in app").
     const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     const connection = {
       required: true,
@@ -347,7 +349,7 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
     } as const;
     expect(
       capabilityNextAction("needs_connection", "X", connection, id).opensIn
-    ).toBe("desktop");
+    ).toBe("web");
     expect(
       capabilityNextAction(
         "needs_connection",
@@ -358,6 +360,17 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
         },
         id
       ).opensIn
+    ).toBe("web");
+    expect(
+      capabilityNextAction(
+        "needs_connection",
+        "X",
+        { required: true, kind: "vault", state: "missing" },
+        id
+      ).opensIn
+    ).toBe("desktop");
+    expect(
+      capabilityNextAction("needs_connection", "X", undefined, id).opensIn
     ).toBe("desktop");
     for (const status of ["connected", "draft", "partial"] as const) {
       const action = capabilityNextAction(status, "X", undefined, id);
@@ -371,6 +384,33 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
     expect(
       capabilityNextAction("draft", "X", undefined, null).opensIn
     ).toBeUndefined();
+  });
+
+  it("a `web` claim for CONNECT is backed by the web page's connect door", () => {
+    // `opensIn: "web"` on a connect is only true while pod-admin's capability
+    // page (where `/open/capability/<id>` lands a human) starts the connect
+    // itself. Parsed (pod-admin is not importable here). It does NOT prove the
+    // door is drawn for every state: the page's own component test does.
+    const page = readFileSync(
+      join(
+        API_SRC,
+        "../../../apps/pod-admin/app/_lib/object/views/capability-object.tsx"
+      ),
+      "utf-8"
+    );
+    expect(page, "the capability page uses the connect door").toMatch(
+      /\buseProviderConnect\(/
+    );
+    const door = readFileSync(
+      join(
+        API_SRC,
+        "../../../apps/pod-admin/app/_lib/connect/provider-connect.tsx"
+      ),
+      "utf-8"
+    );
+    // The same session door every client starts a connect through.
+    expect(door).toMatch(/connectors\.session\.useMutation\(/);
+    expect(door).toMatch(/connectors\.disconnect\.useMutation\(/);
   });
 
   it("a `web` claim is backed by a web host for the capability kind", () => {
