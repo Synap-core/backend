@@ -416,6 +416,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Any entity create/update (applied, never proposed): copy the external
       // images it names into the pod — off the request path.
       api.registerEntityMediaCopyReactor();
+      // Every transition, from every writer (a person, an agent, an automation,
+      // a hold resume, a reaction): the undecided proposals the move made moot
+      // are retired with their reason (`retire-satisfied-reactor.ts`).
+      api.registerRetireSatisfiedProposalsReactor();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its

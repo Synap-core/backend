@@ -22,7 +22,7 @@ import {
   resolveMaterializedEntityHomeWorkspaceId,
   isDomainHomeWorkspace,
   DOMAIN_INTO_NON_DOMAIN_HOME_MESSAGE,
-  expirePendingCreatesOfLandedRecord,
+  retireProposalsSatisfiedBy,
   transitionProposal,
 } from "@synap/database";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
@@ -583,8 +583,9 @@ export function registerEntityExecutors(): void {
       // approval already landed.
       if (createdEntity?.id) {
         try {
-          const expired = await expirePendingCreatesOfLandedRecord(
+          const expired = await retireProposalsSatisfiedBy(
             {
+              kind: "record_landed",
               record: innerData,
               entityId: createdEntity.id,
               ownerUserId: proposal.subjectUserId ?? userId,

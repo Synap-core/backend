@@ -1,5 +1,6 @@
 /**
- * An agent already ON a session EXPIRES the pending hand-offs of it to that
+ * An agent already ON a session (`retireProposalsSatisfiedBy`, fact
+ * `agent_attached`) EXPIRES the pending hand-offs of it to that
  * session (ticket 5de7efaa: proposal 98c943af stayed pending after the person
  * attached the agent directly).
  *
@@ -18,7 +19,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { makeLifecyclePglite } from "../services/lifecycle/__tests__/lifecycle-pglite.js";
-import { expirePendingHandOffsOfAttachedAgent } from "./expire-pending-hand-offs.js";
+import { retireProposalsSatisfiedBy } from "./retire-satisfied-proposals.js";
 
 let h: Awaited<ReturnType<typeof makeLifecyclePglite>>;
 
@@ -66,7 +67,7 @@ const row = async (id: string) =>
     )
   ).rows[0]!;
 
-describe("expirePendingHandOffsOfAttachedAgent", () => {
+describe("retireProposalsSatisfiedBy: agent_attached", () => {
   it("expires only the pending hand-offs of that agent to that session", async () => {
     const handOff = await file();
     const otherAgent = await file({ agent: "agent-c" });
@@ -74,8 +75,8 @@ describe("expirePendingHandOffsOfAttachedAgent", () => {
     const decided = await file({ status: "rejected" });
     const update = await file({ type: "update" });
 
-    const expired = await expirePendingHandOffsOfAttachedAgent(
-      { sessionId: SESSION, agentId: AGENT },
+    const expired = await retireProposalsSatisfiedBy(
+      { kind: "agent_attached", sessionId: SESSION, agentId: AGENT },
       db
     );
 
@@ -100,8 +101,8 @@ describe("expirePendingHandOffsOfAttachedAgent", () => {
       status: "approval_failed",
     });
     const approved = await file({ session: "session-4", status: "approved" });
-    const expired = await expirePendingHandOffsOfAttachedAgent(
-      { sessionId: "session-4", agentId: AGENT },
+    const expired = await retireProposalsSatisfiedBy(
+      { kind: "agent_attached", sessionId: "session-4", agentId: AGENT },
       db
     );
     expect(expired).toEqual([failed]);
@@ -112,8 +113,13 @@ describe("expirePendingHandOffsOfAttachedAgent", () => {
   it("never expires the hand-off being approved, named by id", async () => {
     const approving = await file({ session: "session-3" });
     const twin = await file({ session: "session-3" });
-    const expired = await expirePendingHandOffsOfAttachedAgent(
-      { sessionId: "session-3", agentId: AGENT, landedByProposalId: approving },
+    const expired = await retireProposalsSatisfiedBy(
+      {
+        kind: "agent_attached",
+        sessionId: "session-3",
+        agentId: AGENT,
+        landedByProposalId: approving,
+      },
       db
     );
     expect(expired).toEqual([twin]);

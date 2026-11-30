@@ -314,9 +314,6 @@
         "count": 2,
         "reason": "the proposal repository's list reads: callers may need the whole value; review each caller"
       },
-      "packages/database/src/utils/expire-pending-creates.ts": {
-        "count": 1
-      },
       "packages/database/src/utils/insert-pending-proposal.ts": {
         "count": 1
       },
