@@ -613,7 +613,10 @@ test("liveCompareOf: notLive only when the compare listed EVERY commit the live 
   // complete: every commit listed, kept as lowercase 12-character prefixes
   assert.deepEqual(liveCompareOf(2, [sha(1), sha(2)]), {
     behindBy: 2,
-    notLive: [sha(1).slice(0, 12).toLowerCase(), sha(2).slice(0, 12).toLowerCase()],
+    notLive: [
+      sha(1).slice(0, 12).toLowerCase(),
+      sha(2).slice(0, 12).toLowerCase(),
+    ],
   });
   // up to date: an empty list is a complete list (nothing missing)
   assert.deepEqual(liveCompareOf(0, []), { behindBy: 0, notLive: [] });

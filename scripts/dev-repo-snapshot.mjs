@@ -761,10 +761,17 @@ const NOT_LIVE_SHA_LEN = 12;
  */
 export function liveCompareOf(aheadBy, shas) {
   if (!Number.isInteger(aheadBy) || aheadBy < 0) return { behindBy: null };
-  const complete = Array.isArray(shas) && shas.length === aheadBy && aheadBy <= NOT_LIVE_MAX;
+  const complete =
+    Array.isArray(shas) && shas.length === aheadBy && aheadBy <= NOT_LIVE_MAX;
   return {
     behindBy: aheadBy,
-    ...(complete ? { notLive: shas.map((x) => String(x).slice(0, NOT_LIVE_SHA_LEN).toLowerCase()) } : {}),
+    ...(complete
+      ? {
+          notLive: shas.map((x) =>
+            String(x).slice(0, NOT_LIVE_SHA_LEN).toLowerCase()
+          ),
+        }
+      : {}),
   };
 }
 
@@ -789,7 +796,12 @@ async function compareWithMain(repo, liveSha) {
       );
       aheadBy = Number(out.ahead_by);
       shas.push(...(out.commits ?? []));
-      if (!Number.isFinite(aheadBy) || shas.length >= aheadBy || (out.commits ?? []).length < 100) break;
+      if (
+        !Number.isFinite(aheadBy) ||
+        shas.length >= aheadBy ||
+        (out.commits ?? []).length < 100
+      )
+        break;
     }
     return liveCompareOf(aheadBy, shas);
   } catch {
