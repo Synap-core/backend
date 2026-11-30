@@ -61,7 +61,10 @@ describe("criteriaDiffer", () => {
 
   it("a stored list the write schema refuses is compared raw: any rewrite is a change (fail-closed)", () => {
     const malformed = [{ ...STORED[1], unknownField: true }];
+    // Its own clean rewrite: rules out reading it tolerantly (field dropped).
     expect(criteriaDiffer(malformed, parsed([STORED[1]]))).toBe(true);
+    // An empty list: rules out reading an unparsable list as no criteria.
+    expect(criteriaDiffer(malformed, [])).toBe(true);
   });
 
   it("no stored list at all is a change", () => {

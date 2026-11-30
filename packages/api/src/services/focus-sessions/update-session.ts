@@ -2430,6 +2430,13 @@ async function updateSplittingCriteria(
   params: UpdateFocusSessionParams & { criteria: SessionCriterion[] }
 ): Promise<UpdateFocusSessionResult> {
   const rest = await updateFocusSession({ ...params, criteria: undefined });
+  // A refusal says the criteria change sent with it was not filed either.
+  if (rest.status === "denied") {
+    return {
+      ...rest,
+      reason: `${rest.reason.replace(/[.\s]*$/, ".")} The criteria change sent with it was not filed either.`,
+    };
+  }
   if (rest.status !== "updated" && rest.status !== "proposed") return rest;
   let filed: UpdateFocusSessionResult;
   try {

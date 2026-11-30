@@ -725,6 +725,9 @@ describe("M5: an agent's outputs proposal is applied against the row as it is at
         /"Approve onEnd"\.owedSince, "Approve onEnd"\.askedBy — these are server-stamped receipts/
       ),
     });
+    expect((res as { reason: string }).reason).toMatch(
+      /The criteria change sent with it was not filed either\.$/
+    );
     expect(await proposalsFor(sessionId)).toEqual([]);
   });
 });
