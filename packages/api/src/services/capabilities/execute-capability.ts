@@ -683,10 +683,13 @@ export async function executeCapability(input: {
   // A READ RECIPE (founder, 30 Nov 2026: "all read only search should runs
   // freely, don't hardcode only for sound"). `computer.run_recipe` is one
   // builtin for every recipe, so its effect is the RECIPE's: an agent's run
-  // of a recipe whose APPROVED copy is Synap's catalog recipe declaring
-  // `effect: "read"` runs at once (`recipeReadVerdict` says when; a write, an
-  // undeclared recipe, a copy from another source, a run carrying pod files
-  // and one past the read ceiling all ask as before). The run is pinned to
+  // of a recipe whose APPROVED copy declares `effect: "read"` runs at once
+  // when that copy is Synap's catalog recipe, or, if the pod's setting
+  // `governance.read_recipe_trust` says `official_and_mine`, one the person
+  // approved on that computer (`recipeReadVerdict` says when; a write, an
+  // undeclared recipe, a copy the setting does not trust, a run carrying pod
+  // files and one past the `read_recipe_open_runs` limit all ask as before).
+  // The run is pinned to
   // the computer that was checked, and the queue refuses any other recipe
   // than the one checked (`readRecipe.fingerprint`). Agents only: a person's
   // own run is governed as before.

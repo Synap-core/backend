@@ -48,7 +48,9 @@ export type RecipeParamType = (typeof RECIPE_PARAM_TYPES)[number];
  *           so every recipe written before this field asks as before.
  *
  * A declaration, not a proof: the runner does not confine a `read` recipe
- * yet. Who may declare it is the pod's rule (Synap's own catalog only, today).
+ * yet. Who may declare it is the pod's rule: Synap's own catalog, and the
+ * person's approved recipes when the pod's `governance.read_recipe_trust`
+ * setting says so.
  */
 export const RECIPE_EFFECTS = ["read", "write"] as const;
 export type RecipeEffect = (typeof RECIPE_EFFECTS)[number];

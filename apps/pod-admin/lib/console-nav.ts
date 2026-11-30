@@ -269,7 +269,7 @@ export const CONSOLE_NAV = [
         // › Approvals), reached from its header, never listed in the nav.
         id: "writeLimits",
         href: "/approvals/limits",
-        label: "Daily write limits",
+        label: "Limits",
         icon: "Gauge",
         within: "approvals",
         audience: "admin",
