@@ -41111,7 +41111,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				configured?: boolean;
 				connectorLimit: number;
-				nangoError?: undefined;
 				nangoStatus: "ok";
 				providers: ({
 					connected: boolean;
