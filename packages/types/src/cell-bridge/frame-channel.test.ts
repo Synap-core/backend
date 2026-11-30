@@ -271,7 +271,7 @@ describe("resetFrameChannel: a new srcdoc in the same iframe", () => {
 function runFrame(
   scripts: string[],
   makeHost: MakeHost,
-  opts: { hostDown?: boolean; realTimers?: boolean } = {}
+  opts: { hostDown?: boolean; realTimers?: boolean; firefox?: boolean } = {}
 ) {
   // A host that has not started listening: what the page posts is lost, as a
   // real `window.parent.postMessage` to a window with no listener is.
@@ -307,6 +307,12 @@ function runFrame(
       _type: string,
       init: { data: unknown; origin: string; source: unknown }
     ) {
+      // Firefox: a cross-origin window is not a valid `source` (TypeError).
+      if (opts.firefox && init.source) {
+        throw new TypeError(
+          "MessageEvent constructor: 'source' member of MessageEventInit is not an object."
+        );
+      }
       this.data = init.data;
       this.origin = init.origin;
       this.source = init.source;
@@ -330,6 +336,9 @@ function runFrame(
     parent,
     MessageChannel: FakeChannel,
     MessageEvent: FakeMessageEvent,
+    Event: class {
+      constructor(public type: string) {}
+    },
     setTimeout: opts.realTimers
       ? (fn: () => void, ms?: number) => globalThis.setTimeout(fn, ms)
       : (fn: () => void) => timers.push(fn),
@@ -494,5 +503,16 @@ describe("a host that is late, or a document that is reloaded: every read gets a
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("a browser that refuses a window as a MessageEvent source (Firefox) still gets its answers", async () => {
+    const { win } = runFrame(
+      [CELL_FRAME_CHANNEL_SCRIPT, CELL_BRIDGE_SDK],
+      HOSTS[0]![1],
+      { firefox: true }
+    );
+    await expect(synapOf(win).query("entities.list")).resolves.toEqual({
+      items: ["one"],
+    });
   });
 });
