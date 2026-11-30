@@ -81,8 +81,7 @@ export async function mintRoomTicket(
   input: MintRoomTicketInput
 ): Promise<{ ticket: string; expiresAt: Date }> {
   const byKey = !!input.apiKeyId && !input.forCell && !input.session;
-  const bySession =
-    !input.apiKeyId && !!input.forCell && !!input.session?.id;
+  const bySession = !input.apiKeyId && !!input.forCell && !!input.session?.id;
   if (byKey === bySession) {
     throw new Error(
       "A room ticket is held by a connection key or a session's cell, exactly one."
@@ -315,7 +314,8 @@ export async function liveSessionTickets(
   const access = new Map<string, boolean>();
   for (const h of holders) {
     if (h.expiresAt && h.expiresAt.getTime() <= now.getTime()) continue;
-    if (!access.has(h.userId)) access.set(h.userId, await holdsAccess(h.userId));
+    if (!access.has(h.userId))
+      access.set(h.userId, await holdsAccess(h.userId));
     if (access.get(h.userId)) live.add(h.sessionId);
   }
   return live;

@@ -221,20 +221,19 @@ beforeAll(async () => {
   );
   // Each row's code is its definition cell's, except the market package's
   // (no such bundle cell) and the hijacked one (a package re-installed it).
-  const rows: Array<[string, string | null, boolean, string | null, string]> =
-    [
-      [CELL, null, true, ROOM, "installed"],
-      [UNDECLARED, null, true, null, "installed"],
-      [RETIRED, null, false, ROOM, "installed"],
-      [SPACED, WS, true, ROOM, "installed"],
-      [DEMOTED, null, true, ROOM, "generated"],
-      [MARKET, null, true, ROOM, "installed"],
-      [HIJACKED, null, true, ROOM, "installed"],
-      [OLD, null, true, ROOM, "installed"],
-      [UNDECLARED_IN_BUNDLE, null, true, ROOM, "installed"],
-      [COMMUNITY, null, true, ROOM, "installed"],
-      [LOOSE, null, true, ROOM, "installed"],
-    ];
+  const rows: Array<[string, string | null, boolean, string | null, string]> = [
+    [CELL, null, true, ROOM, "installed"],
+    [UNDECLARED, null, true, null, "installed"],
+    [RETIRED, null, false, ROOM, "installed"],
+    [SPACED, WS, true, ROOM, "installed"],
+    [DEMOTED, null, true, ROOM, "generated"],
+    [MARKET, null, true, ROOM, "installed"],
+    [HIJACKED, null, true, ROOM, "installed"],
+    [OLD, null, true, ROOM, "installed"],
+    [UNDECLARED_IN_BUNDLE, null, true, ROOM, "installed"],
+    [COMMUNITY, null, true, ROOM, "installed"],
+    [LOOSE, null, true, ROOM, "installed"],
+  ];
   for (const [typeKey, workspaceId, active, writes, trust] of rows) {
     const key = typeKey.split(":")[2]!;
     const code =
@@ -265,13 +264,13 @@ describe("realtime.roomTicket: a session's ticket to ONE document's room", () =>
     const db = h.db as never;
     // Another document: refused, and the ticket still opens its own.
     await expect(claimRoomTicket(db, out.ticket, DOC_B)).resolves.toBeNull();
-    await expect(
-      claimRoomTicket(db, out.ticket, DOC_A)
-    ).resolves.toMatchObject({
-      userId: EDITOR,
-      access: "edit",
-      apiKeyId: null,
-    });
+    await expect(claimRoomTicket(db, out.ticket, DOC_A)).resolves.toMatchObject(
+      {
+        userId: EDITOR,
+        access: "edit",
+        apiKeyId: null,
+      }
+    );
     // Replayed: refused.
     await expect(claimRoomTicket(db, out.ticket, DOC_A)).resolves.toBeNull();
   });

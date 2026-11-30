@@ -626,9 +626,7 @@ describe("a signed-in session's room ticket (0470) opens one room, once", () => 
     expect(trackedTicketConnections()).toContain("session:ks-removed");
     // Removed from the pod: the next sweep drops it.
     mocks.podAccess = new Set();
-    await expect(sweepTicketSockets()).resolves.toEqual([
-      "session:ks-removed",
-    ]);
+    await expect(sweepTicketSockets()).resolves.toEqual(["session:ks-removed"]);
     expect(socket.disconnect).toHaveBeenCalledWith(true);
     expect(trackedTicketConnections()).not.toContain("session:ks-removed");
   });
