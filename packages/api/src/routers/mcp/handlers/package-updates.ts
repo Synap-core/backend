@@ -30,7 +30,7 @@ const text = (v: string | undefined): string | undefined =>
 const refused = (code: string, error: string, extra?: object) =>
   ok({ status: "refused", code, error, ...extra });
 
-export const packageUpdateHandlers: McpHandlerMap = {
+export const packageUpdateHandlers = {
   synap_apply_package_update: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
     const slug = text(ctx.args.slug);
@@ -127,4 +127,4 @@ export const packageUpdateHandlers: McpHandlerMap = {
       });
     }
   },
-};
+} satisfies McpHandlerMap;

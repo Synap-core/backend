@@ -3402,7 +3402,7 @@
             }
           },
           "playbookId": {
-            "description": "Optional: only runs of this playbook DEFINITION. The default leaves out the runs an automation started; kind 'run' or 'all' includes them.",
+            "description": "Optional: only runs of this playbook DEFINITION, automation-started runs included.",
             "type": "string"
           },
           "automationId": {
@@ -7502,8 +7502,8 @@
             "description": "Optional: the space you mean; refused if the package is not updated there."
           },
           "sessionId": {
-            "type": "string",
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
           }
         },
         "required": ["slug"]
@@ -8639,7 +8639,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "What can do this, what already says how, and where does it belong? ONE call searches runnable verbs (with argument schemas), the intent axis, playbooks, spaces (with the kinds to write there) and every object you can open by its words: skills and rules (`ref` for synap_load_skill), automations, sessions, goals, projects, views, documents (by title). Each object row has an `open` link. An absent block was not searched; `matches: []` = searched, nothing fit; `error` = that read failed. Matching is lexical, so a miss is never proof of absence: read `coverage`, and `noConfidentMatch` for the escalation ladder. Run a hit with synap_run_capability (verbId) or synap_start_session (templateId = playbook id, launch: true).",
+      "description": "What can do this, what already says how, and where does it belong? ONE call searches runnable verbs (with argument schemas), the intent axis, playbooks, spaces (with the kinds to write there) and every object you can open by its words: skills and rules (`ref` for synap_load_skill), automations, sessions, goals, projects, views, documents, entities (by title). Each object row has an `open` link. An absent block was not searched; `matches: []` = searched, nothing fit; `error` = that read failed. Matching is lexical, so a miss is never proof of absence: read `coverage`, and `noConfidentMatch` for the escalation ladder. Run a hit with synap_run_capability (verbId) or synap_start_session (templateId = playbook id, launch: true).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8667,7 +8667,8 @@
                 "goals",
                 "projects",
                 "views",
-                "documents"
+                "documents",
+                "entities"
               ]
             }
           },
@@ -8779,8 +8780,8 @@
             "description": "Why you need it, one line in the person's language: shown on the request."
           },
           "sessionId": {
-            "type": "string",
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
           }
         },
         "required": ["permissions"]
@@ -10395,6 +10396,9 @@
     "synap_update_workspace": {
       "group": "spaces"
     },
+    "synap_apply_package_update": {
+      "group": "spaces"
+    },
     "synap_set_start_page": {
       "group": "build"
     },
@@ -10468,6 +10472,9 @@
     },
     "synap_list_installations": {
       "group": "capabilities"
+    },
+    "synap_request_access": {
+      "group": "governance"
     },
     "synap_request_installation": {
       "group": "capabilities"

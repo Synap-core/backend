@@ -15,7 +15,7 @@ import { fileAccessRequest } from "../../../services/access-requests/refusals.js
 import { accessRequestReviewUrl } from "../../../utils/pod-admin-origin.js";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
 
-export const accessHandlers: McpHandlerMap = {
+export const accessHandlers = {
   synap_request_access: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
     // The input holds the shape; an empty list is still a refusal in words.
@@ -59,4 +59,4 @@ export const accessHandlers: McpHandlerMap = {
         "Filed. The person allows it with one approval and this same key gets it. Go on with other work meanwhile.",
     });
   },
-};
+} satisfies McpHandlerMap;
