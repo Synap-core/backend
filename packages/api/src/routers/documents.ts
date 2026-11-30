@@ -18,6 +18,7 @@ import {
   workspaceProcedure,
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
+import { documentsAdminListPages } from "./documents-admin-pages.js";
 import { storage } from "@synap/storage";
 import {
   db,
@@ -994,6 +995,9 @@ export const documentsRouter = router({
         content,
       };
     }),
+
+  /** Pod admin › Display › Pages: HTML pages and attached documents. */
+  adminListPages: documentsAdminListPages,
 
   /**
    * Pod-admin document listing across all workspaces.

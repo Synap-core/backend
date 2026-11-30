@@ -1,0 +1,143 @@
+/**
+ * `documents.adminListPages` — every page of the pod, for a pod admin (pod
+ * admin › Display › Pages): the HTML artifacts (`documents.type = 'html'`)
+ * and every document attached to an object as a surface (a `links` edge
+ * `<anchor> --attaches--> document`, `services/surfaces/attach.ts`).
+ *
+ * WHY a pod-admin door: `documents.list` is the caller's own floor, and
+ * `documents.listGlobal` (pod admin) is the markdown file browser: no type
+ * filter, no surface use, no paging. Same rule as `views.adminList`:
+ * `podAdminProcedure`, read-only, lean rows (no content, no storage keys),
+ * paged (offset, at most 100 rows); the page and its total run together, then
+ * ONE grouped read counts the objects each page of rows is attached to
+ * (bounded by the page, never one query per row).
+ *
+ * The attached ids are read as a subquery cast on the VALUE side
+ * (`uuidFromTextSql(to_id)`), so `documents.id` keeps its primary key index.
+ */
+
+import { z } from "zod";
+import {
+  db,
+  and,
+  or,
+  eq,
+  desc,
+  ilike,
+  inArray,
+  isNull,
+  drizzleSql,
+  documents,
+  links,
+  workspaces,
+  uuidFromTextSql,
+  type SQL,
+} from "@synap/database";
+import { podAdminProcedure } from "../trpc.js";
+import { escapeLikePattern } from "../utils/like-pattern.js";
+
+export const DOCUMENTS_ADMIN_PAGES_MAX_LIMIT = 100;
+
+/** What a page is to the pod: an HTML page, a surface on objects, or both. */
+export const ADMIN_PAGE_KINDS = ["html", "surface"] as const;
+
+export const documentsAdminListPagesInput = z.object({
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(DOCUMENTS_ADMIN_PAGES_MAX_LIMIT)
+    .default(50),
+  offset: z.number().int().min(0).max(100_000).default(0),
+  /** Words in the document's title. */
+  search: z.string().trim().max(200).optional(),
+  /** `html` = HTML pages only; `surface` = attached to an object. */
+  shownAs: z.enum(ADMIN_PAGE_KINDS).optional(),
+  /** One space; `null` = pod-wide documents (no space). Omitted = all. */
+  workspaceId: z.string().uuid().nullable().optional(),
+});
+
+export type DocumentsAdminListPagesInput = z.input<
+  typeof documentsAdminListPagesInput
+>;
+
+const attachedDocumentIds = () =>
+  db
+    .select({ id: uuidFromTextSql(drizzleSql`${links.toId}`) })
+    .from(links)
+    .where(and(eq(links.linkType, "attaches"), eq(links.toType, "document")));
+
+export const documentsAdminListPages = podAdminProcedure
+  .input(documentsAdminListPagesInput)
+  .query(async ({ input }) => {
+    const isHtml = eq(documents.type, "html");
+    const isAttached = inArray(documents.id, attachedDocumentIds());
+    const where: SQL[] = [isNull(documents.deletedAt)];
+    where.push(
+      input.shownAs === "html"
+        ? isHtml
+        : input.shownAs === "surface"
+          ? isAttached
+          : or(isHtml, isAttached)!
+    );
+    const term = input.search?.trim();
+    if (term)
+      where.push(ilike(documents.title, `%${escapeLikePattern(term)}%`));
+    if (input.workspaceId === null) where.push(isNull(documents.workspaceId));
+    else if (input.workspaceId)
+      where.push(eq(documents.workspaceId, input.workspaceId));
+    const filter = and(...where);
+
+    const [rows, [totalRow]] = await Promise.all([
+      db
+        .select({
+          id: documents.id,
+          title: documents.title,
+          type: documents.type,
+          workspaceId: documents.workspaceId,
+          workspaceName: workspaces.name,
+          updatedAt: documents.updatedAt,
+        })
+        .from(documents)
+        .leftJoin(workspaces, eq(workspaces.id, documents.workspaceId))
+        .where(filter)
+        .orderBy(desc(documents.updatedAt), desc(documents.id))
+        .limit(input.limit)
+        .offset(input.offset),
+      db
+        .select({ count: drizzleSql<number>`count(*)::int` })
+        .from(documents)
+        .where(filter),
+    ]);
+
+    const counts =
+      rows.length === 0
+        ? []
+        : await db
+            .select({
+              id: links.toId,
+              count: drizzleSql<number>`count(*)::int`,
+            })
+            .from(links)
+            .where(
+              and(
+                eq(links.linkType, "attaches"),
+                eq(links.toType, "document"),
+                inArray(
+                  links.toId,
+                  rows.map((r) => r.id)
+                )
+              )
+            )
+            .groupBy(links.toId);
+    const attachedTo = new Map(counts.map((c) => [c.id, Number(c.count)]));
+
+    return {
+      items: rows.map((row) => ({
+        ...row,
+        /** How many objects carry this document as a surface. */
+        attachedCount: attachedTo.get(row.id) ?? 0,
+      })),
+      total: Number(totalRow?.count ?? 0),
+    };
+  });
