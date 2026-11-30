@@ -197,7 +197,11 @@ export async function handleAutomationRunReaper(): Promise<void> {
     //     see it: a rule whose runs always die or hang is turned off and its
     //     owner told, like one whose steps fail (the ONE settle door, whose
     //     table says how every end counts). This write is guarded on
-    //     `running`, so the executor never counts the same run.
+    //     `running`, so the executor never counts the same run. A run that
+    //     never started (it waited in the queue past the window: a backlog,
+    //     not the rule breaking) still counts as a failure, but the breakers
+    //     leave it out of their ledger reads (`RUN_IS_A_FAULT`), so a burst
+    //     of queued runs cannot turn a healthy rule off.
     for (const { automationId } of reaped) {
       await settleAutomationRunCounters({
         automationId,

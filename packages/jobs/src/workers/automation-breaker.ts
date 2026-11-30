@@ -72,6 +72,28 @@ export const NEVER_WORKED_FAILURE_LIMIT = 10;
 /** Keep the stored sentence readable in a notification body / a table cell. */
 const REASON_MAX = 400;
 
+/**
+ * A run the executor never started: no `definition_snapshot` (the executor
+ * stamps it the first time it picks the run up, before any step: its own
+ * "first execution" signal) and no step row. Only the reaper ends such a run
+ * `failed`: it sat in the queue past the stale window (a backlog, or a job
+ * that was lost), which says nothing about the rule. It still counts as a
+ * failure on the counters; the breakers leave it out. A reaped run that DID
+ * start (snapshot or steps) is a fault like any other.
+ */
+const RUN_NEVER_STARTED = drizzleSql`(${automationRuns.definitionSnapshot} IS NULL AND NOT EXISTS (
+  SELECT 1 FROM automation_step_runs s WHERE s.run_id = ${automationRuns.id}
+))`;
+
+/**
+ * THE one predicate of "this failed run is the rule breaking", for all three
+ * breakers: not a budget stop (`stop_reason = 'budget'`, founder F3: its
+ * children only stopped at their budget) and not a run that never started
+ * ({@link RUN_NEVER_STARTED}). The streak breakers read only runs that match
+ * it; the never-worked breaker subtracts the failed runs that do not.
+ */
+const RUN_IS_A_FAULT = drizzleSql`(${automationRuns.stopReason} IS DISTINCT FROM 'budget' AND NOT ${RUN_NEVER_STARTED})`;
+
 export interface BreakerCounters {
   status: string;
   successCount: number;
@@ -117,11 +139,13 @@ export function breakerErrorMessage(
 
 /**
  * Trip the breaker if the counters say this automation has never worked.
- * `failureCount` counts budget stops too (`automation_runs.stop_reason =
- * 'budget'`, founder F3): they are subtracted, read off the ledger only once
- * the raw counters would trip, so a rule whose runs only ever stop at their
- * budget is never turned off by it. Non-throwing: a breaker write must never
- * turn a recorded failure into a crashed job.
+ * `failureCount` counts every failed run. The ones that are not the rule
+ * breaking ({@link RUN_IS_A_FAULT}: budget stops, founder F3, and runs that
+ * never started) are subtracted, read off the ledger only once the raw
+ * counters would trip, so a rule whose runs only ever stop at their budget,
+ * or only ever wait out a queue backlog, is never turned off by it.
+ * Non-throwing: a breaker write must never turn a recorded failure into a
+ * crashed job.
  */
 export async function tripNeverWorkedBreaker(input: {
   automationId: string;
@@ -133,17 +157,17 @@ export async function tripNeverWorkedBreaker(input: {
   if (!shouldTripNeverWorkedBreaker(input)) return false;
 
   try {
-    const [budget] = await db
-      .select({ stops: drizzleSql<number>`count(*)::int` })
+    const [notFaults] = await db
+      .select({ runs: drizzleSql<number>`count(*)::int` })
       .from(automationRuns)
       .where(
         and(
           eq(automationRuns.automationId, input.automationId),
           eq(automationRuns.status, "failed"),
-          eq(automationRuns.stopReason, "budget")
+          drizzleSql`NOT ${RUN_IS_A_FAULT}`
         )
       );
-    const failureCount = input.failureCount - (budget?.stops ?? 0);
+    const failureCount = input.failureCount - (notFaults?.runs ?? 0);
     if (!shouldTripNeverWorkedBreaker({ ...input, failureCount })) return false;
 
     // A concurrent human edit (pause, archive, or a fix that produced a
@@ -191,8 +215,8 @@ export const CONSECUTIVE_FAILURE_LIMIT = 10;
  * daily cap, precondition) and `blocked_by_policy` (governance said no —
  * nothing broke) neither break nor heal the streak; `cancelled` is a person's
  * act. Only a real success resets it and only a real failure extends it: a
- * `failed` run with `stop_reason = 'budget'` (its children only stopped at
- * their budget, founder F3) is left out of the streak too.
+ * `failed` run that is not a fault ({@link RUN_IS_A_FAULT}: a budget stop, or
+ * a run the reaper failed before it ever started) is left out of the streak.
  */
 export const STREAK_STATUSES = ["completed", "failed"] as const;
 
@@ -247,7 +271,7 @@ export async function tripBrokeAfterWorkingBreaker(input: {
         and(
           eq(automationRuns.automationId, input.automationId),
           inArray(automationRuns.status, [...STREAK_STATUSES]),
-          drizzleSql`${automationRuns.stopReason} IS DISTINCT FROM 'budget'`
+          RUN_IS_A_FAULT
         )
       )
       .orderBy(desc(automationRuns.startedAt), desc(automationRuns.id))
@@ -347,7 +371,7 @@ export async function tripGoalWorkerBreaker(input: {
         and(
           eq(automationRuns.automationId, input.automationId),
           inArray(automationRuns.status, [...STREAK_STATUSES]),
-          drizzleSql`${automationRuns.stopReason} IS DISTINCT FROM 'budget'`
+          RUN_IS_A_FAULT
         )
       )
       .orderBy(desc(automationRuns.startedAt), desc(automationRuns.id))
@@ -389,7 +413,9 @@ export async function tripGoalWorkerBreaker(input: {
  *   • `success`: run +1, success +1.
  *   • `failure`: run +1, failure +1, then the three breakers (unless the run
  *     carries `stop_reason = 'budget'`: a budget stop is not a fault, founder
- *     F3; the parent re-settle has always skipped the breakers for it).
+ *     F3; the parent re-settle has always skipped the breakers for it). The
+ *     breakers read the ledger through {@link RUN_IS_A_FAULT}, so a run that
+ *     never started counts here and never trips them.
  *   • `ran`: run +1 only. It ended and nothing broke.
  *   • `none`: no counter. The run did not end, or did nothing.
  */
@@ -408,6 +434,7 @@ export type RunCounterClass = "success" | "failure" | "ran" | "none";
  * | failed            | executor finish (a step failed)                   | failure |
  * | failed            | executor throw (cycle, setup-window infra error)  | failure |
  * | failed            | reaper (orphan past 45 min: worker died or hung)  | failure |
+ * | failed            | reaper, a run that never started (queue backlog)  | failure, no breaker |
  * | failed            | parent re-settle (a child playbook run failed)    | failure |
  * | failed + budget   | parent re-settle (children stopped at budget)     | failure, no breaker |
  * | blocked_by_policy | executor finish or throw (a governance block, or  | ran     |

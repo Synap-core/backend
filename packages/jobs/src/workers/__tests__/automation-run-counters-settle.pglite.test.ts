@@ -16,8 +16,14 @@
  * negative control). The table itself is pinned in
  * `automation-run-settle-door.test.ts`.
  *
+ * A run the reaper fails before the executor ever picked it up (a queue
+ * backlog: no definition snapshot, no step row) is counted, but no breaker
+ * sees it; one that had started is a fault like any other. Fixtures that
+ * model a run the executor walked pass `started`.
+ *
  * Stubbed (seams with their own suites): the command step's transport, session
- * open/close, narration.
+ * open/close, narration. The stubs can run another writer (the reaper) at the
+ * moment the executor holds a live run, to prove a run is counted once.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -29,6 +35,12 @@ const h = vi.hoisted(() => ({
   },
   /** What the command step throws; null = it succeeds. */
   stepError: null as unknown,
+  /** Runs inside the command step, before it returns (another writer). */
+  duringStep: null as null | (() => Promise<void>),
+  /** Runs when the executor opens the run's session (another writer). */
+  onSessionOpen: null as null | (() => Promise<void>),
+  /** Runs when the executor checks the owner is still in the space. */
+  beforeAccess: null as null | (() => Promise<void>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -45,7 +57,18 @@ vi.mock("@synap/database", async (importOriginal) => {
         automationRuns: actual.automationRuns as never,
       },
     }),
-    openRunSession: async () => ({ sessionId: randomUUID(), reused: false }),
+    openRunSession: async () => {
+      if (h.onSessionOpen) await h.onSessionOpen();
+      return { sessionId: randomUUID(), reused: false };
+    },
+    automationOwnerHasSpaceAccess: async (...args: unknown[]) => {
+      if (h.beforeAccess) await h.beforeAccess();
+      return (
+        actual.automationOwnerHasSpaceAccess as (
+          ...a: unknown[]
+        ) => Promise<boolean>
+      )(...args);
+    },
   };
 });
 vi.mock("../../utils/post-run-summary.js", () => ({
@@ -60,6 +83,7 @@ vi.mock("../steps/command-skill-capability.js", async (importOriginal) => {
   return {
     ...actual,
     executeCommandStep: async () => {
+      if (h.duringStep) await h.duringStep();
       if (h.stepError) throw h.stepError;
       return { ok: true };
     },
@@ -180,16 +204,37 @@ async function automation(
   return id;
 }
 
+/**
+ * A run row. `started`: the executor picked it up (it stamps the definition
+ * snapshot, then writes a step row per node), as every run the executor
+ * walked carries; without it the row is a run still waiting in the queue.
+ */
 async function run(
   automationId: string,
-  opts: { status?: string; minutesAgo?: number } = {}
+  opts: { status?: string; minutesAgo?: number; started?: boolean } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into automation_runs (id, automation_id, workspace_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
-     values ($1, $2, $3, 'system', '{}'::jsonb, $4, 0, now() - ($5::int * interval '1 minute'))`,
-    [id, automationId, WS, opts.status ?? "running", opts.minutesAgo ?? 0]
+    `insert into automation_runs (id, automation_id, workspace_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at, definition_snapshot)
+     values ($1, $2, $3, 'system', '{}'::jsonb, $4, 0, now() - ($5::int * interval '1 minute'), $6::jsonb)`,
+    [
+      id,
+      automationId,
+      WS,
+      opts.status ?? "running",
+      opts.minutesAgo ?? 0,
+      opts.started
+        ? JSON.stringify({ version: 1, flowDefinition: SINGLE_COMMAND })
+        : null,
+    ]
   );
+  if (opts.started) {
+    await q(
+      `insert into automation_step_runs (id, run_id, node_id, status, started_at)
+       values ($1, $2, 'cmd', 'running', now() - ($3::int * interval '1 minute'))`,
+      [randomUUID(), id, opts.minutesAgo ?? 0]
+    );
+  }
   return id;
 }
 
@@ -252,6 +297,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.stepError = null;
+  h.duringStep = null;
+  h.onSessionOpen = null;
+  h.beforeAccess = null;
   await h.client!.exec(
     "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from focus_sessions; delete from playbook_runs;"
   );
@@ -337,9 +385,11 @@ describe("a run the reaper fails (worker died or hung)", () => {
     expect(await counters(a)).toEqual({ run: 0, success: 0, failure: 0 });
   });
 
-  it("ten reaped runs turn a rule that never worked off", async () => {
+  it("ten reaped runs that had started turn a rule that never worked off", async () => {
     const a = await automation();
-    for (let i = 0; i < 10; i++) await run(a, { minutesAgo: 60 });
+    for (let i = 0; i < 10; i++) {
+      await run(a, { minutesAgo: 60, started: true });
+    }
     await handleAutomationRunReaper();
     const row = await rule(a);
     expect(row.failure_count).toBe(10);
@@ -347,17 +397,112 @@ describe("a run the reaper fails (worker died or hung)", () => {
     expect(row.error_message).toMatch(/Timed out/);
   });
 
-  it("a rule that HAS worked is turned off after ten reaped runs in a row (the worked-then-broke breaker)", async () => {
+  it("a rule that HAS worked is turned off after ten reaped runs in a row that had started (the worked-then-broke breaker)", async () => {
     const a = await automation({
       counts: { run: 1, success: 1, failure: 0 },
     });
-    await run(a, { status: "completed", minutesAgo: 600 });
-    for (let i = 0; i < 10; i++) await run(a, { minutesAgo: 60 });
+    await run(a, { status: "completed", minutesAgo: 600, started: true });
+    for (let i = 0; i < 10; i++) {
+      await run(a, { minutesAgo: 60, started: true });
+    }
     await handleAutomationRunReaper();
     const row = await rule(a);
     expect(row.failure_count).toBe(10);
     expect(row.status).toBe("error");
     expect(row.error_message).toMatch(/in a row \(it had worked before\)/);
+  });
+});
+
+describe("a queue backlog: runs the reaper fails before they ever started", () => {
+  // A burst of events queues more runs than the worker gets through in the
+  // stale window. The reaper fails the ones still waiting (no snapshot, no
+  // step row): they count as failures, but they are not the rule breaking,
+  // so no breaker sees them.
+  it("ten never-started runs are counted, and a rule that never worked stays on", async () => {
+    const a = await automation();
+    for (let i = 0; i < 10; i++) await run(a, { minutesAgo: 60 });
+    await handleAutomationRunReaper();
+    const row = await rule(a);
+    expect(row.failure_count).toBe(10);
+    expect(row.run_count).toBe(10);
+    expect(row.status).toBe("active");
+  });
+
+  it("a rule that HAS worked stays on through ten never-started runs and the real failure after them", async () => {
+    const a = await automation({
+      counts: { run: 1, success: 1, failure: 0 },
+    });
+    await run(a, { status: "completed", minutesAgo: 600, started: true });
+    for (let i = 0; i < 10; i++) await run(a, { minutesAgo: 60 });
+    await handleAutomationRunReaper();
+    expect((await rule(a)).status).toBe("active");
+
+    // The next run that DOES run and fails: one fault, not eleven.
+    h.stepError = new Error("boom");
+    const r = await run(a);
+    await execute(a, r);
+    const row = await rule(a);
+    expect(row.failure_count).toBe(11);
+    expect(row.status).toBe("active");
+  });
+
+  it("CONTROL: a reaped run that had started is the tenth fault, past a never-started one", async () => {
+    const a = await automation({
+      counts: { run: 10, success: 1, failure: 9 },
+    });
+    await run(a, { status: "completed", minutesAgo: 600, started: true });
+    for (let i = 0; i < 9; i++) {
+      await run(a, { status: "failed", minutesAgo: 120, started: true });
+    }
+    await run(a, { minutesAgo: 60 }); // never started
+    await run(a, { minutesAgo: 59, started: true }); // the tenth fault
+    await handleAutomationRunReaper();
+    const row = await rule(a);
+    expect(row.status).toBe("error");
+    expect(row.error_message).toMatch(/in a row \(it had worked before\)/);
+  });
+});
+
+describe("a run the reaper failed while the executor held it is counted once", () => {
+  it("the executor's finish does not count a run the reaper failed mid-walk", async () => {
+    const a = await automation();
+    const r = await run(a, { minutesAgo: 60 });
+    h.duringStep = () => handleAutomationRunReaper();
+    await execute(a, r);
+    expect(await runStatus(r)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+
+  it("the executor's throw path does not count a run the reaper failed first", async () => {
+    const a = await automation();
+    const r = await run(a, { minutesAgo: 60 });
+    h.onSessionOpen = async () => {
+      await handleAutomationRunReaper();
+      throw new Error("session store down");
+    };
+    await expect(execute(a, r)).rejects.toThrow(/session store down/);
+    expect(await runStatus(r)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+
+  it("a flow with no nodes does not overwrite or recount a run the reaper failed", async () => {
+    const a = await automation({ flow: { nodes: [], edges: [] } });
+    const r = await run(a, { minutesAgo: 60 });
+    h.onSessionOpen = () => handleAutomationRunReaper();
+    await execute(a, r);
+    expect(await runStatus(r)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+
+  it("an owner-left refusal does not overwrite or recount a run the reaper failed", async () => {
+    const a = await automation({ owner: LEFT });
+    const r = await run(a, { minutesAgo: 60 });
+    h.beforeAccess = () => handleAutomationRunReaper();
+    await execute(a, r);
+    expect(await runStatus(r)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+    // The refusal still pauses the rule: its owner is gone either way.
+    expect((await rule(a)).status).toBe("paused");
   });
 });
 
@@ -399,7 +544,10 @@ describe("a run refused because its owner left the space", () => {
 });
 
 describe("a parent re-settled from a failed child playbook run", () => {
-  async function failedChildOf(parentRunId: string) {
+  async function failedChildOf(
+    parentRunId: string,
+    stopReason: string | null = null
+  ) {
     const session = randomUUID();
     await q(
       `insert into focus_sessions (id, user_id, goal, status, metadata, started_at, updated_at)
@@ -407,9 +555,9 @@ describe("a parent re-settled from a failed child playbook run", () => {
       [session, MEMBER, JSON.stringify({ automationRunId: parentRunId })]
     );
     await q(
-      `insert into playbook_runs (id, session_id, status, error, started_at)
-       values ($1, $2, 'failed', 'child broke', now())`,
-      [randomUUID(), session]
+      `insert into playbook_runs (id, session_id, status, error, stop_reason, started_at)
+       values ($1, $2, 'failed', 'child broke', $3, now())`,
+      [randomUUID(), session, stopReason]
     );
   }
 
@@ -433,5 +581,28 @@ describe("a parent re-settled from a failed child playbook run", () => {
     await failedChildOf(parent);
     await resettleAutomationRunFromChildren(parent);
     expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+
+  it("a parent whose children only stopped at their budget is counted a failure and turns nothing off", async () => {
+    // Nine faults in a row after a success: one more fault would turn the
+    // rule off. The budget stop is counted, but it is not that tenth fault.
+    const a = await automation({
+      counts: { run: 11, success: 2, failure: 9 },
+    });
+    await run(a, { status: "completed", minutesAgo: 600, started: true });
+    for (let i = 0; i < 9; i++) {
+      await run(a, { status: "failed", minutesAgo: 300, started: true });
+    }
+    const parent = await run(a, {
+      status: "completed",
+      minutesAgo: 1,
+      started: true,
+    });
+    await failedChildOf(parent, "budget");
+    const out = await resettleAutomationRunFromChildren(parent);
+    expect(out.kind).toBe("settled");
+    expect(await runStatus(parent)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 11, success: 1, failure: 10 });
+    expect((await rule(a)).status).toBe("active");
   });
 });

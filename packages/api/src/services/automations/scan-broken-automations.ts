@@ -54,63 +54,74 @@ export async function scanBrokenAutomations(): Promise<{
   const cooldownFloor = new Date(Date.now() - RENOTIFY_COOLDOWN_MS);
 
   for (const a of broken) {
-    // Cooldown: skip if we already alerted for this automation within the window
-    // (keyed on the automation alone, so it holds for both audiences).
-    const [recent] = await db
-      .select({ id: notifications.id })
-      .from(notifications)
-      .where(
-        and(
-          eq(notifications.type, "automation.broken"),
-          eq(notifications.sourceId, a.id),
-          gte(notifications.createdAt, cooldownFloor)
+    // One rule's failed read (its cooldown or its owner's person) is logged
+    // and skips only that rule: it is not told this tick (the next tick
+    // retries), and the scan goes on to the others.
+    try {
+      // Cooldown: skip if we already alerted for this automation within the window
+      // (keyed on the automation alone, so it holds for both audiences).
+      const [recent] = await db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.type, "automation.broken"),
+            eq(notifications.sourceId, a.id),
+            gte(notifications.createdAt, cooldownFloor)
+          )
         )
-      )
-      .limit(1);
-    if (recent) continue;
+        .limit(1);
+      if (recent) continue;
 
-    const alert = {
-      type: "automation.broken",
-      sourceType: "system",
-      sourceId: a.id,
-      data: {
-        automationId: a.id,
-        automationName: a.name,
-        errorMessage: a.errorMessage ?? "The automation stopped with an error.",
-      },
-    } as const;
-    let sent: Promise<unknown>;
-    if (a.workspaceId) {
-      sent = NotificationService.createForWorkspace({
-        ...alert,
-        workspaceId: a.workspaceId,
-      });
-    } else {
-      // The owner's person: an agent owner (a legacy row) stands for the
-      // human who created it. No person (a system owner, an orphaned agent):
-      // nobody to tell, said in the log rather than notifying an id no one
-      // reads.
-      const owner = await personOfOwner(db, a.createdBy);
-      if (!owner) {
-        logger.warn(
-          { automationId: a.id, createdBy: a.createdBy },
-          "automation.broken: a rule for all spaces has no person to tell"
-        );
-        continue;
+      const alert = {
+        type: "automation.broken",
+        sourceType: "system",
+        sourceId: a.id,
+        data: {
+          automationId: a.id,
+          automationName: a.name,
+          errorMessage:
+            a.errorMessage ?? "The automation stopped with an error.",
+        },
+      } as const;
+      let sent: Promise<unknown>;
+      if (a.workspaceId) {
+        sent = NotificationService.createForWorkspace({
+          ...alert,
+          workspaceId: a.workspaceId,
+        });
+      } else {
+        // The owner's person: an agent owner (a legacy row) stands for the
+        // human who created it. No person (a system owner, an orphaned agent):
+        // nobody to tell, said in the log rather than notifying an id no one
+        // reads.
+        const owner = await personOfOwner(db, a.createdBy);
+        if (!owner) {
+          logger.warn(
+            { automationId: a.id, createdBy: a.createdBy },
+            "automation.broken: a rule for all spaces has no person to tell"
+          );
+          continue;
+        }
+        sent = NotificationService.create({
+          ...alert,
+          workspaceId: null,
+          userId: owner,
+        });
       }
-      sent = NotificationService.create({
-        ...alert,
-        workspaceId: null,
-        userId: owner,
-      });
-    }
-    await sent.catch((err) =>
-      logger.warn(
+      await sent.catch((err) =>
+        logger.warn(
+          { err, automationId: a.id },
+          "automation.broken notify failed"
+        )
+      );
+      notified++;
+    } catch (err) {
+      logger.error(
         { err, automationId: a.id },
-        "automation.broken notify failed"
-      )
-    );
-    notified++;
+        "automation.broken: a read for this rule failed, not told this tick"
+      );
+    }
   }
 
   if (notified > 0) {

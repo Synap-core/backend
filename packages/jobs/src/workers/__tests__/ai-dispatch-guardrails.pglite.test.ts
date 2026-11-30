@@ -524,15 +524,18 @@ describe("a budget stop never turns a rule off", () => {
         [id]
       )
     ).rows[0]!.stop_reason;
-  /** `n` settled failed runs in the ledger, older than anything new. */
+  /**
+   * `n` settled failed runs in the ledger, older than anything new. Each one
+   * ran: it carries the definition snapshot the executor stamps on pickup (a
+   * failed run without one never started, and no breaker counts it).
+   */
   const priorFailures = async (a: string, n: number, stopReason?: string) => {
     for (let i = 0; i < n; i++) {
       const id = await run(a, {}, { status: "failed", hoursAgo: 48 + i });
-      if (stopReason)
-        await q("update automation_runs set stop_reason = $2 where id = $1", [
-          id,
-          stopReason,
-        ]);
+      await q(
+        `update automation_runs set definition_snapshot = '{"version":1}'::jsonb, stop_reason = $2 where id = $1`,
+        [id, stopReason ?? null]
+      );
     }
   };
 

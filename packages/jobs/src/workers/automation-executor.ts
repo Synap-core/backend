@@ -580,7 +580,13 @@ async function executeAutomationFlow(params: {
     const recorded = await db
       .update(automationRuns)
       .set({ status: "completed", completedAt: new Date() })
-      .where(eq(automationRuns.id, runId))
+      // LIVE only: a run the reaper already failed was counted there.
+      .where(
+        and(
+          eq(automationRuns.id, runId),
+          liveRunStatusWhere(automationRuns.status)
+        )
+      )
       .returning({ id: automationRuns.id });
     if (recorded.length > 0) {
       await settleAutomationRunCounters({
@@ -2400,7 +2406,14 @@ export async function handleAutomationExecute(job: {
         errorMessage: AUTOMATION_OWNER_LEFT_SPACE,
         completedAt: new Date(),
       })
-      .where(eq(automationRuns.id, runId))
+      // LIVE only: the run was live at the guard above, but the reaper may
+      // have failed (and counted) it since; never overwrite that verdict.
+      .where(
+        and(
+          eq(automationRuns.id, runId),
+          liveRunStatusWhere(automationRuns.status)
+        )
+      )
       .returning({ id: automationRuns.id });
     if (refused.length > 0) {
       await settleAutomationRunCounters({

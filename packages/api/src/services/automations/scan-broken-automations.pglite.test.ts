@@ -10,7 +10,9 @@
  * suites). Rows that rule out a wrong rule: a space rule still fans out to its
  * space (not to the owner); an agent-owned pod-wide rule tells the agent's
  * PERSON (not the agent); a pod-wide rule alerted inside the cooldown is not
- * alerted again; a rule with no person tells nobody and does not throw.
+ * alerted again; a rule with no person tells nobody and does not throw; a
+ * rule whose person read FAILS is skipped and logged while the others are
+ * still told (a failed read is not "no person", and it is not the scan's end).
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -22,6 +24,8 @@ const h = vi.hoisted(() => ({
   },
   toUser: [] as Array<Record<string, unknown>>,
   toSpace: [] as Array<Record<string, unknown>>,
+  /** An owner whose person read FAILS (a dropped connection, say). */
+  failOwner: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -30,7 +34,18 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  const personOfOwner = actual.personOfOwner as (
+    db: unknown,
+    id: string
+  ) => Promise<string | null>;
+  return {
+    ...actual,
+    db: drizzle(client),
+    personOfOwner: async (db: unknown, id: string) => {
+      if (id === h.failOwner) throw new Error("connection dropped");
+      return personOfOwner(db, id);
+    },
+  };
 });
 vi.mock("../../notifications/NotificationService.js", () => ({
   NotificationService: {
@@ -89,6 +104,7 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(async () => {
+  h.failOwner = null;
   h.toUser.length = 0;
   h.toSpace.length = 0;
   await h.client!.exec(
@@ -143,6 +159,19 @@ describe("scanBrokenAutomations: rules for all spaces", () => {
     const out = await scanBrokenAutomations();
     expect(out).toEqual({ scanned: 2, notified: 1 });
     expect(h.toUser.map((n) => n.sourceId)).toEqual([told]);
+  });
+
+  it("a rule whose owner read FAILS is skipped, and the scan still tells the others", async () => {
+    // Order-free: whichever row the scan reads first, an uncaught throw
+    // rejects the whole scan.
+    h.failOwner = randomUUID();
+    await brokenRule({ workspaceId: null, owner: h.failOwner });
+    const told = await brokenRule({ workspaceId: null, owner: PERSON });
+    const space = await brokenRule({ workspaceId: WS, owner: PERSON });
+    const out = await scanBrokenAutomations();
+    expect(out).toEqual({ scanned: 3, notified: 2 });
+    expect(h.toUser.map((n) => n.sourceId)).toEqual([told]);
+    expect(h.toSpace.map((n) => n.sourceId)).toEqual([space]);
   });
 
   it("CONTROL: a space rule still fans out to its space", async () => {
