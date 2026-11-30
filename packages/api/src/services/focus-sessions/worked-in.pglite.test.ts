@@ -18,12 +18,20 @@
  *   - a re-pointed subject keeping its old work's stamp;
  *   - a lead re-attached to a new conversation leaving its lanes' works stale;
  *   - a removed edge leaving the lane's work on the lead's conversation;
- *   - another person's session writing its conversation onto a work;
+ *   - another person's session writing its conversation onto a work, or a
+ *     lane walking up to another owner's session;
+ *   - a cycle of spawn edges looping;
+ *   - an unrelated session write recomputing the work;
+ *   - an entity write that re-sends the bag it read BEFORE a stamp landed
+ *     erasing that stamp (the update door's read-merge-write), and any
+ *     writer setting, deleting or inserting the keys;
+ *   - a failed refresh failing the session write or blanking the value;
  *   - the SQL client-key grammar drifting from `parseRunnerClientKey`;
  *   - the backfill leaving works stamped before the trigger existed bare.
- * Not covered here: a refresh that throws (the trigger's EXCEPTION branch is
- * read, not driven), and the view door itself (the stored key is what
- * `ViewFilterCompiler` and the kanban read: see the migration header).
+ * Not covered here: the view door itself (the stored key is what
+ * `ViewFilterCompiler` and the kanban read: see the migration header), and
+ * two refreshes racing (the lock order is read, not driven: PGlite is one
+ * connection).
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -110,18 +118,18 @@ async function session(p: {
   subject?: string | null;
   clientKey?: string | null;
   owner?: string;
-  createdAt?: string;
+  startedAt?: string;
 }): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into focus_sessions (id, user_id, status, subject_entity_id, metadata, created_at)
-     values ($1, $2, 'active', $3, $4::jsonb, coalesce($5::timestamptz, now()))`,
+    `insert into focus_sessions (id, user_id, status, subject_entity_id, metadata, started_at, created_at)
+     values ($1, $2, 'active', $3, $4::jsonb, coalesce($5::timestamptz, now()), now())`,
     [
       id,
       p.owner ?? OWNER,
       p.subject ?? null,
       JSON.stringify(p.clientKey ? { clientKey: p.clientKey } : {}),
-      p.createdAt ?? null,
+      p.startedAt ?? null,
     ]
   );
   return id;
@@ -149,6 +157,12 @@ async function props(entityId: string): Promise<Record<string, unknown>> {
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The DDL helper emits no index; the spawn producer's ON CONFLICT needs
+  // the real one (0000_baseline_schema.sql).
+  await h.client!.exec(`
+    CREATE UNIQUE INDEX idx_links_unique_edge
+      ON links (from_type, from_id, to_type, to_id, link_type);
+  `);
   await h.client!.exec(M0467);
 }, 120_000);
 
@@ -196,18 +210,18 @@ describe("workedIn: the conversation a work's sessions ran in (0467)", () => {
     await session({
       subject: w,
       clientKey: ck("later"),
-      createdAt: "2026-11-30T10:00:00Z",
+      startedAt: "2026-11-30T10:00:00Z",
     });
     await session({
       subject: w,
       clientKey: ck("earlier"),
-      createdAt: "2026-11-29T10:00:00Z",
+      startedAt: "2026-11-29T10:00:00Z",
     });
     // A second session in the SAME conversation does not duplicate it.
     await session({
       subject: w,
       clientKey: ck("earlier"),
-      createdAt: "2026-11-28T10:00:00Z",
+      startedAt: "2026-11-28T10:00:00Z",
     });
     const p = await props(w);
     expect(p.workedIn).toBe("claude-code:later");
@@ -284,19 +298,111 @@ describe("workedIn: the conversation a work's sessions ran in (0467)", () => {
     expect(await props(w)).not.toHaveProperty("workedIn");
   });
 
+  it("a lane never walks up to ANOTHER owner's session", async () => {
+    // recordSessionSpawn refuses a cross-owner parent; a raw edge is the
+    // defence-in-depth case.
+    const theirs = await session({ clientKey: ck("their-lead"), owner: OTHER });
+    const w = await work();
+    const lane = await session({ subject: w });
+    await q(
+      `insert into links (from_type, from_id, to_type, to_id, link_type, created_by)
+       values ('session', $1, 'session', $2, 'spawned_from', $3)`,
+      [lane, theirs, OWNER]
+    );
+    expect(await props(w)).toHaveProperty("workedIn", null);
+  });
+
+  it("a cycle of spawn edges ends (null), never loops", async () => {
+    const w = await work();
+    const a = await session({ subject: w });
+    const b = await session({});
+    await spawn(a, b);
+    await spawn(b, a);
+    expect(await props(w)).toHaveProperty("workedIn", null);
+  });
+
   it("a write that changes neither subject nor clientKey leaves the work alone", async () => {
     const w = await work();
     const s = await session({ subject: w, clientKey: ck("steady") });
-    // Hand-edit the stamp: only a relevant transition may recompute it.
-    await q(
-      `update entities set properties = properties || '{"workedIn":"sentinel"}'::jsonb where id = $1`,
-      [w]
-    );
+    // Put a sentinel through the refresh's own write path: only a relevant
+    // session transition may recompute (and so overwrite) it.
+    await h.client!.exec(`
+      BEGIN;
+      SELECT set_config('synap.worked_in_refresh', 'on', true);
+      UPDATE entities SET properties = properties || '{"workedIn":"sentinel"}'::jsonb
+      WHERE id = '${w}';
+      COMMIT;
+    `);
+    expect((await props(w)).workedIn).toBe("sentinel");
     await q(
       `update focus_sessions set metadata = metadata || '{"progressNote":"x"}'::jsonb, status = 'paused' where id = $1`,
       [s]
     );
     expect((await props(w)).workedIn).toBe("sentinel");
+  });
+
+  it("an entity write that re-sends a stale bag keeps the stamp (no lost update)", async () => {
+    const w = await work();
+    // The entity update door READS the bag...
+    const stale = await props(w);
+    // ...a session on the work lands and is stamped...
+    await session({ subject: w, clientKey: ck("raced") });
+    expect((await props(w)).workedIn).toBe("claude-code:raced");
+    // ...then the door WRITES the whole bag it read, plus its own edit.
+    await q(`update entities set properties = $2::jsonb where id = $1`, [
+      w,
+      JSON.stringify({ ...stale, note: "edited" }),
+    ]);
+    const p = await props(w);
+    expect(p.note).toBe("edited");
+    expect(p.workedIn).toBe("claude-code:raced");
+    expect(p.workedInAll).toEqual(["claude-code:raced"]);
+  });
+
+  it("no other writer can set or delete the keys: an update keeps them, an insert drops them", async () => {
+    const w = await work();
+    await session({ subject: w, clientKey: ck("real") });
+    await q(
+      `update entities set properties = properties || '{"workedIn":"claude-code:forged"}'::jsonb where id = $1`,
+      [w]
+    );
+    expect((await props(w)).workedIn).toBe("claude-code:real");
+    await q(
+      `update entities set properties = properties - 'workedIn' - 'workedInAll' where id = $1`,
+      [w]
+    );
+    expect((await props(w)).workedInAll).toEqual(["claude-code:real"]);
+
+    const forged = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties)
+       values ($1, $2, 'devplane_feature', 'Imported', '{"workedIn":"claude-code:x","keep":1}'::jsonb)`,
+      [forged, OWNER]
+    );
+    expect(await props(forged)).toEqual({ keep: 1 });
+  });
+
+  it("a refresh that fails never fails the session write, and leaves the last value", async () => {
+    const w = await work();
+    await session({ subject: w, clientKey: ck("kept") });
+    await h.client!.exec(`
+      CREATE OR REPLACE FUNCTION synap_refresh_worked_in(p_entity_ids uuid[])
+      RETURNS void LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'boom'; END; $$;
+    `);
+    try {
+      const s = await session({ subject: w, clientKey: ck("new") });
+      const { rows } = await q<{ n: number }>(
+        `select count(*)::int as n from focus_sessions where id = $1`,
+        [s]
+      );
+      expect(rows[0]!.n).toBe(1);
+      expect((await props(w)).workedIn).toBe("claude-code:kept");
+    } finally {
+      // Restore the real function (and re-derive: the backfill runs too).
+      await h.client!.exec(M0467);
+    }
+    expect((await props(w)).workedIn).toBe("claude-code:new");
   });
 
   it("the backfill stamps works whose sessions predate the trigger", async () => {

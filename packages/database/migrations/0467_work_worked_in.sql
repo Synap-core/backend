@@ -14,14 +14,20 @@
 --                       `contains <id>` finds every work it touched).
 --
 -- Empty cases, never folded into one another:
---   - no session (of the entity's owner) ever took it as subject: both keys
---     ABSENT — nothing to measure;
+--   - no session OF THE ENTITY'S OWNER ever took it as subject: both keys
+--     ABSENT — nothing to measure (a colleague's session on a work you own is
+--     not counted, see below);
 --   - sessions took it, but neither they nor their ancestors named a
 --     conversation (a person's session in the browser, a key-scoped client):
 --     `workedIn: null`, `workedInAll` absent — worked, conversation not
 --     recorded. Never an empty list that reads as "nobody worked it";
---   - a refresh that FAILS leaves the last value as it was and raises a
---     WARNING: it never blanks the value and never fails the session write.
+--   - a refresh that FAILS (a deadlock victim, a lock timeout) leaves the
+--     last value as it was and raises a WARNING: it never blanks the value and
+--     never fails the session write. The value can then be stale until the
+--     work's next session transition; `SELECT synap_refresh_worked_in(...)`
+--     (the backfill statement at the end) re-derives any set at will.
+--   - a lane's work reads `workedIn: null` between the lane's row and its
+--     `spawned_from` edge (two writes); the edge's trigger then derives it.
 --
 -- WHERE A SESSION'S CONVERSATION COMES FROM: `metadata.clientKey`
 -- (`key:<apiKeyId>|conv:<harness>:<id>`, stamped at start or on attach,
@@ -49,8 +55,17 @@
 -- fact is not an edit. `PropertyValidationService` never reports these keys as
 -- unmodeled (`SERVER_DERIVED_PROPERTY_KEYS`, `utils/worked-in.ts`).
 --
--- Only sessions OWNED BY THE ENTITY'S OWNER count: a colleague's conversation
--- id is never written onto a work they do not own.
+-- Only sessions OWNED BY THE ENTITY'S OWNER count, and a walk up never
+-- crosses to another owner's session: a colleague's conversation id is never
+-- written onto a work they do not own. Anyone who can read the work reads its
+-- owner's conversation ids (opaque harness ids, no content).
+--
+-- READ-ONLY FOR EVERY WRITER, by construction: a BEFORE trigger on `entities`
+-- keeps the stored keys whatever another write sends (an entity update door
+-- re-writes the whole bag it read: without the trigger, a stamp landing
+-- between its read and its write was lost) and strips them from an insert.
+-- Only `synap_refresh_worked_in` writes them, behind the transaction-local
+-- flag `synap.worked_in_refresh`.
 --
 -- Idempotent: CREATE OR REPLACE FUNCTION + DROP TRIGGER IF EXISTS; the
 -- backfill at the end recomputes from the truth, so a re-run converges.
@@ -92,6 +107,16 @@ BEGIN
     RETURN;
   END IF;
 
+  -- Lock the rows in ONE order, so two overlapping refreshes (a lead
+  -- re-attached while its lane is inserted) never deadlock on each other.
+  PERFORM 1
+  FROM entities
+  WHERE id = ANY (p_entity_ids)
+  ORDER BY id
+  FOR UPDATE;
+
+  PERFORM set_config('synap.worked_in_refresh', 'on', true);
+
   WITH RECURSIVE
   targets AS (
     SELECT e.id, e.user_id, e.properties
@@ -100,17 +125,20 @@ BEGIN
       AND e.deleted_at IS NULL
   ),
   subject_sessions AS (
-    SELECT fs.id AS origin, fs.subject_entity_id AS entity_id, fs.created_at
+    SELECT
+      fs.id AS origin,
+      fs.subject_entity_id AS entity_id,
+      coalesce(fs.started_at, fs.created_at) AS started_at
     FROM focus_sessions fs
     JOIN targets t ON t.id = fs.subject_entity_id AND t.user_id = fs.user_id
   ),
   -- Walk UP from each subject session while the session in hand names no
-  -- conversation.
+  -- conversation, never to another owner's session.
   chain AS (
     SELECT s.origin, s.origin AS session_id, 0 AS depth
     FROM subject_sessions s
     UNION ALL
-    SELECT c.origin, l.to_id::uuid, c.depth + 1
+    SELECT c.origin, parent.id, c.depth + 1
     FROM chain c
     JOIN focus_sessions cur ON cur.id = c.session_id
     JOIN links l
@@ -118,9 +146,14 @@ BEGIN
      AND l.from_id = c.session_id::text
      AND l.to_type = 'session'
      AND l.link_type = 'spawned_from'
+    JOIN focus_sessions parent
+      ON parent.id = CASE
+           WHEN l.to_id ~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
+             THEN l.to_id::uuid
+         END
+     AND parent.user_id = cur.user_id
     WHERE c.depth < 16
       AND synap_conversation_of_client_key(cur.metadata ->> 'clientKey') IS NULL
-      AND l.to_id ~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
   ),
   -- The nearest session on each chain that names a conversation.
   bound AS (
@@ -133,7 +166,7 @@ BEGIN
     ORDER BY c.origin, c.depth, c.session_id
   ),
   per_conversation AS (
-    SELECT s.entity_id, b.conversation, max(s.created_at) AS last_started_at
+    SELECT s.entity_id, b.conversation, max(s.started_at) AS last_started_at
     FROM subject_sessions s
     JOIN bound b ON b.origin = s.origin
     GROUP BY s.entity_id, b.conversation
@@ -174,6 +207,8 @@ BEGIN
   FROM next_props n
   WHERE e.id = n.id
     AND n.properties IS DISTINCT FROM n.old_properties;
+
+  PERFORM set_config('synap.worked_in_refresh', 'off', true);
 END;
 $$;
 
@@ -295,6 +330,49 @@ CREATE TRIGGER trg_links_worked_in_delete
     AND OLD.to_type = 'session'
   )
   EXECUTE FUNCTION synap_worked_in_on_spawn_edge();
+
+-- The keys are the refresh's alone: any other write keeps the stored ones
+-- (update) or carries none (insert).
+CREATE OR REPLACE FUNCTION synap_worked_in_keep_derived()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_kept jsonb;
+BEGIN
+  IF current_setting('synap.worked_in_refresh', true) = 'on' THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    NEW.properties := NEW.properties - 'workedIn' - 'workedInAll';
+    RETURN NEW;
+  END IF;
+  SELECT coalesce(jsonb_object_agg(d.key, d.value), '{}'::jsonb)
+  INTO v_kept
+  FROM jsonb_each(coalesce(OLD.properties, '{}'::jsonb)) AS d
+  WHERE d.key IN ('workedIn', 'workedInAll');
+  NEW.properties :=
+    (coalesce(NEW.properties, '{}'::jsonb) - 'workedIn' - 'workedInAll') || v_kept;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_entities_worked_in_keep_insert ON entities;
+CREATE TRIGGER trg_entities_worked_in_keep_insert
+  BEFORE INSERT ON entities
+  FOR EACH ROW
+  WHEN (NEW.properties ? 'workedIn' OR NEW.properties ? 'workedInAll')
+  EXECUTE FUNCTION synap_worked_in_keep_derived();
+
+DROP TRIGGER IF EXISTS trg_entities_worked_in_keep_update ON entities;
+CREATE TRIGGER trg_entities_worked_in_keep_update
+  BEFORE UPDATE OF properties ON entities
+  FOR EACH ROW
+  WHEN (
+    OLD.properties ? 'workedIn' OR OLD.properties ? 'workedInAll'
+    OR NEW.properties ? 'workedIn' OR NEW.properties ? 'workedInAll'
+  )
+  EXECUTE FUNCTION synap_worked_in_keep_derived();
 
 -- Backfill: every work a session has taken as subject, from the truth.
 SELECT synap_refresh_worked_in(

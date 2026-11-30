@@ -5,8 +5,10 @@
  * holds the one derivation, kept fresh by row triggers on `focus_sessions` and
  * `spawned_from` links, and documents the value shape and its empty cases.
  *
- * No agent or person writes these keys; a kind that wants them filterable in a
- * saved view declares them (read-only) on its schema. A kind that does not
+ * No agent or person writes these keys: a BEFORE trigger on `entities` keeps
+ * the stored ones through any other write and strips them from an insert. A
+ * kind that wants them filterable in a saved view declares them (read-only)
+ * on its schema. A kind that does not
  * still carries them, so `PropertyValidationService` never reports them as
  * unmodeled: an update receipt would otherwise tell every agent that touches a
  * worked task or finding to "fix" a key it never wrote.
