@@ -101,6 +101,7 @@ const WS_TEXT = randomUUID();
 const CH_NONE = randomUUID();
 const CH_OPERATOR = randomUUID();
 const CH_TEXT = randomUUID();
+const PROPOSAL_ID = randomUUID();
 
 const as = (userId: string) =>
   personalitiesRouter.createCaller({
@@ -365,13 +366,13 @@ describe("writes are governed", () => {
   });
 
   it("a proposed write writes nothing; approving it replays the payload", async () => {
-    h.perm = { granted: false, proposalId: "p-1" };
+    h.perm = { granted: false, proposalId: PROPOSAL_ID };
     const res = await as(B).upsert({
       slug: "proposed-one",
       name: "Proposed",
       instructions: "From a proposal.",
     });
-    expect(res).toEqual({ status: "proposed", proposalId: "p-1" });
+    expect(res).toEqual({ status: "proposed", proposalId: PROPOSAL_ID });
     const payload = h.gateCalls[0]!.data;
     expect(
       (await q(`SELECT 1 FROM personalities WHERE slug = 'proposed-one'`))
@@ -384,7 +385,7 @@ describe("writes are governed", () => {
       reportProposalOutcome: vi.fn(),
     } as never;
     const proposal = {
-      id: "p-1",
+      id: PROPOSAL_ID,
       workspaceId: null,
       targetType: "personality",
       proposalType: "create",
@@ -399,7 +400,7 @@ describe("writes are governed", () => {
         proposal,
         payload: undefined,
         userId: A,
-        input: { proposalId: "p-1" },
+        input: { proposalId: PROPOSAL_ID },
         ctx: {} as never,
         deps,
       })
@@ -409,7 +410,7 @@ describe("writes are governed", () => {
       proposal,
       payload: undefined,
       userId: B,
-      input: { proposalId: "p-1" },
+      input: { proposalId: PROPOSAL_ID },
       ctx: {} as never,
       deps,
     });

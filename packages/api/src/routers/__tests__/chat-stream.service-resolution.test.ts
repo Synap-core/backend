@@ -265,7 +265,8 @@ describe("/api/chat/stream — the turn wears a stored personality", () => {
       {
         userId: "user-1",
         pick: "critic",
-        channelId: CHANNEL,
+        // The channel the ONE target resolver answered (the mocked row).
+        channelId: "chan-1",
         workspaceId: "ws-1",
       },
       expect.any(Function)
