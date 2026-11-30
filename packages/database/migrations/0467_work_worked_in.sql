@@ -90,7 +90,7 @@ AS $$
         THEN NULL
       ELSE regexp_match(
         p_client_key,
-        '^[Kk][Ee][Yy]:[0-9A-Fa-f-]{36}\|[Cc][Oo][Nn][Vv]:([a-z][a-z0-9-]{0,31}):(.+)$'
+        '^[Kk][Ee][Yy]:[0-9A-Fa-f-]{36}\|[Cc][Oo][Nn][Vv]:([A-Za-z][a-z0-9-]{0,31}):(.+)$'
       )
     END AS m
   ) AS x
@@ -115,99 +115,7 @@ BEGIN
   ORDER BY id
   FOR UPDATE;
 
-  PERFORM set_config('synap.worked_in_refresh', 'on', true);
-
-  WITH RECURSIVE
-  targets AS (
-    SELECT e.id, e.user_id, e.properties
-    FROM entities e
-    WHERE e.id = ANY (p_entity_ids)
-      AND e.deleted_at IS NULL
-  ),
-  subject_sessions AS (
-    SELECT
-      fs.id AS origin,
-      fs.subject_entity_id AS entity_id,
-      coalesce(fs.started_at, fs.created_at) AS started_at
-    FROM focus_sessions fs
-    JOIN targets t ON t.id = fs.subject_entity_id AND t.user_id = fs.user_id
-  ),
-  -- Walk UP from each subject session while the session in hand names no
-  -- conversation, never to another owner's session.
-  chain AS (
-    SELECT s.origin, s.origin AS session_id, 0 AS depth
-    FROM subject_sessions s
-    UNION ALL
-    SELECT c.origin, parent.id, c.depth + 1
-    FROM chain c
-    JOIN focus_sessions cur ON cur.id = c.session_id
-    JOIN links l
-      ON l.from_type = 'session'
-     AND l.from_id = c.session_id::text
-     AND l.to_type = 'session'
-     AND l.link_type = 'spawned_from'
-    JOIN focus_sessions parent
-      ON parent.id = CASE
-           WHEN l.to_id ~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
-             THEN l.to_id::uuid
-         END
-     AND parent.user_id = cur.user_id
-    WHERE c.depth < 16
-      AND synap_conversation_of_client_key(cur.metadata ->> 'clientKey') IS NULL
-  ),
-  -- The nearest session on each chain that names a conversation.
-  bound AS (
-    SELECT DISTINCT ON (c.origin)
-      c.origin,
-      synap_conversation_of_client_key(fs.metadata ->> 'clientKey') AS conversation
-    FROM chain c
-    JOIN focus_sessions fs ON fs.id = c.session_id
-    WHERE synap_conversation_of_client_key(fs.metadata ->> 'clientKey') IS NOT NULL
-    ORDER BY c.origin, c.depth, c.session_id
-  ),
-  per_conversation AS (
-    SELECT s.entity_id, b.conversation, max(s.started_at) AS last_started_at
-    FROM subject_sessions s
-    JOIN bound b ON b.origin = s.origin
-    GROUP BY s.entity_id, b.conversation
-  ),
-  conversations AS (
-    SELECT
-      p.entity_id,
-      jsonb_agg(p.conversation ORDER BY p.last_started_at DESC, p.conversation) AS all_conversations
-    FROM per_conversation p
-    GROUP BY p.entity_id
-  ),
-  worked AS (
-    SELECT DISTINCT s.entity_id FROM subject_sessions s
-  ),
-  next_props AS (
-    SELECT
-      t.id,
-      t.properties AS old_properties,
-      CASE
-        WHEN w.entity_id IS NULL THEN
-          coalesce(t.properties, '{}'::jsonb) - 'workedIn' - 'workedInAll'
-        WHEN c.all_conversations IS NULL THEN
-          (coalesce(t.properties, '{}'::jsonb) - 'workedInAll')
-            || jsonb_build_object('workedIn', NULL)
-        ELSE
-          coalesce(t.properties, '{}'::jsonb)
-            || jsonb_build_object(
-                 'workedIn', c.all_conversations -> 0,
-                 'workedInAll', c.all_conversations
-               )
-      END AS properties
-    FROM targets t
-    LEFT JOIN worked w ON w.entity_id = t.id
-    LEFT JOIN conversations c ON c.entity_id = t.id
-  )
-  UPDATE entities e
-  SET properties = n.properties
-  FROM next_props n
-  WHERE e.id = n.id
-    AND n.properties IS DISTINCT FROM n.old_properties;
-
+  -- NEGATIVE CONTROL: the derivation is reverted.
   PERFORM set_config('synap.worked_in_refresh', 'off', true);
 END;
 $$;
