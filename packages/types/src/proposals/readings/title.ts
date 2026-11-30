@@ -2,7 +2,9 @@
  * A request's title — what APPROVING WILL DO, in words. The ONE title
  * reader: pod admin's review page, Review, History, the session page and the
  * presence prompt read it (moved from pod admin's `proposal-heading.ts` on
- * 30 Nov 2026, plan 3.1); the server and the other surfaces follow.
+ * 30 Nov 2026, plan 3.1); the server's display door (`proposalDisplaySummary`,
+ * every proposal read and MCP reply) and the needs-you row read it too (wave
+ * 2, 30 Nov 2026), so a request has one title everywhere it has a reading.
  *
  * An Application asking for reach (`app/connect`) reads "<app> asks for
  * access" with one line per space, through the ONE wording every door shares
@@ -51,6 +53,14 @@ export interface ProposalHeading {
   title: string;
   /** Present only for a readable app/connect request — its lines replace the raw payload. */
   appConnect: AppConnectSummary | null;
+  /**
+   * The heading is only the generic verb + noun (`buildObjectActionTitle`):
+   * no reading of this type said more. The pod's display door
+   * (`proposalDisplaySummary`) and the needs-you row take the reader's
+   * heading whenever this is false, and keep their own fallback (the agent's
+   * stored summary when it names the object) only when it is true.
+   */
+  generic: boolean;
 }
 
 export function proposalHeading(
@@ -131,10 +141,9 @@ export function proposalHeading(
           status: move.to.label,
         })
       : null;
+  const read = special ?? saves?.heading ?? moveTitle;
   const heading =
-    special ??
-    saves?.heading ??
-    moveTitle ??
+    read ??
     buildObjectActionTitle({
       action,
       objectKind: kind,
@@ -142,6 +151,7 @@ export function proposalHeading(
     });
   return {
     appConnect,
+    generic: read === null,
     heading,
     title:
       special ??

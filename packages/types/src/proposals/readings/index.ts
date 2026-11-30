@@ -61,6 +61,7 @@ export {
   CAPTURE_GRAPH_SOURCE,
   captureTitle,
   captureView,
+  isCaptureGraph,
   type CaptureGroup,
   type CaptureView,
 } from "./capture.js";
