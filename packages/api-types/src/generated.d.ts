@@ -2607,6 +2607,34 @@ declare const MODEL_PROVIDERS: readonly [
 	}
 ];
 export type ModelProviderSlug = (typeof MODEL_PROVIDERS)[number]["slug"];
+/** Where a duty comes from: the Synap catalog, or this pod. */
+export type AgentDutySource = "official" | "pod";
+/**
+ * How a duty suggests its agent's writes land when it is approved (D6). The
+ * person still confirms at approval; nothing is applied unseen. `null` on a
+ * duty = "as approved": it suggests nothing.
+ */
+export type AgentDutyWriteMode = "ask-first" | "create-with-undo";
+/** One duty, as the pod stores and serves it. */
+export interface AgentDuty {
+	/** The value stored in `users.agent_role` and matched by `runner: { role }`. */
+	slug: string;
+	/**
+	 * Its name. An official duty's is the catalog's English word (a person sees
+	 * it in their language through {@link dutyWords}); a pod-local one's is
+	 * what its author wrote, never translated.
+	 */
+	label: string;
+	/** One plain sentence: what it does. `null` = it still needs one. */
+	sentence: string | null;
+	/** Skills its agent loads (attached as the agent's `duty` preset). */
+	skills: string[];
+	/** The write mode it suggests at approval; `null` = as approved. */
+	writeMode: AgentDutyWriteMode | null;
+	/** Meant to run headless, as a worker (`synap worker --agent <slug>`). */
+	worker: boolean;
+	source: AgentDutySource;
+}
 declare const SESSION_POST_INTENTS: readonly [
 	"blocked_on_you",
 	"handoff",
@@ -27595,6 +27623,18 @@ export interface HandoffAgent {
 	agentUserId: string;
 	name: string | null;
 	agentType: string | null;
+	/**
+	 * What it is FOR: its duty (`users.agent_role`, a slug of the pod's duty
+	 * catalog, 0469) with the catalog's name and sentence, so another agent
+	 * can hand work "to my reviewer" without guessing from names. `null` =
+	 * General, the engine's own agent. A value the catalog no longer lists
+	 * shows its slug, never null.
+	 */
+	duty: {
+		label: string;
+		sentence: string | null;
+		slug: string;
+	} | null;
 	/** The computer it runs on (`host_user_id`); null = it runs on none. */
 	computer: HandoffComputer | null;
 	/**
@@ -27659,10 +27699,28 @@ export interface HandoffRoster {
 		agents: number;
 	}>;
 }
+export type AddAgentDutyResult = {
+	duty: AgentDuty;
+	status: "added";
+} | {
+	proposalId: string;
+	slug: string;
+	status: "proposed";
+} | {
+	proposalId: string;
+	slug: string;
+	status: "already_pending";
+};
 export interface SetAgentJobResult {
 	agentUserId: string;
 	role: string | null;
-	name: string;
+	/** The duty set, named; null for General. */
+	duty: {
+		label: string;
+		slug: string;
+	} | null;
+	/** Its name, unchanged by the duty. */
+	name: string | null;
 	seat: string | null;
 }
 /**
@@ -32880,6 +32938,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		addDuty: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				label: string;
+				reason?: string | null | undefined;
+				sentence: string;
+				skills?: string[] | undefined;
+				worker?: boolean | undefined;
+				writeMode?: "ask-first" | "create-with-undo" | null | undefined;
+			};
+			meta: object;
+			output: AddAgentDutyResult;
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentType?: string | undefined;
@@ -32939,6 +33009,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				revokedCount: number;
+			};
+		}>;
+		duties: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				duties: AgentDuty[];
 			};
 		}>;
 		governance: import("@trpc/server").TRPCQueryProcedure<{
@@ -33013,7 +33090,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				agentUserId: string;
 				computerId: string;
-				label?: string | null | undefined;
 				role?: string | undefined;
 			};
 			meta: object;
@@ -33096,7 +33172,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		setJob: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId: string;
-				label?: string | null | undefined;
 				role: string | null;
 				seat?: string | null | undefined;
 			};
