@@ -313,7 +313,7 @@ export function connectMark(
 const LINE = "text-[13px] text-foreground";
 const WHY = "text-[12.5px] leading-relaxed text-foreground/65";
 const DOOR =
-  "inline-flex items-center gap-1 self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline";
+  "inline-flex items-center gap-1 text-[12.5px] font-medium text-primary underline-offset-2 hover:underline";
 
 /**
  * The account section: its mark, one line on where it stands, and the move
@@ -501,7 +501,7 @@ function SectionBody({
           {view.proposalIds[0] && (
             <a
               href={`/proposal/${encodeURIComponent(view.proposalIds[0])}`}
-              className={DOOR}
+              className={`${DOOR} self-start`}
             >
               {t("pending.door")}
             </a>

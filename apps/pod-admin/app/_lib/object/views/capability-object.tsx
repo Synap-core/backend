@@ -585,7 +585,12 @@ export function CapabilityObject({
         : []),
       { label: "Space", value: spaceName ?? "Whole pod" },
       ...(card?.connection?.required && card.connection.provider
-        ? [{ label: "Account", value: card.connection.provider }]
+        ? [
+            {
+              label: "Account",
+              value: resolveServiceName(card.connection.provider),
+            },
+          ]
         : []),
       ...(verbs.length > 0
         ? [

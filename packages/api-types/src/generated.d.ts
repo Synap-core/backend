@@ -19051,9 +19051,10 @@ export interface RunAgent {
 }
 /**
  * Which client can perform the action the link is for. `"web"`: the pod's own
- * `/open/capability/<id>` page does it in any browser (turning verbs on, or
- * reading a capability that needs nothing). `"desktop"`: only the desktop app
- * can (connecting an account — the web has no Connect flow).
+ * `/open/capability/<id>` page does it in any browser (turning verbs on,
+ * connecting an account, or reading a capability that needs nothing).
+ * `"desktop"`: only the desktop app can (no action today; kept in the wire
+ * type so a client that branches on it keeps compiling).
  */
 export type CapabilityActionSurface = "desktop" | "web";
 export interface CapabilityNextAction {
@@ -41088,6 +41089,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: {
+				configured: boolean;
 				connectorLimit: number;
 				nangoError: {
 					message: string;
@@ -41097,6 +41099,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				providers: never[];
 				tier: string;
 			} | {
+				configured: boolean;
 				connectorLimit: number;
 				nangoError: {
 					message: string;
@@ -41106,6 +41109,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				providers: never[];
 				tier: string;
 			} | {
+				configured: boolean;
 				connectorLimit: number;
 				nangoError?: undefined;
 				nangoStatus: "ok";
