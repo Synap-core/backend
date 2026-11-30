@@ -39,6 +39,8 @@ import {
   setAutomationStatus,
 } from "@synap/database";
 import { GOAL_WORKER_FAILURE_LIMIT } from "@synap-core/types/workers/health";
+import type { AnyColumn } from "drizzle-orm";
+import type { AutomationRunStatusValue } from "@synap-core/types/units";
 import { logger } from "./automation-executor-logger.js";
 import { runFilingOfFlow } from "../utils/run-filing.js";
 
@@ -376,5 +378,171 @@ export async function tripGoalWorkerBreaker(input: {
       "goal worker breaker read/write failed — automation left active"
     );
     return false;
+  }
+}
+
+// ── Settling a run: the ONE counter door ────────────────────────────────────
+
+/**
+ * How a run's verdict counts on its rule's `run_count` / `success_count` /
+ * `failure_count`, the counters the breakers above read.
+ *   • `success`: run +1, success +1.
+ *   • `failure`: run +1, failure +1, then the three breakers (unless the run
+ *     carries `stop_reason = 'budget'`: a budget stop is not a fault, founder
+ *     F3; the parent re-settle has always skipped the breakers for it).
+ *   • `ran`: run +1 only. It ended and nothing broke.
+ *   • `none`: no counter. The run did not end, or did nothing.
+ */
+export type RunCounterClass = "success" | "failure" | "ran" | "none";
+
+/**
+ * THE TABLE: every way a run ends, and how it counts. A run is counted ONCE,
+ * by the writer whose terminal write landed (each writer is guarded on the
+ * run still being live, so the executor and the reaper never both count it);
+ * a later re-settle moves it between classes
+ * ({@link settleAutomationRunCounters} with `previousStatus`).
+ *
+ * | ends as           | written by                                        | class   |
+ * |-------------------|---------------------------------------------------|---------|
+ * | completed         | executor finish; executor, a flow with no nodes   | success |
+ * | failed            | executor finish (a step failed)                   | failure |
+ * | failed            | executor throw (cycle, setup-window infra error)  | failure |
+ * | failed            | reaper (orphan past 45 min: worker died or hung)  | failure |
+ * | failed            | parent re-settle (a child playbook run failed)    | failure |
+ * | failed + budget   | parent re-settle (children stopped at budget)     | failure, no breaker |
+ * | blocked_by_policy | executor finish or throw (a governance block, or  | ran     |
+ * |                   | a workflow guard: "nothing to move")              |         |
+ * | blocked_by_policy | executor: the owner left the space (rule paused)  | ran     |
+ * | skipped           | executor (its THEN found nothing), matcher daily  | none    |
+ * |                   | cap and claim skips, worker backlog release       |         |
+ * | waiting_on_you    | reaper parks it: NOT an end. It settles later, by | none    |
+ * |                   | the executor's finish or the reaper's fail sweep  |         |
+ * | cancelled         | a person's act (no writer today)                  | none    |
+ * | running           | not an end                                        | none    |
+ *
+ * A deliberate guard is never a failure: `blocked_by_policy` neither adds to
+ * `failure_count` nor feeds a breaker (rule 3640f738 was turned off by ten
+ * "nothing to move" guard blocks). A skip never consumes the daily cap.
+ */
+export function runCounterClass(
+  status: AutomationRunStatusValue
+): RunCounterClass {
+  switch (status) {
+    case "completed":
+      return "success";
+    case "failed":
+      return "failure";
+    case "blocked_by_policy":
+      return "ran";
+    case "skipped":
+    case "waiting_on_you":
+    case "cancelled":
+    case "running":
+      return "none";
+    default: {
+      // A new run status must be classified here: the build stops otherwise.
+      const unclassified: never = status;
+      return unclassified;
+    }
+  }
+}
+
+/**
+ * Settle a run's verdict on its rule's counters and run the breakers: THE
+ * one door for every run end path ({@link runCounterClass} holds the table).
+ * Call it only after YOUR terminal write on the run row landed.
+ *
+ * `previousStatus` is for a re-settle (the parent re-settle): the run was
+ * already counted under that verdict, so only the difference moves (a
+ * `completed` parent turned `failed` moves one success to one failure, the
+ * run count unchanged; `failed` to `failed` moves nothing and only runs the
+ * breakers, for a budget stop that became a fault).
+ *
+ * Non-throwing, like the breakers: the run's verdict is already recorded, and
+ * a counter write that fails must not turn it into a crashed job. A failure
+ * is logged at error level.
+ */
+export async function settleAutomationRunCounters(input: {
+  automationId: string;
+  /** The verdict now on the run row. */
+  status: AutomationRunStatusValue;
+  /** A re-settle: the verdict the run was already counted under. */
+  previousStatus?: AutomationRunStatusValue;
+  stopReason?: string | null;
+  /** The failure sentence: the breakers' "Last failure". */
+  reason: string | null;
+}): Promise<void> {
+  const to = runCounterClass(input.status);
+  const from = input.previousStatus
+    ? runCounterClass(input.previousStatus)
+    : "none";
+  const moved = (c: RunCounterClass) =>
+    (to === c ? 1 : 0) - (from === c ? 1 : 0);
+  const dRun = (to !== "none" ? 1 : 0) - (from !== "none" ? 1 : 0);
+  const dSuccess = moved("success");
+  const dFailure = moved("failure");
+  const counts = dRun !== 0 || dSuccess !== 0 || dFailure !== 0;
+  const breakers = to === "failure" && input.stopReason !== "budget";
+  if (!counts && !breakers) return;
+
+  const bump = (column: AnyColumn, by: number) =>
+    drizzleSql`GREATEST(COALESCE(${column}, 0) + ${by}::int, 0)`;
+  const counters = {
+    status: automations.status,
+    successCount: automations.successCount,
+    failureCount: automations.failureCount,
+  };
+  try {
+    const [stats] = counts
+      ? await db
+          .update(automations)
+          .set({
+            ...(dRun !== 0
+              ? { runCount: bump(automations.runCount, dRun) }
+              : {}),
+            ...(dSuccess !== 0
+              ? { successCount: bump(automations.successCount, dSuccess) }
+              : {}),
+            ...(dFailure !== 0
+              ? { failureCount: bump(automations.failureCount, dFailure) }
+              : {}),
+            // A first settle is the run's end; a re-settle is not a new run.
+            ...(input.previousStatus ? {} : { lastRunAt: new Date() }),
+            updatedAt: new Date(),
+          })
+          .where(eq(automations.id, input.automationId))
+          .returning(counters)
+      : await db
+          .select(counters)
+          .from(automations)
+          .where(eq(automations.id, input.automationId))
+          .limit(1);
+    if (!stats || !breakers) return;
+
+    await tripNeverWorkedBreaker({
+      automationId: input.automationId,
+      status: stats.status,
+      successCount: stats.successCount ?? 0,
+      failureCount: stats.failureCount ?? 0,
+      reason: input.reason,
+    });
+    // …and its other half: a rule that HAS worked and now fails every time.
+    await tripBrokeAfterWorkingBreaker({
+      automationId: input.automationId,
+      status: stats.status,
+      successCount: stats.successCount ?? 0,
+      reason: input.reason,
+    });
+    // A goal's worker stops sooner: 3 failures in a row (decision 7).
+    await tripGoalWorkerBreaker({
+      automationId: input.automationId,
+      status: stats.status,
+      reason: input.reason,
+    });
+  } catch (err) {
+    logger.error(
+      { err, automationId: input.automationId, status: input.status },
+      "Could not settle the run on its rule's counters: the run's verdict stands, its counters and breakers did not see it"
+    );
   }
 }

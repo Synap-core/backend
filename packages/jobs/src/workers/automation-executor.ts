@@ -80,11 +80,7 @@ import { closeSessionViaDoor } from "../utils/session-close.js";
 import { buildDerivedSessionTitle } from "@synap-core/types/focus-sessions";
 import { subjectEntityIdFromPayload } from "../utils/run-subject.js";
 import { RUN_NOT_DELAY_SUSPENDED } from "./automation-run-reaper.js";
-import {
-  tripNeverWorkedBreaker,
-  tripBrokeAfterWorkingBreaker,
-  tripGoalWorkerBreaker,
-} from "./automation-breaker.js";
+import { settleAutomationRunCounters } from "./automation-breaker.js";
 import {
   beginAiUsageCapture,
   type AiUsageCollector,
@@ -581,10 +577,18 @@ async function executeAutomationFlow(params: {
 
   if (!flow.nodes.length) {
     logger.warn({ automationId }, "Automation has no nodes — marking complete");
-    await db
+    const recorded = await db
       .update(automationRuns)
       .set({ status: "completed", completedAt: new Date() })
-      .where(eq(automationRuns.id, runId));
+      .where(eq(automationRuns.id, runId))
+      .returning({ id: automationRuns.id });
+    if (recorded.length > 0) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: "completed",
+        reason: null,
+      });
+    }
     // Genuine finish (trivially) — close a freshly-opened session.
     await closeSessionIfOwned();
     // Narrate the terminal run (idempotent, non-throwing — Wave 3.N1).
@@ -2143,7 +2147,7 @@ async function executeAutomationFlow(params: {
     const skipReason =
       settledStatus === "completed" ? runSkipReasonOf(outputSummary) : null;
     const finalStatus = skipReason ? ("skipped" as const) : settledStatus;
-    await db
+    const recorded = await db
       .update(automationRuns)
       .set(
         buildRunTerminalUpdate({
@@ -2161,7 +2165,8 @@ async function executeAutomationFlow(params: {
           eq(automationRuns.id, runId),
           liveRunStatusWhere(automationRuns.status)
         )
-      );
+      )
+      .returning({ id: automationRuns.id });
 
     // Claims protect a live run from concurrent writers. Once a run has
     // terminally failed (or been blocked by policy), release only the claims it
@@ -2173,9 +2178,18 @@ async function executeAutomationFlow(params: {
         .where(eq(automationClaims.ownerRunId, runId));
     }
 
-    // A skipped run touches no counter — same as the matcher's daily-cap and
-    // claim skips, which never reach this executor: a skip is neither a success
-    // nor a failure, and it must not consume the daily cap either.
+    // Counters and breakers through the ONE settle door (its table says how
+    // each verdict counts: a skip touches no counter, a policy or guard block
+    // is not a failure). Only when THIS write recorded the verdict: a run the
+    // reaper already failed was counted there.
+    if (recorded.length > 0) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: finalStatus,
+        reason: firstFailureMessage,
+      });
+    }
+
     if (finalStatus === "skipped") {
       logger.info(
         { runId, automationId, reason: skipReason },
@@ -2184,54 +2198,6 @@ async function executeAutomationFlow(params: {
       await closeSessionIfOwned();
       await postRunSummary(runId);
       return outputSummary ?? {};
-    }
-
-    // Update automation stats. RETURNING the fresh counters so the never-worked
-    // breaker below reads the post-increment truth in the same round trip.
-    const [statsAfter] = await db
-      .update(automations)
-      .set({
-        lastRunAt: new Date(),
-        runCount: drizzleSql`COALESCE(${automations.runCount}, 0) + 1`,
-        ...(finalStatus === "completed"
-          ? {
-              successCount: drizzleSql`COALESCE(${automations.successCount}, 0) + 1`,
-            }
-          : {
-              failureCount: drizzleSql`COALESCE(${automations.failureCount}, 0) + 1`,
-            }),
-        updatedAt: new Date(),
-      })
-      .where(eq(automations.id, automationId))
-      .returning({
-        status: automations.status,
-        successCount: automations.successCount,
-        failureCount: automations.failureCount,
-      });
-
-    if (finalStatus !== "completed" && statsAfter) {
-      await tripNeverWorkedBreaker({
-        automationId,
-        status: statsAfter.status,
-        successCount: statsAfter.successCount,
-        failureCount: statsAfter.failureCount,
-        reason: firstFailureMessage,
-      });
-      // …and its other half: a rule that HAS worked and now fails every time.
-      if (finalStatus === "failed") {
-        await tripBrokeAfterWorkingBreaker({
-          automationId,
-          status: statsAfter.status,
-          successCount: statsAfter.successCount,
-          reason: firstFailureMessage,
-        });
-        // A goal's worker stops sooner: 3 failures in a row (decision 7).
-        await tripGoalWorkerBreaker({
-          automationId,
-          status: statsAfter.status,
-          reason: firstFailureMessage,
-        });
-      }
     }
 
     // A child playbook run that already FAILED while this run was still
@@ -2427,14 +2393,22 @@ export async function handleAutomationExecute(job: {
       { runId, automationId, workspaceId: automation.workspaceId },
       "Automation run refused: its owner is no longer a member of the space"
     );
-    await db
+    const refused = await db
       .update(automationRuns)
       .set({
         status: "blocked_by_policy",
         errorMessage: AUTOMATION_OWNER_LEFT_SPACE,
         completedAt: new Date(),
       })
-      .where(eq(automationRuns.id, runId));
+      .where(eq(automationRuns.id, runId))
+      .returning({ id: automationRuns.id });
+    if (refused.length > 0) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: "blocked_by_policy",
+        reason: AUTOMATION_OWNER_LEFT_SPACE,
+      });
+    }
     await setAutomationStatus(db, {
       id: automationId,
       from: "active",
@@ -2471,11 +2445,12 @@ export async function handleAutomationExecute(job: {
     // the per-node catch is still a NON-PROCEED verdict, not a broken run — mark it
     // `blocked_by_policy` (calm ochre), not `failed` (red).
     const blockedByPolicy = isPolicyBlocked(err) || isWorkflowGuardBlocked(err);
-    await db
+    const errorMessage = describeLedgerError(err);
+    const recorded = await db
       .update(automationRuns)
       .set({
         status: blockedByPolicy ? "blocked_by_policy" : "failed",
-        errorMessage: describeLedgerError(err),
+        errorMessage,
         completedAt: new Date(),
       })
       .where(
@@ -2484,10 +2459,21 @@ export async function handleAutomationExecute(job: {
           liveRunStatusWhere(automationRuns.status),
           RUN_NOT_DELAY_SUSPENDED
         )
-      );
+      )
+      .returning({ id: automationRuns.id });
     await db
       .delete(automationClaims)
       .where(eq(automationClaims.ownerRunId, runId));
+    // A thrown run is counted like any other end (the settle door's table):
+    // only when THIS write recorded it, never on top of the genuine finish
+    // or the reaper.
+    if (recorded.length > 0) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: blockedByPolicy ? "blocked_by_policy" : "failed",
+        reason: errorMessage,
+      });
+    }
     // Narrate the failed run before rethrow (idempotent, non-throwing — Wave
     // 3.N1). A run that threw before writing a terminal status never reached the
     // genuine-finish narration site, so this is its only summary hook.

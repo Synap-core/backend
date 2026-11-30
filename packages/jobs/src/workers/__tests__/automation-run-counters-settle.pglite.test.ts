@@ -1,0 +1,437 @@
+/**
+ * Every way an automation run ends settles its rule's counters ONCE, and the
+ * breakers see every failure (lane 6bd2af5c, 2026-11-30).
+ *
+ * Before: `run_count` / `success_count` / `failure_count` were written only by
+ * the executor's ordinary finish. A run that THREW, one the REAPER failed, and
+ * one refused because its owner LEFT the space moved no counter, so a rule
+ * whose runs always crash or hang was never turned off and never announced
+ * (live: rule e18b618b, ~26 runs, counters 0). And a `blocked_by_policy` run
+ * (a workflow guard: "nothing to move") counted as a failure and fed the
+ * never-worked breaker (live: rule 3640f738 turned off by ten guard blocks).
+ *
+ * Driven on PGlite through the REAL `handleAutomationExecute`, the REAL
+ * `handleAutomationRunReaper` and the REAL parent re-settle; this file imports
+ * nothing the fix added, so it runs unchanged against the code before it (the
+ * negative control). The table itself is pinned in
+ * `automation-run-settle-door.test.ts`.
+ *
+ * Stubbed (seams with their own suites): the command step's transport, session
+ * open/close, narration.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  /** What the command step throws; null = it succeeds. */
+  stepError: null as unknown,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  return {
+    ...actual,
+    db: drizzle(client, {
+      schema: {
+        automations: actual.automations as never,
+        automationRuns: actual.automationRuns as never,
+      },
+    }),
+    openRunSession: async () => ({ sessionId: randomUUID(), reused: false }),
+  };
+});
+vi.mock("../../utils/post-run-summary.js", () => ({
+  postRunSummary: async () => undefined,
+  resolveRunChannel: async () => null,
+}));
+vi.mock("../../utils/session-close.js", () => ({
+  closeSessionViaDoor: async () => null,
+}));
+vi.mock("../steps/command-skill-capability.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    executeCommandStep: async () => {
+      if (h.stepError) throw h.stepError;
+      return { ok: true };
+    },
+  };
+});
+
+import { is, SQL } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import { AUTOMATION_OWNER_LEFT_SPACE } from "@synap/database";
+import { handleAutomationExecute } from "../automation-executor.js";
+import { handleAutomationRunReaper } from "../automation-run-reaper.js";
+import { WorkflowGuardBlockedError } from "../steps/control-flow.js";
+import { resettleAutomationRunFromChildren } from "../../utils/automation-parent-settle.js";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+
+function sqlDefault(d: unknown): string {
+  if (is(d, SQL)) {
+    return (d as SQL).queryChunks
+      .map((c) => {
+        const v = (c as { value?: unknown }).value;
+        return Array.isArray(v) ? v.join("") : "";
+      })
+      .join("");
+  }
+  if (typeof d === "string") return `'${d.replace(/'/g, "''")}'`;
+  if (typeof d === "number" || typeof d === "boolean") return String(d);
+  if (d && typeof d === "object") return `'${JSON.stringify(d)}'::jsonb`;
+  return "";
+}
+
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = t.endsWith("[]")
+      ? t
+      : BASIC.test(t)
+        ? t.replace(/\(.*\)/, "")
+        : "text";
+    const def =
+      !c.hasDefault ||
+      (c.default !== null &&
+        typeof c.default === "object" &&
+        !is(c.default, SQL) &&
+        !/^json/.test(type))
+        ? ""
+        : sqlDefault(c.default);
+    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def ? ` default ${def}` : ""}`;
+  });
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const WS = "22222222-2222-4222-8222-222222222222";
+const MEMBER = "33333333-3333-4333-8333-333333333333";
+const LEFT = "44444444-4444-4444-8444-444444444444";
+
+const SINGLE_COMMAND = {
+  nodes: [
+    { id: "t", type: "trigger", data: {} },
+    { id: "cmd", type: "command", data: { label: "c", commandId: "x" } },
+  ],
+  edges: [{ id: "e1", source: "t", target: "cmd" }],
+};
+
+/** a ⇄ b: the executor cannot order it and THROWS before any step. */
+const CYCLIC = {
+  nodes: [
+    { id: "t", type: "trigger", data: {} },
+    { id: "a", type: "command", data: { label: "a", commandId: "x" } },
+    { id: "b", type: "command", data: { label: "b", commandId: "x" } },
+  ],
+  edges: [
+    { id: "e1", source: "t", target: "a" },
+    { id: "e2", source: "a", target: "b" },
+    { id: "e3", source: "b", target: "a" },
+  ],
+};
+
+/** A slot the agent handed to the person and nobody has closed. */
+const OWED = [
+  {
+    label: "Stripe key",
+    kind: "credential",
+    owner: "human",
+    owedSince: "2026-09-01T00:00:00.000Z",
+  },
+];
+
+async function automation(
+  opts: {
+    owner?: string;
+    flow?: unknown;
+    counts?: { run: number; success: number; failure: number };
+  } = {}
+): Promise<string> {
+  const id = randomUUID();
+  const c = opts.counts ?? { run: 0, success: 0, failure: 0 };
+  await q(
+    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, success_count, failure_count, run_count, version)
+     values ($1, $2, $3, $4, 'cron', '{}'::jsonb, $5::jsonb, 'active', $6, $7, $8, 1)`,
+    [
+      id,
+      WS,
+      opts.owner ?? MEMBER,
+      `rule-${id}`,
+      JSON.stringify(opts.flow ?? SINGLE_COMMAND),
+      c.success,
+      c.failure,
+      c.run,
+    ]
+  );
+  return id;
+}
+
+async function run(
+  automationId: string,
+  opts: { status?: string; minutesAgo?: number } = {}
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into automation_runs (id, automation_id, workspace_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
+     values ($1, $2, $3, 'system', '{}'::jsonb, $4, 0, now() - ($5::int * interval '1 minute'))`,
+    [id, automationId, WS, opts.status ?? "running", opts.minutesAgo ?? 0]
+  );
+  return id;
+}
+
+const execute = (automationId: string, runId: string) =>
+  handleAutomationExecute({
+    data: {
+      runId,
+      automationId,
+      workspaceId: WS,
+      automationContext: {
+        automationRunId: runId,
+        automationId,
+        chainDepth: 0,
+      },
+    } as never,
+  });
+
+const runStatus = async (id: string) =>
+  (
+    await q<{ status: string }>(
+      "select status from automation_runs where id = $1",
+      [id]
+    )
+  ).rows[0]!.status;
+
+const rule = async (id: string) =>
+  (
+    await q<{
+      status: string;
+      error_message: string | null;
+      run_count: number;
+      success_count: number;
+      failure_count: number;
+      last_run_at: Date | null;
+    }>(
+      "select status, error_message, run_count, success_count, failure_count, last_run_at from automations where id = $1",
+      [id]
+    )
+  ).rows[0]!;
+
+const counters = async (id: string) => {
+  const r = await rule(id);
+  return {
+    run: r.run_count,
+    success: r.success_count,
+    failure: r.failure_count,
+  };
+};
+
+const guardBlock = () =>
+  new WorkflowGuardBlockedError({
+    reason: "No one session recorded this PR: nothing to move",
+  });
+
+beforeAll(async () => {
+  for (const value of Object.values(schema)) {
+    if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
+  }
+}, 120_000);
+
+beforeEach(async () => {
+  h.stepError = null;
+  await h.client!.exec(
+    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from focus_sessions; delete from playbook_runs;"
+  );
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'm@x.test', 'human'), ($2, 'l@x.test', 'human')`,
+    [MEMBER, LEFT]
+  );
+  // MEMBER is in the space; LEFT was removed from it (no row).
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+    [randomUUID(), WS, MEMBER]
+  );
+});
+
+describe("the executor's ordinary finish", () => {
+  it("CONTROL: a completed run is one run and one success", async () => {
+    const a = await automation();
+    const r = await run(a);
+    await execute(a, r);
+    expect(await runStatus(r)).toBe("completed");
+    expect(await counters(a)).toEqual({ run: 1, success: 1, failure: 0 });
+  });
+
+  it("CONTROL: a run whose step failed is one run and one failure", async () => {
+    h.stepError = new Error("boom");
+    const a = await automation();
+    const r = await run(a);
+    await execute(a, r);
+    expect(await runStatus(r)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+
+  it("a guard block ('nothing to move') is a run, never a failure, and ten of them leave the rule on", async () => {
+    h.stepError = guardBlock();
+    const a = await automation();
+    for (let i = 0; i < 10; i++) {
+      const r = await run(a);
+      await execute(a, r);
+      expect(await runStatus(r)).toBe("blocked_by_policy");
+    }
+    expect(await counters(a)).toEqual({ run: 10, success: 0, failure: 0 });
+    expect((await rule(a)).status).toBe("active");
+  });
+});
+
+describe("a run that throws (a cycle, a setup-window error)", () => {
+  it("is one run and one failure", async () => {
+    const a = await automation({ flow: CYCLIC });
+    const r = await run(a);
+    await expect(execute(a, r)).rejects.toThrow(/cycle/);
+    expect(await runStatus(r)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+
+  it("ten of them turn a rule that never worked off (the never-worked breaker sees them)", async () => {
+    const a = await automation({ flow: CYCLIC });
+    for (let i = 0; i < 10; i++) {
+      const r = await run(a);
+      await expect(execute(a, r)).rejects.toThrow(/cycle/);
+    }
+    const row = await rule(a);
+    expect(row.status).toBe("error");
+    expect(row.error_message).toMatch(/10 failed runs and no successes/);
+    expect(row.error_message).toMatch(/cycle/);
+  });
+});
+
+describe("a run the reaper fails (worker died or hung)", () => {
+  it("is one run and one failure, and stamps when it ended", async () => {
+    const a = await automation();
+    const r = await run(a, { minutesAgo: 60 });
+    await handleAutomationRunReaper();
+    expect(await runStatus(r)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+    expect((await rule(a)).last_run_at).not.toBeNull();
+  });
+
+  it("CONTROL: a fresh run is not reaped and moves no counter", async () => {
+    const a = await automation();
+    const r = await run(a, { minutesAgo: 1 });
+    await handleAutomationRunReaper();
+    expect(await runStatus(r)).toBe("running");
+    expect(await counters(a)).toEqual({ run: 0, success: 0, failure: 0 });
+  });
+
+  it("ten reaped runs turn a rule that never worked off", async () => {
+    const a = await automation();
+    for (let i = 0; i < 10; i++) await run(a, { minutesAgo: 60 });
+    await handleAutomationRunReaper();
+    const row = await rule(a);
+    expect(row.failure_count).toBe(10);
+    expect(row.status).toBe("error");
+    expect(row.error_message).toMatch(/Timed out/);
+  });
+
+  it("a rule that HAS worked is turned off after ten reaped runs in a row (the worked-then-broke breaker)", async () => {
+    const a = await automation({
+      counts: { run: 1, success: 1, failure: 0 },
+    });
+    await run(a, { status: "completed", minutesAgo: 600 });
+    for (let i = 0; i < 10; i++) await run(a, { minutesAgo: 60 });
+    await handleAutomationRunReaper();
+    const row = await rule(a);
+    expect(row.failure_count).toBe(10);
+    expect(row.status).toBe("error");
+    expect(row.error_message).toMatch(/in a row \(it had worked before\)/);
+  });
+});
+
+describe("a run parked waiting on the person", () => {
+  it("moves no counter while it waits, and is counted once when it finishes", async () => {
+    const a = await automation();
+    const r = await run(a, { minutesAgo: 60 });
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, metadata, expected_outputs, started_at, updated_at)
+       values ($1, $2, 'g', 'active', $3::jsonb, $4::jsonb, now(), now())`,
+      [
+        randomUUID(),
+        MEMBER,
+        JSON.stringify({ automationRunId: r }),
+        JSON.stringify(OWED),
+      ]
+    );
+    await handleAutomationRunReaper();
+    expect(await runStatus(r)).toBe("waiting_on_you");
+    expect(await counters(a)).toEqual({ run: 0, success: 0, failure: 0 });
+
+    await execute(a, r);
+    expect(await runStatus(r)).toBe("completed");
+    expect(await counters(a)).toEqual({ run: 1, success: 1, failure: 0 });
+  });
+});
+
+describe("a run refused because its owner left the space", () => {
+  it("is one run, neither a success nor a failure; the rule is paused, not broken", async () => {
+    const a = await automation({ owner: LEFT });
+    const r = await run(a);
+    await execute(a, r);
+    expect(await runStatus(r)).toBe("blocked_by_policy");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 0 });
+    const row = await rule(a);
+    expect(row.status).toBe("paused");
+    expect(row.error_message).toBe(AUTOMATION_OWNER_LEFT_SPACE);
+  });
+});
+
+describe("a parent re-settled from a failed child playbook run", () => {
+  async function failedChildOf(parentRunId: string) {
+    const session = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, metadata, started_at, updated_at)
+       values ($1, $2, 'g', 'closed', $3::jsonb, now(), now())`,
+      [session, MEMBER, JSON.stringify({ automationRunId: parentRunId })]
+    );
+    await q(
+      `insert into playbook_runs (id, session_id, status, error, started_at)
+       values ($1, $2, 'failed', 'child broke', now())`,
+      [randomUUID(), session]
+    );
+  }
+
+  it("a blocked parent (counted a run, not a failure) gains the failure", async () => {
+    const a = await automation({
+      counts: { run: 1, success: 0, failure: 0 },
+    });
+    const parent = await run(a, { status: "blocked_by_policy" });
+    await failedChildOf(parent);
+    const out = await resettleAutomationRunFromChildren(parent);
+    expect(out.kind).toBe("settled");
+    expect(await runStatus(parent)).toBe("failed");
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+
+  it("CONTROL: a completed parent moves its success to a failure, the run count unchanged", async () => {
+    const a = await automation({
+      counts: { run: 1, success: 1, failure: 0 },
+    });
+    const parent = await run(a, { status: "completed" });
+    await failedChildOf(parent);
+    await resettleAutomationRunFromChildren(parent);
+    expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+});
