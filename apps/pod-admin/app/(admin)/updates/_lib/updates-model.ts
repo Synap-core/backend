@@ -10,6 +10,13 @@
 
 import type { StatusKind } from "../../components/status-pill";
 
+/**
+ * The Pod updates cards other pages link to by `#id` (`page.tsx` sets them):
+ * Display › Renderers sends a person to Auto-update and to Update now.
+ */
+export const AUTO_UPDATE_ANCHOR = "auto-update";
+export const UPDATE_NOW_ANCHOR = "update-now";
+
 export type UpdateChannel = "stable" | "fast";
 
 export const UPDATE_CHANNELS: ReadonlyArray<{

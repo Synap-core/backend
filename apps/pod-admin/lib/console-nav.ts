@@ -47,7 +47,8 @@ export type NavIconName =
   | "ScrollText"
   | "Bug"
   | "SlidersHorizontal"
-  | "LockKeyhole";
+  | "LockKeyhole"
+  | "LayoutDashboard";
 
 /**
  * A URL that used to be this page. Emitted as a temporary (307) redirect: 308s
@@ -216,6 +217,18 @@ export const CONSOLE_NAV = [
         href: "/kinds",
         label: "Kinds",
         icon: "Shapes",
+        audience: "admin",
+      },
+      {
+        // How the pod's content is shown, in one place: views and boards,
+        // pages, how kinds look, attached surfaces, cells and renderers
+        // (founder, 29 Nov 2026, plan ed393d79 W2, decision D1). An item of
+        // the client scope (`CLIENT_NAV`), so an admin sees it without All
+        // tools; this group is its home in the full table.
+        id: "display",
+        href: "/display",
+        label: "Display",
+        icon: "LayoutDashboard",
         audience: "admin",
       },
       {
@@ -545,7 +558,7 @@ export function navVisibleTo(item: NavItem, role: NavAudience): boolean {
 }
 
 /**
- * The CLIENT SCOPE of the same table (audit a48761f2 PA-G-06): the six places a company's
+ * The CLIENT SCOPE of the same table (audit a48761f2 PA-G-06): the seven places a company's
  * founder and team use, in their order. A scope, not a fork: these are
  * {@link CONSOLE_NAV}'s own items, and every other page keeps its route (a
  * link to `/rules` still opens); only the navigation is scoped.
@@ -556,6 +569,9 @@ export const CLIENT_NAV = [
   "history",
   "agents",
   "members",
+  // Display (plan ed393d79 D1): an admin sees it without All tools; a
+  // member never does (its audience is admin).
+  "display",
   "settings",
 ] as const satisfies readonly NavId[];
 

@@ -1,12 +1,14 @@
 "use client";
 
 /**
- * Pod updates › Renderers: whether Synap's renderers are on this pod and
+ * Display › Renderers: whether Synap's renderers are on this pod and
  * where their updates stand, drawn from ONE pure view (`renderersCardView`):
  * a mark, a short line, the quiet lines under it, ONE primary act and a ⋯
  * menu. A refusal stays on the card as an ErrorNote until the next act; a
  * failed read is a ResourceRowError with Retry, never a state the card did not
- * read (rule feedback-and-forms §1, §4).
+ * read (rule feedback-and-forms §1, §4). It lived on Pod updates until the
+ * Display page (plan ed393d79 W2): this is its one door, and Pod updates
+ * links here. Its doors to Auto-update and Update now lead back there.
  */
 
 import {
@@ -21,21 +23,26 @@ import Link from "next/link";
 import { useState } from "react";
 import { formatRelative, formatUntil } from "@synap-core/types/value-format";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
-import { trpc } from "../../../../lib/trpc";
-import { navHref } from "../../../../lib/console-nav";
-import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { CommandLine } from "../../../_lib/command-line";
-import { ErrorNote, errorDetail } from "../../../_lib/copy-button";
-import { readRenderersStatus } from "../../../_lib/object/content/use-object-renderer";
-import { SectionCard } from "../../components/section-card";
+import { trpc } from "../../../../../lib/trpc";
+import { navHref } from "../../../../../lib/console-nav";
+import { useConsoleLocale, useT } from "../../../../../lib/i18n/locale-provider";
+import { CommandLine } from "../../../../_lib/command-line";
+import { ErrorNote, errorDetail } from "../../../../_lib/copy-button";
+import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
+import { SectionCard } from "../../../components/section-card";
 import {
   ResourceRow,
   ResourceRowError,
   ResourceRowSkeleton,
-} from "../../components/resource-row";
+} from "../../../components/resource-row";
+import {
+  AUTO_UPDATE_ANCHOR,
+  UPDATE_NOW_ANCHOR,
+} from "../../../updates/_lib/updates-model";
 import { en, fr } from "./copy";
 import {
   SYNAP_RENDERERS_SLUG,
+  isForbidden,
   readRenderersUpdates,
   renderersActFailureOf,
   renderersCardView,
@@ -51,9 +58,9 @@ const CATALOGS = { en, fr };
 /** The command that enrolls a pod's key with its control plane. */
 const ENROLL_COMMAND = "synap pod-key enroll";
 
-/** The cards on this page the Renderers card links to (`page.tsx`). */
-export const AUTO_UPDATE_ANCHOR = "auto-update";
-export const UPDATE_NOW_ANCHOR = "update-now";
+/** The Pod updates cards this card leads to. */
+const AUTO_UPDATE_HREF = `${navHref("updates")}#${AUTO_UPDATE_ANCHOR}`;
+const UPDATE_NOW_HREF = `${navHref("updates")}#${UPDATE_NOW_ANCHOR}`;
 
 /** Which act is running, for its button's spinner. */
 export type RenderersPending =
@@ -73,13 +80,6 @@ export type RenderersBodyState =
       onPause: (paused: boolean) => void;
       onRetryUpdates: () => void;
     };
-
-/** A tRPC error the pod answered 403 (not a pod admin): omit, never fail. */
-function isForbidden(err: unknown): boolean {
-  const data = (err as { data?: { code?: unknown; httpStatus?: unknown } })
-    ?.data;
-  return data?.code === "FORBIDDEN" || data?.httpStatus === 403;
-}
 
 export function RenderersCard() {
   const utils = trpc.useUtils();
@@ -289,12 +289,12 @@ function ReadyRow({
             </p>
           ))}
           {view.door === "auto-update" && (
-            <a
-              href={`#${AUTO_UPDATE_ANCHOR}`}
+            <Link
+              href={AUTO_UPDATE_HREF}
               className="inline-flex w-fit items-center gap-1.5 rounded-sm text-[12.5px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t("renderers.update.autoOff.door")} <ArrowRight size={13} />
-            </a>
+            </Link>
           )}
         </div>
       )}
@@ -376,8 +376,8 @@ function Actions({
     </Button>
   ) : p.kind === "update-pod" ? (
     <Button
-      as="a"
-      href={`#${UPDATE_NOW_ANCHOR}`}
+      as={Link}
+      href={UPDATE_NOW_HREF}
       size="sm"
       radius="md"
       variant="light"
