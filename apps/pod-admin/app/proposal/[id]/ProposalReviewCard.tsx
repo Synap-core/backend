@@ -98,6 +98,14 @@ import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred
 import { DocumentChanges } from "../../_lib/object/content/document-changes";
 import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
+import { DecidedLine, ProposedFrame } from "./ProposedFrame";
+import {
+  decidedLineOf,
+  frameStateOf,
+  landedDocumentOf,
+  type DocumentLayerOp,
+} from "./document-layer-model";
+import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
 import { AlwaysApproveMenu, RejectNeverMenu } from "./AlwaysApproveMenu";
 import { ApproveConfirm, approvePressAct } from "./ApproveConfirm";
@@ -202,6 +210,7 @@ import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   proposalEndLine,
   proposalItemsLeft,
+  proposalWho,
   type ProposalEndLine,
   type ProposalItemLeft,
 } from "@synap-core/types/proposals/ended";
@@ -1319,6 +1328,76 @@ export function ProposalReviewBody({
   const reasonComputer = askingComputer(p);
   const undo = undoMark(p.revertable);
 
+  /* A request about a DOCUMENT draws the document itself, its proposed
+     change on it, inside one frame (wave 7 slice 1, design fe9803a4): a
+     create is the document as it will read, an edit the whole document with
+     its changes in place. Once decided, one line says who and when, with
+     Undo while the pod can take it back; never the request's verb. */
+  const docCreate =
+    !docChanges && singleObject && records.length === 1
+      ? (records.find((r) => r.body !== undefined) ?? null)
+      : null;
+  const docLayer: DocumentLayerOp | null = docChanges
+    ? htmlReplaceCandidate(payload)
+      ? { op: "replace" }
+      : { op: "update", changes: docChanges.length }
+    : docCreate
+      ? { op: "create" }
+      : null;
+  const frame = frameStateOf(status, actionable);
+  const landedDocument = docLayer
+    ? landedDocumentOf({
+        status,
+        landed: p.landed,
+        targetType: p.targetType ? String(p.targetType) : null,
+        targetId: p.targetId ?? null,
+      })
+    : null;
+  const decided = docLayer
+    ? decidedLineOf({
+        status,
+        who: proposalWho(
+          {
+            status,
+            data: p.data,
+            approverName: p.approverName ?? null,
+            agentActorName: agentName,
+            authorName: p.authorName ?? null,
+          },
+          locale
+        ),
+        identity,
+        revertable: p.revertable,
+        viewerCanReview: (p as { viewerCanReview?: boolean | null })
+          .viewerCanReview,
+      })
+    : null;
+  const decidedAt =
+    (p as { reviewedAt?: string | Date | null }).reviewedAt ??
+    (p as { updatedAt?: string | Date | null }).updatedAt ??
+    null;
+  /* The one object, framed: its door sits on the frame while it is to
+     decide (once applied, the decided line carries it). */
+  const inFrame = (node: ReactNode) =>
+    docLayer ? (
+      <ProposedFrame
+        state={frame}
+        layer={docLayer}
+        aside={
+          about ? (
+            <UpdatedDoor
+              updated={about}
+              kind={about.kind === "entity" ? defs.targetKind : null}
+            />
+          ) : undefined
+        }
+      >
+        {node}
+      </ProposedFrame>
+    ) : (
+      node
+    );
+
   /* A single create's twins sit under its own card; a graph item's sit inside
      that item's card, with its choice. */
   const twinsUnderCard = flatTwins.length > 0 && records.length === 1;
@@ -1416,6 +1495,10 @@ export function ProposalReviewBody({
                     toolEdits={status === "pending" ? toolEdits : null}
                   />
                 </>
+              ) : decided ? (
+                /* A decided document: its one line sits above the document;
+                   only the next door stays here. */
+                afterDecision
               ) : (
                 <>
                   <Outcome
@@ -1467,10 +1550,23 @@ export function ProposalReviewBody({
         }
       >
         {!madeSubject && <MadeSection landed={p.landed} />}
-        {about && (
+        {about && !docLayer && (
           <UpdatedDoor
             updated={about}
             kind={about.kind === "entity" ? defs.targetKind : null}
+          />
+        )}
+        {decided && (
+          <DecidedLine
+            view={decided}
+            proposalId={p.id}
+            decidedAt={decidedAt}
+            open={
+              landedDocument ? { kind: "document", id: landedDocument } : null
+            }
+            // An undone decision is a new state: read the request again, the
+            // same way a decision does.
+            onUndone={onDecided}
           />
         )}
 
@@ -1500,16 +1596,18 @@ export function ProposalReviewBody({
         ) : deferredWrites ? (
           <DeferredWritesList review={deferredWrites} />
         ) : docChanges ? (
-          <Section label={rt("story.whatChanges")}>
+          inFrame(
             <DocumentUpdateChanges
               payload={payload}
               envelope={p.data}
               documentId={p.targetType === "document" ? p.targetId : null}
               workspaceId={p.workspaceId ? String(p.workspaceId) : null}
               status={status}
+              actionable={actionable}
+              regions={docChanges}
               fallback={<DocumentChanges changes={docChanges} />}
             />
-          </Section>
+          )
         ) : move ? (
           <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
         ) : toolRun ? (
@@ -1542,56 +1640,61 @@ export function ProposalReviewBody({
             {!actionable && <RunResult data={p.data} />}
           </>
         ) : records.length > 0 ? (
-          <div className="flex flex-col gap-3">
-            {groups.map((group) => (
-              <RecordGroupList
-                key={group.kind ?? ""}
-                group={group}
-                render={(record) => {
-                  const item = itemByRef.get(record.ref);
-                  return (
-                    <ProposedRecordCard
-                      key={record.ref}
-                      record={record}
-                      media={recordMedia}
-                      mediaAlt={recordMediaAlt}
-                      inline={singleObject}
-                    >
-                      {twinsUnderCard && (
-                        <div className="border-t border-foreground/[0.06] pt-3">
-                          <TwinDoors
-                            candidates={flatTwins}
-                            truncated={duplicate?.check.truncated}
-                          />
-                        </div>
-                      )}
-                      {item &&
-                        (actionable ? (
-                          <ItemTwinChoice
-                            item={item}
-                            choice={itemChoices[item.forRef]}
-                            onChoice={(choice) =>
-                              setItemChoices((prev) => ({
-                                ...prev,
-                                [item.forRef]: choice,
-                              }))
-                            }
-                            busy={false}
-                          />
-                        ) : (
+          inFrame(
+            <div className="flex flex-col gap-3">
+              {groups.map((group) => (
+                <RecordGroupList
+                  key={group.kind ?? ""}
+                  group={group}
+                  render={(record) => {
+                    const item = itemByRef.get(record.ref);
+                    return (
+                      <ProposedRecordCard
+                        key={record.ref}
+                        record={record}
+                        media={recordMedia}
+                        mediaAlt={recordMediaAlt}
+                        inline={singleObject}
+                        landedDocumentId={
+                          record === docCreate ? landedDocument : null
+                        }
+                      >
+                        {twinsUnderCard && (
                           <div className="border-t border-foreground/[0.06] pt-3">
                             <TwinDoors
-                              candidates={item.resolvable}
-                              withFor={false}
+                              candidates={flatTwins}
+                              truncated={duplicate?.check.truncated}
                             />
                           </div>
-                        ))}
-                    </ProposedRecordCard>
-                  );
-                }}
-              />
-            ))}
-          </div>
+                        )}
+                        {item &&
+                          (actionable ? (
+                            <ItemTwinChoice
+                              item={item}
+                              choice={itemChoices[item.forRef]}
+                              onChoice={(choice) =>
+                                setItemChoices((prev) => ({
+                                  ...prev,
+                                  [item.forRef]: choice,
+                                }))
+                              }
+                              busy={false}
+                            />
+                          ) : (
+                            <div className="border-t border-foreground/[0.06] pt-3">
+                              <TwinDoors
+                                candidates={item.resolvable}
+                                withFor={false}
+                              />
+                            </div>
+                          ))}
+                      </ProposedRecordCard>
+                    );
+                  }}
+                />
+              ))}
+            </div>
+          )
         ) : null}
         {turnsOn && turnsOn.unreadSkills > 0 && (
           <p className="text-[13px] text-foreground/80">
