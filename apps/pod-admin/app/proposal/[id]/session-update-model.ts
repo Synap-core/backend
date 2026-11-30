@@ -13,12 +13,27 @@
  * holds the session's criteria and outputs as they were when it was filed.
  * Criteria are REPLACED wholesale (a key gone from the patch is dropped);
  * outputs are UPSERTED by key (a key absent from the patch is kept, never
- * dropped), so only criteria can be "removed". A step key reads through
- * `humanizeToken` (the playbook's stage names are not on the row: said as the
- * key's words, never guessed).
+ * dropped), so only criteria can be "removed". A step and the outputs it
+ * marks done or withdraws read by the names the SESSION declares, which the
+ * pod resolves for a viewer who may read it (`sessionStage`,
+ * `sessionOutputs`, `routers/proposals/session-names.ts`); absent (an older
+ * pod, an unreadable session, a key the session does not declare), a key
+ * reads through `humanizeToken`: said as the key's words, never guessed.
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
+
+/** A key with the name the session declares for it (`proposals.get`). */
+export interface SessionName {
+  key: string;
+  label: string;
+}
+
+/** The names the pod resolved on the session: `sessionStage`, `sessionOutputs`. */
+export interface SessionNames {
+  stage?: SessionName | null;
+  outputs?: readonly SessionName[] | null;
+}
 
 /** The patch keys this reading owns; anything else stays a plain field. */
 export const SESSION_UPDATE_KEYS: ReadonlySet<string> = new Set([
@@ -87,12 +102,21 @@ function byKey(rows: Obj[]): Map<string, Obj> {
   return map;
 }
 
-function outputLabel(key: string, ...sources: Map<string, Obj>[]): string {
+function outputLabel(
+  key: string,
+  declared: readonly SessionName[],
+  ...sources: Map<string, Obj>[]
+): string {
   for (const source of sources) {
     const label = str(source.get(key)?.label);
     if (label) return label;
   }
-  return humanizeToken(key);
+  return str(declared.find((o) => o.key === key)?.label) ?? humanizeToken(key);
+}
+
+/** The step's declared name, when the pod named THIS key; else its words. */
+function stageLabel(key: string, named: SessionName | null | undefined) {
+  return (named?.key === key ? str(named.label) : null) ?? humanizeToken(key);
 }
 
 function hrefOf(row: Obj): string | null {
@@ -111,9 +135,11 @@ const OUTPUT_SHOWN = (row: Obj | undefined) =>
  */
 export function sessionUpdateView(
   payload: unknown,
-  before: unknown
+  before: unknown,
+  names: SessionNames = {}
 ): SessionUpdateView | null {
   if (!isObj(payload)) return null;
+  const declaredOutputs = Array.isArray(names.outputs) ? names.outputs : [];
   const was = isObj(before) ? before : {};
   const wasOutputs = byKey(list(was.expectedOutputs));
   const newOutputs = byKey(list(payload.expectedOutputs));
@@ -171,12 +197,12 @@ export function sessionUpdateView(
       ? Math.max(0, Math.min(100, Math.round(payload.progress)))
       : null;
   const view: SessionUpdateView = {
-    stage: stageKey ? humanizeToken(stageKey) : null,
+    stage: stageKey ? stageLabel(stageKey, names.stage) : null,
     completes: completeKey
-      ? [outputLabel(completeKey, newOutputs, wasOutputs)]
+      ? [outputLabel(completeKey, declaredOutputs, newOutputs, wasOutputs)]
       : [],
     withdraws: retireKey
-      ? [outputLabel(retireKey, newOutputs, wasOutputs)]
+      ? [outputLabel(retireKey, declaredOutputs, newOutputs, wasOutputs)]
       : [],
     outputs,
     criteria,
