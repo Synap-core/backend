@@ -11,8 +11,10 @@ import { DECISION_BAR_PIN } from "../../_lib/request/decision-footer";
 import { trpc } from "../../../lib/trpc";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { proposalHeading } from "./proposal-heading";
-import { proposalSubjectKind } from "./proposal-subject-kind";
+import {
+  proposalHeading,
+  proposalSubjectKind,
+} from "@synap-core/types/proposals/readings";
 import { changeBadge } from "./proposal-review-model";
 import { ProposalMark } from "./ProposalMark";
 import {

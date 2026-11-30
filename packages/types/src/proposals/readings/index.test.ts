@@ -1,0 +1,147 @@
+/**
+ * `readProposal`: one reading per request type, dispatched by its declared
+ * key, each body read from what the pod projects (plan 3.1).
+ */
+import { describe, expect, it } from "vitest";
+import { catalogProblems } from "../../i18n/index.js";
+import { proposalsCopy } from "../copy.js";
+import {
+  PROPOSAL_READINGS,
+  READING_KINDS,
+  readProposal,
+  readingKeyOf,
+  type ProposalReadingRow,
+  type ReadingKind,
+} from "./index.js";
+
+const MOVE = {
+  property: "changeStatus",
+  from: { key: "ready", label: "Ready", category: "active" },
+  to: { key: "merged", label: "Merged", category: "done" },
+};
+
+const CAPTURE = { operations: [], graphSource: "capture" };
+
+/** One real-shaped row per reading kind: a new kind must bring its own. */
+const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
+  statusMove: {
+    targetType: "entity",
+    targetName: "lab/dev-flow-lab#7",
+    proposalType: "transition",
+    statusMove: MOVE,
+    request: { data: { property: "changeStatus", to: "merged" } },
+  },
+  sessionUpdate: {
+    targetType: "focus_session",
+    targetName: "Ship the readings",
+    proposalType: "update",
+    request: {
+      data: { currentStage: "pr-opened", completeOutput: "pull-request" },
+    },
+    sessionStage: { key: "pr-opened", label: "PR opened and gated" },
+    sessionOutputs: [{ key: "pull-request", label: "Pull request" }],
+  },
+  capture: {
+    targetType: "entity",
+    proposalType: "import.graph",
+    data: CAPTURE,
+    request: { data: CAPTURE, summary: null },
+    review: {
+      graph: {
+        entities: [
+          { ref: "$op0", profileSlug: "decision", title: "A" },
+          { ref: "$op1", profileSlug: "decision", title: "B" },
+        ],
+        relations: [],
+      },
+    },
+  },
+};
+
+describe("the registry and the readers agree", () => {
+  it("every registered key reads its kind on a real-shaped row", () => {
+    expect(Object.keys(PROPOSAL_READINGS).length).toBeGreaterThan(0);
+    for (const [key, kind] of Object.entries(PROPOSAL_READINGS)) {
+      const fixture = FIXTURES[kind];
+      expect(readingKeyOf(fixture), kind).toBe(key);
+      expect(readProposal(fixture).body.kind, key).toBe(kind);
+    }
+  });
+
+  it("every reading kind is registered for at least one key", () => {
+    const registered = new Set(Object.values(PROPOSAL_READINGS));
+    expect(READING_KINDS.filter((k) => !registered.has(k))).toEqual([]);
+  });
+});
+
+describe("readProposal", () => {
+  it("a move reads as the move, titled where it goes", () => {
+    const r = readProposal(FIXTURES.statusMove);
+    expect(r.key).toBe("entity/transition");
+    expect(r.body.kind === "statusMove" && r.body.move.to.label).toBe("Merged");
+    expect(r.heading.title).toBe('Move "lab/dev-flow-lab#7" to Merged');
+  });
+
+  it("a session update reads its step and outputs by the session's names", () => {
+    const r = readProposal(FIXTURES.sessionUpdate);
+    expect(r.body.kind).toBe("sessionUpdate");
+    if (r.body.kind !== "sessionUpdate") return;
+    expect(r.body.update.stage).toBe("PR opened and gated");
+    expect(r.body.update.completes).toEqual(["Pull request"]);
+  });
+
+  it("a malformed session name is no name: the key's words", () => {
+    const r = readProposal({
+      ...FIXTURES.sessionUpdate,
+      sessionStage: { key: "pr-opened" },
+      sessionOutputs: [{ label: "x" }, "y"],
+    });
+    expect(r.body.kind === "sessionUpdate" && r.body.update.stage).toBe(
+      "Pr opened"
+    );
+  });
+
+  it("a capture reads its records and says what it saves", () => {
+    const r = readProposal(FIXTURES.capture);
+    expect(r.body.kind).toBe("capture");
+    expect(r.heading.heading).toBe("Save 2 decisions");
+  });
+
+  it("a flat receipt reads under the door it spells dotted", () => {
+    const receipt = {
+      ...FIXTURES.statusMove,
+      proposalType: "entity.transition",
+    };
+    expect(readingKeyOf(receipt)).toBe("entity/transition");
+    expect(readProposal(receipt).body.kind).toBe("statusMove");
+    const session = {
+      ...FIXTURES.sessionUpdate,
+      proposalType: "focus_session.update",
+    };
+    expect(readProposal(session).body.kind).toBe("sessionUpdate");
+  });
+
+  it("a projection that is absent reads generic, never a re-parse of the payload", () => {
+    const { statusMove: _move, ...noMove } = FIXTURES.statusMove;
+    expect(readProposal(noMove).body.kind).toBe("generic");
+    const { review: _review, ...noGraph } = FIXTURES.capture;
+    expect(readProposal(noGraph).body.kind).toBe("generic");
+  });
+
+  it("an unregistered type reads generic under its own pair", () => {
+    const r = readProposal({
+      targetType: "skill",
+      proposalType: "update",
+      targetName: "rules/start-here",
+    });
+    expect(r.key).toBe("skill/update");
+    expect(r.body).toEqual({ kind: "generic" });
+    expect(r.heading.heading).not.toBe("");
+  });
+});
+
+describe("the proposals catalog", () => {
+  it("French has every English key, with the same arguments", () => {
+    expect(catalogProblems(proposalsCopy)).toEqual([]);
+  });
+});

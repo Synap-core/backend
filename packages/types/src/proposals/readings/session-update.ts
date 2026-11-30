@@ -13,15 +13,20 @@
  * holds the session's criteria and outputs as they were when it was filed.
  * Criteria are REPLACED wholesale (a key gone from the patch is dropped);
  * outputs are UPSERTED by key (a key absent from the patch is kept, never
- * dropped), so only criteria can be "removed". A step and the outputs it
- * marks done or withdraws read by the names the SESSION declares, which the
- * pod resolves for a viewer who may read it (`sessionStage`,
- * `sessionOutputs`, `routers/proposals/session-names.ts`); absent (an older
- * pod, an unreadable session, a key the session does not declare), a key
- * reads through `humanizeToken`: said as the key's words, never guessed.
+ * dropped), so only criteria can be "removed" (founder decision D1, 29 Nov
+ * 2026: matched by KEY, the way the pod applies the patch, never by label). A
+ * step and the outputs it marks done or withdraws read by the names the
+ * SESSION declares, which the pod resolves for a viewer who may read it
+ * (`sessionStage`, `sessionOutputs`, `@synap/api`
+ * `routers/proposals/session-names.ts`); absent (an older pod, an unreadable
+ * session, a key the session does not declare), a key reads through
+ * `humanizeToken`: said as the key's words, never guessed.
+ *
+ * Moved from pod admin (`session-update-model.ts`) on 30 Nov 2026: one
+ * reading for every surface (plan 3.1).
  */
 
-import { humanizeToken } from "@synap-core/types/vocabulary";
+import { humanizeToken } from "../../vocabulary/index.js";
 
 /** A key with the name the session declares for it (`proposals.get`). */
 export interface SessionName {

@@ -1,6 +1,8 @@
 /**
- * The kind and the name a proposal is about — the ONE derivation the session
- * page, Review's rows and the review page read.
+ * The kind and the name a proposal is about — the ONE derivation every
+ * surface reads (the title reader, the review page, Review's rows, the session
+ * page). Moved from pod admin (`proposal-subject-kind.ts`) on 30 Nov 2026 so
+ * the phone and the desktop read the same subject (plan 3.1).
  *
  * An entity proposal's `targetType` is the generic `entity`; the thing's own
  * kind is the profile slug its payload carries (`profileSlug`, else `type`).
@@ -9,11 +11,8 @@
  * Anything else keeps its `targetType`.
  */
 
-import {
-  SURFACE_BODIES,
-  surfaceObjectKind,
-  type SurfaceBody,
-} from "@synap-core/types/surfaces";
+import { SURFACE_BODIES, type SurfaceBody } from "../../surfaces/model.js";
+import { surfaceObjectKind } from "../../surfaces/listing.js";
 
 /** The profile slug a payload names (`profileSlug`, else `type`), or null. */
 export function proposalProfileSlug(payload: unknown): string | null {

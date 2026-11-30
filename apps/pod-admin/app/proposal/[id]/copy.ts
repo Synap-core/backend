@@ -15,9 +15,6 @@ export const en = {
     "Show all {n, plural, one {# write} other {# writes}}",
   "deferredWrites.unreadable":
     "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Advanced.",
-  "toolRun.heading": "{action} · {tool}",
-  // The title door's own quotes (`vocabulary.title.verbOnly.named`).
-  "move.heading": '{verb} "{name}" to {status}',
   "move.final": "Final",
   "move.label": "Status",
   "session.stage": "Moves to the step",
@@ -171,8 +168,6 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Afficher l’écriture} other {Afficher les # écritures}}",
   "deferredWrites.unreadable":
     "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Avancé.",
-  "toolRun.heading": "{action} · {tool}",
-  "move.heading": "{verb} « {name} » vers {status}",
   "move.final": "Final",
   "move.label": "Statut",
   "session.stage": "Passe à l’étape",
