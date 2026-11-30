@@ -90,7 +90,7 @@ AS $$
         THEN NULL
       ELSE regexp_match(
         p_client_key,
-        '^[Kk][Ee][Yy]:[0-9A-Fa-f-]{36}\|[Cc][Oo][Nn][Vv]:([a-z][a-z0-9-]{0,31}):(.+)$'
+        '^[Kk][Ee][Yy]:[0-9A-Fa-f-]{36}\|[Cc][Oo][Nn][Vv]:([A-Za-z][a-z0-9-]{0,31}):(.+)$'
       )
     END AS m
   ) AS x
@@ -357,22 +357,7 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_entities_worked_in_keep_insert ON entities;
-CREATE TRIGGER trg_entities_worked_in_keep_insert
-  BEFORE INSERT ON entities
-  FOR EACH ROW
-  WHEN (NEW.properties ? 'workedIn' OR NEW.properties ? 'workedInAll')
-  EXECUTE FUNCTION synap_worked_in_keep_derived();
-
-DROP TRIGGER IF EXISTS trg_entities_worked_in_keep_update ON entities;
-CREATE TRIGGER trg_entities_worked_in_keep_update
-  BEFORE UPDATE OF properties ON entities
-  FOR EACH ROW
-  WHEN (
-    OLD.properties ? 'workedIn' OR OLD.properties ? 'workedInAll'
-    OR NEW.properties ? 'workedIn' OR NEW.properties ? 'workedInAll'
-  )
-  EXECUTE FUNCTION synap_worked_in_keep_derived();
+-- NEGATIVE CONTROL: the keep triggers are reverted.
 
 -- Backfill: every work a session has taken as subject, from the truth.
 SELECT synap_refresh_worked_in(

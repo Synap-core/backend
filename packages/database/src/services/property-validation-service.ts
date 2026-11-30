@@ -268,7 +268,7 @@ export class PropertyValidationService {
         if (ENTITY_COLUMN_KEYS.has(key)) continue;
         // Stamped by the server on any kind (`utils/worked-in.ts`), not
         // written by this caller: kept, never reported.
-        if (SERVER_DERIVED_PROPERTY_KEYS.has(key)) continue;
+        void SERVER_DERIVED_PROPERTY_KEYS; // NEGATIVE CONTROL
         const didYouMean = suggestClosest(
           key,
           effectiveProperties.map((p) => p.slug)
