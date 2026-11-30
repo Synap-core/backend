@@ -1,5 +1,5 @@
 /**
- * Pod updates' Renderers card, through its ONE pure view
+ * Display › Renderers, through its ONE pure view
  * (`renderersCardView`), driven from the pod's wire shapes:
  *   - each state has one mark, one primary and a ⋯ menu (no Reinstall beside
  *     an Update, no Update for a version that needs a newer pod, no Install
@@ -20,15 +20,16 @@ import { describe, expect, it, vi } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import type { PackageUpdateReceipt } from "@synap-core/types/package-updates";
 
-vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
+vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
-import { readRenderersStatus } from "../../../_lib/object/content/use-object-renderer";
+import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { en, fr } from "./copy";
 import {
   SYNAP_RENDERERS_SLUG,
   WORDED_REASONS,
   readRenderersUpdates,
   renderersActFailureOf,
+  renderersAttention,
   renderersCardView,
   renderersRefusalOf,
   type RenderersCardInput,
@@ -427,7 +428,7 @@ describe("readRenderersUpdates", () => {
 describe("every reason the pod's renderer install throws is worded", () => {
   const APP_ROOT = join(
     fileURLToPath(new URL(".", import.meta.url)),
-    "../../../.."
+    "../../../../.."
   );
   const SERVICES = join(APP_ROOT, "../../packages/api/src/services/renderers");
   const fetchSource = readFileSync(
@@ -471,5 +472,74 @@ describe("every reason the pod's renderer install throws is worded", () => {
 describe("the page's words", () => {
   it("French holds every English key, each well formed", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
+  });
+});
+
+describe("what Renderers puts in the Display page's Needs attention strip", () => {
+  const ok = (v: string | null) =>
+    ({ read: "ok", status: v ? ours(v) : status(null) }) as const;
+  const keys = (input: Parameters<typeof renderersAttention>[0]) =>
+    renderersAttention(input).map((a) => [a.key, a.tone, a.line.key]);
+  const hold = (reason: string, version = V2) => ({
+    hold: { version, reason, detail: "", at: "2026-11-23T11:00:00.000Z" },
+  });
+
+  it("says nothing while a read loads, or when nothing needs a person", () => {
+    expect(keys({ status: { read: "loading" }, updates: updates() })).toEqual(
+      []
+    );
+    expect(keys({ status: ok(V1), updates: { read: "loading" } })).toEqual([]);
+    // An update that will apply on its own is not a person's job.
+    expect(keys({ status: ok(V1), updates: updates() })).toEqual([]);
+    expect(keys({ status: ok(V1), updates: { read: "forbidden" } })).toEqual(
+      []
+    );
+  });
+
+  it("names a read that failed: a failure is never 'nothing needs attention'", () => {
+    expect(keys({ status: { read: "failed" }, updates: updates() })).toEqual([
+      ["renderers.status", "unknown", "renderers.read.failed"],
+    ]);
+    expect(keys({ status: ok(V1), updates: { read: "failed" } })).toEqual([
+      ["renderers.updates", "unknown", "renderers.updates.failed"],
+    ]);
+  });
+
+  it("raises the pod's refused install or update, and a held newer version", () => {
+    const refusal = {
+      refusal: {
+        reasonCode: "renderer_bundle_plan_required",
+        message: "",
+        at: "2026-11-23T11:00:00.000Z",
+      },
+    };
+    expect(keys({ status: ok(V1), updates: updates(refusal) })).toEqual([
+      ["renderers.refused", "down", "attention.refused"],
+    ]);
+    for (const reason of ["requires", "kit", "failed"]) {
+      expect(
+        keys({ status: ok(V1), updates: updates(hold(reason)) }),
+        reason
+      ).toEqual([["renderers.held", "stale", "attention.held"]]);
+    }
+    // Not installed yet: a held first install still needs a person.
+    expect(
+      keys({ status: ok(null), updates: updates(hold("requires")) })
+    ).toEqual([["renderers.held", "stale", "attention.held"]]);
+  });
+
+  it("leaves out a version the person undid, a hold already installed, and another bundle", () => {
+    expect(
+      keys({ status: ok(V1), updates: updates(hold("undone")) })
+    ).toEqual([]);
+    expect(
+      keys({ status: ok(V2), updates: updates(hold("kit", V2)) })
+    ).toEqual([]);
+    expect(
+      keys({
+        status: ok(V1),
+        updates: updates({ slug: "someone-elses", ...hold("kit") }),
+      })
+    ).toEqual([]);
   });
 });
