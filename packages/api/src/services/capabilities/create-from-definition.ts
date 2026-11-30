@@ -832,12 +832,6 @@ export async function createCapabilityFromDefinition(
     });
   }
 
-  // A required PROVIDER connection that is not connected. Installing anyway
-  // produced a capability whose every verb 401s, filed as a raw sentence nobody
-  // could act on. Derived through the SAME `deriveConnection` the catalog card
-  // and the read-side `setup` use — three readers, one rule.
-  await assertProviderConnected(rawDef, userId);
-
   const def = interpolateDeep(rawDef, effectiveParams);
 
   // NORMALIZE the two collection fields the applier iterates unguarded below
@@ -906,6 +900,14 @@ export async function createCapabilityFromDefinition(
   // the interpolated definition, before anything is written: an unmapped ref
   // used to be stored as is and fail at the tool's first call.
   assertCapabilityAuth(def);
+
+  // A required PROVIDER connection that is not connected. Installing anyway
+  // produced a capability whose every verb 401s, filed as a raw sentence nobody
+  // could act on. Derived through the SAME `deriveConnection` the catalog card
+  // and the read-side `setup` use — three readers, one rule. Asked only once
+  // the definition itself is valid: a manifest that cannot work is refused
+  // (above), never turned into "connect <provider>" the person cannot fix.
+  await assertProviderConnected(rawDef, userId);
 
   // An MCP server row is a COMMAND the Intelligence Service may spawn, so
   // writing one needs the same role as the settings door
