@@ -1153,18 +1153,30 @@ export interface PullRequestStateFacts {
 	/**
 	 * The build THIS pod runs contains the merge (its merge commit is an
 	 * ancestor of the running build): a DERIVED mark, never a lifecycle step.
-	 * `true` / `false` only when measured, `null` when it cannot be told (the
-	 * pod's build is not stamped, no snapshot measured this build, the list was
-	 * cut short, no merge commit was recorded). Only on a PR merged into the
-	 * default branch of the repo the pod's build was made from (its stamped
-	 * `repo`), and only when the reader passed the running build; absent
-	 * otherwise (an image that names no repo marks nothing). See
+	 * `true` / `false` only when measured, `null` when it cannot be told, and
+	 * then `liveOnPodUnknown` says why. On a PR merged into the default branch
+	 * of the repo the pod's build was made from (its stamped `repo`, else the
+	 * repo of the producer's measure that saw this very build); when neither
+	 * names the repo, on every such PR, as `null`. Absent only where it does
+	 * not apply: not merged into the default branch, a PR of another repo than
+	 * the pod's, or a reader that passed no running build. See
 	 * {@link liveOnPodOf}.
 	 */
 	liveOnPod?: boolean | null;
+	/** Only with `liveOnPod: null`: why it cannot be told. */
+	liveOnPodUnknown?: LiveOnPodUnknown;
 	/** When the fact that set `state` happened (ISO). */
 	at: string;
 }
+declare const LIVE_ON_POD_UNKNOWN: readonly [
+	"build_unstamped",
+	"no_measure",
+	"other_build",
+	"list_incomplete",
+	"no_merge_sha",
+	"merged_after_measure"
+];
+export type LiveOnPodUnknown = (typeof LIVE_ON_POD_UNKNOWN)[number];
 declare enum AgentType {
 	DEFAULT = "default",
 	META = "meta",
@@ -14539,6 +14551,8 @@ export interface WorkReleasePr {
 	 * be told. Absent when the pod recorded no merge fact for it.
 	 */
 	liveOnPod?: boolean | null;
+	/** Only with `liveOnPod: null`: why it cannot be told. */
+	liveOnPodUnknown?: LiveOnPodUnknown;
 }
 export interface WorkReleaseBlocker {
 	ref: BlockRef;
