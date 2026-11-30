@@ -98,42 +98,54 @@ export interface CapabilityAuthProblem {
   message: string;
 }
 
-function allowedText(vaultRefs: string[]): string {
+function allowedText(
+  vaultRefs: string[],
+  allowed: readonly CredentialRefScheme[]
+): string {
   const local =
     vaultRefs.length > 0
       ? `the ref of one of this capability's vault[] entries (${vaultRefs
           .map((r) => `"${r}"`)
           .join(", ")})`
       : "the ref of a vault[] entry this capability declares (it declares none)";
-  return `${CREDENTIAL_REF_SCHEMES.map((s) => SCHEME_HELP[s]).join(", ")}, or ${local}`;
+  return `${allowed.map((s) => SCHEME_HELP[s]).join(", ")}, or ${local}`;
 }
 
-/** One ref against the rule; null when it is valid. */
+/**
+ * One ref against the rule; null when it is valid. `allowed` narrows the
+ * schemes for a field that takes fewer: an MCP server's `auth` sends a vault
+ * key as a header, so only `vault://` (or a `vault[]` ref) works there.
+ */
 function refProblem(
   ref: string,
   owner: string,
-  vaultRefs: string[]
+  vaultRefs: string[],
+  allowed: readonly CredentialRefScheme[] = CREDENTIAL_REF_SCHEMES
 ): string | null {
   if (ref.trim() === "")
-    return `${owner}: credentialRef is empty. Use ${allowedText(vaultRefs)}, or remove credentialRef if it needs no credential.`;
-  // A `{{param}}` is filled at install; the pod checks the ref again after.
+    return `${owner}: credentialRef is empty. Use ${allowedText(vaultRefs, allowed)}, or remove credentialRef if it needs no credential.`;
+  // A raw manifest (the control plane's publish) still carries `{{param}}`;
+  // the pod runs this check again on the interpolated definition.
   if (ref.includes("{{")) return null;
   const parsed = parseCredentialRef(ref);
   if (parsed) {
     if (!isCredentialRefScheme(parsed.scheme))
-      return `${owner}: credentialRef "${ref}" uses the scheme "${parsed.scheme}://", which this pod cannot call. Use ${allowedText(vaultRefs)}.`;
+      return `${owner}: credentialRef "${ref}" uses the scheme "${parsed.scheme}://", which this pod cannot call. Use ${allowedText(vaultRefs, allowed)}.`;
+    if (!allowed.includes(parsed.scheme))
+      return `${owner}: credentialRef "${ref}" uses "${parsed.scheme}://", which this field cannot use. Use ${allowedText(vaultRefs, allowed)}.`;
     if (parsed.target.trim() === "")
       return `${owner}: credentialRef "${ref}" names nothing after "${parsed.scheme}://". Use ${SCHEME_HELP[parsed.scheme]}.`;
     return null;
   }
   if (vaultRefs.includes(ref)) return null;
-  return `${owner}: credentialRef "${ref}" matches no vault[] entry of this capability. Use ${allowedText(vaultRefs)}; or add a vault[] entry whose ref is "${ref}".`;
+  return `${owner}: credentialRef "${ref}" matches no vault[] entry of this capability. Use ${allowedText(vaultRefs, allowed)}; or add a vault[] entry whose ref is "${ref}".`;
 }
 
 /**
  * Every auth problem of one capability definition, all at once (empty = valid):
  * a `credentialRef` (of a tool, or of an MCP server's `auth`) that names no
- * known scheme and no `vault[]` entry; an `authBinding` outside
+ * known scheme and no `vault[]` entry (an MCP server's `auth` takes only a
+ * vault key: `vault://` or a `vault[]` ref); an `authBinding` outside
  * {@link TOOL_AUTH_BINDINGS}; a per-principal binding on a ref that is not a
  * vault key (the runtime resolves a per_user / per_agent / per_entity tool to
  * a vault key, so a `nango://` or `mcp://` tool bound that way fails at its
@@ -183,7 +195,7 @@ export function capabilityAuthProblems(
     const ref = s?.auth?.credentialRef;
     if (typeof ref !== "string") return;
     const owner = `MCP server "${typeof s?.slug === "string" ? s.slug : `#${i}`}"`;
-    const problem = refProblem(ref, owner, vaultRefs);
+    const problem = refProblem(ref, owner, vaultRefs, ["vault"]);
     if (problem)
       out.push({
         path: `mcpServers[${i}].auth.credentialRef`,

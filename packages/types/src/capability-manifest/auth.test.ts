@@ -71,6 +71,19 @@ describe("capabilityAuthProblems", () => {
     expect(p?.path).toBe("mcpServers[0].auth.credentialRef");
   });
 
+  it("an MCP server's auth takes only a vault key (rules out 'any runtime scheme', which the applier then throws on after writing the vault)", () => {
+    expect(
+      capabilityAuthProblems({
+        vault: VAULT,
+        mcpServers: [
+          { slug: "a", auth: { credentialRef: "nango://github" } },
+          { slug: "b", auth: { credentialRef: "vault://8b3c4d5e" } },
+          { slug: "c", auth: { credentialRef: "apiKeySecret" } },
+        ],
+      }).map((p) => p.path)
+    ).toEqual(["mcpServers[0].auth.credentialRef"]);
+  });
+
   it("a per-principal binding needs a vault key: refused on nango:// and mcp://, accepted on a vault ref", () => {
     expect(
       capabilityAuthProblems({
