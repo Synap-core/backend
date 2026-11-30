@@ -121,7 +121,6 @@ import {
 import type { RunToolProfile } from "@synap/intelligence-client";
 import { aiWaitOf } from "../../utils/ai-failure.js";
 import { JUDGE_RETRY_AFTER_MS } from "../playbooks/stage-gate.js";
-import { notifyPayersOfAiRefusal } from "../ai-availability/notify.js";
 import { applyRunCapture } from "./apply-run-capture.js";
 import { judgeTurnEffect, type TurnEffect } from "./turn-effect.js";
 import { addTurnToCost, ledgerCost, type RunCost } from "./run-cost.js";
@@ -1236,6 +1235,11 @@ async function holdRunOnAi(p: {
   }
   if (plan.wait === "payer" && pull !== "unavailable" && p.failure?.code) {
     try {
+      // Loaded here, not at the top: the notifier pulls the notification
+      // service and the pod-owner resolver into every importer of this file
+      // (two suites that mock pod-owner without it broke on the static import).
+      const { notifyPayersOfAiRefusal } =
+        await import("../ai-availability/notify.js");
       await notifyPayersOfAiRefusal({
         code: p.failure.code,
         action: p.failure.action ?? null,
