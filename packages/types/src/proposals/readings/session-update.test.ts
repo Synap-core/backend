@@ -5,7 +5,7 @@
  * as `request.data`, the session as it was as the row's `before`.
  */
 import { describe, expect, it } from "vitest";
-import { sessionUpdateView } from "./session-update-model";
+import { sessionUpdateView } from "./session-update.js";
 
 const C = (key: string, statement: string) => ({
   key,

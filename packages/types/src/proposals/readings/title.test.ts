@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
-import { proposalHeading } from "./proposal-heading";
+import { buildObjectActionTitle } from "../../vocabulary/index.js";
+import { proposalHeading } from "./title.js";
 
 /** The row `requestAccess` files (`services/app-connect.ts`). */
 const appConnectRow = {
@@ -160,13 +158,6 @@ describe("the review page heading", () => {
       proposalHeading(row, { verbId: "github_merge_pr", parameters: {} })
         .heading
     ).not.toMatch(/^Merge /);
-  });
-
-  it("the decision card (page and Review drawer) renders the lines in place of the raw payload", () => {
-    const src = readFileSync(join(__dirname, "ProposalReviewCard.tsx"), "utf8");
-    expect(src).toMatch(/proposalHeading\(p, payload\)/);
-    expect(src).toMatch(/appConnect \? \(/);
-    expect(src).toMatch(/appConnect\.lines\.map/);
   });
 });
 

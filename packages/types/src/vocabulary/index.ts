@@ -365,6 +365,10 @@ const ACTION_VERB_ROWS = {
   // shape, not an act, and humanized it leaked as a verb ("Graph …").
   "capture.graph": { imperative: "Capture", past: "Captured" },
   "import.graph": { imperative: "Import", past: "Imported" },
+  // What a capture's request does, said of what it keeps ("Save 3
+  // decisions", `proposals/readings/capture.ts`): a person reads that the
+  // agent saves what it learned, not that it imports a graph (plan 3.2).
+  save: { imperative: "Save", past: "Saved" },
   send: { imperative: "Send", past: "Sent", progressive: "Sending" },
   // The draft decisions' words are defined ONCE, in `./draft-words.ts` (a
   // dependency-free leaf the SDK vendors for generated apps): approve here and

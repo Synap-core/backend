@@ -63,6 +63,21 @@ export const en = {
     "Your LinkedIn account reached today’s limit. It can go tomorrow.",
   "proposals.cannotApplyYet.needs_setup":
     "Needs setup before it can apply. Add what it asks for.",
+  // THE TITLE READER (`./readings/title.ts`), what approving does, in words.
+  // A tool run: its action and its tool ("Create server · Hetzner cloud").
+  "proposals.reading.toolRun.heading": "{action} · {tool}",
+  // A lifecycle move: where it goes, in the kind's word for the status. The
+  // quotes are the title door's own (`vocabulary.title.verbOnly.named`).
+  "proposals.reading.move.heading": '{verb} "{name}" to {status}',
+  // A capture (`./readings/capture.ts`): what it saves, counted by kind
+  // ("Save 3 decisions"), two kinds named, more counted as items.
+  "proposals.reading.capture.count":
+    "{n, plural, one {# {obj}} other {# {objs}}}",
+  "proposals.reading.capture.oneKind":
+    "{verb} {n, plural, one {# {obj}} other {# {objs}}}",
+  "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
+  "proposals.reading.capture.items":
+    "{verb} {n, plural, one {# item} other {# items}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -113,6 +128,15 @@ export const fr: Catalog<typeof en> = {
     "Votre compte LinkedIn a atteint sa limite du jour. Le message pourra partir demain.",
   "proposals.cannotApplyYet.needs_setup":
     "Une configuration est nécessaire avant de l’appliquer. Ajoutez ce qui est demandé.",
+  "proposals.reading.toolRun.heading": "{action} · {tool}",
+  "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
+  "proposals.reading.capture.count":
+    "{n, plural, one {# {obj}} many {# de {objs}} other {# {objs}}}",
+  "proposals.reading.capture.oneKind":
+    "{verb} {n, plural, one {# {obj}} many {# de {objs}} other {# {objs}}}",
+  "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
+  "proposals.reading.capture.items":
+    "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
 };
 
 export const proposalsCopy = { en, fr } as const;

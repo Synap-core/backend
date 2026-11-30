@@ -4,8 +4,8 @@
  * The input is the pod's `statusMove` as `proposals.get` returns it.
  */
 import { describe, expect, it } from "vitest";
-import { LIFECYCLE_CATEGORY_TONE } from "@synap-core/types/lifecycle";
-import { statusMoveView } from "./status-move-model";
+import { LIFECYCLE_CATEGORY_TONE } from "../../lifecycle/index.js";
+import { statusMoveView } from "./status-move.js";
 
 const MERGE = {
   property: "changeStatus",

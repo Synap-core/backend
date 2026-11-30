@@ -12,6 +12,9 @@
  * A move into a terminal category (done, lost) is FINAL: the pill carries it,
  * so the reason mark that only says so ("Closes it", `LIFECYCLE_TERMINAL`) is
  * not drawn a second time; its sentence sits behind the pill. Pure.
+ *
+ * Moved from pod admin (`status-move-model.ts`) on 30 Nov 2026: one reading
+ * for every surface (plan 3.1).
  */
 
 import {
@@ -19,8 +22,8 @@ import {
   LIFECYCLE_CATEGORY_TONE,
   isTerminalLifecycleCategory,
   type LifecycleCategory,
-} from "@synap-core/types/lifecycle";
-import type { UnitTone } from "@synap-core/types/units";
+} from "../../lifecycle/index.js";
+import type { UnitTone } from "../../units/state.js";
 
 export interface StatusSide {
   key: string;

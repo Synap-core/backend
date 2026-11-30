@@ -3,7 +3,7 @@ import {
   proposalProfileSlug,
   proposalSubjectKind,
   proposalSubjectName,
-} from "./proposal-subject-kind";
+} from "./subject.js";
 
 describe("proposalSubjectKind — the kind a proposal is about", () => {
   it("names an entity by its profile slug, else its type", () => {
