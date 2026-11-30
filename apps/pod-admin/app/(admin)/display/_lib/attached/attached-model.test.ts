@@ -13,8 +13,18 @@ const BOARD = "44444444-4444-4444-8444-444444444444";
 
 const row = (over: Partial<PodAttachedRowLike>): PodAttachedRowLike => ({
   linkId: "l1",
-  anchor: { kind: "entity", id: DEAL, title: "Acme Corp", entityKind: "company" },
-  surface: { type: "document", id: PAGE, body: "html", title: "Q4 investor update" },
+  anchor: {
+    kind: "entity",
+    id: DEAL,
+    title: "Acme Corp",
+    entityKind: "company",
+  },
+  surface: {
+    type: "document",
+    id: PAGE,
+    body: "html",
+    title: "Q4 investor update",
+  },
   slot: "detail",
   workspaceId: "w1",
   attachedBy: { id: "u1", name: "Ada" },
@@ -54,40 +64,78 @@ describe("attachedListRows", () => {
     const [r] = attachedListRows(
       [
         row({
-          anchor: { kind: "project", id: PROJECT, title: "Display wave", entityKind: null },
-          surface: { type: "view", id: BOARD, body: "bento", title: "Wave cockpit" },
+          anchor: {
+            kind: "project",
+            id: PROJECT,
+            title: "Display wave",
+            entityKind: null,
+          },
+          surface: {
+            type: "view",
+            id: BOARD,
+            body: "bento",
+            title: "Wave cockpit",
+          },
         }),
       ],
       spaces,
       objectPage
     );
-    expect(r!.objectNoun).toBe(objectNounOf({ kind: "project", id: PROJECT, title: "x", entityKind: null }));
+    expect(r!.objectNoun).toBe(
+      objectNounOf({
+        kind: "project",
+        id: PROJECT,
+        title: "x",
+        entityKind: null,
+      })
+    );
     expect(r!.surfaceNoun).toBe("Bento");
   });
 
   it("lists a gone surface without a door or a Detach the door would refuse", () => {
     const [r] = attachedListRows(
-      [row({ surface: { type: "document", id: PAGE, body: null, title: null } })],
+      [
+        row({
+          surface: { type: "document", id: PAGE, body: null, title: null },
+        }),
+      ],
       spaces,
       objectPage
     );
-    expect(r).toMatchObject({ surfaceName: null, surfaceNoun: null, openHref: null, detach: null });
+    expect(r).toMatchObject({
+      surfaceName: null,
+      surfaceNoun: null,
+      openHref: null,
+      detach: null,
+    });
     // The object is still there: it still opens.
     expect(r!.objectHref).toBe(`/open/entity/${DEAL}`);
   });
 
   it("lists a gone object: the surface opens on its own page, no Detach", () => {
     const [r] = attachedListRows(
-      [row({ anchor: { kind: "entity", id: DEAL, title: null, entityKind: null } })],
+      [
+        row({
+          anchor: { kind: "entity", id: DEAL, title: null, entityKind: null },
+        }),
+      ],
       spaces,
       objectPage
     );
-    expect(r).toMatchObject({ objectName: null, objectHref: null, detach: null });
+    expect(r).toMatchObject({
+      objectName: null,
+      objectHref: null,
+      detach: null,
+    });
     expect(r!.openHref).toBe(`/open/document/${PAGE}`);
   });
 
   it("a space it cannot name stays unnamed, never a raw id", () => {
-    const [r] = attachedListRows([row({ workspaceId: "w9" })], spaces, objectPage);
+    const [r] = attachedListRows(
+      [row({ workspaceId: "w9" })],
+      spaces,
+      objectPage
+    );
     expect(r!.spaceName).toBe(null);
   });
 });

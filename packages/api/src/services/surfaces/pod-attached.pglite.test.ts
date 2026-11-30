@@ -59,7 +59,12 @@ const BOARD = randomUUID();
 const PAGE = randomUUID();
 const CELL = randomUUID();
 const GONE = randomUUID(); // a document that is not there any more
-const [L1, L2, L3, L4] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+const [L1, L2, L3, L4] = [
+  randomUUID(),
+  randomUUID(),
+  randomUUID(),
+  randomUUID(),
+];
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -124,9 +129,36 @@ beforeAll(async () => {
         String(minutesAgo),
       ]
     );
-  await edge(L1, W, "entity", DEAL, "document", PAGE, { position: 0, slot: "detail" }, 40);
-  await edge(L2, W2, "project", PROJECT, "view", BOARD, { position: 0, slot: "detail" }, 30);
-  await edge(L3, W, "entity", DEAL, "cell_instance", CELL, { position: 1, slot: "card", label: "Investor card" }, 20);
+  await edge(
+    L1,
+    W,
+    "entity",
+    DEAL,
+    "document",
+    PAGE,
+    { position: 0, slot: "detail" },
+    40
+  );
+  await edge(
+    L2,
+    W2,
+    "project",
+    PROJECT,
+    "view",
+    BOARD,
+    { position: 0, slot: "detail" },
+    30
+  );
+  await edge(
+    L3,
+    W,
+    "entity",
+    DEAL,
+    "cell_instance",
+    CELL,
+    { position: 1, slot: "card", label: "Investor card" },
+    20
+  );
   await edge(L4, W, "entity", NOTE, "document", GONE, { position: 0 }, 10);
   // Not an attachment: never listed.
   await q(
@@ -156,8 +188,18 @@ describe("surfaces.listAttached: every attached surface across the pod", () => {
     expect(page.rows.map((r) => r.linkId)).toEqual([L4, L3, L2, L1]);
     const [gone, card, board, html] = page.rows;
     expect(html).toMatchObject({
-      anchor: { kind: "entity", id: DEAL, title: "Seed round", entityKind: "deal" },
-      surface: { type: "document", id: PAGE, body: "html", title: "Q4 investor update" },
+      anchor: {
+        kind: "entity",
+        id: DEAL,
+        title: "Seed round",
+        entityKind: "deal",
+      },
+      surface: {
+        type: "document",
+        id: PAGE,
+        body: "html",
+        title: "Q4 investor update",
+      },
       slot: "detail",
       workspaceId: W,
       attachedBy: { id: ADMIN, name: "Ada" },
@@ -214,15 +256,27 @@ describe("profiles.kindLooks: how a page of kinds looks", () => {
       {
         profileSlug: "deal",
         status: "ok",
-        card: { ref: { kind: "cell", cellKey: "deal-card", props: {} }, source: "profile" },
+        card: {
+          ref: { kind: "cell", cellKey: "deal-card", props: {} },
+          source: "profile",
+        },
         // The caller's own choice wins: "yours" is the nearest.
-        detail: { ref: { kind: "cell", cellKey: "my-deal-page", props: {} }, source: "user" },
+        detail: {
+          ref: { kind: "cell", cellKey: "my-deal-page", props: {} },
+          source: "user",
+        },
       },
       {
         profileSlug: "note",
         status: "ok",
-        card: { ref: { kind: "cell", cellKey: "__entity-block", props: {} }, source: "default" },
-        detail: { ref: { kind: "cell", cellKey: "note-page", props: {} }, source: "pod" },
+        card: {
+          ref: { kind: "cell", cellKey: "__entity-block", props: {} },
+          source: "default",
+        },
+        detail: {
+          ref: { kind: "cell", cellKey: "note-page", props: {} },
+          source: "pod",
+        },
       },
     ]);
   });

@@ -80,9 +80,7 @@ export function AttachedSurfacesTab() {
   const rows = useMemo(
     () =>
       attachedListRows(
-        (list.data?.pages ?? []).flatMap(
-          (p) => p.rows as PodAttachedRowLike[]
-        ),
+        (list.data?.pages ?? []).flatMap((p) => p.rows as PodAttachedRowLike[]),
         spaceNames,
         objectPage,
         locale
@@ -90,8 +88,7 @@ export function AttachedSurfacesTab() {
     [list.data, spaceNames, locale]
   );
   const filtered = slot !== null || space !== null;
-  const nameOf = (row: AttachedListRow) =>
-    row.surfaceName || t("row.untitled");
+  const nameOf = (row: AttachedListRow) => row.surfaceName || t("row.untitled");
 
   const detach = trpc.surfaces.detach.useMutation();
   const runDetach = (row: AttachedListRow) => {
@@ -106,7 +103,10 @@ export function AttachedSurfacesTab() {
             [row.key]: { kind: "proposed", proposalId: a.proposalId ?? null },
           }));
         }
-        addToast({ title: tOpen(detachReceipt(a), { title }), color: "default" });
+        addToast({
+          title: tOpen(detachReceipt(a), { title }),
+          color: "default",
+        });
       },
       onError: (err) => {
         addToast({

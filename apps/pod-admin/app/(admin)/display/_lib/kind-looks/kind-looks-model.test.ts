@@ -38,7 +38,13 @@ describe("kindLookRows", () => {
     { id: "1", slug: "deal", displayName: "Deal", workspaceId: "w1" },
     // A twin on the same slug: one row, since a look is bound by slug.
     { id: "2", slug: "deal", displayName: "Deal (twin)", workspaceId: "w2" },
-    { id: "3", slug: "client", displayName: "Client", workspaceId: null, profileKind: "role" },
+    {
+      id: "3",
+      slug: "client",
+      displayName: "Client",
+      workspaceId: null,
+      profileKind: "role",
+    },
     { id: "4", slug: "note", displayName: "Note", workspaceId: null },
     { id: "5", slug: "task", displayName: "Task", workspaceId: null },
     { id: "6", slug: "person", displayName: "Person", workspaceId: null },
@@ -107,7 +113,12 @@ describe("the write", () => {
       { typeKey: "b", name: "Board card", contentKind: "entity-card" },
       { typeKey: "a", name: "Account page", contentKind: "entity-detail" },
       { typeKey: "c", name: "Chart", contentKind: "widget" },
-      { typeKey: "d", name: "Old card", contentKind: "entity-card", isActive: false },
+      {
+        typeKey: "d",
+        name: "Old card",
+        contentKind: "entity-card",
+        isActive: false,
+      },
     ];
     expect(pickableCells(cells, "card").map((c) => c.typeKey)).toEqual(["b"]);
     expect(pickableCells(cells, "detail").map((c) => c.typeKey)).toEqual(["a"]);
@@ -116,16 +127,36 @@ describe("the write", () => {
   it("sends a space-wide write in that space, else a space the viewer is in", () => {
     const mine = ["w1", "w2"];
     expect(
-      writeSpaceFor({ scope: "workspace", lens: "w9", kindWorkspaceId: null, mySpaceIds: mine })
+      writeSpaceFor({
+        scope: "workspace",
+        lens: "w9",
+        kindWorkspaceId: null,
+        mySpaceIds: mine,
+      })
     ).toBe("w9");
     expect(
-      writeSpaceFor({ scope: "pod", lens: null, kindWorkspaceId: "w2", mySpaceIds: mine })
+      writeSpaceFor({
+        scope: "pod",
+        lens: null,
+        kindWorkspaceId: "w2",
+        mySpaceIds: mine,
+      })
     ).toBe("w2");
     expect(
-      writeSpaceFor({ scope: "pod", lens: null, kindWorkspaceId: "w7", mySpaceIds: mine })
+      writeSpaceFor({
+        scope: "pod",
+        lens: null,
+        kindWorkspaceId: "w7",
+        mySpaceIds: mine,
+      })
     ).toBe("w1");
     expect(
-      writeSpaceFor({ scope: "user", lens: null, kindWorkspaceId: null, mySpaceIds: [] })
+      writeSpaceFor({
+        scope: "user",
+        lens: null,
+        kindWorkspaceId: null,
+        mySpaceIds: [],
+      })
     ).toBe(null);
   });
 

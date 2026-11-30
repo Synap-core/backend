@@ -62,7 +62,10 @@ export interface AttachedListRow {
   /** The object's own page; null when the object is gone or has none here. */
   objectHref: string | null;
   /** What Detach takes off, or null when it cannot (an end is gone). */
-  detach: { anchor: { kind: AnchorKind; id: string }; surface: SurfaceRef } | null;
+  detach: {
+    anchor: { kind: AnchorKind; id: string };
+    surface: SurfaceRef;
+  } | null;
 }
 
 /** The noun of the object an attachment hangs on. */
@@ -106,7 +109,9 @@ export function attachedListRows(
       objectName: objectGone ? null : r.anchor.title!.trim(),
       surfaceName: surfaceGone ? null : (r.surface.title ?? "").trim(),
       objectNoun: objectNounOf(r.anchor, locale),
-      surfaceNoun: surfaceGone ? null : surfaceBodyLabel(r.surface.body!, locale),
+      surfaceNoun: surfaceGone
+        ? null
+        : surfaceBodyLabel(r.surface.body!, locale),
       spaceName: r.workspaceId ? (spaceNames.get(r.workspaceId) ?? null) : null,
       slot: r.slot,
       attachedBy: r.attachedBy?.name ?? null,

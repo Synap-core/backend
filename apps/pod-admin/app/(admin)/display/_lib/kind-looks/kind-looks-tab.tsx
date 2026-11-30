@@ -64,8 +64,7 @@ const KIND_LOOKS_CAP = 25;
 const ALL_SPACES = "pod";
 
 type RowState =
-  | { kind: "proposed"; proposalId: string | null }
-  | { kind: "applied" };
+  { kind: "proposed"; proposalId: string | null } | { kind: "applied" };
 
 export function KindLooksTab() {
   const t = kindLooksT();
@@ -471,7 +470,10 @@ function KindLookRowView({
               </DropdownTrigger>
               <DropdownMenu aria-label={t("action.more", { name: row.name })}>
                 {resets.map(({ part, source }) => (
-                  <DropdownItem key={part} onPress={() => onReset(part, source)}>
+                  <DropdownItem
+                    key={part}
+                    onPress={() => onReset(part, source)}
+                  >
                     {part === "card"
                       ? t("action.resetCard")
                       : t("action.resetDetail")}

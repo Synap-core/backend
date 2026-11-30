@@ -206,7 +206,10 @@ export function kindLookRows(
           ? null
           : answer === "failed" || answer.status === "failed"
             ? ("failed" as const)
-            : { card: part(answer.card, "card"), detail: part(answer.detail, "detail") };
+            : {
+                card: part(answer.card, "card"),
+                detail: part(answer.detail, "detail"),
+              };
       return {
         slug: p.slug,
         name: p.displayName || humanizeToken(p.slug),

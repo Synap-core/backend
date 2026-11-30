@@ -158,7 +158,9 @@ export async function listPodAttachedSurfaces(
         input.slot
           ? drizzleSql`${links.metadata}->>'slot' = ${input.slot}`
           : undefined,
-        input.workspaceId ? eq(links.workspaceId, input.workspaceId) : undefined,
+        input.workspaceId
+          ? eq(links.workspaceId, input.workspaceId)
+          : undefined,
         after
           ? drizzleSql`(${links.createdAt}, ${links.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id}::uuid)`
           : undefined
