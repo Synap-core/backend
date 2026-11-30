@@ -7650,6 +7650,15 @@ export type WidgetTrustLevel = "generated" | "installed" | "trusted";
  *   - "panel"           → side or floating panel surface
  */
 export type WidgetRole = "entity-renderer" | "panel" | "view-renderer" | "widget";
+export interface PodIntelligenceDefaults {
+	/**
+	 * The embedding model the IS runs on the pod's own provider that lists it
+	 * (BYOK). Read by `readPodEmbeddingModel`; validated at save.
+	 */
+	embeddingModelId: string | null;
+	/** The preferred vision model (`readPodVisionModelPreference`). */
+	visionModelId: string | null;
+}
 export interface PodProactiveDefaults {
 	enabled: boolean;
 	nudgeDensity: "high" | "low" | "medium";
@@ -49810,10 +49819,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
-				defaults: {
-					embeddingModelId: string | null;
-					visionModelId: string | null;
-				};
+				defaults: PodIntelligenceDefaults;
 			};
 		}>;
 		getRun: import("@trpc/server").TRPCQueryProcedure<{
