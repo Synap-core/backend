@@ -30,7 +30,10 @@ import {
 import { createLogger } from "@synap-core/core";
 import { postRunSummary } from "../utils/post-run-summary.js";
 import { closeSessionViaDoor } from "../utils/session-close.js";
-import { settleAutomationRunCounters } from "./automation-breaker.js";
+import {
+  settleAutomationRunCounters,
+  STALE_RUN_ERROR_MESSAGE,
+} from "./automation-breaker.js";
 
 const logger = createLogger({ module: "automation-run-reaper" });
 
@@ -58,9 +61,6 @@ export const REAPER_STALE_MINUTES = 45;
  * ordinary stale window, so a resumed walk gets the same slack as any other.
  */
 export const REAPER_DELAY_GRACE_MINUTES = REAPER_STALE_MINUTES;
-
-const STALE_RUN_ERROR_MESSAGE =
-  "Timed out: the run never finalized (worker died or hung). Auto-failed by the run reaper.";
 
 /**
  * A run is delay-suspended (and must NOT be reaped/force-failed) iff its

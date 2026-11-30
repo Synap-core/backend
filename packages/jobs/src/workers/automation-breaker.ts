@@ -73,15 +73,28 @@ export const NEVER_WORKED_FAILURE_LIMIT = 10;
 const REASON_MAX = 400;
 
 /**
- * A run the executor never started: no `definition_snapshot` (the executor
- * stamps it the first time it picks the run up, before any step: its own
- * "first execution" signal) and no step row. Only the reaper ends such a run
- * `failed`: it sat in the queue past the stale window (a backlog, or a job
- * that was lost), which says nothing about the rule. It still counts as a
- * failure on the counters; the breakers leave it out. A reaped run that DID
- * start (snapshot or steps) is a fault like any other.
+ * The sentence the run reaper (`automation-run-reaper.ts`) writes on a run it
+ * fails. Declared here, not in the reaper, because {@link RUN_NEVER_STARTED}
+ * reads it and the reaper imports this file (a cycle would leave it unset).
  */
-const RUN_NEVER_STARTED = drizzleSql`(${automationRuns.definitionSnapshot} IS NULL AND NOT EXISTS (
+export const STALE_RUN_ERROR_MESSAGE =
+  "Timed out: the run never finalized (worker died or hung). Auto-failed by the run reaper.";
+
+/**
+ * A run the REAPER failed while it was still waiting in the queue: the
+ * reaper's sentence, no `definition_snapshot` (the executor stamps it the
+ * first time it picks the run up, before any step: its own "first execution"
+ * signal) and no step row. It sat past the stale window (a backlog, or a job
+ * that was lost), which says nothing about the rule. It still counts as a
+ * failure on the counters; the breakers leave it out.
+ *
+ * The reaper's sentence is load-bearing: a run can also end `failed` with no
+ * snapshot and no step when the executor THROWS before the stamp (an
+ * unparseable precondition, a failed principal resolution). That run is the
+ * rule breaking, and the breakers must see it. A reaped run that DID start
+ * (snapshot or steps) is a fault too.
+ */
+const RUN_NEVER_STARTED = drizzleSql`(${automationRuns.errorMessage} = ${STALE_RUN_ERROR_MESSAGE} AND ${automationRuns.definitionSnapshot} IS NULL AND NOT EXISTS (
   SELECT 1 FROM automation_step_runs s WHERE s.run_id = ${automationRuns.id}
 ))`;
 

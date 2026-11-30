@@ -17,8 +17,9 @@
  * `automation-run-settle-door.test.ts`.
  *
  * A run the reaper fails before the executor ever picked it up (a queue
- * backlog: no definition snapshot, no step row) is counted, but no breaker
- * sees it; one that had started is a fault like any other. Fixtures that
+ * backlog: the reaper's sentence, no definition snapshot, no step row) is
+ * counted, but no breaker sees it; one that had started, and one that threw
+ * before the snapshot stamp, is a fault like any other. Fixtures that
  * model a run the executor walked pass `started`.
  *
  * Stubbed (seams with their own suites): the command step's transport, session
@@ -352,6 +353,39 @@ describe("a run that throws (a cycle, a setup-window error)", () => {
     await expect(execute(a, r)).rejects.toThrow(/cycle/);
     expect(await runStatus(r)).toBe("failed");
     expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
+  });
+
+  it("a run that throws BEFORE the snapshot stamp (an unparseable precondition) is a fault: ten turn the rule off", async () => {
+    // No snapshot and no step row, like a run reaped in the queue, but it is
+    // the rule breaking: only the reaper's own sentence marks "never started".
+    const a = await automation({
+      flow: { ...SINGLE_COMMAND, precondition: "not a comparison" },
+    });
+    for (let i = 0; i < 10; i++) {
+      const r = await run(a);
+      await expect(execute(a, r)).rejects.toThrow(/could not be parsed/);
+      expect(await runStatus(r)).toBe("failed");
+    }
+    const row = await rule(a);
+    expect(row.failure_count).toBe(10);
+    expect(row.status).toBe("error");
+    expect(row.error_message).toMatch(/10 failed runs and no successes/);
+  });
+
+  it("a rule that HAS worked is turned off after ten pre-snapshot throws in a row", async () => {
+    const a = await automation({
+      flow: { ...SINGLE_COMMAND, precondition: "not a comparison" },
+      counts: { run: 1, success: 1, failure: 0 },
+    });
+    await run(a, { status: "completed", minutesAgo: 600, started: true });
+    for (let i = 0; i < 10; i++) {
+      await expect(execute(a, await run(a))).rejects.toThrow(
+        /could not be parsed/
+      );
+    }
+    const row = await rule(a);
+    expect(row.status).toBe("error");
+    expect(row.error_message).toMatch(/in a row \(it had worked before\)/);
   });
 
   it("ten of them turn a rule that never worked off (the never-worked breaker sees them)", async () => {
