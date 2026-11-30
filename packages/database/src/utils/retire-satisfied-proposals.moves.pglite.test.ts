@@ -16,7 +16,9 @@
  *    (Renovate's rule); one its own agent revised does not count as touched
  *    (the doors write `by` = the person, the agent as `actingAgentUserId`);
  *  - a LATE delivery of a move the thing has since left retires nothing (the
- *    rule acts on the status the thing holds now);
+ *    rule acts on the status the thing holds now, checked inside the write,
+ *    so a move committed between a read and the write cannot slip in);
+ *  - each expiry records the move that retired it as its transition's cause;
  *  - the proposal whose approval made the move is never expired by it;
  *  - it only RETIRES: a proposal into a human-only status that is still
  *    answerable is left pending and nothing is approved;
@@ -104,22 +106,55 @@ async function holdsStatus(
     );
 }
 
+type MoveExtra = {
+  facetId?: string | null;
+  proposalId?: string | null;
+  transitionId?: string | null;
+  cause?: { transitionId: string; chainId: string; depth: number } | null;
+};
+
+/**
+ * `target` with a hook run right after any SEPARATE read (`select`) resolves:
+ * a move that commits between a read and a later write.
+ */
+function racing<T extends object>(target: T, between: () => Promise<void>): T {
+  const wrap = (b: any): any =>
+    new Proxy(b, {
+      get(t, p) {
+        if (p === "then")
+          return (res: any, rej: any) =>
+            t
+              .then(async (r: unknown) => {
+                await between();
+                return r;
+              })
+              .then(res, rej);
+        const v = t[p];
+        return typeof v === "function"
+          ? (...a: unknown[]) => {
+              const out = v.apply(t, a);
+              return out && typeof out === "object" ? wrap(out) : out;
+            }
+          : v;
+      },
+    });
+  return new Proxy(target, {
+    get(t: any, p) {
+      const v = t[p];
+      if (p === "select") return (...a: unknown[]) => wrap(v.apply(t, a));
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+
 /** A move that landed (the thing now holds `to`), then its delivery. */
-const move = async (
-  subjectId: string,
-  to: string,
-  extra: { facetId?: string | null; proposalId?: string | null } = {}
-) => {
+const move = async (subjectId: string, to: string, extra: MoveExtra = {}) => {
   await holdsStatus(subjectId, to, extra.facetId);
   return deliver(subjectId, to, extra);
 };
 
 /** The delivery alone: what the reactor hands the rule for a stored move. */
-const deliver = (
-  subjectId: string,
-  to: string,
-  extra: { facetId?: string | null; proposalId?: string | null } = {}
-) =>
+const deliver = (subjectId: string, to: string, extra: MoveExtra = {}) =>
   retireProposalsSatisfiedBy(
     {
       kind: "status_move",
@@ -322,5 +357,64 @@ describe("retireProposalsSatisfiedBy: status_move", () => {
       expect(ids).toEqual([]);
     }
     expect((await rowOf(p)).status).toBe("pending");
+  });
+
+  // The review's race: the A→B delivery checks that the thing still holds B,
+  // then expires. A B→C move (and an agent's proposal filed on C) committing
+  // between a separate read and the write would be expired by a check that is
+  // already stale. The check is part of the write, so nothing can slip in.
+  it("a move committed while a delivery runs cannot slip between its check and its write", async () => {
+    const E = entity();
+    await holdsStatus(E, "B"); // A → B landed
+    let filedOnC: string | null = null;
+    const bToC = async () => {
+      if (filedOnC) return;
+      await holdsStatus(E, "C"); // B → C commits…
+      filedOnC = await proposal(E, { expectedFrom: "C", to: "D" }); // …an agent files on C
+    };
+    await retireProposalsSatisfiedBy(
+      {
+        kind: "status_move",
+        transition: { subjectType: "entity", subjectId: E, to: "B" },
+      },
+      racing(db, bToC)
+    );
+    await bToC(); // no separate read: B → C lands after the write
+    expect((await rowOf(filedOnC!)).status).toBe("pending");
+  });
+
+  // Who retired it: the retired proposal's own transition (the outbox row the
+  // status door owes, `proposal.transition.completed`) names the move as its
+  // cause, and a move a reaction made carries its chain on.
+  it("each expiry records which move retired it, as its transition's cause", async () => {
+    const E = entity();
+    const T1 = "00000000-0000-4000-8000-0000000000c1";
+    const p1 = await proposal(E, { expectedFrom: "draft" });
+    expect(await move(E, "won", { transitionId: T1 })).toEqual([p1]);
+    const causeOf = async (id: string) =>
+      (
+        await h.pg.query<{ cause: Record<string, unknown> | null }>(
+          `SELECT transition -> 'cause' AS cause FROM lifecycle_transition_outbox
+            WHERE transition ->> 'subjectId' = $1 AND transition ->> 'to' = 'expired'`,
+          [id]
+        )
+      ).rows[0]?.cause;
+    expect(await causeOf(p1)).toEqual({
+      transitionId: T1,
+      chainId: T1,
+      depth: 1,
+    });
+
+    const T2 = "00000000-0000-4000-8000-0000000000c2";
+    const p2 = await proposal(E, { expectedFrom: "won", to: "lost" });
+    await move(E, "lost", {
+      transitionId: T2,
+      cause: { transitionId: T1, chainId: "chain-9", depth: 2 },
+    });
+    expect(await causeOf(p2)).toEqual({
+      transitionId: T2,
+      chainId: "chain-9",
+      depth: 3,
+    });
   });
 });
