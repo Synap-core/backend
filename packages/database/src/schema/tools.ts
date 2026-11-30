@@ -21,6 +21,10 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { ABSTRACT_INTENTS } from "@synap-core/types/capability-intents";
+import {
+  TOOL_AUTH_BINDINGS,
+  type ToolAuthBinding,
+} from "@synap-core/types/capability-manifest";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 
 /** The kind of integration a Tool represents. */
@@ -39,8 +43,9 @@ export type ToolExecutorRef = "is-agent" | "external-agent" | "hybrid";
  *                `entity(subjectId) --provides_credential--> secret` link.
  * Dynamic bindings let ONE tool ("Email", "LinkedIn") run against many accounts.
  */
-export type ToolAuthBinding =
-  "static" | "per_user" | "per_agent" | "per_entity";
+export type { ToolAuthBinding };
+// The ONE list lives in @synap-core/types/capability-manifest (TOOL_AUTH_BINDINGS):
+// the column, the install check and the capability manifest read it.
 
 /**
  * The CLOSED vocabulary of abstract intents — the ROUTING axis over the verb
@@ -141,9 +146,7 @@ export const tools = pgTable(
      * credential is resolved per principal at execution. */
     credentialRef: text("credential_ref"),
     /** How the credential is resolved at execution — see ToolAuthBinding. */
-    authBinding: text("auth_binding", {
-      enum: ["static", "per_user", "per_agent", "per_entity"],
-    })
+    authBinding: text("auth_binding", { enum: TOOL_AUTH_BINDINGS })
       .$type<ToolAuthBinding>()
       .notNull()
       .default("static"),

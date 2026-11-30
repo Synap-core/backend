@@ -94,6 +94,10 @@ import {
 import { createLogger } from "@synap-core/core";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import {
+  parseCredentialRef,
+  type CredentialRefScheme,
+} from "@synap-core/types/capability-manifest";
+import {
   channelMeta,
   channelPersonId,
   loadSendChannel,
@@ -3254,8 +3258,14 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
  */
 export const __vaultHandlerForTests = vaultHandler;
 
-/** scheme → handler. Adding a connector type = one entry here. */
-const SCHEME_HANDLERS: Record<string, SchemeHandler> = {
+/**
+ * scheme → handler. Typed over `CREDENTIAL_REF_SCHEMES` (@synap-core/types
+ * capability-manifest), the list the install check accepts: a handler added
+ * here without its scheme there (or the reverse) does not compile, so the
+ * install can never accept a ref this table cannot call. Adding a connector
+ * type = one entry there + one entry here.
+ */
+const SCHEME_HANDLERS: Record<CredentialRefScheme, SchemeHandler> = {
   nango: brokerHandler,
   vault: vaultHandler,
   mcp: mcpHandler,
@@ -3645,9 +3655,11 @@ export async function triggerProviderAction(
   }
 
   // ── Parse scheme://rest from the resolved credentialRef and pick the handler ─
-  const schemeMatch = /^([a-z][a-z0-9+.-]*):\/\//i.exec(credentialRef);
-  const scheme = schemeMatch?.[1]?.toLowerCase();
-  const handler = scheme ? SCHEME_HANDLERS[scheme] : undefined;
+  const scheme = parseCredentialRef(credentialRef)?.scheme;
+  const handler =
+    scheme && Object.hasOwn(SCHEME_HANDLERS, scheme)
+      ? SCHEME_HANDLERS[scheme as CredentialRefScheme]
+      : undefined;
   if (!scheme || !handler) {
     return {
       success: false,

@@ -231,3 +231,49 @@ describe("deriveConnection — provider connection health", () => {
     });
   });
 });
+
+/**
+ * `deriveConnection` reads WHAT a capability needs from the shared
+ * `deriveCapabilityAuth` (@synap-core/types/capability-manifest), the rule the
+ * control plane's card hint also follows. The discriminating row: an MCP-only
+ * capability (the catalog's `datagouv`) used to read "needs a vault key"
+ * because any ref that was not nango:// or vault:// counted as one.
+ */
+describe("deriveConnection — what it needs, from the shared derivation", () => {
+  const none = {
+    providerConn: new Map<string, string>(),
+    providerAvailable: null,
+    vaultMeta: new Map(),
+    vaultExists: new Set<string>(["secret-1"]),
+    reauthConnIds: new Set<string>(),
+  };
+
+  it("an mcp:// tool with no vault[] needs no connection", () => {
+    expect(deriveConnection(["mcp://datagouv"], false, none)).toEqual({
+      required: false,
+      kind: null,
+      state: "missing",
+    });
+  });
+
+  it("an mcp:// tool whose server takes a vault[] key still needs that key", () => {
+    expect(deriveConnection(["mcp://freellmapi"], true, none)).toEqual({
+      required: true,
+      kind: "vault",
+      state: "missing",
+    });
+  });
+
+  it("a template-local vault ref needs a key; an existing vault:// reads its row", () => {
+    expect(deriveConnection(["apiKeySecret"], true, none)).toMatchObject({
+      required: true,
+      kind: "vault",
+      state: "missing",
+    });
+    expect(deriveConnection(["vault://secret-1"], false, none)).toMatchObject({
+      kind: "vault",
+      state: "connected",
+      account: "secret-1",
+    });
+  });
+});
