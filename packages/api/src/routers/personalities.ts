@@ -6,20 +6,26 @@
  *   personalities.list({ includeArchived? }) → { personalities: PersonalityView[] }
  *     the pod-wide ones and the person's own, one per slug (theirs first).
  *   personalities.get({ slug }) → PersonalityView, NOT_FOUND when none.
- *   personalities.upsert(input) → { status: "applied", personality } | { status: "proposed", proposalId }
- *   personalities.archive({ slug, scope? }) → { status: "applied" } | { status: "proposed", proposalId }
+ *   personalities.upsert(input) → { status: "applied", personality }
+ *   personalities.archive({ slug, scope? }) → { status: "applied" }
  *
  * Reads go through the access layer (registry rule on `personalities`).
- * Writes are a prompt surface: `checkPermissionOrPropose` (doors
- * `personality/create|update|archive`), a person their own, a pod admin the
- * pod-wide ones (`services/personalities/personalities.ts`).
+ *
+ * WRITES are a prompt surface (Synap AI wears the instructions), so in slice 1
+ * only a PERSON writes them: these are Kratos-session procedures, which no API
+ * key reaches (`protectedProcedure`; no Hub, MCP or key door writes the table:
+ * tripwire `personality-writes-person-only`). It is the precedent of the
+ * channel agentConfig overlay (tripwire `channel-agent-config-prompt-surface`).
+ * A person writes their own; a pod admin the pod-wide ones. An AI writing a
+ * personality is a later slice: it brings gate doors, their executors and a
+ * shared proposal reading (the readings ratchet admits no new generic door).
+ * `status` is in the answer for that day: `proposed` will join `applied`.
  */
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext } from "../access/index.js";
-import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import {
   PersonalitySlugSchema,
   PersonalityUpsertInputSchema,
@@ -62,23 +68,9 @@ export const personalitiesRouter = router({
   upsert: protectedProcedure
     .input(PersonalityUpsertInputSchema)
     .mutation(async ({ ctx, input }) => {
-      const { payload, creates } = await planPersonalityUpsert(
-        ctx.userId,
-        input
-      ).catch(refusal);
-      const perm = await checkPermissionOrPropose({
-        userId: ctx.userId,
-        subjectType: "personality",
-        action: creates ? "create" : "update",
-        data: payload,
-      });
-      if ("denied" in perm)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: perm.reason ?? "Denied",
-        });
-      if (!perm.granted)
-        return { status: "proposed" as const, proposalId: perm.proposalId };
+      const { payload } = await planPersonalityUpsert(ctx.userId, input).catch(
+        refusal
+      );
       const row = await applyPersonalityUpsert(payload, ctx.userId);
       const view = await getPersonality(AccessContext.from(ctx), row.slug);
       return { status: "applied" as const, personality: view };
@@ -95,19 +87,6 @@ export const personalitiesRouter = router({
       const payload = await planPersonalityArchive(ctx.userId, input).catch(
         refusal
       );
-      const perm = await checkPermissionOrPropose({
-        userId: ctx.userId,
-        subjectType: "personality",
-        action: "archive",
-        data: payload,
-      });
-      if ("denied" in perm)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: perm.reason ?? "Denied",
-        });
-      if (!perm.granted)
-        return { status: "proposed" as const, proposalId: perm.proposalId };
       await applyPersonalityArchive(payload, ctx.userId);
       return { status: "applied" as const };
     }),

@@ -1,8 +1,8 @@
 /**
  * Personalities, slice 1 (design 880e6ec7 §3-4, decision 5c657b30): a stored
  * way Synap AI works, worn on one chat turn. The ONE service every door uses:
- * the tRPC `personalities.*` router, the Hub `GET /personalities` door, the
- * proposal executors and the three chat-turn paths (`channels.sendMessage`,
+ * the tRPC `personalities.*` router, the Hub `GET /personalities` door and
+ * the three chat-turn paths (`channels.sendMessage`,
  * `/api/chat/stream`, the shared `…/chat/stream` handler).
  *
  * WHO SEES WHICH: a `pod` row is every person's; a `person` row is its
@@ -19,11 +19,12 @@
  * personality is NOT an error: it may be free text the IS still renders
  * through its legacy catalog for one release, so the turn wears none here.
  *
- * WRITES are a prompt surface: they go through `checkPermissionOrPropose`
- * (doors `personality/create|update|archive`, executors in
- * `routers/proposals/executors/personality.ts`), and the payload the gate
- * stores is the one the executor replays (`PersonalityWritePayload`). Who may
- * write which: a person their own; a pod admin the pod-wide ones.
+ * WRITES are a prompt surface: in slice 1 only a person writes them, on the
+ * Kratos-session doors (`routers/personalities.ts`); this file is the ONE
+ * writer of the table (tripwire `personality-writes-person-only`). Who may
+ * write which: a person their own; a pod admin the pod-wide ones. The write
+ * payload (`PersonalityWritePayload`) is already the shape a later proposal
+ * would store and replay, when an AI write door arrives.
  */
 
 import { z } from "zod";
@@ -58,8 +59,8 @@ const ContextRefSchema = z.object({
 });
 
 /**
- * What a write carries: the door's input, and the payload the gate stores and
- * the executor replays (never a second hand-kept projection).
+ * What a write carries: the door's input, parsed once; the payload a later
+ * proposal would store and replay (never a second hand-kept projection).
  */
 export const PersonalityUpsertInputSchema = z.object({
   slug: PersonalitySlugSchema,
@@ -84,7 +85,7 @@ export type PersonalityUpsertInput = z.input<
   typeof PersonalityUpsertInputSchema
 >;
 
-/** The stored proposal payload: the parsed input plus whose row it is. */
+/** The write payload: the parsed input plus whose row it is. */
 export const PersonalityWritePayloadSchema =
   PersonalityUpsertInputSchema.extend({
     /** The `person` row's owner; null for `pod`. */
@@ -420,7 +421,7 @@ export async function planPersonalityUpsert(
 }
 
 /**
- * Apply an upsert (the door once granted, the executor on approval). An
+ * Apply an upsert (the person's door). An
  * archived row of that slug comes back to life with the new fields.
  */
 export async function applyPersonalityUpsert(
@@ -484,7 +485,7 @@ export async function planPersonalityArchive(
   return payload;
 }
 
-/** Archive (the door once granted, the executor on approval). Idempotent. */
+/** Archive (the person's door). Idempotent. */
 export async function applyPersonalityArchive(
   payload: PersonalityArchivePayload,
   actorUserId: string

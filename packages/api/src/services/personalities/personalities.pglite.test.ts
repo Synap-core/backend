@@ -1,7 +1,7 @@
 /**
  * Personalities, slice 1 (design 880e6ec7 §3-4, decision 5c657b30) on PGlite,
  * through the real doors (tRPC `personalities.*`, Hub `GET /personalities`,
- * the turn resolver, the proposal executors), on the real migration 0471:
+ * the turn resolver), on the real migration 0471:
  *
  * SCOPE
  *   - every person reads the four seeded pod-wide lenses; a person's own
@@ -18,13 +18,11 @@
  *     REFUSED with a plain sentence (400 at an HTTP door); a failed read is a
  *     503 there, never "no personality".
  *
- * WRITES
- *   - upsert and archive go through `checkPermissionOrPropose`
- *     (`personality/create|update|archive`); a proposed write writes nothing;
- *   - approving the proposal replays the stored payload; a stranger cannot
- *     approve another person's personality.
+ * WRITES (slice 1: a person's Kratos-session doors only)
+ *   - upsert creates, then updates the same row; archive takes it out of the
+ *     list and the turn; an archived slug written again comes back to life.
  */
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
@@ -36,8 +34,6 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   db: null as unknown,
-  perm: { granted: true } as Record<string, unknown>,
-  gateCalls: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -53,28 +49,16 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: h.db,
     getDb: async () => h.db,
     getRequestGrant: () => null,
-    // The transition door's outbox is not under test here.
-    transitionProposal: vi.fn(async () => undefined),
   };
 });
 vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => userId === "admin",
 }));
-vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  checkPermissionOrPropose: async (opts: Record<string, unknown>) => {
-    h.gateCalls.push(opts);
-    return h.perm;
-  },
-}));
-
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { personalitiesRouter } from "../../routers/personalities.js";
 import { registerPersonalitiesRoutes } from "../../routers/hub-protocol/rest/personalities.js";
-import { registerPersonalityExecutors } from "../../routers/proposals/executors/personality.js";
-import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import type {
   HubHono,
   HubVariables,
@@ -101,7 +85,6 @@ const WS_TEXT = randomUUID();
 const CH_NONE = randomUUID();
 const CH_OPERATOR = randomUUID();
 const CH_TEXT = randomUUID();
-const PROPOSAL_ID = randomUUID();
 
 const as = (userId: string) =>
   personalitiesRouter.createCaller({
@@ -141,13 +124,7 @@ beforeAll(async () => {
       ($3, $5, '{"personality":"be terse and kind"}')`,
     [CH_NONE, CH_OPERATOR, CH_TEXT, WS, WS_TEXT]
   );
-  registerPersonalityExecutors();
 }, 60_000);
-
-beforeEach(() => {
-  h.perm = { granted: true };
-  h.gateCalls = [];
-});
 
 describe("scope: who reads which personality", () => {
   it("every person reads the four seeded pod-wide lenses", async () => {
@@ -348,78 +325,35 @@ describe("turn resolution: pick › channel › space › none", () => {
   });
 });
 
-describe("writes are governed", () => {
-  it("upsert and archive pass the gate on the personality doors", async () => {
-    await as(B).upsert({ slug: "scout", name: "Scout" });
-    await as(B).upsert({ slug: "scout", name: "Scout 2" });
-    await as(B).archive({ slug: "scout" });
-    expect(h.gateCalls.map((c) => `${c.subjectType}/${c.action}`)).toEqual([
-      "personality/create",
-      "personality/update",
-      "personality/archive",
-    ]);
-    expect(h.gateCalls[0]!.data).toMatchObject({
+describe("writes: a person's own, on the person's doors", () => {
+  it("upsert creates then updates one row; archive then upsert brings it back", async () => {
+    const created = await as(B).upsert({ slug: "scout", name: "Scout" });
+    expect(created).toMatchObject({
+      status: "applied",
+      personality: { slug: "scout", scope: "person", mine: true },
+    });
+    await as(B).upsert({
       slug: "scout",
-      scope: "person",
-      ownerUserId: B,
+      name: "Scout 2",
+      instructions: "Look ahead.",
     });
-  });
+    const rows = await q<{ name: string }>(
+      `SELECT name FROM personalities WHERE slug = 'scout' AND owner_user_id = $1`,
+      [B]
+    );
+    expect(rows.map((r) => r.name)).toEqual(["Scout 2"]);
 
-  it("a proposed write writes nothing; approving it replays the payload", async () => {
-    h.perm = { granted: false, proposalId: PROPOSAL_ID };
-    const res = await as(B).upsert({
-      slug: "proposed-one",
-      name: "Proposed",
-      instructions: "From a proposal.",
+    await as(B).archive({ slug: "scout" });
+    expect((await as(B).list()).personalities.map((p) => p.slug)).not.toContain(
+      "scout"
+    );
+    await expect(as(B).archive({ slug: "scout" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
     });
-    expect(res).toEqual({ status: "proposed", proposalId: PROPOSAL_ID });
-    const payload = h.gateCalls[0]!.data;
+
+    await as(B).upsert({ slug: "scout", name: "Scout 3" });
     expect(
-      (await q(`SELECT 1 FROM personalities WHERE slug = 'proposed-one'`))
-        .length
-    ).toBe(0);
-
-    const executor = proposalExecRegistry.resolve("personality/create")!;
-    const deps = {
-      emitProposalReviewed: vi.fn(),
-      reportProposalOutcome: vi.fn(),
-    } as never;
-    const proposal = {
-      id: PROPOSAL_ID,
-      workspaceId: null,
-      targetType: "personality",
-      proposalType: "create",
-      data: { data: payload },
-      sourceMessageId: null,
-      agentUserId: null,
-    } as never;
-
-    // A stranger cannot approve Bob's personality.
-    await expect(
-      executor.execute({
-        proposal,
-        payload: undefined,
-        userId: A,
-        input: { proposalId: PROPOSAL_ID },
-        ctx: {} as never,
-        deps,
-      })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-
-    const done = await executor.execute({
-      proposal,
-      payload: undefined,
-      userId: B,
-      input: { proposalId: PROPOSAL_ID },
-      ctx: {} as never,
-      deps,
-    });
-    expect(done).toMatchObject({
-      success: true,
-      effect: { applied: "verified" },
-    });
-    expect(
-      await resolveTurnPersonality({ userId: B, pick: "proposed-one" })
-    ).toMatchObject({ personality: { instructions: "From a proposal." } });
+      await resolveTurnPersonality({ userId: B, pick: "scout" })
+    ).toMatchObject({ personality: { name: "Scout 3" } });
   });
 });
