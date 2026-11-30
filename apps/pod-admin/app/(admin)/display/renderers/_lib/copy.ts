@@ -90,7 +90,8 @@ export const en = {
   "attention.unchecked": "Not checked",
 
   "trust.title": "Signature",
-  "trust.hint": "Whether Synap’s catalog, where these renderers come from, is signed",
+  "trust.hint":
+    "Whether Synap’s catalog, where these renderers come from, is signed",
   "trust.name": "Synap’s catalog",
   "trust.signed": "Signed",
   "trust.signed.line": "Signed with key {fingerprint}",
@@ -198,6 +199,5 @@ export const fr: Catalog<typeof en> = {
   "trust.signed.line": "Signé avec la clé {fingerprint}",
   "trust.unsigned": "Pas encore signé",
   "trust.held": "Bloqué",
-  "trust.read.failed":
-    "Impossible de lire si le catalogue de Synap est signé.",
+  "trust.read.failed": "Impossible de lire si le catalogue de Synap est signé.",
 };

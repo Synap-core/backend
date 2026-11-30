@@ -53,8 +53,7 @@ export interface CustomCellMeta {
 
 /** Where a cell is used: counted, unknown (read failed or loading), or a floor. */
 export type CellUsage =
-  | { kind: "counted"; uses: CellUse[]; partial: boolean }
-  | { kind: "unknown" };
+  { kind: "counted"; uses: CellUse[]; partial: boolean } | { kind: "unknown" };
 
 export interface CellRow {
   /** Unique in the list: `<origin>:<key>` (a custom key may reuse a built-in's). */
@@ -127,5 +126,24 @@ export function usesSummary(uses: readonly CellUse[]): {
   return {
     names: uses.slice(0, USES_NAMED).map((u) => u.name),
     more: Math.max(0, uses.length - USES_NAMED),
+  };
+}
+
+/**
+ * How the list says a failed read, so it is never shown as an empty one:
+ * filtered to custom cells, a failed custom read IS the list (an error with
+ * Retry); otherwise the built-ins stay listed and the failure is a line
+ * under them. A failed usage read is always a line under the list.
+ */
+export function cellsListState(input: {
+  customFailed: boolean;
+  usageFailed: boolean;
+  origin: CellOrigin | null;
+}): { listError: boolean; customLine: boolean; usageLine: boolean } {
+  const listError = input.customFailed && input.origin === "custom";
+  return {
+    listError,
+    customLine: input.customFailed && !listError,
+    usageLine: input.usageFailed && !listError,
   };
 }

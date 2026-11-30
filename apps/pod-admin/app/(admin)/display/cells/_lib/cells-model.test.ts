@@ -13,6 +13,7 @@ import {
   USES_NAMED,
   builtInCells,
   cellRows,
+  cellsListState,
   usesSummary,
   type CustomCellMeta,
   type UsageRead,
@@ -47,7 +48,7 @@ describe("builtInCells", () => {
     const keys = builtInCells().map((c) => c.typeKey);
     expect(keys.length).toBeGreaterThan(10);
     expect(new Set(keys).size).toBe(keys.length);
-    const aliases = WIDGET_DEFINITIONS.filter((d) => d.aliasOf).map(
+    const aliases: string[] = WIDGET_DEFINITIONS.filter((d) => d.aliasOf).map(
       (d) => d.key
     );
     expect(aliases.length).toBeGreaterThan(0);
@@ -118,7 +119,11 @@ describe("cellRows", () => {
       custom: [],
       usage: usageOk([], [{ source: "views" }]),
     });
-    expect(rows[0]?.usage).toEqual({ kind: "counted", uses: [], partial: true });
+    expect(rows[0]?.usage).toEqual({
+      kind: "counted",
+      uses: [],
+      partial: true,
+    });
   });
 
   it("never says 'not used' when the usage read failed or is loading", () => {
@@ -126,6 +131,42 @@ describe("cellRows", () => {
       const rows = cellRows({ builtIns, custom: [], usage });
       expect(rows.every((r) => r.usage.kind === "unknown")).toBe(true);
     }
+  });
+});
+
+describe("cellsListState: a failed read is never shown as an empty list", () => {
+  it("filtered to custom cells, a failed custom read is the list's error", () => {
+    expect(
+      cellsListState({
+        customFailed: true,
+        usageFailed: true,
+        origin: "custom",
+      })
+    ).toEqual({ listError: true, customLine: false, usageLine: false });
+  });
+
+  it("otherwise the built-ins stay and each failure is a line under them", () => {
+    for (const origin of [null, "built-in"] as const) {
+      expect(
+        cellsListState({ customFailed: true, usageFailed: false, origin })
+      ).toEqual({ listError: false, customLine: true, usageLine: false });
+      expect(
+        cellsListState({ customFailed: false, usageFailed: true, origin })
+      ).toEqual({ listError: false, customLine: false, usageLine: true });
+    }
+    expect(
+      cellsListState({ customFailed: false, usageFailed: false, origin: null })
+    ).toEqual({ listError: false, customLine: false, usageLine: false });
+  });
+
+  it("is what the page draws", () => {
+    const page = readFileSync(
+      fileURLToPath(new URL("../page.tsx", import.meta.url)),
+      "utf8"
+    );
+    expect(page).toMatch(/isError=\{failures\.listError\}/);
+    expect(page).toMatch(/failures\.customLine &&/);
+    expect(page).toMatch(/failures\.usageLine &&/);
   });
 });
 

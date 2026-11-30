@@ -44,6 +44,13 @@ describe("the Display tab list", () => {
     expect(page).toMatch(/redirect\(defaultDisplayTabHref\(\)\)/);
   });
 
+  it("carries a tab's query, encoded", () => {
+    expect(displayTabHref("renderers")).toBe("/display/renderers");
+    expect(displayTabHref("renderers", { drawn: "no", q: "a b" })).toBe(
+      "/display/renderers?drawn=no&q=a+b"
+    );
+  });
+
   it("knows the active tab from the path, on its own segment only", () => {
     for (const tab of DISPLAY_TABS) {
       expect(activeDisplayTab(displayTabHref(tab.key))).toBe(tab.key);
@@ -52,6 +59,9 @@ describe("the Display tab list", () => {
     expect(activeDisplayTab("/display")).toBeNull();
     expect(activeDisplayTab("/display/nope")).toBeNull();
     expect(activeDisplayTab("/displayed/renderers")).toBeNull();
+    expect(activeDisplayTab(displayTabHref("renderers", { a: "b" }))).toBe(
+      "renderers"
+    );
   });
 
   it("labels each tab in English and French", () => {

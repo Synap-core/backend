@@ -17,22 +17,19 @@ import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { errorDetail } from "../../../_lib/copy-button";
 import { ConfirmModal } from "../../components/confirm-modal";
-import {
-  FilterChip,
-  ListCard,
-  ListToolbar,
-} from "../../components/list-page";
+import { FilterChip, ListCard, ListToolbar } from "../../components/list-page";
 import { filterBySearch } from "../../components/list-search";
-import { ListSearch, useDebouncedQuery } from "../../components/list-search-box";
-import { PageSkeleton } from "../../components/page-header";
 import {
-  ResourceRow,
-  ResourceRowError,
-} from "../../components/resource-row";
+  ListSearch,
+  useDebouncedQuery,
+} from "../../components/list-search-box";
+import { PageSkeleton } from "../../components/page-header";
+import { ResourceRow, ResourceRowError } from "../../components/resource-row";
 import { CATALOGS } from "./_lib/copy";
 import {
   builtInCells,
   cellRows,
+  cellsListState,
   usesSummary,
   type CellOrigin,
   type CellRow,
@@ -91,8 +88,9 @@ function CellsInner() {
     return (id: string | null) =>
       id === null
         ? t("cells.space.pod")
-        : (byId.get(id) ?? t("cells.space.one"));
-  }, [spaces.data, t]);
+        : (byId.get(id) ??
+          t(spaces.isError ? "cells.space.unread" : "cells.space.one"));
+  }, [spaces.data, spaces.isError, t]);
 
   const shown = useMemo(
     () =>
@@ -146,6 +144,11 @@ function CellsInner() {
   }
 
   const retireLabel = resolveActionLabel("retire", "imperative");
+  const failures = cellsListState({
+    customFailed: custom.isError,
+    usageFailed: usage.read === "failed",
+    origin,
+  });
 
   return (
     <>
@@ -182,8 +185,9 @@ function CellsInner() {
         hint={t("cells.hint")}
         count={shown.length}
         loading={custom.isLoading}
-        isError={false}
-        errorMessage={t("cells.custom.failed")}
+        isError={failures.listError}
+        onRetry={() => void custom.refetch()}
+        errorMessage={t("cells.custom.failed.only")}
         rowCount={page.length}
         emptyMessage={rows.length === 0 ? t("cells.empty") : t("cells.noMatch")}
         pagination={{
@@ -194,15 +198,15 @@ function CellsInner() {
           onOffsetChange: setOffset,
         }}
         footer={
-          custom.isError || usage.read === "failed" ? (
+          failures.customLine || failures.usageLine ? (
             <div className="flex flex-col gap-2 pt-3">
-              {custom.isError && (
+              {failures.customLine && (
                 <ResourceRowError
                   message={t("cells.custom.failed")}
                   onRetry={() => void custom.refetch()}
                 />
               )}
-              {usage.read === "failed" && (
+              {failures.usageLine && (
                 <ResourceRowError
                   message={t("cells.usage.failed")}
                   onRetry={() => void usageQuery.refetch()}
@@ -220,7 +224,9 @@ function CellsInner() {
               primary={row.name}
               secondary={[
                 t(`cells.origin.${row.origin}`),
-                ...(row.origin === "custom" ? [spaceName(row.workspaceId)] : []),
+                ...(row.origin === "custom"
+                  ? [spaceName(row.workspaceId)]
+                  : []),
                 usageWords(row),
               ]
                 .filter((s): s is string => !!s)
