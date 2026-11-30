@@ -21,6 +21,7 @@ creative-loop.md
 graph-gardening.md
 next-action.md
 reading.md
+libraries.md
 multi-entity-capture.md
 worked-examples.md
 crm.md

@@ -107,6 +107,7 @@ import {
   type SessionPlaybookCandidates,
 } from "../focus-sessions/match-session-template.js";
 import type { SpaceCandidate } from "../discover/space-catalog.js";
+import type { FindLibraries } from "../libraries/discover.js";
 import {
   OBJECT_CATALOGS,
   searchObjectCatalogs,
@@ -116,7 +117,8 @@ import {
 
 /**
  * The catalogs this door searches. A caller may narrow to some of them. The
- * first four answer "what can DO this / where does it belong"; the object
+ * first four answer "what can DO this / where does it belong"; `libraries`
+ * answers "where can I SEARCH for one" (`libraries/discover.ts`); the object
  * catalogs (`find-objects.ts`) answer "what already says how — and where is
  * it": skills and rules, automations, sessions, goals, projects, views and
  * documents, each row carrying how to open it. `find-coverage.test.ts` holds
@@ -127,6 +129,7 @@ export const FIND_CATALOGS = [
   "intents",
   "playbooks",
   "spaces",
+  "libraries",
   ...OBJECT_CATALOGS,
 ] as const;
 export type FindCatalog = (typeof FIND_CATALOGS)[number];
@@ -322,6 +325,13 @@ export interface FindByIntentResult extends Partial<
   marketplace?: FindMarketplace;
   /** Member spaces to route the work to. ABSENT when not searched. */
   spaces?: FindSpaces;
+  /**
+   * The libraries the viewer can search (entities wearing the `library` role,
+   * and the Personal library: what the person kept), each with its item kind,
+   * count, storage and the door that searches it (`synap_search_library`).
+   * ABSENT when not searched; `error` when the read failed.
+   */
+  libraries?: FindLibraries;
   /** What each catalog's numbers mean. Present only with `explain`. */
   scoring?: FindScoring;
   coverage: FindCoverage;
@@ -833,7 +843,31 @@ export async function findByIntent(
     };
   }
 
-  // ── Catalogs 5+: the objects that say how, and where they are ─────────────
+  // ── Catalog 5: the libraries (WHAT can be searched, and with which door) ──
+  if (catalogs.has("libraries")) {
+    result.libraries = await import("../libraries/discover.js")
+      .then(({ searchLibrariesCatalog }) =>
+        searchLibrariesCatalog({
+          query: input.intent,
+          userId: input.userId,
+          limit,
+        })
+      )
+      .catch((err: unknown): FindLibraries => ({
+        error:
+          err instanceof Error && err.message.length > 0
+            ? err.message
+            : String(err),
+      }));
+    scoring.libraries = {
+      ranker:
+        "rankByTerms over the libraries you can read (title / item kind and fields / card), the Personal library among them",
+      scale: "confidence = score ÷ the best library score in THIS result",
+      note: "Search one with its `door` (synap_search_library). itemCount is what you can read in a pod library, or what the engine declared for one stored elsewhere. libraries.error means the read failed — not that no library fits.",
+    };
+  }
+
+  // ── Catalogs 6+: the objects that say how, and where they are ─────────────
   const objects: Partial<Record<ObjectCatalog, FindObjects>> = await objectsP;
   for (const catalog of objectCatalogs) {
     const block = objects[catalog];
@@ -853,6 +887,9 @@ export async function findByIntent(
     (result.playbooks?.candidates.length ?? 0) +
     (result.spaces && "matches" in result.spaces
       ? result.spaces.matches.length
+      : 0) +
+    (result.libraries && "matches" in result.libraries
+      ? result.libraries.matches.length
       : 0);
 
   if (total === 0) {

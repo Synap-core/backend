@@ -108,6 +108,7 @@
     "synap_run_capability": 3019,
     "synap_run_playbook": 4638,
     "synap_run_worker": 1201,
+    "synap_search_library": 1504,
     "synap_set_project_focus": 1332,
     "synap_set_start_page": 1576,
     "synap_set_track_params": 1455,
