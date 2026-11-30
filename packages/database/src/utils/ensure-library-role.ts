@@ -14,7 +14,7 @@
  * The role's fields are the library's facts, declared once here:
  *   itemKind      the kind (profile slug) of its items
  *   storage       pod | computer | provider: where the items live
- *   location      where the files are (`devbox:/data/…`), empty for the pod
+ *   location      where the files are (`<computer>:/data/…`), empty for the pod
  *   engine        text (the pod's own vectors) | structured | a recipe key
  *   searchVerb    the verb or recipe that answers for a computer/provider one
  *   filterFields  the item fields a search may filter on
@@ -99,7 +99,7 @@ export function libraryRoleFieldDefs() {
         label: "Location",
         inputType: "text",
         helpText:
-          "Where the files are, e.g. devbox:/data/media-library/sfx. Empty for the pod.",
+          "Where the files are, e.g. studio-mac:/data/media-library/sfx. Empty for the pod.",
       },
     },
     {
