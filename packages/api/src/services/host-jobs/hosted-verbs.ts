@@ -39,7 +39,8 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
-import { db } from "@synap/database";
+import { db, readPodChoiceSetting } from "@synap/database";
+import { resolveCeiling } from "@synap/database/agent-governance";
 import {
   cpCatalogCache,
   HOST_JOB_STATUSES,
@@ -71,7 +72,6 @@ import {
   HOSTED_VERB_INPUT_URL_SECONDS,
   inputFileName,
   manifestRecipes,
-  READ_RECIPE_OPEN_RUNS_MAX,
   recipeFingerprint,
   recipeReadVerdict,
   recipeValuesProblem,
@@ -449,8 +449,10 @@ async function officialRecipe(
 /**
  * May this AGENT's run, as planned (`planRecipeRun`), run at once without the
  * person's approval? The one rule is `recipeReadVerdict`; this reads what it
- * needs: Synap's catalog recipe, and the agent's read runs still open. A
- * recipe that does not declare a read is answered without a read.
+ * needs: Synap's catalog recipe, who approved the installed copy, the pod's
+ * `governance.read_recipe_trust` setting, the agent's `read_recipe_open_runs`
+ * limit and its read runs still open. A recipe that does not declare a read
+ * is answered without a read.
  *
  * The answer pins what was checked: the computer, and the recipe's
  * fingerprint, which the queue checks again (`expectRecipe`).
@@ -464,7 +466,24 @@ export async function recipeRunRead(input: {
   const { recipe, values, computer } = input.plan;
   if (recipeEffect(recipe) !== "read")
     return { read: false, why: "declared-write" };
-  const official = await officialRecipe(input.capabilityKey, recipe.name);
+  const [official, trust, ceiling, [installation]] = await Promise.all([
+    officialRecipe(input.capabilityKey, recipe.name),
+    readPodChoiceSetting(db, "governance.read_recipe_trust"),
+    resolveCeiling({
+      db,
+      axis: "read_recipe_open_runs",
+      agentUserId: input.agentUserId,
+      workspaceId: input.plan.workspaceId,
+    }),
+    db
+      .select({
+        approvedAt: installations.approvedAt,
+        approvedBy: installations.approvedBy,
+      })
+      .from(installations)
+      .where(eq(installations.id, input.plan.candidate.installationId))
+      .limit(1),
+  ]);
   const open = await db
     .select({ id: hostJobs.id })
     .from(hostJobs)
@@ -479,12 +498,19 @@ export async function recipeRunRead(input: {
         gt(hostJobs.queuedAt, new Date(Date.now() - READ_RECIPE_OPEN_WINDOW_MS))
       )
     )
-    .limit(READ_RECIPE_OPEN_RUNS_MAX);
+    .limit(Math.max(ceiling.value, 0));
   const verdict = recipeReadVerdict({
     recipe,
     values,
     official,
+    trust,
+    // The copy the run uses is the installation's snapshot, written with
+    // its approval (`applyInstallationRequest`): approved there, by the
+    // person whose computer it is, or it is not theirs.
+    approvedByPerson:
+      !!installation?.approvedAt && installation.approvedBy === input.userId,
     openReadRuns: open.length,
+    ceiling: ceiling.value,
   });
   if (!verdict.read) return verdict;
   return {

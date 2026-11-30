@@ -26,7 +26,10 @@ import {
   revokeGuideline,
   nonWidenableFloorAtPod,
   writePodNumberSetting,
+  writePodChoiceSetting,
+  isPodChoiceSettingKey,
   type PodNumberSettingKey,
+  type PodChoiceSettingKey,
   type GovernanceCeilingAxis,
   type ConfigScopeKind,
 } from "@synap/database";
@@ -65,8 +68,14 @@ export interface SettingsUpdateProposalData {
   capabilityId?: string | null;
   text?: string;
   posture?: "auto" | "propose";
-  /** A pod number the governance reads (`POD_NUMBER_SETTINGS`), versioned. */
-  podSetting?: { key: PodNumberSettingKey; value: number };
+  /**
+   * A pod setting the governance reads, versioned: a number
+   * (`POD_NUMBER_SETTINGS`) or one of a choice's options
+   * (`POD_CHOICE_SETTINGS`, e.g. `governance.read_recipe_trust`).
+   */
+  podSetting?:
+    | { key: PodNumberSettingKey; value: number }
+    | { key: PodChoiceSettingKey; value: string };
   // revoke: the id of the row to soft-delete.
   targetId?: string;
   // DISPLAY-ONLY evidence, written by `recommend-raise-proposal-cap.ts` and read
@@ -265,13 +274,22 @@ export async function applyGovConfigChange(
       ids = revoked ? [revoked.id] : [];
       rows = revoked ? 1 : 0;
     } else if (spec.podSetting) {
+      const source = sourceProposalId ? `proposal:${sourceProposalId}` : "user";
+      const setting = spec.podSetting;
       try {
-        const written = await writePodNumberSetting(db, {
-          key: spec.podSetting.key,
-          value: spec.podSetting.value,
-          createdBy,
-          source: sourceProposalId ? `proposal:${sourceProposalId}` : "user",
-        });
+        const written = isPodChoiceSettingKey(setting.key)
+          ? await writePodChoiceSetting(db, {
+              key: setting.key,
+              value: String(setting.value),
+              createdBy,
+              source,
+            })
+          : await writePodNumberSetting(db, {
+              key: setting.key,
+              value: Number(setting.value),
+              createdBy,
+              source,
+            });
         ids = [written.id];
         rows = 1;
       } catch (err) {

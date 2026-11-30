@@ -17,7 +17,12 @@
  *     copy claiming read (not the catalog's) still proposes;
  *   - a key without the grant is refused: the `mcp.write` scope at the door,
  *     and the person's "Never" rule at the gate, before the read short-circuit;
- *   - past the read ceiling, the next read asks.
+ *   - past the read ceiling, the next read asks: 5 by default, else the
+ *     `read_recipe_open_runs` limit a pod sets (0467);
+ *   - the pod's `governance.read_recipe_trust` setting (founder, 30 Nov 2026:
+ *     "mine too, but make it a setting we can update"): under
+ *     `official_and_mine` the person's own read recipe, as they approved it on
+ *     the computer, runs at once; one the person never approved still asks.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -102,7 +107,7 @@ vi.mock("../installations/request-installation.js", async (importOriginal) => {
 
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import { READ_RECIPE_OPEN_RUNS_MAX } from "../host-jobs/hosted-verb-rules.js";
+import { READ_RECIPE_OPEN_RUNS_DEFAULT } from "@synap/governance-policy";
 
 const { capabilityHandlers } =
   await import("../../routers/mcp/handlers/capability.js");
@@ -242,7 +247,23 @@ beforeEach(async () => {
   h.notices.length = 0;
   await q(`DELETE FROM host_jobs`);
   await q(`DELETE FROM governance_rules`);
+  await q(`DELETE FROM governance_ceilings`);
+  // No row: the code default, `official` (a new pod's).
+  await q(`DELETE FROM config_settings`);
+  // The person approved the Mac's copy (`applyInstallationRequest`).
+  await q(
+    `UPDATE installations SET approved_at = now(), approved_by = $2 WHERE id = $1`,
+    [INSTALL, PERSON]
+  );
 });
+
+/** The pod's choice, as pod admin writes it (one active row, 0467's shape). */
+const trustMine = () =>
+  q(
+    `INSERT INTO config_settings (scope_kind, key, value, workspace_id, source, created_by)
+     VALUES ('default', 'governance.read_recipe_trust', '{"value": "official_and_mine"}'::jsonb, NULL, 'user', $1)`,
+    [PERSON]
+  );
 
 describe("an agent's read recipe runs at once; everything else asks as before", () => {
   it("THE FOUNDER'S CASE: a search declared read by Synap's catalog runs with no proposal, audited", async () => {
@@ -329,13 +350,94 @@ describe("an agent's read recipe runs at once; everything else asks as before", 
     expect(await jobs()).toEqual([]);
   });
 
-  it("past the read ceiling, the next read asks", async () => {
-    for (let i = 0; i < READ_RECIPE_OPEN_RUNS_MAX; i++)
+  it("past the read ceiling (5 by default), the next read asks", async () => {
+    expect(READ_RECIPE_OPEN_RUNS_DEFAULT).toBe(5);
+    for (let i = 0; i < READ_RECIPE_OPEN_RUNS_DEFAULT; i++)
       expect(await run("sfx-search")).toMatchObject({ kind: "run" });
     expect(h.proposals).toHaveLength(0);
     const out = await run("sfx-search");
     expect(out, JSON.stringify(out)).toMatchObject({ kind: "proposed" });
     expect(h.proposals).toHaveLength(1);
-    expect(await jobs()).toHaveLength(READ_RECIPE_OPEN_RUNS_MAX);
+    expect(await jobs()).toHaveLength(READ_RECIPE_OPEN_RUNS_DEFAULT);
+  });
+
+  it("the read ceiling is the `read_recipe_open_runs` axis: a pod-wide limit of 2 asks at the third", async () => {
+    await q(
+      `INSERT INTO governance_ceilings (axis, principal_kind, scope_kind, limit_value, created_by)
+       VALUES ('read_recipe_open_runs', 'any', 'pod', 2, $1)`,
+      [PERSON]
+    );
+    expect(await run("sfx-search")).toMatchObject({ kind: "run" });
+    expect(await run("sfx-search")).toMatchObject({ kind: "run" });
+    const out = await run("sfx-search");
+    expect(out, JSON.stringify(out)).toMatchObject({ kind: "proposed" });
+    expect(await jobs()).toHaveLength(2);
+  });
+
+  it("an agent's own limit outranks the pod's: 1 for this agent asks at the second", async () => {
+    await q(
+      `INSERT INTO governance_ceilings (axis, principal_kind, scope_kind, limit_value, created_by)
+       VALUES ('read_recipe_open_runs', 'any', 'pod', 10, $1)`,
+      [PERSON]
+    );
+    await q(
+      `INSERT INTO governance_ceilings (axis, principal_kind, agent_user_id, scope_kind, limit_value, created_by)
+       VALUES ('read_recipe_open_runs', 'agent', $2, 'pod', 1, $1)`,
+      [PERSON, AGENT]
+    );
+    expect(await run("sfx-search")).toMatchObject({ kind: "run" });
+    expect(await run("sfx-search")).toMatchObject({ kind: "proposed" });
+  });
+});
+
+describe("the pod's setting: which read recipes run without asking", () => {
+  it("`official` (no row, a new pod's default): the person's own read recipe asks", async () => {
+    const out = await run("sfx-peek");
+    expect(out, JSON.stringify(out)).toMatchObject({ kind: "proposed" });
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("`official_and_mine`: the person's own read recipe, as they approved it, runs at once", async () => {
+    await trustMine();
+    const out = await run("sfx-peek");
+    expect(out, JSON.stringify(out)).toMatchObject({
+      kind: "run",
+      result: { status: "queued", recipe: "sfx-peek" },
+    });
+    expect(h.proposals).toHaveLength(0);
+    expect(await jobs()).toEqual([
+      expect.objectContaining({
+        machine_user_id: MAC,
+        proposal_id: null,
+        spec: expect.objectContaining({ recipe: "sfx-peek", effect: "read" }),
+      }),
+    ]);
+  });
+
+  it("`official_and_mine` still asks for a write and an undeclared recipe", async () => {
+    await trustMine();
+    expect(await run("sfx-reindex")).toMatchObject({ kind: "proposed" });
+    expect(await run("sfx-tags")).toMatchObject({ kind: "proposed" });
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("an agent-written read recipe the person never approved asks, even under `official_and_mine`", async () => {
+    await trustMine();
+    // The copy on the Mac was never approved by the person (an agent's).
+    await q(
+      `UPDATE installations SET approved_at = NULL, approved_by = NULL WHERE id = $1`,
+      [INSTALL]
+    );
+    const unapproved = await run("sfx-peek");
+    expect(unapproved, JSON.stringify(unapproved)).toMatchObject({
+      kind: "proposed",
+    });
+    // Approved by someone else than the person whose computer it is: the same.
+    await q(
+      `UPDATE installations SET approved_at = now(), approved_by = $2 WHERE id = $1`,
+      [INSTALL, AGENT]
+    );
+    expect(await run("sfx-peek")).toMatchObject({ kind: "proposed" });
+    expect(await jobs()).toEqual([]);
   });
 });
