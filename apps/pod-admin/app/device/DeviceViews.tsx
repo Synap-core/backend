@@ -644,14 +644,33 @@ function AgentRows({
                   : null}
 
                 {a.action === "add" && a.writeMode && (
-                  <WriteModeChoice
-                    label={t("duty.writeMode", {
-                      agent: rowAgentDisplay(a, computerName, r.seat, showSeat),
-                    })}
-                    value={a.writeMode}
-                    onChange={(m) => set(i, { writeMode: m })}
-                    isDisabled={isDisabled}
-                  />
+                  // D6: the duty's suggestion, said and shown before the
+                  // person approves (the choice's own label is for readers).
+                  <div className="flex flex-col gap-1.5">
+                    <p className="text-small text-foreground/85">
+                      {t("duty.writeMode", {
+                        agent: rowAgentDisplay(
+                          a,
+                          computerName,
+                          r.seat,
+                          showSeat
+                        ),
+                      })}
+                    </p>
+                    <WriteModeChoice
+                      label={t("duty.writeMode", {
+                        agent: rowAgentDisplay(
+                          a,
+                          computerName,
+                          r.seat,
+                          showSeat
+                        ),
+                      })}
+                      value={a.writeMode}
+                      onChange={(m) => set(i, { writeMode: m })}
+                      isDisabled={isDisabled}
+                    />
+                  </div>
                 )}
 
                 {a.action === "reconnect" && target && (
