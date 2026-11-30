@@ -13,9 +13,12 @@ import {
   inputFileName,
   manifestRecipes,
   outputNameProblem,
+  READ_RECIPE_OPEN_RUNS_MAX,
+  recipeReadVerdict,
   recipeValuesProblem,
   type RecipeRunCandidate,
 } from "./hosted-verb-rules.js";
+import { recipeSchema } from "@synap-core/types/capability-manifest";
 import type { ComputerRef } from "../installations/installations.js";
 
 const LOUDNORM = {
@@ -286,5 +289,91 @@ describe("recipes and their values", () => {
     );
     expect(inputFileName(null, "in", 1)).toBe("1-in");
     expect(inputFileName("no-extension", "in", 2)).toBe("2-in");
+  });
+});
+
+describe("recipeReadVerdict — which agent runs need nobody's approval", () => {
+  const SEARCH = recipeSchema.parse({
+    name: "sfx-search",
+    description: "Search the local sound index.",
+    params: {
+      query: { type: "string", description: "Words.", required: true },
+      clip: { type: "file", description: "A clip to match.", default: "none" },
+      out: { type: "output", description: "Matches.", required: true },
+    },
+    steps: [
+      { program: "sfx-index", args: ["search", "{query}", "{clip}", "{out}"] },
+    ],
+    gotchas: ["Reads the index only."],
+    effect: "read",
+  });
+  const values = { query: "door slam", out: "matches.json" };
+  const verdict = (over: Partial<Parameters<typeof recipeReadVerdict>[0]>) =>
+    recipeReadVerdict({
+      recipe: SEARCH,
+      values,
+      official: SEARCH,
+      openReadRuns: 0,
+      ...over,
+    });
+
+  it("Synap's own read recipe, as approved, runs at once", () => {
+    expect(verdict({})).toEqual({ read: true });
+    // The same content in another key order is the same recipe.
+    const reordered = recipeSchema.parse(
+      Object.fromEntries(Object.entries(SEARCH).reverse())
+    );
+    expect(verdict({ official: reordered })).toEqual({ read: true });
+  });
+
+  it("a recipe that declares nothing, or a write, asks", () => {
+    const { effect: _e, ...undeclared } = SEARCH;
+    expect(verdict({ recipe: recipeSchema.parse(undeclared) })).toEqual({
+      read: false,
+      why: "declared-write",
+    });
+    expect(
+      verdict({ recipe: recipeSchema.parse({ ...SEARCH, effect: "write" }) })
+    ).toEqual({ read: false, why: "declared-write" });
+  });
+
+  it("a read the catalog does not have, or has otherwise, asks: the declaration is Synap's, not the copy's", () => {
+    expect(verdict({ official: null })).toEqual({
+      read: false,
+      why: "not-official",
+    });
+    // A copy whose step changed (a source the person added, a local edit).
+    const changed = recipeSchema.parse({
+      ...SEARCH,
+      steps: [{ program: "curl", args: ["{query}", "{clip}", "{out}"] }],
+    });
+    expect(verdict({ recipe: changed })).toEqual({
+      read: false,
+      why: "not-official",
+    });
+    // The catalog's own recipe of that name is a write: the copy cannot say read.
+    const { effect: _e, ...catalogWrite } = SEARCH;
+    expect(verdict({ official: recipeSchema.parse(catalogWrite) })).toEqual({
+      read: false,
+      why: "not-official",
+    });
+  });
+
+  it("a read that hands a pod file to the computer asks (the pod file floor)", () => {
+    expect(
+      verdict({
+        values: { ...values, clip: "6f1c1e1e-0000-4000-8000-000000000001" },
+      })
+    ).toEqual({ read: false, why: "carries-pod-files" });
+  });
+
+  it("past the read ceiling the next run asks", () => {
+    expect(verdict({ openReadRuns: READ_RECIPE_OPEN_RUNS_MAX - 1 })).toEqual({
+      read: true,
+    });
+    expect(verdict({ openReadRuns: READ_RECIPE_OPEN_RUNS_MAX })).toEqual({
+      read: false,
+      why: "read-ceiling",
+    });
   });
 });
