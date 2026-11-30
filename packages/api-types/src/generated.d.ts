@@ -41089,7 +41089,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: {
-				configured: boolean;
+				configured?: boolean;
 				connectorLimit: number;
 				nangoError: {
 					message: string;
@@ -41099,7 +41099,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				providers: never[];
 				tier: string;
 			} | {
-				configured: boolean;
+				configured?: boolean;
 				connectorLimit: number;
 				nangoError: {
 					message: string;
@@ -41109,7 +41109,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				providers: never[];
 				tier: string;
 			} | {
-				configured: boolean;
+				configured?: boolean;
 				connectorLimit: number;
 				nangoError?: undefined;
 				nangoStatus: "ok";

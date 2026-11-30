@@ -378,6 +378,16 @@ const logger = createLogger({ module: "connectors-trpc" });
  */
 const cpUrlInput = z.object({ cpUrl: z.string().url().optional() }).optional();
 
+/**
+ * `connectors.providers`' `configured`, OPTIONAL on the wire (spread from this
+ * type, so the inferred output keeps it optional): a client typed before the
+ * field, and the app's sample world that stands in for the door, still
+ * typecheck. Readers treat an absent value as "not said", never as "no broker".
+ */
+function brokerConfigured(configured: boolean): { configured?: boolean } {
+  return { configured };
+}
+
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 export const connectorsRouter = router({
@@ -410,7 +420,7 @@ export const connectorsRouter = router({
           providers: [],
           connectorLimit: -1,
           tier,
-          configured: false,
+          ...brokerConfigured(false),
           nangoStatus: "ok" as const,
         };
       }
@@ -418,7 +428,7 @@ export const connectorsRouter = router({
         providers: [],
         connectorLimit: -1,
         tier,
-        configured: true,
+        ...brokerConfigured(true),
         nangoStatus: "error" as const,
         nangoError: { reason: resolved.reason, message: resolved.error },
       };
@@ -436,7 +446,7 @@ export const connectorsRouter = router({
         providers: [],
         connectorLimit: -1,
         tier,
-        configured: true,
+        ...brokerConfigured(true),
         nangoStatus: "error" as const,
         nangoError: { reason: fault.reason, message: fault.error },
       };
@@ -468,7 +478,7 @@ export const connectorsRouter = router({
       ),
       connectorLimit: -1,
       tier,
-      configured: true,
+      ...brokerConfigured(true),
       nangoStatus: "ok" as const,
     };
   }),
