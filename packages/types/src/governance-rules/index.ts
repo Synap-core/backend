@@ -336,17 +336,6 @@ export function podChoiceWords(
 }
 
 /**
- * The switches in English with the pod's default window, for the surfaces
- * that do not read the locale or the hours yet. New code reads
- * {@link podSwitchWords}.
- */
-export const POD_DEFAULT_WORDS: Readonly<
-  Record<RootSwitchPattern, { label: string; line: string }>
-> = Object.fromEntries(
-  ROOT_SWITCH_PATTERNS.map((p) => [p, podSwitchWords(p, { ownWorkHours: 24 })])
-) as Record<RootSwitchPattern, { label: string; line: string }>;
-
-/**
  * A governance write MOTIF (`entity.update`, `note.delete`) in words, with the
  * machine pattern kept alongside: the words make the ask answerable ("Update
  * note"), the token is what will literally be written to

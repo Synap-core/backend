@@ -51,6 +51,7 @@ import {
   type SelectionContext,
 } from "../utils/command-template.js";
 import { authoringMisses } from "../utils/template-diagnostics.js";
+import { checkEmbeddingModelChoice } from "../services/retrieval/embedding-model-choice.js";
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { publicServiceRow } from "../utils/intelligence-service-projection.js";
@@ -1789,10 +1790,11 @@ export const intelligenceRouter = router({
   /**
    * getPodDefaults
    *
-   * Returns the pod-wide tier-based AI model defaults (chat / reasoning /
-   * embedding / vision). Workspaces inherit from these when their own
-   * `workspace.settings.intelligenceServiceId` is unset; null fields fall
-   * through to the active IS's own defaults.
+   * Returns the pod-wide AI model defaults: the embedding model (run on the
+   * pod's own provider that lists it, BYOK) and the preferred vision model.
+   * null = the active IS chooses. Chat and reasoning defaults were dropped
+   * (founder, 28 Nov 2026): an old row may still hold them; they are not
+   * returned.
    *
    * Singleton-by-convention: reads the first row from pod_settings ordered by
    * created_at. If no row exists yet, returns the static default (all nulls).
@@ -1804,12 +1806,16 @@ export const intelligenceRouter = router({
       .orderBy(podSettings.createdAt)
       .limit(1);
     const blob = (row?.settings ?? {}) as { intelligenceDefaults?: unknown };
-    const stored = blob.intelligenceDefaults as ReturnType<
-      typeof getDefaultPodIntelligenceDefaults
-    > | null;
-    const defaults = {
+    const stored =
+      blob.intelligenceDefaults && typeof blob.intelligenceDefaults === "object"
+        ? (blob.intelligenceDefaults as Record<string, unknown>)
+        : {};
+    const pick = (key: string): string | null =>
+      typeof stored[key] === "string" ? (stored[key] as string) : null;
+    const defaults: ReturnType<typeof getDefaultPodIntelligenceDefaults> = {
       ...getDefaultPodIntelligenceDefaults(),
-      ...(stored ?? {}),
+      embeddingModelId: pick("embeddingModelId"),
+      visionModelId: pick("visionModelId"),
     };
     return { defaults };
   }),
@@ -1817,23 +1823,46 @@ export const intelligenceRouter = router({
   /**
    * setPodDefaults
    *
-   * Upserts the pod-wide intelligence defaults. Pass null for any tier to
-   * inherit from the active IS. Pod admins only.
+   * Upserts the pod-wide intelligence defaults. Pass null to let the active
+   * IS choose. Pod admins only.
    *
    * A PATCH over `intelligenceDefaults`: an omitted key keeps its stored
    * value, so saving one field never clears its siblings (the previous body
    * replaced the whole object).
+   *
+   * An embedding model is refused (BAD_REQUEST, a plain sentence) unless one
+   * of the pod's enabled providers with a key lists it AND its vectors match
+   * the stored ones (`services/retrieval/embedding-model-choice.ts`): a wrong
+   * choice would break or silently scramble search.
    */
   setPodDefaults: podAdminProcedure
     .input(
       z.object({
-        chatModelId: z.string().nullable().optional(),
-        reasoningModelId: z.string().nullable().optional(),
-        embeddingModelId: z.string().nullable().optional(),
+        embeddingModelId: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .nullable()
+          .optional(),
         visionModelId: z.string().nullable().optional(),
       })
     )
     .mutation(async ({ input }) => {
+      if (typeof input.embeddingModelId === "string") {
+        const problem = await checkEmbeddingModelChoice(
+          input.embeddingModelId,
+          db
+        );
+        if (problem) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: problem.message,
+            cause: { reasonCode: problem.code },
+          });
+        }
+      }
+
       const [existing] = await db
         .select({ id: podSettings.id })
         .from(podSettings)

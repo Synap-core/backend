@@ -65,6 +65,10 @@ const NO_VERSION: Record<string, string> = {
     "advances a rotating input cursor (inputStrategy.cursor), a run-time position, never a new definition",
   "api:services/playbooks/playbook-activators.ts":
     "writes the activators' memory into metadata",
+  // Clears the retired `schedule` column, never a definition field (goes
+  // with the column drop).
+  "api:services/playbooks/retired-schedule.ts":
+    "clears the retired schedule column",
   "api:services/capabilities/create-from-definition.ts":
     "stamps metadata.sourceCapability",
   "api:services/move-to-space.ts":

@@ -2205,7 +2205,7 @@ export function resolveStageCategory(stage: unknown): PlaybookStageCategory {
 
 /**
  * RETIRED: a schedule is a `schedule` activator ({@link PlaybookActivator}).
- * Still accepted as input; the activator pass folds it into one.
+ * Still accepted as input; the write door folds it into one and never stores it.
  */
 export interface PlaybookSchedule {
   /** 5-field cron expression (e.g. "0 9 * * MON"). */
@@ -2938,13 +2938,13 @@ export interface CapabilityDefinition {
 // The applier (`createLoopFromDefinition`) interpolates `{{paramName}}`
 // placeholders in every string field (the SAME `{{var}}` scheme + shared
 // `interpolateDeep` the capability applier uses), then creates each playbook
-// THROUGH the governed `playbooksRouter.create` caller (which auto-materializes
-// the playbook's inline cron `schedule` via the one shared cron primitive) and
-// each trigger THROUGH the governed `automationsRouter.create` caller (a
-// trigger → single `playbook_run` flow node, the SAME flow primitive the
-// playbook-schedule sugar emits). These contracts are pure shapes — NO I/O,
-// NO zod — mirroring the rest of this package; the Hub-REST door + service own
-// validation.
+// THROUGH the governed `playbooksRouter.create` caller (its declared
+// activators compile there: a playbook is scheduled ONE way, its `schedule`
+// activator, and a `cron` trigger is folded into one) and each `event` /
+// `manual` trigger THROUGH the governed `automationsRouter.create` caller (a
+// trigger → single `playbook_run` flow node). These contracts are pure shapes
+// — NO I/O, NO zod — mirroring the rest of this package; the Hub-REST door +
+// service own validation.
 
 /** A declared parameter the loop applier fills from the `params` map. */
 export interface LoopParamSpec {
@@ -2960,8 +2960,8 @@ export interface LoopParamSpec {
  * A playbook (session template) the loop definition creates. `ref` is a
  * template-LOCAL handle a LoopTriggerDef.playbookRef references; the applier
  * maps it to the created playbook's real id. Mirrors the `playbooks.create`
- * body (string fields templated). An inline `schedule` auto-materializes its
- * backing cron automation for free (via the governed create path).
+ * body (string fields templated). Its schedule is a `schedule` activator in
+ * `subjectProfile.activators`.
  */
 export interface LoopPlaybookDef {
   /** Template-local handle (e.g. "briefing"); referenced by trigger playbookRef. */
@@ -2986,7 +2986,7 @@ export interface LoopPlaybookDef {
   tools?: string[];
   /** Capabilities granted to the playbook (resolved local refs → `grants` links). */
   grants?: CapabilityRef[];
-  /** RETIRED inline schedule — folded into a `schedule` activator. */
+  /** RETIRED inline schedule — the write door folds it into a `schedule` activator. */
   schedule?: PlaybookSchedule;
   /** Conforms to PlaybookStage[]; stored loosely (validated at the boundary). The
    * authored-loop path (create-from-definition) MUST thread these — playbooks.create
@@ -3020,9 +3020,11 @@ export interface LoopPlaybookDef {
 }
 
 /**
- * A trigger that fires one of the loop's playbooks. Maps to a single
- * `automations` row (trigger → `playbook_run` node). `playbookRef` resolves
- * against a LoopPlaybookDef.ref created in the same apply.
+ * A trigger that fires one of the loop's playbooks. An `event` / `manual`
+ * trigger maps to a single `automations` row (trigger → `playbook_run` node);
+ * a `cron` trigger is folded into its playbook's `schedule` activator (no
+ * automation of its own). `playbookRef` resolves against a LoopPlaybookDef.ref
+ * created in the same apply.
  */
 export interface LoopTriggerDef {
   name: string;

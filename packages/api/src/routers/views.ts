@@ -19,6 +19,7 @@ import { decodeHtmlEntities } from "@synap-core/types/text";
 import { VIEW_TYPE_KEYS } from "@synap-core/types/renderables";
 import { createLogger } from "@synap-core/core";
 import { router, protectedProcedure, workspaceProcedure } from "../trpc.js";
+import { viewsAdminList } from "./views-admin-list.js";
 import { storage } from "@synap/storage";
 import {
   db,
@@ -957,6 +958,9 @@ export const viewsRouter = router({
 
       return buildPaginatedResponse(results, input);
     }),
+
+  /** Pod admin › Display: every view of the pod, every space. */
+  adminList: viewsAdminList,
 
   /**
    * Get Home bento view for a workspace (workspace-level, user-level, or effective).

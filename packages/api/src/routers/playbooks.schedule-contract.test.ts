@@ -1,14 +1,14 @@
 /**
  * Write-door contract for the RETIRED `schedule` input: still parsed (older
- * producers keep their schedule), its `mode` intact, and the activator it
- * folds into refuses what no schedule activator can say. What the fold
+ * producers keep their schedule), its `mode` intact, folded at the door into
+ * the activator it says, and refused when no schedule activator can say it. What the fold
  * produces is `schemas/playbook-schedule.test.ts`.
  *
  * No DB — pure zod input schemas.
  */
 import { describe, expect, it } from "vitest";
 import { createInputSchema, updateInputSchema } from "./playbooks.js";
-import { retiredScheduleRefusal } from "../schemas/playbook-schedule.js";
+import { foldScheduleInput } from "../schemas/playbook-schedule.js";
 
 const PLAYBOOK_ID = "00000000-0000-4000-8000-000000000001";
 const CREATE_BASE = { name: "Weekly review", goalTemplate: "Review the week" };
@@ -71,7 +71,7 @@ describe("playbooks doors — schedule.mode survives the write", () => {
     // An appointment waits for the person: handing it to an agent cannot
     // become an activator, so the door refuses it.
     expect(
-      retiredScheduleRefusal(
+      foldScheduleInput(
         {
           cron: "0 9 * * 1",
           enabled: true,
@@ -80,7 +80,7 @@ describe("playbooks doors — schedule.mode survives the write", () => {
         },
         null
       )
-    ).toContain("handToAgentId");
+    ).toEqual({ error: expect.stringContaining("handToAgentId") });
     // A blank id is not an agent.
     expect(
       updateInputSchema.safeParse({
@@ -90,7 +90,7 @@ describe("playbooks doors — schedule.mode survives the write", () => {
     ).toBe(false);
   });
 
-  it("still accepts null (clears the schedule) and an omitted schedule", () => {
+  it("still accepts null (nothing to fold) and an omitted schedule", () => {
     expect(
       updateInputSchema.safeParse({ id: PLAYBOOK_ID, schedule: null }).success
     ).toBe(true);

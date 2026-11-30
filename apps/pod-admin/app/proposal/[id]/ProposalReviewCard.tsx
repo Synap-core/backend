@@ -143,11 +143,13 @@ import {
   type GraphItemKey,
 } from "./composite-parts-model";
 import { recordGroups } from "./record-groups";
-import { proposalHeading } from "./proposal-heading";
 import {
+  MOVE_SAYS_REASON,
+  SESSION_UPDATE_KEYS,
   proposalProfileSlug,
   proposalSubjectKind,
-} from "./proposal-subject-kind";
+  readProposal,
+} from "@synap-core/types/proposals/readings";
 import {
   graphRecords,
   proposedEntityMedia,
@@ -170,12 +172,6 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { SessionUpdateView } from "./SessionUpdateView";
-import {
-  SESSION_UPDATE_KEYS,
-  sessionUpdateView,
-  type SessionName,
-} from "./session-update-model";
-import { MOVE_SAYS_REASON, statusMoveView } from "./status-move-model";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
@@ -197,12 +193,11 @@ import {
 } from "./use-proposal-decision";
 import { useRecordDefinitions } from "./use-record-definitions";
 import { RunResult, ToolRunArguments } from "./ToolRunArguments";
+import { changedDrafts, toolRunArguments } from "./tool-run-model";
 import {
-  changedDrafts,
   reviewToolRun,
-  toolRunArguments,
-} from "./tool-run-model";
-import { toolRunEdits } from "@synap-core/types/proposals/capability-run";
+  toolRunEdits,
+} from "@synap-core/types/proposals/capability-run";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   proposalEndLine,
@@ -1034,7 +1029,10 @@ export function ProposalReviewBody({
 }) {
   const status = reviewStatus(p);
   const payload = p.request.data ?? p.data;
-  const { appConnect, heading } = proposalHeading(p, payload);
+  /* The request's ONE reading (`@synap-core/types/proposals/readings`): its
+     title, and its body when the pod projected what it reads. */
+  const reading = readProposal(p);
+  const { appConnect, heading } = reading.heading;
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,
      its outcome ids). They sit at the top of the row's own `data`. */
@@ -1133,9 +1131,7 @@ export function ProposalReviewBody({
         )
       : null;
   // A lifecycle move as the pod resolved it: from → to, in the kind's words.
-  const move = statusMoveView(
-    (p as { statusMove?: unknown }).statusMove ?? null
-  );
+  const move = reading.body.kind === "statusMove" ? reading.body.move : null;
   const drafted: ProposedRecord[] =
     appConnect || docChanges || deferredWrites || toolRun || move
       ? []
@@ -1181,12 +1177,7 @@ export function ProposalReviewBody({
      never "ExpectedOutputs" as a raw array; the fields it does not own stay
      plain fields below it. */
   const sessionUpdate =
-    p.targetType === "focus_session" && action === "update"
-      ? sessionUpdateView(payload, (p as { before?: unknown }).before ?? null, {
-          stage: (p as { sessionStage?: SessionName }).sessionStage,
-          outputs: (p as { sessionOutputs?: SessionName[] }).sessionOutputs,
-        })
-      : null;
+    reading.body.kind === "sessionUpdate" ? reading.body.update : null;
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
