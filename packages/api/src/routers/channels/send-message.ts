@@ -90,6 +90,10 @@ import {
 import { withTurnSessionTitle } from "../../services/focus-sessions/turn-context-session-title.js";
 import { resolveIntelligenceService } from "../../utils/intelligence-routing.js";
 import {
+  resolveTurnPersonality,
+  type TurnPersonality,
+} from "../../services/personalities/personalities.js";
+import {
   makeRoutedTeammateContext,
   type RoutedTeammateContext,
 } from "../../utils/permission-check.js";
@@ -197,6 +201,21 @@ export const sendMessageProcedure = protectedProcedure
           message: "Project not found or inaccessible",
         });
       }
+    }
+
+    // The personality the turn PICKS (design 880e6ec7 §4): refused before
+    // anything is written (no channel made, no message saved) when it names
+    // nothing the person can wear. With no pick, the channel's or the space's
+    // is resolved once the channel is known (below).
+    let turnPersonality: TurnPersonality | null | undefined;
+    if (input.personality !== undefined) {
+      const picked = await resolveTurnPersonality({
+        userId,
+        pick: input.personality,
+      });
+      if (!picked.ok)
+        throw new TRPCError({ code: "BAD_REQUEST", message: picked.error });
+      turnPersonality = picked.personality;
     }
 
     // A clientRequestId names one user intent, including Home's first turn
@@ -1017,6 +1036,28 @@ export const sendMessageProcedure = protectedProcedure
         // Non-critical — skip personality if fetch fails
       }
     }
+    // No pick: the channel's personality, else the space's (both just merged
+    // into `effectiveAgentConfig.personality`), resolved to its stored row,
+    // else none. A failed read is logged and the turn keeps the legacy id in
+    // `agentConfig.personality`, which the IS still renders for one release.
+    if (turnPersonality === undefined) {
+      try {
+        const inherited = await resolveTurnPersonality({
+          userId,
+          inheritedSlug:
+            typeof effectiveAgentConfig.personality === "string"
+              ? effectiveAgentConfig.personality
+              : null,
+        });
+        turnPersonality = inherited.ok ? inherited.personality : null;
+      } catch (err) {
+        logger.error(
+          { err, channelId },
+          "Could not read the channel's personality; the IS renders its legacy id"
+        );
+        turnPersonality = null;
+      }
+    }
     const agentOverrides = await agentOverridesForTurn({
       userId,
       workspaceId,
@@ -1054,6 +1095,9 @@ export const sendMessageProcedure = protectedProcedure
       mcpServers: mcpServersList,
       deepAnalysis: input.deepAnalysis,
       ...(agentOverrides !== undefined ? { agentOverrides } : {}),
+      // The stored personality Synap AI wears on this turn (the IS renders it
+      // in place of the legacy `agentConfig.personality` catalog id).
+      ...(turnPersonality ? { personality: turnPersonality } : {}),
       contextObjectType: channel.contextObjectType ?? undefined,
       contextObjectId: channel.contextObjectId ?? undefined,
       ...getPodCallback(),

@@ -1,0 +1,504 @@
+/**
+ * Personalities, slice 1 (design 880e6ec7 §3-4, decision 5c657b30): a stored
+ * way Synap AI works, worn on one chat turn. The ONE service every door uses:
+ * the tRPC `personalities.*` router, the Hub `GET /personalities` door and
+ * the three chat-turn paths (`channels.sendMessage`,
+ * `/api/chat/stream`, the shared `…/chat/stream` handler).
+ *
+ * WHO SEES WHICH: a `pod` row is every person's; a `person` row is its
+ * owner's only (`personalityVisibleWhere`, access/personality-visibility.ts:
+ * the access registry rule and the turn resolver both read it). Archived rows are never
+ * listed and never worn.
+ *
+ * WHICH ONE A TURN WEARS (`resolveTurnPersonality`): the turn's pick › the
+ * channel's (`channels.agent_config.personality`) › the space's
+ * (`workspaces.settings.agentPersonality`, the default the send path already
+ * reads) › none. A slug both the person and the pod hold resolves to the
+ * person's own. An unknown or archived PICK is refused with a plain sentence
+ * (the caller answers 400); a channel or space value that names no stored
+ * personality is NOT an error: it may be free text the IS still renders
+ * through its legacy catalog for one release, so the turn wears none here.
+ *
+ * WRITES are a prompt surface: in slice 1 only a person writes them, on the
+ * Kratos-session doors (`routers/personalities.ts`); this file is the ONE
+ * writer of the table (tripwire `personality-writes-person-only`). Who may
+ * write which: a person their own; a pod admin the pod-wide ones. The write
+ * payload (`PersonalityWritePayload`) is already the shape a later proposal
+ * would store and replay, when an AI write door arrives.
+ */
+
+import { z } from "zod";
+import { and, db, eq, isNull, asc } from "@synap/database";
+import {
+  channels,
+  personalities,
+  workspaces,
+  PERSONALITY_CONTEXT_KINDS,
+  PERSONALITY_MODEL_TIERS,
+  type PersonalityRow,
+} from "@synap/database/schema";
+import { scopedDb, type AccessContext } from "../../access/index.js";
+import { personalityVisibleWhere } from "../../access/personality-visibility.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
+import type { TurnPersonalityBody } from "@synap/intelligence-client";
+
+/** Bounds, mirrored by the IS's own schema (`stored-personality.ts`). */
+export const PERSONALITY_MAX_LIST = 20;
+export const PERSONALITY_MAX_INSTRUCTIONS = 20_000;
+
+export const PersonalitySlugSchema = z
+  .string()
+  .regex(
+    /^[a-z0-9][a-z0-9-]{0,62}$/,
+    "A personality slug is lowercase letters, digits and dashes, at most 63."
+  );
+
+const ContextRefSchema = z.object({
+  kind: z.enum(PERSONALITY_CONTEXT_KINDS),
+  id: z.string().uuid(),
+});
+
+/**
+ * What a write carries: the door's input, parsed once; the payload a later
+ * proposal would store and replay (never a second hand-kept projection).
+ */
+export const PersonalityUpsertInputSchema = z.object({
+  slug: PersonalitySlugSchema,
+  name: z.string().trim().min(1).max(200),
+  icon: z.string().trim().min(1).max(40).nullable().optional(),
+  description: z.string().trim().max(300).nullable().optional(),
+  instructions: z.string().max(PERSONALITY_MAX_INSTRUCTIONS).default(""),
+  skills: z
+    .array(z.string().trim().min(1).max(200))
+    .max(PERSONALITY_MAX_LIST)
+    .default([]),
+  contextRefs: z.array(ContextRefSchema).max(PERSONALITY_MAX_LIST).default([]),
+  toolEmphasis: z
+    .array(z.string().trim().min(1).max(200))
+    .max(PERSONALITY_MAX_LIST)
+    .default([]),
+  modelTier: z.enum(PERSONALITY_MODEL_TIERS).nullable().default(null),
+  /** `person` (yours) unless said; `pod` needs a pod admin. */
+  scope: z.enum(["person", "pod"]).default("person"),
+});
+export type PersonalityUpsertInput = z.input<
+  typeof PersonalityUpsertInputSchema
+>;
+
+/** The write payload: the parsed input plus whose row it is. */
+export const PersonalityWritePayloadSchema =
+  PersonalityUpsertInputSchema.extend({
+    /** The `person` row's owner; null for `pod`. */
+    ownerUserId: z.string().min(1).nullable(),
+  });
+export type PersonalityWritePayload = z.infer<
+  typeof PersonalityWritePayloadSchema
+>;
+
+export const PersonalityArchivePayloadSchema = z.object({
+  slug: PersonalitySlugSchema,
+  scope: z.enum(["person", "pod"]),
+  ownerUserId: z.string().min(1).nullable(),
+});
+export type PersonalityArchivePayload = z.infer<
+  typeof PersonalityArchivePayloadSchema
+>;
+
+/** What a reader gets (the tRPC list and the Hub door, one shape). */
+export interface PersonalityView {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string | null;
+  description: string | null;
+  instructions: string;
+  skills: string[];
+  contextRefs: { kind: string; id: string }[];
+  toolEmphasis: string[];
+  modelTier: string | null;
+  scope: "pod" | "person";
+  /** True when the reader may edit it (their own, or a pod admin on a pod row). */
+  mine: boolean;
+  origin: string;
+  archived: boolean;
+  updatedAt: string;
+}
+
+/**
+ * What the pod sends on the IS turn body as `personality`, next to
+ * `agentOverrides` (the IS mirrors it: `StoredPersonalitySchema`). One shape,
+ * the IS client's (`buildChatRequestBody` forwards it).
+ */
+export type TurnPersonality = TurnPersonalityBody;
+
+function toView(
+  row: PersonalityRow,
+  readerId: string,
+  readerIsAdmin: boolean
+): PersonalityView {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    icon: row.icon,
+    description: row.description,
+    instructions: row.instructions,
+    skills: row.skills,
+    contextRefs: row.contextRefs,
+    toolEmphasis: row.toolEmphasis,
+    modelTier: row.modelTier ?? null,
+    scope: row.scope,
+    mine: row.scope === "person" ? row.ownerUserId === readerId : readerIsAdmin,
+    origin: row.origin,
+    archived: row.archivedAt !== null,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toTurnPersonality(row: PersonalityRow): TurnPersonality {
+  return {
+    slug: row.slug,
+    name: row.name,
+    instructions: row.instructions,
+    skills: row.skills,
+    contextRefs: row.contextRefs,
+    toolEmphasis: row.toolEmphasis,
+    modelTier: row.modelTier ?? null,
+  };
+}
+
+/**
+ * Of several rows sharing a slug, the reader's own beats the pod-wide one;
+ * then by name. One row per slug.
+ */
+function oneRowPerSlug(rows: PersonalityRow[]): PersonalityRow[] {
+  const bySlug = new Map<string, PersonalityRow>();
+  for (const row of rows) {
+    const held = bySlug.get(row.slug);
+    if (!held || (held.scope === "pod" && row.scope === "person"))
+      bySlug.set(row.slug, row);
+  }
+  return [...bySlug.values()].sort(
+    (a, b) => a.name.localeCompare(b.name) || a.slug.localeCompare(b.slug)
+  );
+}
+
+/**
+ * The personalities the reader may wear, through the access layer (the
+ * registry rule on `personalities`): pod-wide rows and their own, one per
+ * slug (theirs first), archived ones only when asked.
+ */
+export async function listPersonalities(
+  access: AccessContext,
+  opts: { includeArchived?: boolean } = {}
+): Promise<PersonalityView[]> {
+  const [rows, admin] = await Promise.all([
+    scopedDb(access).findMany<PersonalityRow>(personalities, {
+      ...(opts.includeArchived
+        ? {}
+        : { where: isNull(personalities.archivedAt) }),
+      orderBy: [asc(personalities.name), asc(personalities.slug)],
+    }),
+    isPodAdmin(access.userId),
+  ]);
+  return oneRowPerSlug(rows).map((r) => toView(r, access.userId, admin));
+}
+
+/** One personality by slug, as the reader resolves it; null when none. */
+export async function getPersonality(
+  access: AccessContext,
+  slug: string
+): Promise<PersonalityView | null> {
+  const [rows, admin] = await Promise.all([
+    scopedDb(access).findMany<PersonalityRow>(personalities, {
+      where: eq(personalities.slug, slug),
+    }),
+    isPodAdmin(access.userId),
+  ]);
+  const row = oneRowPerSlug(rows)[0];
+  return row ? toView(row, access.userId, admin) : null;
+}
+
+/**
+ * The live (not archived) row `userId` resolves `slug` to: their own first,
+ * else the pod-wide one. Read with the PERSON's floor (`personalityVisibleWhere`),
+ * never an app grant's: the turn wears what its person can wear, and the IS
+ * turn itself stays bounded by the grant.
+ */
+async function liveRowFor(
+  userId: string,
+  slug: string
+): Promise<PersonalityRow | null> {
+  const rows = await db
+    .select()
+    .from(personalities)
+    .where(
+      and(
+        eq(personalities.slug, slug),
+        isNull(personalities.archivedAt),
+        personalityVisibleWhere(userId)
+      )
+    );
+  return oneRowPerSlug(rows)[0] ?? null;
+}
+
+export type TurnPersonalityResolution =
+  | { ok: true; personality: TurnPersonality | null }
+  | { ok: false; error: string };
+
+/** The refusal sentence for a pick that names nothing the person can wear. */
+export function unknownPersonalitySentence(slug: string): string {
+  return `No personality "${slug}" is available to you (it does not exist or was archived). Pick one from GET /api/hub/personalities.`;
+}
+
+/**
+ * THE resolution of the personality a chat turn wears: the turn's pick ›
+ * the channel's › the space's › none. Only a PICK can be refused. A failed
+ * read throws (the caller decides; never read as "no personality").
+ *
+ * The channel's and the space's values are read here from `channelId` /
+ * `workspaceId`, unless the caller already holds them and passes the first
+ * one SET as `inheritedSlug` (the send path, which reads both for the IS's
+ * legacy `agentConfig`): then no second read.
+ */
+export async function resolveTurnPersonality(opts: {
+  userId: string;
+  /** The turn's `personality` field. */
+  pick?: string | null;
+  channelId?: string | null;
+  workspaceId?: string | null;
+  /** The channel's value, else the space's, as the caller already read them. */
+  inheritedSlug?: string | null;
+}): Promise<TurnPersonalityResolution> {
+  const { userId } = opts;
+  const pick = opts.pick?.trim();
+  if (pick) {
+    const row = PersonalitySlugSchema.safeParse(pick).success
+      ? await liveRowFor(userId, pick)
+      : null;
+    if (!row) return { ok: false, error: unknownPersonalitySentence(pick) };
+    return { ok: true, personality: toTurnPersonality(row) };
+  }
+
+  const inherited =
+    opts.inheritedSlug !== undefined
+      ? opts.inheritedSlug?.trim() || null
+      : await readInheritedSlug(opts);
+  // A value that names no stored personality (free text the IS still renders
+  // through its legacy catalog) resolves to none here, never to an error.
+  if (!inherited || !PersonalitySlugSchema.safeParse(inherited).success)
+    return { ok: true, personality: null };
+  const row = await liveRowFor(userId, inherited);
+  return { ok: true, personality: row ? toTurnPersonality(row) : null };
+}
+
+/**
+ * The first value SET of the channel's `agent_config.personality` and the
+ * space's `settings.agentPersonality` (a channel's free text is not overridden
+ * by the space's stored one). Independent reads, run together.
+ */
+async function readInheritedSlug(opts: {
+  channelId?: string | null;
+  workspaceId?: string | null;
+}): Promise<string | null> {
+  const [channelRows, wsRows] = await Promise.all([
+    opts.channelId
+      ? db
+          .select({ agentConfig: channels.agentConfig })
+          .from(channels)
+          .where(eq(channels.id, opts.channelId))
+          .limit(1)
+      : Promise.resolve([]),
+    opts.workspaceId
+      ? db
+          .select({ settings: workspaces.settings })
+          .from(workspaces)
+          .where(eq(workspaces.id, opts.workspaceId))
+          .limit(1)
+      : Promise.resolve([]),
+  ]);
+  const text = (v: unknown) =>
+    typeof v === "string" && v.trim() ? v.trim() : null;
+  return (
+    text(
+      (channelRows[0]?.agentConfig as { personality?: unknown } | null)
+        ?.personality
+    ) ??
+    text(
+      (wsRows[0]?.settings as { agentPersonality?: unknown } | null)
+        ?.agentPersonality
+    )
+  );
+}
+
+/**
+ * The resolution for an HTTP chat door (`/api/chat/stream`, the shared
+ * `…/chat/stream` handler): a refused pick is a 400 with the plain sentence; a
+ * failed read is a 503 (the turn is refused, never run without it).
+ */
+export async function resolveTurnPersonalityForDoor(
+  opts: Parameters<typeof resolveTurnPersonality>[0],
+  onError: (err: unknown) => void
+): Promise<
+  | { ok: true; personality: TurnPersonality | null }
+  | { ok: false; status: 400 | 503; error: string }
+> {
+  try {
+    const resolved = await resolveTurnPersonality(opts);
+    return resolved.ok
+      ? resolved
+      : { ok: false, status: 400, error: resolved.error };
+  } catch (err) {
+    onError(err);
+    return {
+      ok: false,
+      status: 503,
+      error: "Could not read the personality for this turn",
+    };
+  }
+}
+
+// ── Writes ──────────────────────────────────────────────────────────────────
+
+/** The row a write targets, archived or not; null when none yet. */
+async function targetRow(target: {
+  slug: string;
+  scope: "pod" | "person";
+  ownerUserId: string | null;
+}): Promise<PersonalityRow | null> {
+  const [row] = await db
+    .select()
+    .from(personalities)
+    .where(
+      and(
+        eq(personalities.slug, target.slug),
+        eq(personalities.scope, target.scope),
+        target.scope === "pod"
+          ? isNull(personalities.ownerUserId)
+          : eq(personalities.ownerUserId, target.ownerUserId ?? "")
+      )
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+export class PersonalityWriteRefused extends Error {
+  constructor(
+    message: string,
+    readonly code: "FORBIDDEN" | "NOT_FOUND"
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Who may write a personality of this scope: a person their own, a pod admin
+ * a pod-wide one. Refuses with the sentence the door shows.
+ */
+export async function assertMayWritePersonality(
+  userId: string,
+  scope: "pod" | "person"
+): Promise<void> {
+  if (scope === "pod" && !(await isPodAdmin(userId)))
+    throw new PersonalityWriteRefused(
+      "Only a pod admin can change a personality every person on the pod wears.",
+      "FORBIDDEN"
+    );
+}
+
+/** The gate payload for an upsert by `userId`, and whether it creates. */
+export async function planPersonalityUpsert(
+  userId: string,
+  input: PersonalityUpsertInput
+): Promise<{ payload: PersonalityWritePayload; creates: boolean }> {
+  const parsed = PersonalityUpsertInputSchema.parse(input);
+  await assertMayWritePersonality(userId, parsed.scope);
+  const payload: PersonalityWritePayload = {
+    ...parsed,
+    ownerUserId: parsed.scope === "person" ? userId : null,
+  };
+  return { payload, creates: (await targetRow(payload)) === null };
+}
+
+/**
+ * Apply an upsert (the person's door). An
+ * archived row of that slug comes back to life with the new fields.
+ */
+export async function applyPersonalityUpsert(
+  payload: PersonalityWritePayload,
+  actorUserId: string
+): Promise<PersonalityRow> {
+  const p = PersonalityWritePayloadSchema.parse(payload);
+  const fields = {
+    name: p.name,
+    icon: p.icon ?? null,
+    description: p.description ?? null,
+    instructions: p.instructions,
+    skills: [...new Set(p.skills)],
+    contextRefs: p.contextRefs,
+    toolEmphasis: [...new Set(p.toolEmphasis)],
+    modelTier: p.modelTier,
+    updatedByUserId: actorUserId,
+    archivedAt: null,
+    updatedAt: new Date(),
+  };
+  const existing = await targetRow(p);
+  if (existing) {
+    const [row] = await db
+      .update(personalities)
+      .set(fields)
+      .where(eq(personalities.id, existing.id))
+      .returning();
+    return row!;
+  }
+  const [row] = await db
+    .insert(personalities)
+    .values({
+      ...fields,
+      slug: p.slug,
+      scope: p.scope,
+      ownerUserId: p.ownerUserId,
+      origin: "person",
+    })
+    .returning();
+  return row!;
+}
+
+/** The gate payload for archiving `slug` of `scope` by `userId`. */
+export async function planPersonalityArchive(
+  userId: string,
+  input: { slug: string; scope: "pod" | "person" }
+): Promise<PersonalityArchivePayload> {
+  const slug = PersonalitySlugSchema.parse(input.slug);
+  await assertMayWritePersonality(userId, input.scope);
+  const payload: PersonalityArchivePayload = {
+    slug,
+    scope: input.scope,
+    ownerUserId: input.scope === "person" ? userId : null,
+  };
+  const row = await targetRow(payload);
+  if (!row || row.archivedAt)
+    throw new PersonalityWriteRefused(
+      `No live personality "${slug}" to archive.`,
+      "NOT_FOUND"
+    );
+  return payload;
+}
+
+/** Archive (the person's door). Idempotent. */
+export async function applyPersonalityArchive(
+  payload: PersonalityArchivePayload,
+  actorUserId: string
+): Promise<void> {
+  const p = PersonalityArchivePayloadSchema.parse(payload);
+  const row = await targetRow(p);
+  if (!row || row.archivedAt) return;
+  await db
+    .update(personalities)
+    .set({
+      archivedAt: new Date(),
+      updatedByUserId: actorUserId,
+      updatedAt: new Date(),
+    })
+    .where(eq(personalities.id, row.id));
+}

@@ -18,6 +18,7 @@ const spies = vi.hoisted(() => {
     target: vi.fn(),
     overrides: vi.fn(),
     fetch: vi.fn(),
+    personality: vi.fn(),
   };
 });
 
@@ -77,6 +78,10 @@ vi.mock("./enabled-models.js", async (importOriginal) => {
   };
 });
 
+vi.mock("../personalities/personalities.js", () => ({
+  resolveTurnPersonalityForDoor: (...a: unknown[]) => spies.personality(...a),
+}));
+
 const { handleChatStream } = await import("./stream-chat-request.js");
 
 const PERSON_OVERRIDES = {
@@ -109,6 +114,9 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ ok: true, workspaceId: "ws", channelId: "ch" });
   spies.overrides.mockReset().mockResolvedValue(PERSON_OVERRIDES);
+  spies.personality
+    .mockReset()
+    .mockResolvedValue({ ok: true, personality: null });
   spies.fetch
     .mockReset()
     .mockImplementation(
@@ -205,4 +213,45 @@ describe("POST chat/stream without a model", () => {
     expect(res.status).toBe(200);
     expect(sentBody()).toEqual(BASE_BODY);
   });
+});
+
+// The personality the turn wears (design 880e6ec7 §4): resolved BEFORE a turn
+// is reserved, sent whole next to agentOverrides.
+describe("POST chat/stream with a personality", () => {
+  const CRITIC = {
+    slug: "critic",
+    name: "Critic",
+    instructions: "Pressure-test every idea.",
+    skills: ["risk-review"],
+    contextRefs: [],
+    toolEmphasis: [],
+    modelTier: "advanced",
+  };
+
+  it("the resolved personality reaches the IS body, read for this person, channel and space", async () => {
+    spies.personality.mockResolvedValue({ ok: true, personality: CRITIC });
+    const res = await post({ personality: "critic" });
+    expect(res.status).toBe(200);
+    expect(spies.personality).toHaveBeenCalledWith(
+      { userId: "person", pick: "critic", channelId: "ch", workspaceId: "ws" },
+      expect.any(Function)
+    );
+    expect(sentBody().personality).toEqual(CRITIC);
+    expect(sentBody().agentOverrides).toEqual(PERSON_OVERRIDES);
+  });
+
+  it.each([
+    [400, 'No personality "nope" is available to you'],
+    [503, "Could not read the personality for this turn"],
+  ])(
+    "a %s: no turn reserved, nothing sent to the IS",
+    async (status, error) => {
+      spies.personality.mockResolvedValue({ ok: false, status, error });
+      const res = await post({ personality: "nope" });
+      expect(res.status).toBe(status);
+      expect((await res.json()).error).toBe(error);
+      expect(spies.begin).not.toHaveBeenCalled();
+      expect(spies.fetch).not.toHaveBeenCalled();
+    }
+  );
 });

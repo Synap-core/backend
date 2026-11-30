@@ -53,6 +53,7 @@ import { agentUsersRouter } from "./routers/agent-users.js";
 import { machinesRouter } from "./routers/machines.js";
 import { devicesRouter } from "./routers/devices.js";
 import { fleetRouter } from "./routers/fleet.js";
+import { personalitiesRouter } from "./routers/personalities.js";
 import { presenceRouter } from "./routers/presence.js";
 import { governanceRulesRouter } from "./routers/governance-rules.js";
 import { governanceCeilingsRouter } from "./routers/governance-ceilings.js";
@@ -195,6 +196,9 @@ export const coreRouter = router({
   // The devices registry: the Devices page. `fleet`, because `devices`
   // above is the signed-in apps.
   fleet: fleetRouter,
+  // Stored ways Synap AI works, picked on a chat turn (design 880e6ec7,
+  // decision 5c657b30).
+  personalities: personalitiesRouter,
   presence: presenceRouter,
   governanceRules: governanceRulesRouter,
   governanceCeilings: governanceCeilingsRouter,
