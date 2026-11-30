@@ -59245,6 +59245,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				objectRefs?: Record<string, ProposalObjectRef>;
 				onBehalfOfName?: string;
 				originChannelName?: string;
+				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
 				playbookName?: string;
 				policyReason?: string;
 				principal?: ProposalPrincipal;

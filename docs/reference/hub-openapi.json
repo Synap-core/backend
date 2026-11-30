@@ -3110,6 +3110,20 @@
             "type": ["number", "null"],
             "description": "Hours this proposal stays answerable once its context is gone. `null` for every class that never expires; only `ephemeral` has one."
           },
+          "package": {
+            "type": "string",
+            "enum": [
+              "questions",
+              "access",
+              "releases",
+              "how-things-work",
+              "data-changes",
+              "hand-offs",
+              "knowledge",
+              "bookkeeping"
+            ],
+            "description": "Review package this row files under: the one derivation the `package` list filter reads (`reviewPackageOfRow`)."
+          },
           "setup": { "$ref": "#/components/schemas/ProposalSetup" },
           "fate": { "$ref": "#/components/schemas/ProposalFate" },
           "waits": { "$ref": "#/components/schemas/ProposalWaits" }
