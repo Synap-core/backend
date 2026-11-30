@@ -134,9 +134,7 @@ async function eventsFloor(
       .where(inArray(focusSessions.id, [...ids]));
     earliest = toTime(row?.at ?? null);
   }
-  return new Date(
-    earliest === null ? 0 : earliest - SESSION_ACTIVITY_LEAD_MS
-  );
+  return new Date(earliest === null ? 0 : earliest - SESSION_ACTIVITY_LEAD_MS);
 }
 
 /** The newest owed-slot hand-back on the row — the `asks` source. */
