@@ -387,6 +387,13 @@ export const connectorsRouter = router({
    * `connectorLimit` is always -1: the pod never enforces a limit. The broker is
    * the ONE enforcement point and refuses an over-limit session
    * (`FORBIDDEN`, broker code `CONNECTOR_LIMIT`).
+   *
+   * `configured` — whether this pod has a connection broker at all (the
+   * control plane, or its own broker key). `false` ONLY when nothing is
+   * configured; a configured broker that faulted is `true` with
+   * `nangoStatus: "error"`. Without it, "no broker" and "a broker that offers
+   * no integration" were the same empty list, so no page could say plainly
+   * that the pod has no broker (customers bring their own: decision 31365424).
    */
   providers: protectedProcedure.input(cpUrlInput).query(async ({ ctx }) => {
     // The pod does not know its plan: the broker enforces limits. `tier` says
@@ -403,6 +410,7 @@ export const connectorsRouter = router({
           providers: [],
           connectorLimit: -1,
           tier,
+          configured: false,
           nangoStatus: "ok" as const,
         };
       }
@@ -410,6 +418,7 @@ export const connectorsRouter = router({
         providers: [],
         connectorLimit: -1,
         tier,
+        configured: true,
         nangoStatus: "error" as const,
         nangoError: { reason: resolved.reason, message: resolved.error },
       };
@@ -427,6 +436,7 @@ export const connectorsRouter = router({
         providers: [],
         connectorLimit: -1,
         tier,
+        configured: true,
         nangoStatus: "error" as const,
         nangoError: { reason: fault.reason, message: fault.error },
       };
@@ -458,6 +468,7 @@ export const connectorsRouter = router({
       ),
       connectorLimit: -1,
       tier,
+      configured: true,
       nangoStatus: "ok" as const,
     };
   }),

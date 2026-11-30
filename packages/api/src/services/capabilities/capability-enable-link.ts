@@ -32,12 +32,16 @@
  *     the desktop's `CapabilitiesApp` carries both affordances (ENABLE and
  *     Nango CONNECT).
  *
- * CONNECTING an account is not on the web: pod-admin has no Nango Connect
- * frontend, so its page says "Connect in the app" for that step. `opensIn`
- * states which client can perform THIS action — `"web"` for enable / run /
- * none (the web page does them, or there is nothing to do), `"desktop"` for
- * connect — rather than implying a universality the web page does not have.
- * The URL is the same either way; never mint a second URL shape for it.
+ * CONNECTING an account is on the web too (founder, 30 Nov 2026, lane A3):
+ * pod-admin's capability page starts the connect through the same door as
+ * every client (`connectors.session`, with whichever broker the pod has),
+ * opens the broker's sign-in in a new tab and re-reads the connection
+ * (`apps/pod-admin/app/_lib/connect/provider-connect.tsx`). Until then its
+ * page said "Connect in app" and this said `"desktop"`. `opensIn` still
+ * states which client can perform THIS action, and is now `"web"` for every
+ * action that has a link; `"desktop"` stays in the wire type for an action
+ * the web page cannot do. The URL is the same either way; never mint a second
+ * URL shape for it.
  */
 
 import { openTypedLink } from "../../utils/deep-links.js";
@@ -48,17 +52,21 @@ import type {
 
 /**
  * Which client can perform the action the link is for. `"web"`: the pod's own
- * `/open/capability/<id>` page does it in any browser (turning verbs on, or
- * reading a capability that needs nothing). `"desktop"`: only the desktop app
- * can (connecting an account — the web has no Connect flow).
+ * `/open/capability/<id>` page does it in any browser (turning verbs on,
+ * connecting an account, or reading a capability that needs nothing).
+ * `"desktop"`: only the desktop app can (no action today; kept in the wire
+ * type so a client that branches on it keeps compiling).
  */
 export type CapabilityActionSurface = "web" | "desktop";
 
-/** The ONE rule: connecting an account needs the app; everything else is on the web. */
+/**
+ * The ONE rule: every action a capability card links to is done on its web
+ * page, connecting an account included (pod-admin's Connect, lane A3).
+ */
 export function capabilityActionSurface(
-  kind: CapabilityNextAction["kind"]
+  _kind: CapabilityNextAction["kind"]
 ): CapabilityActionSurface {
-  return kind === "connect" ? "desktop" : "web";
+  return "web";
 }
 
 export interface CapabilityNextAction {

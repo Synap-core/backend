@@ -117,7 +117,6 @@ export const en = {
     "{n, plural, one {# stage left} other {# stages left}}: {names}",
   "cap.failed": "Its actions couldn’t be loaded.",
   "cap.none": "It brings no actions that can be turned on or off.",
-  "cap.connect": "Connect in app",
   "cap.openApp": "Open in app",
   "cap.actionsOn": "Actions on",
   "cap.actions": "Actions",
@@ -247,7 +246,6 @@ export const fr: Catalog<typeof en> = {
   "cap.failed": "Ses actions n’ont pas pu être chargées.",
   "cap.none":
     "Il n’apporte aucune action qui puisse être activée ou désactivée.",
-  "cap.connect": "Connecter dans l’app",
   "cap.openApp": "Ouvrir dans l’app",
   "cap.actionsOn": "Actions actives",
   "cap.actions": "Actions",

@@ -24,6 +24,12 @@ const h = vi.hoisted(() => ({
   /** `governanceRules.listAll`'s rows; `rulesFailed` = the read failed. */
   rules: [] as unknown[],
   rulesFailed: false,
+  /** `connectors.*` (the web connect, lane A3). */
+  connectors: {
+    providers: undefined as unknown,
+    sessionCalls: [] as unknown[],
+    disconnectCalls: [] as unknown[],
+  },
 }));
 
 vi.mock("../../../../lib/trpc", async () => {
@@ -43,6 +49,9 @@ vi.mock("../../../../lib/trpc", async () => {
         await import("../../presence/__tests__/trpc-double")
       ).presenceTrpcDouble(),
       useUtils: () => ({}),
+      connectors: (
+        await import("../../connect/__tests__/trpc-double")
+      ).connectorsTrpcDouble(h.connectors),
       capabilities: {
         containers: {
           get: query(
@@ -226,6 +235,8 @@ beforeEach(() => {
   h.container = null;
   h.rules = [];
   h.rulesFailed = false;
+  h.connectors.providers = undefined;
+  h.connectors.sessionCalls.length = 0;
 });
 
 describe("a capability whose access to the service is off", () => {
@@ -453,5 +464,91 @@ describe("a tool's page reads the approval rows", () => {
     expect(page).toContain("Its approvals couldn’t be read.");
     expect(page).toContain("Retry");
     expect(html).not.toContain("data-everyone-mode");
+  });
+});
+
+/* ── Its provider account, connected on the web (lane A3) ───────────────── */
+
+/** A Google capability whose account is not connected (or expired). */
+function needsGoogle(state: "missing" | "expired" = "missing") {
+  return {
+    ...hetzner(),
+    name: "Google Calendar",
+    status: "needs_connection",
+    connection: {
+      required: true,
+      kind: "provider",
+      provider: "google",
+      state,
+    },
+    nextAction: {
+      kind: "connect",
+      hint: 'Connect google (OAuth) to enable "Google Calendar".',
+      url: "https://pod.example/open/capability/x",
+      opensIn: "web",
+    },
+  };
+}
+
+const googleRow = (over: Record<string, unknown> = {}) => ({
+  configured: true,
+  nangoStatus: "ok",
+  tier: "local",
+  connectorLimit: -1,
+  providers: [
+    {
+      id: "google",
+      provider: "google",
+      displayName: "Google",
+      connected: false,
+      ...over,
+    },
+  ],
+});
+
+describe("a capability whose provider account is not connected", () => {
+  it("connects on the web: Connect Google is the header's primary, never 'Connect in app'", () => {
+    h.card = needsGoogle();
+    h.connectors.providers = googleRow();
+    const html = render();
+    expect(html).toContain('data-provider-connect="not_connected"');
+    expect(html).toContain('data-connect-provider="google"');
+    const page = text(html);
+    expect(page).toContain("Connect Google");
+    expect(page).not.toContain("Connect in app");
+    // The one primary: drawn once, in the header (the section omits it).
+    expect(html.split('data-connect-provider="google"').length - 1).toBe(1);
+  });
+
+  it("no broker on this pod: says so plainly, no Connect", () => {
+    h.card = needsGoogle();
+    h.connectors.providers = {
+      ...googleRow(),
+      configured: false,
+      providers: [],
+    };
+    const html = render();
+    expect(html).toContain('data-provider-connect="no_broker"');
+    expect(text(html)).toContain(
+      "No connection broker is configured on this pod."
+    );
+    expect(html).not.toContain("data-connect-provider");
+  });
+
+  it("expired: Reconnect Google in the header", () => {
+    h.card = needsGoogle("expired");
+    h.connectors.providers = googleRow({
+      connected: true,
+      connectionId: "conn-1",
+    });
+    const html = render();
+    expect(html).toContain('data-provider-connect="reconnect"');
+    expect(text(html)).toContain("Reconnect Google");
+  });
+
+  it("a capability that needs no provider account draws no Account section", () => {
+    h.card = hetzner();
+    const html = render();
+    expect(html).not.toContain("data-provider-connect");
   });
 });

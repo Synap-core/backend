@@ -27,8 +27,13 @@
  * so a capability with every action on and its access off ran nothing, and
  * until 2026-10-30 no screen offered to turn it on (Hetzner Cloud). The
  * switches are offered only to those (`mayTurnVerbsOn`); everyone else reads
- * the state and who can change it. Connecting an account stays in the app — the web has no Connect
- * flow — so that step is a "Connect in app" exit.
+ * the state and who can change it. Connecting its account is on the web too
+ * (lane A3, 30 Nov 2026): a capability that needs a provider account draws
+ * its Account section (`ProviderConnectSection`) and, while it is not
+ * connected, carries "Connect <service>" as the header's one primary
+ * (`useProviderConnect`: `connectors.session` with whichever broker the pod
+ * has, the sign-in in a new tab, then a re-read). Until then that step was a
+ * "Connect in app" exit.
  *
  * "When an AI uses it" (lane W3, decision b387ca45 D2, D3, D5): the approval
  * rows that name this tool, read from `governanceRules.listAll` (the same
@@ -124,6 +129,12 @@ import { objectViewsT } from "./copy";
 import { ToolRuns } from "./tool-runs";
 import { kindIcon } from "../kind-icon";
 import { couldNotLoad, loadFailure } from "../load-failure";
+import {
+  ConnectProviderButton,
+  ProviderConnectSection,
+  useProviderConnect,
+} from "../../connect/provider-connect";
+import { connectActionOf } from "../../connect/provider-connect-model";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { useCreateGovernanceRule } from "../../presence/use-sensitive-actions";
 import {
@@ -290,6 +301,20 @@ export function CapabilityObject({
     { actions: actionNames },
     { enabled: actionNames.length > 0, retry: false }
   );
+  // Its provider account (OAuth through the pod's broker), when it needs one.
+  const account = modeCard?.connection;
+  const providerConnect = useProviderConnect(
+    account?.required && account.kind === "provider"
+      ? (account.provider ?? null)
+      : null,
+    {
+      cardState: account?.state ?? null,
+      onChange: () => {
+        void utils.capabilities.catalog.invalidate();
+        void utils.diagnose.global.invalidate();
+      },
+    }
+  );
   // Every AI's mode, for the whole tool ("tool") or one action (its verb id).
   const [modeRefusals, setModeRefusals] = useState<Record<string, string>>({});
   const [modePending, setModePending] = useState<string | null>(null);
@@ -435,7 +460,7 @@ export function CapabilityObject({
   };
   const approvalsHref = `${navHref("approvals")}?tool=${encodeURIComponent(id)}`;
   const next = card?.nextAction;
-  const connectExit = openIn({
+  const appExit = openIn({
     kind: "objectInApp",
     objectKind: "capability",
     id,
@@ -532,14 +557,14 @@ export function CapabilityObject({
               health: composition?.health ?? null,
             }),
       breadcrumb: frame.breadcrumb?.(card?.name ?? cap.name),
+      // The next move when its account is not connected: connect it, here.
       primaryAction:
-        next?.kind === "connect" ? (
-          <ExitLink exit={connectExit} label={objectViewsT()("cap.connect")} />
+        providerConnect && connectActionOf(providerConnect.view) ? (
+          <ConnectProviderButton connect={providerConnect} />
         ) : undefined,
-      secondaryActions:
-        next?.kind === "connect" ? undefined : (
-          <ExitLink exit={connectExit} label={objectViewsT()("cap.openApp")} />
-        ),
+      secondaryActions: (
+        <ExitLink exit={appExit} label={objectViewsT()("cap.openApp")} />
+      ),
     },
     facts: [
       ...(parent
@@ -573,6 +598,12 @@ export function CapabilityObject({
     ],
     children: (
       <>
+        {providerConnect && (
+          <ProviderConnectSection
+            connect={providerConnect}
+            viewerIsPodAdmin={viewerIsPodAdmin}
+          />
+        )}
         {accessOff.length > 0 && (
           <AccessSection
             tools={accessOff}
