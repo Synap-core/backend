@@ -1037,6 +1037,7 @@ declare const repoSnapshotEventSchema: z.ZodObject<{
 			site: "site";
 		}>;
 		label: z.ZodString;
+		notLive: z.ZodOptional<z.ZodArray<z.ZodString>>;
 		sha: z.ZodNullable<z.ZodString>;
 	}, z.core.$strip>>>;
 	main: z.ZodObject<{
@@ -1149,6 +1150,18 @@ export interface PullRequestStateFacts {
 	 * from the merge commit). Never `false`: see the file header.
 	 */
 	deployed?: true;
+	/**
+	 * The build THIS pod runs contains the merge (its merge commit is an
+	 * ancestor of the running build): a DERIVED mark, never a lifecycle step.
+	 * `true` / `false` only when measured, `null` when it cannot be told (the
+	 * pod's build is not stamped, no snapshot measured this build, the list was
+	 * cut short, no merge commit was recorded). Only on a PR merged into the
+	 * default branch of the repo the pod's build was made from (its stamped
+	 * `repo`), and only when the reader passed the running build; absent
+	 * otherwise (an image that names no repo marks nothing). See
+	 * {@link liveOnPodOf}.
+	 */
+	liveOnPod?: boolean | null;
 	/** When the fact that set `state` happened (ISO). */
 	at: string;
 }
@@ -14509,6 +14522,12 @@ export interface WorkReleasePr {
 	autoMerge: boolean;
 	updatedAt: string;
 	mergedAt?: string | null;
+	/**
+	 * On `on_main` only: whether the build this pod runs contains the merge
+	 * (`PullRequestStateFacts.liveOnPod`, the ONE derivation); `null` = cannot
+	 * be told. Absent when the pod recorded no merge fact for it.
+	 */
+	liveOnPod?: boolean | null;
 }
 export interface WorkReleaseBlocker {
 	ref: BlockRef;
