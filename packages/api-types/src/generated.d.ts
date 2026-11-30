@@ -27506,6 +27506,39 @@ export interface SurfaceInspection {
 		status: "unavailable";
 	};
 }
+export interface PodAttachedSurfaceRow {
+	/** The `links` row: one attachment. */
+	linkId: string;
+	anchor: {
+		/** An entity's kind slug; null for any other anchor kind. */
+		entityKind: string | null;
+		id: string;
+		kind: AnchorKind;
+		/** null = the object is gone, or not readable by the caller. */
+		title: string | null;
+	};
+	surface: {
+		/** The body it draws as; null when the surface is gone or not readable. */
+		body: SurfaceBody | null;
+		id: string;
+		/** The attachment's own label, else the surface's title; null = gone. */
+		title: string | null;
+		type: AttachableSurfaceType;
+	};
+	/** The renderer slot it fills (`detail`, `card`, …); null = an extra screen. */
+	slot: string | null;
+	workspaceId: string | null;
+	attachedBy: {
+		id: string;
+		name: string | null;
+	} | null;
+	attachedAt: string;
+}
+export interface PodAttachedSurfacesPage {
+	rows: PodAttachedSurfaceRow[];
+	/** Pass back as `cursor` for the next page; null = this was the last. */
+	nextCursor: string | null;
+}
 export interface PropertyDefDependents {
 	/** `entity_property_index` rows for this def. */
 	indexedValues: number;
@@ -57941,6 +57974,32 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: true;
 			};
 		}>;
+		kindLooks: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				profileSlugs: string[];
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				looks: ({
+					card?: undefined;
+					detail?: undefined;
+					profileSlug: string;
+					status: "failed";
+				} | {
+					card: {
+						ref: RendererRef;
+						source: ProfileRendererSource;
+					};
+					detail: {
+						ref: RendererRef;
+						source: ProfileRendererSource;
+					};
+					profileSlug: string;
+					status: "ok";
+				})[];
+			};
+		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				creatableOnly?: boolean | undefined;
@@ -63256,6 +63315,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: SurfaceInspection;
 		}>;
+		listAttached: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: string | null | undefined;
+				limit?: number | undefined;
+				slot?: string | null | undefined;
+				workspaceId?: string | null | undefined;
+			} | undefined;
+			meta: object;
+			output: PodAttachedSurfacesPage;
+		}>;
 		usageHealth: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				cellKey?: string | undefined;
@@ -66275,7 +66344,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				viewRendererViewTypes: string[] | null;
 				workspaceId: string | null;
 				writes: CellBridgeDeclaredWrites | null;
-			}, "category" | "createdAt" | "description" | "isActive" | "name" | "rendererType" | "typeKey" | "updatedAt" | "workspaceId">[];
+			}, "category" | "contentKind" | "createdAt" | "description" | "isActive" | "name" | "rendererType" | "typeKey" | "updatedAt" | "workspaceId">[];
 		}>;
 		upsert: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

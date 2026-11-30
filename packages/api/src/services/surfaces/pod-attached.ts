@@ -209,13 +209,14 @@ export async function listPodAttachedSurfaces(
   ] = await Promise.all([
     readNames(anchorIds("entity"), async (ids) =>
       (
-        await scoped.findMany<{ id: string; title: string | null; type: string }>(
-          entities,
-          {
-            where: inArray(entities.id, ids),
-            columns: { id: true, title: true, type: true },
-          }
-        )
+        await scoped.findMany<{
+          id: string;
+          title: string | null;
+          type: string;
+        }>(entities, {
+          where: inArray(entities.id, ids),
+          columns: { id: true, title: true, type: true },
+        })
       ).map((r) => ({ id: r.id, title: r.title, extra: r.type }))
     ),
     readNames(anchorIds("profile"), (ids) =>
@@ -270,13 +271,14 @@ export async function listPodAttachedSurfaces(
     ),
     readNames(surfaceIds("view"), async (ids) =>
       (
-        await scoped.findMany<{ id: string; name: string | null; type: string }>(
-          views,
-          {
-            where: inArray(views.id, ids),
-            columns: { id: true, name: true, type: true },
-          }
-        )
+        await scoped.findMany<{
+          id: string;
+          name: string | null;
+          type: string;
+        }>(views, {
+          where: inArray(views.id, ids),
+          columns: { id: true, name: true, type: true },
+        })
       ).map((r) => ({ id: r.id, title: r.name, extra: r.type }))
     ),
     readNames(surfaceIds("document"), async (ids) =>
