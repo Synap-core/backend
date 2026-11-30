@@ -1,0 +1,135 @@
+/**
+ * Display › How kinds look: its words, as catalogs (`@synap-core/types/i18n`).
+ * English is the source and the type. DRAFT French ("vous"), awaiting the
+ * founder's review.
+ */
+import {
+  ambientCatalogLocale,
+  createT,
+  type Catalog,
+} from "@synap-core/types/i18n";
+
+export const en = {
+  "search.placeholder": "Search kinds",
+  "filter.chosenBy": "Chosen by",
+  "filter.space": "Space",
+  "filter.space.all": "Whole pod",
+  "chosen.you": "You",
+  "chosen.space": "Space",
+  "chosen.spaceNamed": "Space: {name}",
+  "chosen.pod": "Pod",
+  "chosen.builtIn": "Not chosen",
+  explain:
+    "The nearest choice wins: yours, then the space's, then the pod's. A change you make here is sent for review when it is not yours to make.",
+  "row.parts": "Card: {card} · Detail: {detail}",
+  "row.failed": "Couldn't read how this kind looks.",
+  "row.loading": "Reading its look…",
+  "builtIn.card": "Built-in card",
+  "builtIn.page": "Built-in page",
+  "action.change": "Change",
+  "action.more": "More for {name}",
+  "action.resetCard": "Reset card to default",
+  "action.resetDetail": "Reset detail to default",
+  "action.openRequest": "Open request",
+  "state.sentForReview": "Sent for review",
+  "state.changed": "Changed",
+  "list.failed": "Couldn't load the pod's kinds.",
+  "list.looksFailed": "Couldn't read how some kinds look.",
+  "list.empty": "This pod has no kinds yet.",
+  "list.noMatch": "No kind matches these filters.",
+  "list.showAll": "Show all {n}",
+  "list.showLess": "Show fewer",
+  "list.retry": "Try again",
+  "change.title": "Change how {name} looks",
+  "change.part": "Which part",
+  "change.part.card": "Card",
+  "change.part.detail": "Detail",
+  "change.cell": "Drawn by",
+  "change.cellPlaceholder": "Choose a cell",
+  "change.noCells":
+    "No cell is made for this part yet. Make one in the app, then choose it here.",
+  "change.cellsFailed": "Couldn't read the pod's cells.",
+  "change.for": "For",
+  "change.for.user": "Only me",
+  "change.for.workspace": "This space",
+  "change.for.pod": "Everyone in the pod",
+  "change.submit": "Change",
+  "change.noSpace":
+    "You are not in any space, so the change cannot be sent. Join a space first.",
+  "change.failed": "That change wasn't made: {reason}",
+  "reset.title": "Reset the {part} of {name}?",
+  "reset.consequence":
+    "{name} goes back to the look the next choice gives it ({who}). Nothing else changes.",
+  "reset.confirm": "Reset",
+  "reset.who.user": "the space's or the pod's",
+  "reset.who.workspace": "the pod's",
+  "reset.who.pod": "the built-in look",
+  "toast.applied": "{name} now looks the new way.",
+  "toast.proposed": "Sent for review: {name}",
+  "toast.reset": "{name} is back to its default.",
+} as const;
+
+export const fr: Catalog<typeof en> = {
+  "search.placeholder": "Rechercher un type",
+  "filter.chosenBy": "Choisi par",
+  "filter.space": "Espace",
+  "filter.space.all": "Tout le pod",
+  "chosen.you": "Vous",
+  "chosen.space": "Espace",
+  "chosen.spaceNamed": "Espace : {name}",
+  "chosen.pod": "Pod",
+  "chosen.builtIn": "Non choisi",
+  explain:
+    "Le choix le plus proche l’emporte : le vôtre, puis celui de l’espace, puis celui du pod. Un changement fait ici part en relecture quand il ne vous revient pas.",
+  "row.parts": "Carte : {card} · Détail : {detail}",
+  "row.failed": "Impossible de lire l’apparence de ce type.",
+  "row.loading": "Lecture de son apparence…",
+  "builtIn.card": "Carte intégrée",
+  "builtIn.page": "Page intégrée",
+  "action.change": "Changer",
+  "action.more": "Plus pour {name}",
+  "action.resetCard": "Remettre la carte par défaut",
+  "action.resetDetail": "Remettre le détail par défaut",
+  "action.openRequest": "Ouvrir la demande",
+  "state.sentForReview": "Envoyé en relecture",
+  "state.changed": "Changé",
+  "list.failed": "Impossible de charger les types du pod.",
+  "list.looksFailed": "Impossible de lire l’apparence de certains types.",
+  "list.empty": "Ce pod n’a encore aucun type.",
+  "list.noMatch": "Aucun type ne correspond à ces filtres.",
+  "list.showAll": "Tout afficher ({n})",
+  "list.showLess": "Afficher moins",
+  "list.retry": "Réessayer",
+  "change.title": "Changer l’apparence de {name}",
+  "change.part": "Quelle partie",
+  "change.part.card": "Carte",
+  "change.part.detail": "Détail",
+  "change.cell": "Dessiné par",
+  "change.cellPlaceholder": "Choisir une cellule",
+  "change.noCells":
+    "Aucune cellule n’est faite pour cette partie. Créez-en une dans l’app, puis choisissez-la ici.",
+  "change.cellsFailed": "Impossible de lire les cellules du pod.",
+  "change.for": "Pour",
+  "change.for.user": "Moi seulement",
+  "change.for.workspace": "Cet espace",
+  "change.for.pod": "Tout le pod",
+  "change.submit": "Changer",
+  "change.noSpace":
+    "Vous n’êtes dans aucun espace : le changement ne peut pas être envoyé. Rejoignez d’abord un espace.",
+  "change.failed": "Ce changement n’a pas été fait : {reason}",
+  "reset.title": "Remettre la partie {part} de {name} par défaut ?",
+  "reset.consequence":
+    "{name} reprend l’apparence que donne le choix suivant ({who}). Rien d’autre ne change.",
+  "reset.confirm": "Remettre par défaut",
+  "reset.who.user": "celui de l’espace ou du pod",
+  "reset.who.workspace": "celui du pod",
+  "reset.who.pod": "l’apparence intégrée",
+  "toast.applied": "{name} a sa nouvelle apparence.",
+  "toast.proposed": "Envoyé en relecture : {name}",
+  "toast.reset": "{name} a retrouvé son apparence par défaut.",
+};
+
+/** The tab's translator, in the ambient catalog locale. */
+export function kindLooksT() {
+  return createT(ambientCatalogLocale(), { en, fr });
+}
