@@ -375,14 +375,18 @@ describe("search_library on a pod-held library (P2)", () => {
   });
 
   it("the meaning leg is fused in and says so", async () => {
+    // A paraphrase none of whose words is in any item: only the meaning leg
+    // can find it. (A query sharing a word with other items, e.g. "after" or
+    // "we" inside "welcome", puts a words-only hit level with the meaning hit
+    // under RRF, and then the order between the two is not this test's claim.)
     const target = items[3]!.id;
-    recall = (query) =>
-      query === "what to send after we talked" ? [target] : [];
+    const paraphrase = "what to share once the call ended";
+    recall = (query) => (query === paraphrase ? [target] : []);
     const r = await searchLibrary(
       {
         userId: OWNER,
         library: LIBRARY,
-        query: "what to send after we talked",
+        query: paraphrase,
         limit: 5,
       },
       { hybrid }
