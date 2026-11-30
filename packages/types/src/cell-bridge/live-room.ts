@@ -168,9 +168,7 @@ export type FrameRoomHostMessage =
  *                     field): the relay CLOSES and shows `violation`.
  */
 export type FrameRoomParse<M> =
-  | null
-  | { ok: true; message: M }
-  | { ok: false; violation: string };
+  null | { ok: true; message: M } | { ok: false; violation: string };
 
 const ROOM_PREFIX = "synap:room:";
 
@@ -224,9 +222,7 @@ function jsonProblem(value: unknown, depth: number): string | null {
 function roomType(data: unknown): string | null {
   if (!isPlainObject(data)) return null;
   const type = data.type;
-  return typeof type === "string" && type.startsWith(ROOM_PREFIX)
-    ? type
-    : null;
+  return typeof type === "string" && type.startsWith(ROOM_PREFIX) ? type : null;
 }
 
 function bytesField(
@@ -302,7 +298,10 @@ export function parseFrameRoomMessage(
         message: {
           type,
           v: 1,
-          cursor: JSON.parse(json) as { anchor: FrameRoomJson; head: FrameRoomJson },
+          cursor: JSON.parse(json) as {
+            anchor: FrameRoomJson;
+            head: FrameRoomJson;
+          },
         },
       };
     }
@@ -364,7 +363,10 @@ export function parseHostRoomMessage(
       const state = parseRoomState(msg.state);
       return state
         ? { ok: true, message: { type, v: 1, state } }
-        : { ok: false, violation: `${type} carries a state this frame does not know.` };
+        : {
+            ok: false,
+            violation: `${type} carries a state this frame does not know.`,
+          };
     }
     case FRAME_ROOM_UPDATE_TYPE:
     case FRAME_ROOM_AWARENESS_TYPE: {

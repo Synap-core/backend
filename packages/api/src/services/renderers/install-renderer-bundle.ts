@@ -245,7 +245,8 @@ export async function installRendererBundle(
     }
     const parsed = parseDeclaredWrites(cell.writes, { liveOps: true });
     if (parsed.ok) writesByKey.set(cell.key, parsed.value);
-    else writeProblems.push({ path: `cells[${i}].writes`, message: parsed.error });
+    else
+      writeProblems.push({ path: `cells[${i}].writes`, message: parsed.error });
   });
   if (writeProblems.length > 0) {
     throw new TRPCError({

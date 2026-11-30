@@ -345,8 +345,7 @@ export function validateRendererBundleDefinition(
         add(`${path}.sha256`, "sha256 must be a sha256 in hex.");
       if (htmlByteLength(m.source) > RENDERER_BUNDLE_MAX_MODULE_BYTES)
         add(path, `The ${name} module is larger than 4 MB.`);
-      if (!hasKit)
-        add(path, `The ${name} layer needs the base kit module.`);
+      if (!hasKit) add(path, `The ${name} layer needs the base kit module.`);
     }
     if (layers.size > RENDERER_BUNDLE_MAX_KIT_LAYERS)
       add(

@@ -316,7 +316,9 @@ describe("kit layers (frame contract v5)", () => {
     for (const code of [CELL, BOARD]) {
       const withLayers = build(code, LAYERED);
       expect(withLayers).toBe(build(code, MODULES));
-      expect(Object.keys(payload(withLayers)).some((k) => k.startsWith("kit:"))).toBe(false);
+      expect(
+        Object.keys(payload(withLayers)).some((k) => k.startsWith("kit:"))
+      ).toBe(false);
       expect(withLayers).not.toContain(utf8ToBase64(EDITOR));
     }
   });
@@ -350,7 +352,10 @@ describe("kit layers (frame contract v5)", () => {
     };
     const fakeDocument = {
       createElement: () => ({ type: "", textContent: "" }),
-      head: { appendChild: (t: { type: string; textContent: string }) => appended.push(t) },
+      head: {
+        appendChild: (t: { type: string; textContent: string }) =>
+          appended.push(t),
+      },
     };
     new Function("window", "document", FRAME_IMPORT_MAP_SCRIPT)(
       fakeWindow,
@@ -366,4 +371,3 @@ describe("kit layers (frame contract v5)", () => {
     });
   });
 });
-

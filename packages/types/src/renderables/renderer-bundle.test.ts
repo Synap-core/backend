@@ -257,7 +257,9 @@ describe("kit layers, the document default and declared writes (contract v5)", (
         message: "The kit:editor layer needs the base kit module.",
       },
     ]);
-    const bad = layered() as unknown as { hostModules: Record<string, unknown> };
+    const bad = layered() as unknown as {
+      hostModules: Record<string, unknown>;
+    };
     bad.hostModules["kit:editor"] = { source: "x", sha256: "nope" };
     expect(paths(bad)).toEqual(["hostModules.kit:editor.sha256"]);
   });

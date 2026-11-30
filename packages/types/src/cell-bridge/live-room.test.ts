@@ -146,7 +146,12 @@ describe("parseFrameRoomMessage (what the host reads from a frame)", () => {
   });
 
   it("presence is a cursor of JSON relative positions, or null, at most 4 KiB", () => {
-    const anchor = { type: null, tname: "default", item: { client: 7, clock: 12 }, assoc: 0 };
+    const anchor = {
+      type: null,
+      tname: "default",
+      item: { client: 7, clock: 12 },
+      assoc: 0,
+    };
     expect(
       parseFrameRoomMessage({
         type: "synap:room:presence",
@@ -202,7 +207,10 @@ describe("parseHostRoomMessage (what the frame reads from its host)", () => {
     ])
       expect(
         parseHostRoomMessage({ type: "synap:room:state", v: 1, state })
-      ).toEqual({ ok: true, message: { type: "synap:room:state", v: 1, state } });
+      ).toEqual({
+        ok: true,
+        message: { type: "synap:room:state", v: 1, state },
+      });
     for (const state of [
       { status: "access", access: "admin" },
       { status: "access", access: "read", reason: "because" },
@@ -211,25 +219,39 @@ describe("parseHostRoomMessage (what the frame reads from its host)", () => {
       null,
     ])
       expect(
-        violation(parseHostRoomMessage({ type: "synap:room:state", v: 1, state })),
+        violation(
+          parseHostRoomMessage({ type: "synap:room:state", v: 1, state })
+        ),
         JSON.stringify(state)
       ).toBe(true);
   });
 
   it("updates and awareness are bytes; a frame-only type is a violation", () => {
     expect(
-      parseHostRoomMessage({ type: "synap:room:awareness", v: 1, update: bytes(3) })
+      parseHostRoomMessage({
+        type: "synap:room:awareness",
+        v: 1,
+        update: bytes(3),
+      })
     ).toMatchObject({ ok: true, message: { type: "synap:room:awareness" } });
     expect(
-      parseHostRoomMessage({ type: "synap:room:update", v: 1, update: bytes(3) })
+      parseHostRoomMessage({
+        type: "synap:room:update",
+        v: 1,
+        update: bytes(3),
+      })
     ).toMatchObject({ ok: true, message: { type: "synap:room:update" } });
     expect(
-      violation(parseHostRoomMessage({ type: "synap:room:update", v: 1, update: "x" }))
+      violation(
+        parseHostRoomMessage({ type: "synap:room:update", v: 1, update: "x" })
+      )
     ).toBe(true);
-    expect(violation(parseHostRoomMessage({ type: "synap:room:open", v: 1 }))).toBe(
-      true
-    );
-    expect(parseHostRoomMessage({ type: "synap:theme", theme: "dark" })).toBeNull();
+    expect(
+      violation(parseHostRoomMessage({ type: "synap:room:open", v: 1 }))
+    ).toBe(true);
+    expect(
+      parseHostRoomMessage({ type: "synap:theme", theme: "dark" })
+    ).toBeNull();
   });
 });
 

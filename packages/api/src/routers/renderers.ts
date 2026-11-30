@@ -47,7 +47,9 @@ export const renderersRouter = router({
            * v5); absent = the base set, never a layer.
            */
           modules: z
-            .array(z.string().regex(/^(?:[A-Za-z]{1,32}|kit:[a-z][a-z0-9-]{0,31})$/))
+            .array(
+              z.string().regex(/^(?:[A-Za-z]{1,32}|kit:[a-z][a-z0-9-]{0,31})$/)
+            )
             .min(1)
             .max(16)
             .optional(),

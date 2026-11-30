@@ -763,9 +763,9 @@ describe("kit layers and the live room (frame contract v5)", () => {
     }).catch((e: unknown) => e);
     expect((err as { code?: string }).code).toBe("FORBIDDEN");
     expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
-    expect(
-      (err as { cause?: { cells?: string[] } }).cause?.cells
-    ).toEqual(["document"]);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "document",
+    ]);
     expect(
       await count(`select count(*)::int as n from renderer_host_modules`)
     ).toBe(0);
@@ -808,7 +808,10 @@ describe("kit layers and the live room (frame contract v5)", () => {
       version: "1.1.0",
     });
     const base = await readRendererHostModules({});
-    expect(base).toMatchObject({ notModified: false, setSha256: def.setSha256 });
+    expect(base).toMatchObject({
+      notModified: false,
+      setSha256: def.setSha256,
+    });
     const baseModules = (base as { modules: Record<string, string> }).modules;
     expect(Object.keys(baseModules).sort()).toEqual(
       Object.keys(bundle().hostModules).sort()
@@ -822,9 +825,7 @@ describe("kit layers and the live room (frame contract v5)", () => {
       kitExports: ["Card", "Board"],
     });
     // A module the set lacks is absent, never an error; the set still answers.
-    expect(
-      await readRendererHostModules({ modules: ["kit:charts"] })
-    ).toEqual({
+    expect(await readRendererHostModules({ modules: ["kit:charts"] })).toEqual({
       notModified: false,
       setSha256: def.setSha256,
       modules: {},
@@ -838,4 +839,3 @@ describe("kit layers and the live room (frame contract v5)", () => {
     ).toEqual({ notModified: true, setSha256: def.setSha256 });
   });
 });
-
