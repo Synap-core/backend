@@ -12,8 +12,11 @@
  * ONE grouped read counts the objects each page of rows is attached to
  * (bounded by the page, never one query per row).
  *
- * The attached ids are read as a subquery cast on the VALUE side
- * (`uuidFromTextSql(to_id)`), so `documents.id` keeps its primary key index.
+ * "Attached" is a correlated EXISTS cast on the VALUE side
+ * (`documents.id = uuidFromTextSql(to_id)`), so `documents.id` keeps its
+ * primary key index. Never `NOT IN (<subquery>)`: `links.to_id` is plain text
+ * and a non-canonical one casts to NULL, and one NULL in a NOT IN list makes
+ * the predicate NULL for every row (an empty "not attached" answer).
  */
 
 import { z } from "zod";
@@ -23,6 +26,7 @@ import {
   or,
   eq,
   desc,
+  exists,
   ilike,
   inArray,
   isNull,
@@ -64,17 +68,26 @@ export type DocumentsAdminListPagesInput = z.input<
   typeof documentsAdminListPagesInput
 >;
 
-const attachedDocumentIds = () =>
-  db
-    .select({ id: uuidFromTextSql(drizzleSql`${links.toId}`) })
-    .from(links)
-    .where(and(eq(links.linkType, "attaches"), eq(links.toType, "document")));
+/** The document of the outer row is attached to at least one object. */
+const isAttachedDocument = () =>
+  exists(
+    db
+      .select({ one: drizzleSql`1` })
+      .from(links)
+      .where(
+        and(
+          eq(links.linkType, "attaches"),
+          eq(links.toType, "document"),
+          eq(documents.id, uuidFromTextSql(drizzleSql`${links.toId}`))
+        )
+      )
+  );
 
 export const documentsAdminListPages = podAdminProcedure
   .input(documentsAdminListPagesInput)
   .query(async ({ input }) => {
     const isHtml = eq(documents.type, "html");
-    const isAttached = inArray(documents.id, attachedDocumentIds());
+    const isAttached = isAttachedDocument();
     // A page is an HTML artifact OR an attached document; the filters narrow.
     const where: SQL[] = [isNull(documents.deletedAt), or(isHtml, isAttached)!];
     if (input.type === "html") where.push(isHtml);

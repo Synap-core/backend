@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The Views tab's reads of the pod-wide census (`views.adminList` typeCounts)
+ * The Views tab's reads of the pod-wide census (`views.adminList` layoutCounts)
  * and the installed renderers (`renderers.status`), and its source for the
  * Display page's "Needs attention" strip (`../../_lib/use-display-attention.ts`).
  * The tab's notice and the strip share these queries, so the strip costs no
@@ -31,7 +31,7 @@ export function useUndrawnViews(): UndrawnRead & { retry: () => void } {
   if (!census.data || !parsed) return { state: "loading", retry };
   return {
     state: "ready",
-    summary: undrawnSummary(parsed, census.data.typeCounts),
+    summary: undrawnSummary(parsed, census.data.layoutCounts),
     retry,
   };
 }

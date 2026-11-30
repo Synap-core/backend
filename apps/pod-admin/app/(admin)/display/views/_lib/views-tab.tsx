@@ -59,7 +59,7 @@ import {
   layoutOptions,
   layoutsLine,
   readDrawnFilter,
-  typesFilter,
+  viewsFilter,
   type AdminViewRow,
   type DrawnFilter,
 } from "./views-model";
@@ -93,16 +93,17 @@ export function ViewsTab() {
   const statusFailed = status.isError || (!!status.data && !parsed);
   const undrawn = useUndrawnViews();
   const typeCounts = census.data?.typeCounts ?? null;
+  const layoutCounts = census.data?.layoutCounts ?? null;
 
-  const types = typesFilter({ type, drawn, status: parsed, typeCounts });
+  const narrow = viewsFilter({ type, drawn, status: parsed, layoutCounts });
   // The Drawn filter waits for the census and the renderers; a filter that
   // cannot match anything reads nothing.
   const waitsForDrawn =
     drawn !== null &&
     !statusFailed &&
     !census.isError &&
-    (!parsed || !typeCounts);
-  const matchesNothing = types !== undefined && types.length === 0;
+    (!parsed || !layoutCounts);
+  const matchesNothing = narrow.layouts?.length === 0;
   const workspaceId =
     scope === null ? undefined : scope === POD_WIDE ? null : scope;
   const page = trpc.views.adminList.useQuery(
@@ -110,7 +111,7 @@ export function ViewsTab() {
       limit: LIMIT,
       offset,
       ...(searchBox.query ? { search: searchBox.query } : {}),
-      ...(types ? { types } : {}),
+      ...narrow,
       ...(workspaceId !== undefined ? { workspaceId } : {}),
     },
     {
@@ -120,7 +121,6 @@ export function ViewsTab() {
     }
   );
 
-  useEffect(() => setOffset(0), [searchBox.query, scope, type, drawn]);
   useEffect(() => {
     if (page.error) redirectToLoginIfUnauthorized(page.error);
   }, [page.error]);
@@ -193,7 +193,10 @@ export function ViewsTab() {
         search={
           <ListSearch
             value={searchBox.input}
-            onChange={searchBox.setInput}
+            onChange={(v) => {
+              setOffset(0);
+              searchBox.setInput(v);
+            }}
             label={t("search")}
             className=""
           />
@@ -204,7 +207,10 @@ export function ViewsTab() {
               label={t("filter.space")}
               allLabel={t("filter.space.all")}
               value={scope}
-              onChange={setScope}
+              onChange={(next) => {
+                setOffset(0);
+                setScope(next);
+              }}
               options={[
                 { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
                 ...(spaces.data ?? []).map((s) => ({
@@ -218,7 +224,10 @@ export function ViewsTab() {
               label={t("filter.type")}
               allLabel={t("filter.type.all")}
               value={type}
-              onChange={setType}
+              onChange={(next) => {
+                setOffset(0);
+                setType(next);
+              }}
               allCount={census.data?.total ?? null}
               options={layoutOptions(typeCounts ?? []).map((c) => ({
                 id: c.type,
@@ -232,6 +241,7 @@ export function ViewsTab() {
                 allLabel={t("filter.drawn.all")}
                 value={drawn}
                 param={DRAWN_PARAM}
+                onChange={() => setOffset(0)}
                 showCount={false}
                 options={[
                   { id: "yes", label: t("filter.drawn.yes") },

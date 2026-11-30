@@ -15,9 +15,13 @@
  * Paged (offset, at most 100 rows). The page, its total and the pod-wide
  * count per layout are three independent reads, run together.
  *
- * `typeCounts` is the WHOLE pod (no filter applies to it): the page derives
- * from it which layouts the installed renderers cannot draw, and how many
- * views that leaves, without downloading a single view.
+ * `layoutCounts` is the WHOLE pod (no filter applies to it), grouped by
+ * layout AND bound renderer, the two inputs of the one renderer resolution:
+ * the page derives from it which views the installed renderers cannot draw,
+ * and how many, without downloading a single view; and it sends the pairs
+ * back as `layouts` to list only the drawn (or undrawn) ones, so the row
+ * mark, the filter and the count are ONE function of the same inputs.
+ * `typeCounts` (per layout, the Type filter) is summed from the same read.
  */
 
 import { z } from "zod";
@@ -29,6 +33,7 @@ import {
   ilike,
   inArray,
   isNull,
+  or,
   drizzleSql,
   views,
   workspaces,
@@ -46,11 +51,22 @@ export const viewsAdminListInput = z.object({
   search: z.string().trim().max(200).optional(),
   /** Only these layouts (`views.type`). */
   types: z.array(z.string().min(1).max(64)).max(64).optional(),
+  /**
+   * Only these (layout, bound renderer) pairs, as `layoutCounts` gives them
+   * (`render: null` = no bound renderer). `[]` matches nothing.
+   */
+  layouts: z
+    .array(z.object({ type: z.string().min(1).max(64), render: z.unknown() }))
+    .max(500)
+    .optional(),
   /** One space; `null` = the pod-wide views (no space). Omitted = all. */
   workspaceId: z.string().uuid().nullable().optional(),
 });
 
 export type ViewsAdminListInput = z.input<typeof viewsAdminListInput>;
+
+/** The view's bound renderer (`config.render`); JSON `null` when it has none. */
+const boundRenderer = drizzleSql`coalesce(${views.config} -> 'render', 'null'::jsonb)`;
 
 export const viewsAdminList = podAdminProcedure
   .input(viewsAdminListInput)
@@ -59,12 +75,23 @@ export const viewsAdminList = podAdminProcedure
     const term = input.search?.trim();
     if (term) where.push(ilike(views.name, `%${escapeLikePattern(term)}%`));
     if (input.types) where.push(inArray(views.type, input.types));
+    if (input.layouts)
+      where.push(
+        input.layouts.length === 0
+          ? drizzleSql`false`
+          : or(
+              ...input.layouts.map(
+                (l) =>
+                  drizzleSql`(${views.type} = ${l.type} and ${boundRenderer} = ${JSON.stringify(l.render ?? null)}::jsonb)`
+              )
+            )!
+      );
     if (input.workspaceId === null) where.push(isNull(views.workspaceId));
     else if (input.workspaceId)
       where.push(eq(views.workspaceId, input.workspaceId));
     const filter = where.length > 0 ? and(...where) : undefined;
 
-    const [items, [totalRow], typeCounts] = await Promise.all([
+    const [items, [totalRow], layoutCounts] = await Promise.all([
       db
         .select({
           id: views.id,
@@ -88,17 +115,24 @@ export const viewsAdminList = podAdminProcedure
       db
         .select({
           type: views.type,
+          render: drizzleSql<unknown>`${boundRenderer}`,
           count: drizzleSql<number>`count(*)::int`,
         })
         .from(views)
-        .groupBy(views.type),
+        .groupBy(views.type, boundRenderer),
     ]);
+
+    const typeCounts = new Map<string, number>();
+    for (const c of layoutCounts)
+      typeCounts.set(c.type, (typeCounts.get(c.type) ?? 0) + Number(c.count));
 
     return {
       items: items.map((row) => ({ ...row, render: row.render ?? null })),
       total: Number(totalRow?.count ?? 0),
-      typeCounts: typeCounts.map((c) => ({
+      typeCounts: [...typeCounts].map(([type, count]) => ({ type, count })),
+      layoutCounts: layoutCounts.map((c) => ({
         type: c.type,
+        render: c.render ?? null,
         count: Number(c.count),
       })),
     };

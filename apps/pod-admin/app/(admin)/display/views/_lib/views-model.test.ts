@@ -1,8 +1,9 @@
 /**
  * Display › Views and boards: "Drawn here" is the one renderer resolution
  * pod admin runs on `/open/view/:id`, fed by the INSTALLED bundle (never a
- * list of layouts); the undrawn count comes from the pod-wide census; the
- * Drawn filter becomes the `types` the door reads.
+ * list of layouts); the row mark, the undrawn count and the Drawn filter are
+ * that ONE function of a view's layout AND bound renderer, the count read
+ * from the pod-wide census, the filter sent as the `layouts` the door reads.
  */
 import { describe, expect, it, vi } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
@@ -12,13 +13,12 @@ vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { en, fr } from "./copy";
 import {
-  drawsLayoutHere,
   drawsViewHere,
   layoutOptions,
   layoutsLine,
   readDrawnFilter,
-  typesFilter,
   undrawnSummary,
+  viewsFilter,
   viewsAttention,
 } from "./views-model";
 
@@ -55,6 +55,14 @@ function status(extra: { views?: Record<string, string>; installed?: unknown[] }
 }
 
 const CENSUS = [
+  { type: "kanban", render: null, count: 5 },
+  { type: "whiteboard", render: null, count: 19 },
+  { type: "graph", render: null, count: 11 },
+  { type: "calendar", render: null, count: 9 },
+  { type: "bento", render: null, count: 3 },
+  { type: "sheet", render: null, count: 0 },
+];
+const TYPES = [
   { type: "kanban", count: 5 },
   { type: "whiteboard", count: 19 },
   { type: "graph", count: 11 },
@@ -62,6 +70,21 @@ const CENSUS = [
   { type: "bento", count: 3 },
   { type: "sheet", count: 0 },
 ];
+
+/** A frame cell that draws whiteboards, installed with no bundle default for them. */
+const CANVAS = "cell:synap-renderers:canvas";
+const canvasInstalled = () =>
+  status({
+    installed: [
+      {
+        key: CANVAS,
+        runtime: "frame",
+        contentKind: "collection",
+        viewTypes: ["whiteboard"],
+      },
+    ],
+  });
+const BOUND = { rendererRef: { kind: "cell", cellKey: CANVAS } };
 
 describe("drawsViewHere — the resolution pod admin opens views with", () => {
   it("draws a layout the installed bundle draws, not one it does not", () => {
@@ -85,7 +108,13 @@ describe("drawsViewHere — the resolution pod admin opens views with", () => {
         },
       ],
     });
-    expect(drawsLayoutHere(s, "whiteboard")).toBe(true);
+    expect(drawsViewHere(s, { type: "whiteboard" })).toBe(true);
+  });
+
+  it("a view's bound renderer decides it, not its layout alone", () => {
+    const s = canvasInstalled();
+    expect(drawsViewHere(s, { type: "whiteboard", render: BOUND })).toBe(true);
+    expect(drawsViewHere(s, { type: "whiteboard", render: null })).toBe(false);
   });
 
   it("no bundle: nothing is drawn", () => {
@@ -107,47 +136,79 @@ describe("undrawnSummary — from the pod-wide census, most views first", () => 
 
   it("is zero when every layout present is drawn", () => {
     expect(
-      undrawnSummary(status(), [{ type: "kanban", count: 4 }]).count
+      undrawnSummary(status(), [{ type: "kanban", render: null, count: 4 }])
+        .count
     ).toBe(0);
+  });
+
+  it("counts by the same function as the row mark: a bound view is drawn", () => {
+    const summary = undrawnSummary(canvasInstalled(), [
+      { type: "whiteboard", render: BOUND, count: 4 },
+      { type: "whiteboard", render: null, count: 2 },
+    ]);
+    expect(summary).toEqual({
+      count: 2,
+      layouts: [{ type: "whiteboard", count: 2 }],
+    });
   });
 });
 
-describe("typesFilter — the Type and Drawn filters as the door's `types`", () => {
+describe("viewsFilter — the Type and Drawn filters as the door's input", () => {
   const s = status();
-  it("Drawn: no → the undrawn layouts present", () => {
+  const types = (f: { layouts?: { type: string }[] }) =>
+    f.layouts?.map((l) => l.type);
+  it("Drawn: no → the undrawn pairs present", () => {
     expect(
-      typesFilter({ type: null, drawn: "no", status: s, typeCounts: CENSUS })
-    ).toEqual(["whiteboard", "graph", "calendar", "sheet"]);
+      types(viewsFilter({ type: null, drawn: "no", status: s, layoutCounts: CENSUS }))
+    ).toEqual(["whiteboard", "graph", "calendar"]);
   });
-  it("Drawn: yes → the drawn layouts present", () => {
+  it("Drawn: yes → the drawn pairs present", () => {
     expect(
-      typesFilter({ type: null, drawn: "yes", status: s, typeCounts: CENSUS })
-    ).toEqual(["kanban", "bento"]);
+      viewsFilter({ type: null, drawn: "yes", status: s, layoutCounts: CENSUS })
+    ).toEqual({
+      layouts: [
+        { type: "kanban", render: null },
+        { type: "bento", render: null },
+      ],
+    });
+  });
+  it("splits one layout by its bound renderer, as the row mark does", () => {
+    const census = [
+      { type: "whiteboard", render: BOUND, count: 4 },
+      { type: "whiteboard", render: null, count: 2 },
+    ];
+    const c = canvasInstalled();
+    expect(
+      viewsFilter({ type: "whiteboard", drawn: "yes", status: c, layoutCounts: census })
+    ).toEqual({ layouts: [{ type: "whiteboard", render: BOUND }] });
+    expect(
+      viewsFilter({ type: null, drawn: "no", status: c, layoutCounts: census })
+    ).toEqual({ layouts: [{ type: "whiteboard", render: null }] });
   });
   it("a Type the Drawn filter excludes matches nothing", () => {
     expect(
-      typesFilter({
+      viewsFilter({
         type: "whiteboard",
         drawn: "yes",
         status: s,
-        typeCounts: CENSUS,
+        layoutCounts: CENSUS,
       })
-    ).toEqual([]);
+    ).toEqual({ layouts: [] });
   });
-  it("no filter → no types; a Type alone → that type", () => {
+  it("no filter → nothing sent; a Type alone → that type", () => {
     expect(
-      typesFilter({ type: null, drawn: null, status: s, typeCounts: CENSUS })
-    ).toBeUndefined();
+      viewsFilter({ type: null, drawn: null, status: s, layoutCounts: CENSUS })
+    ).toEqual({});
     expect(
-      typesFilter({ type: "graph", drawn: null, status: null, typeCounts: null })
-    ).toEqual(["graph"]);
+      viewsFilter({ type: "graph", drawn: null, status: null, layoutCounts: null })
+    ).toEqual({ types: ["graph"] });
   });
 });
 
 describe("words", () => {
   it("layoutsLine caps the list and says how many more", () => {
     const line = layoutsLine(
-      layoutOptions(CENSUS),
+      layoutOptions(TYPES),
       (t) => t,
       (n) => `${n} more`,
       2

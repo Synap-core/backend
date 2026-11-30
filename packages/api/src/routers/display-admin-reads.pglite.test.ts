@@ -118,6 +118,7 @@ async function document(
   return id;
 }
 
+/** `documentId` is the link's raw `to_id` text: a test may pass a malformed one. */
 async function attach(documentId: string): Promise<void> {
   await q(
     `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata)
@@ -165,6 +166,9 @@ beforeAll(async () => {
   await attach(D.both);
   D.plain = await document("Notes", "markdown", W_OTHER);
   D.gone = await document("Old page", "html", W_OTHER, { deleted: true });
+  // `links.to_id` is plain text: a non-canonical one (casts to NULL) must not
+  // empty the "not attached" answer (a NULL in a NOT IN list would).
+  await attach("not-a-uuid");
 });
 
 const caller = (userId: string) => ({
@@ -184,6 +188,7 @@ type ViewsPage = {
   items: Array<Record<string, unknown> & { id: string }>;
   total: number;
   typeCounts: Array<{ type: string; count: number }>;
+  layoutCounts: Array<{ type: string; render: unknown; count: number }>;
 };
 const listViews = (input: Record<string, unknown> = {}) =>
   caller(ADMIN).views.adminList(input as never) as Promise<ViewsPage>;
@@ -258,6 +263,31 @@ describe("views.adminList", () => {
     const paged = await listViews({ limit: 1, offset: 1 });
     expect(paged.items).toHaveLength(1);
     expect(paged.total).toBe(4);
+  });
+
+  it("layoutCounts group by layout AND bound renderer; layouts filter by both", async () => {
+    const page = await listViews({ limit: 1 });
+    const key = (c: { type: string; render: unknown }) =>
+      `${c.type} ${JSON.stringify(c.render)}`;
+    expect(
+      Object.fromEntries(page.layoutCounts.map((c) => [key(c), c.count]))
+    ).toEqual({
+      'kanban {"rendererRef":"cell:synap:board"}': 1,
+      "whiteboard null": 1,
+      "bento null": 1,
+      "table null": 1,
+    });
+    const ids = async (layouts: { type: string; render: unknown }[]) =>
+      (await listViews({ layouts })).items.map((v) => v.id).sort();
+    // The board is a kanban WITH a bound renderer: the pair, not the layout.
+    expect(await ids([{ type: "kanban", render: null }])).toEqual([]);
+    expect(
+      await ids([
+        { type: "kanban", render: { rendererRef: "cell:synap:board" } },
+        { type: "bento", render: null },
+      ])
+    ).toEqual([V.board, V.podwide].sort());
+    expect((await listViews({ layouts: [] })).total).toBe(0);
   });
 });
 

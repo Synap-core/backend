@@ -66,7 +66,6 @@ export function PagesTab() {
     { placeholderData: keepPreviousData, staleTime: 15_000 }
   );
 
-  useEffect(() => setOffset(0), [searchBox.query, scope, type, attached]);
   useEffect(() => {
     if (page.error) redirectToLoginIfUnauthorized(page.error);
   }, [page.error]);
@@ -89,7 +88,10 @@ export function PagesTab() {
         search={
           <ListSearch
             value={searchBox.input}
-            onChange={searchBox.setInput}
+            onChange={(v) => {
+              setOffset(0);
+              searchBox.setInput(v);
+            }}
             label={t("search")}
             className=""
           />
@@ -100,7 +102,10 @@ export function PagesTab() {
               label={t("filter.type")}
               allLabel={t("filter.type.all")}
               value={type}
-              onChange={setType}
+              onChange={(next) => {
+                setOffset(0);
+                setType(next);
+              }}
               showCount={false}
               options={[
                 { id: "html", label: t("type.html") },
@@ -111,7 +116,10 @@ export function PagesTab() {
               label={t("filter.space")}
               allLabel={t("filter.space.all")}
               value={scope}
-              onChange={setScope}
+              onChange={(next) => {
+                setOffset(0);
+                setScope(next);
+              }}
               options={[
                 { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
                 ...(spaces.data ?? []).map((s) => ({
@@ -125,7 +133,10 @@ export function PagesTab() {
               label={t("filter.attached")}
               allLabel={t("filter.attached.all")}
               value={attached}
-              onChange={setAttached}
+              onChange={(next) => {
+                setOffset(0);
+                setAttached(next);
+              }}
               showCount={false}
               options={[
                 { id: "yes", label: t("attached.yes") },

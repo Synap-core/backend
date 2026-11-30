@@ -8,9 +8,12 @@
  * hard-coded list of layouts: a bundle that learns a layout draws it here the
  * day it is installed.
  *
- * The layouts this console cannot draw (and how many views that leaves) are
- * read from the pod-wide `typeCounts`, so the count needs no row download. A
- * status read that failed answers `null` ("not known"), never "0 undrawn".
+ * The row mark, the Drawn filter and the "opens only in the app" count are
+ * ONE function (`drawsViewHere`) of the same two inputs, the layout and the
+ * bound renderer (`config.render`): the count and the filter read them from
+ * the pod-wide `layoutCounts` (no row download), the filter sends the pairs
+ * back as `layouts`. A status read that failed answers `null` ("not known"),
+ * never "0 undrawn".
  */
 
 import {
@@ -36,6 +39,17 @@ export interface TypeCount {
   count: number;
 }
 
+/** A layout and its bound renderer (`null` = none): what decides where a view is drawn. */
+export interface LayoutKey {
+  type: string;
+  render: unknown;
+}
+
+/** `views.adminList` layoutCounts: the pod's views per layout and bound renderer. */
+export interface LayoutCount extends LayoutKey {
+  count: number;
+}
+
 /** The "Drawn here" filter's values. */
 export type DrawnFilter = "yes" | "no";
 
@@ -45,14 +59,17 @@ export function readDrawnFilter(value: string | null): DrawnFilter | null {
   return value === "yes" || value === "no" ? value : null;
 }
 
-/** Whether the installed renderers draw this view in pod admin. */
+/**
+ * Whether the installed renderers draw this view in pod admin: the row mark,
+ * the Drawn filter and the undrawn count all ask this, never a layout alone.
+ */
 export function drawsViewHere(
   status: RenderersStatus,
-  view: { id: string; type: string; render?: unknown }
+  view: { id?: string; type: string; render?: unknown }
 ): boolean {
   const subject = {
     kind: "view" as const,
-    viewId: view.id,
+    viewId: view.id ?? "",
     viewType: view.type.trim(),
     ...(view.render != null ? { render: view.render } : {}),
   };
@@ -67,14 +84,6 @@ export function drawsViewHere(
   return status.installed.some((c) => c.key === key && c.runtime === "frame");
 }
 
-/** Whether a layout, as such, is drawn here (a view with no own renderer). */
-export function drawsLayoutHere(
-  status: RenderersStatus,
-  type: string
-): boolean {
-  return drawsViewHere(status, { id: "", type });
-}
-
 export interface UndrawnSummary {
   /** Views in a layout this console does not draw. */
   count: number;
@@ -82,34 +91,45 @@ export interface UndrawnSummary {
   layouts: TypeCount[];
 }
 
-/** The pod's views in layouts this console does not draw. */
+/** The pod's views this console does not draw, per layout. */
 export function undrawnSummary(
   status: RenderersStatus,
-  typeCounts: readonly TypeCount[]
+  layoutCounts: readonly LayoutCount[]
 ): UndrawnSummary {
-  const layouts = typeCounts
-    .filter((c) => c.count > 0 && !drawsLayoutHere(status, c.type))
+  const perType = new Map<string, number>();
+  for (const c of layoutCounts)
+    if (c.count > 0 && !drawsViewHere(status, c))
+      perType.set(c.type, (perType.get(c.type) ?? 0) + c.count);
+  const layouts = [...perType]
+    .map(([type, count]) => ({ type, count }))
     .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
   return { count: layouts.reduce((n, c) => n + c.count, 0), layouts };
 }
 
 /**
- * The `types` to send for the Type and Drawn filters together. `undefined` =
- * no type filter; `[]` = nothing can match (the page reads nothing).
+ * What to send for the Type and Drawn filters together: `types` (the Type
+ * filter alone), or `layouts` (the pairs the Drawn filter keeps; `[]` =
+ * nothing can match, the page reads nothing). `{}` = no filter.
  */
-export function typesFilter(input: {
+export function viewsFilter(input: {
   type: string | null;
   drawn: DrawnFilter | null;
   status: RenderersStatus | null;
-  typeCounts: readonly TypeCount[] | null;
-}): string[] | undefined {
-  const { type, drawn, status, typeCounts } = input;
+  layoutCounts: readonly LayoutCount[] | null;
+}): { types?: string[]; layouts?: LayoutKey[] } {
+  const { type, drawn, status, layoutCounts } = input;
   // Without the renderers' answer the Drawn filter cannot be applied.
-  if (!drawn || !status || !typeCounts) return type ? [type] : undefined;
-  const present = type ? [type] : typeCounts.map((c) => c.type);
-  return present.filter(
-    (t) => drawsLayoutHere(status, t) === (drawn === "yes")
-  );
+  if (!drawn || !status || !layoutCounts) return type ? { types: [type] } : {};
+  return {
+    layouts: layoutCounts
+      .filter(
+        (c) =>
+          c.count > 0 &&
+          (type === null || c.type === type) &&
+          drawsViewHere(status, c) === (drawn === "yes")
+      )
+      .map(({ type: t, render }) => ({ type: t, render })),
+  };
 }
 
 /** The layouts in the Type filter, most views first. */
