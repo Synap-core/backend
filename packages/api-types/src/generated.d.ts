@@ -53922,10 +53922,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				proposalId: string;
-				status: "proposed";
-			} | {
-				proposalId?: undefined;
 				status: "applied";
 			};
 		}>;
@@ -53963,12 +53959,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				personality?: undefined;
-				proposalId: string;
-				status: "proposed";
-			} | {
 				personality: PersonalityView | null;
-				proposalId?: undefined;
 				status: "applied";
 			};
 		}>;
