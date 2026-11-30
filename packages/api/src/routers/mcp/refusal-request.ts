@@ -13,7 +13,6 @@
  * `call-fence.ts` stays pure; this is its one impure companion.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { getRequestApiKeyId } from "@synap/database";
 import {
   mcpToolMissingPermissions,
@@ -26,35 +25,34 @@ import {
 } from "../../services/access-requests/refusals.js";
 import { accessRequestReviewUrl } from "../../utils/pod-admin-origin.js";
 import type { McpCallPrincipal } from "./call-fence.js";
+import { toolDefinition } from "./define-tool.js";
 
 export async function refusalWithRequest(args: {
   refusal: string;
   toolName: string;
-  toolDefs: ReadonlyArray<Pick<Tool, "name" | "annotations">>;
   principal: McpCallPrincipal;
   keyId: string | null | undefined;
 }): Promise<string> {
   try {
     const grant = args.principal.grant;
     const keyId = args.keyId ?? getRequestApiKeyId();
-    const tool = args.toolDefs.find((t) => t.name === args.toolName);
-    if (!grant || !keyId || !tool) return args.refusal;
-    const readOnly = tool.annotations?.readOnlyHint;
-    const missing = mcpToolMissingPermissions(tool.name, readOnly, grant);
+    const door = toolDefinition(args.toolName)?.access;
+    if (!grant || !keyId || !door) return args.refusal;
+    const missing = mcpToolMissingPermissions(door, grant);
     if (!missing) return args.refusal;
     const requestId = await withinMs(
       noteAccessRefusal({
         keyId,
         permissions: missing,
-        door: tool.name,
+        door: args.toolName,
         app: !!grant.clientId,
       }),
       REFUSAL_WAIT_MS
     );
     return requestId
       ? mcpToolRefusal(
-          tool.name,
-          readOnly,
+          args.toolName,
+          door,
           grant,
           requestId,
           accessRequestReviewUrl(requestId)

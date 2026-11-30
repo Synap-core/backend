@@ -91,6 +91,7 @@ import { accessHandlers } from "./mcp/handlers/access.js";
 import { refusalWithRequest } from "./mcp/refusal-request.js";
 import { toolCallRefusal } from "./mcp/call-fence.js";
 import { mcpToolAllowed } from "../access/grant-door-fence.js";
+import { toolDefinition } from "./mcp/define-tool.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { signalFromAccessWiden } from "../services/signals/needs-you-union.js";
 
@@ -375,7 +376,10 @@ describe("synap_request_access and the refused MCP read", () => {
   it("a narrow key reaches it, and it files ONE request for the caller's own key", async () => {
     const w = await world();
     expect(
-      mcpToolAllowed("synap_request_access", false, narrow(["entity.read"]))
+      mcpToolAllowed(
+        toolDefinition("synap_request_access")!.access,
+        narrow(["entity.read"])
+      )
     ).toBe(true);
     const handler = accessHandlers.synap_request_access!;
     const first = body(
@@ -429,7 +433,6 @@ describe("synap_request_access and the refused MCP read", () => {
       said = await refusalWithRequest({
         refusal: refusal!,
         toolName: "synap_list_installations",
-        toolDefs,
         principal,
         keyId: w.macKey,
       });
