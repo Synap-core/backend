@@ -19052,9 +19052,9 @@ export interface RunAgent {
 /**
  * Which client can perform the action the link is for. `"web"`: the pod's own
  * `/open/capability/<id>` page does it in any browser (turning verbs on,
- * connecting an account, or reading a capability that needs nothing).
- * `"desktop"`: only the desktop app can (no action today; kept in the wire
- * type so a client that branches on it keeps compiling).
+ * connecting a provider account, or reading a capability that needs
+ * nothing). `"desktop"`: only the desktop app can (connecting a credential
+ * that is not a provider account).
  */
 export type CapabilityActionSurface = "desktop" | "web";
 export interface CapabilityNextAction {
