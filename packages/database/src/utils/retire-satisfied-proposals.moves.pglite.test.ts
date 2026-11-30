@@ -13,7 +13,10 @@
  *    `lifecycle-move`, a hold resume, a reaction, a webhook) retires the same
  *    rows: the rule reads the move, never who made it;
  *  - a proposal a PERSON commented on or revised stays pending for them
- *    (Renovate's rule); one its own agent revised does not count as touched;
+ *    (Renovate's rule); one its own agent revised does not count as touched
+ *    (the doors write `by` = the person, the agent as `actingAgentUserId`);
+ *  - a LATE delivery of a move the thing has since left retires nothing (the
+ *    rule acts on the status the thing holds now);
  *  - the proposal whose approval made the move is never expired by it;
  *  - it only RETIRES: a proposal into a human-only status that is still
  *    answerable is left pending and nothing is approved;
@@ -81,7 +84,38 @@ const rowOf = async (id: string) =>
     )
   ).rows[0];
 
-const move = (
+/** The thing's status NOW (the column the move writes): its kind's, or a facet's. */
+async function holdsStatus(
+  entityId: string,
+  status: string,
+  facetId?: string | null
+) {
+  await h.pg.query(
+    `INSERT INTO entities (id, user_id, type, status) VALUES ($1, 'u1', 'deal', $2)
+     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status`,
+    [entityId, facetId ? null : status]
+  );
+  if (facetId)
+    await h.pg.query(
+      `INSERT INTO entity_facets (id, entity_id, profile_id, user_id, status)
+       VALUES ($1, $2, '00000000-0000-4000-8000-0000000000aa', 'u1', $3)
+       ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status`,
+      [facetId, entityId, status]
+    );
+}
+
+/** A move that landed (the thing now holds `to`), then its delivery. */
+const move = async (
+  subjectId: string,
+  to: string,
+  extra: { facetId?: string | null; proposalId?: string | null } = {}
+) => {
+  await holdsStatus(subjectId, to, extra.facetId);
+  return deliver(subjectId, to, extra);
+};
+
+/** The delivery alone: what the reactor hands the rule for a stored move. */
+const deliver = (
   subjectId: string,
   to: string,
   extra: { facetId?: string | null; proposalId?: string | null } = {}
@@ -93,6 +127,15 @@ const move = (
     },
     db
   );
+
+/** A revision as every revise door writes it: `by` is the HUMAN key owner. */
+const revision = (actingAgentUserId?: string) => ({
+  at: "2026-11-27T00:00:00Z",
+  by: "u1",
+  ...(actingAgentUserId ? { actingAgentUserId } : {}),
+  before: {},
+  patch: {},
+});
 
 describe("retireProposalsSatisfiedBy: status_move", () => {
   it("expires only this lifecycle's undecided agent proposals that expect another status", async () => {
@@ -147,6 +190,10 @@ describe("retireProposalsSatisfiedBy: status_move", () => {
     expect((await rowOf(none)).status).toBe("expired");
   });
 
+  // The revise doors record `by` = the key OWNER (a person) for every
+  // revision, and the agent beside it as `actingAgentUserId`
+  // (`mergeProposalRevision`): only that field tells an agent's own revision
+  // from a person's.
   it("leaves pending what a person commented on or revised; its own agent's revision does not count", async () => {
     const E = entity();
     const commented = await proposal(E, {
@@ -155,20 +202,61 @@ describe("retireProposalsSatisfiedBy: status_move", () => {
     });
     const revisedByPerson = await proposal(E, {
       expectedFrom: "draft",
-      revisions: [
-        { at: "2026-11-27T00:00:00Z", by: "u1", before: {}, patch: {} },
-      ],
+      revisions: [revision()],
+    });
+    const revisedByAnotherAgent = await proposal(E, {
+      expectedFrom: "draft",
+      revisions: [revision("agent-2")],
     });
     const revisedByItsAgent = await proposal(E, {
       expectedFrom: "draft",
-      revisions: [
-        { at: "2026-11-27T00:00:00Z", by: "agent-1", before: {}, patch: {} },
-      ],
+      revisions: [revision("agent-1")],
+    });
+    const revisedByItsAgentThenAPerson = await proposal(E, {
+      expectedFrom: "draft",
+      revisions: [revision("agent-1"), revision()],
     });
     const ids = await move(E, "won");
     expect(ids).toEqual([revisedByItsAgent]);
-    expect((await rowOf(commented)).status).toBe("pending");
-    expect((await rowOf(revisedByPerson)).status).toBe("pending");
+    for (const id of [
+      commented,
+      revisedByPerson,
+      revisedByAnotherAgent,
+      revisedByItsAgentThenAPerson,
+    ])
+      expect((await rowOf(id)).status).toBe("pending");
+  });
+
+  // A late delivery (the outbox retries a failed one after a later move, in
+  // any order): open → fixing fails to deliver, fixing → open lands, the
+  // agent files "open → fixed", then the first move is delivered.
+  it("a late delivery of a move the thing has since left retires nothing", async () => {
+    const E = entity();
+    const before = await proposal(E, { expectedFrom: "open", to: "fixed" });
+    await holdsStatus(E, "open"); // T1 open → fixing, then T2 fixing → open
+    const after = await proposal(E, { expectedFrom: "open", to: "fixed" });
+    expect(await deliver(E, "fixing")).toEqual([]); // T1, late
+    for (const id of [before, after])
+      expect((await rowOf(id)).status).toBe("pending");
+    // T2's own delivery: both expect `open`, still answerable.
+    expect(await deliver(E, "open")).toEqual([]);
+    // A thing that is gone retires nothing either.
+    expect(await deliver(entity(), "fixing")).toEqual([]);
+  });
+
+  it("a role's move reads the facet's status, not the kind's", async () => {
+    const E = entity();
+    const F = "00000000-0000-4000-8000-0000000000f9";
+    const stale = await proposal(E, { facetId: F, expectedFrom: "draft" });
+    await holdsStatus(E, "negotiating", F);
+    // The kind's own status is not the facet's: a late facet delivery is
+    // still judged on the facet.
+    await h.pg.query(
+      `UPDATE entity_facets SET status = 'draft' WHERE id = $1`,
+      [F]
+    );
+    expect(await deliver(E, "negotiating", { facetId: F })).toEqual([]);
+    expect(await move(E, "negotiating", { facetId: F })).toEqual([stale]);
   });
 
   it("never expires the proposal whose approval made the move", async () => {
@@ -216,6 +304,9 @@ describe("retireProposalsSatisfiedBy: status_move", () => {
   it("a goal's, a session's or a run's move retires nothing yet", async () => {
     const E = entity();
     const p = await proposal(E, { expectedFrom: "draft" });
+    // Same id, and a thing that holds the move's `to`: only the subject type
+    // keeps the rule off.
+    await holdsStatus(E, "done");
     for (const subjectType of [
       "track",
       "focus_session",

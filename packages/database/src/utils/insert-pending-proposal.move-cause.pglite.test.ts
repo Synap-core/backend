@@ -20,7 +20,9 @@
  *     cause, not the whole record);
  *   - the same record under ANOTHER proposal type → its own row;
  *   - the same move expecting ANOTHER from-status → its own row (the
- *     precondition is part of the change).
+ *     precondition is part of the change);
+ *   - a DECIDED twin never swallows a new filing (the fold is onto an open
+ *     proposal only).
  *
  * The payload is the live row's shape (523ab42c).
  */
@@ -198,5 +200,25 @@ describe("the same status move filed again by another reaction run", () => {
     );
     expect(other.deduped).toBe(false);
     expect(await pendingCount(ws)).toBe(2);
+  });
+
+  // The fold is onto an OPEN proposal only: a decided one (rejected, expired)
+  // never swallows the same move filed again.
+  it("a DECIDED twin never swallows a new filing", async () => {
+    const ws = randomUUID();
+    const first = await insertPendingProposal(
+      reactionMove({ ws }),
+      db as never
+    );
+    await q(`update proposals set status = 'rejected' where id = $1`, [
+      first.proposal.id,
+    ]);
+    const again = await insertPendingProposal(
+      reactionMove({ ws }),
+      db as never
+    );
+    expect(again.deduped).toBe(false);
+    expect(again.proposal.id).not.toBe(first.proposal.id);
+    expect(await pendingCount(ws)).toBe(1);
   });
 });
