@@ -104,7 +104,6 @@ export * from "./utils/insert-pending-proposal.js";
 export * from "./utils/proposal-transition.js";
 export {
   retireProposalsSatisfiedBy,
-  NOT_TOUCHED_BY_A_PERSON,
   type SatisfyingFact,
 } from "./utils/retire-satisfied-proposals.js";
 export * from "./utils/facet-visibility.js";

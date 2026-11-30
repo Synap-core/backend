@@ -48,15 +48,16 @@ export const retireSatisfiedProposalsReactor: Reactor = {
   id: "retire-satisfied-proposals",
   match: (payload) => payload.action === "transition",
   async handler(payload) {
-    const d = payload.data ?? {};
+    const d: Record<string, unknown> = payload.data ?? {};
     const subjectType = d.subjectType;
     const subjectId =
       typeof d.subjectId === "string" ? d.subjectId : payload.subjectId;
+    const to = d.to;
     if (
       typeof subjectType !== "string" ||
       !SUBJECT_TYPES.has(subjectType) ||
       typeof subjectId !== "string" ||
-      typeof d.to !== "string"
+      typeof to !== "string"
     ) {
       return;
     }
@@ -67,7 +68,7 @@ export const retireSatisfiedProposalsReactor: Reactor = {
           subjectType: subjectType as TransitionSubjectType,
           subjectId,
           facetId: typeof d.facetId === "string" ? d.facetId : null,
-          to: d.to,
+          to,
           proposalId: typeof d.proposalId === "string" ? d.proposalId : null,
         },
       });
