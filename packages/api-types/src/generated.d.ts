@@ -13226,6 +13226,12 @@ declare const POD_CHOICE_SETTINGS: {
 	};
 };
 export type PodChoiceSettingKey = keyof typeof POD_CHOICE_SETTINGS;
+declare const LIBRARY_STORAGES: readonly [
+	"pod",
+	"computer",
+	"provider"
+];
+export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
 declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"purpose",
 	"goal",
@@ -24137,6 +24143,78 @@ export type AskSpacesHint = {
 	status: "unavailable";
 };
 /**
+ * Why a candidate matched, for an agent choosing between results: the query
+ * terms it hit, rarest (highest-weighted) first, and the fields they hit.
+ */
+export interface TermMatch {
+	terms: string[];
+	fields: string[];
+}
+declare const SEARCH_LIBRARY_TOOL = "synap_search_library";
+/** The door a library row names: the tool and the arguments to start with. */
+export interface LibraryDoor {
+	tool: typeof SEARCH_LIBRARY_TOOL;
+	args: {
+		library: string;
+	};
+}
+/** One library the query's words landed on (find's `libraries` catalog). */
+export interface FoundLibrary {
+	/** The library entity's id, or `"personal"` for the Personal library. */
+	id: string;
+	title: string;
+	/** Present on the Personal library only: the links, files and pages kept. */
+	personal?: true;
+	itemKind: string | null;
+	/** Items the viewer can read (pod), or what the engine declared (elsewhere). */
+	itemCount: number | null;
+	storage: LibraryStorage;
+	location?: string;
+	engine: string;
+	/** The item fields a search may filter on, when the role names them. */
+	filterFields?: string[];
+	licence?: string;
+	/** One line: what it holds. */
+	why: string | null;
+	door: LibraryDoor;
+	/** `/open/<id>`: the library and its card. Absent on the Personal library. */
+	open?: string;
+	score: number;
+	confidence: number;
+	match: TermMatch;
+	termCoverage: {
+		hit: number;
+		of: number;
+	};
+}
+/** `matches` and `error` are mutually exclusive: a failed read is `error`. */
+export type FindLibraries = {
+	matches: FoundLibrary[];
+} | {
+	error: string;
+};
+/** Why the pointer names a library. */
+export type AskLibraryReason = "holds_a_match" | "holds_the_kind" | "is_a_match" | "named_by_the_question";
+export interface AskLibraryHint {
+	id: string;
+	title: string;
+	itemKind: string | null;
+	itemCount: number | null;
+	storage: LibraryStorage;
+	reason: AskLibraryReason;
+	door: LibraryDoor;
+}
+/**
+ * Libraries worth searching for this question. `matches` (never empty: no
+ * library is ABSENT) or `{ status: "unavailable" }` when the read failed.
+ */
+export type AskLibrariesHint = {
+	how: string;
+	matches: AskLibraryHint[];
+} | {
+	status: "unavailable";
+};
+/**
  * The lens an answer reports — `lens: { filter, boost, source }` on `ask`'s
  * envelope, on every door that returns it (MCP `synap_ask`, Hub
  * `/knowledge/search` + `/knowledge/answer`, tRPC `knowledge.search` +
@@ -24243,6 +24321,16 @@ export interface AskResult {
 	 * read failed — never dropped.
 	 */
 	spaces?: AskSpacesHint;
+	/**
+	 * The libraries this question is about (Libraries design b6ad886c, D5): a
+	 * POINTER, never a search inside them — which library to search, and with
+	 * which door (`synap_search_library`). Built from the hits (a hit that is a
+	 * library or one of its items), the understood kinds and the question's
+	 * words (`services/libraries/discover.ts`). ABSENT when no library the
+	 * caller can read relates to the question; `{ status: "unavailable" }` when
+	 * the read failed — never dropped.
+	 */
+	libraries?: AskLibrariesHint;
 	/**
 	 * What is waiting on the person — present ONLY for a queue-type question
 	 * ("what is waiting on me", "qu'est-ce qui m'attend"), read from the same
@@ -24382,14 +24470,6 @@ export type InstalledRecipes = {
 } | {
 	error: string;
 };
-/**
- * Why a candidate matched, for an agent choosing between results: the query
- * terms it hit, rarest (highest-weighted) first, and the fields they hit.
- */
-export interface TermMatch {
-	terms: string[];
-	fields: string[];
-}
 export interface RunnableActionConnection {
 	required: boolean;
 	state: "connected" | "missing";
@@ -24676,6 +24756,7 @@ declare const FIND_CATALOGS: readonly [
 	"intents",
 	"playbooks",
 	"spaces",
+	"libraries",
 	"skills",
 	"automations",
 	"sessions",
@@ -24858,6 +24939,13 @@ export interface FindByIntentResult extends Partial<Record<ObjectCatalog, FindOb
 	marketplace?: FindMarketplace;
 	/** Member spaces to route the work to. ABSENT when not searched. */
 	spaces?: FindSpaces;
+	/**
+	 * The libraries the viewer can search (entities wearing the `library` role,
+	 * and the Personal library: what the person kept), each with its item kind,
+	 * count, storage and the door that searches it (`synap_search_library`).
+	 * ABSENT when not searched; `error` when the read failed.
+	 */
+	libraries?: FindLibraries;
 	/** What each catalog's numbers mean. Present only with `explain`. */
 	scoring?: FindScoring;
 	coverage: FindCoverage;
@@ -50847,7 +50935,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		find: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
-				catalogs?: ("automations" | "capabilities" | "documents" | "entities" | "goals" | "intents" | "playbooks" | "projects" | "sessions" | "skills" | "spaces" | "views")[] | undefined;
+				catalogs?: ("automations" | "capabilities" | "documents" | "entities" | "goals" | "intents" | "libraries" | "playbooks" | "projects" | "sessions" | "skills" | "spaces" | "views")[] | undefined;
 				limit?: number | undefined;
 				query: string;
 				workspaceId?: string | null | undefined;

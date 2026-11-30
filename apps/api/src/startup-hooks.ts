@@ -17,6 +17,7 @@ import {
   ensureSystemProfiles,
   reportEnsureSystemProfilesResult,
   ensureTeamMemberRoleProfile,
+  ensureLibraryRoleProfile,
   users,
   workspaces,
   workspaceMembers,
@@ -714,6 +715,24 @@ async function runStartupHooksInner(): Promise<void> {
     logger.warn(
       { err },
       "Failed to seed team-member role profile on startup (non-fatal)"
+    );
+  }
+
+  // Seed the `library` ROLE (Libraries design b6ad886c): any entity wearing it
+  // is a library that find lists and synap_search_library searches.
+  // Idempotent; a pod holding a KIND slugged `library` keeps it (status error,
+  // logged), and a person's own `library` role is left as it is.
+  try {
+    const result = await ensureLibraryRoleProfile();
+    if (result.status === "error") {
+      logger.warn({ ...result }, "library role NOT seeded on startup");
+    } else {
+      logger.info({ ...result }, "library role seeded on startup");
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to seed the library role on startup (non-fatal)"
     );
   }
 
