@@ -516,6 +516,30 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
     expect(liveOf(later, 401)).toBeNull();
   });
 
+  it("an image that names no repo (built from source) reads the measure that saw its sha: the mark, not absent", async () => {
+    const fromSource = await readPullRequestStates(asked, reader, db, {
+      runningBuild: { sha: BUILD, repo: null },
+    });
+    expect(liveOf(fromSource, 401)).toBe(true);
+    expect(liveOf(fromSource, 402)).toBe(false);
+    // no measure saw this sha: "not known", with why, on every merge
+    const unseen = await readPullRequestStates(asked, reader, db, {
+      runningBuild: { sha: "6".repeat(40), repo: null },
+    });
+    const facts = unseen.get(pullRequestKey({ repo: REPO, number: 401 }));
+    expect(facts).toMatchObject({
+      liveOnPod: null,
+      liveOnPodUnknown: "no_measure",
+    });
+    // the unknown build of the test above says why too
+    const unstamped = await readPullRequestStates(asked, reader, db, {
+      runningBuild: { sha: null, repo: pod.repo },
+    });
+    expect(
+      unstamped.get(pullRequestKey({ repo: REPO, number: 402 }))
+    ).toMatchObject({ liveOnPod: null, liveOnPodUnknown: "build_unstamped" });
+  });
+
   it("the session's work units carry it, from the build this process runs (SYNAP_GIT_SHA / SYNAP_GIT_REPO)", async () => {
     vi.stubEnv("SYNAP_GIT_SHA", BUILD);
     vi.stubEnv("SYNAP_GIT_REPO", "Synap-core/backend");
