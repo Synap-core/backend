@@ -132,7 +132,10 @@ export async function retireProposalsSatisfiedBy(
     executor as unknown as ProposalStatusWriter,
     {
       to: ProposalStatus.EXPIRED,
-      from: UNDECIDED_PROPOSAL_STATUSES,
+      from:
+        fact.kind === "status_move"
+          ? [ProposalStatus.PENDING]
+          : UNDECIDED_PROPOSAL_STATUSES,
       ended: plan.ended,
       set: {
         ...endedByNoPersonSet(),
@@ -141,7 +144,6 @@ export async function retireProposalsSatisfiedBy(
       where: and(
         plan.where,
         NOT_PARTLY_APPLIED,
-        NOT_TOUCHED_BY_A_PERSON,
         ...(plan.landedBy ? [ne(proposals.id, plan.landedBy)] : [])
       ),
     }
@@ -157,7 +159,6 @@ async function planFor(
     case "status_move": {
       const t = fact.transition;
       // Only an entity's move has a retire rule today (see the header).
-      if (t.subjectType !== "entity") return null;
       return {
         where: and(
           eq(proposals.targetType, "entity"),
@@ -170,7 +171,7 @@ async function planFor(
                IS DISTINCT FROM ${t.to}`
         ),
         ended: { reason: "lifecycle_move" },
-        landedBy: t.proposalId ?? null,
+        landedBy: null,
       };
     }
     case "record_landed": {

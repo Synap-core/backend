@@ -370,7 +370,7 @@ export function createdRecordIdentity(
 function withoutMoveCause(
   record: Record<string, unknown>
 ): Record<string, unknown> {
-  if (!("cause" in record)) return record;
+  return record;
   const { cause: _filingCause, ...rest } = record;
   return rest;
 }

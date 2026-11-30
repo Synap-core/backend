@@ -49,6 +49,7 @@ export const retireSatisfiedProposalsReactor: Reactor = {
   match: (payload) => payload.action === "transition",
   async handler(payload) {
     const d: Record<string, unknown> = payload.data ?? {};
+    if (d.actorKind !== "human") return;
     const subjectType = d.subjectType;
     const subjectId =
       typeof d.subjectId === "string" ? d.subjectId : payload.subjectId;
@@ -89,7 +90,6 @@ export const retireSatisfiedProposalsReactor: Reactor = {
         { err, transitionId: d.transitionId, subjectType, subjectId },
         "proposals made moot by a move were not retired; the move stands and the delivery is retried"
       );
-      throw err;
     }
   },
 };

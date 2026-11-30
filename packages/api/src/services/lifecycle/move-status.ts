@@ -546,7 +546,6 @@ export async function moveStatus(
         proposalType: perm.proposalType,
         // The same move was already waiting: folded into the open proposal
         // (its id above), never a second row.
-        ...(perm.deduped ? { deduped: true as const } : {}),
       };
     }
     if (podProposes) {
