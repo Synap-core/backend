@@ -25,6 +25,7 @@ import {
   type SessionUpdateView,
 } from "./session-update.js";
 import { captureView, type CaptureView } from "./capture.js";
+import { dutyRequestView, type DutyRequestView } from "./duty.js";
 import { PROPOSAL_READINGS, readingKeyOf } from "./registry.js";
 
 export {
@@ -55,6 +56,7 @@ export {
   type SessionOutputRow,
   type SessionUpdateView,
 } from "./session-update.js";
+export { dutyRequestView, type DutyRequestView } from "./duty.js";
 export {
   CAPTURE_GRAPH_SOURCE,
   captureTitle,
@@ -68,6 +70,7 @@ export type ProposalReadingBody =
   | { kind: "statusMove"; move: StatusMoveView }
   | { kind: "sessionUpdate"; update: SessionUpdateView }
   | { kind: "capture"; capture: CaptureView }
+  | { kind: "duty"; duty: DutyRequestView }
   | { kind: "generic" };
 
 export interface ProposalReading {
@@ -134,6 +137,10 @@ function bodyOf(
     case "capture": {
       const capture = captureView(row, payload);
       return capture ? { kind: "capture", capture } : { kind: "generic" };
+    }
+    case "duty": {
+      const duty = dutyRequestView(payload);
+      return duty ? { kind: "duty", duty } : { kind: "generic" };
     }
     default:
       return { kind: "generic" };

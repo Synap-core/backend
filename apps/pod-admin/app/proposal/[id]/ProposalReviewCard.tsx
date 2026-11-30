@@ -143,6 +143,7 @@ import {
   type GraphItemKey,
 } from "./composite-parts-model";
 import { recordGroups } from "./record-groups";
+import { dutyRequestRecord } from "./duty-request-model";
 import {
   MOVE_SAYS_REASON,
   SESSION_UPDATE_KEYS,
@@ -1132,41 +1133,45 @@ export function ProposalReviewBody({
       : null;
   // A lifecycle move as the pod resolved it: from → to, in the kind's words.
   const move = reading.body.kind === "statusMove" ? reading.body.move : null;
+  // An agent's ask to add a duty: the duty it creates, from the reading.
+  const dutyAsk = reading.body.kind === "duty" ? reading.body.duty : null;
   const drafted: ProposedRecord[] =
     appConnect || docChanges || deferredWrites || toolRun || move
       ? []
-      : surfaceDraft
-        ? [surfaceDraft]
-        : graph
-          ? reviewGraph
-            ? graphItems.flatMap((item) =>
-                item.shape === "record" ? [item.record] : []
-              )
-            : graphRecords(payload, defs.definitionsFor)
-          : turnsOn
-            ? turnOnRecords(turnsOn)
-            : (() => {
-                const record = proposedRecord({
-                  changes: (
-                    p.review as { changes?: readonly ProposalChangeInput[] }
-                  ).changes,
-                  action,
-                  targetName: p.targetName ? String(p.targetName) : null,
-                  kind:
-                    p.targetType === "entity"
-                      ? defs.targetKind
-                      : p.targetType
-                        ? String(p.targetType)
-                        : null,
-                  // A facet's entity is read for its noun, not its fields.
-                  definitions:
-                    createKind || p.targetType === "entity"
-                      ? defs.definitions
-                      : undefined,
-                  objectRefs,
-                });
-                return record ? [record] : [];
-              })();
+      : dutyAsk
+        ? [dutyRequestRecord(dutyAsk)]
+        : surfaceDraft
+          ? [surfaceDraft]
+          : graph
+            ? reviewGraph
+              ? graphItems.flatMap((item) =>
+                  item.shape === "record" ? [item.record] : []
+                )
+              : graphRecords(payload, defs.definitionsFor)
+            : turnsOn
+              ? turnOnRecords(turnsOn)
+              : (() => {
+                  const record = proposedRecord({
+                    changes: (
+                      p.review as { changes?: readonly ProposalChangeInput[] }
+                    ).changes,
+                    action,
+                    targetName: p.targetName ? String(p.targetName) : null,
+                    kind:
+                      p.targetType === "entity"
+                        ? defs.targetKind
+                        : p.targetType
+                          ? String(p.targetType)
+                          : null,
+                    // A facet's entity is read for its noun, not its fields.
+                    definitions:
+                      createKind || p.targetType === "entity"
+                        ? defs.definitions
+                        : undefined,
+                    objectRefs,
+                  });
+                  return record ? [record] : [];
+                })();
   /* ONE object is drawn on the page's own surface, never a card inside the
      card (page-grammar §8; founder, 29 Nov 2026): the header names it and
      draws its kind, so it loses its box and heading, and a field that only

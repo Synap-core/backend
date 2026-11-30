@@ -90,8 +90,6 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "agent/held_writes": HELD_WRITES,
   "agent/updateCapabilities": FIELD_DIFF,
   "agentTemplate/update": FIELD_DIFF,
-  // An agent's ask to add a duty (`addAgentDuty`): the duty's fields.
-  "agentDuty/create": FIELD_DIFF,
   "aiProvider/create": FIELD_DIFF,
   "aiProvider/delete": REMOVAL,
   "aiProvider/update": FIELD_DIFF,
