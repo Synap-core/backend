@@ -72,8 +72,7 @@ export async function listAdminPages(input: AdminPagesQuery) {
   if (input.attached === true) where.push(isAttached);
   else if (input.attached === false) where.push(not(isAttached));
   const term = input.search?.trim();
-  if (term)
-    where.push(ilike(documents.title, `%${escapeLikePattern(term)}%`));
+  if (term) where.push(ilike(documents.title, `%${escapeLikePattern(term)}%`));
   if (input.workspaceId === null) where.push(isNull(documents.workspaceId));
   else if (input.workspaceId)
     where.push(eq(documents.workspaceId, input.workspaceId));
