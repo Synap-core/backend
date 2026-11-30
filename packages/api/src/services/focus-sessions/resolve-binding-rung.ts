@@ -226,7 +226,8 @@ export function resolveBindingRung(
  *   1 the title grammar (rung 4 already parsed it into `decision.params`);
  *   2 the subject, through the run funnel's fill (`fillParamsFromSubject`);
  *   3 the parent's stored answers, only when the parent follows THIS playbook
- *     (the same param names mean the same thing; another playbook's do not).
+ *     (the same param names mean the same thing; another playbook's do not),
+ *     and only for a REQUIRED param still missing (never an optional one).
  * The free title answers nothing: a param that would take it has to declare
  * so (not built). Defaults count, as they do on every run. A required param
  * still missing turns the bind into an OFFER of that playbook that names
@@ -264,10 +265,16 @@ function answerParamsFromFacts(
 
   const answers: Record<string, unknown> = {};
   for (const p of declared) {
-    const value = !isAbsentParamValue(fromTitleAndSubject[p.name])
-      ? fromTitleAndSubject[p.name]
-      : fromParent[p.name];
+    const value = fromTitleAndSubject[p.name];
     if (!isAbsentParamValue(value)) answers[p.name] = value;
+  }
+  // The parent answers ONLY a required param still missing: an optional one
+  // it stored (a `branch`, an `agentUserId`) is the parent's own choice and
+  // would send the lane to the parent's branch or agent.
+  for (const p of validatePlaybookParams(declared, answers).missingRequired) {
+    if (!isAbsentParamValue(fromParent[p.name])) {
+      answers[p.name] = fromParent[p.name];
+    }
   }
 
   const { missingRequired } = validatePlaybookParams(declared, answers);

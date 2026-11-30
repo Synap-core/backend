@@ -414,6 +414,35 @@ describe("a server bind answers every required param from the facts, or offers (
     if (d.kind === "bind") expect(d.params).not.toHaveProperty("stray");
   });
 
+  it("the parent fills only a REQUIRED param still missing, never an optional one it stored", () => {
+    const w = pb({
+      params: [
+        { name: "waveName", type: "text", required: true },
+        { name: "branch", type: "text" },
+        { name: "agentUserId", type: "text" },
+      ],
+    });
+    const d = resolveBindingRung(
+      at({
+        parent: {
+          id: PARENT,
+          playbookId: w.id,
+          currentStage: null,
+          params: {
+            waveName: "loop and typing",
+            branch: "feat/parent",
+            agentUserId: "agent-of-the-parent",
+          },
+        },
+      }),
+      [w]
+    );
+    expect(d.kind).toBe("bind");
+    if (d.kind === "bind") {
+      expect(d.params).toEqual({ waveName: "loop and typing" });
+    }
+  });
+
   it("a parent following ANOTHER playbook answers nothing (same name, other meaning)", () => {
     const mainRed = pb({
       name: "Fix main red",

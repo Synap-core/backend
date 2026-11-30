@@ -154,6 +154,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 const USER = "11111111-1111-4111-8111-111111111111";
+const AGENT = "22222222-2222-4222-8222-222222222222";
 const ISSUE_PROFILE = randomUUID();
 const NOTE_PROFILE = randomUUID();
 const FIX = randomUUID(); // active, runs on an issue
@@ -279,6 +280,10 @@ beforeAll(async () => {
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human')`,
     [USER]
   );
+  await q(
+    `insert into users (id, email, name, user_type) values ($1, 'agent@x.test', 'Agent', 'agent')`,
+    [AGENT]
+  );
   for (const [id, slug] of [
     [ISSUE_PROFILE, "issue"],
     [NOTE_PROFILE, "note"],
@@ -331,6 +336,7 @@ beforeAll(async () => {
         type: "text",
         required: true,
       },
+      { name: "branch", type: "text" },
     ]
   );
   await insertPlaybook(
@@ -620,20 +626,43 @@ describe("a server bind never puts a param in a person's Needs you (E3)", () => 
     expect(child.binding).toContain("with params waveName");
   });
 
-  it("the parent's stored waveName answers it: the lane binds the wave with the value, no slot", async () => {
+  it("the parent's stored waveName answers it: the lane binds the wave with the value, no slot, never the parent's optional branch", async () => {
     const parent = await start({
       templateId: WAVE,
-      params: { waveName: "loop and typing" },
+      params: { waveName: "loop and typing", branch: "feat/parent" },
+    });
+    expect((await rowOf(parent.session.id)).metadata.params).toMatchObject({
+      branch: "feat/parent",
     });
     const child = await start({ parentSessionId: parent.session.id });
     const row = await rowOf(child.session.id);
     expect(row.playbook_id).toBe(WAVE);
     expect(row.metadata.boundBy).toMatchObject({ rung: "parent" });
     expect(row.metadata.params).toMatchObject({ waveName: "loop and typing" });
+    expect(row.metadata.params).not.toHaveProperty("branch");
     expect(await paramSlotsOf(child.session.id)).toEqual([]);
   });
 
-  it("an EXPLICIT templateId with the param missing still owes it to the person (unchanged)", async () => {
+  it("an AGENT's explicit templateId with the param missing is refused, nothing created (E3, unchanged)", async () => {
+    const goal = `Agent start ${randomUUID()}`;
+    await expect(
+      createFocusSession({
+        userId: USER,
+        agentUserId: AGENT,
+        goal,
+        bindOnFacts: true,
+        forceCreate: true,
+        templateId: WAVE,
+      })
+    ).rejects.toThrow(/needs "waveName"/);
+    const { rows } = await q<{ n: number }>(
+      `select count(*)::int as n from focus_sessions where goal = $1`,
+      [goal]
+    );
+    expect(rows[0]!.n).toBe(0);
+  });
+
+  it("a PERSON's explicit templateId with the param missing still owes it to the person (unchanged)", async () => {
     const res = await start({ templateId: WAVE });
     expect((await rowOf(res.session.id)).playbook_id).toBe(WAVE);
     const slots = await paramSlotsOf(res.session.id);
