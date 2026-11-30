@@ -16,7 +16,7 @@ import {
   proposalSubjectKind,
   proposalSubjectName,
 } from "@synap-core/types/proposals/readings";
-import { documentLayerTitle } from "./document-layer-model";
+import { carriesObjectText, documentLayerTitle } from "./document-layer-model";
 import { changeBadge } from "./proposal-review-model";
 import { ProposalMark } from "./ProposalMark";
 import {
@@ -152,9 +152,16 @@ export function ProposalReview({
   });
   const badge = changeBadge(action);
   /* A document a request made or changed is, once applied, that document:
-     the header names it, never "Create…" (wave 7, design fe9803a4 §3.4). */
+     the header names it, never "Create…" (wave 7, design fe9803a4 §3.4); so
+     is a rule or a skill whose text the request writes (slice 1b). */
   const title =
-    subjectKind === "document" && (action === "create" || action === "update")
+    (action === "create" || action === "update") &&
+    (subjectKind === "document" ||
+      carriesObjectText({
+        kind: subjectKind,
+        action,
+        changes: (p.review as { changes?: { path: string }[] } | null)?.changes,
+      }))
       ? documentLayerTitle({
           status,
           requestTitle,
