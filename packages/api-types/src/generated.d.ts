@@ -24020,6 +24020,13 @@ export interface SynthesisSource {
 	substrate: string;
 	id: string;
 	title: string;
+	/**
+	 * The attached document's id, when this is an entity whose body lives in a
+	 * document. ABSENT (never null) for rows with none (library, semantic,
+	 * procedural), so a caller can `synap_get_document` it without first
+	 * fetching the entity to learn the id.
+	 */
+	documentId?: string;
 }
 /**
  * A short passage of a runbook the answer would have been composed from,

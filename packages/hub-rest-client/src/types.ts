@@ -871,6 +871,8 @@ export interface KnowledgeAnswerSource {
   substrate: string;
   id: string;
   title: string;
+  /** The attached document's id; absent when the match has none. */
+  documentId?: string;
 }
 
 /** A pending capture that text-matched the query — not a fact; do not re-capture. */

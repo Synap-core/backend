@@ -39,6 +39,13 @@ export interface SynthesisSource {
   substrate: string;
   id: string;
   title: string;
+  /**
+   * The attached document's id, when this is an entity whose body lives in a
+   * document. ABSENT (never null) for rows with none (library, semantic,
+   * procedural), so a caller can `synap_get_document` it without first
+   * fetching the entity to learn the id.
+   */
+  documentId?: string;
 }
 
 /**
@@ -706,11 +713,18 @@ export function buildSynthesisContext(
   const dropItem = (
     substrate: SynthesisSource["substrate"],
     id: string | undefined,
-    title: string
+    title: string,
+    documentId?: string
   ): void => {
     omitted++;
     omittedTitles.push(title);
-    if (id) omittedSources.push({ substrate, id, title });
+    if (id)
+      omittedSources.push({
+        substrate,
+        id,
+        title,
+        ...(documentId ? { documentId } : {}),
+      });
   };
 
   for (const block of current) {
@@ -724,7 +738,18 @@ export function buildSynthesisContext(
       const id = typeof rec.id === "string" ? rec.id : "";
       const title = itemTitle(rec, id);
 
-      if (id) sources.push({ substrate: block.substrate, id, title });
+      const documentId =
+        typeof rec.documentId === "string" && rec.documentId
+          ? rec.documentId
+          : undefined;
+
+      if (id)
+        sources.push({
+          substrate: block.substrate,
+          id,
+          title,
+          ...(documentId ? { documentId } : {}),
+        });
 
       // Procedural-row cap — independent of the byte budget check below (see
       // `MAX_PROCEDURAL_ROWS`). Skipped for the protected-first item: rank-1
@@ -734,12 +759,12 @@ export function buildSynthesisContext(
         isProcedural &&
         proceduralAdmitted >= MAX_PROCEDURAL_ROWS
       ) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
 
       if (!isProtectedFirst && contextLen >= budget) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
 
@@ -833,7 +858,7 @@ export function buildSynthesisContext(
         provenance ? ` · ${provenance}` : ""
       }] ${snippetBits.join(" · ")}`;
       if (!isProtectedFirst && contextLen + entry.length > budget) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
       // Safety net for the rank-1 unconditional admit ONLY (see the comment on
