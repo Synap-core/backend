@@ -202,8 +202,10 @@ export function declaresDocumentRoom(stored: unknown): boolean {
  * write is direct, not a proposal (the threat model of design 03ceae14 §2),
  * so in v1 only a cell of an installed renderer bundle from the `synap`
  * source may: the pod-wide, active cell `cell:<slug>:<key>` declares
- * `document.room`, and the bundle `<slug>` came from source `synap`. A space's
- * own cell of the same key never counts.
+ * `document.room`, still holds the trust its install gave it (`installed`: a
+ * later define over the same key that omits `writes` keeps the stored
+ * declaration but drops the trust to `generated`), and the bundle `<slug>`
+ * came from source `synap`. A space's own cell of the same key never counts.
  */
 export async function cellMayOpenRoom(typeKey: string): Promise<boolean> {
   const match = BUNDLE_CELL_TYPE_KEY.exec(typeKey);
@@ -215,7 +217,8 @@ export async function cellMayOpenRoom(typeKey: string): Promise<boolean> {
       and(
         eq(widgetDefinitions.typeKey, typeKey),
         isNull(widgetDefinitions.workspaceId),
-        eq(widgetDefinitions.isActive, true)
+        eq(widgetDefinitions.isActive, true),
+        eq(widgetDefinitions.trustLevel, "installed")
       )
     )
     .limit(1);

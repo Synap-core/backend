@@ -27515,6 +27515,7 @@ export interface SurfaceInspection {
 		status: "unavailable";
 	};
 }
+export type RoomTicketAccess = "edit" | "read";
 export interface PropertyDefDependents {
 	/** `entity_property_index` rows for this def. */
 	indexedValues: number;
@@ -60044,6 +60045,53 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				success: boolean;
+			};
+		}>;
+	}>>;
+	realtime: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		roomTicket: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				access?: "edit" | "read" | undefined;
+				documentId: string;
+				forCell: string;
+			};
+			meta: object;
+			output: {
+				access: RoomTicketAccess;
+				documentId: string;
+				expiresAt: string;
+				room: string;
+				ticket: string;
+				userId: string;
 			};
 		}>;
 	}>>;

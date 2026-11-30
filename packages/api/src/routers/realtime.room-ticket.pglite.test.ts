@@ -21,8 +21,9 @@
  *  - the CELL: a `synap` bundle's pod-wide cell declaring `document.room`
  *    passes; refused (ROOM_TICKET_CELL_UNDECLARED, nothing minted) for a cell
  *    declaring nothing, a cell of a non-`synap` bundle, a cell with no bundle,
- *    a space's own cell of the same shape, a retired cell, a key that is not a
- *    bundle cell's;
+ *    a space's own cell of the same shape, a retired cell, a cell whose trust
+ *    a later define dropped to `generated` (its stored writes kept), a key
+ *    that is not a bundle cell's;
  *  - the CALLER: an acting agent (ROOM_TICKET_AGENT), a key (`keyType`), a Hub
  *    caller, a Synap app's device session (ROOM_TICKET_NOT_A_SESSION) are
  *    refused; nothing minted;
@@ -87,6 +88,7 @@ const DOC_B = randomUUID();
 const CELL = "cell:synap-renderers:document";
 const UNDECLARED = "cell:synap-renderers:board";
 const RETIRED = "cell:synap-renderers:retired";
+const DEMOTED = "cell:synap-renderers:demoted";
 const SPACED = "cell:synap-renderers:spaced";
 const COMMUNITY = "cell:other-pack:document";
 const LOOSE = "cell:loose:document";
@@ -176,14 +178,15 @@ beforeAll(async () => {
     [EDITOR]
   );
   await q(
-    `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, writes)
-     values ($1, null, 'Document', 'frame', 'x', true, $7::jsonb),
-            ($2, null, 'Board', 'frame', 'x', true, null),
-            ($3, null, 'Retired', 'frame', 'x', false, $7::jsonb),
-            ($4, $8, 'Spaced', 'frame', 'x', true, $7::jsonb),
-            ($5, null, 'Community', 'frame', 'x', true, $7::jsonb),
-            ($6, null, 'Loose', 'frame', 'x', true, $7::jsonb)`,
-    [CELL, UNDECLARED, RETIRED, SPACED, COMMUNITY, LOOSE, ROOM, WS]
+    `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, writes, trust_level)
+     values ($1, null, 'Document', 'frame', 'x', true, $7::jsonb, 'installed'),
+            ($2, null, 'Board', 'frame', 'x', true, null, 'installed'),
+            ($3, null, 'Retired', 'frame', 'x', false, $7::jsonb, 'installed'),
+            ($4, $8, 'Spaced', 'frame', 'x', true, $7::jsonb, 'installed'),
+            ($5, null, 'Community', 'frame', 'x', true, $7::jsonb, 'installed'),
+            ($6, null, 'Loose', 'frame', 'x', true, $7::jsonb, 'installed'),
+            ($9, null, 'Demoted', 'frame', 'x', true, $7::jsonb, 'generated')`,
+    [CELL, UNDECLARED, RETIRED, SPACED, COMMUNITY, LOOSE, ROOM, WS, DEMOTED]
   );
 }, 120_000);
 
@@ -277,6 +280,7 @@ describe("realtime.roomTicket: a session's ticket to ONE document's room", () =>
     for (const forCell of [
       UNDECLARED,
       RETIRED,
+      DEMOTED,
       SPACED,
       COMMUNITY,
       LOOSE,
