@@ -37,6 +37,8 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     settled: [] as Array<Record<string, unknown>>,
+    /** The payers' notices a held run sent (`notifyPayersOfAiRefusal`). */
+    notified: [] as Array<Record<string, unknown>>,
     /** Whether the one turn door dispatches a continuation. */
     dispatchOk: true,
     /** Whether the run's ask to the person lands. */
@@ -124,6 +126,13 @@ vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
 vi.mock("../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async () => h.dispatchOk,
 }));
+vi.mock("../../ai-availability/notify.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  notifyPayersOfAiRefusal: async (r: Record<string, unknown>) => {
+    h.notified.push(r);
+    return { action: "notified", type: "ai.unavailable", sent: 1 };
+  },
+}));
 vi.mock("../run-ask.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../run-ask.js")>();
   return {
@@ -139,6 +148,8 @@ import * as schema from "@synap/database/schema";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import {
   AI_HOLD_PAYER_REVIEW_DAYS,
+  AI_HOLD_QUICK_RETRIES,
+  AI_HOLD_SLOW_RETRY_MS,
   MAX_AUTO_CONTINUATIONS,
   RUN_TURNS_META_KEY,
   nextUtcMonth,
@@ -313,6 +324,7 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
     h.dispatchOk = true;
     h.askOk = true;
     h.settled.length = 0;
+    h.notified.length = 0;
   });
 
   afterAll(async () => {
@@ -592,25 +604,63 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
    * AI is not available (its `failure` envelope's code proves an
    * availability state) WAITS instead of failing. The run stays live, the
    * session is paused by the system on an `ai` hold that wakes its holder on
-   * resume, and one notice from the one deck says why.
+   * resume, and a notice from the one deck says why.
    */
   describe("a turn refused because AI is not available waits instead of failing", () => {
     const refused = (failure: unknown) => ({
       ...failed("turn_error"),
       failure,
     });
-    const holdOf = async (sessionId: string) => {
+    /** The session's transitions, the last one a hold: returns that hold. */
+    const lastHoldOf = async (sessionId: string, moves = 1) => {
       const ts = await transitionsOf(sessionId);
-      expect(ts).toHaveLength(1);
-      expect(ts[0]).toMatchObject({
+      expect(ts).toHaveLength(moves);
+      expect(ts.at(-1)).toMatchObject({
         to: "paused",
         category: "paused",
         actorKind: "system",
       });
-      return ts[0]!.hold as Record<string, unknown>;
+      return ts.at(-1)!.hold as Record<string, unknown>;
     };
+    const dateOf = (hold: Record<string, unknown>) =>
+      Date.parse((hold.until as { date: string }).date);
+    /** The pod's pulled AI availability (`pod_settings`), or none. */
+    const pull = async (
+      p: { outcome: string; availableSince: string | null } | null
+    ) => {
+      await q(`delete from pod_settings`);
+      if (!p) return;
+      const at = new Date().toISOString();
+      await q(
+        `insert into pod_settings (id, settings, created_at, updated_at) values ($1, $2::jsonb, now(), now())`,
+        [
+          randomUUID(),
+          JSON.stringify({
+            aiAvailability: {
+              billing: { readFailed: true },
+              checkedAt: at,
+              availableSince: p.availableSince,
+            },
+            aiAvailabilitySync: {
+              lastAttemptAt: at,
+              outcome: p.outcome,
+              message: null,
+            },
+          }),
+        ]
+      );
+    };
+    /** The hold came due and resumed (what hold-resume does, in short). */
+    const resume = (sessionId: string) =>
+      q(`update focus_sessions set status = 'active' where id = $1`, [
+        sessionId,
+      ]);
 
-    it("the AI budget paused: run live, session held until the stated retry, one notice; a retried report changes nothing", async () => {
+    beforeEach(async () => {
+      await pull(null);
+    });
+
+    it("the AI budget paused: run live, session held until the stated retry, one notice, no payer notice; a retried report changes nothing", async () => {
       const { sessionId, runId, channelId } = await seedRun();
       const before = Date.now();
       const body = refused({
@@ -633,16 +683,17 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       const s = await sessionOf(sessionId);
       expect(s.status).toBe("paused");
       expect(s.closed_at).toBeNull();
-      const hold = await holdOf(sessionId);
+      const hold = await lastHoldOf(sessionId);
       expect(hold).toMatchObject({
         on: "external",
         ref: "ai",
         wake: true,
         resumeTo: "active",
       });
-      const until = Date.parse((hold.until as { date: string }).date);
-      expect(until).toBeGreaterThanOrEqual(before + 3 * 24 * 3600_000);
-      expect(until).toBeLessThan(Date.now() + 3 * 24 * 3600_000 + 60_000);
+      expect(dateOf(hold)).toBeGreaterThanOrEqual(before + 3 * 24 * 3600_000);
+      expect(dateOf(hold)).toBeLessThan(
+        Date.now() + 3 * 24 * 3600_000 + 60_000
+      );
       // The failure code is kept on the turn's record.
       const turns = (
         s.metadata[RUN_TURNS_META_KEY] as { turns: Record<string, unknown>[] }
@@ -661,25 +712,44 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       expect(room[0]!.content).toContain("tries again by itself on");
       expect(room[0]!.content).not.toContain("raw provider text");
       expect(room[0]!.content).not.toContain("failed");
+      // An operator state: no payer is asked to act.
+      expect(h.notified).toEqual([]);
 
+      // The same turn reported again: nothing held, failed or posted again.
       const again = await completeRun(sessionId, body);
-      expect(again.json).toEqual({ status: "held" });
+      expect(again.json).toEqual({ status: "duplicate" });
       expect((await runOf(runId)).status).toBe("running");
       expect(await roomOf(channelId)).toHaveLength(1);
+      expect(await transitionsOf(sessionId)).toHaveLength(1);
+    });
+
+    it("a retried report that arrives after the session resumed neither holds it again nor fails the run", async () => {
+      const { sessionId, runId } = await seedRun();
+      const body = refused({ code: "llm_budget_exceeded" });
+      expect((await completeRun(sessionId, body)).json).toEqual({
+        status: "held",
+      });
+      await resume(sessionId);
+      expect((await completeRun(sessionId, body)).json).toEqual({
+        status: "duplicate",
+      });
+      expect((await sessionOf(sessionId)).status).toBe("active");
+      expect((await runOf(runId)).status).toBe("running");
       expect(await transitionsOf(sessionId)).toHaveLength(1);
     });
 
     it("the AI budget paused with no retry stated: held until the next UTC month", async () => {
       const { sessionId } = await seedRun();
       await completeRun(sessionId, refused({ code: "llm_budget_exceeded" }));
-      const hold = await holdOf(sessionId);
+      const hold = await lastHoldOf(sessionId);
       expect(hold.until).toEqual({
         date: nextUtcMonth(new Date()).toISOString(),
       });
       expect(hold.reviewBy).toBeNull();
     });
 
-    it("out of credits while the pod reads AI unavailable: held until AI is back, reviewed in a week", async () => {
+    it("out of credits while a successful pull reads AI unavailable: held until AI is back, reviewed in a week; the pull's own notice stands", async () => {
+      await pull({ outcome: "ok", availableSince: null });
       const { sessionId, runId, channelId } = await seedRun();
       const before = Date.now();
       const r = await completeRun(
@@ -688,7 +758,7 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       );
       expect(r.json).toEqual({ status: "held" });
       expect((await runOf(runId)).status).toBe("running");
-      const hold = await holdOf(sessionId);
+      const hold = await lastHoldOf(sessionId);
       expect(hold).toMatchObject({
         on: "external",
         ref: "ai",
@@ -703,36 +773,124 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       expect(room).toHaveLength(1);
       expect(room[0]!.content).toContain("This pod is out of AI credits");
       expect(room[0]!.content).toContain("goes on by itself once AI is back");
+      expect(h.notified).toEqual([]);
     });
 
-    it("out of credits while the pod already reads AI available: retries on a date, never on a pull that is already met", async () => {
-      await q(
-        `insert into pod_settings (id, settings, created_at, updated_at) values ($1, $2::jsonb, now(), now())`,
-        [
-          randomUUID(),
-          JSON.stringify({
-            aiAvailability: {
-              billing: { readFailed: true },
-              checkedAt: new Date().toISOString(),
-              availableSince: new Date().toISOString(),
-            },
-          }),
-        ]
+    it("out of credits with NO pull yet (no Control Plane door): retries on a date, and the payers get the Needs-you item", async () => {
+      const { sessionId, channelId } = await seedRun();
+      const before = Date.now();
+      await completeRun(
+        sessionId,
+        refused({ code: "credits_empty", actor: "payer", action: "top_up" })
       );
-      try {
+      const hold = await lastHoldOf(sessionId);
+      expect(hold.ref).toBe("ai");
+      expect(dateOf(hold)).toBeGreaterThanOrEqual(
+        before + JUDGE_RETRY_AFTER_MS
+      );
+      expect(dateOf(hold)).toBeLessThan(
+        Date.now() + JUDGE_RETRY_AFTER_MS + 60_000
+      );
+      expect((await roomOf(channelId))[0]!.content).toContain(
+        "tries again by itself on"
+      );
+      expect(h.notified).toEqual([{ code: "credits_empty", action: "top_up" }]);
+    });
+
+    it("out of credits while a pull reads AI available, or a pull that failed: retries on a date", async () => {
+      for (const p of [
+        { outcome: "ok", availableSince: new Date().toISOString() },
+        { outcome: "unreachable", availableSince: null },
+      ]) {
+        await pull(p);
         const { sessionId } = await seedRun();
         const before = Date.now();
         await completeRun(
           sessionId,
           refused({ code: "credits_empty", actor: "payer" })
         );
-        const hold = await holdOf(sessionId);
-        const until = Date.parse((hold.until as { date: string }).date);
-        expect(until).toBeGreaterThanOrEqual(before + JUDGE_RETRY_AFTER_MS);
-        expect(until).toBeLessThan(Date.now() + JUDGE_RETRY_AFTER_MS + 60_000);
-      } finally {
-        await q(`delete from pod_settings`);
+        const hold = await lastHoldOf(sessionId);
+        expect(dateOf(hold)).toBeGreaterThanOrEqual(
+          before + JUDGE_RETRY_AFTER_MS
+        );
+        expect(dateOf(hold)).toBeLessThan(
+          Date.now() + JUDGE_RETRY_AFTER_MS + 60_000
+        );
       }
+    });
+
+    it("a read of the pod's availability that FAILS retries on a date, never waits on a pull nobody could read", async () => {
+      await q(`alter table pod_settings rename to pod_settings_away`);
+      try {
+        const { sessionId } = await seedRun();
+        const r = await completeRun(
+          sessionId,
+          refused({ code: "credits_empty", actor: "payer" })
+        );
+        expect(r.json).toEqual({ status: "held" });
+        const hold = await lastHoldOf(sessionId);
+        expect(hold.until).toHaveProperty("date");
+      } finally {
+        await q(`alter table pod_settings_away rename to pod_settings`);
+      }
+    });
+
+    it(`each re-hold says so in the room; from the ${AI_HOLD_QUICK_RETRIES}th refusal in a row it retries once a day`, async () => {
+      const { sessionId, channelId } = await seedRun();
+      const dates: number[] = [];
+      for (let i = 1; i <= AI_HOLD_QUICK_RETRIES; i++) {
+        const before = Date.now();
+        expect(
+          (
+            await completeRun(
+              sessionId,
+              refused({ code: "insufficient_credit" })
+            )
+          ).json
+        ).toEqual({ status: "held" });
+        const hold = await lastHoldOf(sessionId, 2 * i - 1);
+        dates.push(dateOf(hold) - before);
+        if (i < AI_HOLD_QUICK_RETRIES) {
+          await resume(sessionId);
+          // What hold-resume records: the resume move.
+          await q(
+            `insert into lifecycle_transition_outbox (transition_id, transition, created_at) values ($1, $2::jsonb, now())`,
+            [
+              randomUUID(),
+              JSON.stringify({
+                subjectType: "focus_session",
+                subjectId: sessionId,
+                from: "paused",
+                to: "active",
+                category: "active",
+                actorKind: "system",
+                recordedAt: new Date().toISOString(),
+              }),
+            ]
+          );
+        }
+      }
+      expect(dates[0]).toBeLessThan(JUDGE_RETRY_AFTER_MS + 60_000);
+      expect(dates[1]).toBeLessThan(JUDGE_RETRY_AFTER_MS + 60_000);
+      expect(dates[2]).toBeGreaterThanOrEqual(AI_HOLD_SLOW_RETRY_MS - 1_000);
+      const room = await roomOf(channelId);
+      expect(room).toHaveLength(AI_HOLD_QUICK_RETRIES);
+      expect(room.at(-1)!.content).toContain(
+        `AI refused this run ${AI_HOLD_QUICK_RETRIES} times in a row`
+      );
+    });
+
+    it("a session that is not active (paused by something else) is not held: the run fails as before", async () => {
+      const { sessionId, runId } = await seedRun();
+      await q(`update focus_sessions set status = 'paused' where id = $1`, [
+        sessionId,
+      ]);
+      const r = await completeRun(
+        sessionId,
+        refused({ code: "llm_budget_exceeded" })
+      );
+      expect(r.json).toEqual({ status: "failed" });
+      expect((await runOf(runId)).status).toBe("failed");
     });
 
     it("a transient fault, a code nobody classified, or a malformed envelope still fails the run as before", async () => {
@@ -748,6 +906,7 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
         expect((await runOf(runId)).status).toBe("failed");
         expect((await sessionOf(sessionId)).status).toBe("failed");
       }
+      expect(h.notified).toEqual([]);
     });
   });
 });

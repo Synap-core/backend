@@ -1,31 +1,43 @@
 /**
- * A session HELD ON AI: its run's Synap AI turn was refused because AI is not
- * available (out of credits, the plan, a failed payment, the AI budget paused,
- * the provider or the service down), so the run stays live and the session is
- * paused on a hold whose `ref` is {@link AI_HOLD_REF} (api `run-turn-end.ts`,
- * `holdRunOnAi`). It resumes on `ai:available` (a payer state) or on a date
- * (a service state), through the hold-resume worker.
+ * A session's CURRENT hold, in SQL, and the one question the reapers ask of
+ * it most: is the session HELD ON AI?
  *
- * Such a session is WAITING, not idle: a payer's wait has no end the pod can
- * set (founder decision 3 of the AI credits wave: only the payer's credits
- * stop their AI), and a budget wait can last until the next month. The
- * playbook-run reaper and the session stale flip skip it. One rule, read by
- * both reapers (as `stageRunWaitsWhere`).
+ * Held on AI = paused because AI is not available, in either of its two
+ * shapes:
+ *   - a run whose Synap AI turn was refused (api `run-turn-end.ts`,
+ *     `holdRunOnAi`): `ref` = {@link AI_HOLD_REF}, until `ai:available` or a
+ *     date;
+ *   - a check gate whose AI judge could not run for a payer state (api
+ *     `stage-gate.ts`, `checkGatePause`): `ref` = `check:<stage>`, until
+ *     `ai:available`.
+ * Either is WAITING, not idle: a payer's wait has no end the pod sets
+ * (founder decision 3 of the AI credits wave), and a budget wait can last
+ * until the next month. The playbook-run reaper and the session stale flip
+ * skip it. One rule, read by both reapers (as `stageRunWaitsWhere`).
  */
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { HOLD_AI_MOVES } from "@synap-core/types/lifecycle";
 
 /** The `hold.ref` of a session paused because its AI turn was refused. */
 export const AI_HOLD_REF = "ai";
 
 /**
- * SQL: the session whose id is `sessionId` stands paused on a CURRENT hold
- * whose `ref` is {@link AI_HOLD_REF}. Current = the session's latest
+ * SQL: the session whose id is `sessionId`, standing in `status`, is paused on
+ * a CURRENT hold that `holdWhere` accepts. Current = the session's latest
  * transition (by record time, row time, id) paused it and it still stands in
  * that status: the reading `listHolds` makes, on the outbox's subject index
- * (0374). Raw table names, as `stageRunWaitsWhere`.
+ * (0374). `holdWhere` reads the hold's transition through `alias`
+ * (`<alias>.transition->'hold'…`). Raw table names, as `stageRunWaitsWhere`.
+ *
+ * The ONE spelling of "the current hold" in SQL (the session reaper's wait
+ * exemption reads it too); `listHolds` reads the same rule for any subject.
  */
-export function sessionHeldOnAiWhere(sessionId: AnyPgColumn | SQL): SQL {
+export function sessionCurrentHoldWhere(
+  sessionId: AnyPgColumn | SQL,
+  status: AnyPgColumn | SQL,
+  holdWhere: (alias: string) => SQL
+): SQL {
   const subjectId = (a: string) =>
     drizzleSql.raw(
       `coalesce(${a}.transition->>'subjectId', ${a}.transition->>'entityId')`
@@ -37,21 +49,38 @@ export function sessionHeldOnAiWhere(sessionId: AnyPgColumn | SQL): SQL {
       `coalesce((${a}.transition->>'recordedAt')::timestamptz, ${a}.created_at)`
     );
   return drizzleSql`EXISTS (
+    SELECT 1 FROM lifecycle_transition_outbox ch
+     WHERE ${subjectType("ch")} = 'focus_session'
+       AND ${subjectId("ch")} = ${sessionId}::text
+       AND ch.transition->>'category' = 'paused'
+       AND ch.transition->>'to' = ${status}
+       AND ${holdWhere("ch")}
+       AND NOT EXISTS (
+         SELECT 1 FROM lifecycle_transition_outbox chn
+          WHERE ${subjectId("chn")} = ${subjectId("ch")}
+            AND ${subjectType("chn")} = ${subjectType("ch")}
+            AND (${recorded("chn")}, chn.created_at, chn.transition_id)
+              > (${recorded("ch")}, ch.created_at, ch.transition_id)
+       )
+  )`;
+}
+
+/**
+ * SQL: the session whose id is `sessionId` stands paused on a CURRENT hold
+ * that waits on AI: its `ref` is {@link AI_HOLD_REF}, or its `until.moves` is
+ * `ai:available` (a check gate's payer hold).
+ */
+export function sessionHeldOnAiWhere(sessionId: AnyPgColumn | SQL): SQL {
+  return drizzleSql`EXISTS (
     SELECT 1 FROM focus_sessions ahs
-      JOIN lifecycle_transition_outbox ah
-        ON ${subjectId("ah")} = ahs.id::text
-       AND ${subjectType("ah")} = 'focus_session'
      WHERE ahs.id = ${sessionId}
        AND ahs.status = 'paused'
-       AND ah.transition->>'category' = 'paused'
-       AND ah.transition->>'to' = ahs.status
-       AND ah.transition->'hold'->>'ref' = ${AI_HOLD_REF}
-       AND NOT EXISTS (
-         SELECT 1 FROM lifecycle_transition_outbox ahn
-          WHERE ${subjectId("ahn")} = ${subjectId("ah")}
-            AND ${subjectType("ahn")} = ${subjectType("ah")}
-            AND (${recorded("ahn")}, ahn.created_at, ahn.transition_id)
-              > (${recorded("ah")}, ah.created_at, ah.transition_id)
-       )
+       AND ${sessionCurrentHoldWhere(
+         drizzleSql.raw("ahs.id"),
+         drizzleSql.raw("ahs.status"),
+         (a) =>
+           drizzleSql`(${drizzleSql.raw(`${a}.transition->'hold'->>'ref'`)} = ${AI_HOLD_REF}
+             OR ${drizzleSql.raw(`${a}.transition->'hold'->'until'->>'moves'`)} = ${HOLD_AI_MOVES})`
+       )}
   )`;
 }

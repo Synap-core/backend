@@ -118,12 +118,26 @@ const AI_HOLD = {
   resumeTo: "active",
   since: new Date().toISOString(),
 };
-const OTHER_HOLD = { ...AI_HOLD, ref: "vendor reply" };
+const OTHER_HOLD = {
+  ...AI_HOLD,
+  ref: "vendor reply",
+  until: { date: "2099-01-01T00:00:00.000Z" },
+};
+/** A check gate whose AI judge could not run for a payer state (stage-gate `checkGatePause`). */
+const GATE_ON_AI = { ...AI_HOLD, ref: "check:review" };
+/** The same gate on a dated retry: not a wait on AI, the window applies. */
+const GATE_DATED = { ...OTHER_HOLD, ref: "check:review" };
 
-/** The three sessions: held on AI now, paused on another hold, AI hold no longer current. */
+/**
+ * The sessions: held on AI (a refused run's `ref: ai` hold, and a check
+ * gate's `ai:available` hold), paused on another hold (one of them a check
+ * gate on a date), and an AI hold that is no longer current.
+ */
 async function trio(): Promise<{
   onAi: string;
+  gateOnAi: string;
   onOther: string;
+  gateDated: string;
   wasOnAi: string;
 }> {
   const onAi = await session("paused");
@@ -156,7 +170,21 @@ async function trio(): Promise<{
     hold: OTHER_HOLD,
     hoursAgo: 31,
   });
-  return { onAi, onOther, wasOnAi };
+  const gateOnAi = await session("paused");
+  await move(gateOnAi, {
+    to: "paused",
+    category: "paused",
+    hold: GATE_ON_AI,
+    hoursAgo: 30,
+  });
+  const gateDated = await session("paused");
+  await move(gateDated, {
+    to: "paused",
+    category: "paused",
+    hold: GATE_DATED,
+    hoursAgo: 30,
+  });
+  return { onAi, gateOnAi, onOther, gateDated, wasOnAi };
 }
 
 const statusOf = async (table: string, id: string) =>
@@ -205,10 +233,12 @@ beforeEach(async () => {
 });
 
 describe("focus-session reaper: a session held on AI is not idle", () => {
-  it("never stales a quiet session held on AI; stales its twins on another hold or a hold no longer current", async () => {
-    const { onAi, onOther, wasOnAi } = await trio();
+  it("never stales a quiet session held on AI (a refused run's, a check gate's); stales its twins on another hold or a hold no longer current", async () => {
+    const { onAi, gateOnAi, onOther, gateDated, wasOnAi } = await trio();
     await handleFocusSessionReaper();
     expect(await statusOf("focus_sessions", onAi)).toBe("paused");
+    expect(await statusOf("focus_sessions", gateOnAi)).toBe("paused");
+    expect(await statusOf("focus_sessions", gateDated)).toBe("stale");
     expect(await statusOf("focus_sessions", onOther)).toBe("stale");
     expect(await statusOf("focus_sessions", wasOnAi)).toBe("stale");
   });
@@ -226,13 +256,17 @@ describe("playbook-run reaper: a run whose session is held on AI is not reaped",
   }
 
   it("leaves a Synap AI run held on AI running past every window; the twins fail", async () => {
-    const { onAi, onOther, wasOnAi } = await trio();
+    const { onAi, gateOnAi, onOther, gateDated, wasOnAi } = await trio();
     const held = await runOn(onAi);
+    const gated = await runOn(gateOnAi);
+    const dated = await runOn(gateDated);
     const other = await runOn(onOther);
     const was = await runOn(wasOnAi);
     await handlePlaybookRunReaper();
     expect(await statusOf("playbook_runs", held)).toBe("running");
     expect(closed).not.toContain(onAi);
+    expect(await statusOf("playbook_runs", gated)).toBe("running");
+    expect(await statusOf("playbook_runs", dated)).toBe("failed");
     expect(await statusOf("playbook_runs", other)).toBe("failed");
     expect(await statusOf("playbook_runs", was)).toBe("failed");
   });
