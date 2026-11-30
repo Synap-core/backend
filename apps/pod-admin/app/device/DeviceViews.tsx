@@ -38,7 +38,7 @@ import { useT } from "../../lib/i18n/locale-provider";
 import { deviceT, en, fr } from "./copy";
 import {
   AGENT_WRITE_MODE_CHOICES,
-  agentRoleSlug,
+  type AgentDuty,
 } from "@synap-core/types/agents";
 import {
   COMPUTER_NOUN,
@@ -176,11 +176,26 @@ export interface PendingViewProps {
    */
   actions?: DeviceAgentChoice[];
   onActions?: (v: DeviceAgentChoice[]) => void;
+  /**
+   * The ONE duty picker for an added agent's duty (`DutyPicker`, which reads
+   * the pod's duties). A slot, so this file stays props in, markup out: the
+   * flow passes the live picker, a test passes the view over a fixed list.
+   * Omitted: an added agent takes no duty here (General).
+   */
+  dutyPicker?: (p: DutyPickerSlotProps) => ReactNode;
   busy: "approve" | "deny" | null;
   error: string | null;
   onApprove: () => void;
   onDeny: () => void;
   ago: (iso: string) => string;
+}
+
+/** What a row hands the duty picker. */
+export interface DutyPickerSlotProps {
+  value: string | null;
+  onChange: (role: string | null, duty: AgentDuty | null) => void;
+  label: string;
+  isDisabled?: boolean;
 }
 
 const NEW = "__new__";
@@ -306,6 +321,7 @@ export function PendingView(p: PendingViewProps) {
             computerName={name}
             actions={actions}
             onActions={p.onActions!}
+            dutyPicker={p.dutyPicker}
             isDisabled={p.busy !== null}
             ago={p.ago}
           />
@@ -455,8 +471,9 @@ const modeLabel = (mode: AgentWriteMode | null | undefined) =>
 
 /**
  * 0395: the agents of the computer, one decision per row. What is already
- * there and stays as it is; then each agent asked for — add it (with a job),
- * reconnect ONE agent of the same engine and job, or leave it out.
+ * there and stays as it is; then each agent asked for — add it (with a
+ * duty, from the ONE picker), reconnect ONE agent of the same engine and
+ * duty, or leave it out.
  */
 function AgentRows({
   request: r,
@@ -464,6 +481,7 @@ function AgentRows({
   computerName,
   actions,
   onActions,
+  dutyPicker,
   isDisabled,
   ago,
 }: {
@@ -472,6 +490,7 @@ function AgentRows({
   computerName: string;
   actions: DeviceAgentChoice[];
   onActions: (v: DeviceAgentChoice[]) => void;
+  dutyPicker?: (p: DutyPickerSlotProps) => ReactNode;
   isDisabled: boolean;
   ago: (iso: string) => string;
 }) {
@@ -608,21 +627,30 @@ function AgentRows({
                   </RadioGroup>
                 )}
 
-                {a.action === "add" && (
-                  <Input
-                    size="sm"
-                    label="Job (optional)"
-                    placeholder="e.g. CRM worker"
-                    value={a.roleLabel ?? ""}
+                {a.action === "add" && dutyPicker
+                  ? dutyPicker({
+                      value: a.role ?? null,
+                      label: t("duty.label"),
+                      isDisabled,
+                      // D6: the duty suggests how the added agent's changes
+                      // land; it is shown below and the person confirms it.
+                      onChange: (role, duty) =>
+                        set(i, {
+                          role,
+                          roleLabel: duty?.label ?? null,
+                          writeMode: duty?.writeMode ?? undefined,
+                        }),
+                    })
+                  : null}
+
+                {a.action === "add" && a.writeMode && (
+                  <WriteModeChoice
+                    label={t("duty.writeMode", {
+                      agent: rowAgentDisplay(a, computerName, r.seat, showSeat),
+                    })}
+                    value={a.writeMode}
+                    onChange={(m) => set(i, { writeMode: m })}
                     isDisabled={isDisabled}
-                    maxLength={80}
-                    onValueChange={(v) => {
-                      const slug = agentRoleSlug(v);
-                      set(i, {
-                        role: slug || null,
-                        roleLabel: slug ? v : null,
-                      });
-                    }}
                   />
                 )}
 

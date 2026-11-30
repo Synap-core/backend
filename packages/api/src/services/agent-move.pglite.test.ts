@@ -71,6 +71,7 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { officialAgentDutiesSeedSql } from "../__tests__/agent-duties-seed.js";
 import { attachGrantsOrRevoke, liveGrantsOfKey } from "./key-grant.js";
 import { findOrCreateServiceAgentUser } from "./agent-identity-service.js";
 import { moveAgentToComputer, agentMoveTargets } from "./agent-move.js";
@@ -157,6 +158,7 @@ let ccKey: string;
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(officialAgentDutiesSeedSql());
   if (existsSync(MIGRATION)) {
     const index = readFileSync(MIGRATION, "utf8").match(
       /CREATE UNIQUE INDEX IF NOT EXISTS idx_users_service_agent_identity_unique[\s\S]*?;/
@@ -400,8 +402,8 @@ describe("a held place: a job is the way out", () => {
       holder: { agentUserId: OPEN_ON_MAC, name: "OpenCode" },
     });
     const message = res.ok ? "" : res.message;
-    expect(message).toContain("give one of them a job");
-    expect(message).toContain("a job keeps the same agent and key");
+    expect(message).toContain("give one of them a duty");
+    expect(message).toContain("a duty keeps the same agent and key");
     expect(message).toContain("does not free its place");
     expect(message).not.toMatch(/retire/i);
   });
@@ -411,14 +413,14 @@ describe("a held place: a job is the way out", () => {
       machineUserId: MAC,
       agentUserId: OPEN,
       door: { kind: "person", callerId: PERSON },
-      job: { role: "crm-worker", label: "CRM worker" },
+      job: { role: "crm-worker" },
     });
     expect(res).toMatchObject({
       ok: false,
       code: "TAKEN",
       holder: { agentUserId: OPEN_CRM_ON_MAC },
     });
-    expect(res.ok ? "" : res.message).toContain("already has this job");
+    expect(res.ok ? "" : res.message).toContain("already has this duty");
     expect(await jobOf(OPEN)).toEqual({
       host_user_id: null,
       agent_role: null,
@@ -446,12 +448,28 @@ describe("a held place: a job is the way out", () => {
     });
   });
 
-  it("its owner gives it a job and moves it in one write: the SAME agent", async () => {
+  it("a duty the pod does not list is refused, and nothing is written", async () => {
+    await expect(
+      moveAgentToComputer({
+        machineUserId: MAC,
+        agentUserId: OPEN,
+        door: { kind: "person", callerId: PERSON },
+        job: { role: "sound-mixer" },
+      })
+    ).rejects.toMatchObject({ reasonCode: "UNKNOWN_AGENT_DUTY" });
+    expect(await jobOf(OPEN)).toEqual({
+      host_user_id: null,
+      agent_role: null,
+      name: "OpenCode (old)",
+    });
+  });
+
+  it("its owner gives it a duty and moves it in one write: the SAME agent, its name kept", async () => {
     const res = await moveAgentToComputer({
       machineUserId: MAC,
       agentUserId: OPEN,
       door: { kind: "person", callerId: PERSON },
-      job: { role: "reviewer", label: "Reviewer" },
+      job: { role: "reviewer" },
     });
     expect(res).toMatchObject({
       ok: true,
@@ -460,11 +478,19 @@ describe("a held place: a job is the way out", () => {
       fromMachineUserId: null,
       moved: true,
     });
+    // A duty never renames the agent (founder, 30 Nov 2026).
     expect(await jobOf(OPEN)).toEqual({
       host_user_id: MAC,
       agent_role: "reviewer",
-      name: "Reviewer",
+      name: "OpenCode (old)",
     });
+    // Its skills ride with it, as its `duty` preset.
+    expect(
+      await q<{ skill_slugs: string[] }>(
+        `select skill_slugs from agent_configs where user_id = $1 and preset_key = 'duty'`,
+        [OPEN]
+      )
+    ).toEqual([{ skill_slugs: ["system/synap/reading", "system/synap/asks"] }]);
     // The holder is untouched.
     expect(await jobOf(OPEN_ON_MAC)).toEqual({
       host_user_id: MAC,

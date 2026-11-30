@@ -63,6 +63,7 @@ import {
   type HandoffAgent,
 } from "../agents-for-handoff.js";
 import { HAND_OFF_ACCEPT, route } from "../route.js";
+import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
 import { AGENT_PENDING_PROPOSAL_CAP } from "../../../utils/permission-check.js";
 
 const BASIC =
@@ -261,8 +262,40 @@ beforeAll(async () => {
     );
   }
 
+  // Duties (0469): one agent is the Reviewer; one holds a value the catalog
+  // no longer lists.
+  await h.client!.exec(officialAgentDutiesSeedSql());
+  await q(`update users set agent_role = 'reviewer' where id = $1`, [
+    ON_DEVBOX,
+  ]);
+  await q(`update users set agent_role = 'legacy-job' where id = $1`, [
+    ON_LABEL,
+  ]);
+
   roster = await readAgentsForHandoff(OWNER, { now: NOW });
 }, 120_000);
+
+describe("readAgentsForHandoff — each agent's duty (synap_list_agents)", () => {
+  it("names the duty from the catalog, so another agent can hand work to 'my reviewer'", () => {
+    expect(row(ON_DEVBOX).duty).toEqual({
+      slug: "reviewer",
+      label: "Reviewer",
+      sentence: "Reads others’ work and says what must change; never ships.",
+    });
+  });
+
+  it("shows a value the catalog does not list by its slug, never as General", () => {
+    expect(row(ON_LABEL).duty).toEqual({
+      slug: "legacy-job",
+      label: "legacy-job",
+      sentence: null,
+    });
+  });
+
+  it("General (no duty) is null", () => {
+    expect(row(PAUSED).duty).toBeNull();
+  });
+});
 
 afterAll(async () => {
   await h.client?.close();
