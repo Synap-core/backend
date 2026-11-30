@@ -265,6 +265,7 @@ export function createAccountRecoveryRouter(
         recoveryCode: anyCodes,
         email: deps.courierStatus() === "configured",
         cloud: trust === "sign_in_recovery" && cloudAvailable,
+        cloudSignIn: trust !== "off" && cloudAvailable,
       };
       // Optional, and never a reason to fail /doors: a broken resolver leaves
       // the field out, and clients fall back to the Kratos self-service redirect.

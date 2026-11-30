@@ -5,6 +5,8 @@
  * §6-§7): what this agent is FOR on its computer — its job and name, and,
  * for an agent made before seats, the OS user it runs as. Same agent, same
  * key: nothing is re-keyed (`agentUsers.setJob`, person-only, owner-only).
+ * Anchored `#job`: a move refused because this agent holds the place links
+ * here ("Or give <it> a job", `agent-move.tsx`).
  */
 
 import { Button, Input } from "@heroui/react";
@@ -46,7 +48,11 @@ export function AgentJob({
     (slug && label.trim() !== (name ?? "")) ||
     (seatEditable && osUser.trim() !== "");
   return (
-    <section className="flex flex-col gap-2.5" data-testid="agent-job">
+    <section
+      id="job"
+      className="flex scroll-mt-4 flex-col gap-2.5"
+      data-testid="agent-job"
+    >
       <h2 className="text-tiny font-medium uppercase tracking-wide text-foreground/65">
         {t("job.title", { computer: computerName })}
       </h2>

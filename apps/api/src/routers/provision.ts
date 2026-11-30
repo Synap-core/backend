@@ -1012,10 +1012,10 @@ provisionRouter.get("/status", async (c) => {
       // does. We only mirror SMTP_CONNECTION_URI here so the backend can report
       // whether the courier is wired to a real relay or the localhost catch-all.
       // - status="configured" → real SMTP host, mail should deliver
-      // - status="catchall"   → smtp://localhost:1025 default, mail goes nowhere
-      // - status="unknown"    → env var missing (older pod, env wasn't mirrored
-      //                          to the backend container — pod may still send
-      //                          mail correctly via Kratos, just can't self-report)
+      // - status="catchall"   → smtp://localhost:1025 default, mail goes nowhere;
+      //                          an unset/empty value too (compose gives Kratos
+      //                          that same default when it is unset)
+      // - status="unknown"    → a value we cannot parse
       courier: courierStatus(),
       // Auto-update setting (U3) + the engine's last outcome (U4). The CP's
       // health poll reads this to decide whether to push a release and to
