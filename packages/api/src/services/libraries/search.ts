@@ -22,7 +22,7 @@
  *     takes words only, no filters.
  *   - COMPUTER storage (P3, founder decision D4): the library's engine is a
  *     capability installed on the computer its `location` names
- *     (`devbox:/data/…`), and its READ recipe `library-search` (or the
+ *     (`studio-mac:/data/…`), and its READ recipe `library-search` (or the
  *     role's `searchVerb`) searches the files there and prints the rows. It
  *     runs through `computer.run_recipe`'s own gate (`executeCapability`,
  *     `suppressProposal`: a recipe that is not a trusted read is refused,
@@ -36,7 +36,7 @@
  *
  * Every row has ONE shape whatever the library: `key`, `title`, `kind`,
  * `values`, `why` (what matched), `score`, `location` (where the item is: a
- * pod link, a kept URL, or a computer path `devbox:/…`, never the bytes),
+ * pod link, a kept URL, or a computer path `studio-mac:/…`, never the bytes),
  * `itemId` when the item is a pod entity, `licence` when the library has one.
  * An item outside the pod becomes an entity only when it is used or rated
  * (D3); nothing here writes.
@@ -129,7 +129,7 @@ export interface LibraryResultRow {
   library: string;
   /**
    * Where the item is: `/open/<id>` for a pod entity, the URL it was kept
-   * from, or its path on the computer that holds it (`devbox:/data/…`).
+   * from, or its path on the computer that holds it (`studio-mac:/data/…`).
    */
   location: { open?: string; url?: string; path?: string };
   licence?: string;
@@ -466,7 +466,7 @@ export const LIBRARY_SEARCH_RECIPE = "library-search";
 /** Engines that are the pod's own: a computer library must name a capability instead. */
 const POD_ENGINES = new Set(["text", "structured"]);
 
-/** `devbox:/data/media-library/sfx/ocular` → the computer and the path on it. */
+/** `studio-mac:/data/media-library/sfx` → the computer and the path on it. */
 export function computerLocation(
   location: string | null
 ): { computer: string; path: string } | null {
@@ -760,7 +760,7 @@ async function searchComputerLibrary(
   if (!where) {
     return {
       searched: false,
-      reason: `"${lib.title}" is on a computer, but its location (${lib.location ?? "empty"}) does not say which: write it <computer>:/path (devbox:/data/media-library/sfx/ocular).`,
+      reason: `"${lib.title}" is on a computer, but its location (${lib.location ?? "empty"}) does not say which: write it <computer>:/path (studio-mac:/data/media-library/sfx).`,
     };
   }
   const recipe = lib.searchVerb ?? LIBRARY_SEARCH_RECIPE;
