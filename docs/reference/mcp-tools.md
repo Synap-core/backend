@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 135 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 137 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -63,6 +63,8 @@ The pod's MCP server lists 135 tools. A new agent key lists the `entry` tools; t
 | [`synap_promote_cell_to_renderer`](#synap_promote_cell_to_renderer)       | Promote cell to renderer          | build        | no        |
 | [`synap_create_surface`](#synap_create_surface)                           | Create a surface for an object    | build        | no        |
 | [`synap_attach_surface`](#synap_attach_surface)                           | Attach a surface to an object     | build        | no        |
+| [`synap_configure_site`](#synap_configure_site)                           | Create or change a project's site | build        | no        |
+| [`synap_get_site`](#synap_get_site)                                       | Read a project's site             | build        | yes       |
 | [`synap_propose_app_from_playbook`](#synap_propose_app_from_playbook)     | Propose a process's UI            | build        | no        |
 | [`synap_promote_session_to_playbook`](#synap_promote_session_to_playbook) | Save session as process           | sessions     | no        |
 | [`synap_list_playbooks`](#synap_list_playbooks)                           | List processes                    | build        | yes       |
@@ -1078,6 +1080,30 @@ Put an existing surface (a view, a bento, a document, an HTML artifact, a cell) 
 | `position`  | number  | no       | Optional order (0 first; default last).                                                                                                                                                                                                                                                                                                                   |
 | `reasoning` | string  | no       | Why you are making this write, in the person's words — shown to the human who reviews it. One line.                                                                                                                                                                                                                                                       |
 | `sessionId` | string  | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
+## synap_configure_site
+
+**Create or change a project's site** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+
+Create a project's site, or replace what it shows. A site is a DRAFT: nothing is on the public web until the person goes live from pod admin (only they mint its public address). Your call is ONE proposal the person approves; `proposed` is success, pass on `reviewUrl`. `config` lists the kinds the site shows, each by its profile slug: {"version": 1, "collections": {"essay": {}}}; a collection may set `pageSize`, `sort`, `slugField`, `publishWhen: {statuses: [...]}` and `sourceWorkspaceId` (the space that holds that kind's records, when it is not the project's home space). The project's own space is its home; a pod-wide project needs `homeWorkspaceId`. Configure REPLACES the config: read it with synap_get_site first and send the whole thing. Refused with the pod's own words when the space's exposure policy does not allow a site, the kind cannot be published, or you may not write there.
+
+| Parameter         | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| ----------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projectId`       | string | yes      | The project the site belongs to (full UUID).                                                                                                                                                                                                                                                                                                              |
+| `config`          | object | yes      | What the site shows: {"version": 1, "collections": {"<profile slug>": {pageSize?, sort?, slugField?, sourceWorkspaceId?, publishWhen?}}}. Strict: an unknown key is refused.                                                                                                                                                                              |
+| `homeWorkspaceId` | string | no       | Only for a pod-wide project (it has no space of its own): the space whose policy governs the site.                                                                                                                                                                                                                                                        |
+| `reasoning`       | string | no       | Why you are making this write, in the person's words — shown to the human who reviews it. One line.                                                                                                                                                                                                                                                       |
+| `sessionId`       | string | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
+## synap_get_site
+
+**Read a project's site** · Group: `build` · readOnlyHint: true · destructiveHint: false · openWorldHint: false
+
+A project's site as its owner sees it: its state (draft or published), whether it answers on the public web now (`live`), whether it has an address yet (`hasToken`, never the token), what it shows (`config`), the members per collection and one page of them. Returns `site: null` when the project has none. Use it before synap_configure_site (that call replaces the config) and to tell the person where their site stands.
+
+| Parameter   | Type   | Required | Description              |
+| ----------- | ------ | -------- | ------------------------ |
+| `projectId` | string | yes      | The project (full UUID). |
 
 ## synap_propose_app_from_playbook
 

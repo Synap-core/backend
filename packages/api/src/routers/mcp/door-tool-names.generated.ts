@@ -51,6 +51,10 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
     "pod-mcp": "synap_complete_session",
     "cp-connector": "pod__complete_session",
   },
+  synap_configure_site: {
+    "pod-mcp": "synap_configure_site",
+    "cp-connector": null,
+  },
   synap_continue_session: {
     "pod-mcp": "synap_continue_session",
     "cp-connector": null,
@@ -204,6 +208,7 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
     "pod-mcp": "synap_get_session",
     "cp-connector": "pod__get_session",
   },
+  synap_get_site: { "pod-mcp": "synap_get_site", "cp-connector": null },
   synap_get_thread_context: {
     "pod-mcp": "synap_get_thread_context",
     "cp-connector": "pod__get_thread_context",
