@@ -529,12 +529,12 @@ describe("what Renderers puts in the Display page's Needs attention strip", () =
   });
 
   it("leaves out a version the person undid, a hold already installed, and another bundle", () => {
-    expect(
-      keys({ status: ok(V1), updates: updates(hold("undone")) })
-    ).toEqual([]);
-    expect(
-      keys({ status: ok(V2), updates: updates(hold("kit", V2)) })
-    ).toEqual([]);
+    expect(keys({ status: ok(V1), updates: updates(hold("undone")) })).toEqual(
+      []
+    );
+    expect(keys({ status: ok(V2), updates: updates(hold("kit", V2)) })).toEqual(
+      []
+    );
     expect(
       keys({
         status: ok(V1),

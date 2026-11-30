@@ -48,7 +48,7 @@ describe("builtInCells", () => {
     const keys = builtInCells().map((c) => c.typeKey);
     expect(keys.length).toBeGreaterThan(10);
     expect(new Set(keys).size).toBe(keys.length);
-    const aliases = WIDGET_DEFINITIONS.filter((d) => d.aliasOf).map(
+    const aliases: string[] = WIDGET_DEFINITIONS.filter((d) => d.aliasOf).map(
       (d) => d.key
     );
     expect(aliases.length).toBeGreaterThan(0);
@@ -119,7 +119,11 @@ describe("cellRows", () => {
       custom: [],
       usage: usageOk([], [{ source: "views" }]),
     });
-    expect(rows[0]?.usage).toEqual({ kind: "counted", uses: [], partial: true });
+    expect(rows[0]?.usage).toEqual({
+      kind: "counted",
+      uses: [],
+      partial: true,
+    });
   });
 
   it("never says 'not used' when the usage read failed or is loading", () => {
@@ -133,7 +137,11 @@ describe("cellRows", () => {
 describe("cellsListState: a failed read is never shown as an empty list", () => {
   it("filtered to custom cells, a failed custom read is the list's error", () => {
     expect(
-      cellsListState({ customFailed: true, usageFailed: true, origin: "custom" })
+      cellsListState({
+        customFailed: true,
+        usageFailed: true,
+        origin: "custom",
+      })
     ).toEqual({ listError: true, customLine: false, usageLine: false });
   });
 

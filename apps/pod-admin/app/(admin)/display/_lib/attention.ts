@@ -46,6 +46,8 @@ export function attentionStrip(
   if (items.length === 0) return null;
   return items
     .map((item, i) => ({ item, i }))
-    .sort((a, b) => TONE_ORDER[a.item.tone] - TONE_ORDER[b.item.tone] || a.i - b.i)
+    .sort(
+      (a, b) => TONE_ORDER[a.item.tone] - TONE_ORDER[b.item.tone] || a.i - b.i
+    )
     .map(({ item }) => item);
 }

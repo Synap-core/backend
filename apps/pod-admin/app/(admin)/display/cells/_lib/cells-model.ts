@@ -53,8 +53,7 @@ export interface CustomCellMeta {
 
 /** Where a cell is used: counted, unknown (read failed or loading), or a floor. */
 export type CellUsage =
-  | { kind: "counted"; uses: CellUse[]; partial: boolean }
-  | { kind: "unknown" };
+  { kind: "counted"; uses: CellUse[]; partial: boolean } | { kind: "unknown" };
 
 export interface CellRow {
   /** Unique in the list: `<origin>:<key>` (a custom key may reuse a built-in's). */

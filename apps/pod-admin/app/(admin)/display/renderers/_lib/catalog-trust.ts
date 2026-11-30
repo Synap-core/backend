@@ -49,10 +49,14 @@ export interface CatalogTrustView {
   trust: CatalogTrust | null;
   mark: { kind: StatusKind; label: CatalogTrustLabel } | null;
   /** The key's fingerprint (Signed), else the pod's own sentence. */
-  line: { key: "trust.signed.line"; fingerprint: string } | { text: string } | null;
+  line:
+    { key: "trust.signed.line"; fingerprint: string } | { text: string } | null;
 }
 
-const MARK: Record<CatalogTrust, { kind: StatusKind; label: CatalogTrustLabel }> = {
+const MARK: Record<
+  CatalogTrust,
+  { kind: StatusKind; label: CatalogTrustLabel }
+> = {
   signed: { kind: "healthy", label: "trust.signed" },
   unsigned: { kind: "unknown", label: "trust.unsigned" },
   held: { kind: "down", label: "trust.held" },

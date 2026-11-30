@@ -17,18 +17,14 @@ import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { errorDetail } from "../../../_lib/copy-button";
 import { ConfirmModal } from "../../components/confirm-modal";
-import {
-  FilterChip,
-  ListCard,
-  ListToolbar,
-} from "../../components/list-page";
+import { FilterChip, ListCard, ListToolbar } from "../../components/list-page";
 import { filterBySearch } from "../../components/list-search";
-import { ListSearch, useDebouncedQuery } from "../../components/list-search-box";
-import { PageSkeleton } from "../../components/page-header";
 import {
-  ResourceRow,
-  ResourceRowError,
-} from "../../components/resource-row";
+  ListSearch,
+  useDebouncedQuery,
+} from "../../components/list-search-box";
+import { PageSkeleton } from "../../components/page-header";
+import { ResourceRow, ResourceRowError } from "../../components/resource-row";
 import { CATALOGS } from "./_lib/copy";
 import {
   builtInCells,
@@ -228,7 +224,9 @@ function CellsInner() {
               primary={row.name}
               secondary={[
                 t(`cells.origin.${row.origin}`),
-                ...(row.origin === "custom" ? [spaceName(row.workspaceId)] : []),
+                ...(row.origin === "custom"
+                  ? [spaceName(row.workspaceId)]
+                  : []),
                 usageWords(row),
               ]
                 .filter((s): s is string => !!s)

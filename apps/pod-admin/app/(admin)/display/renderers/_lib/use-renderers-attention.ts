@@ -47,11 +47,11 @@ export function useRenderersAttention(): AttentionItem[] {
     );
   return renderersAttention({ status: statusRead, updates }).map(
     (a): AttentionItem => ({
-    key: a.key,
-    tab: "renderers",
-    tone: a.tone,
-    text: say(a.line),
-    mark: say(a.mark),
+      key: a.key,
+      tab: "renderers",
+      tone: a.tone,
+      text: say(a.line),
+      mark: say(a.mark),
     })
   );
 }

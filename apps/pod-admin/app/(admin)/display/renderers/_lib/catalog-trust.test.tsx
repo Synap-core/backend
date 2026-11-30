@@ -77,7 +77,8 @@ describe("catalogTrustView", () => {
   });
 
   it("invents no mark for any other sentence (report mode, a failed check)", () => {
-    const report = "Synap's catalog couldn't be checked. This pod only reports the check for now, so installs still work.";
+    const report =
+      "Synap's catalog couldn't be checked. This pod only reports the check for now, so installs still work.";
     const v = catalogTrustView([official({ message: report })]);
     expect(v?.trust).toBeNull();
     expect(v?.mark).toBeNull();

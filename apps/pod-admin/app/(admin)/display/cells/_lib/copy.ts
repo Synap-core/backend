@@ -36,7 +36,8 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "cells.title": "Cellules",
-  "cells.hint": "Ce qui dessine chaque bloc d’un tableau, d’une vue ou d’une page",
+  "cells.hint":
+    "Ce qui dessine chaque bloc d’un tableau, d’une vue ou d’une page",
   "cells.search": "Rechercher une cellule",
   "cells.filter.origin": "Origine",
   "cells.filter.anyOrigin": "Toute origine",

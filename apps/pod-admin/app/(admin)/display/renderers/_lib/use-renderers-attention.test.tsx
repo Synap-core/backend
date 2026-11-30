@@ -7,7 +7,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-type Q = { isLoading?: boolean; isError?: boolean; error?: unknown; data?: unknown };
+type Q = {
+  isLoading?: boolean;
+  isError?: boolean;
+  error?: unknown;
+  data?: unknown;
+};
 const reads: { status: Q; updates: Q } = { status: {}, updates: {} };
 
 vi.mock("../../../../../lib/trpc", () => ({
