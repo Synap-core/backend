@@ -157,6 +157,13 @@ function ddlFor(table: PgTable): string {
     }
     return `"${c.name}" ${type}${pk}${def}`;
   });
+  // A composite primary key (profile_properties): the seeder's upsert names it
+  // as its ON CONFLICT target, which Postgres refuses without the constraint.
+  const composite = cfg.primaryKeys[0];
+  if (composite)
+    cols.push(
+      `primary key (${composite.columns.map((c) => `"${c.name}"`).join(", ")})`
+    );
   return `create table "${cfg.name}" (${cols.join(", ")});`;
 }
 
