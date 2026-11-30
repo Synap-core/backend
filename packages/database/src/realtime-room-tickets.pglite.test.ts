@@ -210,7 +210,11 @@ describe("0470 a ticket's holder: a key or a session's cell", () => {
   });
 
   it("mint refuses no holder, or both, before writing", async () => {
-    const base = { userId: "person-1", documentId: DOC, access: "read" } as const;
+    const base = {
+      userId: "person-1",
+      documentId: DOC,
+      access: "read",
+    } as const;
     await expect(mintRoomTicket(db, base as never)).rejects.toThrow(
       /exactly one/
     );

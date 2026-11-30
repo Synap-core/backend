@@ -71,10 +71,7 @@ import { realtimeRouter } from "./realtime.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0470 = readFileSync(
-  resolve(
-    HERE,
-    "../../../database/migrations/0470_session_room_tickets.sql"
-  ),
+  resolve(HERE, "../../../database/migrations/0470_session_room_tickets.sql"),
   "utf8"
 );
 

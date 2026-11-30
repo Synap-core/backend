@@ -239,8 +239,7 @@ export interface SessionRoomTicketRequest {
 }
 
 export type SessionRoomTicketResult =
-  | RoomTicketResult
-  | { ok: false; reason: "cell_undeclared" };
+  RoomTicketResult | { ok: false; reason: "cell_undeclared" };
 
 /**
  * A ticket for a signed-in session's host to relay ONE document's live room

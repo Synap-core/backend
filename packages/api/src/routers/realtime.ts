@@ -28,6 +28,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import { router, protectedProcedure } from "../trpc.js";
+import { requireUserId } from "../utils/user-scoped.js";
 import {
   userRateLimitMiddleware,
   type UserRateLimit,
@@ -83,7 +84,7 @@ export const realtimeRouter = router({
         );
       }
       const out = await issueSessionRoomTicket({
-        userId: ctx.userId,
+        userId: requireUserId(ctx.userId),
         documentId: input.documentId,
         forCell: input.forCell,
         access: input.access,
