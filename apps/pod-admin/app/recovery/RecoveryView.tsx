@@ -48,6 +48,7 @@ import {
   recoveryApi,
   recoveryCallDetail,
   redeemFailureMessage,
+  onlyCloudSignIn,
   visibleDoors,
   type RecoveryDoorKind,
 } from "../../lib/account-recovery";
@@ -283,7 +284,7 @@ function RecoveryHub() {
   }
 
   const doors = visibleDoors(state.doors);
-  if (doors.length === 0) {
+  if (doors.length === 0 || onlyCloudSignIn(state.doors)) {
     return (
       <NoDoors
         cloudSignIn={state.doors.cloudSignIn === true}
