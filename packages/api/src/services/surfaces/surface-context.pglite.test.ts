@@ -12,7 +12,9 @@
  *   - the project S itself: the same brand;
  *   - an entity in no project: a context with `brand: null`, not a failure;
  *   - an entity filed into a project with no brand: `brand: null`;
- *   - an entity the viewer cannot read: no context at all.
+ *   - an entity the viewer cannot read: no context at all;
+ *   - a project spanning several spaces: `workspaceIds` names its home and
+ *     the spaces it uses that the viewer sees, never one it does not.
  */
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -224,6 +226,7 @@ describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
       filters: {},
       locale: "fr",
       theme: "light",
+      workspaceIds: [CONTENT_SPACE],
     });
     expect(brand).not.toBe(null);
     expect(brand!.css).toContain("--synap-primary:#B67A38");
@@ -268,6 +271,7 @@ describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
         brand: null,
         locale: "en",
         theme: "dark",
+        workspaceIds: [CONTENT_SPACE],
       },
     });
   });
@@ -291,6 +295,44 @@ describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
     expect(result.ok && result.context.brand?.css).toContain(
       "--synap-primary:#B67A38"
     );
+  });
+
+  it("a project names every space it spans that the viewer sees: its home first, then the spaces it uses", async () => {
+    const MAP = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Space map')`,
+      [MAP, USER, CONTENT_SPACE]
+    );
+    // It uses a space the viewer is not in, the Brand space and (redundantly)
+    // its own home, which is named once.
+    for (const [ws, age] of [
+      [HIDDEN_SPACE, "3 minutes"],
+      [BRAND_SPACE, "2 minutes"],
+      [CONTENT_SPACE, "1 minute"],
+    ] as const) {
+      await q(
+        `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type, created_at)
+         values ($1,'project',$2,'workspace',$4,'uses', now() - $3::interval)`,
+        [ws, MAP, age, ws]
+      );
+    }
+    const result = await resolveSurfaceContext({
+      userId: USER,
+      anchor: { kind: "project", id: MAP },
+    });
+    expect(result.ok && result.context.workspaceId).toBe(CONTENT_SPACE);
+    expect(result.ok && result.context.workspaceIds).toEqual([
+      CONTENT_SPACE,
+      BRAND_SPACE,
+    ]);
+    // Any other anchor names its one space.
+    const entityResult = await resolveSurfaceContext({
+      userId: USER,
+      anchor: { kind: "entity", id: LOOSE },
+    });
+    expect(entityResult.ok && entityResult.context.workspaceIds).toEqual([
+      CONTENT_SPACE,
+    ]);
   });
 
   it("an object the viewer cannot read has no context", async () => {

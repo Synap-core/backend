@@ -7478,6 +7478,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"automationId",
 		"limit"
 	];
+	readonly "capabilities.list": readonly [
+		"limit"
+	];
+	readonly "connections.list": readonly [
+	];
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
@@ -7689,6 +7694,16 @@ export interface SurfaceContext {
 	/** The language the host speaks (`@synap-core/types/i18n` `Locale`). */
 	locale: string;
 	theme: "dark" | "light";
+	/**
+	 * Every space the frame draws (frame contract 7): for a project anchor, the
+	 * project's home space and the spaces it uses that the viewer sees (home
+	 * first, then the spaces it uses, oldest first); for any other anchor its
+	 * one space (`[workspaceId]`), or none. A cell on a project reads across
+	 * them by naming the project as its lens (`CELL_BRIDGE_PROJECT_SPACE_OPS`).
+	 * Optional for hosts that build a context themselves; the pod always sends
+	 * it and `parseSurfaceContext` always fills it.
+	 */
+	workspaceIds?: string[];
 }
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
@@ -63660,6 +63675,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				op: string;
 				params?: Record<string, unknown> | undefined;
+				projectId?: string | null | undefined;
 				surface: {
 					kind: "cell";
 					typeKey: string;
