@@ -81,6 +81,8 @@ export const TOOL_GROUPS = {
     "synap_resolve_identity",
     "synap_list_profiles",
     "synap_find",
+    // Search INSIDE a library (Libraries design b6ad886c, P2): a read.
+    "synap_search_library",
     "synap_get_channel",
     "synap_diagnose",
     "synap_template_health",
@@ -283,6 +285,8 @@ const SKILL_STEM_GROUPS: Readonly<Record<string, readonly ToolGroup[]>> = {
   "escalation-ladder": ["capabilities", "schema"],
   showing: ["build"],
   "document-embeds": ["build", "data"],
+  // The libraries skill teaches find's libraries catalog and search_library.
+  libraries: ["read"],
 };
 
 /**

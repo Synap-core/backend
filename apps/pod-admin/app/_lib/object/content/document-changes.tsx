@@ -67,7 +67,10 @@ function Words({ words }: { words: readonly WordSegment[] }) {
             {w.text}
           </del>
         ) : (
-          <ins key={i} className="rounded-sm bg-status-healthy/20 no-underline">
+          <ins
+            key={i}
+            className="rounded-sm bg-status-healthy/20 underline decoration-status-healthy decoration-2 underline-offset-2"
+          >
             <span className="sr-only">Added: </span>
             {w.text}
           </ins>
@@ -85,18 +88,50 @@ function Prose({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * The gutter glyph of a changed block: "+" added, "−" removed, "✎" rewritten.
+ * A mark is never colour alone (design fe9803a4 §2.5); the words a screen
+ * reader hears are the block's own sr-only text, so the glyph is hidden.
+ */
+function Gutter({ mark }: { mark: "add" | "del" | "change" }) {
+  return (
+    <span
+      aria-hidden
+      data-change-gutter={mark}
+      className={`w-3 shrink-0 select-none text-center font-mono text-[13px] leading-relaxed ${
+        mark === "add"
+          ? "text-status-healthy"
+          : mark === "del"
+            ? "text-status-down"
+            : "text-warning"
+      }`}
+    >
+      {mark === "add" ? "+" : mark === "del" ? "−" : "✎"}
+    </span>
+  );
+}
+
 /** One block, added or removed, rendered. */
 function Block({ tone, text }: { tone: "add" | "del"; text: string }) {
   return (
     <div
-      className={`min-w-0 rounded-r-md py-1.5 pl-3 pr-2 ${
-        tone === "add"
-          ? ADD_TONE
-          : `${DEL_TONE} text-foreground/65 line-through decoration-status-down/50`
+      className={`flex min-w-0 gap-1.5 rounded-r-md py-1.5 pl-1.5 pr-2 ${
+        tone === "add" ? ADD_TONE : DEL_TONE
       }`}
     >
-      <span className="sr-only">{tone === "add" ? "Added:" : "Removed:"}</span>
-      <Markdown text={text} />
+      <Gutter mark={tone} />
+      <div
+        className={`min-w-0 flex-1 ${
+          tone === "add"
+            ? ""
+            : "text-foreground/65 line-through decoration-status-down/50"
+        }`}
+      >
+        <span className="sr-only">
+          {tone === "add" ? "Added:" : "Removed:"}
+        </span>
+        <Markdown text={text} />
+      </div>
     </div>
   );
 }
@@ -117,10 +152,13 @@ function ChangeInline({
 }) {
   if (line.words) {
     return (
-      <div className="min-w-0 rounded-r-md border-l-2 border-warning bg-warning/[0.05] py-1.5 pl-3 pr-2">
-        <Prose>
-          <Words words={line.words} />
-        </Prose>
+      <div className="flex min-w-0 gap-1.5 rounded-r-md border-l-2 border-warning bg-warning/[0.05] py-1.5 pl-1.5 pr-2">
+        <Gutter mark="change" />
+        <div className="min-w-0 flex-1">
+          <Prose>
+            <Words words={line.words} />
+          </Prose>
+        </div>
       </div>
     );
   }

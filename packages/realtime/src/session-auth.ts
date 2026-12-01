@@ -13,8 +13,10 @@
  * and NEVER sent to Kratos. No other credential is accepted here — API keys
  * have their own socket door (`api-key-auth.ts`, service accounts only).
  *
- * On `/yjs` only (`{ roomTicket: true }`), `token` may be a pod app's ROOM
- * TICKET (`synap_rt_…`, 0438, minted by `POST /api/hub/realtime/room-ticket`):
+ * On `/yjs` only (`{ roomTicket: true }`), `token` may be a ROOM TICKET
+ * (`synap_rt_…`, 0438, minted for a pod app by `POST
+ * /api/hub/realtime/room-ticket`, or for pod admin's session by tRPC
+ * `realtime.roomTicket`, 0470):
  * its person is read here WITHOUT consuming it, because the handshake does
  * not know the room; the room gate then claims it, once, for its one document
  * (`yjs-server.ts`). Everywhere else (`/presence`, its sweep) a ticket is

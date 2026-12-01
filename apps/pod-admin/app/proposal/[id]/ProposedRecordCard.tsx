@@ -21,8 +21,9 @@ import { MediaView } from "../../_lib/media/media-view";
 import { TextDiff } from "../../_lib/object/content/document-changes";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { HtmlPagePreview } from "../../_lib/object/content/html-preview";
-import { ProposedDocumentBody } from "./ProposedDocumentBody";
+import { LandedDocument, ProposedDocumentBody } from "./ProposedDocumentBody";
 import { proposalPageT } from "./copy";
+import { textIsObject } from "./document-layer-model";
 import type { PartEdge } from "./composite-parts-model";
 import type { RecordGroup } from "./record-groups";
 import {
@@ -276,8 +277,14 @@ export function ProposedRecordCard({
   media,
   mediaAlt,
   inline = false,
+  landedDocumentId = null,
   children,
 }: {
+  /**
+   * The document this create made, once it applied: its body is then read
+   * as it is NOW (`LandedDocument`), not as it was proposed.
+   */
+  landedDocumentId?: string | null;
   record: ProposedRecord;
   /**
    * The record IS the proposal's one object: drawn on the page's own surface,
@@ -301,6 +308,21 @@ export function ProposedRecordCard({
   const hidden = record.fields.length - fields.length;
   const KindIcon = record.kind ? kindIcon(record.kind) : null;
   const title = record.title ?? "Untitled";
+  /* A rule's or a skill's text IS the object (slice 1b): it leads, whole,
+     with no field label over it; its other fields follow. */
+  const textLeads = textIsObject(record.kind);
+  const text =
+    record.bodyChange !== undefined ? (
+      <div data-object-text="change" className="min-w-0">
+        <TextDiff change={record.bodyChange} />
+      </div>
+    ) : record.body !== undefined ? (
+      landedDocumentId ? (
+        <LandedDocument documentId={landedDocumentId} approved={record.body} />
+      ) : (
+        <ProposedDocumentBody content={record.body} defaultOpen={textLeads} />
+      )
+    ) : null;
 
   return (
     <section
@@ -343,6 +365,7 @@ export function ProposedRecordCard({
           size="thumb"
         />
       )}
+      {textLeads && text}
       {fields.length > 0 && (
         <dl className={RECORD_GRID_CLASS}>
           {fields.map((field) => (
@@ -350,9 +373,7 @@ export function ProposedRecordCard({
           ))}
         </dl>
       )}
-      {record.body !== undefined && (
-        <ProposedDocumentBody content={record.body} />
-      )}
+      {!textLeads && text}
       {hidden > 0 && (
         <Button
           size="sm"

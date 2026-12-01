@@ -62,9 +62,11 @@ import {
   reviewRows,
   type ReviewRow,
 } from "../../../(admin)/review/_lib/review-rows";
-import { proposalHeading } from "../../../proposal/[id]/proposal-heading";
+import {
+  proposalHeading,
+  proposalSubjectKind,
+} from "@synap-core/types/proposals/readings";
 import { proposalRequester } from "@synap-core/types/proposals";
-import { proposalSubjectKind } from "../../../proposal/[id]/proposal-subject-kind";
 import { objectPage } from "../content/markdown-model";
 import { kindIcon, kindLabel } from "../kind-icon";
 import { OpenInAppLink } from "../open-in-app-link";

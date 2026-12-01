@@ -24,6 +24,8 @@ export interface DisplayTab {
 }
 
 export const DISPLAY_TABS = [
+  { key: "views", label: "tab.views" },
+  { key: "pages", label: "tab.pages" },
   { key: "kinds", label: "tab.kinds" },
   { key: "surfaces", label: "tab.surfaces" },
   { key: "cells", label: "tab.cells" },

@@ -14,7 +14,7 @@ import {
 import { initials } from "../../_lib/object/provenance-chips";
 import { proposalPageT } from "./copy";
 import { proposedRecord } from "./proposal-record-model";
-import { proposalSubjectKind } from "./proposal-subject-kind";
+import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import { openWidth } from "../../open/open-shell";
 import { consoleWidth } from "../../_lib/object/views/object-frame";
 

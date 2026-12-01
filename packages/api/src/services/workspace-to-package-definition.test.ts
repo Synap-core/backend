@@ -135,7 +135,6 @@ describe("workspaceToPackageDefinition — captures automations + playbooks", ()
         executor: "is-agent",
         inputStrategy: { kind: "none" },
         channelSpec: {},
-        schedule: null,
         subjectProfile: { profileSlug: "client" },
         status: "active",
       },

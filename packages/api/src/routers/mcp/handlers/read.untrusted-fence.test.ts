@@ -154,7 +154,7 @@ describe("synap_ask", () => {
     };
     const out = await askAnswer();
     expect(out.answer).toMatch(FENCE);
-    expect(out.answer).toContain("kept in the Library");
+    expect(out.answer).toContain("kept in the Personal library");
   });
 
   it("returns an answer built only from pod records as written", async () => {

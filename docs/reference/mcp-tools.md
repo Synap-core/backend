@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 135 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 136 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -72,7 +72,7 @@ The pod's MCP server lists 135 tools. A new agent key lists the `entry` tools; t
 | [`synap_governance`](#synap_governance)                                   | Get governance policy             | governance   | yes       |
 | [`synap_set_workspace_focus`](#synap_set_workspace_focus)                 | Set space focus                   | spaces       | no        |
 | [`synap_set_project_focus`](#synap_set_project_focus)                     | Set project focus                 | spaces       | no        |
-| [`synap_organize_library`](#synap_organize_library)                       | Organize Library                  | data         | no        |
+| [`synap_organize_library`](#synap_organize_library)                       | Organize Personal library         | data         | no        |
 | [`synap_capture`](#synap_capture)                                         | Capture                           | entry        | no        |
 | [`synap_create_workspace`](#synap_create_workspace)                       | Create space                      | spaces       | no        |
 | [`synap_declare_workspace_source`](#synap_declare_workspace_source)       | Declare space source edge         | spaces       | no        |
@@ -124,6 +124,7 @@ The pod's MCP server lists 135 tools. A new agent key lists the `entry` tools; t
 | [`synap_reject_proposal`](#synap_reject_proposal)                         | Reject proposal                   | governance   | no        |
 | [`synap_request_deploy_approval`](#synap_request_deploy_approval)         | Request deploy approval           | governance   | no        |
 | [`synap_find`](#synap_find)                                               | Find what can do this             | read         | yes       |
+| [`synap_search_library`](#synap_search_library)                           | Search a library                  | read         | yes       |
 | [`synap_list_capabilities`](#synap_list_capabilities)                     | List tools                        | capabilities | yes       |
 | [`synap_list_installations`](#synap_list_installations)                   | List installations                | capabilities | yes       |
 | [`synap_request_access`](#synap_request_access)                           | Request access                    | governance   | no        |
@@ -146,7 +147,7 @@ The pod's MCP server lists 135 tools. A new agent key lists the `entry` tools; t
 
 **Ask the pod** · Group: `entry` · readOnlyHint: true · openWorldHint: false
 
-THE recall door, for what you cannot already name (it asks the POD; to ask the PERSON, use synap_ask_person). Ask the user's Synap pod anything in natural language — it routes across all knowledge substrates (entities/notes/tasks, how-to runbooks, remembered facts/preferences, and the links/files the user kept in their Library — found by what was read from them) and returns ONE provenance-tagged answer saying which substrate answered. COST: an answer (detail full or brief, the default) runs a model and spends this key's AI budget, far smaller than its read budget; detail:'sources' runs no model and is a plain read. READ DIRECTLY WHEN YOU CAN: you have the id → synap_get_entity / synap_get_document / synap_get_session; you know the kind → synap_get_entities; you want what links to it → synap_get_graph; your open work → synap_orient. Never ask for something one of those returns. Ask when you do not know where the data is, before a non-trivial task or a question about the user's life, work, projects or preferences (the pod is their source of truth, prefer it over your assumptions), and before creating anything, to check what already exists (detail:'sources' is enough for that).
+THE recall door, for what you cannot already name (it asks the POD; to ask the PERSON, use synap_ask_person). Ask the user's Synap pod anything in natural language — it routes across all knowledge substrates (entities/notes/tasks, how-to runbooks, remembered facts/preferences, and the links/files the user kept in their Personal library — found by what was read from them; other libraries are pointed to in `libraries`, searched with synap_search_library) and returns ONE provenance-tagged answer saying which substrate answered. COST: an answer (detail full or brief, the default) runs a model and spends this key's AI budget, far smaller than its read budget; detail:'sources' runs no model and is a plain read. READ DIRECTLY WHEN YOU CAN: you have the id → synap_get_entity / synap_get_document / synap_get_session; you know the kind → synap_get_entities; you want what links to it → synap_get_graph; your open work → synap_orient. Never ask for something one of those returns. Ask when you do not know where the data is, before a non-trivial task or a question about the user's life, work, projects or preferences (the pod is their source of truth, prefer it over your assumptions), and before creating anything, to check what already exists (detail:'sources' is enough for that).
 
 | Parameter     | Type    | Required | Description                                                                                                                                                                                                                                                                                                                                                                |
 | ------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1231,9 +1232,9 @@ DECLARE which project you are working on, so writes that don't pin their own pro
 
 ## synap_organize_library
 
-**Organize Library** · Group: `data` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+**Organize Personal library** · Group: `data` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
 
-Propose how to ORGANISE the person's Library (the links, files and notes they kept) — never add to it: your own words, links and files go to synap_capture. Without `ops`: returns the Library's groups (id, name, note, item counts) so you can name one. With `ops`: files ONE proposal for the person's review — always a proposal for an agent, `proposed` is success (surface reviewUrl); nothing changes until they approve, then it applies exactly as if they had done it. Ops: group.create {name, note?, itemIds?} · group.items {groupId, add?, remove?} (existing items) · group.update {groupId, name?, note?, workspaceId?: the space Build files into, null clears} · group.build {groupId} (approval runs Build, whose result is reviewed again). Item ids come from synap_ask (its Library hits carry their id). An id that is not in this Library is refused.
+Propose how to ORGANISE the person's Personal library (the links, files and notes they kept) — never add to it: your own words, links and files go to synap_capture. Without `ops`: returns its groups (id, name, note, item counts) so you can name one. With `ops`: files ONE proposal for the person's review — always a proposal for an agent, `proposed` is success (surface reviewUrl); nothing changes until they approve, then it applies exactly as if they had done it. Ops: group.create {name, note?, itemIds?} · group.items {groupId, add?, remove?} (existing items) · group.update {groupId, name?, note?, workspaceId?: the space Build files into, null clears} · group.build {groupId} (approval runs Build, whose result is reviewed again). Item ids come from synap_ask (its library hits carry their id). An id that is not in this Personal library is refused.
 
 | Parameter   | Type          | Required | Description                                                                                                                                                                                                                                                                                                                                               |
 | ----------- | ------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2034,7 +2035,7 @@ Ask the person to approve shipping ONE verified commit — the dev loop's deploy
 
 **Find what can do this** · Group: `read` · readOnlyHint: true · openWorldHint: false
 
-What can do this, what already says how, and where does it belong? ONE call searches runnable verbs (with argument schemas), the intent axis, playbooks, spaces (with the kinds to write there) and every object you can open by its words: skills and rules (`ref` for synap_load_skill), automations, sessions, goals, projects, views, documents, entities (by title). Each object row has an `open` link. An absent block was not searched; `matches: []` = searched, nothing fit; `error` = that read failed. Matching is lexical, so a miss is never proof of absence: read `coverage`, and `noConfidentMatch` for the escalation ladder. Run a hit with synap_run_capability (verbId) or synap_run_playbook (playbook id).
+What can do this, what already says how, and where does it belong? ONE call searches runnable verbs (with argument schemas), the intent axis, playbooks, spaces (with the kinds to write there), libraries (each with its door) and every object you can open by its words: skills and rules (`ref` for synap_load_skill), automations, sessions, goals, projects, views, documents, entities (by title). Each object row has an `open` link. An absent block was not searched; `matches: []` = searched, nothing fit; `error` = that read failed. Matching is lexical, so a miss is never proof of absence: read `coverage`, and `noConfidentMatch` for the escalation ladder. Run a hit with synap_run_capability (verbId) or synap_run_playbook (playbook id).
 
 | Parameter     | Type        | Required | Description                                                                                                                      |
 | ------------- | ----------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -2043,6 +2044,20 @@ What can do this, what already says how, and where does it belong? ONE call sear
 | `catalogs`    | array<enum> | no       | Which catalogs to search. Omit for all. A catalog you leave out is ABSENT from the result, not empty.                            |
 | `limit`       | number      | no       | Max matches per catalog (default 5).                                                                                             |
 | `explain`     | boolean     | no       | Add `scoring` (what the numbers mean).                                                                                           |
+
+## synap_search_library
+
+**Search a library** · Group: `read` · readOnlyHint: true · openWorldHint: false
+
+Search INSIDE a library: items of one kind (sounds, snippets, brand assets…) held by an entity wearing the library role, or the Personal library (what the person kept: library "personal"). Find libraries with synap_find (catalog libraries); synap_ask points to them but never searches inside. Read the card of a library (synap_get_entity) for its counts, fields and gaps. `query` matches words and meaning; `filters` are typed conditions on the fields of the item kind, and a wrong field is refused with `validFields`. Rows: key, itemId, title, kind, values, why (what matched), score, location. A library stored on a computer or a provider comes back with searched:false and why. Read-only.
+
+| Parameter | Type          | Required | Description                                                                                                                                                                                 |
+| --------- | ------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `library` | string        | no       | The id of the library (a synap_find libraries row), or "personal" for the Personal library.                                                                                                 |
+| `kind`    | string        | no       | Instead of library: search every library whose items are this kind (a profile slug).                                                                                                        |
+| `query`   | string        | no       | What you look for, in words. Omit for a filter-only search (newest first).                                                                                                                  |
+| `filters` | array<object> | no       | Filters {field, operator, value}, ANDed, max 10: the item kind's fields (bare name ok) or title\|status\|createdAt\|updatedAt. The synap_get_entities grammar. Not on the Personal library. |
+| `limit`   | number        | no       | Rows, 1-50 (default 10).                                                                                                                                                                    |
 
 ## synap_list_capabilities
 

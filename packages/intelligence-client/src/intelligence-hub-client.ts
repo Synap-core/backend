@@ -96,6 +96,23 @@ export interface McpServerConfig {
  */
 export type TurnContext = Record<string, unknown>;
 
+/**
+ * The stored personality Synap AI wears on one turn (the pod's `personalities`
+ * row, resolved by the pod: the turn's pick, else the channel's, else the
+ * space's; design 880e6ec7). The IS mirrors it (`StoredPersonalitySchema`):
+ * instructions it wears, skills it loads by slug, context it reads first, a
+ * tool EMPHASIS (never a grant) and a model-tier HINT (never a model).
+ */
+export interface TurnPersonalityBody {
+  slug: string;
+  name: string;
+  instructions: string;
+  skills: string[];
+  contextRefs: { kind: string; id: string }[];
+  toolEmphasis: string[];
+  modelTier: string | null;
+}
+
 export interface IntelligenceHubRequest {
   query: string;
   threadId: string;
@@ -135,6 +152,8 @@ export interface IntelligenceHubRequest {
    * not look or the read failed, and the IS reads it from the pod itself.
    */
   agentOverrides?: AgentTurnOverrides | null;
+  /** The stored personality this turn wears; omitted = none. */
+  personality?: TurnPersonalityBody;
   /** Entity context: channel is scoped to this entity (thread + contextObjectType='entity') */
   contextObjectType?: string;
   contextObjectId?: string;
@@ -275,6 +294,7 @@ export function buildChatRequestBody(
     ...(request.agentOverrides !== undefined
       ? { agentOverrides: request.agentOverrides }
       : {}),
+    ...(request.personality ? { personality: request.personality } : {}),
     channelKind: request.channelKind,
     focusSessionId: request.focusSessionId,
     contextObjectType: request.contextEntityId
@@ -743,16 +763,18 @@ export class IntelligenceHubClient {
   }
 
   /**
-   * Generate embedding for text
+   * Generate embedding for text. `model` = the pod's embedding model
+   * (`readPodEmbeddingModel`), run by the IS on the pod's own provider; omit
+   * it to let the IS use its default.
    */
-  async generateEmbedding(text: string): Promise<number[]> {
+  async generateEmbedding(text: string, model?: string): Promise<number[]> {
     const response = await fetchWithTimeout(`${this.baseUrl}/api/embeddings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-API-Key": this.apiKey,
       },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, ...(model ? { model } : {}) }),
     });
 
     if (!response.ok) {

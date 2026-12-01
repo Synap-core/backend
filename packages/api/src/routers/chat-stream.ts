@@ -32,7 +32,7 @@
  *   Content-Type: application/json
  *   X-Session-Token: <kratos session token>     (upstream auth middleware)
  *   Body: { query: string, channelId?: string, workspaceId?: string,
- *           agentType?: string, threadId?: string }
+ *           agentType?: string, threadId?: string, personality?: string }
  *
  * Contract (server → client):
  *   Standard SSE frames: `data: {"type":"content","content":"..."}`.
@@ -47,6 +47,7 @@ import {
   eq,
   and,
   inArray,
+  agentOverridesForTurn,
   isDelegationHeaders,
   membershipHolderIds,
 } from "@synap/database";
@@ -84,6 +85,7 @@ import {
 import { abortActiveChatTurn } from "../services/chat-turns/chat-turn-runtime.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { resolveChatTarget } from "../utils/resolve-chat-target.js";
+import { resolveTurnPersonalityForDoor } from "../services/personalities/personalities.js";
 
 const logger = createLogger({ module: "chat-stream" });
 
@@ -95,6 +97,12 @@ const streamBodySchema = z.object({
   /** Optional client-supplied thread id — passed through to IS for
    *  session continuity across multiple sends on the same conversation. */
   threadId: z.string().optional(),
+  /**
+   * The personality Synap AI wears on this turn, by slug (`GET
+   * /api/hub/personalities`). Unset: the channel's, else the space's, else
+   * none. A slug the person cannot wear is refused (400).
+   */
+  personality: z.string().trim().min(1).max(100).optional(),
 });
 
 // Hono's Variables type for the ory middleware — it sets `userId` + `user`.
@@ -373,6 +381,24 @@ chatStreamApp.post("/stream", async (c) => {
   const resolvedWorkspaceId = target.workspaceId;
   const resolvedChannelId = target.channelId;
 
+  // ── The personality the turn wears (pick › channel › space › none) ──────
+  const personality = await resolveTurnPersonalityForDoor(
+    {
+      userId,
+      pick: input.personality,
+      channelId: resolvedChannelId,
+      workspaceId: resolvedWorkspaceId,
+    },
+    (err) =>
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Failed to read the turn's personality"
+      )
+  );
+  if (!personality.ok) {
+    return c.json({ error: personality.error }, personality.status);
+  }
+
   // ── Read channel's assigned agent to drive IS routing and agentType ────────
   let channelAgentId: string | null = null;
   let channelAgentSlug: string | null = null;
@@ -424,15 +450,27 @@ chatStreamApp.post("/stream", async (c) => {
   // IS calls channels "threads" in its own vocabulary. Prefer the explicit
   // client-supplied threadId if present (for cross-session continuity),
   // otherwise fall back to the resolved channel id.
+  const agentType = input.agentType ?? channelAgentSlug ?? "meta";
+  // The person's overrides for this turn (model: person > space > pod
+  // default). A failed read is omitted, never sent as "no overrides".
+  const agentOverrides = await agentOverridesForTurn({
+    userId,
+    workspaceId: resolvedWorkspaceId,
+    agentType,
+  });
   const isBody = {
     query: input.query,
     threadId: input.threadId ?? resolvedChannelId,
     userId,
     ...(actingAgentUserId ? { agentUserId: actingAgentUserId } : {}),
     workspaceId: resolvedWorkspaceId,
-    agentType: input.agentType ?? channelAgentSlug ?? "meta",
+    agentType,
     ...getPodCallback(),
     stream: true,
+    ...(agentOverrides !== undefined ? { agentOverrides } : {}),
+    ...(personality.personality
+      ? { personality: personality.personality }
+      : {}),
   };
 
   // ── Proxy to IS and pipe SSE back ────────────────────────────────────────

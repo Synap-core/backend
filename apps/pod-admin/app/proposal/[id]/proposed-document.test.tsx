@@ -40,31 +40,33 @@ vi.mock("../../_lib/object/content/content-block", async () => {
   };
 });
 
-const { state, presses, approveCalls, docQueries, ids } = vi.hoisted(() => ({
-  state: {
-    proposal: null as unknown,
-    defs: [] as unknown[],
-    role: "admin" as "admin" | "member",
-    /** What `documents.get` answers (the live document a page update reads). */
-    document: (() => ({
-      data: undefined,
-      isLoading: false,
-      error: null,
-    })) as () => unknown,
-  },
-  docQueries: [] as { input: unknown; enabled: boolean | undefined }[],
-  presses: new Map<string, () => void>(),
-  approveCalls: [] as unknown[],
-  ids: {
-    PROPOSAL: "11111111-1111-4111-8111-111111111111",
-    NEW: "22222222-2222-4222-8222-222222222222",
-    NEXT: "99999999-9999-4999-8999-999999999999",
-    TWIN: "33333333-3333-4333-8333-333333333333",
-    TWIN_2: "44444444-4444-4444-8444-444444444444",
-    AGENT: "55555555-5555-4555-8555-555555555555",
-    DOC: "66666666-6666-4666-8666-666666666666",
-  },
-}));
+const { state, presses, approveCalls, revertCalls, docQueries, ids } =
+  vi.hoisted(() => ({
+    state: {
+      proposal: null as unknown,
+      defs: [] as unknown[],
+      role: "admin" as "admin" | "member",
+      /** What `documents.get` answers (the live document a page update reads). */
+      document: (() => ({
+        data: undefined,
+        isLoading: false,
+        error: null,
+      })) as () => unknown,
+    },
+    docQueries: [] as { input: unknown; enabled: boolean | undefined }[],
+    presses: new Map<string, () => void>(),
+    approveCalls: [] as unknown[],
+    revertCalls: [] as unknown[],
+    ids: {
+      PROPOSAL: "11111111-1111-4111-8111-111111111111",
+      NEW: "22222222-2222-4222-8222-222222222222",
+      NEXT: "99999999-9999-4999-8999-999999999999",
+      TWIN: "33333333-3333-4333-8333-333333333333",
+      TWIN_2: "44444444-4444-4444-8444-444444444444",
+      AGENT: "55555555-5555-4555-8555-555555555555",
+      DOC: "66666666-6666-4666-8666-666666666666",
+    },
+  }));
 
 /* Record each button's press under a stable key — a verb button's
    `data-verb`, else its text — and render the real HeroUI button. */
@@ -79,7 +81,8 @@ vi.mock("@heroui/react", async (importOriginal) => {
     }
     return createElement(real.Button, props as never);
   };
-  return { ...real, Button };
+  // Undo's receipt is a toast: none to draw in a static render.
+  return { ...real, Button, addToast: () => "", closeToast() {} };
 });
 
 vi.mock("../../../lib/trpc", async () => ({
@@ -87,7 +90,11 @@ vi.mock("../../../lib/trpc", async () => ({
     presence: (
       await import("../../_lib/presence/__tests__/trpc-double")
     ).presenceTrpcDouble(),
-    useUtils: () => ({}),
+    // Undo refreshes the request and what waits (`useUndoDecision`).
+    useUtils: () => ({
+      proposals: { invalidate() {} },
+      signals: { invalidate() {} },
+    }),
     // The frame's context (contract v3): none to wear here.
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     useQueries: () => [],
@@ -115,6 +122,22 @@ vi.mock("../../../lib/trpc", async () => ({
         }),
       },
       reject: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      // Undo of an approve (`useUndoDecision`): the change is taken back.
+      revert: {
+        useMutation: () => ({
+          mutateAsync: async (input: unknown) => {
+            revertCalls.push(input);
+            return { success: true };
+          },
+          isPending: false,
+        }),
+      },
+      reopen: {
+        useMutation: () => ({
+          mutateAsync: async () => ({}),
+          isPending: false,
+        }),
+      },
       revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
       // Nothing is applying in the background (`approval-progress`).
       approvalProgress: {
@@ -255,6 +278,7 @@ const render = () =>
 beforeEach(() => {
   presses.clear();
   approveCalls.length = 0;
+  revertCalls.length = 0;
   docQueries.length = 0;
   state.defs = [];
   state.role = "admin";
@@ -386,6 +410,7 @@ function documentUpdate(
     stamped?: boolean;
     targetType?: string;
     action?: string;
+    preview?: unknown[];
   } = {}
 ) {
   const data = {
@@ -393,7 +418,7 @@ function documentUpdate(
     title: "Lean report",
     documentId: ids.DOC,
     ops: over.ops ?? [{ op: "replace_all", content: PAGE_AFTER }],
-    preview: [
+    preview: over.preview ?? [
       {
         sectionId: null,
         title: null,
@@ -524,7 +549,7 @@ describe("an Update document request that is not an HTML page", () => {
     expect(iframes(html)).toHaveLength(0);
   });
 
-  it("a patch (not a whole-body replacement) is never drawn as a page, and reads nothing", () => {
+  it("a patch (not a whole-body replacement) is never drawn as a page", () => {
     state.proposal = documentUpdate("pending", {
       ops: [{ op: "replace_section", sectionId: "s1", content: "<p>x</p>" }],
     });
@@ -532,7 +557,13 @@ describe("an Update document request that is not an HTML page", () => {
     const html = render();
     expect(html).toContain("data-text-diff");
     expect(html).not.toContain("data-html-update");
-    expect(docQueries.every((q) => q.enabled === false)).toBe(true);
+    expect(iframes(html)).toHaveLength(0);
+    // The document is read (wave 7: the whole text the regions are placed
+    // in), on the viewer's own floor, raw: never an admin door.
+    expect(docQueries).toContainEqual({
+      input: { documentId: ids.DOC, format: "raw" },
+      enabled: true,
+    });
   });
 
   it("while the document is read, says so and draws neither reading", () => {
@@ -629,5 +660,446 @@ describe("the door to the object an update changes", () => {
     expect(doorOf(render())).toContain(`href="/open/document/${ids.DOC}"`);
     state.proposal = documentUpdate("approved", { action: "delete" });
     expect(render()).not.toContain("data-updated-object");
+  });
+});
+
+/* ── Wave 7 slice 1: the document drawn with its proposed change ON it ────────
+   Design fe9803a4 (founder-validated, 30 Nov 2026): a request shows the
+   document itself in a proposed frame, an edit is the whole document with its
+   changes in place, and a decided one is one line, never the request's verb. */
+
+/** The page's h1, as text. */
+const headingOf = (html: string) =>
+  text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>"))).trim();
+
+describe("a Create document request, drawn as the document in a proposed frame", () => {
+  it("frames the document with the corner mark, and no 'Content' label over a box", () => {
+    state.proposal = documentCreate("pending", "# Note\n\nTwo lines.");
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(html).toContain('data-proposed-frame="proposed"');
+    expect(frame).toContain('data-proposed-mark="create"');
+    expect(text(frame)).toContain("Proposed · New");
+    // The document is inside the frame, as the page body.
+    expect(frame).toContain("data-proposed-document");
+    expect(text(frame)).toContain("Two lines.");
+    // The request's plumbing label is gone (copy key `doc.content`).
+    expect(html).not.toMatch(/>\s*Content\s*</);
+    // Still to decide: no decided line.
+    expect(html).not.toContain("data-decided-line");
+  });
+});
+
+/** The live Markdown document an edit is placed in. */
+const GUIDE = [
+  "# Onboarding guide",
+  "## Welcome",
+  "Paragraph one.",
+  "Paragraph two.",
+  "Paragraph three.",
+  "Paragraph four.",
+  "Invite your team by email from Settings.",
+  "## Billing",
+  "LAST-PARAGRAPH pay monthly.",
+].join("\n\n");
+const REGION = {
+  sectionId: null,
+  title: null,
+  before: "Invite your team by email from Settings.",
+  after: "Invite your team from Settings and Members.",
+};
+const markdownEdit = (status: string, preview: unknown[] = [REGION]) => ({
+  ...documentUpdate(status, {
+    ops: [{ op: "replace_section", sectionId: "s1", content: "x" }],
+    preview,
+  }),
+  approverName: "Grace Hopper",
+  reviewedAt: new Date(),
+});
+
+describe("an Update document request on a Markdown document: the whole document, changes inline", () => {
+  it("places the change inside the whole live document, unchanged parts folded, never dropped", () => {
+    state.proposal = markdownEdit("pending");
+    state.document = liveDocument("markdown", GUIDE);
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(frame).toContain('data-proposed-mark="update"');
+    expect(text(frame)).toContain("Proposed · 1 change");
+    const inline = frame.slice(frame.indexOf("data-document-inline"));
+    // The edit, word by word, where it happens.
+    expect(inline).toMatch(/<del[^>]*>.*email/);
+    expect(inline).toMatch(/<ins[^>]*>.*Members/);
+    // The far unchanged paragraphs fold into one row; the last one, next to
+    // the change, is drawn: this is the whole document, not the region.
+    expect(text(inline)).toContain("Show 5 unchanged paragraphs");
+    expect(text(inline)).toContain("LAST-PARAGRAPH");
+    // Not the old "What changes" section over a region list.
+    expect(text(html)).not.toContain("What changes");
+    expect(html).not.toContain("data-drift-mark");
+  });
+
+  it("an added word is underlined and carries a + / ✎ glyph, never colour alone", () => {
+    state.proposal = markdownEdit("pending");
+    state.document = liveDocument("markdown", GUIDE);
+    const html = render();
+    const ins = html.match(/<ins\b[^>]*>/)?.[0] ?? "";
+    expect(ins).toContain("underline");
+    expect(ins).not.toContain("no-underline");
+    expect(html).toContain('data-change-gutter="change"');
+  });
+
+  it("a region whose text changed since it was asked is marked so and drawn on its own", () => {
+    state.proposal = markdownEdit("pending", [
+      { ...REGION, before: "Invite your team by phone." },
+    ]);
+    state.document = liveDocument("markdown", GUIDE);
+    const html = render();
+    expect(html).toContain("data-drift-mark");
+    expect(text(html)).toContain("Changed since asked");
+    const drifted = html.slice(html.indexOf("data-region-drift"));
+    expect(drifted).toMatch(/<del[^>]*>.*phone/);
+  });
+
+  it("a viewer who cannot open the document is told so, and sees only the changed parts", () => {
+    state.proposal = markdownEdit("pending");
+    state.document = () => ({
+      data: undefined,
+      isLoading: false,
+      error: { data: { code: "FORBIDDEN" } },
+    });
+    const html = render();
+    expect(text(html)).toContain("You can’t open this document");
+    expect(html).toContain("data-text-diff");
+    expect(text(html)).not.toContain("LAST-PARAGRAPH");
+    // A refusal is not a failure to retry.
+    expect(presses.has("Try again")).toBe(false);
+  });
+
+  it("a failed read is said with Try again, never as 'nothing changed'", () => {
+    state.proposal = markdownEdit("pending");
+    state.document = () => ({
+      data: undefined,
+      isLoading: false,
+      error: new Error("boom"),
+    });
+    const html = render();
+    expect(text(html)).toContain("The document couldn’t be read");
+    expect(presses.has("Try again")).toBe(true);
+    expect(html).toMatch(/<ins[^>]*>.*Members/);
+    expect(html).not.toContain("boom");
+  });
+
+  it("applied: the document as it is now, what landed marked, one decided line", () => {
+    state.proposal = {
+      ...markdownEdit("approved"),
+      landed: [
+        {
+          id: ids.DOC,
+          kind: "document",
+          name: "Lean report",
+          role: "updated",
+          next: null,
+        },
+      ],
+    };
+    state.document = liveDocument(
+      "markdown",
+      GUIDE.replace(REGION.before, REGION.after)
+    );
+    const html = render();
+    expect(html).toContain('data-proposed-frame="applied"');
+    expect(html).not.toContain("data-proposed-mark");
+    expect(html).toMatch(/<ins[^>]*>.*Members/);
+    const line = text(html.slice(html.indexOf("data-decided-line")));
+    expect(line).toContain("Approved by you");
+    expect(headingOf(html)).toBe("Lean report");
+  });
+});
+
+describe("an Update document request on an HTML page, inside the frame", () => {
+  it("the pages sit in the proposed frame and still never mount a bridge", () => {
+    state.proposal = documentUpdate("pending");
+    state.document = liveDocument("html", PAGE_BEFORE);
+    const html = render();
+    const frameAt = html.indexOf('data-proposed-frame="proposed"');
+    expect(frameAt).toBeGreaterThan(-1);
+    expect(frameAt).toBeLessThan(html.indexOf("data-html-update"));
+    expect(html).toContain('data-proposed-mark="replace"');
+    for (const f of iframes(html)) {
+      expect(f).toContain('sandbox="allow-scripts"');
+      expect(f).not.toContain("allow-same-origin");
+    }
+  });
+});
+
+/** A decided create, decided by `approverName` some time `agoMs` ago. */
+function decidedCreate(
+  status: string,
+  over: { approverName?: string; revertable?: boolean; agoMs?: number } = {}
+) {
+  return {
+    ...documentCreate(status, "# Note\n\nBody as approved."),
+    approverName: over.approverName ?? "Grace Hopper",
+    revertable: over.revertable ?? true,
+    reviewedAt: new Date(Date.now() - (over.agoMs ?? 5 * 60_000)),
+    landed:
+      status === "approved"
+        ? [
+            {
+              id: ids.NEW,
+              kind: "document",
+              name: "Launch plan",
+              role: "created",
+              next: null,
+            },
+          ]
+        : [],
+  };
+}
+
+describe("a decided Create document: the document as it is, one line", () => {
+  it("names the document, never 'Create…', and says who approved it and when, with Undo and Open", () => {
+    state.proposal = decidedCreate("approved");
+    state.document = liveDocument("markdown", "# Note\n\nBody as it is now.");
+    const html = render();
+    expect(headingOf(html)).toBe("Launch plan");
+    expect(headingOf(html)).not.toContain("Create");
+    const line = html.slice(html.indexOf("data-decided-line"));
+    expect(line.startsWith('data-decided-line="approved"')).toBe(true);
+    expect(text(line)).toContain("Approved by you");
+    expect(text(line)).toContain("5m ago");
+    expect(presses.has("undo")).toBe(true);
+    expect(line).toContain(`href="/open/document/${ids.NEW}"`);
+    // The document as it is now (a live read), with no outline left.
+    expect(html).toContain('data-proposed-frame="applied"');
+    expect(html).toContain('data-landed-document="live"');
+    expect(text(html)).toContain("Body as it is now.");
+    expect(text(html)).not.toContain("Body as approved.");
+    // The old outcome block is not drawn a second time.
+    expect(text(html)).not.toContain("it’s now in your pod");
+  });
+
+  it("Undo takes the change back through proposals.revert, reopening the request", async () => {
+    state.proposal = decidedCreate("approved", { agoMs: 1_000 });
+    render();
+    presses.get("undo")!();
+    await Promise.resolve();
+    expect(revertCalls).toEqual([{ proposalId: ids.PROPOSAL, reopen: true }]);
+  });
+
+  it("offers no Undo when the pod cannot take it back", () => {
+    state.proposal = decidedCreate("approved", { revertable: false });
+    const html = render();
+    expect(html).toContain("data-decided-line");
+    expect(presses.has("undo")).toBe(false);
+  });
+
+  it("names someone else's decision by their name", () => {
+    state.proposal = decidedCreate("approved", {
+      approverName: "Ada Lovelace",
+    });
+    const line = text(render().split("data-decided-line")[1] ?? "");
+    expect(line).toContain("Approved by Ada Lovelace");
+  });
+
+  it("a document that cannot be read now shows what was approved, and says why", () => {
+    state.proposal = decidedCreate("approved");
+    state.document = () => ({
+      data: undefined,
+      isLoading: false,
+      error: { data: { code: "NOT_FOUND" } },
+    });
+    const html = render();
+    expect(html).toContain('data-landed-document="hidden"');
+    expect(text(html)).toContain("You can’t open this document now");
+    expect(text(html)).toContain("Body as approved.");
+  });
+
+  it("rejected: the request stays as it was asked, set aside, with no Undo", () => {
+    state.proposal = decidedCreate("rejected");
+    const html = render();
+    expect(html).toContain('data-proposed-frame="set-aside"');
+    expect(text(html.slice(html.indexOf("data-decided-line")))).toContain(
+      "Rejected by you"
+    );
+    expect(presses.has("undo")).toBe(false);
+    // It never happened: the heading still says what it asked.
+    expect(headingOf(html)).toContain('Create "Launch plan"');
+  });
+});
+
+/* ── Slice 1b: a rule's or a skill's text, drawn as a Markdown document ─────
+   Shaped like proposal f6cfb602 (an edit of the rule "ui-start"): one change,
+   path `body`, label "Body", the whole instruction on each side; the pod
+   sends `before` only while the request is to decide. */
+const SKILL_ID = "77777777-7777-4777-8777-777777777777";
+const RULE = (line: string) =>
+  [
+    "---",
+    "paths:",
+    '  - "**/*.tsx"',
+    "---",
+    "",
+    "# UI start",
+    "",
+    "FIRST-INTRO paragraph.",
+    "",
+    "Second intro paragraph.",
+    "",
+    line,
+    "",
+    "Never HeroUI outside pod admin.",
+    "",
+    "Keep the tokens.",
+    "",
+    "Marks are never colour alone.",
+    "",
+    "LAST-RULE of the text.",
+  ].join("\n");
+const RULE_BEFORE = RULE("Build pages from spatial-ui components.");
+const RULE_AFTER = RULE(
+  "Build pages from spatial-ui components, and explore a design in HTML."
+);
+
+function skillText(
+  status: string,
+  over: {
+    action?: "create" | "update";
+    before?: string;
+    after?: string;
+    landed?: boolean;
+  } = {}
+) {
+  const action = over.action ?? "update";
+  const after = over.after ?? RULE_AFTER;
+  const data = { id: SKILL_ID, body: after };
+  const title = action === "create" ? "Create rule" : 'Update Rule "ui-start"';
+  return {
+    id: ids.PROPOSAL,
+    workspaceId: null,
+    targetType: "skill",
+    targetId: SKILL_ID,
+    targetName: "ui-start",
+    proposalType: action,
+    status,
+    agentUserId: ids.AGENT,
+    governanceReason: null,
+    createdAt: new Date(Date.now() - 3 * 3_600_000),
+    authorName: "Claude-code",
+    agentActorName: "Claude-code",
+    principal: { kind: "delegated", name: "Grace Hopper" },
+    approverName: "Grace Hopper",
+    reviewedAt: new Date(Date.now() - 5 * 60_000),
+    revertable: false,
+    data: { data, changeType: action, targetType: "skill", summary: title },
+    request: {
+      targetType: "skill",
+      targetId: SKILL_ID,
+      changeType: action,
+      summary: title,
+      data,
+    },
+    landed: over.landed
+      ? [
+          {
+            id: SKILL_ID,
+            kind: "skill",
+            name: "ui-start",
+            role: action === "create" ? "created" : "updated",
+            next: null,
+          },
+        ]
+      : [],
+    review: {
+      changes: [
+        {
+          path: "body",
+          label: "Body",
+          operation: action,
+          ...(over.before !== undefined ? { before: over.before } : {}),
+          after,
+          valueType: "string",
+        },
+      ],
+    },
+  };
+}
+
+/** No field label over the text: the request's "Body" plumbing is gone. */
+const noBodyLabel = (html: string) => {
+  expect(html).not.toMatch(/>\s*Body\s*</);
+  expect(html).not.toContain('data-record-field="body"');
+};
+
+describe("a rule or skill edit, drawn as its text in the proposed frame (slice 1b)", () => {
+  it("the instruction itself, its change inline: an underlined addition and a struck removal", () => {
+    state.proposal = skillText("pending", { before: RULE_BEFORE });
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(html).toContain('data-proposed-frame="proposed"');
+    expect(frame).toContain('data-proposed-mark="update"');
+    expect(text(frame)).toContain("Proposed · 1 change");
+    const inline = frame.slice(frame.indexOf('data-object-text="change"'));
+    expect(frame).toContain('data-object-text="change"');
+    // The addition underlined, the removal struck, each with its glyph.
+    const ins = inline.match(/<ins\b[^>]*>/)?.[0] ?? "";
+    expect(ins).toContain("underline");
+    expect(inline).toMatch(/<ins[^>]*>.*explore/);
+    expect(inline).toMatch(/<del\b/);
+    expect(inline).toMatch(/data-change-gutter="(change|add)"/);
+    // The text around it is there; far unchanged paragraphs are folded.
+    expect(text(inline)).toContain("Never HeroUI outside pod admin.");
+    expect(text(inline)).toMatch(/Show \d+ unchanged paragraphs/);
+    expect(text(inline)).not.toContain("LAST-RULE");
+    noBodyLabel(html);
+    // Still to decide: no decided line; read at a document's width.
+    expect(html).not.toContain("data-decided-line");
+    expect(html).toContain(`${READS_WIDE_ATTR}=""`);
+  });
+
+  it("a skill create is its text whole in the frame, the front matter as code", () => {
+    state.proposal = skillText("pending", {
+      action: "create",
+      after: RULE_BEFORE,
+    });
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(frame).toContain('data-proposed-mark="create"');
+    expect(text(frame)).toContain("Proposed · New");
+    expect(frame).toContain('data-proposed-document-body="whole"');
+    expect(text(frame)).toContain("FIRST-INTRO");
+    expect(text(frame)).toContain("LAST-RULE");
+    expect(frame).toMatch(/<code[^>]*>[^<]*paths:/);
+    expect(frame).not.toMatch(/<hr\b/);
+    noBodyLabel(html);
+  });
+
+  it("decided: the decided line and the skill's name, never the request's verb", () => {
+    // Applied, the pod sends only the new text (proposal f6cfb602).
+    state.proposal = skillText("approved", { landed: true });
+    const html = render();
+    expect(headingOf(html)).toBe("ui-start");
+    const line = html.slice(html.indexOf("data-decided-line"));
+    expect(line.startsWith('data-decided-line="approved"')).toBe(true);
+    expect(text(line)).toContain("Approved by you");
+    expect(line).toContain(`data-outcome-open="${SKILL_ID}"`);
+    // The pod cannot take it back: no Undo.
+    expect(presses.has("undo")).toBe(false);
+    expect(html).toContain('data-proposed-frame="applied"');
+    expect(html).not.toContain("data-proposed-mark");
+    // The text as approved, whole; the outcome block is not drawn again.
+    expect(text(html)).toContain("LAST-RULE");
+    expect(text(html)).not.toContain("it’s now in your pod");
+    noBodyLabel(html);
+  });
+
+  it("rejected: set aside, the decided line, the request's title kept", () => {
+    state.proposal = skillText("rejected", { before: RULE_BEFORE });
+    const html = render();
+    expect(html).toContain('data-proposed-frame="set-aside"');
+    expect(text(html.slice(html.indexOf("data-decided-line")))).toContain(
+      "Rejected by you"
+    );
+    expect(headingOf(html)).not.toBe("ui-start");
   });
 });

@@ -421,6 +421,10 @@ export const DOOR_TOOL_NAMES: Record<string, DoorToolNameRow> = {
     "pod-mcp": "synap_run_worker",
     "cp-connector": "pod__run_worker",
   },
+  synap_search_library: {
+    "pod-mcp": "synap_search_library",
+    "cp-connector": null,
+  },
   synap_set_project_focus: {
     "pod-mcp": "synap_set_project_focus",
     "cp-connector": "pod__set_project_focus",

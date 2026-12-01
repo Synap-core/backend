@@ -669,3 +669,29 @@ export function describePartialTurnFailure(
     message: `This answer stopped early — the AI provider dropped the response part-way through. ${described.message}`,
   };
 }
+
+/**
+ * WHO ends an AI wait, from the refusal codes that caused it: THE payer or
+ * service split, shared by the check gate whose AI judge could not run
+ * (`judgeOutOf`, stage-gate.ts) and the run whose Synap AI turn was refused
+ * (`holdRunOnAi`, run-turn-end.ts). Read through the one classification
+ * (`resolveAiRefusal`), never a list here.
+ *   - `payer`: every code is an availability state a payer ends (credits,
+ *     plan, payment). The pod's pull of its AI availability sees it end, so
+ *     the hold waits on `ai:available`.
+ *   - `service`: every code is an availability state, at least one the AI
+ *     service's own (budget, provider, service). The pull cannot see it end,
+ *     so the hold resumes on a date.
+ *   - `undefined`: no code, or one that is not an availability state (a
+ *     transient fault, a code nobody classified).
+ * The pod's own provider key (`ownKey`) is deliberately not read: the pull
+ * cannot see the owner fix their provider account, so such a refusal waits
+ * on a date like any provider state.
+ */
+export function aiWaitOf(
+  codes: readonly (string | null | undefined)[]
+): "payer" | "service" | undefined {
+  const actors = codes.map((c) => resolveAiRefusal(c)?.actor ?? null);
+  if (actors.length === 0 || actors.some((a) => a === null)) return undefined;
+  return actors.every((a) => a === "payer") ? "payer" : "service";
+}

@@ -1,6 +1,6 @@
 {
   "name": "@synap-core/markdown-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The ONE Synap markdown spine: parse, embeds, container scan, sections, plain text, inline markers, diagnostics, blame. Pure — no React, no Tiptap.",
   "type": "module",
   "publishConfig": {

@@ -1,0 +1,239 @@
+"use client";
+
+/**
+ * The proposed state drawn ON the document (wave 7 slice 1, design fe9803a4
+ * §2.5, §3.4). One object on the page's own surface, never a card in the
+ * card: the frame is the object's edge.
+ *
+ *   ProposedFrame  a dashed accent outline while it is your call (`rq-proposed`),
+ *                  none once applied, a muted dash once set aside; its top row
+ *                  carries the corner mark (glyph + words) and the object's door.
+ *   DecidedLine    "✓ Approved by you · 5 min ago · Undo · Open": the one line a
+ *                  decided request shows above the document. Undo stays while
+ *                  the pod can take the change back (`revertable`), and asks once
+ *                  past the receipt's window.
+ * The rules are in `document-layer-model.ts`; this only draws them.
+ */
+
+import { useState, type ReactNode } from "react";
+import { Button } from "@heroui/react";
+import { Check, Pencil, Plus, X } from "lucide-react";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { formatRelative } from "@synap-core/types/value-format";
+import { ExitLink } from "../../../lib/exit-link";
+import { openIn } from "../../../lib/open-in";
+import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
+import { toneMarkClass } from "../../_lib/tone";
+import { UNDO_WINDOW_MS } from "../../_lib/receipt/decision-receipt";
+import { useUndoDecision } from "../../_lib/receipt/decision-receipt-toast";
+import { proposalPageT } from "./copy";
+import {
+  cornerMarkWords,
+  undoNeedsConfirm,
+  type DecidedLineView,
+  type DocumentLayerOp,
+  type FrameState,
+} from "./document-layer-model";
+
+const FRAME_CLASS: Record<FrameState, string> = {
+  proposed: "rq-proposed",
+  applied: "",
+  "set-aside": "rq-proposed rq-proposed-aside",
+};
+
+/** The corner mark: the change's glyph and its words, never colour alone. */
+export function CornerMark({ layer }: { layer: DocumentLayerOp }) {
+  const Glyph = layer.op === "create" ? Plus : Pencil;
+  return (
+    <span
+      data-proposed-mark={layer.op}
+      className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ring-1 ring-inset ${toneMarkClass("primary")}`}
+    >
+      <Glyph aria-hidden className="h-3 w-3" strokeWidth={2.4} />
+      {cornerMarkWords(layer)}
+    </span>
+  );
+}
+
+export function ProposedFrame({
+  state,
+  layer,
+  aside,
+  children,
+}: {
+  state: FrameState;
+  /** What the request does: its corner mark, drawn while it is to decide. */
+  layer: DocumentLayerOp;
+  /** The top row's other end: the object's door, the drift mark. */
+  aside?: ReactNode;
+  children: ReactNode;
+}) {
+  const mark = state === "proposed" ? <CornerMark layer={layer} /> : null;
+  return (
+    <section
+      data-proposed-frame={state}
+      className={`flex min-w-0 flex-col gap-3 ${FRAME_CLASS[state]} ${
+        state === "set-aside" ? "text-foreground/60" : ""
+      }`}
+    >
+      {(mark || aside) && (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          {mark ?? <span />}
+          {aside && (
+            <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              {aside}
+            </span>
+          )}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+/** The quiet dot between the line's parts. */
+function Dot() {
+  return (
+    <span aria-hidden className="text-foreground/40">
+      ·
+    </span>
+  );
+}
+
+export function DecidedLine({
+  view,
+  proposalId,
+  decidedAt,
+  open,
+  onUndone,
+}: {
+  view: DecidedLineView;
+  proposalId: string;
+  /** When it was decided (`reviewedAt`, else the row's last change). */
+  decidedAt: string | Date | null;
+  /** The document's door, once it exists. */
+  open: { kind: string; id: string } | null;
+  /** The pod answered the Undo: the host reads the request again. */
+  onUndone: () => void;
+}) {
+  const locale = useConsoleLocale();
+  const Mark = view.mark === "approved" ? Check : X;
+  const when = decidedAt
+    ? formatRelative(decidedAt, Date.now(), { locale })
+    : "";
+  return (
+    <div
+      data-decided-line={view.mark}
+      aria-live="polite"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground/80"
+    >
+      <Mark
+        aria-hidden
+        className={`h-4 w-4 shrink-0 ${
+          view.mark === "approved" ? "text-success" : "text-foreground/60"
+        }`}
+        strokeWidth={2.4}
+      />
+      <span className="font-medium text-foreground">{view.words}</span>
+      {when && (
+        <>
+          <Dot />
+          <span>{when}</span>
+        </>
+      )}
+      {view.undo && (
+        <>
+          <Dot />
+          <UndoControl
+            proposalId={proposalId}
+            decidedAt={decidedAt}
+            onUndone={onUndone}
+          />
+        </>
+      )}
+      {open && (
+        <>
+          <Dot />
+          <span data-outcome-open={open.id}>
+            <ExitLink
+              exit={openIn({
+                kind: "object",
+                objectKind: open.kind,
+                id: open.id,
+              })}
+              label={resolveActionLabel("open", "imperative")}
+            />
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
+function UndoControl({
+  proposalId,
+  decidedAt,
+  onUndone,
+}: {
+  proposalId: string;
+  decidedAt: string | Date | null;
+  onUndone: () => void;
+}) {
+  const t = proposalPageT();
+  const { undo, pending } = useUndoDecision();
+  const [asking, setAsking] = useState(false);
+  const run = async () => {
+    await undo(proposalId, "approve");
+    setAsking(false);
+    onUndone();
+  };
+  if (asking) {
+    return (
+      <span
+        data-undo-confirm=""
+        className="flex min-w-0 flex-wrap items-center gap-2"
+      >
+        <span>{t("decided.undoConfirm")}</span>
+        <Button
+          size="sm"
+          variant="flat"
+          radius="md"
+          data-verb="undo-confirm"
+          isLoading={pending}
+          onPress={() => void run()}
+        >
+          {t("decided.undo")}
+        </Button>
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          data-verb="undo-keep"
+          isDisabled={pending}
+          onPress={() => setAsking(false)}
+        >
+          {t("decided.undoKeep")}
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <Button
+      size="sm"
+      variant="light"
+      radius="md"
+      data-verb="undo"
+      className="h-7 min-w-0 px-2 text-[13px]"
+      isLoading={pending}
+      onPress={() => {
+        if (undoNeedsConfirm(decidedAt, Date.now(), UNDO_WINDOW_MS)) {
+          setAsking(true);
+          return;
+        }
+        void run();
+      }}
+    >
+      {t("decided.undo")}
+    </Button>
+  );
+}

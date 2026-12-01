@@ -2,6 +2,8 @@
 
 **Capture is your words, read now. The Library is everything you keep:** shared, saved, dropped, forwarded. Decision: [`decisions/capture-vs-library.md`](decisions/capture-vs-library.md). Builds on [`IMPORT_CURATE_BUILD.md`](IMPORT_CURATE_BUILD.md).
 
+**It is the person's Personal library** (founder, 30 Nov 2026): one library among the others. A library is any entity wearing the `library` role (a set of items of one kind, searched by one door, `synap_search_library`; skill `system/synap/libraries`), and discovery (`find`'s `libraries` catalog) lists the Personal library beside them. Only the words changed: the tables, the grant subject `library`, the `library` lane of `ask` and `synap_organize_library` keep their names.
+
 The contract every client reads is `@synap-core/types/imports` → `library.ts` (items, groups, curate ops, requests and results). Labels go through `@synap-core/types/vocabulary` (`resolveLibraryStatusLabel`).
 
 ## Model

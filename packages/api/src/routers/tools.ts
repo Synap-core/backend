@@ -8,6 +8,7 @@
  */
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
+import { toolAuthBindingSchema } from "@synap-core/types/capability-manifest";
 import { assertPresenceForRequest } from "../services/presence/gate.js";
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
@@ -168,6 +169,11 @@ export const toolsRouter = router({
         description: z.string().optional(),
         inputSchema: z.record(z.string(), z.unknown()).optional(),
         credentialRef: z.string().optional(),
+        /**
+         * Whose credential the tool runs with (a capability tool's declared
+         * `authBinding`). Omitted = "static", the column default.
+         */
+        authBinding: toolAuthBindingSchema.optional(),
         executor: z.enum(EXECUTORS).default("is-agent"),
         config: z.record(z.string(), z.unknown()).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
@@ -201,6 +207,7 @@ export const toolsRouter = router({
           description: input.description ?? null,
           inputSchema: input.inputSchema ?? {},
           credentialRef: input.credentialRef ?? null,
+          authBinding: input.authBinding ?? "static",
           executor: input.executor,
           config: input.config ?? {},
           metadata: input.metadata ?? {},
@@ -228,6 +235,7 @@ export const toolsRouter = router({
           kind: input.kind,
           inputSchema: input.inputSchema ?? {},
           credentialRef: input.credentialRef,
+          ...(input.authBinding ? { authBinding: input.authBinding } : {}),
           executor: input.executor,
           config: input.config ?? {},
           metadata: input.metadata ?? {},
@@ -433,7 +441,7 @@ export const toolsRouter = router({
     .input(
       z.object({
         id: z.string().uuid(),
-        authBinding: z.enum(["static", "per_user", "per_agent", "per_entity"]),
+        authBinding: toolAuthBindingSchema,
       })
     )
     .mutation(async ({ ctx, input }) => {

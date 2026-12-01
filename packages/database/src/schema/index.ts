@@ -28,6 +28,8 @@ export * from "./presence.js";
 export * from "./key-requests.js";
 // Access P3: refusals recorded per key, and the one request that widens it (0465)
 export * from "./access-requests.js";
+// Personalities: a stored way Synap AI works, picked on a chat turn (0471)
+export * from "./personalities.js";
 export * from "./pod-oauth.js";
 export * from "./webhook_subscriptions.js";
 
@@ -114,6 +116,9 @@ export * from "./agent-configs.js";
 
 // Agent Templates (0404): AI programs installed by the catalog kind `agent`
 export * from "./agent-templates.js";
+
+// Agent Duties (0469): what an agent is for, chosen from a catalog
+export * from "./agent-duties.js";
 
 // NEW: MCP Servers (workspace-level Model Context Protocol server registry)
 export * from "./mcp-servers.js";
