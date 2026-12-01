@@ -1,10 +1,15 @@
 {
-  "$note": "The commit backend CI lays each pinned sibling out at (plan b5820982 §2 P0). scripts/layout/layout.mjs materialize reads this file from the checkout it lays out beside: an explicit --ref wins, then a PR body's pending Depends-On, then this pin, then the sibling's main. A sibling not listed here is read at its main. Shape: relay-app's monorepo.json (repos[].{dir, repo, ref}); `ref` is a full 40-character sha on the sibling's main. To bump a pin, in ONE pull request: set `ref` to the new sha; check ../<dir> out at it; regenerate every mirror of that sibling (control-plane-api: cd packages/api && npx tsx src/routers/mcp/gen-door-tool-names.ts, prettier on door-tool-names.generated.ts, then the same command with --check). CI runs the tests that read the sibling when this file changes (scripts/ci-changes.mjs). This file sits at the repo root, outside the merge bot's INFRA_PATHS, so a bump lands without the 2 h hold.",
+  "$note": "The commit backend CI lays each pinned sibling out at (plan b5820982 §2 P0). scripts/layout/layout.mjs materialize reads this file from the checkout it lays out beside: an explicit --ref wins, then a PR body's pending Depends-On, then this pin, then the sibling's main. A sibling not listed here is read at its main; a backend-ci sibling that any backend file reads must be listed (scripts/ci/sibling-readers.tripwire.test.ts). Shape: relay-app's monorepo.json (repos[].{dir, repo, ref}); `ref` is a full 40-character sha on the sibling's main. To bump a pin, in ONE pull request: `node scripts/ci/roll.mjs apply --sibling <dir> --ref <sha>` (scripts/ci/roll.mjs is the registry of each sibling's mirrors and how they are regenerated: control-plane-api has door-tool-names.generated.ts, which needs ../<dir> checked out at the sha; app-bases has none), then commit this file and any regenerated mirror. CI runs the tests that read each sibling whose ref moved (scripts/ci-changes.mjs withSiblingPinReaders); a red there is an app-bases or control-plane-api change backend must follow, fixed in that same pull request. A backend change that needs a newer sibling bumps the pin in its own pull request. This file sits at the repo root, outside the merge bot's INFRA_PATHS, so a bump lands without the 2 h hold.",
   "repos": [
     {
       "dir": "synap-control-plane-api",
       "repo": "Synap-core/control-plane-api",
       "ref": "19f918e312e8e303eea5925d27ff559d9e85c9b3"
+    },
+    {
+      "dir": "synap-app",
+      "repo": "Synap-core/app-bases",
+      "ref": "523d4e4c898a0a83d22d0f502f87e2af794a4e70"
     }
   ]
 }

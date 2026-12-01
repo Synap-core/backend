@@ -146,6 +146,7 @@ import {
   PINS_FILE_NAME,
   loadLayout,
   loadSiblingPins,
+  siblingPins,
 } from "./layout/layout.mjs";
 import { stripComments } from "./strip-comments.mjs";
 import {
@@ -245,34 +246,92 @@ export const touchesDependents = (files) =>
 // edge leads there: those tests read `../<dir>`, never the pins file. So a
 // change to it stands for a change to every code file that names a pinned
 // sibling's directory in a string (comments stripped: siblingCheckout("<dir>"),
-// "<dir>/src/…"); the import graph then reaches the tests of those files. A
-// pins file that does not parse stands for every sibling: over-select, never
-// under-select. affected.mjs NARROWED keeps the file itself out of the full
-// suite.
+// join(ROOT, "<dir>"), "../../<dir>/src/…"); the import graph then reaches the
+// tests of those files. Only the siblings whose pin MOVED count (`sides`, the
+// pins file before and after): a control-plane-api bump does not run the
+// app-bases readers. Without `sides`, or a side that does not parse, every
+// pinned sibling (every layout repo when the file itself does not parse):
+// over-select, never under-select. affected.mjs NARROWED keeps the file itself
+// out of the full suite. scripts/ci/sibling-readers.tripwire.test.ts holds
+// every backend-ci sibling that has a reader to a pin.
 export function withSiblingPinReaders(
   files,
-  { root, codeFiles, read = (f) => readFileSync(join(root, f), "utf8") }
+  {
+    root,
+    codeFiles,
+    read = (f) => readFileSync(join(root, f), "utf8"),
+    sides = null,
+  }
 ) {
   if (!files.includes(PINS_FILE_NAME)) return files;
-  let dirs;
-  try {
-    dirs = [...loadSiblingPins(join(root, PINS_FILE_NAME)).keys()];
-  } catch {
-    dirs = Object.keys(loadLayout().repos);
-  }
-  // layout.json directories are [\w-]: nothing to escape
-  const names = dirs.map((d) => new RegExp(`["'\`]${d}["'\`/]`));
-  const readers = codeFiles.filter((f) => {
-    if (!/\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(f) || f.endsWith(".d.ts"))
-      return false;
+  const dirs = movedPins(sides?.(PINS_FILE_NAME), root);
+  const readers = siblingReaderFiles(dirs, { codeFiles, read });
+  return [...new Set([...files, ...readers.flatMap(([, fs]) => fs)])];
+}
+
+/**
+ * The sibling directories a pins change moves: the ones whose ref differs
+ * between `before` and `after` (added or removed included). Either side
+ * missing or malformed: every sibling the checkout's pins file names, else
+ * every layout repo.
+ */
+export function movedPins([before, after] = [null, null], root) {
+  const parse = (text) => {
     try {
-      const text = stripComments(read(f), "ts");
-      return names.some((re) => re.test(text));
+      return text === null || text === undefined
+        ? null
+        : siblingPins(JSON.parse(text));
     } catch {
-      return false;
+      return null;
     }
-  });
-  return [...new Set([...files, ...readers])];
+  };
+  const b = parse(before);
+  const a = parse(after);
+  if (b && a)
+    return [...new Set([...b.keys(), ...a.keys()])].filter(
+      (d) => b.get(d) !== a.get(d)
+    );
+  if (a && before === null) return [...a.keys()];
+  try {
+    return [...loadSiblingPins(join(root, PINS_FILE_NAME)).keys()];
+  } catch {
+    return Object.keys(loadLayout().repos);
+  }
+}
+
+/**
+ * Does `text` (comments already stripped) name sibling `dir` as a string or
+ * a path segment: "<dir>", '<dir>/…', `…/<dir>/…`, "../<dir>"? The name must
+ * end at a quote or a slash, so `synap-app-ids` is not `synap-app`.
+ */
+export function namesSibling(text, dir) {
+  // layout.json directories are [\w-]: nothing to escape
+  return new RegExp(`["'\`/]${dir}["'\`/]`).test(text);
+}
+
+/** `[dir, files]` for each of `dirs`: the code files that name it. */
+export function siblingReaderFiles(dirs, { codeFiles, read }) {
+  const texts = new Map();
+  const textOf = (f) => {
+    if (!texts.has(f)) {
+      let t = null;
+      if (/\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(f) && !f.endsWith(".d.ts"))
+        try {
+          t = stripComments(read(f), "ts");
+        } catch {
+          t = null;
+        }
+      texts.set(f, t);
+    }
+    return texts.get(f);
+  };
+  return dirs.map((d) => [
+    d,
+    codeFiles.filter((f) => {
+      const t = textOf(f);
+      return t !== null && namesSibling(t, d);
+    }),
+  ]);
 }
 
 export const isDocsOnly = (path) => DOCS_ONLY.some((re) => re.test(path));
@@ -955,7 +1014,11 @@ function tierOfCheckout(baseSha, headSha) {
     return (files) =>
       withPlan(
         selectTier(
-          withSiblingPinReaders(files, { root, codeFiles: g.imports.files }),
+          withSiblingPinReaders(files, {
+            root,
+            codeFiles: g.imports.files,
+            sides,
+          }),
           g,
           {
             baseBaseline,

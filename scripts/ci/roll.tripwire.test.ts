@@ -32,6 +32,8 @@ const OLD = "a".repeat(40);
 const NEW = "b".repeat(40);
 const DIR = "synap-control-plane-api";
 const PINS = new Map([[DIR, OLD]]);
+// The fakes below pin control-plane-api alone: they roll its row only.
+const CP_ONLY = SIBLINGS.filter((r: { dir: string }) => r.dir === DIR);
 const pinsText = (ref: string) =>
   `${JSON.stringify(
     {
@@ -79,11 +81,15 @@ describe("plan reports the pin's lag", () => {
       ...f.io,
       lag: async (...a: unknown[]) => (seen.push(a), 7),
     };
-    const [p] = await plan(lagIo, {});
+    const [p] = await plan(lagIo, {}, CP_ONLY);
     expect(p.lag).toBe(7);
     expect(seen[0]).toEqual(["Synap-core/control-plane-api", OLD, NEW]);
     expect(render([p])).toContain("7 commits behind the target");
-    const same = await plan({ ...lagIo, resolveRef: async () => OLD }, {});
+    const same = await plan(
+      { ...lagIo, resolveRef: async () => OLD },
+      {},
+      CP_ONLY
+    );
     expect(same[0].lag).toBe(0);
     const bad = await plan(
       {
@@ -92,7 +98,8 @@ describe("plan reports the pin's lag", () => {
           throw new Error("404");
         },
       },
-      {}
+      {},
+      CP_ONLY
     );
     expect(bad[0].lag).toBeNull();
     expect(render(bad)).toContain("lag     unknown");
@@ -116,7 +123,7 @@ describe("the registry agrees with the repo", () => {
   });
 
   it("registers door-tool-names with the generator, prettier, then --check", () => {
-    const m = SIBLINGS[0].mirrors[0];
+    const m = CP_ONLY[0].mirrors[0];
     expect(
       m.regenerate.map((s: { argv: string[] }) => s.argv.join(" "))
     ).toEqual([
@@ -168,13 +175,13 @@ describe("the registry agrees with the repo", () => {
             repo: "Synap-core/control-plane-api",
             ref: OLD,
           },
-          { dir: "synap-app", repo: "Synap-core/app-bases", ref: NEW },
+          { dir: "browser", repo: "Synap-core/browser", ref: NEW },
         ],
       })
     );
     const r = await check.run({ env: {}, pinsFile: file });
     expect(r.verdict).toBe("FAIL");
-    expect(r.detail).toContain("synap-app");
+    expect(r.detail).toContain("browser");
     expect(r.detail).toContain("no registry row");
   });
 });
@@ -196,7 +203,7 @@ describe("withPin", () => {
 describe("apply", () => {
   it("regenerates, checks, then writes the pin, in that order", async () => {
     const { io, calls, writes } = fakeIo();
-    const done = await apply(io, {});
+    const done = await apply(io, {}, CP_ONLY);
     expect(done).toEqual([{ dir: DIR, from: OLD, to: NEW }]);
     expect(calls.map((c) => c.argv.join(" "))).toEqual([
       "npx tsx src/routers/mcp/gen-door-tool-names.ts",
@@ -210,7 +217,7 @@ describe("apply", () => {
   it("refuses when the sibling checkout is not at the target, writing nothing", async () => {
     for (const head of ["c".repeat(40), undefined]) {
       const { io, calls, writes } = fakeIo({ head });
-      await expect(apply(io, {})).rejects.toThrow(/not at/);
+      await expect(apply(io, {}, CP_ONLY)).rejects.toThrow(/not at/);
       expect(calls).toEqual([]);
       expect(writes).toEqual([]);
     }
@@ -219,7 +226,7 @@ describe("apply", () => {
   it("a failing regenerate or check leaves the pins file alone", async () => {
     for (const failOn of ["prettier", "--check", "gen-door-tool-names"]) {
       const { io, writes } = fakeIo({ failOn });
-      await expect(apply(io, {})).rejects.toThrow(/exited 1/);
+      await expect(apply(io, {}, CP_ONLY)).rejects.toThrow(/exited 1/);
       expect(writes).toEqual([]);
     }
   });
@@ -235,7 +242,7 @@ describe("apply", () => {
 describe("plan", () => {
   it("writes nothing and says the mirrors are stale when the check fails", async () => {
     const { io, writes } = fakeIo({ checkFails: true });
-    const [p] = await plan(io, {});
+    const [p] = await plan(io, {}, CP_ONLY);
     expect(writes).toEqual([]);
     expect(p).toMatchObject({
       pin: OLD,
@@ -247,12 +254,12 @@ describe("plan", () => {
   });
   it("says unchanged when the check passes at the target", async () => {
     const { io } = fakeIo();
-    const [p] = await plan(io, {});
+    const [p] = await plan(io, {}, CP_ONLY);
     expect(p.mirrorsChanged).toBe(false);
   });
   it("does not guess when the checkout is elsewhere, and runs no command", async () => {
     const { io, calls } = fakeIo({ head: "c".repeat(40) });
-    const [p] = await plan(io, {});
+    const [p] = await plan(io, {}, CP_ONLY);
     expect(p.mirrorsChanged).toBeNull();
     expect(calls).toEqual([]);
     expect(render([p])).toContain("unknown");
@@ -261,9 +268,74 @@ describe("plan", () => {
     const asked: Array<string | undefined> = [];
     const { io } = fakeIo();
     io.resolveRef = async (_r: string, ref?: string) => (asked.push(ref), NEW);
-    await plan(io, { ref: OLD });
-    await plan(io, {});
+    await plan(io, { ref: OLD }, CP_ONLY);
+    await plan(io, {}, CP_ONLY);
     expect(asked).toEqual([OLD, "HEAD"]);
+  });
+});
+
+describe("a sibling with no mirror (app-bases)", () => {
+  const APP = "synap-app";
+  const both = (cp: string, app: string) =>
+    `${JSON.stringify(
+      {
+        $note: "n",
+        repos: [
+          { dir: DIR, repo: "Synap-core/control-plane-api", ref: cp },
+          { dir: APP, repo: "Synap-core/app-bases", ref: app },
+        ],
+      },
+      null,
+      2
+    )}\n`;
+  const appIo = (head: string | undefined) => {
+    const f = fakeIo({ head });
+    f.io.read = () => both(OLD, OLD);
+    return f;
+  };
+
+  it("is registered with its reason and no mirror", () => {
+    const row = SIBLINGS.find((r: { dir: string }) => r.dir === APP);
+    expect(row).toMatchObject({ repo: "Synap-core/app-bases", mirrors: [] });
+    expect(String(row.noMirror)).toMatch(/\.\.\/synap-app/);
+  });
+
+  it("an empty mirror list without a reason is a problem, and so is a reason beside mirrors", () => {
+    const pins = new Map([[APP, OLD]]);
+    const bare = { dir: APP, repo: "Synap-core/app-bases", mirrors: [] };
+    expect(registryProblems([bare], pins).join()).toContain("lists no mirror");
+    expect(
+      registryProblems([{ ...bare, noMirror: "why" }], pins)
+    ).toEqual([]);
+    expect(
+      registryProblems(
+        [{ ...CP_ONLY[0], noMirror: "why" }],
+        new Map([[DIR, OLD]])
+      ).join()
+    ).toContain("keep one");
+  });
+
+  it("apply writes its pin alone, with no checkout and no command", async () => {
+    const { io, calls, writes } = appIo(undefined);
+    const done = await apply(io, { sibling: APP, ref: NEW });
+    expect(done).toEqual([{ dir: APP, from: OLD, to: NEW }]);
+    expect(calls).toEqual([]);
+    expect(writes).toEqual([["sibling-pins.json", both(OLD, NEW)]]);
+  });
+
+  it("plan says it has no mirror and runs nothing", async () => {
+    const { io, calls } = appIo(NEW);
+    const [p] = await plan(io, { sibling: APP });
+    expect(p.mirrorsChanged).toBeNull();
+    expect(render([p])).toContain("mirrors none (");
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses one --ref for every sibling", async () => {
+    const { io, writes } = appIo(NEW);
+    await expect(apply(io, { ref: NEW })).rejects.toThrow(/pass --sibling/);
+    await expect(plan(io, { ref: NEW })).rejects.toThrow(/pass --sibling/);
+    expect(writes).toEqual([]);
   });
 });
 

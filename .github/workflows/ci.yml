@@ -1437,6 +1437,10 @@ jobs:
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
           build: "false"
           refs: ${{ steps.companions.outputs.layout }}
+          # app-bases at main (or its Companion / Depends-On), never at the
+          # sibling-pins.json pin the test jobs read: this job measures the
+          # head against the dependents as they are now.
+          read-pins: "false"
 
       - name: Checkout browser
         if: ${{ env.RUN_WORK == 'true' }}

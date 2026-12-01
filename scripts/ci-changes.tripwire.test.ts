@@ -60,6 +60,8 @@ import {
   suitesPassed,
   summary,
   withSiblingPinReaders,
+  movedPins,
+  namesSibling,
   // @ts-expect-error — plain ESM script, no declarations
 } from "./ci-changes.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -907,8 +909,86 @@ describe("ci-changes: a sibling pin bump runs the tests that read the sibling", 
     const src = readFileSync(join(REPO, "scripts/ci-changes.mjs"), "utf8");
     const body = src.slice(src.indexOf("function tierOfCheckout("));
     expect(body.slice(0, body.indexOf("\n}\n"))).toMatch(
-      /selectTier\(\s*withSiblingPinReaders\(files, \{ root, codeFiles: g\.imports\.files \}\)/
+      /selectTier\(\s*withSiblingPinReaders\(files, \{\s*root,\s*codeFiles: g\.imports\.files,\s*sides,\s*\}\)/
     );
+  });
+
+  // The pins file before and after a bump of ONE sibling (the real file is
+  // the after side; the before side has that sibling's ref moved).
+  const realPins = readFileSync(join(REPO, "sibling-pins.json"), "utf8");
+  const bumped = (dir: string) => {
+    const m = JSON.parse(realPins);
+    for (const r of m.repos) if (r.dir === dir) r.ref = "f".repeat(40);
+    return JSON.stringify(m);
+  };
+  const bumpOf = (dir: string) =>
+    withSiblingPinReaders(["sibling-pins.json"], {
+      root: REPO,
+      codeFiles: graph.imports.files,
+      sides: (f: string) =>
+        f === "sibling-pins.json" ? [bumped(dir), realPins] : [null, null],
+    });
+  // An app-bases reader that names the sibling only as a path segment
+  // ("../../../../../synap-app/packages/…"): the quoted-name match of
+  // 12 Nov did not see it.
+  const APP_PATH_READER =
+    "packages/api/src/services/discover/space-brief.templates.test.ts";
+
+  it("a bump of ONE sibling selects its readers and not the other sibling's", () => {
+    const app = pr(bumpOf("synap-app"));
+    expect(app.scope).toBe("selected");
+    expect(tests(app)).toContain(APP_PATH_READER);
+    expect(tests(app)).not.toContain(CP_READERS[0]);
+    const cp = pr(bumpOf("synap-control-plane-api"));
+    expect(cp.scope).toBe("selected");
+    expect(tests(cp)).toEqual(expect.arrayContaining(CP_READERS));
+    expect(tests(cp)).not.toContain(APP_PATH_READER);
+  });
+
+  it("movedPins: changed, added and removed rows move; a side it cannot read stands for every pin", () => {
+    const pins = (rows: Array<[string, string, string]>) =>
+      JSON.stringify({
+        repos: rows.map(([dir, repo, ref]) => ({ dir, repo, ref })),
+      });
+    const CP: [string, string] = [
+      "synap-control-plane-api",
+      "Synap-core/control-plane-api",
+    ];
+    const APP: [string, string] = ["synap-app", "Synap-core/app-bases"];
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    expect(
+      movedPins([pins([[...CP, a], [...APP, a]]), pins([[...CP, a], [...APP, b]])], REPO)
+    ).toEqual(["synap-app"]);
+    expect(
+      movedPins([pins([[...CP, a]]), pins([[...CP, a], [...APP, a]])], REPO)
+    ).toEqual(["synap-app"]);
+    expect(
+      movedPins([pins([[...CP, a], [...APP, a]]), pins([[...CP, a]])], REPO)
+    ).toEqual(["synap-app"]);
+    expect(movedPins([null, pins([[...APP, a]])], REPO)).toEqual(["synap-app"]);
+    const every = [...new Map(JSON.parse(realPins).repos.map((r: { dir: string }) => [r.dir, 1])).keys()];
+    expect(movedPins([null, null], REPO).sort()).toEqual(every.sort());
+    expect(movedPins(["{", pins([[...APP, a]])], REPO).sort()).toEqual(
+      every.sort()
+    );
+  });
+
+  it("namesSibling sees a quoted name and a path segment, not a longer name or a bare word", () => {
+    for (const t of [
+      'siblingCheckout("synap-app")',
+      'join(ROOT, "synap-app")',
+      '"../../../../../synap-app/packages/x.ts"',
+      "`${root}/synap-app/x`",
+      "'synap-app'",
+    ])
+      expect(namesSibling(t, "synap-app"), t).toBe(true);
+    for (const t of [
+      '"synap-app-ids-reserved"',
+      "synap-app",
+      '"my-synap-app"',
+    ])
+      expect(namesSibling(t, "synap-app"), t).toBe(false);
   });
 
   it("without the pins file in the change, nothing is added", () => {
