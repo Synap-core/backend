@@ -19,6 +19,7 @@
 import { drizzleSql, proposals, type SQL } from "@synap/database";
 import { proposalEnded } from "@synap-core/types/proposals/ended";
 import {
+  OUTBOUND_SEND_PROPOSAL_TYPES,
   REVIEW_LATER_AFTER_MS,
   isReviewLater,
   proposalFate,
@@ -112,7 +113,8 @@ function sqlList(values: Iterable<string>): SQL {
  *   1. a class WITH a lifetime expires instead — so only `objectWork`, and
  *      only while `objectWork` has no lifetime (checked here, not assumed);
  *   2. a session-bound draft with a session dies with it instead;
- *   3. created more than `REVIEW_LATER_AFTER_MS` before `now`.
+ *   3. not a message to send outside the pod (`OUTBOUND_SEND_PROPOSAL_TYPES`);
+ *   4. created more than `REVIEW_LATER_AFTER_MS` before `now`.
  * The `objectWork` arm is `classifyProposal` read backwards: a capability run
  * is objectWork only for a durable-object verb; anything else is objectWork
  * unless it is governance, an access pair or a merge.
@@ -131,5 +133,6 @@ export function reviewLaterProposalWhere(now: Date = new Date()): SQL {
   END)`;
   const sessionBoundDraft = drizzleSql`(${p.sessionId} IS NOT NULL AND ${p.targetType} = 'document' AND ${p.proposalType} IN (${sqlList(DOCUMENT_EDIT_PROPOSAL_TYPES)}))`;
   const cutoff = new Date(now.getTime() - REVIEW_LATER_AFTER_MS);
-  return drizzleSql`(${objectWork} AND NOT ${sessionBoundDraft} AND ${p.createdAt} < ${cutoff.toISOString()}::timestamptz)`;
+  const outboundSend = drizzleSql`(${p.proposalType} IN (${sqlList(OUTBOUND_SEND_PROPOSAL_TYPES)}))`;
+  return drizzleSql`(${objectWork} AND NOT ${sessionBoundDraft} AND NOT ${outboundSend} AND ${p.createdAt} < ${cutoff.toISOString()}::timestamptz)`;
 }

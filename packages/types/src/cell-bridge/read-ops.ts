@@ -83,6 +83,19 @@ export const CELL_BRIDGE_READ_OPS = {
   // Params: id (entity uuid), direction (source|target|both), type (relation type filter),
   // limit, offset. The host stamps its workspace lens.
   "graph.of": ["id", "direction", "type", "limit", "offset"],
+  // What a space RUNS, for a page that draws its machinery (the live
+  // machinery page, decision d2389fad): its automations with their run
+  // counts (`automations.list`, answered through `automationsListAnswer`:
+  // no flow definition, no trigger settings beyond the event or schedule),
+  // one automation's recent runs (`automations.listRuns`, through
+  // `automationRunsAnswer`: no payload, no snapshot), the playbooks usable in
+  // the space (`playbooks.listAllPage` narrowed to it, through
+  // `playbooksListAnswer`), and the surfaces one object carries
+  // (`surfaces.forObject`, through `surfacesOfAnswer`: no address).
+  "automations.list": ["status", "limit", "offset"],
+  "automations.runs": ["automationId", "limit"],
+  "playbooks.list": ["status", "limit", "cursor"],
+  "surfaces.of": ["kind", "id"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -144,6 +157,255 @@ export function projectPillarsAnswer(answer: unknown): {
     mainGoal: read.mainGoal,
     pillars: read.pillars,
     rootHealth: read.rootHealth,
+  };
+}
+
+// ── What a space runs: lean answers (the machinery reads) ───────────────────
+// Each is an ALLOWLIST over the row its procedure returns, like
+// `projectPillarsAnswer`: a column added to the table later reaches no frame
+// until it is named here. An answer without its list was not that read: it
+// throws, so the page gets an error, never an empty space.
+
+const recordOf = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
+const textOrNull = (v: unknown, max: number): string | null =>
+  typeof v === "string" && v.length > 0 ? v.slice(0, max) : null;
+const numberOr0 = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : 0;
+const isoOrNull = (v: unknown): string | null =>
+  v instanceof Date
+    ? v.toISOString()
+    : typeof v === "string" && v.length > 0
+      ? v
+      : null;
+function listOf(answer: unknown, key: string, what: string): unknown[] {
+  const list = recordOf(answer)[key];
+  if (!Array.isArray(list)) throw new Error(`${what} could not be read.`);
+  return list;
+}
+
+/**
+ * When an automation fires, said without its settings: the event pattern of
+ * an event trigger, the schedule of a cron trigger, nothing of a webhook's
+ * (its configuration can hold the address that calls it) or a manual one.
+ * An event rule may keep its pattern on the flow (`flowDefinition.triggerConfig`).
+ */
+export function automationTriggerSummary(
+  triggerType: unknown,
+  triggerConfig: unknown,
+  flowDefinition: unknown
+): { eventPattern?: string; expression?: string; timezone?: string } {
+  const config = recordOf(triggerConfig);
+  if (triggerType === "event") {
+    const pattern =
+      textOrNull(config.eventPattern, 200) ??
+      textOrNull(
+        recordOf(recordOf(flowDefinition).triggerConfig).eventPattern,
+        200
+      );
+    return pattern ? { eventPattern: pattern } : {};
+  }
+  if (triggerType === "cron") {
+    const expression = textOrNull(config.expression, 100);
+    const timezone = textOrNull(config.timezone, 64);
+    return {
+      ...(expression ? { expression } : {}),
+      ...(timezone ? { timezone } : {}),
+    };
+  }
+  return {};
+}
+
+/** The playbooks an automation starts: its `playbook_run` steps. */
+function playbooksRunBy(
+  flowDefinition: unknown
+): Array<{ playbookId: string | null; playbookName: string | null }> {
+  const nodes = recordOf(flowDefinition).nodes;
+  if (!Array.isArray(nodes)) return [];
+  return nodes
+    .map(recordOf)
+    .filter((n) => n.type === "playbook_run")
+    .map((n) => {
+      const data = recordOf(n.data);
+      return {
+        playbookId: textOrNull(data.playbookId, 64),
+        playbookName: textOrNull(data.playbookName, 200),
+      };
+    });
+}
+
+export interface AutomationFrameRow {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string | null;
+  triggerType: string | null;
+  trigger: ReturnType<typeof automationTriggerSummary>;
+  /** How many steps its flow has (its trigger is not a step). */
+  steps: number;
+  runsPlaybooks: Array<{
+    playbookId: string | null;
+    playbookName: string | null;
+  }>;
+  runs: { total: number; succeeded: number; failed: number };
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  errorMessage: string | null;
+  workspaceId: string | null;
+}
+
+/** The `automations.list` answer: the space's automations, lean. */
+export function automationsListAnswer(answer: unknown): {
+  automations: AutomationFrameRow[];
+} {
+  const rows = listOf(answer, "automations", "The space's automations");
+  return {
+    automations: rows.map(recordOf).map((a) => {
+      const nodes = recordOf(a.flowDefinition).nodes;
+      return {
+        id: String(a.id),
+        name: textOrNull(a.name, 200) ?? "",
+        description: textOrNull(a.description, 500),
+        status: textOrNull(a.status, 32),
+        triggerType: textOrNull(a.triggerType, 32),
+        trigger: automationTriggerSummary(
+          a.triggerType,
+          a.triggerConfig,
+          a.flowDefinition
+        ),
+        steps: Array.isArray(nodes) ? nodes.length : 0,
+        runsPlaybooks: playbooksRunBy(a.flowDefinition),
+        runs: {
+          total: numberOr0(a.runCount),
+          succeeded: numberOr0(a.successCount),
+          failed: numberOr0(a.failureCount),
+        },
+        lastRunAt: isoOrNull(a.lastRunAt),
+        nextRunAt: isoOrNull(a.nextRunAt),
+        errorMessage: textOrNull(a.errorMessage, 280),
+        workspaceId: textOrNull(a.workspaceId, 64),
+      };
+    }),
+  };
+}
+
+/** The `automations.runs` answer: one automation's recent runs, lean. */
+export function automationRunsAnswer(answer: unknown): {
+  runs: Array<{
+    id: string;
+    status: string | null;
+    startedAt: string | null;
+    completedAt: string | null;
+    subjectEntityId: string | null;
+    triggeredBy: string | null;
+    stopReason: string | null;
+    errorMessage: string | null;
+    stepsCompleted: number;
+    stepsFailed: number;
+  }>;
+} {
+  const rows = listOf(answer, "runs", "The automation's runs");
+  return {
+    runs: rows.map(recordOf).map((r) => ({
+      id: String(r.id),
+      status: textOrNull(r.status, 32),
+      startedAt: isoOrNull(r.startedAt),
+      completedAt: isoOrNull(r.completedAt),
+      subjectEntityId: textOrNull(r.subjectEntityId, 64),
+      triggeredBy: textOrNull(r.triggeredBy, 64),
+      stopReason: textOrNull(r.stopReason, 280),
+      errorMessage: textOrNull(r.errorMessage, 280),
+      stepsCompleted: numberOr0(r.stepsCompleted),
+      stepsFailed: numberOr0(r.stepsFailed),
+    })),
+  };
+}
+
+/** The `playbooks.list` answer: the playbooks usable in the space, lean. */
+export function playbooksListAnswer(answer: unknown): {
+  playbooks: Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    status: string | null;
+    scope: string | null;
+    subjectProfile: string | null;
+    executor: string | null;
+    /** The automation that runs it as a flow, when it has one. */
+    flowAutomationId: string | null;
+    stages: number;
+    workspaceId: string | null;
+    updatedAt: string | null;
+  }>;
+  nextCursor: string | null;
+} {
+  const rows = listOf(answer, "playbooks", "The space's playbooks");
+  return {
+    playbooks: rows.map(recordOf).map((p) => ({
+      id: String(p.id),
+      name: textOrNull(p.name, 200) ?? "",
+      description: textOrNull(p.description, 500),
+      status: textOrNull(p.status, 32),
+      scope: textOrNull(p.scope, 32),
+      subjectProfile: textOrNull(p.subjectProfile, 120),
+      executor: textOrNull(p.executor, 64),
+      flowAutomationId: textOrNull(p.flowAutomationId, 64),
+      stages: Array.isArray(p.stages) ? p.stages.length : 0,
+      workspaceId: textOrNull(p.workspaceId, 64),
+      updatedAt: isoOrNull(p.updatedAt),
+    })),
+    nextCursor: textOrNull(recordOf(answer).nextCursor, 500),
+  };
+}
+
+/**
+ * The `surfaces.of` answer: the surfaces one object carries, without their
+ * address (a page knows no pod URL; it opens an object by kind and id) or the
+ * store that answered. A store that could not be read stays listed: it is
+ * not "nothing there".
+ */
+export function surfacesOfAnswer(answer: unknown): {
+  rows: Array<{
+    id: string;
+    body: string | null;
+    relation: string | null;
+    anchor: { kind: string; id: string } | null;
+    title: string;
+    viewType: string | null;
+    cellKey: string | null;
+    slot: string | null;
+    readOnly: boolean;
+  }>;
+  unavailable: Array<{ source: string; error: string }>;
+} {
+  const rows = listOf(answer, "rows", "The object's surfaces");
+  const unavailable = recordOf(answer).unavailable;
+  return {
+    rows: rows.map(recordOf).map((s) => {
+      const anchor = recordOf(s.anchor);
+      return {
+        id: String(s.id),
+        body: textOrNull(s.body, 32),
+        relation: textOrNull(s.relation, 32),
+        anchor:
+          typeof anchor.kind === "string" && typeof anchor.id === "string"
+            ? { kind: anchor.kind, id: anchor.id }
+            : null,
+        title: textOrNull(s.title, 200) ?? "",
+        viewType: textOrNull(s.viewType, 32),
+        cellKey: textOrNull(s.cellKey, 200),
+        slot: textOrNull(s.slot, 32),
+        readOnly: s.readOnly === true,
+      };
+    }),
+    unavailable: Array.isArray(unavailable)
+      ? unavailable.map(recordOf).map((u) => ({
+          source: textOrNull(u.source, 64) ?? "",
+          error: textOrNull(u.error, 280) ?? "",
+        }))
+      : [],
   };
 }
 

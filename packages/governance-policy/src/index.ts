@@ -1592,6 +1592,17 @@ export interface AgentPolicyInput {
    */
   forcePropose?: boolean;
   /**
+   * WHY the caller forced it, when the force stands for a MEMBER of a batch:
+   * the reason code this same engine gave that member at its own door
+   * (`captureGraphMemberVerdict`, the text capture door `capture.execute`).
+   * Rung 2.1 then names that reason instead of the generic scope/identity
+   * one, which is not true of a batch (a decision captured as accepted read
+   * "Changes its kind", finding 6dada149). Words only: read with
+   * `forcePropose` alone, it never forces or widens anything. A code that is
+   * not a reason is ignored.
+   */
+  forcedForMemberReason?: string;
+  /**
    * An agent is CHANGING a focus session's acceptance criteria — the standard
    * its own work is graded against. Same floor as `forcePropose` (rung 2.1:
    * after CBAC and ADMIN, before every execute path), but its OWN reason,
@@ -1632,6 +1643,15 @@ export interface AgentPolicyInput {
   lifecycleMove?: {
     intoTerminal: boolean;
     humanOnly: boolean;
+    /**
+     * The row is BORN in this status (the create/attach doors' floor,
+     * `initialStatusFloor`), not moved into it: there is no status before.
+     * Changes only the WORDS of a terminal one: `BORN_FINAL` ("Starts as
+     * final") instead of `LIFECYCLE_TERMINAL` ("Closes it"), since a decision
+     * captured as accepted closes nothing (finding 6dada149). The verdict is
+     * the same.
+     */
+    born?: boolean;
     /**
      * The thing is CURRENTLY in a done or lost option and the move takes it
      * to an open/active/paused one (a reopen). A fact the `moveStatus` door
@@ -1923,6 +1943,26 @@ export function decideAgentPolicy(input: AgentPolicyInput): AgentPolicyVerdict {
   return input.hostPass === true ? asHostVerdict(decided) : decided;
 }
 
+/** The forced batch's member reason, when it is one of the engine's codes. */
+function memberReasonOf(
+  input: AgentPolicyInput
+): keyof typeof PROPOSE_REASON | undefined {
+  const code = input.forcedForMemberReason;
+  return input.forcePropose === true &&
+    typeof code === "string" &&
+    Object.hasOwn(PROPOSE_REASON, code)
+    ? (code as keyof typeof PROPOSE_REASON)
+    : undefined;
+}
+
+/** The write creates or attaches a row born in a done/lost status. */
+function bornFinal(input: AgentPolicyInput): boolean {
+  return (
+    input.lifecycleMove?.born === true &&
+    input.lifecycleMove.intoTerminal === true
+  );
+}
+
 /** The propose codes that come from the judged principal's OWN setting. */
 const OWN_SETTING_PROPOSE_CODES: ReadonlySet<string | undefined> = new Set([
   "GOVERNANCE_RULE",
@@ -2132,7 +2172,8 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     // A door forced for a reason of its own names it here, read from the
     // write itself (never from the caller), so the review says the real why.
     const ownReason =
-      FORCED_WRITE_REASON[`${input.subjectType}.${input.action}`];
+      FORCED_WRITE_REASON[`${input.subjectType}.${input.action}`] ??
+      memberReasonOf(input);
     if (ownReason) {
       return {
         verdict: "propose",
@@ -2385,13 +2426,21 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // operator rule can tighten it, and widen a terminal move only when the rule
   // names the write (see 2.8 above); above ownership and the
   // auto-approve lists so neither silently decides a status move.
+  // A row BORN final (no status before) is not closed by anyone: same verdict,
+  // its own words (`BORN_FINAL`).
   if (input.lifecycleMove) {
     if (terminalFloor) {
-      return {
-        verdict: "propose",
-        reason: PROPOSE_REASON.LIFECYCLE_TERMINAL,
-        reasonCode: "LIFECYCLE_TERMINAL",
-      };
+      return bornFinal(input)
+        ? {
+            verdict: "propose",
+            reason: PROPOSE_REASON.BORN_FINAL,
+            reasonCode: "BORN_FINAL",
+          }
+        : {
+            verdict: "propose",
+            reason: PROPOSE_REASON.LIFECYCLE_TERMINAL,
+            reasonCode: "LIFECYCLE_TERMINAL",
+          };
     }
     return { verdict: "execute" };
   }

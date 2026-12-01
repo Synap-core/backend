@@ -175,6 +175,19 @@ const WRITERS: Writer[] = [
     from: ["running"],
     to: ["waiting_child"],
   },
+  // A run that ends ends its open step like the run (`setRunStatus` move 4).
+  {
+    machine: "stageRun",
+    file: "packages/database/src/services/lifecycle/run-status.ts",
+    from: [
+      "running",
+      "waiting_tools",
+      "waiting_child",
+      "waiting_start",
+      "unreached",
+    ],
+    to: ["done", "failed", "cancelled"],
+  },
   {
     machine: "stageRun",
     file: `${ST}/stage-child.ts`,

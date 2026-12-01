@@ -7,21 +7,15 @@
  * then "Read the whole document", which opens the full body in place (the
  * document does not exist yet, so there is nowhere else to read it). The rules
  * live in `documentReading` (`proposal-record-model.ts`); this only draws them.
- *
- * `LandedDocument`: once the create applied, the document as it is NOW (a
- * live read, on the viewer's floor), else what was approved with one line
- * saying why.
+ * Once it applied, the page draws the document itself, live (`LiveObject`).
  */
 
 import { useState } from "react";
 import { Button } from "@heroui/react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { trpc } from "../../../lib/trpc";
 import { ContentBody } from "../../_lib/object/content/content-block";
 import { HtmlPagePreview } from "../../_lib/object/content/html-preview";
-import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { proposalPageT } from "./copy";
-import { liveDocument } from "./place-regions";
 import { documentReading } from "./proposal-record-model";
 
 /** A whole HTML document: only a doctype or `<html>` opening counts. */
@@ -89,69 +83,6 @@ export function ProposedDocumentBody({
           {open ? t("doc.showLess") : t("doc.readWhole")}
         </Button>
       )}
-    </div>
-  );
-}
-
-/**
- * An applied create: the document as it is now. A refusal and a failed read
- * are said (the second with Try again), and what was approved is drawn in its
- * place: never a blank where the document was.
- */
-export function LandedDocument({
-  documentId,
-  approved,
-}: {
-  documentId: string;
-  /** The body the request carried: what was approved. */
-  approved: string;
-}) {
-  const t = proposalPageT();
-  const query = trpc.documents.get.useQuery(
-    { documentId, format: "raw" },
-    { retry: false }
-  );
-  useReauthOnUnauthorized(query.error);
-  const live = liveDocument(query);
-  if (live.kind === "loading") {
-    return (
-      <p
-        role="status"
-        aria-busy="true"
-        className="text-[12.5px] text-foreground/65"
-      >
-        {t("doc.loading")}
-      </p>
-    );
-  }
-  if (live.kind === "ready") {
-    return (
-      <div data-landed-document="live">
-        <ProposedDocumentBody
-          content={live.content}
-          html={live.type === "html" ? true : undefined}
-        />
-      </div>
-    );
-  }
-  return (
-    <div data-landed-document={live.kind} className="flex flex-col gap-3">
-      <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65">
-        {live.kind === "hidden"
-          ? t("doc.landedHidden")
-          : t("doc.landedUnreadable")}
-        {live.kind === "error" && (
-          <Button
-            size="sm"
-            variant="light"
-            className="h-7 px-2 text-[12.5px]"
-            onPress={() => void query.refetch()}
-          >
-            {t("read.retry")}
-          </Button>
-        )}
-      </p>
-      <ProposedDocumentBody content={approved} />
     </div>
   );
 }

@@ -29,15 +29,13 @@ vi.mock("../../(admin)/review/_lib/review-rows", async (importOriginal) => ({
   ],
 }));
 
-/* next/dynamic needs the Next runtime: draw the real markdown view directly. */
-vi.mock("../../_lib/object/content/content-block", async () => {
+/* next/dynamic needs the Next runtime: its one use here (content-block's
+   markdown view) draws the real markdown view directly, so the real content
+   renderer (the one a document's own page uses) is what is drawn. */
+vi.mock("next/dynamic", async () => {
   const { default: MarkdownView } =
     await import("../../_lib/object/content/markdown-view");
-  return {
-    ContentBody: ({ prepared }: { prepared: { text: string } }) => (
-      <MarkdownView source={prepared.text} />
-    ),
-  };
+  return { default: () => MarkdownView };
 });
 
 const { state, presses, approveCalls, revertCalls, docQueries, ids } =
@@ -870,11 +868,18 @@ describe("a decided Create document: the document as it is, one line", () => {
     expect(text(line)).toContain("5m ago");
     expect(presses.has("undo")).toBe(true);
     expect(line).toContain(`href="/open/document/${ids.NEW}"`);
-    // The document as it is now (a live read), with no outline left.
-    expect(html).toContain('data-proposed-frame="applied"');
-    expect(html).toContain('data-landed-document="live"');
-    expect(text(html)).toContain("Body as it is now.");
-    expect(text(html)).not.toContain("Body as approved.");
+    // The document as it is now (a live read), what was approved folded
+    // under it, with no outline left.
+    const live = html.slice(
+      html.indexOf("data-live-object"),
+      html.indexOf("data-what-changed")
+    );
+    expect(html.indexOf("data-live-object")).toBeGreaterThan(-1);
+    expect(text(live)).toContain("Body as it is now.");
+    expect(text(live)).not.toContain("Body as approved.");
+    const fold = html.slice(html.indexOf("data-what-changed"));
+    expect(fold).toContain('data-proposed-frame="applied"');
+    expect(text(fold)).toContain("Body as approved.");
     // The old outcome block is not drawn a second time.
     expect(text(html)).not.toContain("it’s now in your pod");
   });
@@ -902,7 +907,7 @@ describe("a decided Create document: the document as it is, one line", () => {
     expect(line).toContain("Approved by Ada Lovelace");
   });
 
-  it("a document that cannot be read now shows what was approved, and says why", () => {
+  it("a document that cannot be read now is said so in one line, what was approved folded", () => {
     state.proposal = decidedCreate("approved");
     state.document = () => ({
       data: undefined,
@@ -910,9 +915,13 @@ describe("a decided Create document: the document as it is, one line", () => {
       error: { data: { code: "NOT_FOUND" } },
     });
     const html = render();
-    expect(html).toContain('data-landed-document="hidden"');
-    expect(text(html)).toContain("You can’t open this document now");
-    expect(text(html)).toContain("Body as approved.");
+    expect(html).toContain('data-live-object="hidden"');
+    expect(text(html)).toContain(
+      "You can’t open this document, so it isn’t shown here."
+    );
+    expect(text(html.slice(html.indexOf("data-what-changed")))).toContain(
+      "Body as approved."
+    );
   });
 
   it("rejected: the request stays as it was asked, set aside, with no Undo", () => {
@@ -925,5 +934,355 @@ describe("a decided Create document: the document as it is, one line", () => {
     expect(presses.has("undo")).toBe(false);
     // It never happened: the heading still says what it asked.
     expect(headingOf(html)).toContain('Create "Launch plan"');
+  });
+});
+
+/* ── Slice 1b: a rule's or a skill's text, drawn as a Markdown document ─────
+   Shaped like proposal f6cfb602 (an edit of the rule "ui-start"): one change,
+   path `body`, label "Body", the whole instruction on each side; the pod
+   sends `before` only while the request is to decide. */
+const SKILL_ID = "77777777-7777-4777-8777-777777777777";
+const RULE = (line: string) =>
+  [
+    "---",
+    "paths:",
+    '  - "**/*.tsx"',
+    "---",
+    "",
+    "# UI start",
+    "",
+    "FIRST-INTRO paragraph.",
+    "",
+    "Second intro paragraph.",
+    "",
+    line,
+    "",
+    "Never HeroUI outside pod admin.",
+    "",
+    "Keep the tokens.",
+    "",
+    "Marks are never colour alone.",
+    "",
+    "LAST-RULE of the text.",
+  ].join("\n");
+const RULE_BEFORE = RULE("Build pages from spatial-ui components.");
+const RULE_AFTER = RULE(
+  "Build pages from spatial-ui components, and explore a design in HTML."
+);
+
+function skillText(
+  status: string,
+  over: {
+    action?: "create" | "update";
+    before?: string;
+    after?: string;
+    landed?: boolean;
+  } = {}
+) {
+  const action = over.action ?? "update";
+  const after = over.after ?? RULE_AFTER;
+  const data = { id: SKILL_ID, body: after };
+  const title = action === "create" ? "Create rule" : 'Update Rule "ui-start"';
+  return {
+    id: ids.PROPOSAL,
+    workspaceId: null,
+    targetType: "skill",
+    targetId: SKILL_ID,
+    targetName: "ui-start",
+    proposalType: action,
+    status,
+    agentUserId: ids.AGENT,
+    governanceReason: null,
+    createdAt: new Date(Date.now() - 3 * 3_600_000),
+    authorName: "Claude-code",
+    agentActorName: "Claude-code",
+    principal: { kind: "delegated", name: "Grace Hopper" },
+    approverName: "Grace Hopper",
+    reviewedAt: new Date(Date.now() - 5 * 60_000),
+    revertable: false,
+    data: { data, changeType: action, targetType: "skill", summary: title },
+    request: {
+      targetType: "skill",
+      targetId: SKILL_ID,
+      changeType: action,
+      summary: title,
+      data,
+    },
+    landed: over.landed
+      ? [
+          {
+            id: SKILL_ID,
+            kind: "skill",
+            name: "ui-start",
+            role: action === "create" ? "created" : "updated",
+            next: null,
+          },
+        ]
+      : [],
+    review: {
+      changes: [
+        {
+          path: "body",
+          label: "Body",
+          operation: action,
+          ...(over.before !== undefined ? { before: over.before } : {}),
+          after,
+          valueType: "string",
+        },
+      ],
+    },
+  };
+}
+
+/** No field label over the text: the request's "Body" plumbing is gone. */
+const noBodyLabel = (html: string) => {
+  expect(html).not.toMatch(/>\s*Body\s*</);
+  expect(html).not.toContain('data-record-field="body"');
+};
+
+describe("a rule or skill edit, drawn as its text in the proposed frame (slice 1b)", () => {
+  it("the instruction itself, its change inline: an underlined addition and a struck removal", () => {
+    state.proposal = skillText("pending", { before: RULE_BEFORE });
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(html).toContain('data-proposed-frame="proposed"');
+    expect(frame).toContain('data-proposed-mark="update"');
+    expect(text(frame)).toContain("Proposed · 1 change");
+    const inline = frame.slice(frame.indexOf('data-object-text="change"'));
+    expect(frame).toContain('data-object-text="change"');
+    // The addition underlined, the removal struck, each with its glyph.
+    const ins = inline.match(/<ins\b[^>]*>/)?.[0] ?? "";
+    expect(ins).toContain("underline");
+    expect(inline).toMatch(/<ins[^>]*>.*explore/);
+    expect(inline).toMatch(/<del\b/);
+    expect(inline).toMatch(/data-change-gutter="(change|add)"/);
+    // The text around it is there; far unchanged paragraphs are folded.
+    expect(text(inline)).toContain("Never HeroUI outside pod admin.");
+    expect(text(inline)).toMatch(/Show \d+ unchanged paragraphs/);
+    expect(text(inline)).not.toContain("LAST-RULE");
+    noBodyLabel(html);
+    // Still to decide: no decided line; read at a document's width.
+    expect(html).not.toContain("data-decided-line");
+    expect(html).toContain(`${READS_WIDE_ATTR}=""`);
+  });
+
+  it("a skill create is its text whole in the frame, the front matter as code", () => {
+    state.proposal = skillText("pending", {
+      action: "create",
+      after: RULE_BEFORE,
+    });
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(frame).toContain('data-proposed-mark="create"');
+    expect(text(frame)).toContain("Proposed · New");
+    expect(frame).toContain('data-proposed-document-body="whole"');
+    expect(text(frame)).toContain("FIRST-INTRO");
+    expect(text(frame)).toContain("LAST-RULE");
+    expect(frame).toMatch(/<code[^>]*>[^<]*paths:/);
+    expect(frame).not.toMatch(/<hr\b/);
+    noBodyLabel(html);
+  });
+
+  it("decided: the decided line and the skill's name, never the request's verb", () => {
+    // Applied, the pod sends only the new text (proposal f6cfb602).
+    state.proposal = skillText("approved", { landed: true });
+    const html = render();
+    expect(headingOf(html)).toBe("ui-start");
+    const line = html.slice(html.indexOf("data-decided-line"));
+    expect(line.startsWith('data-decided-line="approved"')).toBe(true);
+    expect(text(line)).toContain("Approved by you");
+    expect(line).toContain(`data-outcome-open="${SKILL_ID}"`);
+    // The pod cannot take it back: no Undo.
+    expect(presses.has("undo")).toBe(false);
+    expect(html).toContain('data-proposed-frame="applied"');
+    expect(html).not.toContain("data-proposed-mark");
+    // The text as approved, whole; the outcome block is not drawn again.
+    expect(text(html)).toContain("LAST-RULE");
+    expect(text(html)).not.toContain("it’s now in your pod");
+    noBodyLabel(html);
+  });
+
+  it("rejected: set aside, the decided line, the request's title kept", () => {
+    state.proposal = skillText("rejected", { before: RULE_BEFORE });
+    const html = render();
+    expect(html).toContain('data-proposed-frame="set-aside"');
+    expect(text(html.slice(html.indexOf("data-decided-line")))).toContain(
+      "Rejected by you"
+    );
+    expect(headingOf(html)).not.toBe("ui-start");
+  });
+});
+
+/* ── Wave 7 slice 2: a decided request IS the object it landed on ─────────────
+   Founder, 30 Nov 2026: "when I approved, we should switch into the real
+   entity", with "a link to the current entity after that". Approved and
+   landed, the page draws the document LIVE through the renderer its own page
+   uses (an HTML page with its reads answered by the frame read door), the
+   decided line on top, the change folded under it. */
+
+/** What landed: the document the request updated. */
+const landedDoc = [
+  {
+    id: ids.DOC,
+    kind: "document",
+    name: "Lean report",
+    role: "updated",
+    next: null,
+  },
+];
+
+/** The fold's opening tag, and everything from it on. */
+const foldTag = (html: string) =>
+  html.match(/<details\b[^>]*data-what-changed[^>]*>/)?.[0] ?? "";
+const foldOf = (html: string) => html.slice(html.indexOf("data-what-changed"));
+/** The live object: from its mark to the fold. */
+const liveOf = (html: string) =>
+  html.slice(
+    html.indexOf("data-live-object"),
+    html.indexOf("data-what-changed")
+  );
+
+describe("a decided request whose change landed: the object itself, live", () => {
+  it("approved HTML update: the page runs with its read door, decided line on top, the change folded", () => {
+    state.proposal = {
+      ...documentUpdate("approved", { stamped: true }),
+      approverName: "Grace Hopper",
+      reviewedAt: new Date(),
+      landed: landedDoc,
+    };
+    state.document = liveDocument("html", PAGE_AFTER);
+    const html = render();
+    // The live page: one frame, sandboxed, its reads answered as the document.
+    const live = liveOf(html);
+    expect(html.indexOf("data-live-object")).toBeGreaterThan(-1);
+    expect(iframes(live)).toHaveLength(1);
+    expect(iframes(live)[0]).toContain('sandbox="allow-scripts"');
+    expect(iframes(live)[0]).not.toContain("allow-same-origin");
+    expect(iframes(live)[0]).toContain(
+      `data-frame-reads="document:${ids.DOC}"`
+    );
+    expect(live).toContain("NEW-HEADLINE");
+    // No "reads nothing until approved" anywhere: it was approved.
+    expect(text(html)).not.toContain("until approved");
+    // The decided line leads, carrying the one door to the document.
+    const lineAt = html.indexOf("data-decided-line");
+    expect(lineAt).toBeGreaterThan(-1);
+    expect(lineAt).toBeLessThan(html.indexOf("data-live-object"));
+    const line = html.slice(lineAt, html.indexOf("data-live-object"));
+    expect(text(line)).toContain("Approved by you");
+    expect(line).toContain(`href="/open/document/${ids.DOC}"`);
+    expect(html.match(/href="\/open\/document\//g)).toHaveLength(1);
+    // What changed: closed by default, holding the pages as they were asked.
+    expect(foldTag(html)).not.toBe("");
+    expect(foldTag(html)).not.toMatch(/\sopen/);
+    const fold = foldOf(html);
+    expect(text(fold)).toContain("What changed");
+    expect(fold).toContain("data-html-update");
+    expect(text(fold)).toContain("Before | After");
+    expect(text(fold)).toContain("The change as it was asked.");
+    // A preview in the fold still reads nothing.
+    expect(iframes(fold).length).toBeGreaterThan(0);
+    for (const f of iframes(fold)) {
+      expect(f).toContain('data-frame-reads="none"');
+    }
+  });
+
+  it("pending HTML update: still the proposed frame and the no-read preview", () => {
+    state.proposal = documentUpdate("pending");
+    state.document = liveDocument("html", PAGE_BEFORE);
+    const html = render();
+    expect(html).not.toContain("data-live-object");
+    expect(html).not.toContain("data-what-changed");
+    expect(html).toContain('data-proposed-frame="proposed"');
+    expect(text(html)).toContain(
+      "Preview. It reads nothing from your pod until approved."
+    );
+    expect(iframes(html).length).toBeGreaterThan(0);
+    for (const f of iframes(html)) {
+      expect(f).toContain('data-frame-reads="none"');
+    }
+  });
+
+  it("approved Markdown update: the live document, decided line, the change folded", () => {
+    state.proposal = { ...markdownEdit("approved"), landed: landedDoc };
+    state.document = liveDocument(
+      "markdown",
+      GUIDE.replace(REGION.before, REGION.after)
+    );
+    const html = render();
+    const live = liveOf(html);
+    expect(live.startsWith('data-live-object="content"')).toBe(true);
+    // The whole document as it reads now, drawn as the document.
+    expect(text(live)).toContain("Onboarding guide");
+    expect(text(live)).toContain("Invite your team from Settings and Members.");
+    expect(text(live)).toContain("LAST-PARAGRAPH");
+    expect(live).not.toContain("<ins");
+    expect(iframes(live)).toHaveLength(0);
+    expect(html.indexOf("data-decided-line")).toBeLessThan(
+      html.indexOf("data-live-object")
+    );
+    expect(foldTag(html)).not.toMatch(/\sopen/);
+    const fold = foldOf(html);
+    expect(fold).toContain("data-document-inline");
+    expect(fold).toMatch(/<ins[^>]*>.*Members/);
+  });
+
+  it("a viewer who cannot read it: the decided line and one sentence, no frame", () => {
+    state.proposal = {
+      ...documentUpdate("approved", { stamped: true }),
+      approverName: "Grace Hopper",
+      reviewedAt: new Date(),
+      landed: landedDoc,
+    };
+    state.document = () => ({
+      data: undefined,
+      isLoading: false,
+      error: { data: { code: "FORBIDDEN" } },
+    });
+    const html = render();
+    expect(html).toContain("data-decided-line");
+    expect(html).toContain('data-live-object="hidden"');
+    const live = liveOf(html);
+    expect(text(live)).toContain(
+      "You can’t open this document, so it isn’t shown here."
+    );
+    expect(iframes(live)).toHaveLength(0);
+    expect(html).not.toContain(`data-frame-reads="document:`);
+    expect(text(html)).not.toContain("Nothing written here yet.");
+  });
+
+  it("a failed read of the live document says so, with Retry", () => {
+    state.proposal = { ...markdownEdit("approved"), landed: landedDoc };
+    state.document = () => ({
+      data: undefined,
+      isLoading: false,
+      error: new Error("boom"),
+    });
+    const html = render();
+    expect(text(liveOf(html))).toContain("The content couldn’t be loaded.");
+    expect(presses.has("Retry")).toBe(true);
+    expect(html).not.toContain("boom");
+  });
+
+  it("the live document's one door is the decided line's, never a 'What it made' row too", () => {
+    // A create read before its id was the target: the landed row is not the
+    // target, yet it is the document drawn live (wave 7 slice 3).
+    state.proposal = { ...decidedCreate("approved"), targetId: null };
+    state.document = liveDocument("markdown", "# Note\n\nBody as it is now.");
+    const html = render();
+    expect(html).toContain("data-live-object");
+    expect(html).not.toContain("data-made-object");
+    expect(html.match(/data-outcome-open=/g)).toHaveLength(1);
+  });
+
+  it("rejected: unchanged, the request as it was asked, nothing live", () => {
+    state.proposal = { ...decidedCreate("rejected"), landed: [] };
+    state.document = liveDocument("markdown", "# Note\n\nBody as it is now.");
+    const html = render();
+    expect(html).not.toContain("data-live-object");
+    expect(html).not.toContain("data-what-changed");
+    expect(html).toContain('data-proposed-frame="set-aside"');
+    expect(text(html)).toContain("Body as approved.");
+    expect(text(html)).not.toContain("Body as it is now.");
   });
 });

@@ -60,7 +60,7 @@ const str = (v: unknown): string | null =>
 const RECORD_PARTS: ReadonlySet<string> = new Set(["entities", "relations"]);
 
 /** Was this graph filed by a capture (`graphSource`), on the payload or the envelope? */
-function isCaptureGraph(payload: unknown, data: unknown): boolean {
+export function isCaptureGraph(payload: unknown, data: unknown): boolean {
   return [payload, data].some(
     (v) => isObj(v) && v.graphSource === CAPTURE_GRAPH_SOURCE
   );
@@ -113,15 +113,30 @@ function summaryNamesThem(summary: string, view: CaptureView): boolean {
 /**
  * What approving a capture does, in words: `heading` the sentence, `title`
  * the header's words beside the kind's glyph (the kind said once).
+ *
+ * A fixed point over its own words: the pod's display door titles a capture
+ * with this heading and serves it as the request's summary, which a client
+ * hands back here. A summary that IS this heading is not the agent's: the
+ * reading stands, with its own `title` (`Save "X"`, the kind said once),
+ * never the heading repeated as the title.
  */
 export function captureTitle(
   view: CaptureView,
   summary: string | null | undefined
 ): { heading: string; title: string } {
+  const own = derivedCaptureTitle(view);
   const said = str(summary);
-  if (said && summaryNamesThem(said, view)) {
+  if (said && said !== own.heading && summaryNamesThem(said, view)) {
     return { heading: said, title: said };
   }
+  return own;
+}
+
+/** The capture's title from its records alone. */
+function derivedCaptureTitle(view: CaptureView): {
+  heading: string;
+  title: string;
+} {
   const t = proposalsT();
   const verb = resolveActionLabel(SAVE, "imperative");
   const [first, second] = view.groups;

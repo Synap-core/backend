@@ -1695,6 +1695,22 @@
         },
         "required": ["id", "profileSlug", "type", "properties", "userId"]
       },
+      "EntityDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Entity" },
+          {
+            "type": "object",
+            "properties": {
+              "facets": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/EntityFacetRow" },
+                "description": "Each role facet the entity wears that the caller may see, with its overlay values (e.g. a lead's `leadStage`). Empty when it wears none."
+              }
+            },
+            "required": ["facets"]
+          }
+        ]
+      },
       "CreateEntityResponse": {
         "type": "object",
         "properties": {
@@ -11615,7 +11631,7 @@
       "get": {
         "tags": ["Entities"],
         "summary": "Fetch a single entity",
-        "description": "Returns the entity row by ID. Verifies workspace access on shared pods.",
+        "description": "Returns the entity row by ID, with the role facets it wears and their overlay values (`facets`). Verifies workspace access on shared pods.",
         "parameters": [
           {
             "schema": {
@@ -11636,10 +11652,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Canonical entity wire record",
+            "description": "Canonical entity wire record, with its role facets (`facets`)",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Entity" }
+                "schema": { "$ref": "#/components/schemas/EntityDetail" }
               }
             }
           },
@@ -15408,6 +15424,11 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 300
+                  },
+                  "personality": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 },
                 "required": ["query"]
@@ -50145,7 +50166,7 @@
                       "required": ["key", "statement", "check"],
                       "additionalProperties": false
                     },
-                    "maxItems": 12
+                    "maxItems": 24
                   },
                   "followPlaybookId": {
                     "type": ["string", "null"],
@@ -58921,6 +58942,202 @@
         }
       }
     },
+    "/personalities": {
+      "get": {
+        "tags": ["Personalities"],
+        "summary": "The personalities Synap AI can wear on a chat turn",
+        "description": "Pod-wide personalities and the caller's own, one per slug (the caller's own first), archived ones left out. Name one on a chat turn as `personality` (its slug). Requires hub-protocol.read; a scoped key needs `agent.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Personalities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "personalities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string" },
+                          "slug": { "type": "string" },
+                          "name": { "type": "string" },
+                          "icon": { "type": ["string", "null"] },
+                          "description": { "type": ["string", "null"] },
+                          "instructions": { "type": "string" },
+                          "skills": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "contextRefs": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": { "type": "string" },
+                                "id": { "type": "string" }
+                              },
+                              "required": ["kind", "id"]
+                            }
+                          },
+                          "toolEmphasis": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "modelTier": { "type": ["string", "null"] },
+                          "scope": {
+                            "type": "string",
+                            "enum": ["pod", "person"]
+                          },
+                          "mine": { "type": "boolean" },
+                          "origin": { "type": "string" },
+                          "archived": { "type": "boolean" },
+                          "updatedAt": { "type": "string" }
+                        },
+                        "required": [
+                          "id",
+                          "slug",
+                          "name",
+                          "icon",
+                          "description",
+                          "instructions",
+                          "skills",
+                          "contextRefs",
+                          "toolEmphasis",
+                          "modelTier",
+                          "scope",
+                          "mine",
+                          "origin",
+                          "archived",
+                          "updatedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["personalities"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/personalities/{slug}": {
+      "get": {
+        "tags": ["Personalities"],
+        "summary": "One personality, as the caller resolves its slug",
+        "description": "The caller's own personality of that slug, else the pod-wide one. Requires hub-protocol.read; a scoped key needs `agent.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "slug": { "type": "string" },
+                    "name": { "type": "string" },
+                    "icon": { "type": ["string", "null"] },
+                    "description": { "type": ["string", "null"] },
+                    "instructions": { "type": "string" },
+                    "skills": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "contextRefs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string" },
+                          "id": { "type": "string" }
+                        },
+                        "required": ["kind", "id"]
+                      }
+                    },
+                    "toolEmphasis": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "modelTier": { "type": ["string", "null"] },
+                    "scope": { "type": "string", "enum": ["pod", "person"] },
+                    "mine": { "type": "boolean" },
+                    "origin": { "type": "string" },
+                    "archived": { "type": "boolean" },
+                    "updatedAt": { "type": "string" }
+                  },
+                  "required": [
+                    "id",
+                    "slug",
+                    "name",
+                    "icon",
+                    "description",
+                    "instructions",
+                    "skills",
+                    "contextRefs",
+                    "toolEmphasis",
+                    "modelTier",
+                    "scope",
+                    "mine",
+                    "origin",
+                    "archived",
+                    "updatedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/computers/me/agents/move": {
       "post": {
         "tags": ["Computers"],
@@ -59163,7 +59380,7 @@
       "post": {
         "tags": ["HostJobs"],
         "summary": "Lease the next host job of an installation on this computer",
-        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
+        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -59182,7 +59399,12 @@
                     },
                     "additionalProperties": {}
                   },
-                  "manifest": {}
+                  "manifest": {},
+                  "waitSeconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 25
+                  }
                 },
                 "additionalProperties": {}
               }

@@ -44,8 +44,8 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { HOLD_AI_MOVES, type Hold } from "@synap-core/types/lifecycle";
-import { resolveAiAvailability } from "@synap-core/types/ai-availability";
 import {
+  aiWaitOf,
   describeAiFailure,
   type AiFailureClass,
 } from "../../utils/ai-failure.js";
@@ -283,7 +283,7 @@ export interface CheckMeasure {
   notJudged?: boolean;
   /**
    * With `notJudged`: what kept the judge from running, read through the one
-   * classification (`resolveAiAvailability` over each failure's wire code).
+   * classification (`aiWaitOf` over each failure's wire code).
    *   - `payer`: every failure is an AI availability state a payer ends
    *     (credits, plan, payment). The pod's pull sees it end, so the hold
    *     waits on `ai:available`.
@@ -755,20 +755,15 @@ export async function pauseSessionAtGate(
 }
 
 /**
- * Who ends what kept the judge from running ({@link CheckMeasure.judgeOut}),
- * read through the one classification: each failure class's wire code,
- * resolved as an availability state (`resolveAiAvailability`), never a list
- * here. `undefined` = at least one failure is not an availability state.
+ * Who ends what kept the judge from running ({@link CheckMeasure.judgeOut}):
+ * each failure class's wire code, through THE payer or service split
+ * (`aiWaitOf`, shared with a run whose AI turn was refused). `undefined` = at
+ * least one failure is not an availability state.
  */
 function judgeOutOf(
   failureClasses: readonly AiFailureClass[]
 ): "payer" | "service" | undefined {
-  const actors = failureClasses.map(
-    (c) =>
-      resolveAiAvailability({ failureCode: describeAiFailure(c).code }).actor
-  );
-  if (actors.length === 0 || actors.some((a) => a === null)) return undefined;
-  return actors.every((a) => a === "payer") ? "payer" : "service";
+  return aiWaitOf(failureClasses.map((c) => describeAiFailure(c).code));
 }
 
 /**

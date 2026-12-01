@@ -120,6 +120,7 @@ jobs:
       negctl_tests: ${{ steps.decide.outputs.negctl_tests }}
       hold: ${{ steps.decide.outputs.hold }}
       dependents: ${{ steps.decide.outputs.dependents }}
+      cp_parity: ${{ steps.decide.outputs.cp_parity }}
       reuse: ${{ steps.decide.outputs.reuse }}
     steps:
       # The commit this run tests (for a pull request, GitHub's test merge),
@@ -1355,8 +1356,13 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    # Two halves in ONE required check (founder, 1 Dec 2026, option D of
+    # proposal 0478d70c: no new required check name): the typecheck of
+    # app-bases, browser and relay-app (RUN_WORK), and control-plane-api's
+    # parity tests that read this repo's files (CP_WORK, the last steps).
     env:
       RUN_WORK: ${{ needs.changes.result != 'success' || needs.changes.outputs.dependents != 'false' }}
+      CP_WORK: ${{ github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.cp_parity != 'false') }}
     steps:
       # A red preflight: this required check FAILS without doing the work (a
       # job skipped by its `if:` would report success). See the header.
@@ -1381,9 +1387,12 @@ jobs:
           esac
           echo "Dependent repos typecheck not run: $WHY ($REASON)"
           printf '### Dependent repos typecheck: not affected\n\n%s.\n\n%s.\n' "$WHY" "$REASON" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CP_WORK" != true ]; then
+            echo "Control plane parity not run: not a pull request with code changes"
+          fi
 
       - name: Checkout Repository
-        if: ${{ env.RUN_WORK == 'true' }}
+        if: ${{ env.RUN_WORK == 'true' || env.CP_WORK == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # app-bases, browser, relay-app: the Reader App's read token.
@@ -1407,7 +1416,7 @@ jobs:
       # companion is never read as "none" (then main would be checked).
       - name: Companion refs
         id: companions
-        if: ${{ env.RUN_WORK == 'true' }}
+        if: ${{ env.RUN_WORK == 'true' || env.CP_WORK == 'true' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
@@ -1420,6 +1429,7 @@ jobs:
             case "$d" in
               browser) echo "browser=$r" >> "$GITHUB_OUTPUT" ;;
               relay-app) echo "relay=$r" >> "$GITHUB_OUTPUT" ;;
+              synap-control-plane-api) echo "cp=$r" >> "$GITHUB_OUTPUT"; layout="$layout $kv" ;;
               *) layout="$layout $kv" ;;
             esac
           done
@@ -1437,6 +1447,10 @@ jobs:
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
           build: "false"
           refs: ${{ steps.companions.outputs.layout }}
+          # app-bases at main (or its Companion / Depends-On), never at the
+          # sibling-pins.json pin the test jobs read: this job measures the
+          # head against the dependents as they are now.
+          read-pins: "false"
 
       - name: Checkout browser
         if: ${{ env.RUN_WORK == 'true' }}
@@ -1569,8 +1583,119 @@ jobs:
             --head-dts "$T/head.d.ts" --base-dts "$T/base.d.ts" \
             --head-list "$T/head.json" --base-list "$T/base.json"
 
+      # CONTROL PLANE PARITY (founder, 1 Dec 2026, option D of proposal
+      # 0478d70c; finding 5d17588f). control-plane-api's parity and drift
+      # tests read this repo's files from ../synap-backend; 30 Nov backend#1466
+      # turned its pod-capability-definition.parity red unseen. Here: the
+      # control-plane-api tests that read a file THIS PR changed run against
+      # its head and its base (scripts/ci/cp-parity.mjs: the read set is
+      # derived from the control-plane-api checkout, never listed here), and
+      # a failure new at head fails this check. control-plane-api is read at
+      # its main (the commit that would go red), or at the PR body's
+      # `Companion: control-plane-api@<branch>`. A merge queue entry and a
+      # push do not run it (as the typecheck half). `!cancelled()`: a red
+      # typecheck does not hide this verdict.
+      - name: Mint control-plane-api read token (GitHub App)
+        id: cp-token
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && needs.preflight.outputs.hold != 'true' && vars.SYNAP_READER_APP_ID != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.SYNAP_READER_APP_ID }}
+          private-key: ${{ secrets.SYNAP_READER_APP_KEY }}
+          owner: Synap-core
+          repositories: control-plane-api
+          permission-contents: read
+
+      - name: Checkout control-plane-api (main, or its Companion)
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && needs.preflight.outputs.hold != 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Synap-core/control-plane-api
+          ref: ${{ steps.companions.outputs.cp }}
+          token: ${{ steps.cp-token.outputs.token || secrets.CROSS_REPO_TOKEN }}
+          path: .cp-parity-checkout
+          persist-credentials: false
+
+      # The files this PR changes (the tested commit against its first parent,
+      # the base of GitHub's test merge) against the backend paths the
+      # control-plane-api tests read. None: a logged "not affected", no install.
+      - name: "Control plane parity: which control-plane-api tests read what this PR changes"
+        id: cp-affected
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && needs.preflight.outputs.hold != 'true' }}
+        env:
+          CP_REF: ${{ steps.companions.outputs.cp }}
+        run: |
+          set -euo pipefail
+          BASE=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
+          [ -n "$BASE" ] || { echo "::error::the tested commit has no parent to compare with"; exit 1; }
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$BASE"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          echo "control-plane-api: $(git -C .cp-parity-checkout rev-parse HEAD) (${CP_REF:-main})"
+          # --no-renames: a moved file lists its OLD path too (a read path gone).
+          git diff --no-renames --name-only "$BASE" HEAD > "$RUNNER_TEMP/cp-parity-changed.txt"
+          node scripts/ci/cp-parity.mjs affected --cp .cp-parity-checkout --changed "$RUNNER_TEMP/cp-parity-changed.txt"
+
+      # control-plane-api's own Node (its ci.yml: Node 20, pnpm 9).
+      - name: "Control plane parity: Node 20"
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+
+      - name: "Control plane parity: pnpm store path"
+        id: cp-store
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        # In the control-plane-api checkout: pnpm reads that repo's config,
+        # not this one's (packageManager pnpm 10).
+        working-directory: .cp-parity-checkout
+        run: echo "path=$(npx -y pnpm@9.15.9 store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: "Control plane parity: pnpm store cache"
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ steps.cp-store.outputs.path }}
+          key: ${{ runner.os }}-cp-pnpm9-${{ hashFiles('.cp-parity-checkout/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-cp-pnpm9-
+
+      # Two full backend trees (worktrees of the tested commit and its base:
+      # the typecheck half may have rewritten packages/ in this checkout), and
+      # <root>/synap-backend a symlink re-pointed at each in turn.
+      - name: "Control plane parity: run the tests at head and at base"
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        env:
+          BASE: ${{ steps.cp-affected.outputs.base }}
+          TESTS: ${{ steps.cp-affected.outputs.tests }}
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/cp-parity"
+          OUT="$RUNNER_TEMP/dependents/cp-parity"
+          mkdir -p "$ROOT" "$OUT"
+          mv .cp-parity-checkout "$ROOT/synap-control-plane-api"
+          git worktree add -q --detach "$ROOT/backend-head" HEAD
+          git worktree add -q --detach "$ROOT/backend-base" "$BASE"
+          CP_SHA=$(git -C "$ROOT/synap-control-plane-api" rev-parse --short HEAD)
+          (cd "$ROOT/synap-control-plane-api" \
+            && npx -y pnpm@9.15.9 install --frozen-lockfile --reporter=append-only \
+            && npx -y pnpm@9.15.9 --filter @synap-core/token-pricing run build) \
+            || { echo "::error::control-plane-api@$CP_SHA did not install or build: no test ran, so this is not a verdict on the change (control-plane-api's lockfile or the runner); re-run the job, or fix control-plane-api main"; exit 1; }
+          node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-head" --out "$OUT/head.json" --tests "$TESTS"
+          # A red head runs once more: a failure that does not repeat is a flake.
+          if [ "$(cat "$OUT/head.json.exit")" != 0 ]; then
+            node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-head" --out "$OUT/head2.json" --tests "$TESTS"
+          fi
+          node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-base" --out "$OUT/base.json" --tests "$TESTS"
+
+      - name: "Control plane parity: Verdict (new failures fail; failures also at the base do not)"
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        run: |
+          OUT="$RUNNER_TEMP/dependents/cp-parity"
+          node scripts/ci/cp-parity.mjs verdict --root "$RUNNER_TEMP/cp-parity" --head "$OUT/head.json" --head2 "$OUT/head2.json" --base "$OUT/base.json"
+
       - name: Upload the typecheck logs
-        if: ${{ always() && env.RUN_WORK == 'true' && needs.preflight.outputs.hold != 'true' }}
+        if: ${{ always() && (env.RUN_WORK == 'true' || env.CP_WORK == 'true') && needs.preflight.outputs.hold != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependents-typecheck

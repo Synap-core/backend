@@ -467,6 +467,57 @@ describe("blocks an open PR: never aged into Review later, never Stopped", () =>
   });
 });
 
+// Finding fee32117: five LinkedIn messages drafted on 9 Nov sat out of the
+// founder's headline for 21 days (nothing "waited" on them, their session had
+// ended, and they were past 7 days).
+describe("proposals: a message to send outside the pod is a commitment", () => {
+  const send: NeedsYouProposalFacts = {
+    status: "pending",
+    createdAt: ago(21 * DAY),
+    waits: { waits: false },
+    sessionId: "s1",
+    sessionStatus: "closed",
+    proposalType: "messaging.external.send",
+  };
+
+  it("needs you however old, whatever its session became, with nothing waiting on it", () => {
+    expect(classifyPendingProposal(send, NOW)).toBe("needs_you");
+    expect(
+      classifyPendingProposal(
+        { ...send, sessionStatus: "active", sessionClass: "working" },
+        NOW
+      )
+    ).toBe("needs_you");
+    expect(
+      classifyPendingProposal(
+        { ...send, sessionId: null, sessionStatus: null },
+        NOW
+      )
+    ).toBe("needs_you");
+  });
+
+  it("the same row of another type is not (the discriminating input)", () => {
+    expect(
+      classifyPendingProposal({ ...send, proposalType: "update" }, NOW)
+    ).toBe("changes_to_review");
+    expect(
+      classifyPendingProposal({ ...send, proposalType: undefined }, NOW)
+    ).toBe("changes_to_review");
+  });
+
+  it("a message the pod HOLDS is not the headline; the person's own Later holds", () => {
+    expect(classifyPendingProposal({ ...send, held: true }, NOW)).toBe(
+      "changes_to_review"
+    );
+    expect(
+      classifyPendingProposal(
+        { ...send, snoozedUntil: new Date(NOW + DAY).toISOString() },
+        NOW
+      )
+    ).toBe("review_later");
+  });
+});
+
 describe("proposals: needs you only when something waits on it", () => {
   const base: NeedsYouProposalFacts = {
     status: "pending",

@@ -1,12 +1,13 @@
 /**
- * Realtime room tickets (0438) — the ONE store behind how a pod app opens a
- * live Yjs room. Shared by the api (`POST /api/hub/realtime/room-ticket`
- * mints) and the realtime server (the `/yjs` gate claims, the ticket sweep
+ * Realtime room tickets (0438) — the ONE store behind how a pod app, or pod
+ * admin's signed-in session (0470), opens a live Yjs room. Shared by the api
+ * (`POST /api/hub/realtime/room-ticket` and tRPC `realtime.roomTicket` mint)
+ * and the realtime server (the `/yjs` gate claims, the ticket sweep
  * re-checks), which run as two processes: the ticket is a row, never memory.
  *
  *   mint   → a raw `synap_rt_…` ticket, answered once; its sha256 is stored
- *            with the person, ONE document, the access (read | edit) and the
- *            connection's key, for 60 s.
+ *            with the person, ONE document, the access (read | edit) and its
+ *            holder (a connection's key, or a session's cell), for 60 s.
  *   peek   → the handshake gate: is this a live ticket of this person? It
  *            consumes nothing (the handshake does not know the room yet).
  *   claim  → the room gate: one UPDATE flips `consumed_at` for THIS document
@@ -15,7 +16,9 @@
  *            ticket all get null.
  *   live   → the sweep: which connections behind open ticket sockets still
  *            stand (the key, or for a pod app's rotating key its connection
- *            slot, and the person still on the pod).
+ *            slot, and the person still on the pod); for a session's ticket
+ *            (0470), whether its Kratos session has not expired and its
+ *            person is still on the pod (`liveSessionTickets`).
  */
 import { createHash, randomBytes } from "crypto";
 import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
@@ -50,20 +53,40 @@ export function hashRoomTicket(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
 }
 
-export interface MintRoomTicketInput {
+/**
+ * Who holds a ticket: a pod app's connection key (the socket lives no longer
+ * than it), or a signed-in Kratos session asking for ONE cell that relays the
+ * room (0470; the socket lives no longer than that session and its person's
+ * access to the pod). Exactly one (`realtime_room_tickets_holder_check`).
+ */
+export type RoomTicketHolder =
+  | { apiKeyId: string; forCell?: undefined; session?: undefined }
+  | {
+      forCell: string;
+      /** The Kratos session asking: its id and when it expires. */
+      session: { id: string; expiresAt: Date | null };
+      apiKeyId?: undefined;
+    };
+
+export type MintRoomTicketInput = {
   userId: string;
   documentId: string;
   access: RoomTicketAccess;
-  /** The connection's key that asked: the socket lives no longer than it. */
-  apiKeyId: string;
   now?: Date;
-}
+} & RoomTicketHolder;
 
 /** Make a ticket. Expired rows are cleared on the way (nothing else does). */
 export async function mintRoomTicket(
   db: Executor,
   input: MintRoomTicketInput
 ): Promise<{ ticket: string; expiresAt: Date }> {
+  const byKey = !!input.apiKeyId && !input.forCell && !input.session;
+  const bySession = !input.apiKeyId && !!input.forCell && !!input.session?.id;
+  if (byKey === bySession) {
+    throw new Error(
+      "A room ticket is held by a connection key or a session's cell, exactly one."
+    );
+  }
   const now = input.now ?? new Date();
   const ticket = `${ROOM_TICKET_PREFIX}${randomBytes(32).toString("base64url")}`;
   const expiresAt = new Date(now.getTime() + ROOM_TICKET_TTL_MS);
@@ -75,7 +98,10 @@ export async function mintRoomTicket(
     userId: input.userId,
     documentId: input.documentId,
     access: input.access,
-    apiKeyId: input.apiKeyId,
+    apiKeyId: input.apiKeyId ?? null,
+    forCell: input.forCell ?? null,
+    kratosSessionId: input.session?.id ?? null,
+    sessionExpiresAt: input.session?.expiresAt ?? null,
     expiresAt,
   });
   return { ticket, expiresAt };
@@ -117,7 +143,12 @@ export async function peekRoomTicket(
 export interface ClaimedRoomTicket {
   userId: string;
   access: RoomTicketAccess;
-  apiKeyId: string;
+  /** The connection's key; null for a session's ticket (0470). */
+  apiKeyId: string | null;
+  /** A session's ticket (0470): the Kratos session its socket is bound to. */
+  kratosSessionId: string | null;
+  /** When that session expires (null: unknown, or a key's ticket). */
+  sessionExpiresAt: Date | null;
 }
 
 /**
@@ -146,6 +177,8 @@ export async function claimRoomTicket(
       userId: realtimeRoomTickets.userId,
       access: realtimeRoomTickets.access,
       apiKeyId: realtimeRoomTickets.apiKeyId,
+      kratosSessionId: realtimeRoomTickets.kratosSessionId,
+      sessionExpiresAt: realtimeRoomTickets.sessionExpiresAt,
     })) as ClaimedRoomTicket[];
   return row ?? null;
 }
@@ -242,6 +275,48 @@ export async function liveTicketConnections(
       access.set(k.userId, await holdsAccess(k.userId));
     }
     if (access.get(k.userId)) live.add(k.id);
+  }
+  return live;
+}
+
+/** A socket admitted on a session's ticket (0470), as the sweep tracks it. */
+export interface SessionTicketHolder {
+  /** The Kratos session the ticket was asked for. */
+  sessionId: string;
+  userId: string;
+  /** When that session expires (null: Kratos said nothing). */
+  expiresAt: Date | null;
+}
+
+/**
+ * Of these session-ticket holders, the session ids whose socket may stay:
+ * the session has not expired and its person still holds access to the pod
+ * (the same `personHoldsPodAccess` a key's connection is held to). A failed
+ * read throws: an unanswered question is not "ended".
+ *
+ * Not seen here: a session signed out before it expires. The realtime server
+ * holds no Kratos admin access, and a signed-out person's socket then lives
+ * until its session's expiry or a disconnect (design 03ceae14 §2, L2).
+ */
+export async function liveSessionTickets(
+  db: Executor,
+  holders: readonly SessionTicketHolder[],
+  opts: {
+    now?: Date;
+    /** Does the person still hold access to the pod (tests inject it)? */
+    holdsAccess?: (userId: string) => Promise<boolean>;
+  } = {}
+): Promise<Set<string>> {
+  const now = opts.now ?? new Date();
+  const holdsAccess =
+    opts.holdsAccess ?? ((userId: string) => personHoldsPodAccess(db, userId));
+  const live = new Set<string>();
+  const access = new Map<string, boolean>();
+  for (const h of holders) {
+    if (h.expiresAt && h.expiresAt.getTime() <= now.getTime()) continue;
+    if (!access.has(h.userId))
+      access.set(h.userId, await holdsAccess(h.userId));
+    if (access.get(h.userId)) live.add(h.sessionId);
   }
   return live;
 }

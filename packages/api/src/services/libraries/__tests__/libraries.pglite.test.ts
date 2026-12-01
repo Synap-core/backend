@@ -19,7 +19,13 @@
  * floor, facet lens, key grant), the filter compiler, the lexical ranker.
  * WHAT IS STUBBED: the text + meaning recall (`hybridRecall`, which needs
  * Typesense and the embedding provider): injected through `deps.hybrid`.
- * NOT COVERED: a computer-held library's search (P3), the live index.
+ * P3, a computer-held library: the door routes it to its engine's read
+ * recipe on the computer its location names, through the capability door
+ * (stubbed here: `deps.elsewhere`; the wait itself is covered by
+ * `host-jobs/hosted-verbs.pglite.test.ts`), checks first that the recipe is
+ * a read there (`deps.computerRead`), and reads what it printed into the one
+ * row shape: computer paths only, the library's licence.
+ * NOT COVERED: the live index, the live runner.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -252,7 +258,7 @@ beforeAll(async () => {
       }),
     ]
   );
-  // A computer-held library (P3 searches it): listed, never searched here.
+  // A computer-held library: searched on its computer (P3), by its engine.
   await q(
     `insert into entities (id, user_id, workspace_id, type, title, preview, properties) values ($1, $2, null, 'note', 'Ocular sound effects library', 'Sounds by role, UCS category and pack', '{}')`,
     [SOUNDS, OWNER]
@@ -270,6 +276,7 @@ beforeAll(async () => {
         location: "devbox:/data/media-library/sfx/ocular",
         engine: "soundlib",
         itemCount: 9873,
+        licence: "Ocular Sounds Full Access v19",
       }),
     ]
   );
@@ -438,22 +445,6 @@ describe("search_library on a pod-held library (P2)", () => {
     expect(p95).toBeLessThan(500);
   });
 
-  it("a computer-held library is named with searched:false and why, never an empty list", async () => {
-    const r = await searchLibrary(
-      { userId: OWNER, library: SOUNDS, query: "wooden door" },
-      { hybrid: noRecall }
-    );
-    if (!r.ok) throw new Error(r.error);
-    expect(r.rows).toEqual([]);
-    expect(r.libraries[0]).toMatchObject({
-      id: SOUNDS,
-      storage: "computer",
-      searched: false,
-      itemCount: 9873,
-    });
-    expect(r.libraries[0]!.reason).toMatch(/devbox:\/data/);
-  });
-
   it("a library the caller cannot read is refused, never searched", async () => {
     const r = await searchLibrary(
       { userId: OTHER, library: LIBRARY, query: "invoice" },
@@ -480,6 +471,240 @@ describe("search_library on a pod-held library (P2)", () => {
     if (!r.ok) throw new Error(r.error);
     expect(r.libraries.map((l) => l.id)).toEqual([LIBRARY]);
     expect(r.rows[0]!.itemId).toBe(items[6]!.id);
+  });
+});
+
+describe("search_library on a computer-held library (P3)", () => {
+  type Run = NonNullable<Parameters<typeof searchLibrary>[1]>["elsewhere"];
+  const asked: Array<Record<string, unknown>> = [];
+  const isRead = async () => null;
+  const answering =
+    (result: unknown): Run =>
+    async (req) => {
+      asked.push(req as unknown as Record<string, unknown>);
+      return { kind: "run", result };
+    };
+  const done = (output: unknown) => ({
+    status: "done",
+    hostJobId: "11111111-2222-4333-8444-555555555555",
+    computer: { id: "machine-devbox", name: "devbox" },
+    capabilityKey: "soundlib",
+    recipe: "library-search",
+    output,
+    timing: { pickupMs: 310, runMs: 820 },
+  });
+  const ROW = {
+    key: "685cab98",
+    title: "Freezer Door Cracks 05",
+    kind: "sfx",
+    values: { pack: "Carved", duration: 0.866 },
+    why: ["title: door"],
+    score: 0.0164,
+    // A URL is never let out of a computer library, whatever the engine says.
+    location: {
+      path: "devbox:/data/media-library/sfx/ocular/Carved/Freezer Door Cracks 05.wav",
+      url: "https://files.example/door.wav",
+    },
+    licence: "ocular-full-access-v19",
+  };
+
+  it("is searched on its computer: one row shape, devbox: paths, the library's licence", async () => {
+    asked.length = 0;
+    const r = await searchLibrary(
+      {
+        userId: OWNER,
+        agentUserId: "agent-1",
+        library: SOUNDS,
+        query: "door",
+        filters: [{ field: "pack", operator: "equals", value: "Carved" }],
+        limit: 10,
+      },
+      {
+        hybrid: noRecall,
+        computerRead: isRead,
+        elsewhere: answering(done({ rows: [ROW], matched: 28 })),
+      }
+    );
+    if (!r.ok) throw new Error(r.error);
+    // The engine's read recipe, on the computer its location names, with
+    // the engine's own field names (no `properties.` prefix).
+    expect(asked).toEqual([
+      expect.objectContaining({
+        userId: OWNER,
+        agentUserId: "agent-1",
+        verbId: "computer.run_recipe",
+        parameters: {
+          capability: "soundlib",
+          recipe: "library-search",
+          computer: "devbox",
+          params: {
+            location: "devbox:/data/media-library/sfx/ocular",
+            query: "door",
+            filters: expect.any(String),
+            limit: 10,
+          },
+        },
+      }),
+    ]);
+    const sent = (asked[0]!.parameters as { params: { filters: string } })
+      .params.filters;
+    expect(JSON.parse(sent)).toEqual([
+      expect.objectContaining({
+        field: "pack",
+        operator: "equals",
+        value: "Carved",
+      }),
+    ]);
+    expect(r.libraries[0]).toMatchObject({
+      id: SOUNDS,
+      storage: "computer",
+      searched: true,
+      matched: 28,
+      timing: { pickupMs: 310, runMs: 820 },
+    });
+    expect(r.rows).toEqual([
+      {
+        key: "685cab98",
+        title: "Freezer Door Cracks 05",
+        kind: "content-asset",
+        values: { pack: "Carved", duration: 0.866 },
+        why: ["title: door"],
+        score: 0.0164,
+        library: SOUNDS,
+        location: {
+          path: "devbox:/data/media-library/sfx/ocular/Carved/Freezer Door Cracks 05.wav",
+        },
+        licence: "Ocular Sounds Full Access v19",
+      },
+    ]);
+    expect(JSON.stringify(r)).not.toMatch(/https?:\/\//);
+  });
+
+  it("still running after the wait: searched:false with the hostJobId to read it later", async () => {
+    const r = await searchLibrary(
+      { userId: OWNER, library: SOUNDS, query: "door" },
+      {
+        hybrid: noRecall,
+        computerRead: isRead,
+        elsewhere: answering({
+          status: "queued",
+          stillRunning: true,
+          hostJobId: "11111111-2222-4333-8444-555555555555",
+          computer: { id: "machine-devbox", name: "devbox" },
+          capabilityKey: "soundlib",
+          recipe: "library-search",
+          message: "still running",
+        }),
+      }
+    );
+    if (!r.ok) throw new Error(r.error);
+    expect(r.rows).toEqual([]);
+    expect(r.libraries[0]).toMatchObject({
+      searched: false,
+      hostJobId: "11111111-2222-4333-8444-555555555555",
+      reason: expect.stringMatching(/devbox after 10 s.*hostJobId/),
+    });
+  });
+
+  it("a recipe that is not a read there is refused before anything runs, never a proposal", async () => {
+    asked.length = 0;
+    const r = await searchLibrary(
+      { userId: OWNER, library: SOUNDS, query: "door" },
+      {
+        hybrid: noRecall,
+        computerRead: async () =>
+          "“library-search” (soundlib) on devbox does not declare itself a read",
+        elsewhere: answering(done({ rows: [ROW] })),
+      }
+    );
+    if (!r.ok) throw new Error(r.error);
+    expect(asked).toEqual([]);
+    expect(r.libraries[0]).toMatchObject({
+      searched: false,
+      reason: expect.stringMatching(/does not declare itself a read/),
+    });
+  });
+
+  it("a run the capability door refuses says why (an agent's untrusted read is never filed)", async () => {
+    const r = await searchLibrary(
+      { userId: OWNER, library: SOUNDS, query: "door" },
+      {
+        hybrid: noRecall,
+        computerRead: isRead,
+        elsewhere: async () => ({
+          kind: "refused",
+          reason: "It would need the person's review, so it was not run.",
+        }),
+      }
+    );
+    if (!r.ok) throw new Error(r.error);
+    expect(r.libraries[0]).toMatchObject({
+      searched: false,
+      reason: expect.stringMatching(/review/),
+    });
+  });
+
+  it("a field the engine cannot filter on is refused with its valid fields", async () => {
+    const r = await searchLibrary(
+      {
+        userId: OWNER,
+        library: SOUNDS,
+        query: "door",
+        filters: [{ field: "loudness", operator: "equals", value: 1 }],
+      },
+      {
+        hybrid: noRecall,
+        computerRead: isRead,
+        elsewhere: answering(
+          done({
+            error: "soundlib cannot filter on loudness with equals",
+            validFields: ["duration", "pack", "role"],
+          })
+        ),
+      }
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      validFields: ["duration", "pack", "role"],
+      error: expect.stringMatching(/loudness/),
+    });
+  });
+
+  it("an engine that printed nothing readable is named, never an empty list", async () => {
+    const r = await searchLibrary(
+      { userId: OWNER, library: SOUNDS, query: "door" },
+      {
+        hybrid: noRecall,
+        computerRead: isRead,
+        elsewhere: answering(done(null)),
+      }
+    );
+    if (!r.ok) throw new Error(r.error);
+    expect(r.libraries[0]).toMatchObject({
+      searched: false,
+      reason: expect.stringMatching(/printed no answer/),
+    });
+  });
+
+  it("a hostJobId reads ONE library's pending search: a kind-wide call is refused", async () => {
+    const r = await searchLibrary({
+      userId: OWNER,
+      kind: "content-asset",
+      hostJobId: "11111111-2222-4333-8444-555555555555",
+    });
+    expect(r.ok).toBe(false);
+    const pod = await searchLibrary(
+      {
+        userId: OWNER,
+        library: LIBRARY,
+        hostJobId: "11111111-2222-4333-8444-555555555555",
+      },
+      { hybrid: noRecall }
+    );
+    expect(pod).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/held in the pod/),
+    });
   });
 });
 

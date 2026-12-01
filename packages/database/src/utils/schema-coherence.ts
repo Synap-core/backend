@@ -809,6 +809,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "status",
     addedBy: "0465_access_requests.sql",
   },
+  // Personalities, slice 1: every chat turn that names or inherits one reads
+  // this table before it reaches the IS.
+  {
+    table: "personalities",
+    column: "slug",
+    addedBy: "0471_personalities.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {
@@ -2441,6 +2448,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "realtime_room_tickets",
     column: "api_key_id",
     addedBy: "0438_realtime_room_tickets.sql",
+  },
+  // Session room tickets (0470): pod admin's ticket for a cell's live room
+  // records its cell here; absence means every session ticket fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "for_cell",
+    addedBy: "0470_session_room_tickets.sql",
+  },
+  {
+    table: "realtime_room_tickets",
+    column: "kratos_session_id",
+    addedBy: "0470_session_room_tickets.sql",
   },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every

@@ -23,7 +23,14 @@
  *     version replaced, only the current version and N-1 stay (a reinstall
  *     of the same version keeps the one before it);
  *   - a bundle whose `requires` this pod does not meet is refused
- *     RENDERER_BUNDLE_REQUIRES_UNMET before anything is written.
+ *     RENDERER_BUNDLE_REQUIRES_UNMET before anything is written;
+ *   - FRAME CONTRACT v6: a bundle with a kit layer (`kit:editor`) and a
+ *     document cell that declares the live room installs from source `synap`
+ *     (its writes and editor schema on the cell row, `defaults.document` on
+ *     the bundle row); from another source it is refused FORBIDDEN
+ *     RENDERER_BUNDLE_ROOM_NOT_SYNAP, nothing written; a write op outside the
+ *     ceilings is RENDERER_BUNDLE_INVALID; today's bundle stores no writes
+ *     and no config; the host-module read leaves layers out unless asked.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -87,7 +94,9 @@ import {
   rendererSetSha256,
   RENDERER_BUNDLE_HASH_MISMATCH,
   RENDERER_BUNDLE_INSTALL_RACED,
+  RENDERER_BUNDLE_INVALID,
   RENDERER_BUNDLE_REQUIRES_UNMET,
+  RENDERER_BUNDLE_ROOM_NOT_SYNAP,
   RENDERER_HOST_SET_TAKEN,
 } from "./install-renderer-bundle.js";
 import {
@@ -645,5 +654,188 @@ describe("the reads", () => {
     expect(
       await readRendererHostModules({ knownSetSha256: "0".repeat(64) })
     ).toMatchObject({ notModified: false });
+  });
+});
+
+describe("kit layers and the live room (frame contract v6)", () => {
+  const EDITOR = "export const DocumentEditorFrame = () => null;";
+  const DOCUMENT_CELL =
+    'import { DocumentEditorFrame } from "@synap/kit/editor";\nexport default function D() { return null; }';
+  /** Today's bundle plus `kit:editor` and a document cell joining the room. */
+  function layered(writes: Array<{ op: string }> = [{ op: "document.room" }]) {
+    const def = bundle();
+    const hostModules = { ...def.hostModules, "kit:editor": mod(EDITOR) };
+    return {
+      ...def,
+      setSha256: rendererSetSha256(
+        Object.fromEntries(
+          Object.entries(hostModules).map(([k, v]) => [k, v.sha256])
+        )
+      ),
+      hostModules,
+      kitLayerExports: { editor: ["DocumentEditorFrame"] },
+      cells: [
+        ...def.cells,
+        {
+          key: "document",
+          name: "Document",
+          code: DOCUMENT_CELL,
+          sha256: sha(DOCUMENT_CELL),
+          contentKind: "document",
+          kitImports: [],
+          kitLayerImports: { editor: ["DocumentEditorFrame"] },
+          writes,
+          editorSchema: 3,
+        },
+      ],
+      defaults: { ...def.defaults, document: "document" },
+      requires: { bridgeContract: 6, bridgeOps: ["document.room"] },
+    };
+  }
+  const cellRows = async () =>
+    (
+      await h.client!.query<{
+        type_key: string;
+        writes: unknown;
+        default_config: unknown;
+      }>(
+        `select type_key, writes, default_config from widget_definitions order by type_key`
+      )
+    ).rows;
+
+  it("today's bundle installs as before: no writes, no config on its cells", async () => {
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    expect(await cellRows()).toEqual([
+      {
+        type_key: "cell:synap-renderers:board",
+        writes: null,
+        default_config: {},
+      },
+      {
+        type_key: "cell:synap-renderers:entity-card",
+        writes: null,
+        default_config: {},
+      },
+    ]);
+    // Its host modules read exactly as they did: the whole base set.
+    const read = await readRendererHostModules({});
+    expect(Object.keys((read as { modules: object }).modules).sort()).toEqual(
+      Object.keys(bundle().hostModules).sort()
+    );
+  });
+
+  it("a bundle from Synap installs its layer, its room cell (writes + editor schema) and the document default", async () => {
+    const def = layered();
+    const out = await installRendererBundle(def, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.1.0",
+    });
+    expect(out.setSha256).toBe(def.setSha256);
+    const modules = await h.client!.query<{ module: string }>(
+      `select module from renderer_host_modules order by module`
+    );
+    expect(modules.rows.map((r) => r.module)).toContain("kit:editor");
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )
+    ).toEqual({
+      type_key: "cell:synap-renderers:document",
+      writes: [{ op: "document.room" }],
+      default_config: { editorSchema: 3 },
+    });
+    const row = await h.client!.query<{ defaults: unknown }>(
+      `select defaults from renderer_bundles`
+    );
+    expect(row.rows[0]!.defaults).toEqual(def.defaults);
+  });
+
+  it("from any other source, a cell that declares the room is refused and nothing is written", async () => {
+    const err = await installRendererBundle(layered(), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.1.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "document",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from renderer_host_modules`)
+    ).toBe(0);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    // The same layer without the room installs from that source.
+    await installRendererBundle(layered([]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.1.0",
+    });
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )?.writes
+    ).toEqual([]);
+  });
+
+  it("a declared write outside the ceilings is refused as invalid, nothing written", async () => {
+    const err = await installRendererBundle(
+      layered([{ op: "document.room" }, { op: "drop_pod" }]),
+      { userId: "user-1", source: "synap", version: "1.1.0" }
+    ).catch((e: unknown) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_INVALID);
+    expect(
+      (err as { cause?: { problems?: Array<{ path: string }> } }).cause
+        ?.problems?.[0]?.path
+    ).toBe("cells[2].writes");
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+  });
+
+  it("the host-module read leaves the layers out unless asked, then answers exactly what was asked", async () => {
+    const def = layered();
+    await installRendererBundle(def, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.1.0",
+    });
+    const base = await readRendererHostModules({});
+    expect(base).toMatchObject({
+      notModified: false,
+      setSha256: def.setSha256,
+    });
+    const baseModules = (base as { modules: Record<string, string> }).modules;
+    expect(Object.keys(baseModules).sort()).toEqual(
+      Object.keys(bundle().hostModules).sort()
+    );
+    expect(baseModules["kit:editor"]).toBeUndefined();
+
+    expect(await readRendererHostModules({ modules: ["kit:editor"] })).toEqual({
+      notModified: false,
+      setSha256: def.setSha256,
+      modules: { "kit:editor": EDITOR },
+      kitExports: ["Card", "Board"],
+    });
+    // A module the set lacks is absent, never an error; the set still answers.
+    expect(await readRendererHostModules({ modules: ["kit:charts"] })).toEqual({
+      notModified: false,
+      setSha256: def.setSha256,
+      modules: {},
+      kitExports: ["Card", "Board"],
+    });
+    expect(
+      await readRendererHostModules({
+        modules: ["kit:editor"],
+        knownSetSha256: def.setSha256,
+      })
+    ).toEqual({ notModified: true, setSha256: def.setSha256 });
   });
 });

@@ -917,7 +917,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       intent: null,
       description:
-        "Run one recipe of a tool INSTALLED on one of the person's computers (media-ffmpeg's loudness-normalize, reframe-crop, …), on that computer, with nobody at the keyboard. `capability` is the tool's key, `recipe` the recipe's name (the tool's approved recipes; an unknown name is refused with the list), `params` its values: a `file` param takes a pod file id (a file entity you can read), an `output` param a bare file name with an extension (\"voice-loud.m4a\"). `computer` names one (\"mac\", its name or id); omitted, the one where the tool is installed and checked. Never sent to a computer where the tool is missing or failed its check: that is refused with the next step (synap_request_installation). QUEUES the run: returns { status: 'queued', hostJobId, computer, recipe }; the run's log and files land on that host job and in the asking session's room. The files are the person's, in the run's space.",
+        "Run one recipe of a tool INSTALLED on one of the person's computers (media-ffmpeg's loudness-normalize, reframe-crop, …), on that computer, with nobody at the keyboard. `capability` is the tool's key, `recipe` the recipe's name (the tool's approved recipes; an unknown name is refused with the list), `params` its values: a `file` param takes a pod file id (a file entity you can read), an `output` param a bare file name with an extension (\"voice-loud.m4a\"). `computer` names one (\"mac\", its name or id); omitted, the one where the tool is installed and checked. Never sent to a computer where the tool is missing or failed its check: that is refused with the next step (synap_request_installation). QUEUES the run: returns { status: 'queued', hostJobId, computer, recipe }; the run's log and files land on that host job and in the asking session's room. The files are the person's, in the run's space. A READ recipe (one that declares effect read) is waited for up to 10 s: { status: 'done', output (what it printed, JSON when it printed JSON), timing }, or the queued answer with stillRunning: true.",
       parameters: {
         type: "object",
         required: ["capability", "recipe"],
@@ -1005,6 +1005,30 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
         properties: {
           query: { type: "string" },
           provider: { type: "string" },
+        },
+      },
+    },
+    // ── Search inside a library — the verb form of synap_search_library ─────
+    {
+      name: "library.search",
+      kind: "builtin",
+      scope: "pod",
+      intent: "search_library",
+      description:
+        'Search INSIDE a library: items of one kind (sounds, snippets, brand assets…) held by an entity wearing the library role, or the Personal library (library "personal": what the person kept). The same search as the MCP tool synap_search_library, for playbooks and run_capability. ' +
+        "Use when: you look for an item in a library you found with find (catalog libraries) or ask's libraries pointer. Don't use when: you look for anything else in the pod (ask). " +
+        "A library on a computer is searched there by its read recipe (library-search), waited for up to 10 s; past that the library answers searched:false with a hostJobId: call again with that hostJobId for its rows. " +
+        "Returns { libraries[]: { id, title, storage, searched, reason? }, rows[]: { key, itemId?, title, kind, values, why, score, library, location: { open | url | path }, licence? }, count }. " +
+        'Args: library (an id, or "personal") or kind (every library of that item kind); query (words); filters ([{field, operator, value}], the item fields); limit (1-50, default 10); hostJobId (a pending computer search).',
+      parameters: {
+        type: "object",
+        properties: {
+          library: { type: "string" },
+          kind: { type: "string" },
+          query: { type: "string" },
+          filters: { type: "array", items: { type: "object" } },
+          limit: { type: "number" },
+          hostJobId: { type: "string" },
         },
       },
     },
