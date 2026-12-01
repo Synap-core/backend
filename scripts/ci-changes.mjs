@@ -122,6 +122,11 @@
  *                 app-bases, browser and relay-app are checked out (at a
  *                 PR body's `Companion:` ref when named) and typechecked
  *                 against this head; false = its "Not affected" step
+ *   cp_parity     the same job's control-plane-api half (scripts/ci/cp-parity.mjs)
+ *                 looks at this pull request: it derives the backend files
+ *                 control-plane-api's tests read and runs those tests when
+ *                 the PR changed one. Only a pull request with code changes
+ *                 (docs-only, negctl, a queue entry and a push: false)
  *   reason        one line for the job log
  *
  * Usage (ci.yml): node scripts/ci-changes.mjs
@@ -398,6 +403,7 @@ export function decide({
     draftHold: false,
     hold: "",
     dependents: false,
+    cpParity: false,
     imageWhy: "",
   };
   const nothing = {
@@ -427,6 +433,7 @@ export function decide({
     return {
       ...all,
       dependents: event === "pull_request",
+      cpParity: event === "pull_request",
       reason: "changed files unknown: every check runs",
     };
 
@@ -573,6 +580,9 @@ export function decide({
     draftHold: hold === "draft",
     hold,
     dependents: touchesDependents(files),
+    // Which files control-plane-api's tests read is derived in the job, from
+    // the control-plane-api checkout it tests: here, only "a PR with code".
+    cpParity: event === "pull_request",
     reason: [
       stacked
         ? `base is ${baseRef}, not main: Release gate only; Full suite and API e2e report red (suites not run) until the PR targets main`
@@ -1072,6 +1082,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     `draft_hold=${d.draftHold}`,
     `hold=${d.hold}`,
     `dependents=${d.dependents}`,
+    `cp_parity=${d.cpParity}`,
     `reuse=${d.reuse === true}`,
     `reason=${d.reason}`,
   ];

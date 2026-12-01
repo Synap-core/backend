@@ -1669,6 +1669,30 @@ describe("ci-changes: holds never read as passed", () => {
     ).toBe(true);
   });
 
+  it("control-plane-api parity looks at every pull request with code, nothing else", () => {
+    // Which files its tests read is derived in the job (scripts/ci/cp-parity.mjs).
+    expect(pr(["packages/api/src/x.ts"]).cpParity, "api source").toBe(true);
+    expect(pr(["packages/api/src/x.ts"], { draft: true }).cpParity, "a draft").toBe(true);
+    expect(pr(null).cpParity, "unknown files").toBe(true);
+    expect(pr(["docs/DEVELOPER.md"]).cpParity, "docs only").toBe(false);
+    expect(
+      pr(["packages/api/src/x.ts"], { headRef: "negctl/x" }).cpParity,
+      "negctl"
+    ).toBe(false);
+    for (const event of ["push", "merge_group", "workflow_dispatch"])
+      expect(
+        decide({
+          event,
+          headRef: "",
+          draft: false,
+          files: ["packages/api/src/x.ts"],
+          siblingTests: none,
+          tier,
+        }).cpParity,
+        event
+      ).toBe(false);
+  });
+
   it("the decision reaches the job outputs and the run's summary (the script's own files)", () => {
     const run = (draft: string) => {
       const dir = mkdtempSync(join(tmpdir(), "ci-changes-"));
@@ -1812,9 +1836,11 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     // Every step after the pass does work: each one is gated.
     const after = j!.steps.slice(i + 1);
     expect(after.length, name).toBeGreaterThan(0);
+    // "Dependent repos typecheck" has two halves: RUN_WORK (the typecheck)
+    // and CP_WORK (control-plane-api parity, scripts/ci/cp-parity.mjs).
     for (const s of after)
       expect(s, `${name}: ${s.split("\n")[0]}`).toMatch(
-        /\n\s+if: \$\{\{ .*env\.RUN_WORK == 'true'.* \}\}\n/
+        /\n\s+if: \$\{\{ .*env\.(RUN_WORK|CP_WORK) == 'true'.* \}\}\n/
       );
   });
 
@@ -1933,6 +1959,41 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(changes?.block).toContain(
       "dependents: ${{ steps.decide.outputs.dependents }}"
     );
+    expect(changes?.block).toContain(
+      "cp_parity: ${{ steps.decide.outputs.cp_parity }}"
+    );
+  });
+
+  it("the Dependent repos job runs control-plane-api's parity tests on a PR, head vs base", () => {
+    const job = jobs.find((j) => j.name === "Dependent repos typecheck")!;
+    expect(job.env).toContain(
+      "CP_WORK: ${{ github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.cp_parity != 'false') }}"
+    );
+    const step = (name: string) => {
+      const s = job.steps.find((x) => x.startsWith(`name: ${name}`) || x.startsWith(`name: "${name}`));
+      expect(s, name).toBeDefined();
+      return s!;
+    };
+    // The Companion parser hands a control-plane-api branch to its checkout.
+    expect(step("Companion refs")).toContain('synap-control-plane-api) echo "cp=$r"');
+    expect(step("Mint control-plane-api read token")).toMatch(
+      /repositories: control-plane-api\n\s+permission-contents: read/
+    );
+    expect(step("Checkout control-plane-api")).toContain(
+      "ref: ${{ steps.companions.outputs.cp }}"
+    );
+    expect(step("Control plane parity: which")).toContain(
+      "cp-parity.mjs affected --cp .cp-parity-checkout"
+    );
+    const runs = step("Control plane parity: run the tests");
+    expect(runs).toContain('--backend "$ROOT/backend-head"');
+    expect(runs).toContain('--backend "$ROOT/backend-base"');
+    const v = step("Control plane parity: Verdict");
+    expect(v).toContain('cp-parity.mjs verdict');
+    expect(v).not.toContain("continue-on-error");
+    // A red typecheck never hides it.
+    for (const s of job.steps.filter((x) => /Control plane parity|control-plane-api/.test(x.split("\n")[0])))
+      expect(s, s.split("\n")[0]).toContain("!cancelled()");
   });
 
   it("the Dependent repos job fails on what the change breaks, at a companion when named", () => {
