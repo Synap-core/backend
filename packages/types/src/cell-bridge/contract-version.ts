@@ -24,5 +24,7 @@
  *      modules, embedded only in a frame whose cell imports them) and the
  *      live room (`live-room.ts`: the `document.room` op a cell declares,
  *      the `synap:room:*` messages)
+ *   7  `realtime.roomTicket` (`documentId`): a board's room ticket, which
+ *      the frame's HOST answers (the pod's frame read door refuses it)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 6;
+export const CELL_BRIDGE_CONTRACT_VERSION = 7;

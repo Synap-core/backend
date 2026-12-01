@@ -406,6 +406,16 @@ export async function runFrameReadOp(
         })
       );
     }
+    case "realtime.roomTicket":
+      // A room ticket is the HOST's to ask (`realtime.roomTicket`, a signed-in
+      // session naming a `synap` cell that declares `document.room`): the
+      // host relays the room to the frame (`live-room.ts`), and a frame never
+      // holds a ticket. This door answers any surface, one that declares
+      // nothing included, so minting one here would hand a live-room pass to
+      // any page. Refused, never answered.
+      throw badRequest(
+        `"${op}" is answered by the frame's host, which relays the live room; the frame read door hands no room ticket to a frame.`
+      );
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;

@@ -370,7 +370,7 @@ describe("the host's tokens in the frame", () => {
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads and what a space runs, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and a board's room ticket, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -401,6 +401,7 @@ describe("the read allowlist", () => {
         "automations.runs",
         "playbooks.list",
         "surfaces.of",
+        "realtime.roomTicket",
       ].sort()
     );
   });

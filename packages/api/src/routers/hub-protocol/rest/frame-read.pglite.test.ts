@@ -34,6 +34,10 @@
  *  - an op outside the ceiling: 400; an unknown cell or a page the viewer
  *    cannot read: 404, nothing answered; a declared op missing its required
  *    param: 400 (rules out "a frame's bad call is a server error");
+ *  - `realtime.roomTicket` asked by a cell that declares nothing, for a
+ *    document its viewer may edit: 400, no ticket row (rules out "any page
+ *    gets a live-room pass through the read door": the host asks for the
+ *    ticket and relays the room, `live-room.ts`);
  *  - a key bound to one space (`keyWorkspaceId`) naming a page of ANOTHER
  *    space its person reads: 403 FRAME_SPACE_FORBIDDEN, nothing logged or
  *    answered (rules out "a page reads in its own space whatever the key's
@@ -573,6 +577,23 @@ describe("a declared op missing its required param", () => {
     });
     expect(res.status).toBe(400);
     expect((await res.json()).error).toContain("needs an id");
+  });
+});
+
+describe("a room ticket is the host's, never the frame read door's", () => {
+  it("realtime.roomTicket for a document the viewer may edit: 400, and no ticket is minted", async () => {
+    const res = await read({
+      surface: { kind: "cell", typeKey: "cell:pkg:open" },
+      op: "realtime.roomTicket",
+      params: { documentId: NOTE },
+    });
+    expect(res.status).toBe(400);
+    const answer = await res.json();
+    expect(answer.error).toContain("answered by the frame's host");
+    const { rows } = await q<{ n: number }>(
+      `select count(*)::int as n from realtime_room_tickets`
+    );
+    expect(rows[0]!.n).toBe(0);
   });
 });
 

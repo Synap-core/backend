@@ -7557,6 +7557,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "propertyDefs.list": readonly [
 		"profileId"
 	];
+	readonly "realtime.roomTicket": readonly [
+		"documentId"
+	];
 	readonly "sessions.get": readonly [
 		"id"
 	];

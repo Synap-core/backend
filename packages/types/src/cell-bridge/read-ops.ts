@@ -74,8 +74,10 @@ export const CELL_BRIDGE_READ_OPS = {
   "views.get": ["id"],
   "views.execute": ["id", "limit", "offset"],
   // A single-use room ticket for a board's live room (renderer bundles, the
-  // whiteboard cell): `documentId` is the board's document; the host stamps
-  // the lens and the pod decides `read` or `edit` from the person's grants.
+  // whiteboard cell): `documentId` is the board's document. The frame's HOST
+  // answers it (a signed-in session's `realtime.roomTicket`, which decides
+  // `read` or `edit` from the person's grants); the pod's frame read door
+  // refuses it, so no page gets a live-room pass by declaring nothing.
   "realtime.roomTicket": ["documentId"],
   // `fill`: how many of the kind's things carry each field, the tiebreaker a
   // table's derived columns read (`useDerivedKindColumns`); opt-in, a boolean.
