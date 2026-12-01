@@ -208,6 +208,13 @@ describe("check-publish-freshness reads app-bases at its pin", () => {
     expect(r.from).toBe(PINS_FILE_NAME);
   });
 
+  it("with no SYNAP_APP_REPO (ship.sh), app-bases at its pin too", () => {
+    expect(synapAppRef({ env: {} })).toMatchObject({
+      repo: APP,
+      ref: PINS.get("synap-app"),
+    });
+  });
+
   it("an explicit SYNAP_APP_BRANCH wins; a repo this checkout does not pin reads main", () => {
     expect(
       synapAppRef({ env: { SYNAP_APP_REPO: APP, SYNAP_APP_BRANCH: "x" } }).ref

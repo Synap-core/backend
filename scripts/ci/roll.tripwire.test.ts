@@ -329,6 +329,18 @@ describe("a sibling with no mirror (app-bases)", () => {
     expect(calls).toEqual([]);
   });
 
+  it("a no-mirror row without a mirrors key plans and applies too", async () => {
+    const bare = [
+      CP_ONLY[0],
+      { dir: APP, repo: "Synap-core/app-bases", noMirror: "why" },
+    ];
+    const { io, writes } = appIo(undefined);
+    const [p] = await plan(io, { sibling: APP }, bare);
+    expect(p.noMirror).toBe("why");
+    await apply(io, { sibling: APP, ref: NEW }, bare);
+    expect(writes).toEqual([["sibling-pins.json", both(OLD, NEW)]]);
+  });
+
   it("refuses one --ref for every sibling", async () => {
     const { io, writes } = appIo(NEW);
     await expect(apply(io, { ref: NEW })).rejects.toThrow(/pass --sibling/);

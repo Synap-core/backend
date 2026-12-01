@@ -272,9 +272,9 @@ export async function plan(io, { sibling, ref } = {}, registry = SIBLINGS) {
       }
     } else if (pins.get(row.dir) === target) lag = 0;
     let mirrorsChanged = null;
-    if (head === target && row.mirrors.length) {
+    if (head === target && row.mirrors?.length) {
       mirrorsChanged = false;
-      for (const m of row.mirrors) {
+      for (const m of row.mirrors ?? []) {
         try {
           for (const s of m.check) runStep(io, s);
         } catch {
@@ -309,11 +309,11 @@ export async function apply(io, { sibling, ref } = {}, registry = SIBLINGS) {
     const target = await resolveTarget(io, row, ref);
     const head = io.head(row.dir);
     // Only a mirror needs the checkout: a sibling without one rolls by its pin.
-    if (row.mirrors.length && head !== target)
+    if (row.mirrors?.length && head !== target)
       throw new Error(
         `../${row.dir} is ${head ? `at ${head}` : "not checked out"}, not at ${target}: check it out at the target first (a mirror regenerated from another commit would be wrong)`
       );
-    for (const m of row.mirrors) {
+    for (const m of row.mirrors ?? []) {
       for (const s of m.regenerate) runStep(io, s);
       for (const s of m.check) runStep(io, s);
     }
@@ -408,7 +408,7 @@ async function main() {
   } else if (command === "apply") {
     for (const d of await apply(io, opts))
       console.log(
-        `${d.dir}: pin ${d.from.slice(0, 10)} -> ${d.to.slice(0, 10)}, mirrors regenerated and fresh`
+        `${d.dir}: pin ${d.from.slice(0, 10)} -> ${d.to.slice(0, 10)}, ${SIBLINGS.find((r) => r.dir === d.dir)?.mirrors?.length ? "mirrors regenerated and fresh" : "no mirror to regenerate"}`
       );
     console.log(
       `commit ${PINS_FILE_NAME} and the regenerated mirrors in ONE pull request`

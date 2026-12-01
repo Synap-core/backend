@@ -36,7 +36,7 @@ on:
         required: false
         default: ""
       ref:
-        description: "Sibling sha or branch to plan against (empty = its default branch head)"
+        description: "Sibling sha or branch to plan against (empty = its default branch head); needs `sibling`"
         required: false
         default: ""
       dry_run:

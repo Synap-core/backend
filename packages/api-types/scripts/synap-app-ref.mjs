@@ -19,7 +19,8 @@ import {
 } from "../../../scripts/layout/layout.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-export const DEFAULT_SYNAP_APP_REPO = "Synap-core/first-app";
+// app-bases (its old name was first-app): read at its pin when no env names it.
+export const DEFAULT_SYNAP_APP_REPO = "Synap-core/app-bases";
 
 /** `{ repo, ref, from }`: where synap-app's package.json is read. */
 export function synapAppRef({
