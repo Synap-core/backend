@@ -19,10 +19,7 @@ import {
   ticketRefusal,
   type RoomProviderLike,
 } from "./frame-room-socket";
-import {
-  createLoadingRoomGate,
-  roomTargetFor,
-} from "./use-frame-room";
+import { createLoadingRoomGate, roomTargetFor } from "./use-frame-room";
 import type { FrameRoomRelay } from "./frame-room-relay";
 
 const PAGE_DOC = "11111111-1111-4111-8111-111111111111";
@@ -168,7 +165,10 @@ describe("socketRoomConnection", () => {
   it("passes the server's verdict, its sync, and a drop", async () => {
     const t = setup([ticket(1)]);
     await flush();
-    t.provider.fireSocket("yjs-access", { access: "read", reason: "load-failed" });
+    t.provider.fireSocket("yjs-access", {
+      access: "read",
+      reason: "load-failed",
+    });
     t.provider.fire("sync", true);
     t.provider.fire("status", { status: "disconnected" });
     expect(t.access).toEqual([{ access: "read", reason: "load-failed" }]);
@@ -293,7 +293,10 @@ describe("the room's small rules", () => {
     expect(roomTargetFor({ writes: [] }, CELL, PAGE_DOC)).toBeNull();
     expect(
       roomTargetFor(
-        { writes: [{ op: "document.room" }], defaultConfig: { editorSchema: "4" } },
+        {
+          writes: [{ op: "document.room" }],
+          defaultConfig: { editorSchema: "4" },
+        },
         CELL,
         PAGE_DOC
       )
@@ -302,7 +305,10 @@ describe("the room's small rules", () => {
 
   it("room messages wait for the relay to load, in order, and too many end it", () => {
     let overflow = 0;
-    const gate = createLoadingRoomGate({ max: 2, onOverflow: () => (overflow += 1) });
+    const gate = createLoadingRoomGate({
+      max: 2,
+      onOverflow: () => (overflow += 1),
+    });
     const open = { type: "synap:room:open", v: 1, clientId: 1 };
     const close = { type: "synap:room:close", v: 1 };
     expect(gate.receive({ type: "synap:query" })).toBe(false);
@@ -317,7 +323,10 @@ describe("the room's small rules", () => {
     gate.attach(relay);
     expect(got).toEqual([open, close]);
 
-    const full = createLoadingRoomGate({ max: 1, onOverflow: () => (overflow += 1) });
+    const full = createLoadingRoomGate({
+      max: 1,
+      onOverflow: () => (overflow += 1),
+    });
     full.receive(open);
     full.receive(close);
     expect(overflow).toBe(1);

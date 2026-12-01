@@ -38,8 +38,7 @@ export function moduleFrameAnchor(identity: {
 }): FrameAnchor | null {
   if (identity.entityId) return { kind: "entity", id: identity.entityId };
   if (identity.viewId) return { kind: "view", id: identity.viewId };
-  if (identity.documentId)
-    return { kind: "document", id: identity.documentId };
+  if (identity.documentId) return { kind: "document", id: identity.documentId };
   return null;
 }
 

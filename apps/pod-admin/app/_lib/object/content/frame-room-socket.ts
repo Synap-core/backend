@@ -322,7 +322,10 @@ export function roomWriteBackThrough(
         error && typeof error === "object"
           ? (error as { data?: { code?: unknown } | null }).data?.code
           : undefined;
-      return { ok: false, refused: code === "CONFLICT" ? "conflict" : "failed" };
+      return {
+        ok: false,
+        refused: code === "CONFLICT" ? "conflict" : "failed",
+      };
     }
     const revision = (answer as { revision?: unknown } | null)?.revision;
     return typeof revision === "number" &&

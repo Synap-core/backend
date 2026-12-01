@@ -288,7 +288,12 @@ describe("a document: the bundle's document cell, for text only", () => {
     defaults: { ...WIRE.defaults, document: "document" },
     installed: [
       ...WIRE.installed,
-      { key: DOC_CELL, runtime: "frame", contentKind: "document", viewTypes: [] },
+      {
+        key: DOC_CELL,
+        runtime: "frame",
+        contentKind: "document",
+        viewTypes: [],
+      },
     ],
   })!;
   const docOf = (documentType: string): RendererSubject => ({

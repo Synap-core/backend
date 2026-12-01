@@ -191,14 +191,20 @@ describe("withKitLayers — a cell's kit layers, read on demand", () => {
 
   it("no layer asked: the base set, unchanged", () => {
     const base = ready();
-    expect(withKitLayers(base, [], { isLoading: true, error: null, data: undefined })).toBe(base);
+    expect(
+      withKitLayers(base, [], { isLoading: true, error: null, data: undefined })
+    ).toBe(base);
   });
 
   it("the layer joins the base set under its name", () => {
-    const state = withKitLayers(ready(), ["editor"], ok({
-      setSha256: "s1",
-      modules: { "kit:editor": "EDITOR" },
-    }));
+    const state = withKitLayers(
+      ready(),
+      ["editor"],
+      ok({
+        setSha256: "s1",
+        modules: { "kit:editor": "EDITOR" },
+      })
+    );
     expect(state).toMatchObject({
       state: "ready",
       modules: { ...MODULES, kitLayers: { editor: "EDITOR" } },
@@ -207,11 +213,18 @@ describe("withKitLayers — a cell's kit layers, read on demand", () => {
 
   it("a layer read for another set is unusable, never a mix of two sets", () => {
     expect(
-      withKitLayers(ready(), ["editor"], ok({
-        setSha256: "s2",
-        modules: { "kit:editor": "EDITOR" },
-      }))
-    ).toMatchObject({ state: "failed", failure: { step: "modules", unusable: true } });
+      withKitLayers(
+        ready(),
+        ["editor"],
+        ok({
+          setSha256: "s2",
+          modules: { "kit:editor": "EDITOR" },
+        })
+      )
+    ).toMatchObject({
+      state: "failed",
+      failure: { step: "modules", unusable: true },
+    });
   });
 
   it("a failed layer read is failed (step modules); no bundle is none", () => {
@@ -232,7 +245,11 @@ describe("withKitLayers — a cell's kit layers, read on demand", () => {
   });
 
   it("a layer the set lacks is left out (the frame then names it missing)", () => {
-    const state = withKitLayers(ready(), ["editor"], ok({ setSha256: "s1", modules: {} }));
+    const state = withKitLayers(
+      ready(),
+      ["editor"],
+      ok({ setSha256: "s1", modules: {} })
+    );
     expect(state).toMatchObject({ state: "ready", modules: { kitLayers: {} } });
   });
 });

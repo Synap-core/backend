@@ -6,7 +6,10 @@
  * document never downloads Yjs or the socket client.
  */
 
-import { postToFrame, type CellBridgeTarget } from "@synap-core/types/cell-bridge";
+import {
+  postToFrame,
+  type CellBridgeTarget,
+} from "@synap-core/types/cell-bridge";
 import {
   createFrameRoomRelay,
   type FrameRoomRelay,

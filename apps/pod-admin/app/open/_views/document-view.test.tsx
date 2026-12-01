@@ -47,6 +47,11 @@ vi.mock("../../../lib/trpc", () => ({
 
 import { DocumentView } from "./document-view";
 
+// No bundle unless a test installs one, whatever the test before it did.
+beforeEach(() => {
+  renderers = { bundle: null, defaults: {}, installed: [] };
+});
+
 const doc = (content: string, canEdit: boolean) => ({
   document: {
     id: "d1",
@@ -100,11 +105,15 @@ describe("/open/document: a text document and Synap's editor", () => {
     renderers = { bundle: null, defaults: {}, installed: [] };
   });
 
+  // The probe of the reader: an empty document's one sentence (the static
+  // body's text itself is drawn after mount).
+  const READER = "Nothing written here yet.";
+
   it("no bundle: the reader, and one line that editing comes with the renderers", () => {
-    answer = doc("Just a note.", true);
+    answer = doc("  ", true);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
     expect(out).toContain("Editing here comes with Synap’s renderers");
-    expect(out).toContain("Just a note.");
+    expect(out).toContain(READER);
   });
 
   it("no bundle, a reader who cannot edit: no line", () => {
@@ -115,31 +124,52 @@ describe("/open/document: a text document and Synap's editor", () => {
 
   it("a bundle without the document cell: the reader, no line", () => {
     renderers = {
-      bundle: { slug: "synap", version: "1", setSha256: "s", reactVersion: "19" },
+      bundle: {
+        slug: "synap",
+        version: "1",
+        setSha256: "s",
+        reactVersion: "19",
+      },
       defaults: {},
       installed: [
-        { key: "cell:synap:board", runtime: "frame", contentKind: "collection", viewTypes: ["board"] },
+        {
+          key: "cell:synap:board",
+          runtime: "frame",
+          contentKind: "collection",
+          viewTypes: ["board"],
+        },
       ],
     };
-    answer = doc("Just a note.", true);
+    answer = doc("  ", true);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
-    expect(out).toContain("Just a note.");
+    expect(out).toContain(READER);
     expect(out).not.toContain("Editing here comes with");
   });
 
   it("a bundle with the document cell: the editor is drawn in the reader, never the static body", () => {
     renderers = {
-      bundle: { slug: "synap", version: "1", setSha256: "s", reactVersion: "19" },
+      bundle: {
+        slug: "synap",
+        version: "1",
+        setSha256: "s",
+        reactVersion: "19",
+      },
       defaults: { document: "document" },
       installed: [
-        { key: "cell:synap:document", runtime: "frame", contentKind: "document", viewTypes: [] },
+        {
+          key: "cell:synap:document",
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
       ],
     };
-    answer = doc("Just a note.", true);
+    answer = doc("  ", true);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    // Even an empty document opens in the reader: the editor writes it.
     expect(out).toContain('data-reader="document"');
-    // The cell's code is loading: its skeleton, not the reader's text.
-    expect(out).not.toContain("Just a note.");
+    // The cell's code is loading: its skeleton, not the reader's sentence.
+    expect(out).not.toContain(READER);
     expect(out).not.toContain("Editing here comes with");
   });
 });

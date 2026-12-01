@@ -204,9 +204,7 @@ export function withKitLayers(
   }
   if (query.isLoading) return { state: "loading" };
   const answer = query.data as
-    | { setSha256?: unknown; modules?: unknown }
-    | null
-    | undefined;
+    { setSha256?: unknown; modules?: unknown } | null | undefined;
   if (
     !answer ||
     answer.setSha256 !== base.setSha256 ||
@@ -267,19 +265,15 @@ export function useHostModules(
   // One object per answer: the frame's srcdoc is built from it once.
   const combined = useMemo(
     () =>
-      withKitLayers(
-        base,
-        layersKey ? layersKey.split(" ") : [],
-        {
-          isLoading: layerQuery.isLoading,
-          error: layerQuery.error,
-          data: layerQuery.data,
-          retry: () => {
-            void query.refetch();
-            void layerQuery.refetch();
-          },
-        }
-      ),
+      withKitLayers(base, layersKey ? layersKey.split(" ") : [], {
+        isLoading: layerQuery.isLoading,
+        error: layerQuery.error,
+        data: layerQuery.data,
+        retry: () => {
+          void query.refetch();
+          void layerQuery.refetch();
+        },
+      }),
     // Only a READY base is memoised (below), and a ready base is its set:
     // stable from the cache.
     [

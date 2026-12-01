@@ -266,12 +266,13 @@ describe("the room relay: the frame is the participant", () => {
     const t = setup();
     t.open();
     const room = t.hostAwareness();
-    let removed: number[] = [];
+    const seen: string[] = [];
     room.on("update", (c: { removed: number[] }) => {
-      if (c.removed.length) removed = c.removed;
+      if (c.removed.includes(t.frame.clientID))
+        seen.push(`frame left (connection destroyed ${t.destroyed()}x)`);
     });
     t.relay.receive({ type: "synap:room:close", v: 1 });
-    expect(removed).toEqual([t.frame.clientID]);
+    expect(seen).toEqual(["frame left (connection destroyed 0x)"]);
     expect(t.destroyed()).toBe(1);
   });
 });

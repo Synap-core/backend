@@ -54,10 +54,15 @@ import {
 } from "y-protocols/awareness";
 import {
   FRAME_ROOM_AWARENESS_TYPE,
+  FRAME_ROOM_CLOSE_TYPE,
   FRAME_ROOM_MAX_HOST_UPDATE_BYTES,
+  FRAME_ROOM_OPEN_TYPE,
+  FRAME_ROOM_PRESENCE_TYPE,
   FRAME_ROOM_READ_REASONS,
   FRAME_ROOM_STATE_TYPE,
   FRAME_ROOM_UPDATE_TYPE,
+  FRAME_ROOM_WRITEBACK_TYPE,
+  FRAME_ROOM_WRITTEN_TYPE,
   createFrameRoomPresenceGate,
   parseFrameRoomMessage,
   type FrameRoomCursor,
@@ -65,6 +70,7 @@ import {
   type FrameRoomReadReason,
   type FrameRoomRefusal,
   type FrameRoomState,
+  type FrameRoomWriteRefusal,
 } from "@synap-core/types/cell-bridge";
 
 /** What the room connection tells the relay. */
@@ -105,7 +111,7 @@ export interface RoomUser {
 /** What the write-back door answered. */
 export type RoomWriteBackAnswer =
   | { ok: true; revision: number }
-  | { ok: false; refused: "conflict" | "failed" };
+  | { ok: false; refused: FrameRoomWriteRefusal };
 
 /** Saves the room's markdown to the PAGE's document, as the person. */
 export type RoomWriteBack = (input: {
@@ -379,8 +385,8 @@ export function createFrameRoomRelay(options: {
       writing = false;
       options.post(
         answer.ok
-          ? { type: "synap:room:written", v: 1, revision: answer.revision }
-          : { type: "synap:room:written", v: 1, refused: answer.refused }
+          ? { type: FRAME_ROOM_WRITTEN_TYPE, v: 1, revision: answer.revision }
+          : { type: FRAME_ROOM_WRITTEN_TYPE, v: 1, refused: answer.refused }
       );
     };
     options.writeBack({ markdown, baseRevision }).then(deliver, () =>
@@ -399,7 +405,7 @@ export function createFrameRoomRelay(options: {
       }
       const message = parsed.message;
       switch (message.type) {
-        case "synap:room:open": {
+        case FRAME_ROOM_OPEN_TYPE: {
           if (phase !== "open") {
             join(message.clientId);
             return true;
@@ -410,14 +416,14 @@ export function createFrameRoomRelay(options: {
           else sendSnapshot();
           return true;
         }
-        case "synap:room:close":
+        case FRAME_ROOM_CLOSE_TYPE:
           // Released: a later `open` joins afresh.
           if (phase === "open") {
             teardown();
             phase = "idle";
           }
           return true;
-        case "synap:room:update": {
+        case FRAME_ROOM_UPDATE_TYPE: {
           if (phase !== "open" || !doc) {
             violate("synap:room:update came before synap:room:open.");
             return true;
@@ -435,7 +441,7 @@ export function createFrameRoomRelay(options: {
           }
           return true;
         }
-        case "synap:room:presence": {
+        case FRAME_ROOM_PRESENCE_TYPE: {
           if (phase !== "open" || !presence) {
             violate("synap:room:presence came before synap:room:open.");
             return true;
@@ -448,7 +454,7 @@ export function createFrameRoomRelay(options: {
           presence.awareness.setLocalStateField("cursor", cursor);
           return true;
         }
-        case "synap:room:writeback": {
+        case FRAME_ROOM_WRITEBACK_TYPE: {
           if (phase !== "open") {
             violate("synap:room:writeback came before synap:room:open.");
             return true;
