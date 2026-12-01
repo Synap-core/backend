@@ -3,8 +3,32 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 let answer: unknown = null;
+/** `renderers.status`: no bundle unless a test installs one. */
+let renderers: unknown = { bundle: null, defaults: {}, installed: [] };
+const loading = () => ({
+  data: undefined,
+  error: null,
+  isLoading: true,
+  refetch: () => {},
+});
 vi.mock("../../../lib/trpc", () => ({
+  POD_URL: "",
   trpc: {
+    renderers: {
+      status: {
+        useQuery: () => ({
+          data: renderers,
+          error: null,
+          isLoading: false,
+          refetch: () => {},
+        }),
+      },
+      hostModules: { useQuery: loading },
+    },
+    profiles: { getEffectiveRenderers: { useQuery: loading } },
+    // The editor cell's source: still loading (the frame is not run here).
+    widgetDefinitions: { get: { useQuery: loading } },
+    users: { me: { useQuery: loading } },
     documents: {
       get: {
         useQuery: () => ({
@@ -68,6 +92,56 @@ describe("/open/document: the header", () => {
     } finally {
       setAmbientCatalogLocale("en");
     }
+  });
+});
+
+describe("/open/document: a text document and Synap's editor", () => {
+  beforeEach(() => {
+    setAmbientCatalogLocale("en");
+    renderers = { bundle: null, defaults: {}, installed: [] };
+  });
+
+  it("no bundle: the reader, and one line that editing comes with the renderers", () => {
+    answer = doc("Just a note.", true);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out).toContain("Editing here comes with Synap’s renderers");
+    expect(out).toContain("Just a note.");
+  });
+
+  it("no bundle, a reader who cannot edit: no line", () => {
+    answer = doc("Just a note.", false);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out).not.toContain("Editing here comes with");
+  });
+
+  it("a bundle without the document cell: the reader, no line", () => {
+    renderers = {
+      bundle: { slug: "synap", version: "1", setSha256: "s", reactVersion: "19" },
+      defaults: {},
+      installed: [
+        { key: "cell:synap:board", runtime: "frame", contentKind: "collection", viewTypes: ["board"] },
+      ],
+    };
+    answer = doc("Just a note.", true);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out).toContain("Just a note.");
+    expect(out).not.toContain("Editing here comes with");
+  });
+
+  it("a bundle with the document cell: the editor is drawn in the reader, never the static body", () => {
+    renderers = {
+      bundle: { slug: "synap", version: "1", setSha256: "s", reactVersion: "19" },
+      defaults: { document: "document" },
+      installed: [
+        { key: "cell:synap:document", runtime: "frame", contentKind: "document", viewTypes: [] },
+      ],
+    };
+    answer = doc("Just a note.", true);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out).toContain('data-reader="document"');
+    // The cell's code is loading: its skeleton, not the reader's text.
+    expect(out).not.toContain("Just a note.");
+    expect(out).not.toContain("Editing here comes with");
   });
 });
 

@@ -8,8 +8,9 @@
  *   installed      the pod's frame cells (`renderers.status`)
  *   effective      the kind's bindings (`profiles.getEffectiveRenderers`),
  *                  for an entity slot; a view reads none
- *   localFallback  the installed bundle's DEFAULT for the slot or view type,
- *                  when that cell is installed; else nothing. Pod admin has
+ *   localFallback  the installed bundle's DEFAULT for the slot, the view type
+ *                  or (a text document) `document`, when that cell is
+ *                  installed; else nothing. Pod admin has
  *                  no built-in renderer of its own: when nothing resolves,
  *                  the page draws its identity card.
  *
@@ -55,6 +56,8 @@ export interface RenderersStatus {
     "entity-card"?: string;
     "entity-detail"?: string;
     views?: Record<string, string>;
+    /** The live document editor (frame contract v6, `defaults.document`). */
+    document?: string;
   };
   installed: readonly InstalledRenderer[];
 }
@@ -110,6 +113,7 @@ export function readRenderersStatus(data: unknown): RenderersStatus | null {
       ...(isStr(raw["entity-detail"])
         ? { "entity-detail": raw["entity-detail"] }
         : {}),
+      ...(isStr(raw.document) ? { document: raw.document } : {}),
       views,
     },
     installed: d.installed
@@ -124,19 +128,42 @@ export function bundleCellKey(slug: string, key: string): string {
 }
 
 /**
+ * The document types the bundle's document cell edits: text the editor reads
+ * as markdown. An html page, a pdf or a Word file keeps its own reader.
+ */
+export const EDITABLE_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
+  "markdown",
+  "text",
+]);
+
+/** The bundle's default cell NAME for a subject, before it is checked installed. */
+function defaultNameFor(
+  status: RenderersStatus,
+  subject: RendererSubject
+): string | undefined {
+  switch (subject.kind) {
+    case "view":
+      return status.defaults.views?.[subject.viewType];
+    case "document":
+      return EDITABLE_DOCUMENT_TYPES.has(subject.documentType)
+        ? status.defaults.document
+        : undefined;
+    case "entity":
+      return status.defaults[subject.slot];
+  }
+}
+
+/**
  * The host's fallback for a subject: the installed bundle's default cell for
- * its slot (or its view type), only when that cell is installed. Pod admin
- * has no built-in, so it is never "builtin".
+ * its slot, its view type or (a text document) `document`, only when that
+ * cell is installed. Pod admin has no built-in, so it is never "builtin".
  */
 export function bundleFallback(
   status: RenderersStatus,
   subject: RendererSubject
 ): RendererCellRef | null {
   if (!status.bundle) return null;
-  const name =
-    subject.kind === "view"
-      ? status.defaults.views?.[subject.viewType]
-      : status.defaults[subject.slot];
+  const name = defaultNameFor(status, subject);
   if (!name) return null;
   const key = bundleCellKey(status.bundle.slug, name);
   return status.installed.some((c) => c.key === key)
@@ -165,7 +192,8 @@ export function resolveForPodAdmin(
 /**
  * Whether any installed cell could draw `subject` here: for a view, a frame
  * cell that declares its type (or the bundle's default for it); for an entity
- * slot, any frame cell (a binding or an override may name any of them).
+ * slot, any frame cell (a binding or an override may name any of them); for a
+ * document, only the bundle's document cell (nothing binds a document).
  * False → nothing can resolve to a cell pod admin runs, so nothing is read
  * further and nothing waits.
  */
@@ -176,6 +204,8 @@ export function couldDrawHere(
   const frames = status.installed.filter((c) => c.runtime === "frame");
   if (frames.length === 0) return false;
   if (subject.kind === "entity") return true;
+  if (subject.kind === "document")
+    return bundleFallback(status, subject) !== null;
   return (
     frames.some((c) => c.viewTypes.includes(subject.viewType)) ||
     bundleFallback(status, subject) !== null

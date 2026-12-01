@@ -15,6 +15,7 @@ import {
   hostModulesFromWire,
   hostModulesState,
   retryHostModulesRead,
+  withKitLayers,
 } from "./use-host-modules";
 
 const MODULES = {
@@ -174,5 +175,64 @@ describe("retryHostModulesRead — a transient failure is read again ONCE", () =
     // No bundle on this pod: the same answer on every try, shown at once.
     expect(retryHostModulesRead(0, noBundle)).toBe(false);
     expect(retryHostModulesRead(0, refused)).toBe(false);
+  });
+});
+
+describe("withKitLayers — a cell's kit layers, read on demand", () => {
+  const ready = () =>
+    hostModulesState(
+      ok({
+        notModified: false,
+        setSha256: "s1",
+        modules: MODULES,
+        kitExports: [],
+      })
+    );
+
+  it("no layer asked: the base set, unchanged", () => {
+    const base = ready();
+    expect(withKitLayers(base, [], { isLoading: true, error: null, data: undefined })).toBe(base);
+  });
+
+  it("the layer joins the base set under its name", () => {
+    const state = withKitLayers(ready(), ["editor"], ok({
+      setSha256: "s1",
+      modules: { "kit:editor": "EDITOR" },
+    }));
+    expect(state).toMatchObject({
+      state: "ready",
+      modules: { ...MODULES, kitLayers: { editor: "EDITOR" } },
+    });
+  });
+
+  it("a layer read for another set is unusable, never a mix of two sets", () => {
+    expect(
+      withKitLayers(ready(), ["editor"], ok({
+        setSha256: "s2",
+        modules: { "kit:editor": "EDITOR" },
+      }))
+    ).toMatchObject({ state: "failed", failure: { step: "modules", unusable: true } });
+  });
+
+  it("a failed layer read is failed (step modules); no bundle is none", () => {
+    expect(
+      withKitLayers(ready(), ["editor"], {
+        isLoading: false,
+        error: { data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } },
+        data: undefined,
+      })
+    ).toMatchObject({ state: "failed", failure: { step: "modules" } });
+    expect(
+      withKitLayers(ready(), ["editor"], {
+        isLoading: false,
+        error: { data: { code: "NOT_FOUND" } },
+        data: undefined,
+      })
+    ).toEqual({ state: "none" });
+  });
+
+  it("a layer the set lacks is left out (the frame then names it missing)", () => {
+    const state = withKitLayers(ready(), ["editor"], ok({ setSha256: "s1", modules: {} }));
+    expect(state).toMatchObject({ state: "ready", modules: { kitLayers: {} } });
   });
 });

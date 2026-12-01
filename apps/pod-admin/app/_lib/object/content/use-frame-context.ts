@@ -30,13 +30,16 @@ export type FrameContextState =
   | { state: "ready"; context: SurfaceContext }
   | { state: "failed"; error: string };
 
-/** The anchor a module frame draws, from what it is: an entity, else a view. */
+/** The anchor a module frame draws, from what it is: an entity, else a view, else a document. */
 export function moduleFrameAnchor(identity: {
   entityId?: string;
   viewId?: string;
+  documentId?: string;
 }): FrameAnchor | null {
   if (identity.entityId) return { kind: "entity", id: identity.entityId };
   if (identity.viewId) return { kind: "view", id: identity.viewId };
+  if (identity.documentId)
+    return { kind: "document", id: identity.documentId };
   return null;
 }
 
