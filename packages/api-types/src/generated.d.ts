@@ -13260,6 +13260,36 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+/** Why a declared `relation` was not written to `relation_def_id`. */
+export type PropertyRelationRefusedReason = 
+/** The owning profile never entered `profileMap` (kind conflict → skipped). */
+"owner-profile-unresolved"
+/** No relation_def with this slug resolves in this workspace's lens. */
+ | "relation-def-not-found"
+/** No profile-owned property-def with this slug exists on the owning profile. */
+ | "property-def-not-found"
+/** The live def is not an `entity_id`: no value of it can be linked. */
+ | "property-not-entity-id"
+/** Reading the live defs failed (transient) — retried on the next reconcile. */
+ | "read-failed"
+/** The UPDATE failed — retried on the next reconcile. */
+ | "write-failed";
+export interface PropertyRelationEntry {
+	profile: string;
+	slug: string;
+	relation: string;
+}
+export interface PropertyRelationResolutionReport {
+	/** Defs whose `relation_def_id` this pass wrote; `replaced` = it held another def. */
+	set: Array<PropertyRelationEntry & {
+		replaced?: true;
+	}>;
+	/** Declarations not applied, each with why. Never silent. */
+	refused: Array<PropertyRelationEntry & {
+		message: string;
+		reason: PropertyRelationRefusedReason;
+	}>;
+}
 declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"purpose",
 	"goal",
@@ -13313,36 +13343,6 @@ export interface PropertyTargetResolutionReport {
 	/** Declared targets left NULL — non-fatal, surfaced rather than swallowed. */
 	unresolved: Array<PropertyTargetEntry & {
 		reason: PropertyTargetUnresolvedReason;
-	}>;
-}
-/** Why a declared `relation` was not written to `relation_def_id`. */
-export type PropertyRelationRefusedReason =
-/** The owning profile never entered `profileMap` (kind conflict → skipped). */
-"owner-profile-unresolved"
-/** No relation_def with this slug resolves in this workspace's lens. */
- | "relation-def-not-found"
-/** No profile-owned property-def with this slug exists on the owning profile. */
- | "property-def-not-found"
-/** The live def is not an `entity_id`: no value of it can be linked. */
- | "property-not-entity-id"
-/** Reading the live defs failed (transient) — retried on the next reconcile. */
- | "read-failed"
-/** The UPDATE failed — retried on the next reconcile. */
- | "write-failed";
-export interface PropertyRelationEntry {
-	profile: string;
-	slug: string;
-	relation: string;
-}
-export interface PropertyRelationResolutionReport {
-	/** Defs whose `relation_def_id` this pass wrote; `replaced` = it held another def. */
-	set: Array<PropertyRelationEntry & {
-		replaced?: true;
-	}>;
-	/** Declarations not applied, each with why. Never silent. */
-	refused: Array<PropertyRelationEntry & {
-		message: string;
-		reason: PropertyRelationRefusedReason;
 	}>;
 }
 /**
