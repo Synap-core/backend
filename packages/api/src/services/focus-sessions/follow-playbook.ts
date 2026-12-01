@@ -294,6 +294,9 @@ async function checkGateRecordHolds(
   return !current || current.hold.ref === `check:${stageKey}`;
 }
 
+/** Thrown inside the follow's transaction to roll it back as a refusal. */
+class CriteriaOverflowError extends Error {}
+
 /**
  * ATTACH or RELEASE. The ONE implementation behind all three doors (tRPC
  * `focusSessions.update`, Hub REST PATCH, MCP `synap_update_session`) and the
@@ -462,7 +465,7 @@ export async function followPlaybook(
   // The same locked base + merge, for the needs-you notification below.
   let outputsBefore: ExpectedOutput[] = [];
   let outputsAfter: ExpectedOutput[] = [];
-  const { updated, addedCriteria, addedOutputs, runId } = await db.transaction(
+  const followTx = db.transaction(
     async (tx) => {
       const [locked] = await tx
         .select({
@@ -477,6 +480,13 @@ export async function followPlaybook(
         .for("update");
 
       const currentCriteria = readCriteria(locked?.criteria);
+      // Again under the row lock: a criteria write that landed since the
+      // check above must not push the merged list past the cap.
+      const overflowLocked = criteriaOverflow(
+        currentCriteria,
+        collectPlaybookCriteria(playbook)
+      );
+      if (overflowLocked) throw new CriteriaOverflowError(overflowLocked);
       const nextCriteria: SessionCriterion[] = mergeCriteria(
         currentCriteria,
         collectPlaybookCriteria(playbook)
@@ -593,6 +603,16 @@ export async function followPlaybook(
       };
     }
   );
+  let txResult: Awaited<typeof followTx>;
+  try {
+    txResult = await followTx;
+  } catch (err) {
+    if (err instanceof CriteriaOverflowError) {
+      return { status: "refused", reason: err.message };
+    }
+    throw err;
+  }
+  const { updated, addedCriteria, addedOutputs, runId } = txResult;
 
   // The safety net every slot-ownership door carries: a playbook slot declared
   // `owner: "human"` lands a blocker on a person, and the guideline that covers

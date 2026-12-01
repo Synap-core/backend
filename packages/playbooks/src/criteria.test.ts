@@ -176,7 +176,7 @@ describe("collectPlaybookCriteria", () => {
     expect(collectPlaybookCriteria({})).toEqual([]);
   });
 
-  it("never cuts a playbook's criteria: a list too long is refused by the merge", () => {
+  it("returns every criterion a playbook carries, past any cap (the merge decides)", () => {
     const stages = Array.from({ length: 10 }, (_, s) => ({
       key: `s${s}`,
       criteria: [0, 1, 2].map((i) => ({ ...ok, key: `s${s}c${i}` })),

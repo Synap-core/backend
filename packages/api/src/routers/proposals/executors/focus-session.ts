@@ -1565,6 +1565,12 @@ function mergeWithinCap(
 ): SessionCriterion[] {
   const overflow = criteriaOverflow(own, fromPlaybook);
   if (!overflow) return mergeCriteria(own, fromPlaybook);
+  // The playbook alone is past the cap: nothing the proposer sent can make
+  // room, and storing it would hand a reader a list to cut. Refused whole.
+  const playbookAlone = criteriaOverflow([], fromPlaybook);
+  if (playbookAlone) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: playbookAlone });
+  }
   refusals.push(
     `The session's own criteria were not applied, only its playbook's: ${overflow}`
   );
