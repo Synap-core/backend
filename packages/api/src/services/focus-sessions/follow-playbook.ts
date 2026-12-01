@@ -465,144 +465,142 @@ export async function followPlaybook(
   // The same locked base + merge, for the needs-you notification below.
   let outputsBefore: ExpectedOutput[] = [];
   let outputsAfter: ExpectedOutput[] = [];
-  const followTx = db.transaction(
-    async (tx) => {
-      const [locked] = await tx
-        .select({
-          criteria: focusSessions.criteria,
-          expectedOutputs: focusSessions.expectedOutputs,
-          metadata: focusSessions.metadata,
-          currentStage: focusSessions.currentStage,
-          status: focusSessions.status,
-        })
-        .from(focusSessions)
-        .where(eq(focusSessions.id, sessionId))
-        .for("update");
+  const followTx = db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({
+        criteria: focusSessions.criteria,
+        expectedOutputs: focusSessions.expectedOutputs,
+        metadata: focusSessions.metadata,
+        currentStage: focusSessions.currentStage,
+        status: focusSessions.status,
+      })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .for("update");
 
-      const currentCriteria = readCriteria(locked?.criteria);
-      // Again under the row lock: a criteria write that landed since the
-      // check above must not push the merged list past the cap.
-      const overflowLocked = criteriaOverflow(
-        currentCriteria,
-        collectPlaybookCriteria(playbook)
-      );
-      if (overflowLocked) throw new CriteriaOverflowError(overflowLocked);
-      const nextCriteria: SessionCriterion[] = mergeCriteria(
-        currentCriteria,
-        collectPlaybookCriteria(playbook)
-      );
+    const currentCriteria = readCriteria(locked?.criteria);
+    // Again under the row lock: a criteria write that landed since the
+    // check above must not push the merged list past the cap.
+    const overflowLocked = criteriaOverflow(
+      currentCriteria,
+      collectPlaybookCriteria(playbook)
+    );
+    if (overflowLocked) throw new CriteriaOverflowError(overflowLocked);
+    const nextCriteria: SessionCriterion[] = mergeCriteria(
+      currentCriteria,
+      collectPlaybookCriteria(playbook)
+    );
 
-      const currentOutputs: ExpectedOutput[] = Array.isArray(
-        locked?.expectedOutputs
-      )
-        ? (locked.expectedOutputs as ExpectedOutput[])
-        : [];
-      const paramSlots: ExpectedOutput[] = paramOwedSlots(
-        paramResolution.missingRequired,
-        playbook.name,
-        followedAt,
-        PARAM_SLOT_CIRCUMSTANCE.followed
-      );
-      const playbookAdded = sanitizeDeclaredOutputs(
-        playbookSlotsMissingFrom(playbook, currentOutputs)
-      );
-      // STAGE SLOTS (db6a5e17): the work is IN a stage (named now, or one of
-      // this playbook's it already held), so it owes what every stage up to it
-      // declares, as a session that advanced there would (`stage-slots.ts`).
-      // `playbook.stages` IS the run's frozen definition: this call pins the
-      // same row as the new run's snapshot below, the newest live run that
-      // `loadSessionProcess` reads from now on.
-      const inStage =
-        stageKey ??
-        (locked?.currentStage && validKeys.includes(locked.currentStage)
-          ? locked.currentStage
-          : null);
-      const stageAdded = stageSlotsThrough(playbook.stages, inStage, [
-        ...currentOutputs,
-        ...playbookAdded,
-      ]);
-      // Merged by label like the playbook's own slots, so following twice does
-      // not file the same question again.
-      const added = [
-        ...playbookAdded,
-        ...stageAdded,
-        ...paramSlots.filter(
-          (slot) =>
-            !currentOutputs.some(
-              (o) =>
-                normalizeExpectedLabel(o?.label) ===
-                normalizeExpectedLabel(slot.label)
-            )
-        ),
-      ];
-      // Through the ONE merge, with the stored array echoed verbatim: every
-      // receipt on a live slot (a delegation, an `owedSince` clock, an
-      // approval's lineage) is carried forward, and the playbook's slots land
-      // as the new, pending declarations they are.
-      const nextOutputs = mergeExpectedOutputs(currentOutputs, [
-        ...currentOutputs,
-        ...added,
-      ]);
-      blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
-      outputsBefore = currentOutputs;
-      outputsAfter = nextOutputs;
+    const currentOutputs: ExpectedOutput[] = Array.isArray(
+      locked?.expectedOutputs
+    )
+      ? (locked.expectedOutputs as ExpectedOutput[])
+      : [];
+    const paramSlots: ExpectedOutput[] = paramOwedSlots(
+      paramResolution.missingRequired,
+      playbook.name,
+      followedAt,
+      PARAM_SLOT_CIRCUMSTANCE.followed
+    );
+    const playbookAdded = sanitizeDeclaredOutputs(
+      playbookSlotsMissingFrom(playbook, currentOutputs)
+    );
+    // STAGE SLOTS (db6a5e17): the work is IN a stage (named now, or one of
+    // this playbook's it already held), so it owes what every stage up to it
+    // declares, as a session that advanced there would (`stage-slots.ts`).
+    // `playbook.stages` IS the run's frozen definition: this call pins the
+    // same row as the new run's snapshot below, the newest live run that
+    // `loadSessionProcess` reads from now on.
+    const inStage =
+      stageKey ??
+      (locked?.currentStage && validKeys.includes(locked.currentStage)
+        ? locked.currentStage
+        : null);
+    const stageAdded = stageSlotsThrough(playbook.stages, inStage, [
+      ...currentOutputs,
+      ...playbookAdded,
+    ]);
+    // Merged by label like the playbook's own slots, so following twice does
+    // not file the same question again.
+    const added = [
+      ...playbookAdded,
+      ...stageAdded,
+      ...paramSlots.filter(
+        (slot) =>
+          !currentOutputs.some(
+            (o) =>
+              normalizeExpectedLabel(o?.label) ===
+              normalizeExpectedLabel(slot.label)
+          )
+      ),
+    ];
+    // Through the ONE merge, with the stored array echoed verbatim: every
+    // receipt on a live slot (a delegation, an `owedSince` clock, an
+    // approval's lineage) is carried forward, and the playbook's slots land
+    // as the new, pending declarations they are.
+    const nextOutputs = mergeExpectedOutputs(currentOutputs, [
+      ...currentOutputs,
+      ...added,
+    ]);
+    blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
+    outputsBefore = currentOutputs;
+    outputsAfter = nextOutputs;
 
-      const [row] = await tx
-        .update(focusSessions)
-        .set({
-          playbookId: playbook.id,
-          // A criterion sharing a slot's key names it (`outputKey`, W4).
-          criteria: [...nameSharedKeyOutputs(nextCriteria, nextOutputs)],
-          expectedOutputs: nextOutputs,
-          // Only when NAMED. Absent leaves the column exactly as it was.
-          ...(stageKey !== null ? { currentStage: stageKey } : {}),
-          // MERGED in SQL, never assigned over the bag: this row's metadata
-          // carries the title provenance, the run prompt and the probe marker.
-          metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(
-            {
-              [FOLLOWED_AT_METADATA_KEY]: followedAt,
-              [FOLLOWED_VIA_METADATA_KEY]: FOLLOWED_VIA_ATTACH,
-              // MERGED over what the row already carried, never replacing it:
-              // a session that was started with some answers and later follows
-              // the playbook keeps them. Read out of the LOCKED row inside the
-              // transaction for the same reason the criteria merge is.
-              [RUN_PARAMS_METADATA_KEY]: {
-                ...((locked?.metadata as Record<string, unknown> | null)?.[
-                  RUN_PARAMS_METADATA_KEY
-                ] as Record<string, unknown> | undefined),
-                ...paramResolution.declaredValues,
-              },
-            }
-          )}::jsonb`,
-          updatedAt: new Date(),
-        })
-        .where(eq(focusSessions.id, sessionId))
-        .returning();
-
-      // The ledger row, WITH the definition pinned: a run executes what it
-      // started with. The live session's worker holds it, working already.
-      const run = await insertPlaybookRun(tx, {
-        workspaceId: session.workspaceId,
+    const [row] = await tx
+      .update(focusSessions)
+      .set({
         playbookId: playbook.id,
-        sessionId,
-        executor: playbook.executor,
-        holder: starterHolder(userId, agentUserId),
-        // A planned step's run waits with it and starts when it wakes (P4).
-        sessionStatus: locked?.status,
-        writerUserId: userId,
-        agentUserId,
-        // THE helper, not a hand-written field list (`run-playbook.ts`).
-        definitionSnapshot: buildDefinitionSnapshot(playbook),
-      });
+        // A criterion sharing a slot's key names it (`outputKey`, W4).
+        criteria: [...nameSharedKeyOutputs(nextCriteria, nextOutputs)],
+        expectedOutputs: nextOutputs,
+        // Only when NAMED. Absent leaves the column exactly as it was.
+        ...(stageKey !== null ? { currentStage: stageKey } : {}),
+        // MERGED in SQL, never assigned over the bag: this row's metadata
+        // carries the title provenance, the run prompt and the probe marker.
+        metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(
+          {
+            [FOLLOWED_AT_METADATA_KEY]: followedAt,
+            [FOLLOWED_VIA_METADATA_KEY]: FOLLOWED_VIA_ATTACH,
+            // MERGED over what the row already carried, never replacing it:
+            // a session that was started with some answers and later follows
+            // the playbook keeps them. Read out of the LOCKED row inside the
+            // transaction for the same reason the criteria merge is.
+            [RUN_PARAMS_METADATA_KEY]: {
+              ...((locked?.metadata as Record<string, unknown> | null)?.[
+                RUN_PARAMS_METADATA_KEY
+              ] as Record<string, unknown> | undefined),
+              ...paramResolution.declaredValues,
+            },
+          }
+        )}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(eq(focusSessions.id, sessionId))
+      .returning();
 
-      return {
-        updated: row,
-        addedCriteria: nextCriteria.length - currentCriteria.length,
-        addedOutputs: added.length,
-        runId: run?.id ?? null,
-      };
-    }
-  );
+    // The ledger row, WITH the definition pinned: a run executes what it
+    // started with. The live session's worker holds it, working already.
+    const run = await insertPlaybookRun(tx, {
+      workspaceId: session.workspaceId,
+      playbookId: playbook.id,
+      sessionId,
+      executor: playbook.executor,
+      holder: starterHolder(userId, agentUserId),
+      // A planned step's run waits with it and starts when it wakes (P4).
+      sessionStatus: locked?.status,
+      writerUserId: userId,
+      agentUserId,
+      // THE helper, not a hand-written field list (`run-playbook.ts`).
+      definitionSnapshot: buildDefinitionSnapshot(playbook),
+    });
+
+    return {
+      updated: row,
+      addedCriteria: nextCriteria.length - currentCriteria.length,
+      addedOutputs: added.length,
+      runId: run?.id ?? null,
+    };
+  });
   let txResult: Awaited<typeof followTx>;
   try {
     txResult = await followTx;

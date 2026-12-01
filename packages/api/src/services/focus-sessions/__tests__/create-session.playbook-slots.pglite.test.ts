@@ -408,12 +408,13 @@ describe("start_session with templateId — the playbook's criteria and the sess
   });
 
   it("a run of a playbook carrying more than a session stores is refused, not cut", async () => {
-    const { instantiateSessionRow } = await import(
-      "../../playbooks/playbook-lifecycle.js"
-    );
+    const { instantiateSessionRow } =
+      await import("../../playbooks/playbook-lifecycle.js");
     const playbookId = await playbookWithStageCriteria(25);
     await expect(
       instantiateSessionRow({ playbookId, userId: USER } as never)
-    ).rejects.toThrow(/would give this session 25 criteria; a session stores at most 24/);
+    ).rejects.toThrow(
+      /would give this session 25 criteria; a session stores at most 24/
+    );
   });
 });
