@@ -171,7 +171,7 @@ async function checkBehindPublished(local, published) {
 async function checkSynapAppRange(publishedVer) {
   const url = `https://raw.githubusercontent.com/${SYNAP_APP_REPO}/${SYNAP_APP_BRANCH}/package.json`;
   log(
-    `synap-app read at ${SYNAP_APP_REPO}@${SYNAP_APP_BRANCH} (${SYNAP_APP_REF_FROM}).`
+    `synap-app's package.json is read from ${SYNAP_APP_REPO} at ${SYNAP_APP_BRANCH}, from ${SYNAP_APP_REF_FROM}.`
   );
   let res;
   try {
