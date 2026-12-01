@@ -24,5 +24,9 @@
  *      modules, embedded only in a frame whose cell imports them) and the
  *      live room (`live-room.ts`: the `document.room` op a cell declares,
  *      the `synap:room:*` messages)
+ *   7  a space map's doors: context `workspaceIds` (a project's spaces), a
+ *      cell on a project reads `CELL_BRIDGE_PROJECT_SPACE_OPS` across them
+ *      (`CellBridgeProjectAnswer`), and what a space connects to:
+ *      `connections.list`, `capabilities.list` (lean answers)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 6;
+export const CELL_BRIDGE_CONTRACT_VERSION = 7;

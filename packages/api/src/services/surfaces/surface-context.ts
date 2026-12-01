@@ -13,7 +13,9 @@
  *             them; else none)
  *   document  the entity whose body it is, as an entity; else its own space
  *   workspace itself; the host's project, when the viewer can see it
- *   project   itself and its space
+ *   project   itself and its space; `workspaceIds` = every space it spans
+ *             that the viewer sees (`listProjectSpaceIds`: its home space,
+ *             then the spaces it uses), the space map's lens
  *   track     its project (and that project's space); the goal is the track
  *   session   its space, project and goal (track)
  *   playbook  its space; the host's project, when visible
@@ -27,6 +29,11 @@
  * NO project wears no brand, so a pod's default brand never repaints every
  * frame of every space. "No brand" (no project, no brand for it, a token set
  * that sets nothing) is `brand: null`, never a failure. A failed read THROWS.
+ *
+ * `workspaceIds` (frame contract 7): the spaces the frame draws. A project
+ * anchor's are its spaces as above; any other anchor's is its one space (or
+ * none). Space ids only: what the viewer may READ in each is the frame read
+ * door's call, with the caller's key and grant (`callerReadsLens`).
  */
 
 import {
@@ -56,6 +63,7 @@ import {
 
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
+import { listProjectSpaceIds } from "../../utils/project-workspace.js";
 import {
   exportResolvedBrandKit,
   resolveBrand,
@@ -101,6 +109,8 @@ interface Placement {
   /** True when the anchor's own project is definitive (a session, a view…). */
   ownsProject: boolean;
   goalId: string | null;
+  /** Every space the anchor spans, when more than its own (a project). */
+  workspaceIds?: string[];
 }
 
 /** Brand CSS by token-set hash and theme: the same brand is composed once. */
@@ -240,6 +250,7 @@ async function placeAnchor(
         projectIds: [project.id],
         ownsProject: true,
         goalId: null,
+        workspaceIds: await listProjectSpaceIds(db, project, userId),
       };
     }
     case "track": {
@@ -409,6 +420,8 @@ export async function resolveSurfaceContext(
       brand,
       locale: input.locale ?? "en",
       theme,
+      workspaceIds:
+        placed.workspaceIds ?? (placed.workspaceId ? [placed.workspaceId] : []),
     },
   };
 }

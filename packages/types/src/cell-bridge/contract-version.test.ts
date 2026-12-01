@@ -31,6 +31,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   4: "b8670c8df5a85e7e03437e995b314af9346bbd25a1d2675bab86b19d367e9fdf",
   5: "ef43a8dca667fcd23c16fd46ad6ac55387be49a94d9e80cea9388e83076d0332",
   6: "3e303991451ec4f9c24072968a1ab6c8edfa308078cc12256aa17ec3d5025454",
+  7: "e429250a6d061cde6c7c15c586a70b713418394c537ad6cc715750fafc57cd44",
 };
 
 describe("the frame contract's version", () => {
@@ -65,6 +66,7 @@ describe("the frame contract's version", () => {
       "brand",
       "locale",
       "theme",
+      "workspaceIds",
     ]);
   });
 });
