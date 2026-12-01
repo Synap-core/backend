@@ -54,6 +54,12 @@ export type PropertyRelationRefusedReason =
   | "property-def-not-found"
   /** The live def is not an `entity_id`: no value of it can be linked. */
   | "property-not-entity-id"
+  /** `visible_to` / `belongs_to_project` are exposure relations: they have their own doors. */
+  | "exposure-relation"
+  /** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
+  | "shared-property-def"
+  /** Another property of this template already declares the same relation. */
+  | "duplicate-relation"
   /** Reading the live defs failed (transient) — retried on the next reconcile. */
   | "read-failed"
   /** The UPDATE failed — retried on the next reconcile. */
@@ -84,9 +90,13 @@ export interface ResolvePropertyRelationsOptions {
   profileMap: Record<string, string>;
   propDefRepo: PropertyDefRepository;
   relDefRepo: RelationDefRepository;
+  /** Profiles this space reuses (it does not own them): their base defs are shared. */
+  reusedProfileSlugs?: ReadonlySet<string>;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
 }
+
+const EXPOSURE_RELATIONS = new Set(["visible_to", "belongs_to_project"]);
 
 const MESSAGES: Record<
   PropertyRelationRefusedReason,
@@ -100,6 +110,12 @@ const MESSAGES: Record<
     `property ${e.profile}.${e.slug} has no definition of its own on "${e.profile}" in this space, so relation "${e.relation}" was not set`,
   "property-not-entity-id": (e) =>
     `property ${e.profile}.${e.slug} is not an entity reference (entity_id), so it cannot create relation "${e.relation}"`,
+  "exposure-relation": (e) =>
+    `property ${e.profile}.${e.slug} declares "${e.relation}", an exposure relation set through its own door (sharing or project filing), never from a property`,
+  "shared-property-def": (e) =>
+    `property ${e.profile}.${e.slug} is a def shared by every space; relation "${e.relation}" belongs to this space only, so it was not set (use a pod-wide relation or a space overlay)`,
+  "duplicate-relation": (e) =>
+    `property ${e.profile}.${e.slug} declares relation "${e.relation}", which another property of this template already creates`,
   "read-failed": (e) =>
     `reading property ${e.profile}.${e.slug} or relation "${e.relation}" failed; retried on the next apply`,
   "write-failed": (e) =>
@@ -117,6 +133,7 @@ export async function resolvePropertyRelationDefs(
   ) =>
     report.refused.push({ ...entry, reason, message: MESSAGES[reason](entry) });
 
+  const claimed = new Set<string>();
   for (const profile of definition.profiles ?? []) {
     for (const prop of profile.properties ?? []) {
       if (!prop.relation) continue;
@@ -125,6 +142,16 @@ export async function resolvePropertyRelationDefs(
         slug: prop.slug,
         relation: prop.relation,
       };
+
+      if (EXPOSURE_RELATIONS.has(prop.relation)) {
+        refuse(entry, "exposure-relation");
+        continue;
+      }
+      if (claimed.has(prop.relation)) {
+        refuse(entry, "duplicate-relation");
+        continue;
+      }
+      claimed.add(prop.relation);
 
       const ownerProfileId = profileMap[profile.slug];
       if (!ownerProfileId) {
@@ -137,19 +164,21 @@ export async function resolvePropertyRelationDefs(
       const ownDef = (def: PropertyDef | null): PropertyDef | null =>
         def && def.profileId === ownerProfileId ? def : null;
       let live: PropertyDef | null;
-      let relDefId: string | undefined;
+      let relDef: { id: string; workspaceId: string | null } | undefined;
       try {
         live =
           ownDef(
             await propDefRepo.getBySlug(prop.slug, ownerProfileId, workspaceId)
           ) ??
           ownDef(await propDefRepo.getBySlug(prop.slug, ownerProfileId, null));
-        relDefId = (await relDefRepo.getBySlug(prop.relation, workspaceId))?.id;
+        relDef =
+          (await relDefRepo.getBySlug(prop.relation, workspaceId)) ?? undefined;
       } catch {
         refuse(entry, "read-failed");
         continue;
       }
-      if (!relDefId) {
+      const relDefId = relDef?.id;
+      if (!relDef || !relDefId) {
         refuse(entry, "relation-def-not-found");
         continue;
       }
@@ -162,6 +191,14 @@ export async function resolvePropertyRelationDefs(
         continue;
       }
       if (live.relationDefId === relDefId) continue;
+      if (
+        live.workspaceId == null &&
+        relDef.workspaceId != null &&
+        opts.reusedProfileSlugs?.has(profile.slug)
+      ) {
+        refuse(entry, "shared-property-def");
+        continue;
+      }
 
       const done = live.relationDefId
         ? { ...entry, replaced: true as const }

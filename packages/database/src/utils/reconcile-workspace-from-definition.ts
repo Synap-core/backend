@@ -690,6 +690,7 @@ export async function reconcileWorkspaceFromDefinition(
 
   // ── 2. Profiles + property-defs (mirrors the create-path additive pass) ─────
   const profileMap: Record<string, string> = {};
+  const reusedProfileSlugs = new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
     // case-insensitive door. A local uppercase-keyed map here is what silently
@@ -756,6 +757,7 @@ export async function reconcileWorkspaceFromDefinition(
       report.profiles.scopeConflicts.push(resolution.scopeConflict);
     let resolved = resolution.profile;
     const profileIsReused = resolution.reused;
+    if (resolution.reused) reusedProfileSlugs.add(profile.slug);
     if (resolution.reused) {
       report.profiles.reused.push(profile.slug);
       if (resolution.promoted) report.profiles.promoted.push(profile.slug);
@@ -1855,10 +1857,22 @@ export async function reconcileWorkspaceFromDefinition(
     definition,
     workspaceId,
     profileMap,
+    reusedProfileSlugs,
     propDefRepo,
     relDefRepo,
     dryRun,
   });
+  if (report.properties.relations.set.length > 0) {
+    logger.info(
+      {
+        workspaceId,
+        set: report.properties.relations.set.length,
+        replaced: report.properties.relations.set.filter((e) => e.replaced)
+          .length,
+      },
+      "property relations set"
+    );
+  }
   if (report.properties.relations.refused.length > 0) {
     logger.warn(
       { workspaceId, refused: report.properties.relations.refused },

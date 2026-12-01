@@ -311,6 +311,47 @@ describe("a template property declares the relation it creates", () => {
     expect(await relationOf(tag)).toBe("featured_in");
   });
 
+  it("refuses exposure relations and a relation another property already declares", async () => {
+    const tag = uniq();
+    const ws = await create(tag, [
+      campaignProp(tag),
+      { slug: "other", label: "Other", valueType: "entity_id" },
+      { slug: "third", label: "Third", valueType: "entity_id" },
+    ]);
+    const report = await reconcile(
+      ws,
+      template(tag, [
+        campaignProp(tag, "belongs_to_project"),
+        {
+          slug: "other",
+          label: "Other",
+          valueType: "entity_id",
+          relation: "visible_to",
+        },
+        {
+          slug: "third",
+          label: "Third",
+          valueType: "entity_id",
+          relation: "part_of_campaign",
+        },
+        {
+          slug: "fourth",
+          label: "Fourth",
+          valueType: "entity_id",
+          relation: "part_of_campaign",
+        },
+      ])
+    );
+    const refused = report.properties.relations?.refused ?? [];
+    expect(refused.map((r) => [r.slug, r.reason])).toEqual([
+      ["post-campaign", "exposure-relation"],
+      ["other", "exposure-relation"],
+      ["fourth", "duplicate-relation"],
+    ]);
+    expect(await relationOf(tag)).toBeNull();
+    expect(await relationOf(tag, "other")).toBeNull();
+  });
+
   it("leaves the hard-coded seeder's mappings as they are", async () => {
     const assignedTo = randomUUID();
     await q(
