@@ -23,12 +23,11 @@ vi.mock("../../../lib/trpc", () => ({
           refetch: () => {},
         }),
       },
-      hostModules: { useQuery: loading },
+      hostModules: { useQuery: () => loading() },
     },
-    profiles: { getEffectiveRenderers: { useQuery: loading } },
+    profiles: { getEffectiveRenderers: { useQuery: () => loading() } },
     // The editor cell's source: still loading (the frame is not run here).
-    widgetDefinitions: { get: { useQuery: loading } },
-    users: { me: { useQuery: loading } },
+    widgetDefinitions: { get: { useQuery: () => loading() } },
     documents: {
       get: {
         useQuery: () => ({
