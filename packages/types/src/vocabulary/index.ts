@@ -2729,6 +2729,7 @@ export const INTENT_LABELS = {
   download_media: "Download media",
   provision_compute: "Start a cloud machine",
   release_compute: "Stop a cloud machine",
+  search_library: "Search a library",
 } as const;
 
 /** The intent rows, exactly typed: the keys of the `intent.*` catalog. */

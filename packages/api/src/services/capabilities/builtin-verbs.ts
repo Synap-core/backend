@@ -2564,7 +2564,27 @@ const runRecipeHandler: BuiltinVerbHandler = async (params, ctx) => {
       RECIPE_REFUSAL_CLASS[out.code] ?? "validation",
       out.code
     );
-  return out.result;
+  // A READ recipe answers in the same call when it can (Libraries P3,
+  // founder decision D4): up to 10 s for the computer to take it, run it and
+  // send back what it printed; past that, the queued answer is the handle.
+  if ((out.job.spec as { effect?: unknown }).effect !== "read")
+    return out.result;
+  const { awaitHostVerbRun, stillRunningResult, READ_RECIPE_WAIT_MS } =
+    await import("../host-jobs/hosted-verbs.js");
+  const startedAt = Date.now();
+  const answer = await awaitHostVerbRun(
+    ctx.userId,
+    out.job.id,
+    READ_RECIPE_WAIT_MS
+  );
+  if (answer?.state === "done") return answer.result;
+  if (answer?.state === "failed")
+    throw new VerbRefusal(
+      `“${out.result.recipe}” (${out.result.capabilityKey}) failed on ${out.result.computer.name}: ${answer.error}`,
+      "provider",
+      "RECIPE_FAILED"
+    );
+  return stillRunningResult(out.result, Date.now() - startedAt);
 };
 
 /**
@@ -4907,6 +4927,46 @@ const webSearchHandler: BuiltinVerbHandler = async (params, ctx) => {
   );
 };
 
+// ── Search inside a library ("library.search") ────────────────────────────────
+//
+// The verb form of MCP `synap_search_library` (Libraries design b6ad886c, P3):
+// the same service (`services/libraries/search.ts`), so a playbook step or
+// run_capability searches a library exactly as the MCP door does. Read-only
+// (READ_ONLY_BUILTIN_VERBS): a pod library is read through the caller's entity
+// floor; a computer library runs its READ recipe through `computer.run_recipe`'s
+// own gate (never a proposal: the search asks with suppressProposal), like
+// web.search runs its provider through that verb's gate.
+
+const librarySearchParams = z.object({
+  library: z.string().trim().min(1).max(200).optional(),
+  kind: z.string().trim().min(1).max(200).optional(),
+  query: z.string().max(2000).optional(),
+  filters: z.array(z.record(z.string(), z.unknown())).max(10).optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+  hostJobId: z.string().uuid().optional(),
+});
+
+const librarySearchHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = librarySearchParams.parse(params);
+  const { searchLibrary } = await import("../libraries/search.js");
+  const result = await searchLibrary({
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    sessionId: ctx.automationRun?.sessionId ?? ctx.sessionId ?? null,
+    workspaceId: ctx.workspaceId,
+    ...input,
+  });
+  if (!result.ok)
+    throw new VerbRefusal(
+      result.validFields
+        ? `${result.error} Valid fields: ${result.validFields.join(", ")}.`
+        : result.error,
+      "validation"
+    );
+  const { ok: _ok, ...reply } = result;
+  return reply;
+};
+
 /**
  * snippet.render: render a stored snippet (text with variables) once and
  * return `{ text, misses }`. READ-ONLY: it mutates nothing, so it is in
@@ -5443,6 +5503,7 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "http.allow_host": httpAllowHostHandler,
   // Search the web through a named installed provider (its own gate + meter).
   "web.search": webSearchHandler,
+  "library.search": librarySearchHandler,
   // Render a stored snippet (text with variables) once: { text, misses }.
   "snippet.render": snippetRenderHandler,
   // PDF tools (W1): pod PDFs in, a new governed pod file out (+ derived_from).
@@ -5539,6 +5600,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "http.get_json": httpGetJsonParams,
   "http.allow_host": httpAllowHostParams,
   "web.search": webSearchParams,
+  "library.search": librarySearchParams,
   "snippet.render": snippetRenderParams,
   "pdf.ocr": pdfOcrParams,
   "pdf.compress": pdfCompressParams,
@@ -5654,6 +5716,11 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // web.search — runs a search provider through ITS own gate (the same
   // shape as web.read naming a reader). Mutates nothing in the pod.
   "web.search",
+  // library.search — reads a pod library through the caller's entity floor,
+  // or runs a computer library's READ recipe through computer.run_recipe's
+  // own gate with suppressProposal (a recipe that is not a trusted read is
+  // refused, never filed). Mutates nothing in the pod.
+  "library.search",
   // http.get_json — a GET to a host on the pod's allow-list, parsed JSON
   // back. Mutates nothing in the pod. Adding a host (http.allow_host) is a
   // write and stays gated.

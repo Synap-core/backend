@@ -25,6 +25,12 @@
  * The host job IS the run's record: steps, masked log, files. The capability
  * call answers `{status: "queued", hostJobId}` (`isQueuedHostVerbResult`), so
  * nothing reads a queued run as done.
+ *
+ * A READ recipe is waited for (Libraries P3, founder decision D4): its answer
+ * is what it prints (the runner sends its stdout as the finish's `output`),
+ * and `awaitHostVerbRun` waits up to {@link READ_RECIPE_WAIT_MS} for it. Done
+ * in time: `{status: "done", output, timing}`. Not yet: the queued answer with
+ * `stillRunning`, its `hostJobId` the handle to read it later.
  */
 
 import {
@@ -94,6 +100,52 @@ export interface HostVerbQueuedResult {
   capabilityKey: string;
   recipe: string;
   message: string;
+  /** A read recipe waited for and not finished yet: `hostJobId` is the handle. */
+  stillRunning?: true;
+}
+
+/**
+ * How long a READ recipe's run is waited for before the call answers with its
+ * handle (founder decision D4, 30 Nov 2026: "waits up to 10 s, then returns a
+ * handle").
+ */
+export const READ_RECIPE_WAIT_MS = 10_000;
+
+/** How often a wait looks at the row without a wake-up (a finish seen by another process). */
+const READ_RECIPE_WAIT_TICK_MS = 500;
+
+/** A read recipe's run that finished inside the wait (or was read later by its handle). */
+export interface HostVerbDoneResult {
+  status: "done";
+  hostJobId: string;
+  computer: { id: string; name: string };
+  capabilityKey: string;
+  recipe: string;
+  /**
+   * What the recipe printed: its JSON when it printed one JSON value, else
+   * the text. `null` when it printed nothing (or the runner predates read
+   * answers: synap-cli sends stdout from feat/read-recipe-output on).
+   */
+  output: unknown;
+  /** The runner cut what was printed at its cap: `output` is the text, not JSON. */
+  truncated?: true;
+  /**
+   * Measured on the job: `pickupMs` = queued → leased (how long the
+   * computer took to take it), `runMs` = leased → finished.
+   */
+  timing: { pickupMs: number | null; runMs: number | null };
+}
+
+/** True for the result of a read recipe's run that finished in the wait. */
+export function isDoneHostVerbResult(
+  result: unknown
+): result is HostVerbDoneResult {
+  return (
+    !!result &&
+    typeof result === "object" &&
+    (result as { status?: unknown }).status === "done" &&
+    typeof (result as { hostJobId?: unknown }).hostJobId === "string"
+  );
 }
 
 /** True for the result a queued hosted verb run hands back (not yet performed). */
@@ -378,6 +430,9 @@ export async function queueRecipeRun(
       parameters: values,
     })
     .returning();
+  // An empty lease this computer holds open takes it now (long poll).
+  const { signalHostJobQueued } = await import("./host-job-signals.js");
+  signalHostJobQueued(candidate.machineUserId);
   const label = `“${recipe.name}” (${input.capabilityKey})`;
   await roomNotice(
     job!.sessionId,
@@ -395,6 +450,133 @@ export async function queueRecipeRun(
       recipe: recipe.name,
       message: `Queued ${label} to run on ${computer.name}. It starts when ${computer.name} picks it up; its log and files come back on the run (host job ${job!.id}).`,
     },
+  };
+}
+
+// ── Reads: the answer, waited for ──────────────────────────────────────────
+
+/** What a finished read recipe's job printed, as its answer. */
+export function readRecipeOutput(evidence: HostJobRow["evidence"]): {
+  output: unknown;
+  truncated?: true;
+} {
+  const out = (evidence as { output?: unknown } | null)?.output;
+  const stdout =
+    out && typeof out === "object"
+      ? (out as { stdout?: unknown }).stdout
+      : undefined;
+  if (typeof stdout !== "string" || stdout.trim() === "")
+    return { output: null };
+  if ((out as { truncated?: unknown }).truncated === true)
+    return { output: stdout, truncated: true };
+  try {
+    return { output: JSON.parse(stdout) };
+  } catch {
+    return { output: stdout };
+  }
+}
+
+const msBetween = (a: Date | null, b: Date | null): number | null =>
+  a && b ? Math.max(0, b.getTime() - a.getTime()) : null;
+
+/**
+ * The answer of the person's hosted verb run `hostJobId`, as it stands:
+ * done (with what it printed), failed (with why), or still queued/running.
+ * Null when it is not theirs or not a verb run.
+ */
+export async function readHostVerbAnswer(
+  userId: string,
+  hostJobId: string
+): Promise<
+  | { state: "done"; result: HostVerbDoneResult }
+  | { state: "failed"; error: string; job: HostJobRow }
+  | { state: "open"; job: HostJobRow }
+  | null
+> {
+  if (!isUuid(hostJobId)) return null;
+  const [job] = await db
+    .select()
+    .from(hostJobs)
+    .where(
+      and(
+        eq(hostJobs.id, hostJobId),
+        eq(hostJobs.userId, userId),
+        eq(hostJobs.kind, "verb")
+      )
+    )
+    .limit(1);
+  if (!job) return null;
+  if (job.status === "done") {
+    const [computer] = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, job.machineUserId))
+      .limit(1);
+    const spec = job.spec as { recipe?: string; capabilityKey?: string };
+    return {
+      state: "done",
+      result: {
+        status: "done",
+        hostJobId: job.id,
+        computer: { id: job.machineUserId, name: computer?.name ?? "" },
+        capabilityKey: spec.capabilityKey ?? "",
+        recipe: spec.recipe ?? "",
+        ...readRecipeOutput(job.evidence),
+        timing: {
+          pickupMs: msBetween(job.queuedAt, job.leasedAt),
+          runMs: msBetween(job.leasedAt, job.finishedAt),
+        },
+      },
+    };
+  }
+  if (job.status === "failed" || job.status === "stopped")
+    return {
+      state: "failed",
+      error:
+        job.status === "stopped"
+          ? "The run was stopped."
+          : (job.error ?? "The run failed (see its log)."),
+      job,
+    };
+  return { state: "open", job };
+}
+
+/**
+ * Wait for the person's hosted verb run to close, at most `ms`: a finish in
+ * this process wakes it at once (`signalHostJobFinished`), and it looks at the
+ * row every {@link READ_RECIPE_WAIT_TICK_MS} for one closed elsewhere. Answers
+ * the run as it stands when the wait ends (`readHostVerbAnswer`).
+ */
+export async function awaitHostVerbRun(
+  userId: string,
+  hostJobId: string,
+  ms: number = READ_RECIPE_WAIT_MS,
+  signal?: AbortSignal
+): Promise<Awaited<ReturnType<typeof readHostVerbAnswer>>> {
+  const { waitForHostJobFinished } = await import("./host-job-signals.js");
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const now = await readHostVerbAnswer(userId, hostJobId);
+    if (!now || now.state !== "open") return now;
+    const left = deadline - Date.now();
+    if (left <= 0 || signal?.aborted) return now;
+    await waitForHostJobFinished(
+      hostJobId,
+      Math.min(left, READ_RECIPE_WAIT_TICK_MS),
+      signal
+    );
+  }
+}
+
+/** The queued answer of a read still running when its wait ended: the handle. */
+export function stillRunningResult(
+  queued: HostVerbQueuedResult,
+  waitedMs: number
+): HostVerbQueuedResult {
+  return {
+    ...queued,
+    stillRunning: true,
+    message: `“${queued.recipe}” (${queued.capabilityKey}) is still running on ${queued.computer.name} after ${Math.round(waitedMs / 1000)} s. Its answer comes back on host job ${queued.hostJobId} (the run's page) and in the session room.`,
   };
 }
 
