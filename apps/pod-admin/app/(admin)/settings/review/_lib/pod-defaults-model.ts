@@ -2,7 +2,7 @@
  * The pod's defaults for every agent, as Settings draws them — "act directly
  * on what can be undone" (`governanceRules.reversibleDefault`), "tidy their
  * own new work" (`governanceRules.ownOrganiseDefault`), the floor families a
- * pod may switch and its governance numbers (`governanceRules.podFloorDefaults`)
+ * pod may switch, its governance numbers and choices (`governanceRules.podFloorDefaults`)
  * — and the platform floors under them (`governanceRules.platformDefaults`),
  * said once. Pure: the component only draws what this decides.
  */
@@ -65,6 +65,8 @@ export interface FloorsQuery {
     | {
         families: ReadonlyArray<{ pattern: string; enabled: boolean }>;
         settings: ReadonlyArray<PodSetting>;
+        /** The pod's choice settings (0467); absent on a pod that has none. */
+        choices?: ReadonlyArray<PodChoice>;
         canManage: boolean;
       }
     | undefined;
@@ -166,4 +168,64 @@ export function parseSetting(
   if (!/^\s*-?\d+\s*$/.test(draft)) return null;
   const value = Number(draft);
   return value >= limits.min && value <= limits.max ? value : null;
+}
+
+/**
+ * One governance CHOICE as `governanceRules.podFloorDefaults` lists it
+ * (`choices`): e.g. which read-only recipes an agent may run without asking
+ * (`governance.read_recipe_trust`, 0467).
+ */
+export interface PodChoice {
+  key: string;
+  value: string;
+  options: readonly string[];
+  default: string;
+}
+
+export type ChoiceState =
+  | { kind: "loading" }
+  /** A failed read is never a guessed option. */
+  | { kind: "failed" }
+  | {
+      kind: "ready";
+      value: string;
+      options: readonly string[];
+      canManage: boolean;
+      saving: boolean;
+    };
+
+/** The choices the pod answered (none while unread). */
+export function choicesOf(read: FloorsQuery): PodChoice[] {
+  return [...(read.data?.choices ?? [])];
+}
+
+/**
+ * One governance choice, read from the shared floors read: the pick shows
+ * while the pod saves it (a refused one falls back); a choice the pod did not
+ * answer for is failed, never its default.
+ */
+export function choiceState(
+  read: FloorsQuery,
+  key: string,
+  save: {
+    isPending: boolean;
+    variables?: { key: string; value: number | string } | undefined;
+  } = { isPending: false }
+): ChoiceState {
+  if (read.isError) return { kind: "failed" };
+  if (read.isLoading || !read.data) return { kind: "loading" };
+  const choice = read.data.choices?.find((c) => c.key === key);
+  if (!choice) return { kind: "failed" };
+  const saving = save.isPending && save.variables?.key === key;
+  const picked = saving ? save.variables?.value : undefined;
+  return {
+    kind: "ready",
+    value:
+      typeof picked === "string" && choice.options.includes(picked)
+        ? picked
+        : choice.value,
+    options: choice.options,
+    canManage: read.data.canManage,
+    saving,
+  };
 }

@@ -4,9 +4,11 @@
  * Classifies the query's substrate intent, then queries the right store(s) in
  * parallel and returns ONE provenance-tagged answer: SEMANTIC via the Synap
  * Retrieval Engine (entities), PROCEDURAL via knowledge_keys (how-to docs),
- * EPISODIC via knowledge_facts (raw captures), LIBRARY via the person's kept
- * links/files/pages (found by title, URL, note, summary and the words of what
- * was read — `services/library/ask-lane.ts`). Semantic always runs (the
+ * EPISODIC via knowledge_facts (raw captures), LIBRARY via the person's
+ * Personal library — the links/files/pages they kept (found by title, URL,
+ * note, summary and the words of what was read — `services/library/ask-lane.ts`).
+ * The other libraries (entities wearing the `library` role) are POINTED TO,
+ * never searched here (`libraries`, below). Semantic always runs (the
  * backbone); procedural and library are cheap and always queried; the others
  * only when cued.
  *
@@ -62,6 +64,7 @@ import { structuredLookup } from "./structured.js";
 import type { AskDetail } from "./synthesize.js";
 import { searchLibraryForAsk } from "../library/ask-lane.js";
 import type { AskSpacesHint } from "../discover/space-catalog.js";
+import type { AskLibrariesHint } from "../libraries/discover.js";
 import { isQueueQuestion, type AskQueueBlock } from "./queue-question.js";
 import { withoutEpisodicNoise } from "./episodic-noise.js";
 import {
@@ -205,6 +208,16 @@ export interface AskResult {
    * read failed — never dropped.
    */
   spaces?: AskSpacesHint;
+  /**
+   * The libraries this question is about (Libraries design b6ad886c, D5): a
+   * POINTER, never a search inside them — which library to search, and with
+   * which door (`synap_search_library`). Built from the hits (a hit that is a
+   * library or one of its items), the understood kinds and the question's
+   * words (`services/libraries/discover.ts`). ABSENT when no library the
+   * caller can read relates to the question; `{ status: "unavailable" }` when
+   * the read failed — never dropped.
+   */
+  libraries?: AskLibrariesHint;
   /**
    * What is waiting on the person — present ONLY for a queue-type question
    * ("what is waiting on me", "qu'est-ce qui m'attend"), read from the same
@@ -481,6 +494,21 @@ export async function ask(params: AskParams): Promise<AskResult> {
       )
       .catch((): AskSpacesHint => ({ status: "unavailable" }));
 
+  // LIBRARIES pointer — which library to search for this, never a search
+  // inside one (D5). It marks its own failure as unavailable, so it cannot
+  // fail recall. Loaded lazily, like the spaces hint.
+  const librariesP: Promise<AskLibrariesHint | undefined> =
+    import("../libraries/discover.js")
+      .then(({ suggestLibrariesForAsk }) =>
+        suggestLibrariesForAsk({
+          userId,
+          query,
+          hits: semantic.entities as Array<{ id?: unknown }>,
+          kinds: semantic.understanding.profileTypes ?? [],
+        })
+      )
+      .catch((): AskLibrariesHint => ({ status: "unavailable" }));
+
   // QUEUE — a question about the review queue itself. Read from orient's own
   // `startHere` readers (never re-derived here); a failed section reads
   // `unavailable` inside the block, so this cannot fail recall.
@@ -493,16 +521,25 @@ export async function ask(params: AskParams): Promise<AskResult> {
         })
     : Promise.resolve(undefined);
 
-  const [procedural, episodic, library, pendingMatches, spaces, queue, cat] =
-    await Promise.all([
-      proceduralP,
-      episodicP,
-      libraryP,
-      pendingP,
-      spacesP,
-      queueP,
-      catalogP,
-    ]);
+  const [
+    procedural,
+    episodic,
+    library,
+    pendingMatches,
+    spaces,
+    queue,
+    cat,
+    libraries,
+  ] = await Promise.all([
+    proceduralP,
+    episodicP,
+    libraryP,
+    pendingP,
+    spacesP,
+    queueP,
+    catalogP,
+    librariesP,
+  ]);
 
   const answers: AskAnswer[] = [
     { substrate: "semantic", items: semantic.entities, status: semanticStatus },
@@ -615,6 +652,7 @@ export async function ask(params: AskParams): Promise<AskResult> {
       ? { pending: { notice: PENDING_NOTICE, matches: pendingMatches } }
       : {}),
     ...(spaces ? { spaces } : {}),
+    ...(libraries ? { libraries } : {}),
     ...(queue ? { queue } : {}),
   };
 }

@@ -44,6 +44,7 @@ import { documentPassages } from "../schema/document-passages.js";
 import { statusWaitEpisode } from "../schema/status-wait-episode.js";
 import { agentConfigs } from "../schema/agent-configs.js";
 import { agentTemplates } from "../schema/agent-templates.js";
+import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 
 /**
@@ -807,6 +808,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "access_requests",
     column: "status",
     addedBy: "0465_access_requests.sql",
+  },
+  // Personalities, slice 1: every chat turn that names or inherits one reads
+  // this table before it reaches the IS.
+  {
+    table: "personalities",
+    column: "slug",
+    addedBy: "0471_personalities.sql",
   },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
@@ -2441,6 +2449,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "api_key_id",
     addedBy: "0438_realtime_room_tickets.sql",
   },
+  // Session room tickets (0470): pod admin's ticket for a cell's live room
+  // records its cell here; absence means every session ticket fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "for_cell",
+    addedBy: "0470_session_room_tickets.sql",
+  },
+  {
+    table: "realtime_room_tickets",
+    column: "kratos_session_id",
+    addedBy: "0470_session_room_tickets.sql",
+  },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
   // install and every host-module read would fail (42P01).
@@ -2705,6 +2725,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "agent_templates",
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
+  },
+  // Agent duties (0469): every door that sets a role reads the catalog.
+  {
+    table: "agent_duties",
+    column: "sentence",
+    addedBy: "0469_agent_duties.sql",
+  },
+  {
+    table: "agent_duties",
+    column: "write_mode",
+    addedBy: "0469_agent_duties.sql",
   },
   {
     table: "automation_runs",
@@ -3271,6 +3302,9 @@ const REQUIRED_INDEX_TABLES = [
   // Agent templates (0404): the install conflicts on `agent_templates_slug_unique`
   // (ON CONFLICT DO NOTHING), which IS "one installed template per slug".
   agentTemplates,
+  // Agent duties (0469): adding a duty conflicts on `agent_duties_slug_unique`
+  // (ON CONFLICT DO NOTHING), which IS "one duty per slug on the pod".
+  agentDuties,
   // One live run per object (0427): `uniq_focus_sessions_one_live_run` IS
   // "one live run of a playbook per object and person"; without it two
   // clicks that both read "nothing live" start two runs. Every other index

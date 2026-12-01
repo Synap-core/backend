@@ -365,6 +365,10 @@ const ACTION_VERB_ROWS = {
   // shape, not an act, and humanized it leaked as a verb ("Graph …").
   "capture.graph": { imperative: "Capture", past: "Captured" },
   "import.graph": { imperative: "Import", past: "Imported" },
+  // What a capture's request does, said of what it keeps ("Save 3
+  // decisions", `proposals/readings/capture.ts`): a person reads that the
+  // agent saves what it learned, not that it imports a graph (plan 3.2).
+  save: { imperative: "Save", past: "Saved" },
   send: { imperative: "Send", past: "Sent", progressive: "Sending" },
   // The draft decisions' words are defined ONCE, in `./draft-words.ts` (a
   // dependency-free leaf the SDK vendors for generated apps): approve here and
@@ -2725,6 +2729,7 @@ export const INTENT_LABELS = {
   download_media: "Download media",
   provision_compute: "Start a cloud machine",
   release_compute: "Stop a cloud machine",
+  search_library: "Search a library",
 } as const;
 
 /** The intent rows, exactly typed: the keys of the `intent.*` catalog. */
@@ -4252,6 +4257,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "arbitrary-execution": "Running code on the pod",
     "human-only-status": "A status only a person sets",
     "lifecycle-terminal": "Closing it (done or lost)",
+    "born-final": "Starting it in a final status",
     "lifecycle-reopen": "Reopening it by starting work",
     "host-asks-first": "Its computer asks first",
   };

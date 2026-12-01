@@ -238,6 +238,10 @@ describe("W6 read/resolve verbs — registry", () => {
       // a refresher's grounding read; writes nothing, so it must auto-run in
       // the refresher flow.
       "lens.page",
+      // library.search reads a pod library through the caller's floor, or a
+      // computer library's read recipe through computer.run_recipe's gate
+      // (suppressProposal); it mutates nothing in the pod.
+      "library.search",
       "market.search",
       // measure.check — one cell-bridge read op under the caller's floor,
       // compared with a criterion's bar; writes nothing. The evaluator runs

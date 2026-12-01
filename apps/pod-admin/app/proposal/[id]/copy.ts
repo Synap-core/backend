@@ -15,9 +15,6 @@ export const en = {
     "Show all {n, plural, one {# write} other {# writes}}",
   "deferredWrites.unreadable":
     "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Advanced.",
-  "toolRun.heading": "{action} · {tool}",
-  // The title door's own quotes (`vocabulary.title.verbOnly.named`).
-  "move.heading": '{verb} "{name}" to {status}',
   "move.final": "Final",
   "move.label": "Status",
   "session.stage": "Moves to the step",
@@ -149,8 +146,39 @@ export const en = {
   "made.title": "What it made",
   "made.showAll":
     "Show all {n, plural, one {# object} other {# objects}} it made",
-  "doc.content": "Content",
   "doc.preview": "Document preview",
+  // The document drawn with its proposed change on it (wave 7, design
+  // fe9803a4 §2.3-§3.4): the frame's corner mark, drift, the live read.
+  "frame.create": "Proposed · New",
+  "frame.replace": "Proposed · New version",
+  "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
+  "frame.drift": "Changed since asked",
+  "doc.loading": "Reading the document…",
+  "doc.hidden":
+    "You can’t open this document, so only the parts this request changes are shown.",
+  "doc.unreadable":
+    "The document couldn’t be read, so only the parts this request changes are shown.",
+  "doc.driftedRegion":
+    "This part no longer reads as it did when it was asked, so it is shown on its own.",
+  // The one line a decided document request shows (design §3.4).
+  "decided.approvedByYou": "Approved by you",
+  "decided.approvedBy": "Approved by {who}",
+  "decided.approvedByRule": "Approved by a standing rule",
+  "decided.approved": "Approved",
+  "decided.rejectedByYou": "Rejected by you",
+  "decided.rejectedBy": "Rejected by {who}",
+  "decided.rejected": "Rejected",
+  "decided.undo": "Undo",
+  "decided.undoConfirm":
+    "Undo this change? What it changed goes back to how it was.",
+  "decided.undoKeep": "Keep it",
+  // Once it applied, the request is the object it landed on, live; the
+  // change folds under it (founder, 30 Nov and 1 Dec 2026, `LiveObject.tsx`).
+  "live.title": "As it is now",
+  "live.hidden": "You can’t open this {obj}, so it isn’t shown here.",
+  "live.failed": "It couldn’t be loaded.",
+  "live.changed": "What changed",
+  "live.previewNote": "The change as it was asked. It reads none of your data.",
   "doc.showLess": "Show less",
   "doc.readWhole": "Read the whole document",
   "doc.truncated":
@@ -163,6 +191,14 @@ export const en = {
   "record.removed": "removed",
   "record.stale":
     "Edited since this was proposed — the value before is out of date.",
+  /** An agent's ask to add a duty (`agentDuty/create`), its fields. */
+  "duty.sentence": "What it does",
+  "duty.skills": "Skills it loads",
+  "duty.writeMode": "How its changes land, suggested at approval",
+  "duty.asApproved": "As the person approves it",
+  "duty.worker": "Runs as a worker",
+  "duty.yes": "Yes",
+  "duty.no": "No",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -172,8 +208,6 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Afficher l’écriture} other {Afficher les # écritures}}",
   "deferredWrites.unreadable":
     "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Avancé.",
-  "toolRun.heading": "{action} · {tool}",
-  "move.heading": "{verb} « {name} » vers {status}",
   "move.final": "Final",
   "move.label": "Statut",
   "session.stage": "Passe à l’étape",
@@ -304,8 +338,37 @@ export const fr: Catalog<typeof en> = {
   "made.title": "Ce qui a été fait",
   "made.showAll":
     "Voir {n, plural, one {l’objet} other {les # objets}} concernés",
-  "doc.content": "Contenu",
   "doc.preview": "Aperçu du document",
+  "frame.create": "Proposé · Nouveau",
+  "frame.replace": "Proposé · Nouvelle version",
+  "frame.update":
+    "Proposé · {n, plural, one {# changement} other {# changements}}",
+  "frame.drift": "Modifié depuis la demande",
+  "doc.loading": "Lecture du document…",
+  "doc.hidden":
+    "Vous ne pouvez pas ouvrir ce document : seules les parties que cette demande modifie sont affichées.",
+  "doc.unreadable":
+    "Le document n’a pas pu être lu : seules les parties que cette demande modifie sont affichées.",
+  "doc.driftedRegion":
+    "Cette partie a changé depuis la demande : elle est affichée à part.",
+  "decided.approvedByYou": "Approuvé par vous",
+  "decided.approvedBy": "Approuvé par {who}",
+  "decided.approvedByRule": "Approuvé par une règle permanente",
+  "decided.approved": "Approuvé",
+  "decided.rejectedByYou": "Rejeté par vous",
+  "decided.rejectedBy": "Rejeté par {who}",
+  "decided.rejected": "Rejeté",
+  "decided.undo": "Annuler",
+  "decided.undoConfirm":
+    "Annuler ce changement ? Ce qu’il a modifié revient à l’état d’avant.",
+  "decided.undoKeep": "Le garder",
+  "live.title": "Tel qu’il est maintenant",
+  "live.hidden":
+    "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
+  "live.failed": "Le chargement a échoué.",
+  "live.changed": "Ce qui a changé",
+  "live.previewNote":
+    "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",
   "doc.showLess": "Afficher moins",
   "doc.readWhole": "Lire tout le document",
   "doc.truncated":
@@ -318,6 +381,13 @@ export const fr: Catalog<typeof en> = {
   "record.removed": "supprimé",
   "record.stale":
     "Modifié depuis la demande — la valeur d’avant n’est plus à jour.",
+  "duty.sentence": "Ce qu’elle fait",
+  "duty.skills": "Compétences chargées",
+  "duty.writeMode": "Comment ses changements arrivent, suggéré à l’approbation",
+  "duty.asApproved": "Comme la personne l’approuve",
+  "duty.worker": "Tourne en tâche de fond",
+  "duty.yes": "Oui",
+  "duty.no": "Non",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */

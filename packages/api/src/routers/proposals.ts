@@ -174,6 +174,7 @@ import {
   enrichProposalsForDisplay,
   actorDisplayName,
   findFlowNode,
+  proposalTitleReview,
 } from "./proposals/display.js";
 import {
   loadKeyComputerNames,
@@ -1541,6 +1542,9 @@ export const proposalsRouter = router({
           createdAt: r.createdAt,
           workspaceId: r.workspaceId ?? null,
           agentLabel: agentLabelOf(r),
+          // What the title reader reads beyond the payload (a capture's
+          // records): the row's title, never its fingerprint.
+          review: proposalTitleReview(r),
           agentUserId: r.agentUserId ?? null,
           sessionId: r.sessionId ?? null,
           automationId: r.stepRunId

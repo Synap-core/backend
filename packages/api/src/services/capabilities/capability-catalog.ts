@@ -49,6 +49,7 @@ import {
   fetchCPCapabilityTemplateByKey,
 } from "./cp-template-client.js";
 import { READ_ONLY_BUILTIN_VERBS } from "./builtin-verbs.js";
+import { deriveCapabilityAuth } from "@synap-core/types/capability-manifest";
 import { approvalRefusesRun } from "@synap/capability-gate";
 
 // ── Contract (matched verbatim by the CLI being built in parallel) ────────────
@@ -490,67 +491,63 @@ export function deriveConnection(
   hasVaultRequirement: boolean,
   conn: ConnState
 ): CapabilityCardConnection {
-  const refs = credentialRefs.filter((r): r is string => !!r);
+  // WHAT it needs is the ONE shared derivation (the control plane's card hint
+  // reads the same); this function only adds the live state. A declared
+  // vault[] counts as a key to store, whatever its entries hold.
+  const need = deriveCapabilityAuth({
+    tools: credentialRefs.map((credentialRef) => ({ credentialRef })),
+    vault: hasVaultRequirement ? [{}] : [],
+  });
 
   // Provider (nango://) takes precedence — it's the OAuth connection step.
-  for (const ref of refs) {
-    const m = /^nango:\/\/(.+)$/.exec(ref);
-    if (m) {
-      const provider = m[1];
-      const connectionId = conn.providerConn.get(provider);
-      if (connectionId) {
-        // Listed in Nango — but "connected" must mean USABLE. If the health mirror
-        // flagged this connection `needs_reauth` (dispatch saw repeated auth
-        // failures), report `expired` so the surface offers a reconnect instead of
-        // letting the next run 500 on a dead token.
-        return {
-          required: true,
-          kind: "provider",
-          provider,
-          state: conn.reauthConnIds.has(connectionId) ? "expired" : "connected",
-          account: connectionId,
-        };
-      }
-      // Only downgrade to `unavailable` when availability is KNOWN (non-null) and
-      // the provider is absent from it. Unknown → `missing`, the connectable state.
-      const unavailable = isProviderUnavailable(
-        conn.providerAvailable,
-        provider
-      );
+  if (need.kind === "provider" && need.provider) {
+    const provider = need.provider;
+    const connectionId = conn.providerConn.get(provider);
+    if (connectionId) {
+      // Listed in Nango — but "connected" must mean USABLE. If the health mirror
+      // flagged this connection `needs_reauth` (dispatch saw repeated auth
+      // failures), report `expired` so the surface offers a reconnect instead of
+      // letting the next run 500 on a dead token.
       return {
         required: true,
         kind: "provider",
         provider,
-        state: unavailable ? "unavailable" : "missing",
-        ...(conn.providerConnFault
-          ? { unverified: conn.providerConnFault }
-          : {}),
+        state: conn.reauthConnIds.has(connectionId) ? "expired" : "connected",
+        account: connectionId,
       };
     }
+    // Only downgrade to `unavailable` when availability is KNOWN (non-null) and
+    // the provider is absent from it. Unknown → `missing`, the connectable state.
+    const unavailable = isProviderUnavailable(conn.providerAvailable, provider);
+    return {
+      required: true,
+      kind: "provider",
+      provider,
+      state: unavailable ? "unavailable" : "missing",
+      ...(conn.providerConnFault ? { unverified: conn.providerConnFault } : {}),
+    };
   }
 
   // Real vault credential (vault://<id>) — state from secret-row existence.
-  for (const ref of refs) {
-    const m = /^vault:\/\/(.+)$/.exec(ref);
-    if (m) {
-      const secretId = m[1];
-      return {
-        required: true,
-        kind: "vault",
-        state: conn.vaultExists.has(secretId) ? "connected" : "missing",
-        account: secretId,
-        internal: true,
-      };
-    }
+  if (need.kind === "vault" && need.secretId !== undefined) {
+    return {
+      required: true,
+      kind: "vault",
+      state: conn.vaultExists.has(need.secretId) ? "connected" : "missing",
+      account: need.secretId,
+      internal: true,
+    };
   }
 
   // A template-local vault ref (not yet a real vault://) or a declared vault[]
   // requirement — needs a key, not yet satisfied.
-  const hasLocalVaultRef = refs.length > 0;
-  if (hasVaultRequirement || hasLocalVaultRef) {
+  if (need.kind === "vault") {
     return { required: true, kind: "vault", state: "missing" };
   }
 
+  // No key of the person's: no credential at all, or only `mcp://` tools (the
+  // capability registers its own MCP server; its key, if any, is a vault[]
+  // entry and was caught above).
   return { required: false, kind: null, state: "missing" };
 }
 

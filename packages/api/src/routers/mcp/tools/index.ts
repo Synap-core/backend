@@ -97,6 +97,8 @@ import {
   BLOCKED_REASONS,
   CRITERION_ABOUT,
   CRITERION_CHECK_MEANINGS,
+  MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
   OUTPUT_REF_KINDS,
   PLAYBOOK_FOR_EACH_MAX_BATCH,
   PLAYBOOK_FOR_EACH_MAX_ITEMS,
@@ -182,11 +184,13 @@ const LONG_FORM_BODY_RULE =
 
 /**
  * The ONE advertised shape of a session criterion (start + update doors).
- * Validated server-side with `sessionCriteriaSchema`; this only teaches it.
+ * Validated server-side with `sessionCriteriaSchema` (a list the caller
+ * declares) or `storedSessionCriteriaSchema` (update's whole list); this only
+ * teaches it.
  */
 const SESSION_CRITERIA_PROPERTY = {
   type: "array",
-  maxItems: 12,
+  maxItems: MAX_SESSION_CRITERIA,
   description:
     "Optional binary acceptance criteria — your definition of done, each one observable (e.g. 'Typecheck passes with 0 errors'). Closing never blocks on them; unmet ones are flagged.",
   items: {
@@ -985,7 +989,7 @@ export const tools = {
           openWorldHint: false,
         },
         description:
-          "THE recall door, for what you cannot already name (it asks the POD; to ask the PERSON, use synap_ask_person). Ask the user's Synap pod anything in natural language — it routes across all knowledge substrates (entities/notes/tasks, how-to runbooks, remembered facts/preferences, and the links/files the user kept in their Library — found by what was read from them) and returns ONE provenance-tagged answer saying which substrate answered. " +
+          "THE recall door, for what you cannot already name (it asks the POD; to ask the PERSON, use synap_ask_person). Ask the user's Synap pod anything in natural language — it routes across all knowledge substrates (entities/notes/tasks, how-to runbooks, remembered facts/preferences, and the links/files the user kept in their Personal library — found by what was read from them; other libraries are pointed to in `libraries`, searched with synap_search_library) and returns ONE provenance-tagged answer saying which substrate answered. " +
           "COST: an answer (detail full or brief, the default) runs a model and spends this key's AI budget, far smaller than its read budget; detail:'sources' runs no model and is a plain read. " +
           "READ DIRECTLY WHEN YOU CAN: you have the id → synap_get_entity / synap_get_document / synap_get_session; you know the kind → synap_get_entities; you want what links to it → synap_get_graph; your open work → synap_orient. Never ask for something one of those returns. " +
           "Ask when you do not know where the data is, before a non-trivial task or a question about the user's life, work, projects or preferences (the pod is their source of truth, prefer it over your assumptions), and before creating anything, to check what already exists (detail:'sources' is enough for that).",
@@ -2957,6 +2961,8 @@ export const tools = {
             outcomes: SESSION_OUTCOMES_PROPERTY,
             criteria: {
               ...SESSION_CRITERIA_PROPERTY,
+              // The whole stored list: the playbook's criteria and the session's own.
+              maxItems: MAX_STORED_SESSION_CRITERIA,
               items: { type: "object" },
               description:
                 "DEPRECATED alias — prefer `outcomes` (kind 'fact'), which upserts by key. Replaces the session's acceptance criteria wholesale — the full list, not a delta.",
@@ -4672,17 +4678,17 @@ export const tools = {
         },
       },
 
-      // ── Library: organise what the person kept (propose only) ──────────────
+      // ── Personal library: organise what the person kept (propose only) ─────
       {
         name: "synap_organize_library",
         annotations: {
-          title: "Organize Library",
+          title: "Organize Personal library",
           readOnlyHint: false,
           destructiveHint: false,
           openWorldHint: false,
         },
         description:
-          "Propose how to ORGANISE the person's Library (the links, files and notes they kept) — never add to it: your own words, links and files go to synap_capture. Without `ops`: returns the Library's groups (id, name, note, item counts) so you can name one. With `ops`: files ONE proposal for the person's review — always a proposal for an agent, `proposed` is success (surface reviewUrl); nothing changes until they approve, then it applies exactly as if they had done it. Ops: group.create {name, note?, itemIds?} · group.items {groupId, add?, remove?} (existing items) · group.update {groupId, name?, note?, workspaceId?: the space Build files into, null clears} · group.build {groupId} (approval runs Build, whose result is reviewed again). Item ids come from synap_ask (its Library hits carry their id). An id that is not in this Library is refused.",
+          "Propose how to ORGANISE the person's Personal library (the links, files and notes they kept) — never add to it: your own words, links and files go to synap_capture. Without `ops`: returns its groups (id, name, note, item counts) so you can name one. With `ops`: files ONE proposal for the person's review — always a proposal for an agent, `proposed` is success (surface reviewUrl); nothing changes until they approve, then it applies exactly as if they had done it. Ops: group.create {name, note?, itemIds?} · group.items {groupId, add?, remove?} (existing items) · group.update {groupId, name?, note?, workspaceId?: the space Build files into, null clears} · group.build {groupId} (approval runs Build, whose result is reviewed again). Item ids come from synap_ask (its library hits carry their id). An id that is not in this Personal library is refused.",
         inputSchema: {
           type: "object",
           properties: {
@@ -7273,7 +7279,7 @@ export const tools = {
           openWorldHint: false,
         },
         description:
-          "What can do this, what already says how, and where does it belong? ONE call searches runnable verbs (with argument schemas), the intent axis, playbooks, spaces (with the kinds to write there) and every object you can open by its words: skills and rules (`ref` for synap_load_skill), automations, sessions, goals, projects, views, documents, entities (by title). Each object row has an `open` link. An absent block was not searched; `matches: []` = searched, nothing fit; `error` = that read failed. Matching is lexical, so a miss is never proof of absence: read `coverage`, and `noConfidentMatch` for the escalation ladder. Run a hit with synap_run_capability (verbId) or synap_run_playbook (playbook id).",
+          "What can do this, what already says how, and where does it belong? ONE call searches runnable verbs (with argument schemas), the intent axis, playbooks, spaces (with the kinds to write there), libraries (each with its door) and every object you can open by its words: skills and rules (`ref` for synap_load_skill), automations, sessions, goals, projects, views, documents, entities (by title). Each object row has an `open` link. An absent block was not searched; `matches: []` = searched, nothing fit; `error` = that read failed. Matching is lexical, so a miss is never proof of absence: read `coverage`, and `noConfidentMatch` for the escalation ladder. Run a hit with synap_run_capability (verbId) or synap_run_playbook (playbook id).",
         inputSchema: {
           type: "object",
           properties: {
@@ -7302,6 +7308,52 @@ export const tools = {
             },
           },
           required: ["intent"],
+        },
+      },
+      {
+        name: "synap_search_library",
+        annotations: {
+          title: "Search a library",
+          readOnlyHint: true,
+          openWorldHint: false,
+        },
+        description:
+          'Search INSIDE a library: items of one kind (sounds, snippets, brand assets…) held by an entity wearing the library role, or the Personal library (what the person kept: library "personal"). Find libraries with synap_find (catalog libraries); synap_ask points to them but never searches inside. Read the card of a library (synap_get_entity) for its counts, fields and gaps. `query` matches words and meaning; `filters` are typed conditions on the fields of the item kind, and a wrong field is refused with `validFields`. Rows: key, itemId, title, kind, values, why (what matched), score, location (a pod link, a kept URL, or a computer path such as studio:/…; never the bytes), licence. A library stored on a computer is searched there by its read recipe and waited for up to 10 s; still running, it comes back searched:false with a hostJobId: call again with it for the rows. One that cannot be searched comes back searched:false with why, never a proposal. Read-only.',
+        inputSchema: {
+          type: "object",
+          properties: {
+            library: {
+              type: "string",
+              description:
+                'The id of the library (a synap_find libraries row), or "personal" for the Personal library.',
+            },
+            kind: {
+              type: "string",
+              description:
+                "Instead of library: search every library whose items are this kind (a profile slug).",
+            },
+            query: {
+              type: "string",
+              description:
+                "What you look for, in words. Omit for a filter-only search (newest first).",
+            },
+            filters: {
+              type: "array",
+              items: { type: "object" },
+              description:
+                "Filters {field, operator, value}, ANDed, max 10: the item kind's fields (bare name ok) or title|status|createdAt|updatedAt. The synap_get_entities grammar. Not on the Personal library.",
+            },
+            limit: {
+              type: "number",
+              description: "Rows, 1-50 (default 10).",
+            },
+            hostJobId: {
+              type: "string",
+              description:
+                "A computer search still running (searched:false gave it): its rows, with the same library.",
+            },
+          },
+          required: [],
         },
       },
       {

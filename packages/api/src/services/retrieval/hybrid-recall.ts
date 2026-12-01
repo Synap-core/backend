@@ -21,6 +21,7 @@ import {
   resolveSlugKind,
   loadFacetSlugsBatch,
   listableEntityWhere,
+  readPodEmbeddingModel,
   type FacetVisibilityScope,
 } from "@synap/database";
 import { searchService } from "@synap/search";
@@ -70,14 +71,18 @@ export interface EmbedResult {
  * degrades to a keyword-only recall, but is reported (not swallowed): the
  * provider being DOWN returns `{ embedding: null, degraded: true }` and logs at
  * WARN with the cause, so an operator can see WHY the vector half dropped.
+ *
+ * The pod's embedding model, when set, rides as `model` (the IS runs it on the
+ * pod's own provider, BYOK) — the same id the stored vectors were made with.
  */
 export async function embedQuery(query: string): Promise<EmbedResult> {
   try {
     const { endpoint, apiKey } = await getDefaultActiveService();
+    const model = await readPodEmbeddingModel();
     const res = await fetch(`${endpoint}/api/embeddings`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
-      body: JSON.stringify({ text: query }),
+      body: JSON.stringify({ text: query, ...(model ? { model } : {}) }),
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) {

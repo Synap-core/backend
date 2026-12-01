@@ -366,6 +366,17 @@ export const LINKEDIN_ACTIONS_DAILY_LIMIT = 50;
 export const DEFAULT_COMPUTE_SPEND_DAILY_CEILING_CENTS: number | null = null;
 
 /**
+ * How many of ONE agent's read-only recipe runs (`effect: "read"`, run
+ * without the person's approval) may wait or run at once for one person
+ * (0467). Past it, the agent's next run asks, as every run did before reads
+ * ran freely: nothing else stops a looping agent from queueing hundreds of
+ * runs on a computer. The default of the `read_recipe_open_runs` axis
+ * (founder, 30 Nov 2026: "Make it a real setting"); a row sets another value
+ * per agent, per space or pod-wide.
+ */
+export const READ_RECIPE_OPEN_RUNS_DEFAULT = 5;
+
+/**
  * THE CAPS FOLD (agent routing W1c, 0330): the fallback value of every
  * `governance_ceilings` axis, in ONE table. A stored row overrides it for its
  * (subject, principal, scope); `resolveCeiling` (@synap/database) is the one
@@ -387,6 +398,7 @@ export const CEILING_DEFAULTS = {
   linkedin_actions_daily: LINKEDIN_ACTIONS_DAILY_LIMIT,
   /** No ceiling by default: opt-in per pod (a stored row). */
   compute_spend_daily_cents: DEFAULT_COMPUTE_SPEND_DAILY_CEILING_CENTS,
+  read_recipe_open_runs: READ_RECIPE_OPEN_RUNS_DEFAULT,
 } as const;
 
 /**
@@ -1580,6 +1592,17 @@ export interface AgentPolicyInput {
    */
   forcePropose?: boolean;
   /**
+   * WHY the caller forced it, when the force stands for a MEMBER of a batch:
+   * the reason code this same engine gave that member at its own door
+   * (`captureGraphMemberVerdict`, the text capture door `capture.execute`).
+   * Rung 2.1 then names that reason instead of the generic scope/identity
+   * one, which is not true of a batch (a decision captured as accepted read
+   * "Changes its kind", finding 6dada149). Words only: read with
+   * `forcePropose` alone, it never forces or widens anything. A code that is
+   * not a reason is ignored.
+   */
+  forcedForMemberReason?: string;
+  /**
    * An agent is CHANGING a focus session's acceptance criteria — the standard
    * its own work is graded against. Same floor as `forcePropose` (rung 2.1:
    * after CBAC and ADMIN, before every execute path), but its OWN reason,
@@ -1620,6 +1643,15 @@ export interface AgentPolicyInput {
   lifecycleMove?: {
     intoTerminal: boolean;
     humanOnly: boolean;
+    /**
+     * The row is BORN in this status (the create/attach doors' floor,
+     * `initialStatusFloor`), not moved into it: there is no status before.
+     * Changes only the WORDS of a terminal one: `BORN_FINAL` ("Starts as
+     * final") instead of `LIFECYCLE_TERMINAL` ("Closes it"), since a decision
+     * captured as accepted closes nothing (finding 6dada149). The verdict is
+     * the same.
+     */
+    born?: boolean;
     /**
      * The thing is CURRENTLY in a done or lost option and the move takes it
      * to an open/active/paused one (a reopen). A fact the `moveStatus` door
@@ -1911,6 +1943,26 @@ export function decideAgentPolicy(input: AgentPolicyInput): AgentPolicyVerdict {
   return input.hostPass === true ? asHostVerdict(decided) : decided;
 }
 
+/** The forced batch's member reason, when it is one of the engine's codes. */
+function memberReasonOf(
+  input: AgentPolicyInput
+): keyof typeof PROPOSE_REASON | undefined {
+  const code = input.forcedForMemberReason;
+  return input.forcePropose === true &&
+    typeof code === "string" &&
+    Object.hasOwn(PROPOSE_REASON, code)
+    ? (code as keyof typeof PROPOSE_REASON)
+    : undefined;
+}
+
+/** The write creates or attaches a row born in a done/lost status. */
+function bornFinal(input: AgentPolicyInput): boolean {
+  return (
+    input.lifecycleMove?.born === true &&
+    input.lifecycleMove.intoTerminal === true
+  );
+}
+
 /** The propose codes that come from the judged principal's OWN setting. */
 const OWN_SETTING_PROPOSE_CODES: ReadonlySet<string | undefined> = new Set([
   "GOVERNANCE_RULE",
@@ -2120,7 +2172,8 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     // A door forced for a reason of its own names it here, read from the
     // write itself (never from the caller), so the review says the real why.
     const ownReason =
-      FORCED_WRITE_REASON[`${input.subjectType}.${input.action}`];
+      FORCED_WRITE_REASON[`${input.subjectType}.${input.action}`] ??
+      memberReasonOf(input);
     if (ownReason) {
       return {
         verdict: "propose",
@@ -2373,13 +2426,21 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // operator rule can tighten it, and widen a terminal move only when the rule
   // names the write (see 2.8 above); above ownership and the
   // auto-approve lists so neither silently decides a status move.
+  // A row BORN final (no status before) is not closed by anyone: same verdict,
+  // its own words (`BORN_FINAL`).
   if (input.lifecycleMove) {
     if (terminalFloor) {
-      return {
-        verdict: "propose",
-        reason: PROPOSE_REASON.LIFECYCLE_TERMINAL,
-        reasonCode: "LIFECYCLE_TERMINAL",
-      };
+      return bornFinal(input)
+        ? {
+            verdict: "propose",
+            reason: PROPOSE_REASON.BORN_FINAL,
+            reasonCode: "BORN_FINAL",
+          }
+        : {
+            verdict: "propose",
+            reason: PROPOSE_REASON.LIFECYCLE_TERMINAL,
+            reasonCode: "LIFECYCLE_TERMINAL",
+          };
     }
     return { verdict: "execute" };
   }
@@ -3132,6 +3193,11 @@ export const DIRECT_PROPOSAL_DOORS = {
   // `routers/proposals/executors/agent.ts` (activates that key with the
   // approved, never wider, reach).
   "agent/connect": "direct",
+  // An AGENT's "Add a duty" (`services/agent-duties.ts`, `addAgentDuty`):
+  // a pod-local duty is a person's to add (founder, 30 Nov 2026), so an
+  // agent's ask is always filed, never gated. A person or a pod admin adds
+  // one directly. Approved by `routers/proposals/executors/agent-duty.ts`.
+  "agentDuty/create": "direct",
   // W-B1: the writes an agent made past its daily write ceiling (rung 2.56)
   // on one UTC day, kept on ONE pack by the gate (`fileHeldWrites`,
   // packages/api/src/utils/permission-check.ts) instead of one proposal each.
@@ -3181,6 +3247,16 @@ export const DIRECT_PROPOSAL_DOORS = {
   "entity/import.graph": "direct",
   "entity/merge": "direct",
   "governance/governance.advisory": "direct",
+  // The two guideline asks, filed through a constant rather than a literal
+  // pair (the approval-half tripwire's source scan cannot see them) and
+  // approved inline in `apply-approval.ts`: an agent's correction made a rule
+  // (`STRUCTURE_GUIDELINE_PROPOSAL_TYPE`, `services/guidelines/
+  // guideline-versions.ts`), and the blocked-slot recurrence scanner's work
+  // guideline (`packages/jobs/src/workers/blocked-slot-recurrence-scanner.ts`).
+  // Undeclared, every coverage test derived from this map was blind to them
+  // (proposal readings plan, 29 Nov 2026).
+  "governance/governance.structure_guideline": "direct",
+  "governance/governance.work_guideline": "direct",
   // The UNIFIED gov-config settings door (B5). Every gov-config recommender —
   // raise-ceiling, raise-proposal-cap, tighten — now files `settings.update`
   // through `insertPendingProposal` rather than the deprecated B4a–B4g types,

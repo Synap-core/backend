@@ -273,6 +273,12 @@ const {
     },
     /** Every `signals.needsYou` call: its input and whether it was enabled. */
     needsYouCalls: [] as Array<{ sessionId?: unknown; enabled: boolean }>,
+    /** `connectors.*`: a setup's provider account, connected here (lane A3). */
+    connectors: {
+      providers: undefined as unknown,
+      sessionCalls: [] as unknown[],
+      disconnectCalls: [] as unknown[],
+    },
   };
   const reads = { ok, fail, cluster, ask, SESSION, SESSION_PARTS, contextOf };
   /** A query hook answering from `state` (disabled ⇒ no data, not loading). */
@@ -331,6 +337,9 @@ vi.mock("../../../../lib/trpc", async () => ({
     presence: (
       await import("../../../_lib/presence/__tests__/trpc-double")
     ).presenceTrpcDouble(),
+    connectors: (
+      await import("../../../_lib/connect/__tests__/trpc-double")
+    ).connectorsTrpcDouble(() => state.connectors),
     useUtils: () => ({}),
     proposals: {
       get: {
@@ -783,6 +792,64 @@ describe.each([
     expect(count(seen, /Synap cannot tell what this needs/)).toBe(1);
     const bar = html.slice(at(html, "data-review-decision"));
     expect(bar).toContain('data-setup-block="unreadable"');
+    const approve = html.slice(
+      html.lastIndexOf("<button", html.indexOf(">Approve<")),
+      html.indexOf(">Approve<")
+    );
+    expect(approve).toMatch(/disabled/);
+  });
+
+  it("a provider account to connect: Connect Google right in the hand-over, Approve waits (lane A3)", () => {
+    const needsGoogle = {
+      blocking: true,
+      params: [],
+      connection: {
+        required: true,
+        kind: "provider",
+        provider: "google",
+        state: "missing",
+      },
+      nextAction: {
+        kind: "connect",
+        hint: 'Connect google (OAuth) to enable "google-calendar".',
+      },
+    };
+    Object.assign(state, {
+      proposal: { setup: needsGoogle },
+      repairOptions: {
+        proposalId: PROPOSAL_ID,
+        repairable: false,
+        fields: [],
+        setup: { ...needsGoogle, secretChoices: [] },
+      },
+      connectors: {
+        providers: {
+          configured: true,
+          nangoStatus: "ok",
+          tier: "managed",
+          connectorLimit: -1,
+          providers: [
+            {
+              id: "google",
+              provider: "google",
+              displayName: "Google",
+              connected: false,
+            },
+          ],
+        },
+        sessionCalls: [],
+        disconnectCalls: [],
+      },
+    });
+    const html = render();
+    const handOver = html.slice(at(html, "data-setup-hand-over"));
+    expect(handOver).toContain('data-provider-connect="not_connected"');
+    expect(handOver).toContain('data-connect-provider="google"');
+    expect(text(handOver)).toContain("Connect Google");
+    // The hand-over comes before the verbs, and Approve waits.
+    expect(at(html, "data-setup-hand-over")).toBeLessThan(
+      at(html, "data-review-decision")
+    );
     const approve = html.slice(
       html.lastIndexOf("<button", html.indexOf(">Approve<")),
       html.indexOf(">Approve<")

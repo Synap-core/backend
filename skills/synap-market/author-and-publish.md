@@ -103,6 +103,13 @@ At most 7 steps of at most 200 characters, and an `https` url (an `act` ask's
 bounds); a definition breaking them is refused. The install proposal shows the
 steps beside the field that takes the key.
 
+**A capability that calls an outside service** (an API key, OAuth through Nango,
+an MCP server): load `system/synap-market/connect-a-capability` first. It has the
+connection kinds, a copyable example of each, what the person must do, every
+error you will meet and the checklist before `market_publish`. From an agent
+door, `run_capability market.scaffold {slug, category: "capability", auth: "api-key"}`
+saves the API-key skeleton on the pod as a draft (no disk needed).
+
 ### Compose — ship a whole stack in one install
 
 A template declares `dependencies[]` (`{kind, relation: compose|require}`) so

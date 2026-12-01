@@ -195,6 +195,18 @@ export const DEFAULT_RELATION_DEFS = [
   },
   // A file a pod verb MADE from another (PDF tools W1: an OCR'd, compressed,
   // merged… copy). new file --derived_from--> source; the source is unchanged.
+  // An item --part_of--> the whole it belongs to: a sound of a library (the
+  // `library` role's items, Libraries design b6ad886c), a scene of a film.
+  // Until P3 only pods that had defined it held it; `synap_search_library`
+  // and the libraries catalog read their items through it.
+  {
+    slug: "part_of",
+    displayName: "Part of",
+    description:
+      "Belongs to a larger whole (an item of a library, a scene of a film)",
+    isDirectional: true,
+    uiHints: { category: "hierarchy", inverseLabel: "Has part" },
+  },
   {
     slug: "derived_from",
     displayName: "Derived from",

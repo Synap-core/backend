@@ -50,6 +50,8 @@ export const GOVERNANCE_POLICY_SENTENCES = {
   HUMAN_ONLY_STATUS: "Only you can move this into that status.",
   LIFECYCLE_TERMINAL:
     "An agent wants to close this (done or lost), so it waits for you unless you have said otherwise.",
+  BORN_FINAL:
+    "An agent wants to add this already in a final status, such as done or accepted, so it waits for you unless you have said otherwise.",
   LIFECYCLE_REOPEN:
     "Starting this work would reopen something already done or lost, so you confirm it first.",
   AGENT_STRUCTURE_WRITE:
@@ -101,6 +103,10 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   AGENT_SCHEMA_DEFINITION: "New kind",
   HUMAN_ONLY_STATUS: "Only you can move it",
   LIFECYCLE_TERMINAL: "Closes it",
+  // Created (or a role attached) already done/lost/accepted: it closes
+  // nothing, so "Closes it" was false (finding 6dada149). Any kind whose
+  // born status is final, not only a decision, hence not "Already decided".
+  BORN_FINAL: "Starts as final",
   LIFECYCLE_REOPEN: "Reopens it",
   AGENT_STRUCTURE_WRITE: "Changes what your pod does",
 };

@@ -4,6 +4,7 @@ import {
   foldPullRequestState,
   sameCommit,
   type DevLoopEventRowLike,
+  type LiveBuildMeasure,
 } from "../index.js";
 import {
   PULL_REQUEST_CHECKS_LABELS,
@@ -355,5 +356,133 @@ describe("the PR state words (one door, @synap-core/types/vocabulary)", () => {
       failed: "Checks failed",
     });
     expect(resolvePullRequestStateLabel("merged")).toBe("Merged");
+  });
+});
+
+describe("liveOnPod — is the merge in the build THIS pod runs (derived, never a step)", () => {
+  const BUILD = "0671cd7d168fa37a03bbd88c69786bfc60328204";
+  const OLDER = "fce32aeba81a0a9299a8bb532e17448c71661a4d"; // merged before the build
+  const NEWER = "b1f00d5e000000000000000000000000000000aa"; // merged after it
+  const LATE = "c0ffee00000000000000000000000000000000bb"; // merged after the measure
+  const pod = { sha: BUILD, repo: "Synap-core/backend" };
+  const measure = (over: Partial<LiveBuildMeasure> = {}): LiveBuildMeasure => ({
+    repo: "synap-core/backend",
+    observedAt: at(30).toISOString(),
+    kind: "pod",
+    sha: BUILD,
+    // the producer keeps 12-character prefixes
+    notLive: [NEWER.slice(0, 12), "dddddddddddd"],
+    ...over,
+  });
+  const merged = (min: number, sha?: string, over = {}) =>
+    pr(T.prMerged, min, {
+      ...(sha ? { sha } : {}),
+      intoDefault: true,
+      ...over,
+    });
+  const live = (
+    rows: DevLoopEventRowLike[],
+    runningBuild: { sha: string | null; repo: string | null } | undefined = pod,
+    liveBuild: LiveBuildMeasure | null = measure()
+  ) => foldPullRequestState(REF, rows, { runningBuild, liveBuild })?.liveOnPod;
+
+  it("an ancestor of the running build reads true; a merge the build lacks reads false", () => {
+    expect(live([merged(10, OLDER)])).toBe(true);
+    expect(live([merged(20, NEWER)])).toBe(false);
+    // the running build IS the merge commit: true with no measure at all
+    expect(live([merged(25, BUILD)], pod, null)).toBe(true);
+  });
+
+  /** The mark and its reason, as the fold returns them. */
+  const mark = (
+    rows: DevLoopEventRowLike[],
+    runningBuild: { sha: string | null; repo: string | null } | undefined = pod,
+    liveBuild: LiveBuildMeasure | null = measure()
+  ) => {
+    const f = foldPullRequestState(REF, rows, { runningBuild, liveBuild });
+    return f && "liveOnPod" in f
+      ? [f.liveOnPod, f.liveOnPodUnknown ?? null]
+      : undefined;
+  };
+
+  it("null when it cannot be told, with WHY: never false when unmeasured", () => {
+    const unstamped = { sha: null, repo: pod.repo };
+    expect(mark([merged(10, OLDER)], unstamped)).toEqual([
+      null,
+      "build_unstamped",
+    ]);
+    // no measure read
+    expect(mark([merged(10, OLDER)], pod, null)).toEqual([null, "no_measure"]);
+    // a measure of ANOTHER build (another pod, or before a redeploy), of no
+    // build, of an image, or of another repo
+    for (const other of [
+      measure({ sha: "1234567aaaa" }),
+      measure({ sha: null }),
+      measure({ kind: "image" }),
+      measure({ repo: "Synap-core/app-bases" }),
+    ]) {
+      expect(mark([merged(10, OLDER)], pod, other)).toEqual([
+        null,
+        "other_build",
+      ]);
+    }
+    // a list cut short (absent): the newer merge is not called live nor not-live
+    expect(
+      mark([merged(20, NEWER)], pod, measure({ notLive: undefined }))
+    ).toEqual([null, "list_incomplete"]);
+    // merged after the measure began: it may not have been on main yet
+    expect(mark([merged(40, LATE)])).toEqual([null, "merged_after_measure"]);
+    // no merge commit recorded
+    expect(mark([merged(10)])).toEqual([null, "no_merge_sha"]);
+    // a measured mark carries no reason
+    expect(mark([merged(10, OLDER)])).toEqual([true, null]);
+    expect(mark([merged(20, NEWER)])).toEqual([false, null]);
+  });
+
+  it("an image that names no repo (built from source): the measure that saw its sha names the repo", () => {
+    const fromSource = { sha: BUILD, repo: null };
+    expect(mark([merged(10, OLDER)], fromSource)).toEqual([true, null]);
+    expect(mark([merged(20, NEWER)], fromSource)).toEqual([false, null]);
+    // that measure is of another repo: this PR is not the pod's, no mark
+    expect(
+      mark(
+        [merged(10, OLDER)],
+        fromSource,
+        measure({ repo: "Synap-core/app-bases" })
+      )
+    ).toBeUndefined();
+    // no measure saw this sha on a pod: which repo it runs is not known, so
+    // every merge reads "not known", never absent
+    expect(mark([merged(10, OLDER)], fromSource, null)).toEqual([
+      null,
+      "no_measure",
+    ]);
+    expect(
+      mark([merged(10, OLDER)], fromSource, measure({ sha: "1234567aaaa" }))
+    ).toEqual([null, "no_measure"]);
+    expect(
+      mark([merged(10, OLDER)], fromSource, measure({ kind: "image" }))
+    ).toEqual([null, "no_measure"]);
+    // the running build IS this merge commit: live, with no measure at all
+    expect(mark([merged(25, BUILD)], fromSource, null)).toEqual([true, null]);
+    // nothing stamped at all
+    expect(mark([merged(10, OLDER)], { sha: null, repo: null })).toEqual([
+      null,
+      "build_unstamped",
+    ]);
+  });
+
+  it("absent where it does not apply: open, closed, not into main, another repo, no running build", () => {
+    expect(live([pr(T.prOpened, 1, { sha: HEAD })])).toBeUndefined();
+    expect(live([pr(T.prClosed, 1)])).toBeUndefined();
+    expect(live([merged(10, OLDER, { intoDefault: false })])).toBeUndefined();
+    // the pod runs another repo
+    expect(
+      live([merged(10, OLDER)], { sha: BUILD, repo: "Synap-core/app-bases" })
+    ).toBeUndefined();
+    // a caller that answers for no pod
+    expect(foldPullRequestState(REF, [merged(10, OLDER)])).not.toHaveProperty(
+      "liveOnPod"
+    );
   });
 });

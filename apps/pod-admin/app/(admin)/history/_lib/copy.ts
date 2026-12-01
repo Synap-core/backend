@@ -20,6 +20,9 @@ export const en = {
   olderFailed: "Couldn’t load older decisions.",
   refreshFailed:
     "Couldn’t refresh the history. These are the decisions last read.",
+  narrowed: "Only the changes to one record.",
+  narrowedRecord: "Open the record",
+  narrowedAll: "Show everything",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -37,4 +40,7 @@ export const fr: Catalog<typeof en> = {
   olderFailed: "Impossible de charger les décisions plus anciennes.",
   refreshFailed:
     "Impossible d’actualiser l’historique. Voici les dernières décisions lues.",
+  narrowed: "Seulement les modifications d’un enregistrement.",
+  narrowedRecord: "Ouvrir l’enregistrement",
+  narrowedAll: "Tout afficher",
 };

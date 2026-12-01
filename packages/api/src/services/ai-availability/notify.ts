@@ -17,6 +17,12 @@
  * notice per (state, mark, reset) while it is unread: the groupKey carries
  * them and the registry's window drops a repeat. The pod is implicit (the
  * rows live on it). Never throws past the pull: the caller logs.
+ *
+ * A run held because its AI turn was refused for one of those payer states
+ * sends the same item (`notifyPayersOfAiRefusal`, run-turn-end.ts): the
+ * payer's wait shows in Needs you even when no pull saw the state (the
+ * Control Plane has no availability door yet, or the IS refused what the CP
+ * still reads available). Founder decision 1ffcfb13.
  */
 import { createLogger } from "@synap-core/core";
 import {
@@ -29,7 +35,10 @@ import {
 } from "@synap/database";
 import {
   aiAvailabilityCopy,
+  resolveAiAvailability,
+  type AiAction,
   type AiAvailability,
+  type AiAvailabilityCopy,
 } from "@synap-core/types/ai-availability";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { resolvePodAdminUserIds } from "../capabilities/pod-owner.js";
@@ -133,6 +142,22 @@ export async function notifyAiAvailabilityChange(
   const copy = now ? aiAvailabilityCopy(now) : null;
   if (!type || !copy) return { action: "cleared" };
 
+  const sent = await sendToPayers(
+    type,
+    `ai:${is.paymentDue ? "payment_due" : is.kind}:${is.mark ?? "-"}:${is.resetsAt ?? "-"}`,
+    copy,
+    deps
+  );
+  return { action: "notified", type, sent };
+}
+
+/** One notice to each of the pod's payers; how many were created. */
+async function sendToPayers(
+  type: string,
+  groupKey: string,
+  copy: AiAvailabilityCopy,
+  deps: Pick<AiAvailabilityNotifyDeps, "recipients" | "create">
+): Promise<number> {
   const recipients = await deps.recipients();
   let sent = 0;
   for (const userId of recipients) {
@@ -142,7 +167,7 @@ export async function notifyAiAvailabilityChange(
         userId,
         workspaceId: null,
         sourceType: "system",
-        groupKey: `ai:${is.paymentDue ? "payment_due" : is.kind}:${is.mark ?? "-"}:${is.resetsAt ?? "-"}`,
+        groupKey,
         data: { title: copy.title, action: copy.cta ?? "" },
       });
       if (id) sent++;
@@ -150,5 +175,35 @@ export async function notifyAiAvailabilityChange(
       logger.warn({ err, type }, "AI availability notice not sent");
     }
   }
+  return sent;
+}
+
+/**
+ * A run's AI turn was refused for a PAYER state (out of credits, the plan,
+ * a failed payment) and the run waits on it: the pod's payers get the
+ * `ai.unavailable` item, pushed, with its way out ("Open credits"), in the
+ * deck's words for a payer. Only the states that item exists for: an
+ * operator state (the budget, the provider) and a transient code send
+ * nothing. Keyed by state alone (no reset date is known from a refusal), so
+ * the registry's window drops a repeat while it is unread; nothing else is
+ * dismissed (the pull owns that). Never throws past the caller: it logs.
+ */
+export async function notifyPayersOfAiRefusal(
+  refusal: { code: string; action?: AiAction | null },
+  deps: Pick<
+    AiAvailabilityNotifyDeps,
+    "recipients" | "create"
+  > = defaultAiAvailabilityNotifyDeps
+): Promise<AiAvailabilityNotifyOutcome> {
+  const a = resolveAiAvailability({
+    failureCode: refusal.code,
+    failureAction: refusal.action ?? null,
+    role: "payer",
+  });
+  const type = a.kind ? NOTICE_OF[a.kind] : undefined;
+  if (type !== unavailableNotice.type) return { action: "none" };
+  const copy = aiAvailabilityCopy(a);
+  if (!copy) return { action: "none" };
+  const sent = await sendToPayers(type, `ai:${a.kind}:-:-`, copy, deps);
   return { action: "notified", type, sent };
 }

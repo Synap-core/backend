@@ -3,10 +3,18 @@
 /**
  * "What changes" for a document update, drawn as what the document IS.
  *
- * A Markdown document's edit keeps its text reading (`fallback`, the existing
- * `DocumentChanges`). When the document is an HTML PAGE, a struck-through
- * source reads as garble (and a Markdown sectioner cuts a page mid-stylesheet),
- * so the reviewer is shown the pages:
+ * A Markdown document's edit is drawn on the WHOLE document as the viewer
+ * reads it now, each region the request changes marked where it happens and
+ * the unchanged stretches folded (wave 7, design fe9803a4 §2.3; the placing
+ * rules are in `place-regions.ts`). A region whose text changed since the
+ * request was made is marked so and drawn on its own. When the live document
+ * cannot be read, only the regions are shown (`fallback`, the existing
+ * `DocumentChanges`), with one line saying why: a refusal ("you can't open
+ * it") and a failed read ("couldn't be read", Try again) are different facts.
+ *
+ * When the document is an HTML PAGE, a struck-through source reads as garble
+ * (and a Markdown sectioner cuts a page mid-stylesheet), so the reviewer is
+ * shown the pages:
  *
  *   Result        the new page, rendered
  *   Before | After both pages, rendered side by side
@@ -20,20 +28,23 @@
  * `document-update-model.ts`.
  */
 
-import { useState, type ReactNode } from "react";
-import { Tab, Tabs } from "@heroui/react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Button, Tab, Tabs } from "@heroui/react";
+import { AlertTriangle } from "lucide-react";
 import { trpc } from "../../../lib/trpc";
 import { isUuid } from "../../../lib/format";
 import { HtmlPagePreview } from "../../_lib/object/content/html-preview";
 import { TextDiff } from "../../_lib/object/content/document-changes";
+import type { DocumentChange } from "../../_lib/object/content/document-changes-model";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { proposalPageT } from "./copy";
+import { isApplied } from "./document-layer-model";
+import { liveDocument, placeRegions } from "./place-regions";
 import {
   htmlPages,
   htmlReadings,
   htmlReplaceCandidate,
   htmlUnchanged,
-  isHtmlDocument,
   type HtmlPages,
   type HtmlReading,
 } from "./document-update-model";
@@ -44,6 +55,8 @@ export function DocumentUpdateChanges({
   documentId,
   workspaceId,
   status,
+  actionable,
+  regions,
   fallback,
 }: {
   /** The request's own data (`p.request.data ?? p.data`): the op lives here. */
@@ -53,53 +66,140 @@ export function DocumentUpdateChanges({
   documentId: string | null | undefined;
   workspaceId: string | null;
   status: string;
-  /** The text reading, for any document that is not an HTML page. */
+  /** Still the reader's call: a region that drifted is said so. */
+  actionable: boolean;
+  /** The regions the request changes (`documentChanges`). */
+  regions: readonly DocumentChange[];
+  /** The regions alone, for when the whole document cannot be drawn. */
   fallback: ReactNode;
 }) {
   const t = proposalPageT();
   const candidate = htmlReplaceCandidate(payload);
   const id = documentId && isUuid(documentId) ? documentId : null;
-  // Only a whole-body replacement that opens like HTML is worth a read: any
-  // other edit keeps its text reading without a request.
+  // The live document, on the viewer's own floor: the page an HTML
+  // replacement is drawn against, the whole text a Markdown edit is placed in.
   const query = trpc.documents.get.useQuery(
     { documentId: id ?? "", format: "raw" },
-    { enabled: candidate !== null && id !== null, retry: false }
+    { enabled: id !== null, retry: false }
   );
   useReauthOnUnauthorized(query.error);
 
-  if (!candidate || !id) return <>{fallback}</>;
-  if (query.isLoading) {
+  if (!id) return <>{fallback}</>;
+  const live = liveDocument(query);
+  if (live.kind === "loading") {
     return (
       <p
         role="status"
         aria-busy="true"
         className="text-[12.5px] text-foreground/65"
       >
-        {t("html.loading")}
+        {candidate ? t("html.loading") : t("doc.loading")}
       </p>
     );
   }
-  // A failed read is not "no page": say so, and keep the change readable.
-  if (query.error || !query.data) {
+  // A failed read is not "no page" and not "nothing changed": say which it
+  // is, and keep the change readable.
+  if (live.kind !== "ready") {
     return (
-      <div className="flex flex-col gap-3">
-        <p className="text-[12.5px] text-foreground/65">
-          {t("html.unreadable")}
+      <div data-live-document={live.kind} className="flex flex-col gap-3">
+        <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65">
+          {live.kind === "hidden"
+            ? t("doc.hidden")
+            : candidate
+              ? t("html.unreadable")
+              : t("doc.unreadable")}
+          {live.kind === "error" && (
+            <Button
+              size="sm"
+              variant="light"
+              className="h-7 px-2 text-[12.5px]"
+              onPress={() => void query.refetch()}
+            >
+              {t("read.retry")}
+            </Button>
+          )}
         </p>
         {fallback}
       </div>
     );
   }
-  if (!isHtmlDocument(query.data.document)) return <>{fallback}</>;
+  if (live.type === "html") {
+    // A patch on a page (not a whole replacement) keeps its text reading.
+    if (!candidate) return <>{fallback}</>;
+    const pages = htmlPages({
+      status,
+      candidate,
+      envelope,
+      liveContent: live.content,
+    });
+    return <HtmlPagesPanel pages={pages} workspaceId={workspaceId} />;
+  }
+  return (
+    <InlineDocument
+      live={live.content}
+      regions={regions}
+      applied={isApplied(status)}
+      actionable={actionable}
+    />
+  );
+}
 
-  const content = (query.data as { content?: unknown }).content;
-  const pages = htmlPages({
-    status,
-    candidate,
-    envelope,
-    liveContent: typeof content === "string" ? content : null,
-  });
-  return <HtmlPagesPanel pages={pages} workspaceId={workspaceId} />;
+/**
+ * The whole document with the request's changes in it. Applied, the document
+ * as it is now with what landed marked; a region that no longer reads as it
+ * did after it landed is not redrawn (the document is shown as it is).
+ */
+export function InlineDocument({
+  live,
+  regions,
+  applied,
+  actionable,
+}: {
+  live: string;
+  regions: readonly DocumentChange[];
+  applied: boolean;
+  actionable: boolean;
+}) {
+  const t = proposalPageT();
+  const placed = useMemo(
+    () => placeRegions({ live, regions, anchor: applied ? "after" : "before" }),
+    [live, regions, applied]
+  );
+  const drift = actionable && placed.drifted.length > 0;
+  return (
+    <div data-document-inline="" className="flex min-w-0 flex-col gap-4">
+      {drift && (
+        <p
+          data-drift-mark=""
+          className="flex items-center gap-1.5 text-[12.5px] font-medium text-warning"
+        >
+          <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
+          {t("frame.drift")}
+        </p>
+      )}
+      <TextDiff change={placed.whole} />
+      {!applied &&
+        placed.drifted.map((region) => (
+          <div
+            key={region.key}
+            data-region-drift={region.key}
+            className="flex min-w-0 flex-col gap-2"
+          >
+            {actionable && (
+              <p className="flex items-center gap-1.5 text-[12.5px] text-warning">
+                <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                {t("doc.driftedRegion")}
+              </p>
+            )}
+            <TextDiff change={region} title={region.title} />
+          </div>
+        ))}
+      {!applied &&
+        placed.apart.map((region) => (
+          <TextDiff key={region.key} change={region} title={region.title} />
+        ))}
+    </div>
+  );
 }
 
 /**

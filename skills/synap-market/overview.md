@@ -95,13 +95,14 @@ not the marketplace. Publish it as a package.
    template to a random file and call it "published," and don't stand up a
    local list of "known templates" — search the real catalog every time.
 
-## The four things this skill teaches
+## The five things this skill teaches
 
 | Task                                                      | Doc                         |
 | --------------------------------------------------------- | --------------------------- |
 | Search/browse/fetch a package (any kind)                  | `discover-and-fetch.md`     |
 | Install a package into a pod                              | `install.md`                |
 | Author a new template and publish it (the ONE write door) | `author-and-publish.md`     |
+| Connect a capability to a service (API key, OAuth, MCP)   | `connect-a-capability.md`   |
 | Governance rules + the one-catalog principle              | `governance-and-catalog.md` |
 
 ## Package kinds

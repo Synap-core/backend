@@ -617,6 +617,56 @@ export async function leaseHostJob(
   };
 }
 
+/** How often a held-open lease looks again without a wake-up (another process queued the job). */
+export const HOST_LEASE_WAIT_TICK_MS = 1_000;
+
+/** Is a job leasable by this computer now? One cheap read, no write. */
+async function hasLeasableJob(runner: HostRunner): Promise<boolean> {
+  const [row] = await db
+    .select({ id: hostJobs.id })
+    .from(hostJobs)
+    .where(and(onThisComputer(runner), leasable(), verbReady()))
+    .limit(1);
+  return !!row;
+}
+
+/**
+ * A lease held open (a long poll, Libraries P3): the next job, or null after
+ * `waitSeconds` with nothing queued. The first lease is the plain one
+ * (`leaseHostJob`, with its records and its settling); while it waits, a job
+ * queued for this computer in this process wakes it at once
+ * (`signalHostJobQueued`), and a cheap read every
+ * {@link HOST_LEASE_WAIT_TICK_MS} sees one queued anywhere else. Only a read
+ * that finds a job leases again. Ends early, with null, when the caller goes
+ * away (`signal`).
+ */
+export async function leaseHostJobWaiting(
+  runner: HostRunner,
+  seen: { os?: string; arch?: string } = {},
+  waitSeconds = 0,
+  signal?: AbortSignal
+): Promise<LeasedHostJob | null> {
+  const first = await leaseHostJob(runner, seen);
+  if (first || waitSeconds <= 0) return first;
+  const { waitForHostJobQueued } = await import("./host-job-signals.js");
+  const deadline = Date.now() + waitSeconds * 1000;
+  while (!signal?.aborted) {
+    const left = deadline - Date.now();
+    if (left <= 0) return null;
+    await waitForHostJobQueued(
+      runner.machineUserId,
+      Math.min(left, HOST_LEASE_WAIT_TICK_MS),
+      signal
+    );
+    if (signal?.aborted) return null;
+    if (!(await hasLeasableJob(runner))) continue;
+    // Another runner of the same computer may take it first: then wait on.
+    const job = await leaseHostJob(runner, seen);
+    if (job) return job;
+  }
+  return null;
+}
+
 // ── Leaser acts ─────────────────────────────────────────────────────────────
 
 async function refusalFor(
@@ -898,6 +948,10 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
     .where(holdsLease(input.jobId, input.leaseId, input.runner))
     .returning();
   if (!job) return refusalFor(input.jobId, input.runner);
+  // A caller waiting for this job's answer (a read recipe, `awaitHostVerbRun`)
+  // reads it once the job is closed below. A hint only: the waiter re-reads
+  // the row, and also looks on its own tick.
+  const { signalHostJobFinished } = await import("./host-job-signals.js");
 
   // What the runner observed lands whatever the verdict: a failed verify is
   // what the reconciler repairs from.
@@ -983,9 +1037,13 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
       .from(users)
       .where(eq(users.id, job.machineUserId))
       .limit(1);
+    // Closed and its files named: a waiting read has its answer now, before
+    // the room hears it.
+    signalHostJobFinished(job.id);
     await noticeVerbFinished(closed, computer?.name ?? null, files);
     return { ok: true, job: closed, installationStatus };
   }
+  signalHostJobFinished(job.id);
   return { ok: true, job, installationStatus };
 }
 

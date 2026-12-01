@@ -27,6 +27,7 @@ import {
   CELL_FRAME_SANDBOX,
   createCellBridgeHost,
   frameNetworkCodeRefusal,
+  resetFrameChannel,
   type CellBridgeEventLike,
   type CellBridgeTarget,
   type SurfaceContext,
@@ -36,6 +37,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -106,6 +108,7 @@ export function SandboxedFrame({
   frameRef,
   onLoad,
   fill = false,
+  reads,
 }: {
   srcDoc: string;
   title: string;
@@ -113,11 +116,18 @@ export function SandboxedFrame({
   onLoad?: () => void;
   /** Fill its box (the page shown full size) instead of the inline height. */
   fill?: boolean;
+  /**
+   * What the frame's reads are answered as (`document:<id>`, `cell:<key>`),
+   * or `none` when nothing answers them: a mark on the element, so a page
+   * that runs live and a preview that reads nothing can be told apart.
+   */
+  reads?: string;
 }) {
   return (
     <iframe
       ref={frameRef}
       title={title}
+      data-frame-reads={reads}
       srcDoc={srcDoc}
       sandbox={CELL_FRAME_SANDBOX}
       allow=""
@@ -244,6 +254,14 @@ export function HtmlFrame({
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
   const waiting = context.state === "loading";
+  // A new srcdoc replaces the document in this same iframe: forget the old
+  // document's reply port (it dies with it) in the commit that sets the new
+  // one, before the new document can say hello, so no answer is posted down
+  // a dead port and the new document's hello is the one that is kept.
+  useLayoutEffect(() => {
+    const frame = frameRef.current?.contentWindow;
+    if (frame) resetFrameChannel(frame);
+  }, [srcDoc]);
   useEffect(() => {
     loads.current = 0;
   }, [srcDoc, waiting]);
@@ -255,6 +273,11 @@ export function HtmlFrame({
       ? surface.typeKey
       : surface.id
     : null;
+  // The door every read of this frame goes to, as a mark on the frame.
+  const reads =
+    bridge && surfaceKind && surfaceKey
+      ? `${surfaceKind}:${surfaceKey}`
+      : "none";
   useEffect(() => {
     if (!bridge || left || refusal) return;
     const readAs: FrameSurface | null =
@@ -340,6 +363,7 @@ export function HtmlFrame({
         title={title}
         srcDoc={srcDoc}
         fill={fullSize?.isFull}
+        reads={reads}
         onLoad={() => {
           // The srcdoc's own load is the first; any later one is the frame
           // leaving for another address.

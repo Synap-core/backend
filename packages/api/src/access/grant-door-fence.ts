@@ -275,7 +275,9 @@ const GET_CHANNEL = READS("channel");
  * documents; `find-objects.ts`) AND the key's grant row by row
  * (`grantReadPredicate`; guarded by
  * `services/capabilities/__tests__/find-objects.grants.pglite.test.ts`),
- * except skills, which have no read subject yet (as LOAD_SKILL). The spaces
+ * except skills, which have no read subject yet (as LOAD_SKILL). The
+ * libraries catalog (`services/libraries/discover.ts`) ANDs the key's grant on
+ * entities and on the Personal library's documents the same way. The spaces
  * catalog reads the person's member spaces (name, purpose, kinds), which no
  * subject here names (`/workspaces` declares entity, project, proposal). A key
  * pinned to a space, project or object never passes it.
@@ -1041,6 +1043,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // space holds, so it is a PERSON door: the app asks for `agent.read` and the
   // person ticks it. `agent` is the subject `agent_configs` reads under.
   [/^\/agent-users\/?$/, PERSON("agent")],
+  // The personalities Synap AI can wear on a chat turn (0471, design
+  // 880e6ec7): the pod-wide ones and the person's own (registry rule on
+  // `personalities`). The person's roster, which no space holds: a PERSON door
+  // on `agent`, the subject `personalities` reads under (grant-read.ts).
+  [/^\/personalities(?:\/[^/]+)?\/?$/, PERSON("agent")],
   // What is installed on the person's computers (installations, 0409). The
   // ROUTE bounds it (`rest/installations.ts`), as the waker poll below: a
   // key whose grant reads `installation` (`installationsReadableByGrant`,
@@ -1577,6 +1584,13 @@ export const MCP_READ_TOOL_DOORS: Readonly<Record<string, FencedReadDoor>> = {
   synap_orient: ORIENT,
   // Same door as `GET /find` (FIND).
   synap_find: FIND,
+  // Search INSIDE a library (`services/libraries/search.ts`): the library
+  // entity and its `library` facet, the items `part_of` it (entities and
+  // relations), and the Personal library's kept documents. Its reads AND the
+  // key's grant on entities and documents, but the facet lens and the recall
+  // index are read beside the seams, so it declares what it reads (an
+  // aggregate door, as synap_get_entity).
+  synap_search_library: READS("entity", "relation", "facet", "document"),
   synap_get_entity: READS("entity", "relation", "facet", "document"),
   synap_get_graph: READS(
     "entity",

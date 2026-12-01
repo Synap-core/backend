@@ -656,6 +656,41 @@ describe("AI available again (until.moves = ai:available)", () => {
     // A dated retry is retried by the sweep, not by an AI wake.
     expect(h.sent).toEqual([]);
   });
+
+  it("a run held because its AI turn was refused (ref ai, run-turn-end) resumes when its date comes and hands the follow-up its wake; it is never graded as a check gate", async () => {
+    const regraded: string[] = [];
+    registerAiHeldGateRegrader(async (held) => {
+      regraded.push(held.sessionId);
+      return "held";
+    });
+    h.latest = null;
+    h.followUps.length = 0;
+    const id = await session();
+    await setSessionStatus(db, {
+      sessionId: id,
+      from: "active",
+      to: "paused",
+      actor: { kind: "system", userId: "u1" },
+      hold: {
+        on: "external",
+        ref: "ai",
+        reason: "AI is having trouble",
+        until: { date: at(60_000) },
+        wake: true,
+      },
+    });
+    await handleHoldResume({}, new Date(Date.now() + 120_000));
+    expect(regraded).not.toContain(id);
+    expect(await statusOf("focus_sessions", id)).toBe("active");
+    expect(h.followUps).toContainEqual(
+      expect.objectContaining({
+        subjectType: "focus_session",
+        subjectId: id,
+        to: "active",
+        hold: expect.objectContaining({ ref: "ai", wake: true }),
+      })
+    );
+  });
 });
 
 describe("a wait on the person (until.moves = answer: / proposal:)", () => {

@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * A session update drawn as what it changes (`session-update-model.ts`): the
- * step, the outputs marked done or withdrawn, the outputs and criteria added,
- * rewritten or dropped. On the page's own surface (no box: page-grammar §8),
+ * A session update drawn as what it changes (`sessionUpdateView`, the shared
+ * reading in `@synap-core/types/proposals/readings`): the step, the outputs
+ * marked done or withdrawn, the outputs and criteria added, rewritten or
+ * dropped. On the page's own surface (no box: page-grammar §8),
  * one line per change, each change a MARK (+ added, ✎ rewritten, − dropped),
  * never a word to read first (ui-composition §1).
  */
@@ -17,7 +18,7 @@ import { proposalPageT } from "./copy";
 import type {
   SessionCriterionRow,
   SessionUpdateView as View,
-} from "./session-update-model";
+} from "@synap-core/types/proposals/readings";
 
 const CHANGE_MARK: Record<
   SessionCriterionRow["change"],

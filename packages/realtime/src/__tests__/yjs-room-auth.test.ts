@@ -32,7 +32,11 @@
  *     connection; `/presence` never takes a ticket. The ticket store is a
  *     table here with the store's rules (claim: this document, unclaimed,
  *     unexpired); the store itself runs on PGlite in
- *     `packages/database/src/realtime-room-tickets.pglite.test.ts`.
+ *     `packages/database/src/realtime-room-tickets.pglite.test.ts`. A signed-in
+ *     session's ticket (0470, no connection key) opens its one room the same
+ *     way, is tracked by its Kratos session, and the real sweep drops its
+ *     socket once its person loses access to the pod; a ticket with neither
+ *     holder is refused.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -87,11 +91,16 @@ const mocks = vi.hoisted(() => ({
       userId: string;
       documentId: string;
       access: "read" | "edit";
-      apiKeyId: string;
+      /** null: a signed-in session's ticket (0470). */
+      apiKeyId: string | null;
+      /** A session's ticket (0470): the Kratos session it is bound to. */
+      kratosSessionId?: string | null;
       expiresAt: number;
       consumed: boolean;
     }
   >(),
+  /** Who still holds access to the pod (the session sweep's question). */
+  podAccess: new Set<string>(),
 }));
 
 vi.mock("@synap/api/document-access", () => ({
@@ -161,9 +170,34 @@ vi.mock("@synap/database/realtime-room-tickets", () => {
       const t = live(raw);
       if (!t || t.documentId !== documentId) return null;
       t.consumed = true;
-      return { userId: t.userId, access: t.access, apiKeyId: t.apiKeyId };
+      return {
+        userId: t.userId,
+        access: t.access,
+        apiKeyId: t.apiKeyId,
+        kratosSessionId: t.kratosSessionId ?? null,
+        sessionExpiresAt: null,
+      };
     },
     liveTicketConnections: async () => new Set<string>(),
+    // The store's rule (expiry, then the person's pod access), the access
+    // read being this table.
+    liveSessionTickets: async (
+      _db: unknown,
+      holders: Array<{
+        sessionId: string;
+        userId: string;
+        expiresAt: Date | null;
+      }>
+    ) =>
+      new Set(
+        holders
+          .filter(
+            (h) =>
+              (!h.expiresAt || h.expiresAt.getTime() > Date.now()) &&
+              mocks.podAccess.has(h.userId)
+          )
+          .map((h) => h.sessionId)
+      ),
   };
 });
 
@@ -425,7 +459,8 @@ function ticket(
     userId: string;
     documentId: string;
     access: "read" | "edit";
-    apiKeyId: string;
+    apiKeyId: string | null;
+    kratosSessionId: string | null;
     expiresAt: number;
   }> = {}
 ): string {
@@ -560,6 +595,89 @@ describe("a pod app's room ticket opens one room, once", () => {
     const r = await verifyHandshakeUser({ userId: EDITOR, token: ticket() });
     expect(r.ok).toBe(false);
     expect(mocks.byToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("a signed-in session's room ticket (0470) opens one room, once", () => {
+  const session = (over: Parameters<typeof ticket>[0] = {}) =>
+    ticket({ apiKeyId: null, kratosSessionId: "ks-editor", ...over });
+
+  it("an editor's session ticket opens its document's room as edit, bound to its session", async () => {
+    await sweepTicketSockets(async () => new Set());
+    const r = await connect(DOC, { userId: EDITOR, token: session() });
+    expect(r.err).toBeUndefined();
+    expect(r.data.yjsAccess).toBe("edit");
+    expect(mocks.byToken).not.toHaveBeenCalled();
+    // Tracked by its Kratos session, not by a key.
+    expect(trackedTicketConnections()).toEqual(["session:ks-editor"]);
+  });
+
+  it("its socket is dropped once its person loses access to the pod", async () => {
+    await sweepTicketSockets(async () => new Set());
+    mocks.podAccess = new Set([EDITOR]);
+    await connect(DOC, {
+      userId: EDITOR,
+      token: session({ kratosSessionId: "ks-removed" }),
+    });
+    const socket = lastSocket!;
+    // CONTROL: while the person holds access, the real sweep keeps it.
+    await sweepTicketSockets();
+    expect(socket.disconnect).not.toHaveBeenCalled();
+    expect(trackedTicketConnections()).toContain("session:ks-removed");
+    // Removed from the pod: the next sweep drops it.
+    mocks.podAccess = new Set();
+    await expect(sweepTicketSockets()).resolves.toEqual(["session:ks-removed"]);
+    expect(socket.disconnect).toHaveBeenCalledWith(true);
+    expect(trackedTicketConnections()).not.toContain("session:ks-removed");
+  });
+
+  it("a ticket with neither a key nor a session is refused (fail closed)", async () => {
+    const r = await connect(DOC, {
+      userId: EDITOR,
+      token: ticket({ apiKeyId: null, kratosSessionId: null }),
+    });
+    expect(r.err).toBeInstanceOf(Error);
+    expect(r.data.yjsAccess).toBeUndefined();
+  });
+
+  it("refuses it for ANOTHER document, and once used", async () => {
+    const other = await connect(DOC, {
+      userId: EDITOR,
+      token: session({ documentId: DOC_POD }),
+    });
+    expect(other.err).toBeInstanceOf(Error);
+    const raw = session();
+    expect((await connect(DOC, { userId: EDITOR, token: raw })).err).toBe(
+      undefined
+    );
+    const again = await connect(DOC, { userId: EDITOR, token: raw });
+    expect(again.err).toBeInstanceOf(Error);
+    expect(again.data.yjsAccess).toBeUndefined();
+  });
+
+  it("refuses an expired one", async () => {
+    const r = await connect(DOC, {
+      userId: EDITOR,
+      token: session({ expiresAt: Date.now() - 1 }),
+    });
+    expect(r.err).toBeInstanceOf(Error);
+  });
+
+  it("a reader's edit ticket stays read-only (the floor lowers it)", async () => {
+    const r = await connect(DOC, {
+      userId: READER,
+      token: session({ userId: READER }),
+    });
+    expect(r.err).toBeUndefined();
+    expect(r.data.yjsAccess).toBe("read");
+  });
+
+  it("refuses a person the floor does not admit", async () => {
+    const r = await connect(DOC, {
+      userId: STRANGER,
+      token: session({ userId: STRANGER }),
+    });
+    expect(r.err).toBeInstanceOf(Error);
   });
 });
 

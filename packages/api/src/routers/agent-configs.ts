@@ -9,11 +9,33 @@
  */
 
 import { z } from "zod";
-import { router, workspaceProcedure, podProcedure } from "../trpc.js";
+import {
+  router,
+  workspaceProcedure,
+  podProcedure,
+  podAdminProcedure,
+} from "../trpc.js";
 import { TRPCError } from "@trpc/server";
-import { db, eq, and } from "@synap/database";
-import { agentConfigs } from "@synap/database/schema";
+import {
+  db,
+  eq,
+  and,
+  inArray,
+  ANY_AGENT_TYPE,
+  clearAgentChoiceModel,
+  clearModelOverride,
+  listModelOverrides,
+  setModelOverride,
+} from "@synap/database";
+import { agentConfigs, users, workspaces } from "@synap/database/schema";
 import { requireUserId } from "../utils/user-scoped.js";
+import { listEnabledModels } from "../services/chat-turns/enabled-models.js";
+
+/** A space or a person whose AI runs on a chosen model. */
+const ModelOverrideTargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("space"), workspaceId: z.string().uuid() }),
+  z.object({ kind: z.literal("person"), userId: z.string().min(1) }),
+]);
 
 const AgentConfigInputSchema = z.object({
   promptAppend: z.string().nullable().optional(),
@@ -78,7 +100,14 @@ export const agentConfigsRouter = router({
   upsert: workspaceProcedure
     .input(
       z.object({
-        agentType: z.string().min(1),
+        // `*` names the pod admin model overrides (utils/model-overrides.ts),
+        // written only through their own doors below.
+        agentType: z
+          .string()
+          .min(1)
+          .refine((t) => t !== ANY_AGENT_TYPE, {
+            message: "agentType '*' is reserved for model overrides",
+          }),
         /** When set, creates the config for this agent user instead of the caller.
          *  The target must be an agent-type user in the same workspace. */
         targetUserId: z.string().optional(),
@@ -181,5 +210,133 @@ export const agentConfigsRouter = router({
         );
 
       return { success: true };
+    }),
+
+  // ── Model overrides (pod admin, Intelligence › Models › Overrides) ──────
+  // Which model a space's AI, or one person's AI, runs on: person > space >
+  // pod default, applied on every turn by `loadAgentTurnOverrides`. The
+  // pod admin's own write (podAdminProcedure), like the providers it picks from.
+
+  /** Every stored model override, with the names of the spaces and people. */
+  modelOverrides: podAdminProcedure.query(async () => {
+    const stored = await listModelOverrides();
+    const wsIds = [
+      ...new Set([
+        ...stored.spaces.map((s) => s.workspaceId),
+        ...stored.agentChoices.map((a) => a.workspaceId),
+      ]),
+    ];
+    const userIds = [
+      ...new Set([
+        ...stored.people.map((p) => p.userId),
+        ...stored.agentChoices.map((a) => a.userId),
+      ]),
+    ];
+    const [wsRows, userRows] = await Promise.all([
+      wsIds.length
+        ? db
+            .select({ id: workspaces.id, name: workspaces.name })
+            .from(workspaces)
+            .where(inArray(workspaces.id, wsIds))
+        : Promise.resolve([]),
+      userIds.length
+        ? db
+            .select({ id: users.id, name: users.name, email: users.email })
+            .from(users)
+            .where(inArray(users.id, userIds))
+        : Promise.resolve([]),
+    ]);
+    const spaceName = new Map(wsRows.map((w) => [w.id, w.name]));
+    const person = new Map(userRows.map((u) => [u.id, u]));
+    const personName = (id: string) => {
+      const u = person.get(id);
+      return u ? u.name || u.email : null;
+    };
+    return {
+      spaces: stored.spaces.map((s) => ({
+        ...s,
+        spaceName: spaceName.get(s.workspaceId) ?? null,
+      })),
+      people: stored.people.map((p) => ({
+        ...p,
+        personName: personName(p.userId),
+        email: person.get(p.userId)?.email ?? null,
+      })),
+      agentChoices: stored.agentChoices.map((a) => ({
+        ...a,
+        personName: personName(a.userId),
+        spaceName: spaceName.get(a.workspaceId) ?? null,
+      })),
+    };
+  }),
+
+  /** Set the model a space's AI, or one person's AI, runs on. */
+  setModelOverride: podAdminProcedure
+    .input(
+      z.object({
+        target: ModelOverrideTargetSchema,
+        modelId: z.string().min(1),
+      })
+    )
+    .mutation(async ({ input }) => {
+      const enabled = await listEnabledModels();
+      if (!enabled.some((m) => m.id === input.modelId)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This model is not offered by a provider that is on: choose one from the models apps can choose",
+        });
+      }
+      const { target } = input;
+      if (target.kind === "space") {
+        const ws = await db.query.workspaces.findFirst({
+          where: eq(workspaces.id, target.workspaceId),
+          columns: { id: true },
+        });
+        if (!ws) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "No such space" });
+        }
+      } else {
+        const u = await db.query.users.findFirst({
+          where: eq(users.id, target.userId),
+          columns: { id: true, userType: true },
+        });
+        if (!u || u.userType !== "human") {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "No such person on this pod",
+          });
+        }
+      }
+      await setModelOverride(target, input.modelId);
+      return { target, modelId: input.modelId };
+    }),
+
+  /** Remove a space's or a person's model override (back to the next level). */
+  clearModelOverride: podAdminProcedure
+    .input(z.object({ target: ModelOverrideTargetSchema }))
+    .mutation(async ({ input }) => {
+      const removed = await clearModelOverride(input.target);
+      if (removed === 0) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "No model override to remove",
+        });
+      }
+      return { removed };
+    }),
+
+  /** Clear the model of an older per-agent choice, keeping its other settings. */
+  clearAgentChoiceModel: podAdminProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(async ({ input }) => {
+      const cleared = await clearAgentChoiceModel(input.id);
+      if (cleared === 0) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "No such per-agent model choice",
+        });
+      }
+      return { cleared };
     }),
 });

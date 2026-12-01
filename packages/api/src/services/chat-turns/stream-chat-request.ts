@@ -38,6 +38,7 @@ import { resolveChatTarget } from "../../utils/resolve-chat-target.js";
 import { ensurePersonalAgentUser } from "../../utils/personal-agent-user.js";
 import { synapAiGate } from "../synap-ai-ceiling.js";
 import { listEnabledModels } from "./enabled-models.js";
+import { resolveTurnPersonalityForDoor } from "../personalities/personalities.js";
 
 const logger = createLogger({ module: "external-chat" });
 
@@ -53,6 +54,13 @@ export const streamBodySchema = z.object({
    * `GET /ai-providers/available` lists them). Pins the model for this turn only.
    */
   model: z.string().min(1).max(300).optional(),
+  /**
+   * The personality Synap AI wears on this turn, by slug (`GET
+   * /api/hub/personalities`). Unset: the channel's, else the space's, else
+   * none. A slug the person cannot wear is refused (400) before a turn is
+   * reserved.
+   */
+  personality: z.string().trim().min(1).max(100).optional(),
 });
 
 export interface ChatStreamTarget {
@@ -162,8 +170,17 @@ export async function handleChatStream<E extends Env>(
   // BEFORE a turn is reserved, so a refusal leaves no turn row. The request's `agentOverrides` REPLACES what the IS would
   // read itself, so the person's other overrides ride along and only `modelOverride` is set; a failed read is never sent
   // as "no overrides" (`agentOverridesForTurn` → undefined): the turn is refused rather than run on a wrong config.
+  // With no `model`, the stored overrides ride as they are (model: person > space > pod default); a failed read is then
+  // omitted and the turn runs, as on every other turn path.
+  const agentType = input.agentType ?? "meta";
   let turnOverrides: Awaited<ReturnType<typeof agentOverridesForTurn>>;
-  if (input.model) {
+  if (!input.model) {
+    turnOverrides = await agentOverridesForTurn({
+      userId,
+      workspaceId: resolvedWorkspaceId,
+      agentType,
+    });
+  } else {
     let enabled: Awaited<ReturnType<typeof listEnabledModels>>;
     try {
       enabled = await listEnabledModels();
@@ -186,11 +203,30 @@ export async function handleChatStream<E extends Env>(
     turnOverrides = await agentOverridesForTurn({
       userId,
       workspaceId: resolvedWorkspaceId,
-      agentType: input.agentType ?? "meta",
+      agentType,
     });
     if (turnOverrides === undefined) {
       return c.json({ error: "Could not read this agent's settings" }, 503);
     }
+  }
+
+  // The personality the turn wears (pick › channel › space › none), read
+  // BEFORE a turn is reserved: a refused pick leaves no turn row.
+  const personality = await resolveTurnPersonalityForDoor(
+    {
+      userId,
+      pick: input.personality,
+      channelId: resolvedChannelId,
+      workspaceId: resolvedWorkspaceId,
+    },
+    (err) =>
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Failed to read the turn's personality"
+      )
+  );
+  if (!personality.ok) {
+    return c.json({ error: personality.error }, personality.status);
   }
 
   // ── Step 3: Reserve durable chat_turn ────────────────────────────────────
@@ -383,7 +419,7 @@ export async function handleChatStream<E extends Env>(
     userId,
     agentUserId: actingAgentUserId,
     workspaceId: resolvedWorkspaceId,
-    agentType: input.agentType ?? "meta",
+    agentType,
     ...getPodCallback(),
     stream: true,
     ...(input.model
@@ -398,6 +434,11 @@ export async function handleChatStream<E extends Env>(
             modelOverride: input.model,
           },
         }
+      : turnOverrides !== undefined
+        ? { agentOverrides: turnOverrides }
+        : {}),
+    ...(personality.personality
+      ? { personality: personality.personality }
       : {}),
   };
 

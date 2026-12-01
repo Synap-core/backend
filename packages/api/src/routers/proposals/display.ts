@@ -100,6 +100,11 @@ import type {
   ProposalWaits,
 } from "@synap-core/types/proposals/fate";
 import { isSessionStartChange } from "@synap-core/types/proposals/intent";
+import {
+  isCaptureGraph,
+  proposalHeading,
+  readingKindOf,
+} from "@synap-core/types/proposals/readings";
 import { revertableForRow } from "./revert.js";
 import {
   capabilityRunEntityId,
@@ -1775,9 +1780,6 @@ export async function enrichProposalsForDisplay(
     const approverName = approverRow
       ? displayNameForUser(approverRow)
       : undefined;
-    // The ONE proposal display name — shared with the object graph's "came
-    // from" rows (`graph-service`), so a lineage row and this proposal's own
-    // row can never name the same decision two ways.
     // A session-start run's subjects, resolved under THIS proposal's lens —
     // named in the title (the session's own name) and drawn as doors.
     const subjects = isPlaybookSessionStartProposal(row)
@@ -1793,14 +1795,6 @@ export async function enrichProposalsForDisplay(
               : null,
           }))
       : undefined;
-    const summary = proposalDisplaySummary({
-      proposalType: row.proposalType,
-      request,
-      targetName,
-      profileSlug,
-      runSubjectNames: subjects?.map((subject) => subject.name ?? undefined),
-    });
-
     // MF2: bind the workspace-scoped resolver to THIS proposal's workspace lens
     // so an endpoint/facet in another workspace can never leak its title/props.
     const resolveEntityTitleScoped = (entityId: string): string | undefined =>
@@ -2016,6 +2010,75 @@ export async function enrichProposalsForDisplay(
       if (scoped.size > 0) existingRolesByEntityId = scoped;
     }
 
+    // The review first: the ONE title reader (`proposalDisplaySummary` →
+    // `proposalHeading`) reads the SAME projection the client draws — a
+    // capture's `graph`, a tool run's `toolRun` — plus the row's move and
+    // refs, so this row's title and pod admin's page cannot differ.
+    const review = buildProposalReviewModel({
+      row,
+      request: {
+        ...request,
+        data: enrichedData,
+        targetName,
+        reasoning,
+      },
+      authorName,
+      targetName,
+      current: reviewCurrent,
+      removal: isDeleteProposal(row, request)
+        ? buildProposalRemoval({
+            row,
+            name: targetName,
+            profileSlug,
+            entity: row.targetType === "entity" ? entityMeta : undefined,
+            relationCount: relationCountByEntityId.get(row.targetId),
+            roleSlugs:
+              row.targetType === "entity"
+                ? (roleFacetsByEntityId.get(row.targetId) ?? [])
+                    .filter((f) =>
+                      isFacetVisibleForLens(
+                        f,
+                        row.workspaceId,
+                        userId,
+                        viewerSharedRoleIds
+                      )
+                    )
+                    .map((f) => f.profileSlug)
+                : undefined,
+          })
+        : undefined,
+      resolveEntityTitle: resolveEntityTitleScoped,
+      existingRolesByEntityId,
+      ...skillUpdateReads(row, skillTargetById),
+      ...playbookUpdateReads(row, playbookTargetById),
+      ...(isLiveProposalStatus(row.status)
+        ? { stepSkills: stepSkillsFor(row.workspaceId) }
+        : {}),
+      turnsOn: turnsOnById.get(row.id),
+      toolRun: toolRunById.get(row.id),
+      events: request.correlationId
+        ? (traceByCorrelationId.get(request.correlationId) ?? [])
+        : [],
+    });
+    // The ONE proposal display name — shared with the object graph's "came
+    // from" rows (`graph-service`), so a lineage row and this proposal's own
+    // row can never name the same decision two ways.
+    const summary = proposalDisplaySummary({
+      proposalType: row.proposalType,
+      request,
+      targetName,
+      profileSlug,
+      runSubjectNames: subjects?.map((subject) => subject.name ?? undefined),
+      reading: {
+        targetId: row.targetId,
+        data: row.data,
+        review,
+        statusMove: statusMoveByRow[idx],
+        objectRefs: objectRefsByRow[idx],
+        agentActorName,
+      },
+    });
+
     return {
       // AGENT-ONLY FAILURE FIELDS are stripped here: `{...row}` spreads the
       // whole `data` JSONB, and `data.failure.detail` is the redacted RAW
@@ -2129,53 +2192,9 @@ export async function enrichProposalsForDisplay(
         summary,
         reasoning,
       },
-      review: buildProposalReviewModel({
-        row,
-        request: {
-          ...request,
-          data: enrichedData,
-          targetName,
-          summary,
-          reasoning,
-        },
-        authorName,
-        targetName,
-        current: reviewCurrent,
-        removal: isDeleteProposal(row, request)
-          ? buildProposalRemoval({
-              row,
-              name: targetName,
-              profileSlug,
-              entity: row.targetType === "entity" ? entityMeta : undefined,
-              relationCount: relationCountByEntityId.get(row.targetId),
-              roleSlugs:
-                row.targetType === "entity"
-                  ? (roleFacetsByEntityId.get(row.targetId) ?? [])
-                      .filter((f) =>
-                        isFacetVisibleForLens(
-                          f,
-                          row.workspaceId,
-                          userId,
-                          viewerSharedRoleIds
-                        )
-                      )
-                      .map((f) => f.profileSlug)
-                  : undefined,
-            })
-          : undefined,
-        resolveEntityTitle: resolveEntityTitleScoped,
-        existingRolesByEntityId,
-        ...skillUpdateReads(row, skillTargetById),
-        ...playbookUpdateReads(row, playbookTargetById),
-        ...(isLiveProposalStatus(row.status)
-          ? { stepSkills: stepSkillsFor(row.workspaceId) }
-          : {}),
-        turnsOn: turnsOnById.get(row.id),
-        toolRun: toolRunById.get(row.id),
-        events: request.correlationId
-          ? (traceByCorrelationId.get(request.correlationId) ?? [])
-          : [],
-      }),
+      // The review's summary IS the display name (`summary` above), never
+      // its own fallback.
+      review: { ...review, summary },
     };
   });
 }
@@ -3355,12 +3374,50 @@ export function proposalDisplaySummary(params: {
   /** A session-start run's subject names, as resolved by the caller (payload
    * order; `undefined` where the viewer may not read one). */
   runSubjectNames?: ReadonlyArray<string | undefined>;
+  /**
+   * What the pod projected on the row, handed to the ONE title reader
+   * (`proposalHeading`) as its inputs: the review (a capture's `graph`, a
+   * tool run's `toolRun`), the lifecycle move, the resolved refs, the agent's
+   * name and the stored envelope. A caller with none of them still gets the
+   * readings the payload alone carries (a deploy, a ship verb, an app's ask,
+   * held writes).
+   */
+  reading?: {
+    targetId?: string | null;
+    data?: unknown;
+    review?: unknown;
+    statusMove?: unknown;
+    objectRefs?: unknown;
+    agentActorName?: string | null;
+  };
 }): string {
-  const { proposalType, request, targetName, profileSlug } = params;
+  const { proposalType, request, targetName, profileSlug, reading } = params;
   const payload =
     request.data && typeof request.data === "object"
       ? (request.data as Record<string, unknown>)
       : undefined;
+  // ONE title (plan 3.1, wave 2): a type the shared reader reads (a capture's
+  // "Save 3 decisions", a lifecycle move, a deploy, a ship verb, a tool run,
+  // an app's ask, held writes) is titled by it, exactly as pod admin's page,
+  // History and the needs-you row say it. The reader gets the agent's STORED
+  // summary (a capture keeps it when it names what is saved), never this
+  // door's output. Only a type it reads generically falls to the arms below.
+  const read = proposalHeading(
+    {
+      targetType: request.targetType,
+      targetId: reading?.targetId ?? null,
+      targetName: targetName ?? null,
+      objectRefs: reading?.objectRefs,
+      proposalType,
+      agentActorName: reading?.agentActorName ?? null,
+      review: reading?.review,
+      statusMove: reading?.statusMove,
+      data: reading?.data,
+      request: { data: request.data, summary: request.summary ?? null },
+    },
+    request.data
+  );
+  if (!read.generic) return read.heading;
   // A run on a playbook STARTS A SESSION: it is named by the session it
   // creates — the same derivation the pod names that session with on
   // approval (`buildRunSessionName`). Outranks any stored summary: the rule's
@@ -3415,6 +3472,32 @@ export function proposalDisplaySummary(params: {
     )
     ? storedSummary
     : derivedSummary;
+}
+
+/**
+ * The review projection the title reader needs, for a caller that does not
+ * build the whole review model (the needs-you clusters, the object graph's
+ * names): a capture's records (`buildProposalGraph`, no name resolvers: a
+ * record the graph only links to is not counted, so its title is not read).
+ * Built only for a graph a capture filed (`isCaptureGraph`, the reader's own
+ * check) whose ops are all records and links, the graph the
+ * capture reading accepts (`captureView`); any other row (the same type filed
+ * by "propose app from playbook") gets none and reads generic, as a row
+ * arriving with no projection does.
+ */
+export function proposalTitleReview(row: {
+  proposalType: string;
+  targetType: string;
+  data: unknown;
+}): { graph: ProposalReviewGraph } | undefined {
+  if (readingKindOf(row) !== "capture") return undefined;
+  const data = row.data as StoredProposalData | null | undefined;
+  if (!isCompositeProposalData(data)) return undefined;
+  if (!isCaptureGraph(undefined, data)) return undefined;
+  const recordsOnly = data.operations.every(
+    (op) => op.op === "create_entity" || op.op === "create_relation"
+  );
+  return recordsOnly ? { graph: buildProposalGraph(data) } : undefined;
 }
 
 /** An `installation/request` names the capability and the computer. */

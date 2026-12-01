@@ -98,6 +98,16 @@ import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred
 import { DocumentChanges } from "../../_lib/object/content/document-changes";
 import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
+import { DecidedLine, ProposedFrame } from "./ProposedFrame";
+import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
+import {
+  decidedLineOf,
+  frameStateOf,
+  landedDocumentOf,
+  recordTextLayer,
+  type DocumentLayerOp,
+} from "./document-layer-model";
+import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
 import { AlwaysApproveMenu, RejectNeverMenu } from "./AlwaysApproveMenu";
 import { ApproveConfirm, approvePressAct } from "./ApproveConfirm";
@@ -143,11 +153,14 @@ import {
   type GraphItemKey,
 } from "./composite-parts-model";
 import { recordGroups } from "./record-groups";
-import { proposalHeading } from "./proposal-heading";
+import { dutyRequestRecord } from "./duty-request-model";
 import {
+  MOVE_SAYS_REASON,
+  SESSION_UPDATE_KEYS,
   proposalProfileSlug,
   proposalSubjectKind,
-} from "./proposal-subject-kind";
+  readProposal,
+} from "@synap-core/types/proposals/readings";
 import {
   graphRecords,
   proposedEntityMedia,
@@ -159,6 +172,7 @@ import {
   type ResolvedRef,
 } from "./proposal-record-model";
 import {
+  landedEntityOf,
   landedOnlySubject,
   reasonMark,
   reviewReadsWide,
@@ -170,12 +184,6 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { SessionUpdateView } from "./SessionUpdateView";
-import {
-  SESSION_UPDATE_KEYS,
-  sessionUpdateView,
-  type SessionName,
-} from "./session-update-model";
-import { MOVE_SAYS_REASON, statusMoveView } from "./status-move-model";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
@@ -197,16 +205,16 @@ import {
 } from "./use-proposal-decision";
 import { useRecordDefinitions } from "./use-record-definitions";
 import { RunResult, ToolRunArguments } from "./ToolRunArguments";
+import { changedDrafts, toolRunArguments } from "./tool-run-model";
 import {
-  changedDrafts,
   reviewToolRun,
-  toolRunArguments,
-} from "./tool-run-model";
-import { toolRunEdits } from "@synap-core/types/proposals/capability-run";
+  toolRunEdits,
+} from "@synap-core/types/proposals/capability-run";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   proposalEndLine,
   proposalItemsLeft,
+  proposalWho,
   type ProposalEndLine,
   type ProposalItemLeft,
 } from "@synap-core/types/proposals/ended";
@@ -1034,7 +1042,10 @@ export function ProposalReviewBody({
 }) {
   const status = reviewStatus(p);
   const payload = p.request.data ?? p.data;
-  const { appConnect, heading } = proposalHeading(p, payload);
+  /* The request's ONE reading (`@synap-core/types/proposals/readings`): its
+     title, and its body when the pod projected what it reads. */
+  const reading = readProposal(p);
+  const { appConnect, heading } = reading.heading;
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,
      its outcome ids). They sit at the top of the row's own `data`. */
@@ -1133,44 +1144,46 @@ export function ProposalReviewBody({
         )
       : null;
   // A lifecycle move as the pod resolved it: from → to, in the kind's words.
-  const move = statusMoveView(
-    (p as { statusMove?: unknown }).statusMove ?? null
-  );
+  const move = reading.body.kind === "statusMove" ? reading.body.move : null;
+  // An agent's ask to add a duty: the duty it creates, from the reading.
+  const dutyAsk = reading.body.kind === "duty" ? reading.body.duty : null;
   const drafted: ProposedRecord[] =
     appConnect || docChanges || deferredWrites || toolRun || move
       ? []
-      : surfaceDraft
-        ? [surfaceDraft]
-        : graph
-          ? reviewGraph
-            ? graphItems.flatMap((item) =>
-                item.shape === "record" ? [item.record] : []
-              )
-            : graphRecords(payload, defs.definitionsFor)
-          : turnsOn
-            ? turnOnRecords(turnsOn)
-            : (() => {
-                const record = proposedRecord({
-                  changes: (
-                    p.review as { changes?: readonly ProposalChangeInput[] }
-                  ).changes,
-                  action,
-                  targetName: p.targetName ? String(p.targetName) : null,
-                  kind:
-                    p.targetType === "entity"
-                      ? defs.targetKind
-                      : p.targetType
-                        ? String(p.targetType)
-                        : null,
-                  // A facet's entity is read for its noun, not its fields.
-                  definitions:
-                    createKind || p.targetType === "entity"
-                      ? defs.definitions
-                      : undefined,
-                  objectRefs,
-                });
-                return record ? [record] : [];
-              })();
+      : dutyAsk
+        ? [dutyRequestRecord(dutyAsk)]
+        : surfaceDraft
+          ? [surfaceDraft]
+          : graph
+            ? reviewGraph
+              ? graphItems.flatMap((item) =>
+                  item.shape === "record" ? [item.record] : []
+                )
+              : graphRecords(payload, defs.definitionsFor)
+            : turnsOn
+              ? turnOnRecords(turnsOn)
+              : (() => {
+                  const record = proposedRecord({
+                    changes: (
+                      p.review as { changes?: readonly ProposalChangeInput[] }
+                    ).changes,
+                    action,
+                    targetName: p.targetName ? String(p.targetName) : null,
+                    kind:
+                      p.targetType === "entity"
+                        ? defs.targetKind
+                        : p.targetType
+                          ? String(p.targetType)
+                          : null,
+                    // A facet's entity is read for its noun, not its fields.
+                    definitions:
+                      createKind || p.targetType === "entity"
+                        ? defs.definitions
+                        : undefined,
+                    objectRefs,
+                  });
+                  return record ? [record] : [];
+                })();
   /* ONE object is drawn on the page's own surface, never a card inside the
      card (page-grammar §8; founder, 29 Nov 2026): the header names it and
      draws its kind, so it loses its box and heading, and a field that only
@@ -1181,12 +1194,7 @@ export function ProposalReviewBody({
      never "ExpectedOutputs" as a raw array; the fields it does not own stay
      plain fields below it. */
   const sessionUpdate =
-    p.targetType === "focus_session" && action === "update"
-      ? sessionUpdateView(payload, (p as { before?: unknown }).before ?? null, {
-          stage: (p as { sessionStage?: SessionName }).sessionStage,
-          outputs: (p as { sessionOutputs?: SessionName[] }).sessionOutputs,
-        })
-      : null;
+    reading.body.kind === "sessionUpdate" ? reading.body.update : null;
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
@@ -1328,6 +1336,99 @@ export function ProposalReviewBody({
   const reasonComputer = askingComputer(p);
   const undo = undoMark(p.revertable);
 
+  /* A request about a DOCUMENT draws the document itself, its proposed
+     change on it, inside one frame (wave 7 slice 1, design fe9803a4): a
+     create is the document as it will read, an edit the whole document with
+     its changes in place. Once decided, one line says who and when, with
+     Undo while the pod can take it back; never the request's verb. A rule or
+     a skill is its text: the same layer, both sides from the row (slice 1b). */
+  const docText =
+    !docChanges && singleObject && records.length === 1
+      ? (records.find(
+          (r) => r.body !== undefined || r.bodyChange !== undefined
+        ) ?? null)
+      : null;
+  const docLayer: DocumentLayerOp | null = docChanges
+    ? htmlReplaceCandidate(payload)
+      ? { op: "replace" }
+      : { op: "update", changes: docChanges.length }
+    : docText
+      ? recordTextLayer(docText)
+      : null;
+  const frame = frameStateOf(status, actionable);
+  const landedDocument = docLayer
+    ? landedDocumentOf({
+        status,
+        landed: p.landed,
+        targetType: p.targetType ? String(p.targetType) : null,
+        targetId: p.targetId ?? null,
+      })
+    : null;
+  /* Not a document or a text: the one entity it landed on (a create, an
+     update, a status move), read from the pod's landed read. */
+  const landedEntity = docLayer ? null : landedEntityOf(status, p.landed);
+  const decided =
+    docLayer || landedEntity
+      ? decidedLineOf({
+          status,
+          who: proposalWho(
+            {
+              status,
+              data: p.data,
+              approverName: p.approverName ?? null,
+              agentActorName: agentName,
+              authorName: p.authorName ?? null,
+            },
+            locale
+          ),
+          identity,
+          revertable: p.revertable,
+          viewerCanReview: (p as { viewerCanReview?: boolean | null })
+            .viewerCanReview,
+        })
+      : null;
+  const decidedAt =
+    (p as { reviewedAt?: string | Date | null }).reviewedAt ??
+    (p as { updatedAt?: string | Date | null }).updatedAt ??
+    null;
+  /* Approved and landed, the request IS the object now (founder, 30 Nov
+     and 1 Dec 2026): the document or the entity, drawn live as its own page
+     draws it, its change folded under it. Pending, rejected or set aside,
+     the request stays as it was asked. */
+  const live: LiveObjectRef | null =
+    decided?.mark !== "approved"
+      ? null
+      : landedDocument
+        ? { kind: "document", id: landedDocument }
+        : landedEntity
+          ? {
+              kind: "entity",
+              id: landedEntity.id,
+              profileSlug: landedEntity.profileSlug,
+            }
+          : null;
+  /* The one object, framed: its door sits on the frame while it is to
+     decide (once applied, the decided line carries it). */
+  const inFrame = (node: ReactNode) =>
+    docLayer ? (
+      <ProposedFrame
+        state={frame}
+        layer={docLayer}
+        aside={
+          about ? (
+            <UpdatedDoor
+              updated={about}
+              kind={about.kind === "entity" ? defs.targetKind : null}
+            />
+          ) : undefined
+        }
+      >
+        {node}
+      </ProposedFrame>
+    ) : (
+      node
+    );
+
   /* A single create's twins sit under its own card; a graph item's sit inside
      that item's card, with its choice. */
   const twinsUnderCard = flatTwins.length > 0 && records.length === 1;
@@ -1355,7 +1456,7 @@ export function ProposalReviewBody({
     subjectKind: p.targetType
       ? proposalSubjectKind({ targetType: String(p.targetType) }, payload)
       : null,
-    documentChanges: !!docChanges,
+    documentChanges: !!docChanges || !!docLayer,
     toolArguments: toolRun ? toolRunArguments(toolRun) : [],
     records,
   });
@@ -1425,6 +1526,11 @@ export function ProposalReviewBody({
                     toolEdits={status === "pending" ? toolEdits : null}
                   />
                 </>
+              ) : decided ? (
+                /* A decided document, or the entity an approval landed on:
+                   its one line (and its one Open) sits above the object;
+                   only the next door stays here. */
+                afterDecision
               ) : (
                 <>
                   <Outcome
@@ -1475,133 +1581,175 @@ export function ProposalReviewBody({
           </>
         }
       >
-        {!madeSubject && <MadeSection landed={p.landed} />}
-        {about && (
+        {/* What it landed on is drawn live below: its door is the decided
+            line's, never a "What it made" row repeating it. */}
+        {!madeSubject &&
+          !(live && (p.landed ?? []).every((o) => o.id === live.id)) && (
+            <MadeSection landed={p.landed} />
+          )}
+        {about && !docLayer && (
           <UpdatedDoor
             updated={about}
             kind={about.kind === "entity" ? defs.targetKind : null}
           />
         )}
+        {decided && (
+          <DecidedLine
+            view={decided}
+            proposalId={p.id}
+            decidedAt={decidedAt}
+            open={
+              live
+                ? { kind: live.kind, id: live.id }
+                : landedDocument
+                  ? { kind: "document", id: landedDocument }
+                  : madeSubject
+                    ? { kind: madeSubject.openKind, id: madeSubject.id }
+                    : null
+            }
+            // An undone decision is a new state: read the request again, the
+            // same way a decision does.
+            onUndone={onDecided}
+          />
+        )}
 
-        {/* The change first. */}
-        {sessionUpdate && <SessionUpdateView view={sessionUpdate} />}
-        {appConnect ? (
-          <Section label={pt("review.asksFor")}>
-            {/* The ONE access sentence: what approving lets it do, as its
+        {/* The change first; once it landed, the object it landed on, live,
+            with the change folded under it. */}
+        <LiveOrChange
+          live={live}
+          hasChange={
+            !!sessionUpdate ||
+            !!appConnect ||
+            !!deferredWrites ||
+            !!docChanges ||
+            !!move ||
+            !!toolRun ||
+            records.length > 0
+          }
+        >
+          {sessionUpdate && <SessionUpdateView view={sessionUpdate} />}
+          {appConnect ? (
+            <Section label={pt("review.asksFor")}>
+              {/* The ONE access sentence: what approving lets it do, as its
               page will say it once approved (access model B). */}
-            <p className="text-[13px] text-foreground/90">
-              {appConnect.access}
-            </p>
-            <ul className="flex flex-col gap-1">
-              {appConnect.lines.map((line) => (
-                <li
-                  key={line.workspaceId}
-                  className="text-[13px] text-foreground/80"
-                >
-                  {line.text}
-                </li>
-              ))}
-            </ul>
-            <p className="text-[12.5px] text-foreground/75">
-              {pt("review.keyAfterApprove")}
-            </p>
-          </Section>
-        ) : deferredWrites ? (
-          <DeferredWritesList review={deferredWrites} />
-        ) : docChanges ? (
-          <Section label={rt("story.whatChanges")}>
-            <DocumentUpdateChanges
-              payload={payload}
-              envelope={p.data}
-              documentId={p.targetType === "document" ? p.targetId : null}
-              workspaceId={p.workspaceId ? String(p.workspaceId) : null}
-              status={status}
-              fallback={<DocumentChanges changes={docChanges} />}
-            />
-          </Section>
-        ) : move ? (
-          <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
-        ) : toolRun ? (
-          <>
-            <ToolRunArguments
-              run={toolRun}
-              drafts={toolDrafts}
-              onDraft={
-                actionable && status === "pending"
-                  ? (key, text) =>
-                      setToolDrafts((d) => {
-                        const { [key]: _gone, ...rest } = d;
-                        return text === undefined
-                          ? rest
-                          : { ...rest, [key]: text };
-                      })
-                  : null
-              }
-              recorded={toolRunEdits(p.revisionHistory, {
-                isSecretName: () => false,
-                secretKeys: new Set(
-                  toolRun.parameters.filter((x) => x.secret).map((x) => x.key)
-                ),
-              })}
-            >
-              {/* The reason it needed approval: said once, in Details. */}
-              {reason && <DisclosedMark mark={reason} icon={ShieldCheck} />}
-            </ToolRunArguments>
-            {/* Once it ran: what it handed back (report 48dbf93b). */}
-            {!actionable && <RunResult data={p.data} />}
-          </>
-        ) : records.length > 0 ? (
-          <div className="flex flex-col gap-3">
-            {groups.map((group) => (
-              <RecordGroupList
-                key={group.kind ?? ""}
-                group={group}
-                render={(record) => {
-                  const item = itemByRef.get(record.ref);
-                  return (
-                    <ProposedRecordCard
-                      key={record.ref}
-                      record={record}
-                      media={recordMedia}
-                      mediaAlt={recordMediaAlt}
-                      inline={singleObject}
-                    >
-                      {twinsUnderCard && (
-                        <div className="border-t border-foreground/[0.06] pt-3">
-                          <TwinDoors
-                            candidates={flatTwins}
-                            truncated={duplicate?.check.truncated}
-                          />
-                        </div>
-                      )}
-                      {item &&
-                        (actionable ? (
-                          <ItemTwinChoice
-                            item={item}
-                            choice={itemChoices[item.forRef]}
-                            onChoice={(choice) =>
-                              setItemChoices((prev) => ({
-                                ...prev,
-                                [item.forRef]: choice,
-                              }))
-                            }
-                            busy={false}
-                          />
-                        ) : (
-                          <div className="border-t border-foreground/[0.06] pt-3">
-                            <TwinDoors
-                              candidates={item.resolvable}
-                              withFor={false}
-                            />
-                          </div>
-                        ))}
-                    </ProposedRecordCard>
-                  );
-                }}
+              <p className="text-[13px] text-foreground/90">
+                {appConnect.access}
+              </p>
+              <ul className="flex flex-col gap-1">
+                {appConnect.lines.map((line) => (
+                  <li
+                    key={line.workspaceId}
+                    className="text-[13px] text-foreground/80"
+                  >
+                    {line.text}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-[12.5px] text-foreground/75">
+                {pt("review.keyAfterApprove")}
+              </p>
+            </Section>
+          ) : deferredWrites ? (
+            <DeferredWritesList review={deferredWrites} />
+          ) : docChanges ? (
+            inFrame(
+              <DocumentUpdateChanges
+                payload={payload}
+                envelope={p.data}
+                documentId={p.targetType === "document" ? p.targetId : null}
+                workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+                status={status}
+                actionable={actionable}
+                regions={docChanges}
+                fallback={<DocumentChanges changes={docChanges} />}
               />
-            ))}
-          </div>
-        ) : null}
+            )
+          ) : move ? (
+            <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
+          ) : toolRun ? (
+            <>
+              <ToolRunArguments
+                run={toolRun}
+                drafts={toolDrafts}
+                onDraft={
+                  actionable && status === "pending"
+                    ? (key, text) =>
+                        setToolDrafts((d) => {
+                          const { [key]: _gone, ...rest } = d;
+                          return text === undefined
+                            ? rest
+                            : { ...rest, [key]: text };
+                        })
+                    : null
+                }
+                recorded={toolRunEdits(p.revisionHistory, {
+                  isSecretName: () => false,
+                  secretKeys: new Set(
+                    toolRun.parameters.filter((x) => x.secret).map((x) => x.key)
+                  ),
+                })}
+              >
+                {/* The reason it needed approval: said once, in Details. */}
+                {reason && <DisclosedMark mark={reason} icon={ShieldCheck} />}
+              </ToolRunArguments>
+              {/* Once it ran: what it handed back (report 48dbf93b). */}
+              {!actionable && <RunResult data={p.data} />}
+            </>
+          ) : records.length > 0 ? (
+            inFrame(
+              <div className="flex flex-col gap-3">
+                {groups.map((group) => (
+                  <RecordGroupList
+                    key={group.kind ?? ""}
+                    group={group}
+                    render={(record) => {
+                      const item = itemByRef.get(record.ref);
+                      return (
+                        <ProposedRecordCard
+                          key={record.ref}
+                          record={record}
+                          media={recordMedia}
+                          mediaAlt={recordMediaAlt}
+                          inline={singleObject}
+                        >
+                          {twinsUnderCard && (
+                            <div className="border-t border-foreground/[0.06] pt-3">
+                              <TwinDoors
+                                candidates={flatTwins}
+                                truncated={duplicate?.check.truncated}
+                              />
+                            </div>
+                          )}
+                          {item &&
+                            (actionable ? (
+                              <ItemTwinChoice
+                                item={item}
+                                choice={itemChoices[item.forRef]}
+                                onChoice={(choice) =>
+                                  setItemChoices((prev) => ({
+                                    ...prev,
+                                    [item.forRef]: choice,
+                                  }))
+                                }
+                                busy={false}
+                              />
+                            ) : (
+                              <div className="border-t border-foreground/[0.06] pt-3">
+                                <TwinDoors
+                                  candidates={item.resolvable}
+                                  withFor={false}
+                                />
+                              </div>
+                            ))}
+                        </ProposedRecordCard>
+                      );
+                    }}
+                  />
+                ))}
+              </div>
+            )
+          ) : null}
+        </LiveOrChange>
         {turnsOn && turnsOn.unreadSkills > 0 && (
           <p className="text-[13px] text-foreground/80">
             {pt("review.turnsOnUnread", { n: turnsOn.unreadSkills })}

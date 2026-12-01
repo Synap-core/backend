@@ -268,7 +268,14 @@ describe("resetFrameChannel: a new srcdoc in the same iframe", () => {
  * real host; a fake MessageChannel connects the two ends the way a real one
  * does (each end's `postMessage` reaches the other end's `onmessage`).
  */
-function runFrame(scripts: string[], makeHost: MakeHost) {
+function runFrame(
+  scripts: string[],
+  makeHost: MakeHost,
+  opts: { hostDown?: boolean; realTimers?: boolean; firefox?: boolean } = {}
+) {
+  // A host that has not started listening: what the page posts is lost, as a
+  // real `window.parent.postMessage` to a window with no listener is.
+  const hostState = { listening: !opts.hostDown };
   type Listener = (e: {
     source: unknown;
     data: unknown;
@@ -300,6 +307,12 @@ function runFrame(scripts: string[], makeHost: MakeHost) {
       _type: string,
       init: { data: unknown; origin: string; source: unknown }
     ) {
+      // Firefox: a cross-origin window is not a valid `source` (TypeError).
+      if (opts.firefox && init.source) {
+        throw new TypeError(
+          "MessageEvent constructor: 'source' member of MessageEventInit is not an object."
+        );
+      }
       this.data = init.data;
       this.origin = init.origin;
       this.source = init.source;
@@ -310,6 +323,7 @@ function runFrame(scripts: string[], makeHost: MakeHost) {
   };
   const parent = {
     postMessage: (msg: unknown, _target: string, transfer?: unknown[]) => {
+      if (!hostState.listening) return;
       void host({
         source: frameWindow,
         origin: "null",
@@ -322,7 +336,12 @@ function runFrame(scripts: string[], makeHost: MakeHost) {
     parent,
     MessageChannel: FakeChannel,
     MessageEvent: FakeMessageEvent,
-    setTimeout: (fn: () => void) => timers.push(fn),
+    Event: class {
+      constructor(public type: string) {}
+    },
+    setTimeout: opts.realTimers
+      ? (fn: () => void, ms?: number) => globalThis.setTimeout(fn, ms)
+      : (fn: () => void) => timers.push(fn),
     addEventListener: (type: string, fn: Listener) => {
       if (type === "message") listeners.push(fn);
     },
@@ -337,7 +356,7 @@ function runFrame(scripts: string[], makeHost: MakeHost) {
   host = makeHost(() => frameWindow, read);
   for (const script of scripts)
     new Function("window", "document", script)(win, win.document);
-  return { win, windowPosted, timers, listeners };
+  return { win, windowPosted, timers, listeners, hostState, read };
 }
 
 describe("the frame half (CELL_FRAME_CHANNEL_SCRIPT)", () => {
@@ -408,5 +427,92 @@ describe("the frame half (CELL_FRAME_CHANNEL_SCRIPT)", () => {
     timers.shift()!();
     expect(said).toBe(2);
     expect(timers).toEqual([]);
+  });
+});
+
+describe("a host that is late, or a document that is reloaded: every read gets an answer or an error", () => {
+  const synapOf = (win: Record<string, unknown>) =>
+    win.synap as { query: (op: string) => Promise<unknown> };
+
+  it("a read sent before the host listened is asked again when the host comes up (finding 27c687ff)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, hostState } = runFrame(
+        [CELL_FRAME_CHANNEL_SCRIPT, CELL_BRIDGE_SDK],
+        HOSTS[0]![1],
+        { hostDown: true, realTimers: true }
+      );
+      const answer = synapOf(win).query("entities.list");
+      // The host starts listening a moment later (an effect that ran late).
+      await vi.advanceTimersByTimeAsync(1000);
+      hostState.listening = true;
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(answer).resolves.toEqual({ items: ["one"] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a host that listens only after the hellos used to stop (5 s) still answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, hostState } = runFrame(
+        [CELL_FRAME_CHANNEL_SCRIPT, CELL_BRIDGE_SDK],
+        HOSTS[0]![1],
+        { hostDown: true, realTimers: true }
+      );
+      await vi.advanceTimersByTimeAsync(8000);
+      hostState.listening = true;
+      const answer = synapOf(win).query("entities.list");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(answer).resolves.toEqual({ items: ["one"] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a read nobody answers rejects after a time limit instead of hanging", async () => {
+    vi.useFakeTimers();
+    try {
+      const { win } = runFrame(
+        [CELL_FRAME_CHANNEL_SCRIPT, CELL_BRIDGE_SDK],
+        HOSTS[0]![1],
+        { hostDown: true, realTimers: true }
+      );
+      const answer = synapOf(win).query("entities.list");
+      const settled = expect(answer).rejects.toThrow(/did not answer/);
+      await vi.advanceTimersByTimeAsync(31_000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a normal start asks each read once (the re-ask is only for a read that waited)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, read } = runFrame(
+        [CELL_FRAME_CHANNEL_SCRIPT, CELL_BRIDGE_SDK],
+        HOSTS[0]![1],
+        { realTimers: true }
+      );
+      const answer = synapOf(win).query("entities.list");
+      await vi.advanceTimersByTimeAsync(20_000);
+      await expect(answer).resolves.toEqual({ items: ["one"] });
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a browser that refuses a window as a MessageEvent source (Firefox) still gets its answers", async () => {
+    const { win } = runFrame(
+      [CELL_FRAME_CHANNEL_SCRIPT, CELL_BRIDGE_SDK],
+      HOSTS[0]![1],
+      { firefox: true }
+    );
+    await expect(synapOf(win).query("entities.list")).resolves.toEqual({
+      items: ["one"],
+    });
   });
 });

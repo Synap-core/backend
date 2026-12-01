@@ -20,6 +20,17 @@
  * PRs' earliest fact), so the `events` hypertable plans and scans only the
  * chunks that can hold those runs and deploys, never every week since the
  * pod began. Identical reads in flight at once share one pair of queries.
+ *
+ * LIVE ON THIS POD (`liveOnPod`): when a PR of the repo this pod's build was
+ * made from merged, a third query runs beside the second: the producer's
+ * newest measure of that repo's live build (the `live` part of its newest
+ * `dev.repo_snapshot`, projected, from the last {@link LIVE_BUILD_LOOKBACK_MS}),
+ * which the fold compares with the build this process runs
+ * ({@link runningBuild}). An image that names no repo (built from source:
+ * `synap` passes `GIT_SHA` only) reads the newest measure that saw its sha on
+ * a pod instead, which names the repo. That read failing leaves `liveOnPod`
+ * null with `liveOnPodUnknown: "no_measure"`, never false, and never fails the
+ * PR states.
  */
 
 import {
@@ -30,8 +41,10 @@ import {
   type PullRequestRef,
   type PullRequestStateFacts,
 } from "@synap-core/types";
+import { createLogger } from "@synap-core/core";
 import { db, events } from "@synap/database";
-import { and, gte, inArray, or, sql, type SQL } from "drizzle-orm";
+import type { LiveBuildMeasure, RunningBuild } from "@synap-core/types";
+import { and, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
 
 import {
   eventVisibleWhere,
@@ -39,6 +52,34 @@ import {
 } from "../../access/event-visibility.js";
 
 export { pullRequestKey };
+
+const logger = createLogger({ module: "live-on-pod" });
+
+/**
+ * The build this process runs, as its image stamps it (deploy/Dockerfile:
+ * `SYNAP_GIT_SHA`, `SYNAP_GIT_REPO`); `null` for what it does not say (a
+ * local run, an older image).
+ */
+export function runningBuild(): RunningBuild {
+  return {
+    sha: process.env.SYNAP_GIT_SHA?.trim() || null,
+    repo: process.env.SYNAP_GIT_REPO?.trim() || null,
+  };
+}
+
+/**
+ * How old the producer's newest measure of the live build may be. It posts
+ * every few minutes while anything changes; a measure older than this is not
+ * read (the mark is then null, not measured).
+ */
+export const LIVE_BUILD_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+export interface StatesReadOptions {
+  /** The build to answer `liveOnPod` for; default: this process's. */
+  runningBuild?: RunningBuild;
+  /** The clock the measure's lookback is judged against (default: now). */
+  now?: Date;
+}
 
 const PR_TYPES = [
   DEV_LOOP_EVENT_TYPES.prOpened,
@@ -123,11 +164,15 @@ const inFlight = new WeakMap<
 export async function readPullRequestStates(
   refs: readonly PullRequestRef[],
   reader: EventReader,
-  database: typeof db = db
+  database: typeof db = db,
+  options: StatesReadOptions = {}
 ): Promise<Map<string, PullRequestStateFacts>> {
   const unique = new Map(refs.map((r) => [pullRequestKey(r), r]));
   if (unique.size === 0) return new Map();
+  const build = options.runningBuild ?? runningBuild();
+  const now = options.now ?? new Date();
   const key = JSON.stringify({
+    build,
     userId: reader.userId,
     roster: reader.roster,
     // `undefined` (every event) and `null` (personal only) are two lenses.
@@ -142,7 +187,7 @@ export async function readPullRequestStates(
   let read = running.get(key);
   if (!read) {
     const reads = running;
-    read = readStates(unique, reader, database).finally(() => {
+    read = readStates(unique, reader, database, build, now).finally(() => {
       reads.delete(key);
     });
     running.set(key, read);
@@ -154,7 +199,9 @@ export async function readPullRequestStates(
 async function readStates(
   unique: ReadonlyMap<string, PullRequestRef>,
   reader: EventReader,
-  database: typeof db
+  database: typeof db,
+  build: RunningBuild,
+  now: Date
 ): Promise<Map<string, PullRequestStateFacts>> {
   const out = new Map<string, PullRequestStateFacts>();
   const visible = eventVisibleWhere(reader);
@@ -174,14 +221,21 @@ async function readStates(
   ];
   const headShas = new Set<string>();
   const mergeShas = new Set<string>();
-  let merged = false;
+  /** Repos (lowercased) with a merge among the asked PRs. */
+  const mergedRepos = new Set<string>();
   for (const row of prRows) {
-    if (row.type === DEV_LOOP_EVENT_TYPES.prMerged) merged = true;
-    const sha = shortSha((row.data as { sha?: unknown } | null)?.sha);
-    if (!sha) continue;
-    if (row.type === DEV_LOOP_EVENT_TYPES.prOpened) headShas.add(sha);
-    if (row.type === DEV_LOOP_EVENT_TYPES.prMerged) mergeShas.add(sha);
+    const data = row.data as { sha?: unknown; repo?: unknown } | null;
+    const sha = shortSha(data?.sha);
+    if (row.type === DEV_LOOP_EVENT_TYPES.prMerged) {
+      if (typeof data?.repo === "string") {
+        mergedRepos.add(data.repo.toLowerCase());
+      }
+      if (sha) mergeShas.add(sha);
+    } else if (sha && row.type === DEV_LOOP_EVENT_TYPES.prOpened) {
+      headShas.add(sha);
+    }
   }
+  const merged = mergedRepos.size > 0;
 
   const ciMatch: SQL[] = [inArray(sql<string>`${events.data}->>'pr'`, numbers)];
   if (headShas.size > 0) ciMatch.push(inArray(shaOf, [...headShas]));
@@ -211,17 +265,131 @@ async function readStates(
     Infinity
   );
   const since = new Date(firstFactAt - FOLLOW_UP_LEAD_MS);
-  const laterRows: DevLoopEventRowLike[] = await database
-    .select(FACT_SELECT)
-    .from(events)
-    .where(and(gte(events.timestamp, since), or(...followUps), visible));
+  // The live build is measured only when a merge can carry the mark: a PR of
+  // the repo the image names, or, when it names none (a build from source),
+  // any merge: the measure that saw this very sha then names the repo.
+  const builtFrom = build.repo?.toLowerCase();
+  const builtSha = build.sha;
+  const measureBy: LiveBuildMatch | null =
+    builtSha === null
+      ? null
+      : builtFrom !== undefined
+        ? mergedRepos.has(builtFrom)
+          ? { repo: builtFrom }
+          : null
+        : merged
+          ? { sha: builtSha }
+          : null;
+  const [laterRows, liveBuild] = await Promise.all([
+    database
+      .select(FACT_SELECT)
+      .from(events)
+      .where(and(gte(events.timestamp, since), or(...followUps), visible)),
+    measureBy
+      ? readLiveBuild(measureBy, visible, now, database)
+      : Promise.resolve(null),
+  ]);
 
   const rows = [...prRows, ...laterRows];
   for (const [key, ref] of unique) {
-    const facts = foldPullRequestState(ref, rows);
+    const facts = foldPullRequestState(ref, rows, {
+      runningBuild: build,
+      liveBuild,
+    });
     if (facts) out.set(key, facts);
   }
   return out;
+}
+
+/** Which measure to read: of a repo, or the one that saw a build sha on a pod. */
+type LiveBuildMatch = { repo: string } | { sha: string };
+
+/**
+ * The producer's newest measure of a live build: its newest snapshot's
+ * `repo`, `observedAt` and `live`, projected (never the whole payload), under
+ * the reader's floor, from the last {@link LIVE_BUILD_LOOKBACK_MS}: of the
+ * stamped repo, or (an image that names no repo) the newest whose `live` is
+ * this sha on a pod. `null` when none was recorded, or the read FAILED
+ * (logged): the fold then says `liveOnPod: null`, `no_measure`.
+ */
+async function readLiveBuild(
+  match: LiveBuildMatch,
+  visible: SQL,
+  now: Date,
+  database: typeof db
+): Promise<LiveBuildMeasure | null> {
+  const which =
+    "repo" in match
+      ? eq(repoOf, match.repo)
+      : and(
+          sql`${events.data}->'live'->>'kind' = 'pod'`,
+          sql`lower(left(${events.data}->'live'->>'sha', ${SHORT})) = ${match.sha
+            .slice(0, SHORT)
+            .toLowerCase()}`
+        );
+  try {
+    const [row] = await database
+      .select({
+        repo: sql<unknown>`${events.data}->>'repo'`,
+        observedAt: sql<unknown>`${events.data}->>'observedAt'`,
+        live: sql<unknown>`${events.data}->'live'`,
+      })
+      .from(events)
+      .where(
+        and(
+          eq(events.type, DEV_LOOP_EVENT_TYPES.repoSnapshot),
+          gte(
+            events.timestamp,
+            new Date(now.getTime() - LIVE_BUILD_LOOKBACK_MS)
+          ),
+          which,
+          visible
+        )
+      )
+      .orderBy(desc(events.timestamp))
+      .limit(1);
+    return row ? liveBuildOf(row.repo, row.observedAt, row.live) : null;
+  } catch (err) {
+    logger.warn({ err, match }, "the live build measure could not be read");
+    return null;
+  }
+}
+
+/** A commit sha as the producer writes it (a prefix never shorter than 7). */
+const SHA_RE = /^[0-9a-f]{7,40}$/i;
+
+/**
+ * A recorded `live` part, read defensively; null when it names no build. A
+ * list holding anything but shas is not a complete list: it is dropped.
+ */
+function liveBuildOf(
+  repo: unknown,
+  observedAt: unknown,
+  live: unknown
+): LiveBuildMeasure | null {
+  if (
+    typeof repo !== "string" ||
+    typeof observedAt !== "string" ||
+    !live ||
+    typeof live !== "object"
+  ) {
+    return null;
+  }
+  const l = live as Record<string, unknown>;
+  if (typeof l.kind !== "string") return null;
+  const listed = l.notLive;
+  const notLive =
+    Array.isArray(listed) &&
+    listed.every((s) => typeof s === "string" && SHA_RE.test(s))
+      ? (listed as string[])
+      : undefined;
+  return {
+    repo,
+    observedAt,
+    kind: l.kind,
+    sha: typeof l.sha === "string" ? l.sha : null,
+    ...(notLive ? { notLive } : {}),
+  };
 }
 
 /**
