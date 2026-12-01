@@ -117,10 +117,6 @@ export async function regradeAiHeldGate(params: {
     if (waitOf(hold.until) === "date") {
       await setSessionStatus(db, {
         sessionId: session.id,
-        where: and(
-          sessionStageIs(session.currentStage ?? null),
-          drizzleSql`${focusSessions.metadata} -> ${CHECK_GATE_METADATA_KEY}::text ->> 'stageKey' = ${stageKey}`
-        ),
         from: "paused",
         to: "paused",
         rehold: true,
