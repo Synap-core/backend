@@ -12,6 +12,7 @@ import {
   workspaceProcedure,
   protectedProcedure,
   podProcedure,
+  podAdminProcedure,
   assertPodAdmin,
 } from "../trpc.js";
 import {
@@ -65,6 +66,9 @@ import type { DuplicateCheck } from "@synap-core/types/proposals";
 import { findDuplicateCandidates } from "../services/duplicates/find-duplicate-candidates.js";
 
 const logger = createLogger({ module: "profiles-router" });
+
+/** The most kinds one `kindLooks` call resolves (one page of the list). */
+const KIND_LOOKS_PAGE_MAX = 50;
 
 /**
  * A profile's `uiHints` as create AND update accept it: `presentation` (how
@@ -1963,6 +1967,67 @@ export const profilesRouter = router({
         },
         userChoice,
         attached,
+      };
+    }),
+
+  /**
+   * How a PAGE of kinds looks, for pod admin's Display › How kinds look (pod
+   * admins only): each kind's card and detail renderer and where the choice
+   * comes from (`user` › `workspace` › `pod` › `profile` › `default`), through
+   * the ONE resolution `getEffectiveRenderers` uses
+   * (`getEffectiveRendererWithSource`), so the page and every app agree.
+   *
+   * One call per page of kinds (at most `KIND_LOOKS_PAGE_MAX`), never one
+   * per kind. A kind whose resolution fails is `failed` on its own row: one
+   * failure never blanks the page. `workspaceId`: null = pod-wide (no space
+   * rung), a uuid = that space's lens.
+   */
+  kindLooks: podAdminProcedure
+    .input(
+      z.object({
+        profileSlugs: z
+          .array(z.string().min(1).max(200))
+          .min(1)
+          .max(KIND_LOOKS_PAGE_MAX),
+        workspaceId: z.string().uuid().nullable().default(null),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      const resolution = new ProfileResolutionService(await getDb());
+      const scope = { userId: ctx.userId ?? null };
+      const slugs = [...new Set(input.profileSlugs)];
+      const settled = await Promise.allSettled(
+        slugs.map((slug) =>
+          Promise.all(
+            (["entity-card", "entity-detail"] as const).map((contentKind) =>
+              resolution.getEffectiveRendererWithSource(
+                slug,
+                input.workspaceId,
+                contentKind,
+                scope
+              )
+            )
+          )
+        )
+      );
+      return {
+        looks: settled.map((s, i) => {
+          const profileSlug = slugs[i]!;
+          if (s.status === "rejected") {
+            logger.warn(
+              { profileSlug, err: String(s.reason) },
+              "kindLooks: a kind's look could not be resolved"
+            );
+            return { profileSlug, status: "failed" as const };
+          }
+          const [card, detail] = s.value;
+          return {
+            profileSlug,
+            status: "ok" as const,
+            card: { ref: card.ref, source: card.source },
+            detail: { ref: detail.ref, source: detail.source },
+          };
+        }),
       };
     }),
 

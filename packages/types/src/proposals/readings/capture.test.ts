@@ -139,6 +139,20 @@ describe("captureView groups the records by kind, largest first", () => {
     expect(view.groups[0]!.names[0]).toBe("Ship the page first");
   });
 
+  it("its own heading handed back as the summary reads as the reading (the pod serves it)", () => {
+    // The pod's display door titles a one-record capture with the heading and
+    // serves it as `request.summary`; pod admin hands that back here.
+    const one = row([DECISIONS[0]]);
+    const served = proposalHeading(one, payload).heading;
+    expect(served).toBe('Save Decision "Ship the page first"');
+    const again = proposalHeading(
+      { ...one, request: { data: payload, summary: served } },
+      payload
+    );
+    expect(again.heading).toBe(served);
+    expect(again.title).toBe('Save "Ship the page first"');
+  });
+
   it("a summary too short to name anything never wins by accident", () => {
     const view = captureView(row([entity("$a", "note", "AI")]), payload)!;
     expect(captureTitle(view, "Notes about AI tooling").heading).toBe(

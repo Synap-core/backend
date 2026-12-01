@@ -25,7 +25,10 @@ import { resolveDocumentRoomAccess } from "./vendor/document-access.js";
 import type { Socket } from "socket.io";
 import { verifyHandshakeUser } from "./session-auth.js";
 import { trackDeviceSocket } from "./device-sockets.js";
-import { trackTicketSocket } from "./ticket-sockets.js";
+import {
+  trackSessionTicketSocket,
+  trackTicketSocket,
+} from "./ticket-sockets.js";
 import { claimRoomTicket } from "@synap/database/realtime-room-tickets";
 import { storage } from "@synap/storage";
 import { getViewCategory } from "@synap-core/types/views";
@@ -225,13 +228,21 @@ const verifiedTickets = new WeakMap<object, string>();
  * was made) and what the document's own floor allows now: a read ticket never
  * writes, and an edit ticket of a person demoted since is read-only.
  *
+ * What the socket must end with: `apiKeyId`, the pod app's connection key;
+ * or `session`, the Kratos session pod admin's ticket was asked for (0470),
+ * whose expiry and person's pod access the ticket sweep re-checks.
+ *
  * Exported for `__tests__/yjs-room-auth.test.ts`.
  */
 export async function authorizeTicketRoomAccess(
   roomName: string,
   userId: string,
   ticket: string
-): Promise<{ access: RoomAccess; apiKeyId?: string }> {
+): Promise<{
+  access: RoomAccess;
+  apiKeyId?: string | null;
+  session?: { sessionId: string; expiresAt: Date | null } | null;
+}> {
   const documentId = parseRoomName(roomName);
   if (!documentId || !isUuid(documentId)) return { access: "none" };
   const claimed = await claimRoomTicket(db, ticket, documentId);
@@ -240,7 +251,16 @@ export async function authorizeTicketRoomAccess(
   if (floor === "none") return { access: "none" };
   const access: RoomAccess =
     floor === "edit" && claimed.access === "edit" ? "edit" : "read";
-  return { access, apiKeyId: claimed.apiKeyId };
+  return {
+    access,
+    apiKeyId: claimed.apiKeyId,
+    session: claimed.kratosSessionId
+      ? {
+          sessionId: claimed.kratosSessionId,
+          expiresAt: claimed.sessionExpiresAt,
+        }
+      : null,
+  };
 }
 
 /** Tldraw store snapshot format: Record<id, record> */
@@ -1151,10 +1171,20 @@ export function setupYjsServer(config: YjsServerConfig): YjsServerInstance {
     // insecure dev fallback below): it opens its one room or nothing.
     if (ticket) {
       void authorizeTicketRoomAccess(roomName, userId, ticket)
-        .then(({ access, apiKeyId }) => {
-          if (access !== "none" && apiKeyId) {
+        .then(({ access, apiKeyId, session }) => {
+          // Every admitted ticket socket ends with its holder: a pod app's
+          // connection key, or pod admin's Kratos session (0470). A ticket
+          // with neither is refused (the table's holder check makes it
+          // unreachable; fail closed if it ever is not).
+          if (access !== "none" && (apiKeyId || session)) {
             data.yjsAccess = access;
-            trackTicketSocket(socket, apiKeyId);
+            if (apiKeyId) trackTicketSocket(socket, apiKeyId);
+            else if (session)
+              trackSessionTicketSocket(socket, {
+                sessionId: session.sessionId,
+                userId,
+                expiresAt: session.expiresAt,
+              });
             return next();
           }
           console.warn(

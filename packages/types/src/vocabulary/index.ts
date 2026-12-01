@@ -2729,6 +2729,7 @@ export const INTENT_LABELS = {
   download_media: "Download media",
   provision_compute: "Start a cloud machine",
   release_compute: "Stop a cloud machine",
+  search_library: "Search a library",
 } as const;
 
 /** The intent rows, exactly typed: the keys of the `intent.*` catalog. */
@@ -4256,6 +4257,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "arbitrary-execution": "Running code on the pod",
     "human-only-status": "A status only a person sets",
     "lifecycle-terminal": "Closing it (done or lost)",
+    "born-final": "Starting it in a final status",
     "lifecycle-reopen": "Reopening it by starting work",
     "host-asks-first": "Its computer asks first",
   };

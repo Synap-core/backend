@@ -117,6 +117,7 @@ export const GOVERNANCE_RUNGS = [
   "arbitrary-execution",
   "human-only-status",
   "lifecycle-terminal",
+  "born-final",
   "lifecycle-reopen",
   "host-asks-first",
 ] as const;
@@ -135,6 +136,7 @@ export const RULE_WIDENABLE_RUNGS = [
   "default",
   "writes-require-proposal",
   "lifecycle-terminal",
+  "born-final",
 ] as const satisfies ReadonlyArray<GovernanceRung>;
 
 /**

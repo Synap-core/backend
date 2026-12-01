@@ -20,6 +20,10 @@ import {
   parseCellBridgeMessage,
   pickBridgeParams,
   projectPillarsAnswer,
+  automationsListAnswer,
+  automationRunsAnswer,
+  playbooksListAnswer,
+  surfacesOfAnswer,
   wrapHtmlForFrame,
   CELL_BRIDGE_VIEW_OFFSET_MAX,
   CELL_BRIDGE_VIEW_PAGE_MAX,
@@ -366,7 +370,7 @@ describe("the host's tokens in the frame", () => {
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads and a view adapter's reads, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads and what a space runs, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -393,6 +397,10 @@ describe("the read allowlist", () => {
         "propertyDefs.list",
         "lifecycle.get",
         "graph.of",
+        "automations.list",
+        "automations.runs",
+        "playbooks.list",
+        "surfaces.of",
       ].sort()
     );
   });
@@ -681,5 +689,234 @@ describe("narrowHomeToSpace", () => {
 
   it("with no space lens the answer passes unchanged", () => {
     expect(narrowHomeToSpace(home, null)).toBe(home);
+  });
+});
+
+describe("what a space runs: lean answers (the machinery reads)", () => {
+  const automationRow = {
+    id: "a1",
+    name: "Follow up",
+    description: "Weekday follow-ups",
+    status: "active",
+    triggerType: "event",
+    triggerConfig: {
+      eventPattern: "entity.transition.completed",
+      secretToken: "s3cret",
+    },
+    flowDefinition: {
+      nodes: [
+        { id: "t", type: "trigger", data: {} },
+        {
+          id: "r",
+          type: "playbook_run",
+          data: {
+            playbookId: "p1",
+            playbookName: "Follow up on leads",
+            prompt: "private prompt",
+          },
+        },
+      ],
+      edges: [],
+    },
+    runCount: 27,
+    successCount: 13,
+    failureCount: 14,
+    lastRunAt: new Date("2026-11-27T07:00:00Z"),
+    nextRunAt: null,
+    errorMessage: "x".repeat(400),
+    workspaceId: "w1",
+    createdBy: "u1",
+    approvedDefinitionHash: "h",
+    state: { cursor: 9 },
+  };
+
+  it("automations.list keeps what the page draws and drops the flow, the trigger's settings and the row's internals", () => {
+    const { automations } = automationsListAnswer({
+      automations: [automationRow],
+    });
+    expect(automations).toHaveLength(1);
+    const a = automations[0]!;
+    expect(a).toMatchObject({
+      id: "a1",
+      name: "Follow up",
+      status: "active",
+      triggerType: "event",
+      trigger: { eventPattern: "entity.transition.completed" },
+      steps: 2,
+      runsPlaybooks: [{ playbookId: "p1", playbookName: "Follow up on leads" }],
+      runs: { total: 27, succeeded: 13, failed: 14 },
+      lastRunAt: "2026-11-27T07:00:00.000Z",
+      workspaceId: "w1",
+    });
+    expect(a.errorMessage).toHaveLength(280);
+    const wire = JSON.stringify(automations);
+    for (const leaked of [
+      "s3cret",
+      "private prompt",
+      "flowDefinition",
+      "triggerConfig",
+      "createdBy",
+      "approvedDefinitionHash",
+      "cursor",
+    ])
+      expect(wire).not.toContain(leaked);
+  });
+
+  it("a cron trigger says its schedule; a webhook or manual trigger says nothing of its settings", () => {
+    const [cron, hook] = automationsListAnswer({
+      automations: [
+        {
+          ...automationRow,
+          triggerType: "cron",
+          triggerConfig: {
+            expression: "0 7 * * 1-5",
+            timezone: "Europe/Paris",
+          },
+        },
+        {
+          ...automationRow,
+          triggerType: "webhook",
+          triggerConfig: { path: "/hooks/abc", secret: "k" },
+        },
+      ],
+    }).automations;
+    expect(cron!.trigger).toEqual({
+      expression: "0 7 * * 1-5",
+      timezone: "Europe/Paris",
+    });
+    expect(hook!.trigger).toEqual({});
+  });
+
+  it("an event rule whose pattern sits on the flow still says it", () => {
+    const [a] = automationsListAnswer({
+      automations: [
+        {
+          ...automationRow,
+          triggerConfig: {},
+          flowDefinition: {
+            nodes: [],
+            triggerConfig: { eventPattern: "entity.created" },
+          },
+        },
+      ],
+    }).automations;
+    expect(a!.trigger).toEqual({ eventPattern: "entity.created" });
+    expect(a!.steps).toBe(0);
+  });
+
+  it("automations.runs keeps status, times and the stop, never the payload or the snapshot", () => {
+    const { runs } = automationRunsAnswer({
+      runs: [
+        {
+          id: "r1",
+          status: "failed",
+          startedAt: "2026-11-27T07:00:00Z",
+          completedAt: null,
+          stopReason: "step 2 refused",
+          errorMessage: "boom",
+          stepsCompleted: 1,
+          stepsFailed: 1,
+          triggerPayload: { email: "a@b.c" },
+          definitionSnapshot: { nodes: [] },
+          outputSummary: "secret summary",
+        },
+      ],
+    });
+    expect(runs[0]).toMatchObject({
+      id: "r1",
+      status: "failed",
+      stopReason: "step 2 refused",
+      stepsCompleted: 1,
+      stepsFailed: 1,
+    });
+    const wire = JSON.stringify(runs);
+    for (const leaked of ["a@b.c", "definitionSnapshot", "secret summary"])
+      expect(wire).not.toContain(leaked);
+  });
+
+  it("playbooks.list keeps the playbook's identity and shape, not its goal template or tools", () => {
+    const { playbooks, nextCursor } = playbooksListAnswer({
+      playbooks: [
+        {
+          id: "p1",
+          name: "Qualify a lead",
+          status: "active",
+          scope: "session",
+          subjectProfile: "lead",
+          stages: [{ key: "a" }, { key: "b" }],
+          workspaceId: "w1",
+          goalTemplate: "secret goal {lead}",
+          tools: ["exa"],
+          guidance: "g",
+        },
+      ],
+      nextCursor: "c2",
+    });
+    expect(playbooks[0]).toMatchObject({
+      id: "p1",
+      name: "Qualify a lead",
+      subjectProfile: "lead",
+      stages: 2,
+      workspaceId: "w1",
+    });
+    expect(nextCursor).toBe("c2");
+    expect(JSON.stringify(playbooks)).not.toContain("secret goal");
+  });
+
+  it("surfaces.of keeps each surface and the stores that failed, without an address", () => {
+    const answer = surfacesOfAnswer({
+      rows: [
+        {
+          id: "v1",
+          body: "bento",
+          relation: "home",
+          anchor: { kind: "workspace", id: "w1" },
+          title: "Home",
+          openUrl: "https://pod.example/open/v1",
+          readOnly: false,
+          source: "views",
+        },
+      ],
+      unavailable: [{ source: "shares", error: "refused" }],
+    });
+    expect(answer.rows[0]).toMatchObject({
+      id: "v1",
+      body: "bento",
+      relation: "home",
+      anchor: { kind: "workspace", id: "w1" },
+      title: "Home",
+      readOnly: false,
+    });
+    expect(answer.unavailable).toEqual([
+      { source: "shares", error: "refused" },
+    ]);
+    expect(JSON.stringify(answer)).not.toContain("pod.example");
+  });
+
+  it("an answer without its list was not that read: it throws, never an empty space", () => {
+    expect(() => automationsListAnswer({})).toThrow();
+    expect(() => automationRunsAnswer(null)).toThrow();
+    expect(() => playbooksListAnswer({ items: [] })).toThrow();
+    expect(() => surfacesOfAnswer({ rows: "x" })).toThrow();
+  });
+
+  it("the new reads carry only their own params: never a lens", () => {
+    const spoof = { workspaceId: "w", projectId: "p" };
+    expect(
+      pickBridgeParams("automations.list", {
+        status: "active",
+        limit: 5,
+        ...spoof,
+      })
+    ).toEqual({ status: "active", limit: 5 });
+    expect(
+      pickBridgeParams("automations.runs", { automationId: "a1", ...spoof })
+    ).toEqual({ automationId: "a1" });
+    expect(
+      pickBridgeParams("playbooks.list", { cursor: "c", ...spoof })
+    ).toEqual({ cursor: "c" });
+    expect(
+      pickBridgeParams("surfaces.of", { kind: "workspace", id: "w1", ...spoof })
+    ).toEqual({ kind: "workspace", id: "w1" });
   });
 });

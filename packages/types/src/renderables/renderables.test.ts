@@ -244,6 +244,9 @@ const LEAF_OUTSIDE_FILES: Readonly<Record<string, string>> = {
   "../cell-bridge/external-origins.js": "../cell-bridge/external-origins.ts",
   // The frame's size cap, which the renderer-bundle check applies to cells.
   "../cell-bridge/frame-size.js": "../cell-bridge/frame-size.ts",
+  // The live room's op name, which a bundle cell declaring it must pair with
+  // its editor schema (renderer-bundle check).
+  "../cell-bridge/live-room.js": "../cell-bridge/live-room.ts",
 };
 const IMPORT_FROM = /^\s*(?:import|export)[^;]*?from\s+"([^"]+)"/gm;
 

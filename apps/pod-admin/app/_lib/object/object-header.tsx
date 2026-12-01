@@ -81,6 +81,11 @@ export interface ObjectHeaderProps {
   /** Everything else, quieter (an "Open in app ↗" exit, a pause). */
   secondaryActions?: ReactNode;
   breadcrumb?: ObjectCrumb[];
+  /**
+   * The header's provenance line, under it: what last happened and the
+   * change waiting on you, opening in place (`HistoryLine`).
+   */
+  provenance?: ReactNode;
 }
 
 export function ObjectHeader({
@@ -93,6 +98,7 @@ export function ObjectHeader({
   primaryAction,
   secondaryActions,
   breadcrumb,
+  provenance,
 }: ObjectHeaderProps) {
   const Icon = kindIcon(kind, profile);
   const nounLine = noun ?? kindLabel(kind);
@@ -140,6 +146,7 @@ export function ObjectHeader({
           </div>
         )}
       </div>
+      {provenance}
     </header>
   );
 }

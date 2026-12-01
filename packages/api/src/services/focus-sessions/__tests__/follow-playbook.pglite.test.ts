@@ -767,3 +767,99 @@ describe("the PROPOSED path is not a silent no-op", () => {
     ]);
   });
 });
+
+// Findings ff3e5706, 466ea662 (lane R1, 1 Dec 2026): "Ship a change" brings
+// 12 criteria, which used to fill a session's 12 and leave a lane none of its
+// own — the update door refused a 13th, and a 13th that got stored anyway was
+// cut by every reader, the PLAYBOOK's last criteria first. A session now
+// stores its playbook's criteria AND its own (`MAX_STORED_SESSION_CRITERIA`).
+describe("criteria room: a playbook's criteria leave the session room for its own", () => {
+  const criterion = (key: string, check = { kind: "judge" }) => ({
+    key,
+    statement: `Criterion ${key}`,
+    check,
+  });
+  /** A playbook whose stages carry 12 criteria, as "Ship a change" does. */
+  const shipLikeStages = ["shape", "build", "pr", "checks"].map((key, s) => ({
+    key,
+    name: key,
+    criteria: [0, 1, 2].map((i) => criterion(`${key}-c${s * 3 + i}`)),
+  }));
+
+  it("a session following a 12-criteria playbook takes its own criteria on top", async () => {
+    const sessionId = await seedSession({ criteria: [] });
+    const playbookId = await seedPlaybook({
+      stages: shipLikeStages,
+      criteria: [],
+    });
+    const followed = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      followPlaybookId: playbookId,
+    });
+    expect(followed.status).toBe("updated");
+    const stored = (await readRow(sessionId)).criteria as { key: string }[];
+    expect(stored).toHaveLength(12);
+
+    // The lane's own two, sent as the whole list (the doors' upsert does the
+    // same: stored + new, validated whole).
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      criteria: [
+        ...(stored as never[]),
+        criterion("lane-own-a", { kind: "human" }),
+        criterion("lane-own-b", { kind: "human" }),
+      ] as never,
+    });
+    expect(res.status).toBe("updated");
+    const after = (await readRow(sessionId)).criteria as { key: string }[];
+    expect(after.map((c) => c.key)).toEqual([
+      ...stored.map((c) => c.key),
+      "lane-own-a",
+      "lane-own-b",
+    ]);
+  });
+
+  it("following keeps EVERY criterion of the playbook after the session's own (none cut)", async () => {
+    const own = [0, 1, 2].map((i) => criterion(`own-${i}`, { kind: "human" }));
+    const sessionId = await seedSession({ criteria: own });
+    const playbookId = await seedPlaybook({
+      stages: shipLikeStages,
+      criteria: [],
+    });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      followPlaybookId: playbookId,
+    });
+    expect(res.status === "updated" && res.followRefusal).toBeFalsy();
+    const { readCriteria } = await import("@synap/playbooks");
+    const read = readCriteria((await readRow(sessionId)).criteria);
+    expect(read).toHaveLength(15);
+    // The playbook's LAST stage criterion is what a 12 cap dropped.
+    expect(read.map((c) => c.key)).toContain("checks-c11");
+  });
+
+  it("refuses to follow when the merged list passes what a session stores, and changes nothing", async () => {
+    const own = Array.from({ length: 13 }, (_, i) =>
+      criterion(`own-${i}`, { kind: "human" })
+    );
+    const sessionId = await seedSession({ criteria: own });
+    const playbookId = await seedPlaybook({
+      stages: shipLikeStages,
+      criteria: [],
+    });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      followPlaybookId: playbookId,
+    });
+    expect(res.status === "updated" && res.followRefusal).toMatch(
+      /at most 24 criteria: its playbook brings 12 and it declares 13/
+    );
+    const after = await readRow(sessionId);
+    expect(after.playbook_id).toBeNull();
+    expect((after.criteria as unknown[]).length).toBe(13);
+  });
+});

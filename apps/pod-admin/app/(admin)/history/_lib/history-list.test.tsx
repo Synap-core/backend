@@ -15,6 +15,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   routerCalls: 0,
   state: {} as Record<string, unknown>,
+  input: null as unknown,
+  search: "",
 }));
 
 vi.mock("next/navigation", () => ({
@@ -22,18 +24,25 @@ vi.mock("next/navigation", () => ({
     h.routerCalls += 1;
     return useMemo(() => ({ push: () => undefined }), []);
   },
+  useSearchParams: () => new URLSearchParams(h.search),
 }));
 
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     proposals: {
-      list: { useInfiniteQuery: () => h.state },
+      list: {
+        useInfiniteQuery: (input: unknown) => {
+          h.input = input;
+          return h.state;
+        },
+      },
     },
   },
 }));
 
 import HistoryError from "../error";
 import { HistoryList } from "./history-list";
+import { HistoryPage } from "./history-page";
 import { en } from "./copy";
 
 function decided(i: number) {
@@ -135,5 +144,33 @@ describe("History's error boundary", () => {
     expect(out).toContain(en.title);
     expect(out).toContain(en.failed);
     expect(out).toContain("Retry");
+  });
+});
+
+describe("History narrowed to one record (its history line's Show all)", () => {
+  const E = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+  it("?entity= reads only the requests about that record, and says so", () => {
+    h.state = STATES.rows!;
+    h.search = `entity=${E}`;
+    const out = renderToStaticMarkup(<HistoryPage />);
+    expect(h.input).toMatchObject({
+      status: "all",
+      subject: { kind: "entity", id: E },
+    });
+    expect(out).toContain(en.narrowed);
+    expect(out).toContain(`href="/open/entity/${E}"`);
+    expect(out).toContain('href="/history"');
+  });
+
+  it("without it, or with a malformed id, the whole history", () => {
+    h.state = STATES.rows!;
+    for (const search of ["", "entity=not-an-id"]) {
+      h.search = search;
+      const out = renderToStaticMarkup(<HistoryPage />);
+      expect(h.input).not.toHaveProperty("subject");
+      expect(out).not.toContain(en.narrowed);
+    }
+    h.search = "";
   });
 });

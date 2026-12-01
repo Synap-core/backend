@@ -119,6 +119,30 @@ describe("buildChatRequestBody", () => {
     expect(sessionOnly.turnContext).toEqual({ session });
   });
 
+  it("forwards the turn's stored personality whole, and omits none", () => {
+    // The pod resolves the personality (design 880e6ec7); this client must
+    // carry every field the IS renders, in both stream modes.
+    const personality = {
+      slug: "critic",
+      name: "Critic",
+      instructions: "Pressure-test every idea.",
+      skills: ["risk-review"],
+      contextRefs: [
+        { kind: "document", id: "11111111-1111-4111-8111-111111111111" },
+      ],
+      toolEmphasis: ["synap_ask"],
+      modelTier: "advanced",
+    };
+    for (const stream of [true, false]) {
+      expect(
+        buildChatRequestBody({ ...request, personality }, stream)
+      ).toHaveProperty("personality", personality);
+    }
+    expect(buildChatRequestBody(request, true)).not.toHaveProperty(
+      "personality"
+    );
+  });
+
   it("preserves a bounded named integration skill outside onboarding", () => {
     expect(
       buildChatRequestBody(

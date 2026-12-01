@@ -7469,6 +7469,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"limit"
 	];
+	readonly "automations.list": readonly [
+		"status",
+		"limit",
+		"offset"
+	];
+	readonly "automations.runs": readonly [
+		"automationId",
+		"limit"
+	];
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
@@ -7530,6 +7539,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "playbook.scorecard": readonly [
 		"playbookId"
 	];
+	readonly "playbooks.list": readonly [
+		"status",
+		"limit",
+		"cursor"
+	];
 	readonly "profiles.get": readonly [
 		"identifier",
 		"fill"
@@ -7552,6 +7566,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"status",
 		"kind",
 		"limit"
+	];
+	readonly "surfaces.of": readonly [
+		"kind",
+		"id"
 	];
 	readonly "views.execute": readonly [
 		"id",
@@ -7591,6 +7609,10 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
+declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "document.room": {};
+};
+export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_ANY_VALUE: "*";
 /** One declared read: an op of the ceiling, optionally pinned params. */
 export interface CellBridgeDeclaredRead {
@@ -7599,9 +7621,13 @@ export interface CellBridgeDeclaredRead {
 	params?: Partial<Record<string, string | typeof CELL_BRIDGE_ANY_VALUE>>;
 }
 export type CellBridgeDeclaredReads = CellBridgeDeclaredRead[];
-/** One declared write: an op of the write ceiling. */
+/**
+ * One declared write: an op of the write ceiling, or (frame contract v6) a
+ * LIVE op (`live-room.ts`: `document.room`), which only the renderer-bundle
+ * install may declare (`parseDeclaredWrites` with `liveOps`).
+ */
 export interface CellBridgeDeclaredWrite {
-	op: CellBridgeWriteOp;
+	op: CellBridgeWriteOp | CellBridgeLiveOp;
 }
 export type CellBridgeDeclaredWrites = CellBridgeDeclaredWrite[];
 declare const FRAME_READ_UNDECLARED: "FRAME_READ_UNDECLARED";
@@ -10866,6 +10892,8 @@ export interface RendererBundleDefaultsRow {
 	"entity-card"?: string;
 	"entity-detail"?: string;
 	views?: Record<string, string>;
+	/** The cell that draws a text document (frame contract v6). */
+	document?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [
 	"daily_write_count",
@@ -27646,6 +27674,40 @@ export interface SurfaceInspection {
 		status: "unavailable";
 	};
 }
+export interface PodAttachedSurfaceRow {
+	/** The `links` row: one attachment. */
+	linkId: string;
+	anchor: {
+		/** An entity's kind slug; null for any other anchor kind. */
+		entityKind: string | null;
+		id: string;
+		kind: AnchorKind;
+		/** null = the object is gone, or not readable by the caller. */
+		title: string | null;
+	};
+	surface: {
+		/** The body it draws as; null when the surface is gone or not readable. */
+		body: SurfaceBody | null;
+		id: string;
+		/** The attachment's own label, else the surface's title; null = gone. */
+		title: string | null;
+		type: AttachableSurfaceType;
+	};
+	/** The renderer slot it fills (`detail`, `card`, …); null = an extra screen. */
+	slot: string | null;
+	workspaceId: string | null;
+	attachedBy: {
+		id: string;
+		name: string | null;
+	} | null;
+	attachedAt: string;
+}
+export interface PodAttachedSurfacesPage {
+	rows: PodAttachedSurfaceRow[];
+	/** Pass back as `cursor` for the next page; null = this was the last. */
+	nextCursor: string | null;
+}
+export type RoomTicketAccess = "edit" | "read";
 export interface PropertyDefDependents {
 	/** `entity_property_index` rows for this def. */
 	indexedValues: number;
@@ -27858,6 +27920,28 @@ export interface AgentMoveTargets {
 		id: string;
 		name: string;
 	}>;
+}
+/** What a reader gets (the tRPC list and the Hub door, one shape). */
+export interface PersonalityView {
+	id: string;
+	slug: string;
+	name: string;
+	icon: string | null;
+	description: string | null;
+	instructions: string;
+	skills: string[];
+	contextRefs: {
+		id: string;
+		kind: string;
+	}[];
+	toolEmphasis: string[];
+	modelTier: string | null;
+	scope: "person" | "pod";
+	/** True when the reader may edit it (their own, or a pod admin on a pod row). */
+	mine: boolean;
+	origin: string;
+	archived: boolean;
+	updatedAt: string;
 }
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
@@ -32806,6 +32890,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionId?: string | undefined;
 				since?: string | undefined;
 				source?: "decision" | "proposal" | "run" | "session" | undefined;
+				subject?: {
+					id: string;
+					kind: "document" | "entity";
+				} | undefined;
 				trackId?: string | undefined;
 				until?: string | undefined;
 				workspaceId?: string | null | undefined;
@@ -40591,6 +40679,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				onboardingSkill?: "agent-os" | "onboard" | undefined;
 				parentChannelId?: string | undefined;
+				personality?: string | undefined;
 				projectId?: string | undefined;
 				turnContext?: {
 					entries?: {
@@ -53862,6 +53951,85 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: PackageUpdateApplyResult;
 		}>;
 	}>>;
+	personalities: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		archive: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				scope?: "person" | "pod" | undefined;
+				slug: string;
+			};
+			meta: object;
+			output: {
+				status: "applied";
+			};
+		}>;
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				slug: string;
+			};
+			meta: object;
+			output: PersonalityView;
+		}>;
+		list: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				includeArchived?: boolean | undefined;
+			} | undefined;
+			meta: object;
+			output: {
+				personalities: PersonalityView[];
+			};
+		}>;
+		upsert: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				contextRefs?: {
+					id: string;
+					kind: "document" | "entity" | "space";
+				}[] | undefined;
+				description?: string | null | undefined;
+				icon?: string | null | undefined;
+				instructions?: string | undefined;
+				modelTier?: "advanced" | "balanced" | "complex" | "free" | null | undefined;
+				name: string;
+				scope?: "person" | "pod" | undefined;
+				skills?: string[] | undefined;
+				slug: string;
+				toolEmphasis?: string[] | undefined;
+			};
+			meta: object;
+			output: {
+				personality: PersonalityView | null;
+				status: "applied";
+			};
+		}>;
+	}>>;
 	places: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -58220,6 +58388,32 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: true;
 			};
 		}>;
+		kindLooks: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				profileSlugs: string[];
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				looks: ({
+					card?: undefined;
+					detail?: undefined;
+					profileSlug: string;
+					status: "failed";
+				} | {
+					card: {
+						ref: RendererRef;
+						source: ProfileRendererSource;
+					};
+					detail: {
+						ref: RendererRef;
+						source: ProfileRendererSource;
+					};
+					profileSlug: string;
+					status: "ok";
+				})[];
+			};
+		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				creatableOnly?: boolean | undefined;
@@ -60227,6 +60421,53 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 	}>>;
+	realtime: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		roomTicket: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				access?: "edit" | "read" | undefined;
+				documentId: string;
+				forCell: string;
+			};
+			meta: object;
+			output: {
+				access: RoomTicketAccess;
+				documentId: string;
+				expiresAt: string;
+				room: string;
+				ticket: string;
+				userId: string;
+			};
+		}>;
+	}>>;
 	relationDefs: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -60666,6 +60907,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		hostModules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				knownSetSha256?: string | undefined;
+				modules?: string[] | undefined;
 			} | undefined;
 			meta: object;
 			output: RendererHostModulesRead;
@@ -63534,6 +63776,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SurfaceInspection;
+		}>;
+		listAttached: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: string | null | undefined;
+				limit?: number | undefined;
+				slot?: string | null | undefined;
+				workspaceId?: string | null | undefined;
+			} | undefined;
+			meta: object;
+			output: PodAttachedSurfacesPage;
 		}>;
 		usageHealth: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -66590,7 +66842,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				viewRendererViewTypes: string[] | null;
 				workspaceId: string | null;
 				writes: CellBridgeDeclaredWrites | null;
-			}, "category" | "createdAt" | "description" | "isActive" | "name" | "rendererType" | "typeKey" | "updatedAt" | "workspaceId">[];
+			}, "category" | "contentKind" | "createdAt" | "description" | "isActive" | "name" | "rendererType" | "typeKey" | "updatedAt" | "workspaceId">[];
 		}>;
 		upsert: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

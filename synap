@@ -5681,6 +5681,13 @@ synap update [--release <id|fast|stable>] [--from-source] [--force]
                     apply a release whose manifest signature cannot be
                     verified (no cosign, no bundle, a failed check): warns and
                     goes on, for this run only. The default refuses it.
+  --follow          watch the latest update started from a terminal (or show
+                    its log once it has ended).
+
+Started from a terminal, the update runs on its own and the terminal only
+watches its log (deploy/state/runs/update-*.log): Ctrl-C, a closed or stalled
+terminal stop the watching, never the update, which frees the update lock when
+it ends. SYNAP_UPDATE_FOREGROUND=1 runs it in the foreground instead.
 
 Every update: lock → manifest → preflight → pull by digest → verified backup →
 migrate → canary → swap → all services → verify → record. Any failure rolls
@@ -9118,6 +9125,79 @@ if [ -n "$_SYNAP_PROJECT_CONFLICT" ]; then
     esac
 fi
 export COMPOSE_PROJECT_NAME
+
+# ─── An update a person starts runs apart from their terminal ────────────────
+# A process that writes to a terminal which stopped reading (an SSH session
+# whose computer went to sleep, output paused with Ctrl-S) blocks in write(2)
+# forever. `synap update` holds the update lock, so one stalled terminal held
+# every later update off the pod: 5 h 30 on 30 Nov 2026, the third time
+# (finding 454a7fc9; bounding `docker build` alone did not help: the script then
+# blocked writing the build's "Killed" line). A rollback writes too, so a stall
+# mid-apply could have frozen the pod half-updated.
+# So a person's `synap update` (output on a terminal) starts the engine in its
+# own session, stdin from /dev/null, output to deploy/state/runs/update-*.log,
+# and only FOLLOWS that log. The engine takes the lock, finishes, records its
+# outcome and frees the lock whatever the terminal does. Ctrl-C (or a closed
+# terminal) stops watching, never the update (founder, 2026-12-01);
+# `synap update --follow` watches again. Unchanged: output that is not a
+# terminal (an agent, the update unit, a pipe), --unattended, --help, and hosts
+# without util-linux `setsid -w` or GNU `tail --pid` (a macOS dev install).
+# SYNAP_UPDATE_FOREGROUND=1 keeps the old foreground run, on purpose.
+_synap_runs_dir() { local d; d="$(get_deploy_dir)"; [ -n "$d" ] && echo "$d/state/runs"; }
+
+_synap_follow_run() { # <log> <engine pid> — exit with the engine's code
+    local log="$1" pid="$2" rc
+    # shellcheck disable=SC2064  # bind pid and log now
+    trap "echo; echo -e '${YELLOW}Stopped watching. The update keeps running (pid ${pid}) and frees the lock when it ends.${NC}'; echo '  Watch it again: synap update --follow    Its log: ${log}'; exit 130" INT
+    tail -n +1 -f --pid="$pid" "$log"
+    if wait "$pid" 2>/dev/null; then rc=0; else rc=$?; fi
+    # Not our child (a run started by another `synap update`): its recorded code.
+    [ "$rc" = 127 ] && rc="$(cat "$log.rc" 2>/dev/null || echo 0)"
+    trap - INT
+    return "$rc"
+}
+
+_synap_update_follow() { # `synap update --follow`: the latest person-started update
+    local dir log pid
+    dir="$(_synap_runs_dir)" || true
+    log="${dir:+$dir/update-latest.log}"
+    if [ -z "$log" ] || [ ! -e "$log" ]; then echo "No update has been started from a terminal on this pod yet."; return 0; fi
+    log="$(readlink -f "$log" 2>/dev/null || echo "$log")"
+    pid="$(cat "$log.pid" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && tail --pid=1 -n 0 /dev/null 2>/dev/null; then
+        _synap_follow_run "$log" "$pid"; return
+    fi
+    cat "$log"
+    echo -e "${BLUE}That update has ended (exit $(cat "$log.rc" 2>/dev/null || echo unknown)). Its log: ${log}${NC}"
+}
+
+_synap_detach_update() { # "$@" = the command line; returns only when the update runs here
+    [ -z "${SYNAP_DETACHED:-}" ] || return 0
+    [ "${SYNAP_UPDATE_FOREGROUND:-}" = 1 ] && return 0
+    { [ -t 1 ] || [ -t 2 ]; } || return 0
+    case " $* " in *" --unattended "*|*" -h "*|*" --help "*) return 0 ;; esac
+    setsid -w true 2>/dev/null && tail --pid=1 -n 0 /dev/null 2>/dev/null || return 0
+    local dir log pid
+    dir="$(_synap_runs_dir)" || return 0
+    [ -n "$dir" ] && mkdir -p "$dir" || return 0
+    log="$dir/update-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+    : > "$log" || return 0
+    # bash -c records the engine's exit code for a later --follow; setsid -w
+    # gives this follower the same code even when setsid had to fork.
+    setsid -w env SYNAP_DETACHED=1 SYNAP_RUN_LOG="$log" bash -c 'bash "$0" "$@"; rc=$?; echo "$rc" > "$SYNAP_RUN_LOG.rc"; exit "$rc"' \
+        "$SYNAP_SELF" "$@" </dev/null >>"$log" 2>&1 &
+    pid=$!
+    echo "$pid" > "$log.pid"
+    ln -sfn "$(basename "$log")" "$dir/update-latest.log"
+    echo -e "${BLUE}The update runs on its own (pid ${pid}): Ctrl-C or a closed terminal stops watching, not the update.${NC}"
+    echo "  Watch it again: synap update --follow    Its log: ${log}"
+    _synap_follow_run "$log" "$pid"
+    exit $?
+}
+if [ "${1:-}" = update ]; then
+    case " ${*:2} " in *" --follow "*) _synap_update_follow; exit $? ;; esac
+    _synap_detach_update "$@"
+fi
 
 # Pod-mutating commands serialise on <deploy_dir>/state/update.lock.
 case "${1:-help}" in
