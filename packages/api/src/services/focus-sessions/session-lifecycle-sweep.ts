@@ -377,16 +377,19 @@ export const ENDED_RUN_FAILED_SUMMARY = "Closed automatically: its run failed.";
  * a second rule: its status is read as written by `setRunStatus`.
  */
 export function endedRunCloseStatusSql(): SQL<"failed" | "closed"> {
+  // Spelled `focus_sessions.<col>`, never `${focusSessions.id}`: in a SELECT
+  // list drizzle prints a column unqualified (`"id"`), which inside this
+  // subquery resolves to `pr.id` and matched nothing (seen red on PGlite).
   return drizzleSql<"failed" | "closed">`(CASE
     WHEN (
       SELECT pr.status FROM playbook_runs pr
-      WHERE pr.session_id = ${focusSessions.id}
+      WHERE pr.session_id = focus_sessions.id
       ORDER BY pr.started_at DESC NULLS LAST, pr.id DESC
       LIMIT 1
     ) = 'failed' THEN 'failed'
     WHEN EXISTS (
       SELECT 1 FROM automation_runs ar
-      WHERE ar.id = ${uuidFromTextSql(drizzleSql`${focusSessions.metadata} ->> 'automationRunId'`)}
+      WHERE ar.id = ${uuidFromTextSql(drizzleSql`focus_sessions.metadata ->> 'automationRunId'`)}
         AND ar.status = 'failed'
     ) THEN 'failed'
     ELSE 'closed'
