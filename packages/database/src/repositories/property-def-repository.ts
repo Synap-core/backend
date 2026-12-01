@@ -52,6 +52,12 @@ export interface CreatePropertyDefInput {
    * a def with a NULL `target_profile_id` renders an unconstrained picker.
    */
   targetProfileId?: string | null;
+  /**
+   * For `valueType: "entity_id"` defs — the relation_def a value of this
+   * property is synced to (`utils/property-relation-sync.ts`). NULL = the
+   * property links nothing.
+   */
+  relationDefId?: string | null;
 }
 
 export class PropertyDefRepository {
@@ -85,6 +91,7 @@ export class PropertyDefRepository {
         profileId: input.profileId ?? null,
         workspaceId,
         targetProfileId: input.targetProfileId ?? null,
+        relationDefId: input.relationDefId ?? null,
       } as NewPropertyDef)
       .returning();
 
@@ -251,6 +258,8 @@ export class PropertyDefRepository {
     if (input.uiHints !== undefined) updateData.uiHints = input.uiHints;
     if (input.targetProfileId !== undefined)
       updateData.targetProfileId = input.targetProfileId;
+    if (input.relationDefId !== undefined)
+      updateData.relationDefId = input.relationDefId;
 
     updateData.updatedAt = new Date();
 

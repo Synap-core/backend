@@ -107,6 +107,10 @@ import {
   resolvePropertyTargetProfiles,
   type PropertyTargetResolutionReport,
 } from "./resolve-property-target-profiles.js";
+import {
+  resolvePropertyRelationDefs,
+  type PropertyRelationResolutionReport,
+} from "./resolve-property-relation-defs.js";
 import { createLogger } from "@synap-core/core";
 import { writeTemplateState } from "./template-state.js";
 import { projectTemplateIntent } from "./workspace-intent.js";
@@ -303,6 +307,14 @@ export interface ReconcileReport {
      * `resolve-property-target-profiles.ts`.
      */
     targets: PropertyTargetResolutionReport;
+    /**
+     * `entity_id` properties whose declared `relation` (a relation_def slug)
+     * was written to `property_defs.relation_def_id`, so their values link
+     * through the property sync; `refused` says why a declaration was not
+     * applied. Optional so older report fixtures stay valid. See
+     * `resolve-property-relation-defs.ts`.
+     */
+    relations?: PropertyRelationResolutionReport;
   };
   views: { added: string[]; skipped: string[]; deferred: string[] };
   /**
@@ -1833,6 +1845,25 @@ export async function reconcileWorkspaceFromDefinition(
         });
       }
     }
+  }
+
+  // ── 10. Property relations — after every relation-def step above ────────────
+  // A property's declared `relation` becomes its `relation_def_id`, so the
+  // property sync links each new value. A slug nothing resolves is refused
+  // (reported, never set). Idempotent. See `resolve-property-relation-defs.ts`.
+  report.properties.relations = await resolvePropertyRelationDefs({
+    definition,
+    workspaceId,
+    profileMap,
+    propDefRepo,
+    relDefRepo,
+    dryRun,
+  });
+  if (report.properties.relations.refused.length > 0) {
+    logger.warn(
+      { workspaceId, refused: report.properties.relations.refused },
+      "property relations refused — those properties link nothing"
+    );
   }
 
   logger.info(

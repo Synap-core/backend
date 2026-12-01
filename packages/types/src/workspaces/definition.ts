@@ -255,6 +255,14 @@ export interface WorkspaceDefinitionInput {
       constraints?: Record<string, unknown>;
       /** entity_id properties: which profile slug this field links to */
       targetProfileSlug?: string;
+      /**
+       * entity_id properties: the relation (a relation_def slug) a value of
+       * this field creates, e.g. `part_of_campaign`. Written to
+       * `property_defs.relation_def_id`, so the property sync links the
+       * entity to the value. The def must resolve in the space: an apply
+       * refuses (reports) a slug no entityLink or relationDef provides.
+       */
+      relation?: string;
     }>;
     // CP registry format (alternative to the above direct fields)
     uiHints?: {

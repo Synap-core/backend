@@ -1,0 +1,183 @@
+/**
+ * resolvePropertyRelationDefs
+ *
+ * ONE door, shared by BOTH provisioning doors (`createWorkspaceFromDefinition`
+ * and `reconcileWorkspaceFromDefinition`), that turns a template's authored
+ * `properties[].relation` (a relation_def slug, e.g. `part_of_campaign`) into
+ * the `property_defs.relation_def_id` FK the property sync reads
+ * (`readSyncedRelationDefs` in `@synap/api` `utils/property-relation-sync.ts`).
+ *
+ * Why this exists: a property that points at an entity created no graph link
+ * unless its def carried `relation_def_id`, and only a 4-entry hardcoded seeder
+ * (`seed-property-relation-mappings.ts`) ever set it. So a Content OS post's
+ * campaign was a value no campaign view or traversal could follow. Now the
+ * property DECLARES the relation it creates; no kind is named here.
+ *
+ * What it does NOT do: create a relation_def (entityLinks and `relationDefs`
+ * create them, earlier in each door), or write any `relations` row. New values
+ * link through the existing sync; links for rows that already hold a value are
+ * made only on request, through `relations.backfill` (never on deploy).
+ *
+ * Contract:
+ *  • Runs AFTER the door's relation-def steps, so a slug the same template
+ *    declares resolves. The create door has only its entityLinks step: a slug
+ *    declared ONLY in `relationDefs` resolves on the next reconcile (every boot
+ *    and every re-sync), and is reported `refused` until then.
+ *  • A slug that resolves in no lens of the space (workspace row, else pod-wide)
+ *    is REFUSED: reported with a reason and a message, never set, never
+ *    silently skipped. Refusal is a report entry, not a throw: one bad
+ *    property must not stop the rest of a space from converging at boot (the
+ *    discipline of `lifecycles.refused` and `entityLinks.unresolved`).
+ *  • Writes only the profile's OWN def (overlay, then base), never a pod-wide
+ *    global (profile_id NULL), which every kind linking it would inherit.
+ *  • IDEMPOTENT: writes only when `relation_def_id` differs from the declared
+ *    def, so a re-apply is a pure read. A template that changes the slug
+ *    re-points the def (`replaced`); relations rows already written under the
+ *    old type are left as they are. A def with a relation and NO declaration
+ *    is never cleared (the legacy seeder and operator edits keep theirs).
+ *  • Under `dryRun` a def this run would create is absent, so it previews as
+ *    `refused` (`relation-def-not-found` / `property-def-not-found`).
+ */
+
+import type { PropertyDef } from "../schema/property-defs.js";
+import type { PropertyDefRepository } from "../repositories/property-def-repository.js";
+import type { RelationDefRepository } from "../repositories/relation-def-repository.js";
+import type { WorkspaceDefinitionInput } from "./create-workspace-from-definition.js";
+
+/** Why a declared `relation` was not written to `relation_def_id`. */
+export type PropertyRelationRefusedReason =
+  /** The owning profile never entered `profileMap` (kind conflict → skipped). */
+  | "owner-profile-unresolved"
+  /** No relation_def with this slug resolves in this workspace's lens. */
+  | "relation-def-not-found"
+  /** No profile-owned property-def with this slug exists on the owning profile. */
+  | "property-def-not-found"
+  /** The live def is not an `entity_id`: no value of it can be linked. */
+  | "property-not-entity-id"
+  /** Reading the live defs failed (transient) — retried on the next reconcile. */
+  | "read-failed"
+  /** The UPDATE failed — retried on the next reconcile. */
+  | "write-failed";
+
+export interface PropertyRelationEntry {
+  profile: string;
+  slug: string;
+  relation: string;
+}
+
+export interface PropertyRelationResolutionReport {
+  /** Defs whose `relation_def_id` this pass wrote; `replaced` = it held another def. */
+  set: Array<PropertyRelationEntry & { replaced?: true }>;
+  /** Declarations not applied, each with why. Never silent. */
+  refused: Array<
+    PropertyRelationEntry & {
+      reason: PropertyRelationRefusedReason;
+      message: string;
+    }
+  >;
+}
+
+export interface ResolvePropertyRelationsOptions {
+  definition: Pick<WorkspaceDefinitionInput, "profiles">;
+  workspaceId: string;
+  /** slug → profileId for everything the profile loop resolved or created. */
+  profileMap: Record<string, string>;
+  propDefRepo: PropertyDefRepository;
+  relDefRepo: RelationDefRepository;
+  /** Compute the diff without writing (reconcile's `dryRun`). */
+  dryRun?: boolean;
+}
+
+const MESSAGES: Record<
+  PropertyRelationRefusedReason,
+  (e: PropertyRelationEntry) => string
+> = {
+  "owner-profile-unresolved": (e) =>
+    `profile "${e.profile}" was not applied in this space, so its property "${e.slug}" cannot declare relation "${e.relation}"`,
+  "relation-def-not-found": (e) =>
+    `property ${e.profile}.${e.slug} declares relation "${e.relation}", but no relation definition "${e.relation}" exists in this space or pod-wide: declare it in the template's entityLinks or relationDefs`,
+  "property-def-not-found": (e) =>
+    `property ${e.profile}.${e.slug} has no definition of its own on "${e.profile}" in this space, so relation "${e.relation}" was not set`,
+  "property-not-entity-id": (e) =>
+    `property ${e.profile}.${e.slug} is not an entity reference (entity_id), so it cannot create relation "${e.relation}"`,
+  "read-failed": (e) =>
+    `reading property ${e.profile}.${e.slug} or relation "${e.relation}" failed; retried on the next apply`,
+  "write-failed": (e) =>
+    `writing relation "${e.relation}" on property ${e.profile}.${e.slug} failed; retried on the next apply`,
+};
+
+export async function resolvePropertyRelationDefs(
+  opts: ResolvePropertyRelationsOptions
+): Promise<PropertyRelationResolutionReport> {
+  const { definition, workspaceId, profileMap, propDefRepo, relDefRepo } = opts;
+  const report: PropertyRelationResolutionReport = { set: [], refused: [] };
+  const refuse = (
+    entry: PropertyRelationEntry,
+    reason: PropertyRelationRefusedReason
+  ) =>
+    report.refused.push({ ...entry, reason, message: MESSAGES[reason](entry) });
+
+  for (const profile of definition.profiles ?? []) {
+    for (const prop of profile.properties ?? []) {
+      if (!prop.relation) continue;
+      const entry: PropertyRelationEntry = {
+        profile: profile.slug,
+        slug: prop.slug,
+        relation: prop.relation,
+      };
+
+      const ownerProfileId = profileMap[profile.slug];
+      if (!ownerProfileId) {
+        refuse(entry, "owner-profile-unresolved");
+        continue;
+      }
+
+      // `getBySlug` falls back to a GLOBAL def (`profile_id IS NULL`); writing a
+      // relation onto it would link that slug for every kind on the pod.
+      const ownDef = (def: PropertyDef | null): PropertyDef | null =>
+        def && def.profileId === ownerProfileId ? def : null;
+      let live: PropertyDef | null;
+      let relDefId: string | undefined;
+      try {
+        live =
+          ownDef(
+            await propDefRepo.getBySlug(prop.slug, ownerProfileId, workspaceId)
+          ) ??
+          ownDef(await propDefRepo.getBySlug(prop.slug, ownerProfileId, null));
+        relDefId = (await relDefRepo.getBySlug(prop.relation, workspaceId))?.id;
+      } catch {
+        refuse(entry, "read-failed");
+        continue;
+      }
+      if (!relDefId) {
+        refuse(entry, "relation-def-not-found");
+        continue;
+      }
+      if (!live) {
+        refuse(entry, "property-def-not-found");
+        continue;
+      }
+      if (live.valueType !== "entity_id") {
+        refuse(entry, "property-not-entity-id");
+        continue;
+      }
+      if (live.relationDefId === relDefId) continue;
+
+      const done = live.relationDefId
+        ? { ...entry, replaced: true as const }
+        : entry;
+      if (opts.dryRun) {
+        report.set.push(done);
+        continue;
+      }
+      try {
+        await propDefRepo.update(live.id, { relationDefId: relDefId });
+        report.set.push(done);
+      } catch {
+        refuse(entry, "write-failed");
+      }
+    }
+  }
+
+  return report;
+}
