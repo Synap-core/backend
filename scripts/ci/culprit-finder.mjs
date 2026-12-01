@@ -1196,8 +1196,9 @@ export function recordOf(gh, repo, sha, log = () => {}) {
       ignored(`run ${id} is ${w?.path ?? "?"} @ ${w?.head_branch ?? "?"}`);
       continue;
     }
-    // A minute of clock slack before, ten after (updated_at moves late).
-    if (!(t >= from - 60_000 && t <= to + 10 * 60_000)) {
+    // A minute of clock slack before, three after. Measured on the 30 Nov
+    // record: written 18:30:58, its run 46483000689 updated 18:31:03.
+    if (!(t >= from - 60_000 && t <= to + 3 * 60_000)) {
       ignored(`created outside the life of run ${id}`);
       continue;
     }
