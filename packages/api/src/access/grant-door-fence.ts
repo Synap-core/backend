@@ -400,9 +400,7 @@ export function entityListOutsideMessage(refusal: {
   missing: string;
   workspaceId: string | null;
 }): string {
-  const where = refusal.workspaceId
-    ? ` in space ${refusal.workspaceId}`
-    : "";
+  const where = refusal.workspaceId ? ` in space ${refusal.workspaceId}` : "";
   return `This key's grant does not let it list these records${where}: it needs '${refusal.missing}'${where ? " there" : ""}. Nothing was read: this is a refusal, not an empty list. The person can widen this access in pod admin.`;
 }
 

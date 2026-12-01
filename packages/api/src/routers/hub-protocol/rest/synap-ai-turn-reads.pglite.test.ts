@@ -27,7 +27,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Hono } from "hono";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -71,7 +79,10 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { _resetPodIdentityForTest, mintIsDelegationToken } from "@synap/database";
+import {
+  _resetPodIdentityForTest,
+  mintIsDelegationToken,
+} from "@synap/database";
 // Registers the grant read provider the database floors call (as the API does
 // at load); without it a scoped grant reads deny-all, not narrowed.
 import "../../../access/grant-read.js";
@@ -152,22 +163,49 @@ const FOUNDER_APP_GRANT = {
   scopes: [
     {
       permissions: [
-        "playbook.read", "session.read", "proposal.read", "automation.read",
-        "view.read", "artifact.read", "widget.read", "channel.read",
-        "agent.read", "entity.audience.read", "entity.brand-asset.read",
-        "entity.brand-voice-guide.read", "entity.campaign.read",
-        "entity.company.read", "entity.competitor.read",
-        "entity.content-asset.read", "entity.content-composition.read",
-        "entity.content-guideline.read", "entity.contract.read",
-        "entity.deal.read", "entity.deliverable.read",
-        "entity.devplane_app.read", "entity.devplane_feature.read",
-        "entity.engagement.read", "entity.expense.read", "entity.finding.read",
-        "entity.invoice.read", "entity.issue.read", "entity.lead.read",
-        "entity.newsletter.read", "entity.outreach-touch.read",
-        "entity.person.read", "entity.post.read", "entity.question.read",
-        "entity.research-finding.read", "entity.revenue-stream.read",
-        "entity.task.read", "entity.ui-design.read", "track.read",
-        "entity.read", "document.read", "relation.read", "project.read",
+        "playbook.read",
+        "session.read",
+        "proposal.read",
+        "automation.read",
+        "view.read",
+        "artifact.read",
+        "widget.read",
+        "channel.read",
+        "agent.read",
+        "entity.audience.read",
+        "entity.brand-asset.read",
+        "entity.brand-voice-guide.read",
+        "entity.campaign.read",
+        "entity.company.read",
+        "entity.competitor.read",
+        "entity.content-asset.read",
+        "entity.content-composition.read",
+        "entity.content-guideline.read",
+        "entity.contract.read",
+        "entity.deal.read",
+        "entity.deliverable.read",
+        "entity.devplane_app.read",
+        "entity.devplane_feature.read",
+        "entity.engagement.read",
+        "entity.expense.read",
+        "entity.finding.read",
+        "entity.invoice.read",
+        "entity.issue.read",
+        "entity.lead.read",
+        "entity.newsletter.read",
+        "entity.outreach-touch.read",
+        "entity.person.read",
+        "entity.post.read",
+        "entity.question.read",
+        "entity.research-finding.read",
+        "entity.revenue-stream.read",
+        "entity.task.read",
+        "entity.ui-design.read",
+        "track.read",
+        "entity.read",
+        "document.read",
+        "relation.read",
+        "project.read",
       ],
       workspaceIds: null,
       projectIds: null,
@@ -187,7 +225,10 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 /** Set what the person allowed their Synap AI (the one grant row). */
-async function setCeiling(permissions: string[], workspaceIds: string[] | null) {
+async function setCeiling(
+  permissions: string[],
+  workspaceIds: string[] | null
+) {
   await q(
     `update grants set permissions = $1::text[], workspace_ids = $2::uuid[] where id = $3`,
     [
@@ -277,7 +318,8 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-  if (savedEnv.file === undefined) delete process.env.SYNAP_POD_IDENTITY_KEY_FILE;
+  if (savedEnv.file === undefined)
+    delete process.env.SYNAP_POD_IDENTITY_KEY_FILE;
   else process.env.SYNAP_POD_IDENTITY_KEY_FILE = savedEnv.file;
   if (savedEnv.url === undefined) delete process.env.PUBLIC_URL;
   else process.env.PUBLIC_URL = savedEnv.url;
@@ -312,7 +354,10 @@ function app() {
 }
 
 /** One hub call of an app chat turn: the pod's delegation, its app claim. */
-function turn(pathAndQuery: string, appGrant: Record<string, unknown> = APP_GRANT) {
+function turn(
+  pathAndQuery: string,
+  appGrant: Record<string, unknown> = APP_GRANT
+) {
   const token = mintIsDelegationToken({
     isUrl: IS_ORIGIN,
     operatorUserId: OPERATOR,
@@ -346,7 +391,9 @@ describe("the founder's grant: Synap AI reads, creates and edits every kind, no 
 
   it("lists the tasks of both spaces (pod-wide list)", async () => {
     expect(
-      await listed(await turn(`/api/hub/users/${OPERATOR}/entities?profileSlug=task`))
+      await listed(
+        await turn(`/api/hub/users/${OPERATOR}/entities?profileSlug=task`)
+      )
     ).toEqual(sorted(TASK_A, TASK_B));
   });
 
