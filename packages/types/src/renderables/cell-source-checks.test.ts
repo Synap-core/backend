@@ -289,3 +289,27 @@ describe("formatCellSourceRefusal", () => {
     expect(text).toContain("…and 5 more.");
   });
 });
+
+describe("kit layers (frame contract v6)", () => {
+  const frame = (source: string) =>
+    checkCellSource({ source, mechanism: "frame" }).refusals.map((r) => r.code);
+  it("a frame cell may import a kit layer, @synap/kit/<layer>", () => {
+    expect(frame('import { E } from "@synap/kit/editor";')).toEqual([]);
+    expect(
+      checkCellSource({
+        source: "export default 1;",
+        mechanism: "frame",
+        deps: { "@synap/kit/editor": "*" },
+      }).refusals
+    ).toEqual([]);
+  });
+  it("anything else under @synap/kit is still not provided", () => {
+    for (const s of [
+      'import x from "@synap/kit/Editor";',
+      'import x from "@synap/kit/editor/deep";',
+      'import x from "@synap/kitchen";',
+      'import x from "@synap/kit/";',
+    ])
+      expect(frame(s), s).toEqual(["unprovided_import"]);
+  });
+});

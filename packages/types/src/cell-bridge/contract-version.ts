@@ -20,5 +20,9 @@
  *      structural property links) for HTML pages and frames
  *   5  what a space runs: `automations.list`, `automations.runs`,
  *      `playbooks.list`, `surfaces.of` (lean answers)
+ *   6  kit layers (`@synap/kit/<layer>`, a bundle's `kit:<layer>` host
+ *      modules, embedded only in a frame whose cell imports them) and the
+ *      live room (`live-room.ts`: the `document.room` op a cell declares,
+ *      the `synap:room:*` messages)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 5;
+export const CELL_BRIDGE_CONTRACT_VERSION = 6;

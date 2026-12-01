@@ -7609,6 +7609,10 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
+declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "document.room": {};
+};
+export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_ANY_VALUE: "*";
 /** One declared read: an op of the ceiling, optionally pinned params. */
 export interface CellBridgeDeclaredRead {
@@ -7617,9 +7621,13 @@ export interface CellBridgeDeclaredRead {
 	params?: Partial<Record<string, string | typeof CELL_BRIDGE_ANY_VALUE>>;
 }
 export type CellBridgeDeclaredReads = CellBridgeDeclaredRead[];
-/** One declared write: an op of the write ceiling. */
+/**
+ * One declared write: an op of the write ceiling, or (frame contract v6) a
+ * LIVE op (`live-room.ts`: `document.room`), which only the renderer-bundle
+ * install may declare (`parseDeclaredWrites` with `liveOps`).
+ */
 export interface CellBridgeDeclaredWrite {
-	op: CellBridgeWriteOp;
+	op: CellBridgeWriteOp | CellBridgeLiveOp;
 }
 export type CellBridgeDeclaredWrites = CellBridgeDeclaredWrite[];
 declare const FRAME_READ_UNDECLARED: "FRAME_READ_UNDECLARED";
@@ -10884,6 +10892,8 @@ export interface RendererBundleDefaultsRow {
 	"entity-card"?: string;
 	"entity-detail"?: string;
 	views?: Record<string, string>;
+	/** The cell that draws a text document (frame contract v6). */
+	document?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [
 	"daily_write_count",
@@ -60897,6 +60907,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		hostModules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				knownSetSha256?: string | undefined;
+				modules?: string[] | undefined;
 			} | undefined;
 			meta: object;
 			output: RendererHostModulesRead;

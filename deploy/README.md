@@ -241,6 +241,13 @@ engine prints the `synap restore <pre-update dump>` command for an operator who
 chooses to discard what was written since. The outcome is recorded in
 `deploy/state/last-update.json` (`dbRestored: false`, `schema`, `backup`).
 
+Started from a terminal, the update runs on its own and the terminal only
+watches its log (`deploy/state/runs/update-*.log`). Ctrl-C, a closed SSH session
+or a terminal that stopped reading (a laptop gone to sleep) stop the watching,
+never the update, which frees the update lock when it ends; `synap update
+--follow` watches again. An agent, the update unit or a pipe runs it in the
+foreground as before, and so does `SYNAP_UPDATE_FOREGROUND=1`.
+
 ### Automatic updates (owner setting) and failed updates
 
 Each pod stores its owner's choice in `pod_settings.settings.updates`:

@@ -4204,7 +4204,7 @@
           },
           "criteria": {
             "type": "array",
-            "maxItems": 12,
+            "maxItems": 24,
             "description": "DEPRECATED alias — prefer `outcomes` (kind 'fact'), which upserts by key. Replaces the session's acceptance criteria wholesale — the full list, not a delta.",
             "items": { "type": "object" }
           },
