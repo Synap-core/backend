@@ -286,5 +286,55 @@ describe("a lifecycle move names where it goes", () => {
       {}
     );
     expect(h.title).not.toMatch(/ to /);
+    expect(h.generic).toBe(true);
+  });
+});
+
+describe("`generic` says whether the heading is a reading of its own", () => {
+  // The pod's display door and the needs-you row take the heading only when
+  // it is not generic; a wrong flag either drops a reading or overwrites an
+  // agent's own sentence with a bare "Create Task".
+  it("a capture, a move and an app's ask are readings; a plain create is not", () => {
+    const capture = { operations: [], graphSource: "capture" };
+    expect(
+      proposalHeading(
+        {
+          targetType: "entity",
+          proposalType: "import.graph",
+          data: capture,
+          request: { data: capture, summary: null },
+          review: {
+            graph: {
+              entities: [
+                { ref: "$op0", profileSlug: "decision", title: "Ship it" },
+              ],
+              relations: [],
+            },
+          },
+        },
+        capture
+      ).generic
+    ).toBe(false);
+    expect(
+      proposalHeading(
+        {
+          targetType: "entity",
+          targetName: "Acme",
+          proposalType: "transition",
+          statusMove: {
+            property: "stage",
+            to: { key: "won", label: "Won", category: "done" },
+          },
+        },
+        {}
+      ).generic
+    ).toBe(false);
+    expect(proposalHeading(appConnectRow, payload).generic).toBe(false);
+    const create = proposalHeading(
+      { targetType: "entity", targetName: "Buy milk", proposalType: "create" },
+      { profileSlug: "task", title: "Buy milk" }
+    );
+    expect(create.generic).toBe(true);
+    expect(create.heading).toMatch(/^Create/);
   });
 });

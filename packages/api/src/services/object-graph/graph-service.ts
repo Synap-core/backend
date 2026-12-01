@@ -83,6 +83,7 @@ import {
 import {
   proposalDisplaySummary,
   proposalPayloadTargetName,
+  proposalTitleReview,
 } from "../../routers/proposals/display.js";
 import { redactUnreadableSessionTargets } from "../proposals/session-content-redaction.js";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
@@ -1415,6 +1416,12 @@ export function nameRedactedProposals(
         request,
         targetName: proposalPayloadTargetName(request),
         profileSlug: typeof slug === "string" && slug ? slug : undefined,
+        // A capture reads as what it saves here too ("Save 3 decisions").
+        reading: {
+          targetId: row.targetId,
+          data: row.data,
+          review: proposalTitleReview(row),
+        },
       })
     );
   }
