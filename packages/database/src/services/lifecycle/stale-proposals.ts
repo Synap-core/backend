@@ -7,7 +7,7 @@
  * trip its approvals backlog for a thing a person already decided.
  *
  * So the human move EXPIRES them (`ProposalStatus.EXPIRED`: never decided, its
- * moment passed — not scored), stamping which transition superseded them. Same
+ * moment passed — not scored), ended `lifecycle_move` on the one stamp. Same
  * lifecycle only (the kind's, or the same facet's); a proposal that expects
  * the status the person just chose stays answerable.
  */
@@ -38,12 +38,7 @@ export async function expireProposalsStaleAfterMove(
     to: ProposalStatus.EXPIRED,
     from: [ProposalStatus.PENDING],
     ended: { reason: "lifecycle_move" },
-    set: {
-      updatedAt: sql`now()`,
-      data: sql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(
-             'expiredBy', 'lifecycle_move',
-             'supersededByTransitionId', ${transition.transitionId}::text)`,
-    },
+    set: { updatedAt: sql`now()` },
     where: and(
       eq(proposals.targetType, "entity"),
       eq(proposals.proposalType, "transition"),

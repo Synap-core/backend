@@ -1836,6 +1836,8 @@ export const proposalsRouter = router({
         revertable,
         viewerCanReview,
         viewerCanReviewReason,
+        // The SAME derivation `list` stamps and the `package` filter reads.
+        package: reviewPackageOfRow(proposal),
         // The "allow without review" tick the card may offer (an agent-made
         // verb's own pending proposal): the ONE derivation `approve` enforces.
         allowWithoutReview: verbAllowOffer(proposal),
