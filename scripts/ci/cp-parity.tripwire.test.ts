@@ -129,8 +129,18 @@ describe("affected: which control-plane-api tests run", () => {
     files: 3,
     modules: [],
     tests: [
-      { file: "a.test.ts", paths: ["packages/database/migrations"], pinned: false, roots: 0 },
-      { file: "b.test.ts", paths: ["packages/api/src/x.ts"], pinned: false, roots: 0 },
+      {
+        file: "a.test.ts",
+        paths: ["packages/database/migrations"],
+        pinned: false,
+        roots: 0,
+      },
+      {
+        file: "b.test.ts",
+        paths: ["packages/api/src/x.ts"],
+        pinned: false,
+        roots: 0,
+      },
       { file: "pin.test.ts", paths: [], pinned: true, roots: 0 },
     ],
   };
@@ -145,7 +155,12 @@ describe("affected: which control-plane-api tests run", () => {
       )
     ).toEqual(["a.test.ts"]);
     // A sibling whose name only starts like the read path is not under it.
-    expect(affected(["packages/api/src/x.tsx", "packages/database/migrations-old/x"], scan)).toEqual([]);
+    expect(
+      affected(
+        ["packages/api/src/x.tsx", "packages/database/migrations-old/x"],
+        scan
+      )
+    ).toEqual([]);
     expect(affected(["docs/x.md"], scan)).toEqual([]);
   });
 
@@ -171,22 +186,36 @@ describe("verdict: only what the change introduces is red", () => {
         testResults: [
           {
             name: `${cp}/src/lib/pod-capability-definition.parity.test.ts`,
-            status: loadError || rows.some(([, s]) => s === "failed") ? "failed" : "passed",
+            status:
+              loadError || rows.some(([, s]) => s === "failed")
+                ? "failed"
+                : "passed",
             message: loadError ?? "",
-            assertionResults: rows.map(([fullName, status]) => ({ fullName, status })),
+            assertionResults: rows.map(([fullName, status]) => ({
+              fullName,
+              status,
+            })),
           },
         ],
       },
       cp
     ),
   });
-  const TOOL = "the CP's capability install rule equals the pod's ToolDefSchema: same keys";
-  const SKILL = "the CP's capability install rule equals the pod's SkillDefSchema: same keys";
+  const TOOL =
+    "the CP's capability install rule equals the pod's ToolDefSchema: same keys";
+  const SKILL =
+    "the CP's capability install rule equals the pod's SkillDefSchema: same keys";
 
   it("#1466: ToolDefSchema green at base, red at head = red, named", () => {
     const v = verdict(
-      run(1, [[TOOL, "failed"], [SKILL, "passed"]]),
-      run(0, [[TOOL, "passed"], [SKILL, "passed"]])
+      run(1, [
+        [TOOL, "failed"],
+        [SKILL, "passed"],
+      ]),
+      run(0, [
+        [TOOL, "passed"],
+        [SKILL, "passed"],
+      ])
     );
     expect(v.red).toBe(true);
     expect(v.newFailures).toEqual([
@@ -203,79 +232,107 @@ describe("verdict: only what the change introduces is red", () => {
   it("a file that did not load at head only is new; at both is not", () => {
     const head = run(1, [], "Cannot find module ./pod-capability-definition");
     expect(verdict(head, run(0, [[TOOL, "passed"]])).red).toBe(true);
-    expect(verdict(head, run(1, [], "Cannot find module ./pod-capability-definition")).red).toBe(false);
+    expect(
+      verdict(
+        head,
+        run(1, [], "Cannot find module ./pod-capability-definition")
+      ).red
+    ).toBe(false);
   });
 
   it("a non-zero exit with nothing failed did not answer: red", () => {
-    const v = verdict({ exit: 1, results: new Map() }, run(0, [[TOOL, "passed"]]));
+    const v = verdict(
+      { exit: 1, results: new Map() },
+      run(0, [[TOOL, "passed"]])
+    );
     expect(v.red).toBe(true);
     expect(v.why).toContain("did not run");
   });
 
   it("green at head is green; a test skipped at head that passed at base is named", () => {
-    const v = verdict(run(0, [[TOOL, "passed"], [SKILL, "skipped"]]), run(0, [[TOOL, "passed"], [SKILL, "passed"]]));
+    const v = verdict(
+      run(0, [
+        [TOOL, "passed"],
+        [SKILL, "skipped"],
+      ]),
+      run(0, [
+        [TOOL, "passed"],
+        [SKILL, "passed"],
+      ])
+    );
     expect(v.red).toBe(false);
-    expect(v.skippedNow).toEqual([`src/lib/pod-capability-definition.parity.test.ts > ${SKILL}`]);
+    expect(v.skippedNow).toEqual([
+      `src/lib/pod-capability-definition.parity.test.ts > ${SKILL}`,
+    ]);
   });
 });
 
 // The live scan of the control-plane-api checkout beside this one.
 const CP_ROOT: string | null = siblingCheckout("synap-control-plane-api");
 const runLive = CP_ROOT !== null || siblingRequired();
-if (!runLive) console.warn(siblingSkipReason("synap-control-plane-api", "cp-parity"));
+if (!runLive)
+  console.warn(siblingSkipReason("synap-control-plane-api", "cp-parity"));
 
-describe.skipIf(!runLive)("the scan sees every backend read of control-plane-api's tests", () => {
-  const scan: Scan = runLive && CP_ROOT ? scanCp(CP_ROOT) : { files: 0, tests: [], modules: [] };
+describe.skipIf(!runLive)(
+  "the scan sees every backend read of control-plane-api's tests",
+  () => {
+    const scan: Scan =
+      runLive && CP_ROOT
+        ? scanCp(CP_ROOT)
+        : { files: 0, tests: [], modules: [] };
 
-  it("non-vacuity: it scans the test files and sees the #1466 test's two reads", () => {
-    expect(scan.files).toBeGreaterThan(300);
-    expect(headReaders(scan).length).toBeGreaterThanOrEqual(8);
-    const t = scan.tests.find(
-      (x) => x.file === "src/lib/pod-capability-definition.parity.test.ts"
-    );
-    expect(t?.paths).toEqual([
-      "packages/api/src/routers/hub-protocol/rest/capabilities.ts",
-      "packages/api/src/services/capabilities/param-obtain.ts",
-    ]);
-  });
-
-  it("every test that names synap-backend in code yields a path or reads through the pin", () => {
-    // Independent of the scanner's own walk: every test file under the roots
-    // control-plane-api's vitest includes, read raw, comments stripped.
-    const named = ["src", "templates"]
-      .filter((d) => existsSync(join(CP_ROOT!, d)))
-      .flatMap((d) =>
-        (readdirSync(join(CP_ROOT!, d), { recursive: true }) as string[])
-          .map((f) => `${d}/${f}`)
-          .filter((f) => !f.includes("node_modules/") && TEST_FILE.test(f))
-      )
-      .filter((f) =>
-        /synap-backend/.test(stripComments(readFileSync(join(CP_ROOT!, f), "utf8"), "ts"))
-      )
-      .sort();
-    expect(named.length).toBeGreaterThanOrEqual(headReaders(scan).length);
-    const byFile = new Map(scan.tests.map((t) => [t.file, t]));
-    const blind = named.filter((f) => {
-      const t = byFile.get(f);
-      return !t || (t.paths.length === 0 && !t.pinned);
+    it("non-vacuity: it scans the test files and sees the #1466 test's two reads", () => {
+      expect(scan.files).toBeGreaterThan(300);
+      expect(headReaders(scan).length).toBeGreaterThanOrEqual(8);
+      const t = scan.tests.find(
+        (x) => x.file === "src/lib/pod-capability-definition.parity.test.ts"
+      );
+      expect(t?.paths).toEqual([
+        "packages/api/src/routers/hub-protocol/rest/capabilities.ts",
+        "packages/api/src/services/capabilities/param-obtain.ts",
+      ]);
     });
-    expect(
-      blind,
-      "these control-plane-api tests name synap-backend but cp-parity.mjs derives no path from them: extend backendReads (scripts/ci/cp-parity.mjs) to the way they build the path"
-    ).toEqual([]);
-  });
 
-  it("no non-test module names a backend path (the scan does not follow imports)", () => {
-    expect(scan.modules.map((m) => m.file)).toEqual([]);
-  });
+    it("every test that names synap-backend in code yields a path or reads through the pin", () => {
+      // Independent of the scanner's own walk: every test file under the roots
+      // control-plane-api's vitest includes, read raw, comments stripped.
+      const named = ["src", "templates"]
+        .filter((d) => existsSync(join(CP_ROOT!, d)))
+        .flatMap((d) =>
+          (readdirSync(join(CP_ROOT!, d), { recursive: true }) as string[])
+            .map((f) => `${d}/${f}`)
+            .filter((f) => !f.includes("node_modules/") && TEST_FILE.test(f))
+        )
+        .filter((f) =>
+          /synap-backend/.test(
+            stripComments(readFileSync(join(CP_ROOT!, f), "utf8"), "ts")
+          )
+        )
+        .sort();
+      expect(named.length).toBeGreaterThanOrEqual(headReaders(scan).length);
+      const byFile = new Map(scan.tests.map((t) => [t.file, t]));
+      const blind = named.filter((f) => {
+        const t = byFile.get(f);
+        return !t || (t.paths.length === 0 && !t.pinned);
+      });
+      expect(
+        blind,
+        "these control-plane-api tests name synap-backend but cp-parity.mjs derives no path from them: extend backendReads (scripts/ci/cp-parity.mjs) to the way they build the path"
+      ).toEqual([]);
+    });
 
-  it("every derived path exists in this checkout", () => {
-    const missing = contractPaths(scan).filter(
-      (p: string) => !existsSync(join(BACKEND_ROOT, p))
-    );
-    expect(
-      missing,
-      "control-plane-api tests read these backend paths and they do not exist here: either the scan misread a path, or this change moved a file control-plane-api reads (its tests then fail against this head)"
-    ).toEqual([]);
-  });
-});
+    it("no non-test module names a backend path (the scan does not follow imports)", () => {
+      expect(scan.modules.map((m) => m.file)).toEqual([]);
+    });
+
+    it("every derived path exists in this checkout", () => {
+      const missing = contractPaths(scan).filter(
+        (p: string) => !existsSync(join(BACKEND_ROOT, p))
+      );
+      expect(
+        missing,
+        "control-plane-api tests read these backend paths and they do not exist here: either the scan misread a path, or this change moved a file control-plane-api reads (its tests then fail against this head)"
+      ).toEqual([]);
+    });
+  }
+);

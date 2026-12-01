@@ -1672,7 +1672,10 @@ describe("ci-changes: holds never read as passed", () => {
   it("control-plane-api parity looks at every pull request with code, nothing else", () => {
     // Which files its tests read is derived in the job (scripts/ci/cp-parity.mjs).
     expect(pr(["packages/api/src/x.ts"]).cpParity, "api source").toBe(true);
-    expect(pr(["packages/api/src/x.ts"], { draft: true }).cpParity, "a draft").toBe(true);
+    expect(
+      pr(["packages/api/src/x.ts"], { draft: true }).cpParity,
+      "a draft"
+    ).toBe(true);
     expect(pr(null).cpParity, "unknown files").toBe(true);
     expect(pr(["docs/DEVELOPER.md"]).cpParity, "docs only").toBe(false);
     expect(
@@ -1970,12 +1973,16 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
       "CP_WORK: ${{ github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.cp_parity != 'false') }}"
     );
     const step = (name: string) => {
-      const s = job.steps.find((x) => x.startsWith(`name: ${name}`) || x.startsWith(`name: "${name}`));
+      const s = job.steps.find(
+        (x) => x.startsWith(`name: ${name}`) || x.startsWith(`name: "${name}`)
+      );
       expect(s, name).toBeDefined();
       return s!;
     };
     // The Companion parser hands a control-plane-api branch to its checkout.
-    expect(step("Companion refs")).toContain('synap-control-plane-api) echo "cp=$r"');
+    expect(step("Companion refs")).toContain(
+      'synap-control-plane-api) echo "cp=$r"'
+    );
     expect(step("Mint control-plane-api read token")).toMatch(
       /repositories: control-plane-api\n\s+permission-contents: read/
     );
@@ -1989,10 +1996,12 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(runs).toContain('--backend "$ROOT/backend-head"');
     expect(runs).toContain('--backend "$ROOT/backend-base"');
     const v = step("Control plane parity: Verdict");
-    expect(v).toContain('cp-parity.mjs verdict');
+    expect(v).toContain("cp-parity.mjs verdict");
     expect(v).not.toContain("continue-on-error");
     // A red typecheck never hides it.
-    for (const s of job.steps.filter((x) => /Control plane parity|control-plane-api/.test(x.split("\n")[0])))
+    for (const s of job.steps.filter((x) =>
+      /Control plane parity|control-plane-api/.test(x.split("\n")[0])
+    ))
       expect(s, s.split("\n")[0]).toContain("!cancelled()");
   });
 

@@ -207,8 +207,8 @@ function walk(root, dir, out = []) {
  * the scanner would have to follow imports).
  */
 export function scanCp(cpRoot) {
-  const files = CP_TEST_ROOTS.flatMap((d) => walk(cpRoot, d)).filter((f) =>
-    SOURCE_FILE.test(f) && !f.endsWith(".d.ts")
+  const files = CP_TEST_ROOTS.flatMap((d) => walk(cpRoot, d)).filter(
+    (f) => SOURCE_FILE.test(f) && !f.endsWith(".d.ts")
   );
   const tests = [];
   const modules = [];
@@ -233,7 +233,8 @@ export function contractPaths(scan) {
 }
 
 /** A changed file hits a read path when it IS it or lies under it (a directory). */
-export const hits = (file, path) => file === path || file.startsWith(`${path}/`);
+export const hits = (file, path) =>
+  file === path || file.startsWith(`${path}/`);
 
 /** The check's own files: a change to one runs every head-reading CP test. */
 export const SELF = ["scripts/ci/cp-parity.mjs", ".github/workflows/ci.yml"];
@@ -266,11 +267,17 @@ export function vitestResults(report, cpRoot) {
     const rows = f.assertionResults ?? [];
     for (const a of rows) {
       const status =
-        a.status === "passed" ? "passed" : a.status === "failed" ? "failed" : "skipped";
+        a.status === "passed"
+          ? "passed"
+          : a.status === "failed"
+            ? "failed"
+            : "skipped";
       out.set(`${file} > ${a.fullName}`, status);
     }
     if (f.status === "failed" && !rows.some((a) => a.status === "failed")) {
-      const msg = String(f.message ?? "").split("\n")[0].slice(0, 160);
+      const msg = String(f.message ?? "")
+        .split("\n")[0]
+        .slice(0, 160);
       out.set(`${file} > (file did not run: ${msg || "no message"})`, "failed");
     }
   }
@@ -325,7 +332,9 @@ export function pointBackend(root, target) {
     /* absent */
   }
   if (st && !st.isSymbolicLink())
-    throw new Error(`${link} is a real directory: cp-parity only re-points a symlink`);
+    throw new Error(
+      `${link} is a real directory: cp-parity only re-points a symlink`
+    );
   if (st) rmSync(link);
   symlinkSync(resolve(target), link);
 }
@@ -394,7 +403,9 @@ function main(argv) {
         console.log(
           `${t.file}: ${t.pinned && !t.paths.length ? "(pinned: reads the CP's own backend pin)" : t.paths.join(", ")}`
         );
-      console.log(`${contractPaths(scan).length} backend path(s) read by ${headReaders(scan).length} test file(s)`);
+      console.log(
+        `${contractPaths(scan).length} backend path(s) read by ${headReaders(scan).length} test file(s)`
+      );
       return 0;
     }
     case "affected": {
@@ -410,8 +421,11 @@ function main(argv) {
           `no control-plane-api test reads a backend path (scanned ${scan.files} files under ${cp}): the scan went blind, never "not affected"`
         );
       const hit = affected(changed, scan);
-      console.log(`contract: ${paths.length} backend path(s) read by ${headReaders(scan).length} control-plane-api test file(s); this PR changes ${changed.length} file(s)`);
-      for (const h of hit) console.log(`  runs ${h.file}: reads ${h.why.join(", ")}`);
+      console.log(
+        `contract: ${paths.length} backend path(s) read by ${headReaders(scan).length} control-plane-api test file(s); this PR changes ${changed.length} file(s)`
+      );
+      for (const h of hit)
+        console.log(`  runs ${h.file}: reads ${h.why.join(", ")}`);
       if (!hit.length) {
         const why = `no file a control-plane-api test reads changed (${paths.length} paths derived from ${headReaders(scan).length} tests)`;
         console.log(`Control plane parity not affected: ${why}`);
@@ -431,7 +445,9 @@ function main(argv) {
         out: need(rest, "--out"),
         tests,
       });
-      console.log(`exit ${r.exit}: ${failed(r.results).length} failed of ${r.results.size}`);
+      console.log(
+        `exit ${r.exit}: ${failed(r.results).length} failed of ${r.results.size}`
+      );
       return 0;
     }
     case "verdict": {
@@ -444,9 +460,23 @@ function main(argv) {
         `### Control plane parity: ${v.red ? "RED" : "green"}`,
         "",
         `${v.why}.`,
-        ...(v.newFailures.length ? ["", "New at this head:", ...v.newFailures.map((k) => `- ${k}`)] : []),
-        ...(v.atBase.length ? ["", "Also red at base (not this change):", ...v.atBase.map((k) => `- ${k}`)] : []),
-        ...(v.skippedNow.length ? ["", "Passed at base, skipped at head (a moved file?):", ...v.skippedNow.map((k) => `- ${k}`)] : []),
+        ...(v.newFailures.length
+          ? ["", "New at this head:", ...v.newFailures.map((k) => `- ${k}`)]
+          : []),
+        ...(v.atBase.length
+          ? [
+              "",
+              "Also red at base (not this change):",
+              ...v.atBase.map((k) => `- ${k}`),
+            ]
+          : []),
+        ...(v.skippedNow.length
+          ? [
+              "",
+              "Passed at base, skipped at head (a moved file?):",
+              ...v.skippedNow.map((k) => `- ${k}`),
+            ]
+          : []),
         ...(v.red
           ? [
               "",
@@ -456,17 +486,23 @@ function main(argv) {
       ];
       console.log(lines.join("\n"));
       summary(lines.join("\n"));
-      for (const k of v.skippedNow) console.log(`::warning::passed at base, skipped at head: ${k}`);
+      for (const k of v.skippedNow)
+        console.log(`::warning::passed at base, skipped at head: ${k}`);
       if (v.red) console.log(`::error::${v.why}`);
       return v.red ? 1 : 0;
     }
     default:
-      console.error("usage: cp-parity.mjs derive|affected|run|verdict … (see the header)");
+      console.error(
+        "usage: cp-parity.mjs derive|affected|run|verdict … (see the header)"
+      );
       return 2;
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (err) {
