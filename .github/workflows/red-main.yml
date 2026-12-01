@@ -49,9 +49,13 @@ on:
 permissions: {}
 
 concurrency:
-  # One naming per red run; the sweeps one at a time (two must never open
-  # two reverts).
-  group: red-main-${{ github.event_name == 'workflow_run' && format('name-{0}', github.event.workflow_run.id) || 'sweep' }}
+  # One naming per red run. The sweeps run one at a time through the sweep
+  # JOB's own group (red-main-sweep), so a schedule or dispatch run gets a
+  # group of its own here: until 1 Dec 2026 it was `red-main-sweep` too, and
+  # a job waiting on the group its own workflow holds is a deadlock GitHub
+  # fails at once (0 steps, no runner, no annotation): 115 of 118 scheduled
+  # sweeps from 30 Oct (run 46535259998).
+  group: red-main-${{ github.event_name == 'workflow_run' && format('name-{0}', github.event.workflow_run.id) || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -73,8 +77,12 @@ jobs:
       # the record check run on the red commit
       checks: write
       # the comment on the culprit PR
+      # A comment on a PULL REQUEST (POST issues/<n>/comments) needs
+      # pull-requests: write; with issues: write alone GitHub answered 403
+      # "Resource not accessible by integration" (post job 142082385800,
+      # #1466): no culprit comment ever landed before 1 Dec 2026.
       issues: write
-      pull-requests: read
+      pull-requests: write
     outputs:
       bisect: ${{ steps.name.outputs.bisect }}
       plan: ${{ steps.name.outputs.plan }}
@@ -217,8 +225,9 @@ jobs:
     permissions:
       contents: read
       checks: write
+      # the comment on the culprit PR (pull-requests: write, see the name job)
       issues: write
-      pull-requests: read
+      pull-requests: write
     steps:
       # The DEFAULT branch's finder, never the bisect job's copy.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -247,6 +256,7 @@ jobs:
     # 29 Oct, so a culprit's 30-min grace never ended. One sweep at a time;
     # a newer pending tick replaces an older one.
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'sweep') }}
+    # Never equal to the workflow-level group of any event (see the top).
     concurrency:
       group: red-main-sweep
       cancel-in-progress: false
@@ -258,9 +268,10 @@ jobs:
       contents: read
       actions: read
       checks: read
-      # the once-only "held" / "reverted" notes on the culprit PR
+      # the once-only "held" / "reverted" notes on the culprit PR (a PR
+      # comment needs pull-requests: write, see the name job)
       issues: write
-      pull-requests: read
+      pull-requests: write
     env:
       REVERT_CONFIGURED: ${{ secrets.SYNAP_MERGE_BOT_APP_ID != '' && secrets.SYNAP_MERGE_BOT_KEY != '' }}
     steps:
