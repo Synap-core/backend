@@ -1193,7 +1193,7 @@ declare enum AgentType {
  */
 export type AgentTypeString = `${AgentType}` | (string & {});
 export type IsFailureActor = "operator" | "payer";
-export type IsFailureAction = "ask_admin" | "fix_payment" | "none" | "top_up" | "upgrade";
+export type IsFailureAction = "ask_admin" | "fix_payment" | "none" | "raise_limit" | "top_up" | "upgrade";
 declare enum AIStepType {
 	THINKING = "thinking",
 	TOOL_CALL = "tool_call",
@@ -1990,6 +1990,7 @@ declare const AI_AVAILABILITY_KINDS: readonly [
 	"ok",
 	"credits_low",
 	"credits_empty",
+	"limit_reached",
 	"not_entitled",
 	"suspended",
 	"budget_paused",
@@ -2021,6 +2022,7 @@ declare const AI_FAILURE_CODES: readonly [
 	"account_quota_exceeded",
 	"not_entitled",
 	"credits_empty",
+	"spend_limit_reached",
 	"access_suspended",
 	"account_inactive",
 	"llm_budget_exceeded",
@@ -16048,7 +16050,7 @@ export interface StructureFailure {
 	failure?: unknown;
 	message?: string;
 }
-export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "timeout" | "unknown" | "upstream";
+export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
 /**
  * A COMMITTED PARTIAL turn — the client-shaped verdict.
  *
