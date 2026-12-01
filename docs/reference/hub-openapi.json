@@ -15400,6 +15400,7 @@
                 "properties": {
                   "query": { "type": "string", "minLength": 1 },
                   "channelId": { "type": "string", "format": "uuid" },
+                  "newChannelId": { "type": "string", "format": "uuid" },
                   "workspaceId": { "type": "string", "format": "uuid" },
                   "agentType": { "type": "string" },
                   "requestId": { "type": "string", "format": "uuid" },
