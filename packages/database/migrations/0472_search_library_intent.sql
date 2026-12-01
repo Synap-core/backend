@@ -1,4 +1,4 @@
--- 0470 — search_library intent (Libraries design b6ad886c, P3; founder
+-- 0472 — search_library intent (Libraries design b6ad886c, P3; founder
 -- decisions of 30 Nov 2026: one search_library door)
 --
 -- What a capability DOES is a row, not a TypeScript union (0283). A library

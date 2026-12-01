@@ -23,7 +23,7 @@
  * (`search_web`), `0370_edit_video_intent.sql` (`edit_video`) and
  * `0413_media_intents.sql` (`transcribe_media`, `download_media`),
  * `0429_compute_intents.sql` (`provision_compute`, `release_compute`) and
- * `0470_search_library_intent.sql` (`search_library`). Slugs live in ROWS,
+ * `0472_search_library_intent.sql` (`search_library`). Slugs live in ROWS,
  * not in a TypeScript union.
  *
  * The pod reads THIS file: `ABSTRACT_VERBS` (`@synap/database`
@@ -34,7 +34,7 @@
  * seed migration SQL and fails the build the moment these two disagree.
  *
  * ⚠️ MIRRORED IN LOCKSTEP with:
- *   - the `INSERT` slugs — migrations `0283`, `0284`, `0314`, `0329`, `0360`, `0370`, `0413`, `0429`, `0470`
+ *   - the `INSERT` slugs — migrations `0283`, `0284`, `0314`, `0329`, `0360`, `0370`, `0413`, `0429`, `0472`
  *   - `CAPABILITY_INTENTS` — synap-control-plane-api
  *       `src/seeds/capability-intent-vocabulary.ts`
  *

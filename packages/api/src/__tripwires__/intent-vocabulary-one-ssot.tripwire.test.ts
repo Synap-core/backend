@@ -67,7 +67,7 @@ const MIGRATIONS = [
   "0370_edit_video_intent.sql",
   "0413_media_intents.sql",
   "0429_compute_intents.sql",
-  "0470_search_library_intent.sql",
+  "0472_search_library_intent.sql",
 ];
 const HERE = dirname(fileURLToPath(import.meta.url));
 // src/__tripwires__ → src → api → packages → synap-backend
@@ -241,7 +241,7 @@ void _seedArityFloor;
  * `publish_post` (0284), `delegate_agent_task` (0314), `read_webpage` (0329)
  * `search_web` (0360), `edit_video` (0370), `transcribe_media` and
  * `download_media` (0413), `provision_compute` and `release_compute` (0429),
- * `search_library` (0470) today; adding an eleventh post-seed slug stops the
+ * `search_library` (0472) today; adding an eleventh post-seed slug stops the
  * build here.
  */
 const EXTRA_SLUG_ARITY: 10 = REGISTERED_EXTRAS.length;
