@@ -466,14 +466,6 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       turnKey: randomUUID(),
     });
     expect(r.json).toEqual({ status: "stopped" });
-    const step = (
-      await q<{ status: string; ended_at: string | null }>(
-        `select status, ended_at from session_stage_runs where id = $1`,
-        [stepId]
-      )
-    ).rows[0]!;
-    expect(step.status).toBe("failed");
-    expect(step.ended_at).not.toBeNull();
     const run = await runOf(runId);
     expect(run.status).toBe("failed");
     expect(run.stop_reason).toBe("budget");
@@ -488,6 +480,15 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
     const room = await roomOf(channelId);
     expect(room).toHaveLength(1);
     expect(room[0]!.content).toContain("nobody was asked to keep it going");
+    // Last, so a regression of the session close above is named first.
+    const step = (
+      await q<{ status: string; ended_at: string | null }>(
+        `select status, ended_at from session_stage_runs where id = $1`,
+        [stepId]
+      )
+    ).rows[0]!;
+    expect(step.status).toBe("failed");
+    expect(step.ended_at).not.toBeNull();
   });
 
   it("an attended run whose continuations are spent and whose ask cannot land ends could_not_continue", async () => {
