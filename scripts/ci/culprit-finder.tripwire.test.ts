@@ -159,9 +159,11 @@ describe("attribute: cheapest correct method first", () => {
     expect(
       needsBisect(f("packages/c/src/x.test.ts"), a).map((x: any) => x.file)
     ).toEqual(["packages/c/src/x.test.ts"]);
-    expect(bisectHints(["packages/c/src/x.test.ts"], a).get(
-      "packages/c/src/x.test.ts"
-    )).toBe(sha("a"));
+    expect(
+      bisectHints(["packages/c/src/x.test.ts"], a).get(
+        "packages/c/src/x.test.ts"
+      )
+    ).toBe(sha("a"));
   });
 
   it("exactly one PR changed the file and no other reaches it: high; two changed it: ambiguous", () => {
@@ -415,12 +417,20 @@ describe("bisect: only the unsettled files, at a few commits, in one job", () =>
       base: BASE,
       hints: new Map([[OBS, shas[0]]]),
     });
-    expect(hinted.results.get(OBS)).toMatchObject({ sha: null, confidence: "low" });
+    expect(hinted.results.get(OBS)).toMatchObject({
+      sha: null,
+      confidence: "low",
+    });
     // No base given: the first commit cannot be told apart from a red that
     // was already there.
     const blind = await bisect(shas, [OBS], everywhere);
-    expect(blind.results.get(OBS)).toMatchObject({ sha: null, confidence: "low" });
-    expect(blind.results.get(OBS).why).toContain("last all-green main is unknown");
+    expect(blind.results.get(OBS)).toMatchObject({
+      sha: null,
+      confidence: "low",
+    });
+    expect(blind.results.get(OBS).why).toContain(
+      "last all-green main is unknown"
+    );
     expect(blind.results.get(OBS).cleared).toBeUndefined(); // undecided, not shown innocent
     // Base passes: the first commit is named, and the why names base.
     const real = async (s: string, files: string[]) =>
@@ -456,11 +466,19 @@ describe("bisect: only the unsettled files, at a few commits, in one job", () =>
         bisected: trustedBisect(plan, { bisected: { [F]: r } }),
         lastGreen: REAL.lastGreen,
       });
-    const cleared = run({ sha: null, why: "fails at the last all-green main x too", cleared: true });
+    const cleared = run({
+      sha: null,
+      why: "fails at the last all-green main x too",
+      cleared: true,
+    });
     expect(cleared.culprits).toEqual([]);
-    expect(cleared.unattributed[0].why).toContain("fails at the last all-green main");
+    expect(cleared.unattributed[0].why).toContain(
+      "fails at the last all-green main"
+    );
     const undecided = run({ sha: null, why: "the bisect used its 8 probes" });
-    expect(undecided.culprits.map((c: any) => [c.pr, c.confidence])).toEqual([[476, "medium"]]);
+    expect(undecided.culprits.map((c: any) => [c.pr, c.confidence])).toEqual([
+      [476, "medium"],
+    ]);
     expect(undecided.revertable).toBe(false);
     // A named commit cannot also be cleared (trustedBisect drops the flag).
     expect(
@@ -693,7 +711,11 @@ describe("verdict: who is named, and when a revert is even possible", () => {
     const withFiles = (files: string[] | null, own?: string[] | null) =>
       candidates.map((c: any) =>
         c.pr === 476
-          ? { ...c, files, ...(own !== undefined ? { touchesFailing: own } : {}) }
+          ? {
+              ...c,
+              files,
+              ...(own !== undefined ? { touchesFailing: own } : {}),
+            }
           : c
       );
     // Another PR's change broke it: revertable.
@@ -1598,13 +1620,36 @@ describe("end to end: sweep", () => {
       revertable: true,
     });
     const forged: Array<[string, any]> = [
-      ["another workflow wrote it", { recordWorkflow: ".github/workflows/evil.yml" }],
+      [
+        "another workflow wrote it",
+        { recordWorkflow: ".github/workflows/evil.yml" },
+      ],
       ["no writer named", { checkRun: { external_id: null } }],
-      ["a writer that is not a run id", { checkRun: { external_id: "red-main-run:x" } }],
+      [
+        "a writer that is not a run id",
+        { checkRun: { external_id: "red-main-run:x" } },
+      ],
       ["another app", { checkRun: { app: { slug: "some-app" } } }],
-      ["written before its writer ran", { checkRun: { started_at: "2026-10-29T01:00:00Z" } }],
-      ["written after its writer ended", { checkRun: { started_at: "2026-10-29T03:00:00Z" } }],
-      ["a record for another commit", { record: { v: 1, redSha: sha("f"), revertable: true, why: [], culprits: [] } }],
+      [
+        "written before its writer ran",
+        { checkRun: { started_at: "2026-10-29T01:00:00Z" } },
+      ],
+      [
+        "written after its writer ended",
+        { checkRun: { started_at: "2026-10-29T03:00:00Z" } },
+      ],
+      [
+        "a record for another commit",
+        {
+          record: {
+            v: 1,
+            redSha: sha("f"),
+            revertable: true,
+            why: [],
+            culprits: [],
+          },
+        },
+      ],
     ];
     for (const [why, over] of forged) {
       const w = sweepWorld(over);
@@ -1891,7 +1936,8 @@ describe("the wire and the workflow", () => {
     ]) {
       const v = value(expr);
       if (v) expect(jobGroups, event).not.toContain(v);
-      else expect(expr, event).toMatch(/github\.(run_id|event\.workflow_run\.id)/);
+      else
+        expect(expr, event).toMatch(/github\.(run_id|event\.workflow_run\.id)/);
     }
   });
 
@@ -2334,10 +2380,9 @@ describe("replay: 30 days of recorded red main, 0 reverts of a PR the fix did no
     for (const ep of eps) {
       const key = ep.redSha.slice(0, 8);
       const v = await replay(ep, deps);
-      const why = [
-        ...v.why,
-        ...v.unattributed.map((u: any) => u.why),
-      ].join("; ");
+      const why = [...v.why, ...v.unattributed.map((u: any) => u.why)].join(
+        "; "
+      );
       if (v.revertable) {
         reverted.push(v.culprits[0].pr);
         expect(v.culprits[0].pr, key).toBe(ep.truth.culprit);
