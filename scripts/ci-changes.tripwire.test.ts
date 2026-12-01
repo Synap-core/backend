@@ -1840,11 +1840,17 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     const after = j!.steps.slice(i + 1);
     expect(after.length, name).toBeGreaterThan(0);
     // "Dependent repos typecheck" has two halves: RUN_WORK (the typecheck)
-    // and CP_WORK (control-plane-api parity, scripts/ci/cp-parity.mjs).
-    for (const s of after)
-      expect(s, `${name}: ${s.split("\n")[0]}`).toMatch(
-        /\n\s+if: \$\{\{ .*env\.(RUN_WORK|CP_WORK) == 'true'.* \}\}\n/
+    // and CP_WORK (control-plane-api parity, scripts/ci/cp-parity.mjs); a
+    // step gated on CP_WORK alone must be one of the parity steps.
+    for (const s of after) {
+      const head = s.split("\n")[0];
+      const cpStep = /Control plane parity|control-plane-api/.test(head);
+      expect(s, `${name}: ${head}`).toMatch(
+        cpStep
+          ? /\n\s+if: \$\{\{ .*env\.CP_WORK == 'true'.* \}\}\n/
+          : /\n\s+if: \$\{\{ .*env\.RUN_WORK == 'true'.* \}\}\n/
       );
+    }
   });
 
   it("the shards and the judge read the same selection and shard count", () => {
@@ -1995,6 +2001,17 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     const runs = step("Control plane parity: run the tests");
     expect(runs).toContain('--backend "$ROOT/backend-head"');
     expect(runs).toContain('--backend "$ROOT/backend-base"');
+    // Nothing installs or runs unless a test reads what the PR changed.
+    for (const name of [
+      "Control plane parity: Node 20",
+      "Control plane parity: pnpm store path",
+      "Control plane parity: pnpm store cache",
+      "Control plane parity: run the tests",
+      "Control plane parity: Verdict",
+    ])
+      expect(step(name), name).toContain(
+        "steps.cp-affected.outputs.affected == 'true'"
+      );
     const v = step("Control plane parity: Verdict");
     expect(v).toContain("cp-parity.mjs verdict");
     expect(v).not.toContain("continue-on-error");

@@ -25,10 +25,16 @@
  *             install.
  *   run       point <root>/synap-backend at one backend tree (head or base)
  *             and run those CP test files with vitest's JSON reporter.
- *   verdict   head vs base: a test (file + full name) that fails at head and
- *             did not fail at base is NEW and fails the check; a failure also
- *             at base is the CP's own red, reported, not blocking. A head run
- *             that exited non-zero with no failure to compare fails closed.
+ *   verdict   head vs base: a test (file + full name) that fails at head
+ *             (twice: a red head runs again, a failure that does not repeat
+ *             is a flake) and did not fail at base is NEW and fails the
+ *             check; a failure also at base is the CP's own red, reported,
+ *             not blocking. A head run that exited non-zero with no failure
+ *             to compare fails closed.
+ *
+ * Fail-safe: a test that names the backend in a way the scan cannot resolve
+ * runs on every PR (`blind`); a non-test module that reads a changed path
+ * fails the check (the scan does not follow imports).
  *
  * NOT IN SCOPE, on purpose: tests that read the backend through
  * `src/lib/backend-pin.ts` (mcp-pod-tools-drift, mcp-pod-tool-groups-drift)
@@ -45,7 +51,7 @@
  *   node scripts/ci/cp-parity.mjs derive   --cp DIR [--json]
  *   node scripts/ci/cp-parity.mjs affected --cp DIR --changed FILE
  *   node scripts/ci/cp-parity.mjs run      --root R --backend DIR --out FILE --tests "a b"
- *   node scripts/ci/cp-parity.mjs verdict  --head FILE --base FILE
+ *   node scripts/ci/cp-parity.mjs verdict  --root R --head FILE [--head2 FILE] --base FILE
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -123,8 +129,9 @@ function followingSegments(code, pos) {
  *   join(cwd, "..", "synap-backend", "packages", …)  segments after it
  *   const POD = join(cwd, "../synap-backend"); join(POD, "packages/x.ts")
  *   join(BACKEND_DIR, "packages/x.ts")  (BACKEND_DIR from the pin reader)
- * A literal naming the backend that none of these resolve is returned in
- * `roots` (the tripwire fails a file whose only reads are roots).
+ * A literal naming the backend that none of these resolve is counted in
+ * `roots`: the job runs such a test on every PR (`blind`), the tripwire fails
+ * a file whose only reads are roots.
  */
 export function backendReads(code) {
   const paths = new Set();
@@ -134,9 +141,19 @@ export function backendReads(code) {
     const m = lit.value.match(/(?:^|\/)synap-backend(?:\/(.*))?$/);
     if (!m) continue;
     if (m[1] !== undefined && m[1] !== "") {
-      if (!PATH_TEXT.test(m[1])) continue;
-      const p = normalizePath(m[1]);
+      // Prose ("a copy of synap-backend/x.ts, edit it there") is no read. A
+      // glob ("…/migrations/*.sql"): the segments before the first one that
+      // is not plain path text, else a root.
+      if (/\s/.test(m[1])) continue;
+      const segs = m[1].split("/");
+      const plain = [];
+      for (const seg of segs) {
+        if (!PATH_TEXT.test(seg) || seg.length === 0) break;
+        plain.push(seg);
+      }
+      const p = normalizePath(plain.join("/"));
       if (p) paths.add(p);
+      else roots++;
       continue;
     }
     // The backend root alone: its path is in the segments after it, or in
@@ -223,9 +240,16 @@ export function scanCp(cpRoot) {
   return { files: files.length, tests, modules };
 }
 
+/**
+ * A test that names the backend in a way the scan cannot resolve (`roots`),
+ * outside the pin reader (whose fixtures name the directory): it may read
+ * any backend file, so the job runs it on every pull request.
+ */
+export const blind = (t) => t.roots > 0 && !t.pinned;
+
 /** The tests that read the backend at the tested head (not through the pin). */
 export const headReaders = (scan) =>
-  scan.tests.filter((t) => t.paths.length > 0);
+  scan.tests.filter((t) => t.paths.length > 0 || blind(t));
 
 /** The contract: every backend path a head-reading CP test reads. */
 export function contractPaths(scan) {
@@ -247,9 +271,20 @@ export function affected(changed, scan) {
       file: t.file,
       why: [`the check's own file changed (${self.join(", ")})`],
     }));
+  // A non-test module that reads a changed path: which tests import it is
+  // not derived, so the check cannot answer (fail closed, never "not affected").
+  const moduleHits = (scan.modules ?? []).filter((m) =>
+    m.paths.some((p) => changed.some((f) => hits(f, p)))
+  );
+  if (moduleHits.length)
+    throw new Error(
+      `control-plane-api module(s) ${moduleHits.map((m) => m.file).join(", ")} read a backend file this PR changes, and cp-parity.mjs does not follow imports to the tests that load them: extend scanCp`
+    );
   const out = [];
   for (const t of headReaders(scan)) {
     const why = t.paths.filter((p) => changed.some((f) => hits(f, p)));
+    if (blind(t))
+      why.push("a backend path the scan cannot resolve (runs on every PR)");
     if (why.length) out.push({ file: t.file, why });
   }
   return out;
@@ -272,7 +307,9 @@ export function vitestResults(report, cpRoot) {
           : a.status === "failed"
             ? "failed"
             : "skipped";
-      out.set(`${file} > ${a.fullName}`, status);
+      let key = `${file} > ${a.fullName}`;
+      for (let n = 2; out.has(key); n++) key = `${file} > ${a.fullName} #${n}`;
+      out.set(key, status);
     }
     if (f.status === "failed" && !rows.some((a) => a.status === "failed")) {
       const msg = String(f.message ?? "")
@@ -287,18 +324,25 @@ export function vitestResults(report, cpRoot) {
 const failed = (m) => [...m].filter(([, s]) => s === "failed").map(([k]) => k);
 
 /**
- * The verdict. `head`/`base`: { exit, results: Map } or null (base not run).
- * NEW = failed at head and not failed at base. A head run that exited
- * non-zero with no failed row did not answer: red (never read as a pass).
+ * The verdict. `head`/`base`/`head2`: { exit, results: Map } or null (not
+ * run). NEW = failed at head (and again at head2 when it ran) and not failed
+ * at base. A head run that exited non-zero with no failed row did not answer:
+ * red (never read as a pass). Keyed by file + full test name: a test already
+ * red at base hides a second break of that same test (stated, not covered).
  */
-export function verdict(head, base) {
-  const headFailed = failed(head.results);
-  if (head.exit !== 0 && headFailed.length === 0)
+export function verdict(head, base, head2 = null) {
+  // A second head run (only when the first was red): a failure that does not
+  // repeat is a flake, not this change's.
+  const again = head2 ? new Set(failed(head2.results)) : null;
+  const flaky = again ? failed(head.results).filter((k) => !again.has(k)) : [];
+  const headFailed = failed(head.results).filter((k) => !flaky.includes(k));
+  if (head.exit !== 0 && failed(head.results).length === 0)
     return {
       red: true,
       newFailures: [],
       atBase: [],
       skippedNow: [],
+      flaky,
       why: `the CP tests exited ${head.exit} at head with no failed test to compare (they did not run): read the log`,
     };
   const baseFailed = new Set(base ? failed(base.results) : []);
@@ -314,6 +358,7 @@ export function verdict(head, base) {
     newFailures,
     atBase,
     skippedNow,
+    flaky,
     why: newFailures.length
       ? `${newFailures.length} control-plane-api test(s) fail against this head and did not at its base`
       : atBase.length
@@ -455,7 +500,12 @@ function main(argv) {
       const head = readRun(need(rest, "--head"), cp);
       const baseFile = arg(rest, "--base");
       const base = baseFile ? readRun(baseFile, cp) : null;
-      const v = verdict(head, base);
+      const head2File = arg(rest, "--head2");
+      const head2 =
+        head2File && existsSync(`${head2File}.exit`)
+          ? readRun(head2File, cp)
+          : null;
+      const v = verdict(head, base, head2);
       const lines = [
         `### Control plane parity: ${v.red ? "RED" : "green"}`,
         "",
@@ -468,6 +518,13 @@ function main(argv) {
               "",
               "Also red at base (not this change):",
               ...v.atBase.map((k) => `- ${k}`),
+            ]
+          : []),
+        ...(v.flaky.length
+          ? [
+              "",
+              "Failed at head once, passed on the second head run (flaky, not counted):",
+              ...v.flaky.map((k) => `- ${k}`),
             ]
           : []),
         ...(v.skippedNow.length

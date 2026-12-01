@@ -1642,6 +1642,9 @@ jobs:
       - name: "Control plane parity: pnpm store path"
         id: cp-store
         if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        # In the control-plane-api checkout: pnpm reads that repo's config,
+        # not this one's (packageManager pnpm 10).
+        working-directory: .cp-parity-checkout
         run: echo "path=$(npx -y pnpm@9.15.9 store path --silent)" >> "$GITHUB_OUTPUT"
 
       - name: "Control plane parity: pnpm store cache"
@@ -1669,17 +1672,23 @@ jobs:
           mv .cp-parity-checkout "$ROOT/synap-control-plane-api"
           git worktree add -q --detach "$ROOT/backend-head" HEAD
           git worktree add -q --detach "$ROOT/backend-base" "$BASE"
+          CP_SHA=$(git -C "$ROOT/synap-control-plane-api" rev-parse --short HEAD)
           (cd "$ROOT/synap-control-plane-api" \
             && npx -y pnpm@9.15.9 install --frozen-lockfile --reporter=append-only \
-            && npx -y pnpm@9.15.9 --filter @synap-core/token-pricing run build)
+            && npx -y pnpm@9.15.9 --filter @synap-core/token-pricing run build) \
+            || { echo "::error::control-plane-api@$CP_SHA did not install or build: no test ran, so this is not a verdict on the change (control-plane-api's lockfile or the runner); re-run the job, or fix control-plane-api main"; exit 1; }
           node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-head" --out "$OUT/head.json" --tests "$TESTS"
+          # A red head runs once more: a failure that does not repeat is a flake.
+          if [ "$(cat "$OUT/head.json.exit")" != 0 ]; then
+            node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-head" --out "$OUT/head2.json" --tests "$TESTS"
+          fi
           node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-base" --out "$OUT/base.json" --tests "$TESTS"
 
       - name: "Control plane parity: Verdict (new failures fail; failures also at the base do not)"
         if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
         run: |
           OUT="$RUNNER_TEMP/dependents/cp-parity"
-          node scripts/ci/cp-parity.mjs verdict --root "$RUNNER_TEMP/cp-parity" --head "$OUT/head.json" --base "$OUT/base.json"
+          node scripts/ci/cp-parity.mjs verdict --root "$RUNNER_TEMP/cp-parity" --head "$OUT/head.json" --head2 "$OUT/head2.json" --base "$OUT/base.json"
 
       - name: Upload the typecheck logs
         if: ${{ always() && (env.RUN_WORK == 'true' || env.CP_WORK == 'true') && needs.preflight.outputs.hold != 'true' }}

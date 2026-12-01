@@ -118,6 +118,18 @@ describe("backendReads: the shapes control-plane-api writes a backend path in", 
     });
   });
 
+  it("a glob keeps its plain prefix; a glob with none is a root", () => {
+    expect(
+      reads(
+        `glob(join(ROOT, "synap-backend/packages/database/migrations/*.sql"));`
+      )
+    ).toMatchObject({ paths: ["packages/database/migrations"], roots: 0 });
+    expect(reads(`glob(join(ROOT, "synap-backend/*.json"));`)).toMatchObject({
+      paths: [],
+      roots: 1,
+    });
+  });
+
   it("normalizes and never climbs out of the backend", () => {
     expect(normalizePath("./packages//x/")).toBe("packages/x");
     expect(normalizePath("../x")).toBeNull();
@@ -162,6 +174,39 @@ describe("affected: which control-plane-api tests run", () => {
       )
     ).toEqual([]);
     expect(affected(["docs/x.md"], scan)).toEqual([]);
+  });
+
+  it("a blind test (a root the scan cannot resolve) runs on every PR; a pinned one never", () => {
+    const withBlind: Scan = {
+      ...scan,
+      tests: [
+        ...scan.tests,
+        { file: "blind.test.ts", paths: [], pinned: false, roots: 1 },
+        // the pin reader's own unit test names the directory in fixtures
+        { file: "pin-unit.test.ts", paths: [], pinned: true, roots: 5 },
+      ],
+    };
+    expect(
+      affected(["docs/x.md"], withBlind).map((h: { file: string }) => h.file)
+    ).toEqual(["blind.test.ts"]);
+    expect(
+      affected(["packages/api/src/x.ts"], withBlind).map(
+        (h: { file: string }) => h.file
+      )
+    ).toEqual(["b.test.ts", "blind.test.ts"]);
+  });
+
+  it("a non-test module that reads a changed path fails closed", () => {
+    const withModule: Scan = {
+      ...scan,
+      modules: [
+        { file: "src/lib/reader.ts", paths: ["packages/types/src/y.ts"] },
+      ],
+    };
+    expect(() => affected(["packages/types/src/y.ts"], withModule)).toThrow(
+      /src\/lib\/reader\.ts/
+    );
+    expect(affected(["packages/types/src/z.ts"], withModule)).toEqual([]);
   });
 
   it("a pinned test never runs; the check's own files run every head reader", () => {
@@ -247,6 +292,32 @@ describe("verdict: only what the change introduces is red", () => {
     );
     expect(v.red).toBe(true);
     expect(v.why).toContain("did not run");
+  });
+
+  it("a head failure that does not repeat on the second head run is a flake", () => {
+    const red = run(1, [[TOOL, "failed"]]);
+    const base = run(0, [[TOOL, "passed"]]);
+    const flake = verdict(red, base, run(0, [[TOOL, "passed"]]));
+    expect(flake.red).toBe(false);
+    expect(flake.flaky).toHaveLength(1);
+    expect(verdict(red, base, run(1, [[TOOL, "failed"]])).red).toBe(true);
+  });
+
+  it("two tests with one full name are two rows, not one", () => {
+    const r = run(1, [
+      [TOOL, "passed"],
+      [TOOL, "failed"],
+    ]);
+    expect(r.results.size).toBe(2);
+    expect(
+      verdict(
+        r,
+        run(0, [
+          [TOOL, "passed"],
+          [TOOL, "passed"],
+        ])
+      ).red
+    ).toBe(true);
   });
 
   it("green at head is green; a test skipped at head that passed at base is named", () => {
