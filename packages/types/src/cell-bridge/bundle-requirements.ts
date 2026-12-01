@@ -9,6 +9,7 @@ import { RENDERER_BUNDLE_API } from "../renderables/renderer-bundle.js";
 import { CELL_BRIDGE_CONTRACT_VERSION } from "./contract-version.js";
 import { isCellBridgeReadOp } from "./read-ops.js";
 import { isCellBridgeWriteOp } from "./write-ops.js";
+import { isCellBridgeLiveOp } from "./live-room.js";
 
 /** The requirements this build of the contract can check. */
 const KNOWN_REQUIREMENTS: ReadonlySet<string> = new Set([
@@ -49,7 +50,10 @@ export function unmetRendererBundleRequirements(definition: unknown): string[] {
   }
   if (Array.isArray(requires.bridgeOps)) {
     const missing = requires.bridgeOps.filter(
-      (op) => !isCellBridgeReadOp(op) && !isCellBridgeWriteOp(op)
+      (op) =>
+        !isCellBridgeReadOp(op) &&
+        !isCellBridgeWriteOp(op) &&
+        !isCellBridgeLiveOp(op)
     );
     if (missing.length > 0) {
       unmet.push(

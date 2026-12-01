@@ -25,7 +25,8 @@ import {
 } from "./frame-scripts.js";
 import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
-import { HOST_PROVIDED_FRAME_SPECIFIERS } from "../renderables/cell-source-checks.js";
+import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.js";
+import { kitLayersImportedBy } from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
 import {
   frameTokensWithBrand,
@@ -64,6 +65,13 @@ export type CellFrameHostModules = {
   jsxDevRuntime?: string;
   /** `@synap/kit`: the shared components a space package imports. */
   kit?: string;
+  /**
+   * Kit LAYERS by layer name (`editor` → its source), each imported as
+   * `@synap/kit/<layer>` (frame contract v6). A frame embeds only the layers
+   * its code imports (`cellModuleKitLayers`), so a host may pass every layer
+   * it holds, or only the ones it read for this frame.
+   */
+  kitLayers?: Readonly<Record<string, string>>;
   /** The host's design tokens as CSS, in the reader's theme. */
   tokensCss: string;
 };
@@ -161,7 +169,30 @@ export function cellModuleNeedsKit(code: string): boolean {
   return /["']@synap\/kit["']/.test(code);
 }
 
-const PROVIDED = new Set(HOST_PROVIDED_FRAME_SPECIFIERS);
+/**
+ * The kit layers a frame's code imports (`@synap/kit/<layer>`), sorted: the
+ * only layers its srcdoc embeds. The sibling of `cellModuleNeedsKit`.
+ */
+export function cellModuleKitLayers(code: string): string[] {
+  return kitLayersImportedBy(code);
+}
+
+/**
+ * Whether a frame needs the base kit: its code imports it, or one of the kit
+ * layers its code imports does (a layer built with `@synap/kit` external). A
+ * self-contained layer (one that bundles what it uses) needs no kit.
+ */
+export function cellModuleNeedsKitWith(
+  code: string,
+  kitLayers: Readonly<Record<string, string>> | undefined
+): boolean {
+  return (
+    cellModuleNeedsKit(code) ||
+    cellModuleKitLayers(code).some((layer) =>
+      cellModuleNeedsKit(kitLayers?.[layer] ?? "")
+    )
+  );
+}
 
 /**
  * Why this frame cannot run, when it asks for code from the network: a
@@ -173,7 +204,9 @@ export function cellModuleNetworkRefusal(
   code: string,
   deps: Record<string, string> = {}
 ): string | null {
-  const remote = Object.keys(deps).filter((name) => !PROVIDED.has(name));
+  const remote = Object.keys(deps).filter(
+    (name) => !isHostProvidedFrameSpecifier(name)
+  );
   if (remote.length > 0) {
     return `This view loads ${remote.join(", ")} from the network, which views no longer do. Rebuild it with its dependencies bundled (synap cell build --bundle-deps).`;
   }
@@ -205,7 +238,14 @@ export function cellModuleHostModulesRefusal(
   if (!has("jsxRuntime")) missing.push("react/jsx-runtime");
   if (cellModuleNeedsJsxDev(code) && !has("jsxDevRuntime"))
     missing.push("react/jsx-dev-runtime");
-  if (cellModuleNeedsKit(code) && !has("kit")) missing.push("@synap/kit");
+  const layers = cellModuleKitLayers(code);
+  if (cellModuleNeedsKitWith(code, modules?.kitLayers) && !has("kit"))
+    missing.push("@synap/kit");
+  for (const layer of layers) {
+    const source = modules?.kitLayers?.[layer];
+    if (typeof source !== "string" || source.length === 0)
+      missing.push(`@synap/kit/${layer}`);
+  }
   if (missing.length === 0) return null;
   return `This view needs ${missing.join(", ")}, which this app does not provide.`;
 }
@@ -234,9 +274,9 @@ export interface CellModuleFrameInput {
  * (blob URLs → import map → `synap` (old name `SynapWidget`) → `SynapView` → ready + init queue),
  * then the module that boots the cell on `synap:init`.
  *
- * A react frame embeds React, its DOM and the JSX runtime; the dev runtime
- * and the kit only when its code imports them (each is megabytes). A module
- * frame embeds none of them.
+ * A react frame embeds React, its DOM and the JSX runtime; the dev runtime,
+ * the kit and each kit layer only when its code imports them (each is
+ * megabytes). A module frame embeds none of them.
  */
 export function buildCellModuleFrameSrcdoc(
   input: CellModuleFrameInput
@@ -260,7 +300,13 @@ export function buildCellModuleFrameSrcdoc(
       add("jsxDevRuntime", hostModules.jsxDevRuntime);
     add("reactDom", hostModules.reactDom);
     add("reactDomClient", hostModules.reactDomClient);
-    if (cellModuleNeedsKit(code)) add("kit", hostModules.kit);
+    // Only the layers this code imports: the board never carries the
+    // whiteboard. The kit only when the code or one of those layers imports
+    // it: a self-contained layer's frame carries no kit.
+    if (cellModuleNeedsKitWith(code, hostModules.kitLayers))
+      add("kit", hostModules.kit);
+    for (const layer of cellModuleKitLayers(code))
+      add(`kit:${layer}`, hostModules.kitLayers?.[layer]);
   }
 
   // reactBoot runs INSIDE the module's try-block, but the bootstrap runs in
