@@ -14,7 +14,16 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { getDb, and, eq, inArray, isNull, or } from "@synap/database";
+import {
+  getDb,
+  and,
+  eq,
+  inArray,
+  isNull,
+  not,
+  or,
+  like,
+} from "@synap/database";
 import {
   rendererBundles,
   rendererHostModules,
@@ -126,8 +135,19 @@ export async function readRendererSetSha256(): Promise<string | null> {
   return (await activeBundle())?.setSha256 ?? null;
 }
 
+/**
+ * The host modules, on demand (frame contract v6):
+ *   - without `modules`: the BASE set (React, its DOM, the JSX runtimes, the
+ *     kit, the tokens), never a kit layer (`kit:<layer>`), so a page that
+ *     draws no document never downloads the editor;
+ *   - with `modules`: exactly those modules (a layer, `kit:editor`, or any
+ *     base one); a name the set lacks is absent from the answer.
+ * The answer always carries the set's `setSha256` (a host caches each module
+ * under it) and `notModified` while the caller holds that set.
+ */
 export async function readRendererHostModules(input: {
   knownSetSha256?: string;
+  modules?: readonly string[];
 }): Promise<RendererHostModulesRead> {
   if (input.knownSetSha256) {
     const current = await readRendererSetSha256();
@@ -151,6 +171,12 @@ export async function readRendererHostModules(input: {
     .innerJoin(
       rendererBundles,
       eq(rendererBundles.slug, rendererHostModules.bundleSlug)
+    )
+    .where(
+      input.modules
+        ? // Always `react` too: it is how an installed set is told from none.
+          inArray(rendererHostModules.module, [...input.modules, "react"])
+        : not(like(rendererHostModules.module, "kit:%"))
     );
   const [first] = rows;
   if (!first) {
@@ -160,10 +186,15 @@ export async function readRendererHostModules(input: {
       cause: { reasonCode: NO_RENDERER_BUNDLE },
     });
   }
+  const wanted = input.modules ? new Set(input.modules) : null;
   return {
     notModified: false,
     setSha256: first.setSha256,
-    modules: Object.fromEntries(rows.map((r) => [r.module, r.source])),
+    modules: Object.fromEntries(
+      rows
+        .filter((r) => !wanted || wanted.has(r.module))
+        .map((r) => [r.module, r.source])
+    ),
     kitExports: first.kitExports,
   };
 }
