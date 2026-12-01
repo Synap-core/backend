@@ -73,6 +73,10 @@ export const CELL_BRIDGE_READ_OPS = {
   // lifecycle (`lifecycle.get`, in the host's space).
   "views.get": ["id"],
   "views.execute": ["id", "limit", "offset"],
+  // A single-use room ticket for a board's live room (renderer bundles, the
+  // whiteboard cell): `documentId` is the board's document; the host stamps
+  // the lens and the pod decides `read` or `edit` from the person's grants.
+  "realtime.roomTicket": ["documentId"],
   // `fill`: how many of the kind's things carry each field, the tiebreaker a
   // table's derived columns read (`useDerivedKindColumns`); opt-in, a boolean.
   "profiles.get": ["identifier", "fill"],
