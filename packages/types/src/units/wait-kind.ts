@@ -155,6 +155,7 @@ export const WAIT_KIND_FROM = {
   ai: {
     credits_low: "payment",
     credits_empty: "payment",
+    limit_reached: "payment",
     suspended: "payment",
     not_entitled: "payment",
     budget_paused: "vendor",

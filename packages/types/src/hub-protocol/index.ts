@@ -210,6 +210,12 @@ export interface IsFailureEnvelope {
     | "credits_empty"
     /** IS account gate: the account's subscription payment failed (past due / paused). */
     | "access_suspended"
+    /**
+     * IS account gate: the pod reached the monthly AI spending limit its
+     * owner set (Control Plane billing state `limit_reached`). Chat and
+     * agents are refused; capture still runs. The payer raises the limit.
+     */
+    | "spend_limit_reached"
     /** IS auth middleware: this account's AI access is switched off. */
     | "account_inactive"
     /** IS spend guard: the shared monthly LLM budget is used up (not the provider's quota). */
@@ -255,7 +261,7 @@ export interface IsFailureEnvelope {
 export type IsFailureActor = "payer" | "operator";
 
 export type IsFailureAction =
-  "top_up" | "upgrade" | "ask_admin" | "fix_payment" | "none";
+  "top_up" | "upgrade" | "ask_admin" | "fix_payment" | "raise_limit" | "none";
 
 // =============================================================================
 // AI Step Types (Contract)

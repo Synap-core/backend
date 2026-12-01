@@ -560,6 +560,7 @@ const ACCOUNT_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "not_entitled",
   // The IS account gate (cached Control Plane billing state).
   "credits_empty",
+  "spend_limit_reached",
   "access_suspended",
   "account_inactive",
   "llm_budget_exceeded",

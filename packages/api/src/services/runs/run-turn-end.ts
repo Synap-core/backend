@@ -231,7 +231,14 @@ const runTurnFailureSchema = z.object({
     .catch(undefined),
   actor: z.enum(["payer", "operator"]).optional().catch(undefined),
   action: z
-    .enum(["top_up", "upgrade", "ask_admin", "fix_payment", "none"])
+    .enum([
+      "top_up",
+      "upgrade",
+      "ask_admin",
+      "fix_payment",
+      "raise_limit",
+      "none",
+    ])
     .optional()
     .catch(undefined),
   ownKey: z.boolean().optional().catch(undefined),
