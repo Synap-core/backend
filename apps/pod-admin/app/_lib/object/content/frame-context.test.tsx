@@ -51,6 +51,8 @@ const CONTEXT: SurfaceContext = {
   brand: { id: "b-1", hash: "h-1", css: BRAND_CSS },
   locale: "en",
   theme: "light",
+  // The pod always sends it (frame contract 7), and the host's parser fills it.
+  workspaceIds: ["ws-1"],
 };
 
 const srcdocOf = (markup: string): string => {
