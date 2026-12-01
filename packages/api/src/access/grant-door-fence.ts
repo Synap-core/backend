@@ -347,6 +347,65 @@ export function grantReadsInSpace(
   );
 }
 
+/**
+ * What an entity LIST (`GET /entities`, `GET /users/:id/entities`) asks of a
+ * fenced grant that NO scope of it can answer, or `null` when one scope
+ * might return a row. The list reads through the entity floor with the grant
+ * ANDed, so a list the grant cannot reach at all would answer `200 []`: an
+ * empty list where the truth is "not allowed" (finding 88167026: Synap AI
+ * said "zero tasks across the pod"). The door refuses it instead, naming the
+ * permission that would open it (`entity.<kind>.read`).
+ *
+ * Refuse only when certain: a scope reads the list when it reads entities of
+ * `profileSlug` (any kind when none is asked) AND its place reaches the asked
+ * space: anywhere (unbounded, or an app's pod-wide read), spaces that include
+ * it, or a project or object pin (those may hold rows in any space; the floor
+ * narrows them). Without a `workspaceId` any place reaches. A scope whose
+ * place does not parse reaches nothing.
+ */
+export function entityListOutsideGrant(
+  grant: KeyGrant,
+  query: { profileSlug?: string; workspaceId?: string | null }
+): { missing: string; workspaceId: string | null } | null {
+  const holder = holderOfGrant(grant);
+  const workspaceId = query.workspaceId ?? null;
+  const readsKind = (scope: GrantScope): boolean => {
+    const kinds = allowedQualifiers(scope, "entity", "read");
+    if (kinds === "all") return true;
+    return query.profileSlug
+      ? kinds.includes(query.profileSlug)
+      : kinds.length > 0;
+  };
+  const reachesSpace = (scope: GrantScope): boolean => {
+    if (workspaceId === null || scope.projectIds || scope.entityIds)
+      return true;
+    let place: ReturnType<typeof parsePlace>;
+    try {
+      place = parsePlace(scope, holder);
+    } catch {
+      return false; // not a place (PlaceError): it reaches no space
+    }
+    if (place.kind === "unbounded" || place.kind === "pod") return true;
+    return place.kind === "spaces" && place.ids.includes(workspaceId);
+  };
+  if (grant.scopes.some((s) => readsKind(s) && reachesSpace(s))) return null;
+  return {
+    missing: `entity.${query.profileSlug ?? "*"}.read`,
+    workspaceId,
+  };
+}
+
+/** The 403 message of a list {@link entityListOutsideGrant} refused. */
+export function entityListOutsideMessage(refusal: {
+  missing: string;
+  workspaceId: string | null;
+}): string {
+  const where = refusal.workspaceId
+    ? ` in space ${refusal.workspaceId}`
+    : "";
+  return `This key's grant does not let it list these records${where}: it needs '${refusal.missing}'${where ? " there" : ""}. Nothing was read: this is a refusal, not an empty list. The person can widen this access in pod admin.`;
+}
+
 /** Does one live scope grant `<subject>.read`, whatever it is pinned to? */
 function grantReadsSubject(grant: KeyGrant, subject: string): boolean {
   return grant.scopes.some((scope) =>

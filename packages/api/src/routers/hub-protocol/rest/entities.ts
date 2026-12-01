@@ -26,7 +26,11 @@ import {
   listableEntityWhere,
   getRequestGrant,
 } from "@synap/database";
-import { isFencedGrant } from "../../../access/grant-door-fence.js";
+import {
+  entityListOutsideGrant,
+  entityListOutsideMessage,
+  isFencedGrant,
+} from "../../../access/grant-door-fence.js";
 import { inArray } from "drizzle-orm";
 import { storage } from "@synap/storage";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
@@ -241,6 +245,30 @@ function resolveWorkspacePin(
     return { error: "workspaceId and targetWorkspaceId disagree" };
   }
   return { workspaceId: target, pinWorkspace: true };
+}
+
+/**
+ * A fenced key's list that its grant cannot reach at all (another space, a
+ * kind it does not read) is REFUSED, never answered `200 []`: an empty list
+ * is a fact about the data, a refusal is a fact about the key (finding
+ * 88167026). `null` when the list may go on to the floor, which narrows it.
+ */
+function refuseListOutsideGrant(
+  c: Context<{ Variables: HubVariables }>,
+  query: { profileSlug?: string; workspaceId?: string | null }
+) {
+  const grant = getRequestGrant();
+  if (!grant || !isFencedGrant(grant)) return null;
+  const refusal = entityListOutsideGrant(grant, query);
+  if (!refusal) return null;
+  return c.json(
+    {
+      error: entityListOutsideMessage(refusal),
+      code: "GRANT_LIST_OUTSIDE",
+      missing: [refusal.missing],
+    },
+    403
+  );
 }
 
 /** The `/files` doors' governed answer — one shape for buffered + presigned. */
@@ -461,6 +489,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json({ error: parsedUserFilters.error }, 400);
     }
     const userFilters = parsedUserFilters.filters;
+    const outside = refuseListOutsideGrant(c, { profileSlug, workspaceId });
+    if (outside) return outside;
     try {
       // Listed under a ROLE, a lean row's status is that role's facet status:
       // the list loads the facet rows for it (`projectLeanEntityList`).
@@ -1022,6 +1052,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json({ error: parsedSort.error }, 400);
     }
     const orderBy = parsedSort?.orderBy;
+    const outside = refuseListOutsideGrant(c, {
+      profileSlug,
+      workspaceId: workspaceIdParam,
+    });
+    if (outside) return outside;
     const scope = query.scope;
     // Default TRUE: a workspace lens should include pod-wide globals (the caller's
     // own pod-personal entities with workspaceId IS NULL) so a CRM or agent view

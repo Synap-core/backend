@@ -142,6 +142,47 @@ const APP_GRANT = {
   clientId: "app_synap_chat",
 };
 
+/**
+ * The Synap Chat app's grant VERBATIM as the founder's pod holds it (api key
+ * de4acfa3 and its two predecessors since 30 Nov 20:12 UTC, read 1 Dec 2026):
+ * 43 reads pod-wide, and the chat verbs pinned to their spaces (11 there; the
+ * two spaces here).
+ */
+const FOUNDER_APP_GRANT = {
+  scopes: [
+    {
+      permissions: [
+        "playbook.read", "session.read", "proposal.read", "automation.read",
+        "view.read", "artifact.read", "widget.read", "channel.read",
+        "agent.read", "entity.audience.read", "entity.brand-asset.read",
+        "entity.brand-voice-guide.read", "entity.campaign.read",
+        "entity.company.read", "entity.competitor.read",
+        "entity.content-asset.read", "entity.content-composition.read",
+        "entity.content-guideline.read", "entity.contract.read",
+        "entity.deal.read", "entity.deliverable.read",
+        "entity.devplane_app.read", "entity.devplane_feature.read",
+        "entity.engagement.read", "entity.expense.read", "entity.finding.read",
+        "entity.invoice.read", "entity.issue.read", "entity.lead.read",
+        "entity.newsletter.read", "entity.outreach-touch.read",
+        "entity.person.read", "entity.post.read", "entity.question.read",
+        "entity.research-finding.read", "entity.revenue-stream.read",
+        "entity.task.read", "entity.ui-design.read", "track.read",
+        "entity.read", "document.read", "relation.read", "project.read",
+      ],
+      workspaceIds: null,
+      projectIds: null,
+      entityIds: null,
+    },
+    {
+      permissions: ["playbook.run", "session.update", "chat.stream"],
+      workspaceIds: [WS_A, WS_B],
+      projectIds: null,
+      entityIds: null,
+    },
+  ],
+  clientId: "app_synap_chat",
+};
+
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -271,13 +312,13 @@ function app() {
 }
 
 /** One hub call of an app chat turn: the pod's delegation, its app claim. */
-function turn(pathAndQuery: string) {
+function turn(pathAndQuery: string, appGrant: Record<string, unknown> = APP_GRANT) {
   const token = mintIsDelegationToken({
     isUrl: IS_ORIGIN,
     operatorUserId: OPERATOR,
     agentUserId: AI,
     channelId: randomUUID(),
-    appGrant: APP_GRANT,
+    appGrant,
   });
   return app().request(pathAndQuery, {
     headers: { authorization: `Bearer ${token}` },
@@ -329,6 +370,68 @@ describe("the founder's grant: Synap AI reads, creates and edits every kind, no 
     expect(
       await searched(
         await turn(`/api/hub/search?userId=${OPERATOR}&query=t&limit=20`)
+      )
+    ).toEqual(sorted(TASK_A, TASK_B, PERSON_POD));
+  });
+});
+
+describe("the founder's REAL grants (Synap Chat's 43 reads + the founder's Synap AI ceiling), as the AI service calls", () => {
+  beforeAll(() =>
+    setCeiling(["entity.*.read", "entity.*.create", "entity.*.update"], null)
+  );
+  const lean = (r: Response) =>
+    r.text().then((body) => {
+      expect(r.status, body).toBe(200);
+      return (JSON.parse(body) as { entities: Array<{ id: string }> }).entities
+        .map((e) => e.id)
+        .sort();
+    });
+
+  it("list_entities (lean, the turn's space): the space's tasks", async () => {
+    expect(
+      await lean(
+        await turn(
+          `/api/hub/users/${OPERATOR}/entities?projection=lean&profileSlug=task&workspaceId=${WS_A}&limit=50`,
+          FOUNDER_APP_GRANT
+        )
+      )
+    ).toEqual([TASK_A]);
+  });
+
+  it("list_entities (lean, pod-wide): every task, and the people", async () => {
+    expect(
+      await lean(
+        await turn(
+          `/api/hub/users/${OPERATOR}/entities?projection=lean&profileSlug=task&limit=50`,
+          FOUNDER_APP_GRANT
+        )
+      )
+    ).toEqual(sorted(TASK_A, TASK_B));
+    expect(
+      await lean(
+        await turn(
+          `/api/hub/users/${OPERATOR}/entities?projection=lean&profileSlug=person&limit=50`,
+          FOUNDER_APP_GRANT
+        )
+      )
+    ).toEqual([PERSON_POD]);
+  });
+
+  it("search_unified (workspace scope, then pod): never refused", async () => {
+    expect(
+      await searched(
+        await turn(
+          `/api/hub/search?userId=${OPERATOR}&query=t&workspaceId=${WS_A}&limit=20`,
+          FOUNDER_APP_GRANT
+        )
+      )
+    ).toContain(TASK_A);
+    expect(
+      await searched(
+        await turn(
+          `/api/hub/search?userId=${OPERATOR}&query=t&limit=20`,
+          FOUNDER_APP_GRANT
+        )
       )
     ).toEqual(sorted(TASK_A, TASK_B, PERSON_POD));
   });
