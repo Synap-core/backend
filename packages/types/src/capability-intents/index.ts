@@ -21,9 +21,10 @@
  * (`publish_post`), `0314_delegate_agent_task_intent.sql` (`delegate_agent_task`),
  * `0329_read_webpage_intent.sql` (`read_webpage`), `0360_search_web_intent.sql`
  * (`search_web`), `0370_edit_video_intent.sql` (`edit_video`) and
- * `0413_media_intents.sql` (`transcribe_media`, `download_media`) and
- * `0429_compute_intents.sql` (`provision_compute`, `release_compute`). Slugs
- * live in ROWS, not in a TypeScript union.
+ * `0413_media_intents.sql` (`transcribe_media`, `download_media`),
+ * `0429_compute_intents.sql` (`provision_compute`, `release_compute`) and
+ * `0472_search_library_intent.sql` (`search_library`). Slugs live in ROWS,
+ * not in a TypeScript union.
  *
  * The pod reads THIS file: `ABSTRACT_VERBS` (`@synap/database`
  * `schema/tools.ts`) is `ABSTRACT_INTENTS`, re-exported.
@@ -33,7 +34,7 @@
  * seed migration SQL and fails the build the moment these two disagree.
  *
  * ⚠️ MIRRORED IN LOCKSTEP with:
- *   - the `INSERT` slugs — migrations `0283`, `0284`, `0314`, `0329`, `0360`, `0370`, `0413`, `0429`
+ *   - the `INSERT` slugs — migrations `0283`, `0284`, `0314`, `0329`, `0360`, `0370`, `0413`, `0429`, `0472`
  *   - `CAPABILITY_INTENTS` — synap-control-plane-api
  *       `src/seeds/capability-intent-vocabulary.ts`
  *
@@ -114,6 +115,7 @@ export const REGISTERED_EXTRAS = [
   "download_media",
   "provision_compute",
   "release_compute",
+  "search_library",
 ] as const;
 
 /**
@@ -216,6 +218,7 @@ const INTENT_RUN_LABELS: Readonly<Record<string, string>> = {
   download_media: "Download videos and audio with your tools",
   provision_compute: "Start cloud machines with your tools",
   release_compute: "Stop cloud machines with your tools",
+  search_library: "Search your libraries",
 };
 
 export function intentRunLabel(slug: CapabilityIntentSlug): string {

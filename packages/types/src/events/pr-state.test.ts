@@ -393,40 +393,89 @@ describe("liveOnPod — is the merge in the build THIS pod runs (derived, never 
     expect(live([merged(25, BUILD)], pod, null)).toBe(true);
   });
 
-  it("null when it cannot be told: never false when unmeasured", () => {
-    // the pod's build is not stamped
-    expect(live([merged(10, OLDER)], { sha: null, repo: pod.repo })).toBeNull();
-    // no measure read, or one of ANOTHER build (another pod, or before a redeploy)
-    expect(live([merged(10, OLDER)], pod, null)).toBeNull();
-    expect(
-      live([merged(10, OLDER)], pod, measure({ sha: "1234567aaaa" }))
-    ).toBeNull();
-    expect(live([merged(10, OLDER)], pod, measure({ sha: null }))).toBeNull();
+  /** The mark and its reason, as the fold returns them. */
+  const mark = (
+    rows: DevLoopEventRowLike[],
+    runningBuild: { sha: string | null; repo: string | null } | undefined = pod,
+    liveBuild: LiveBuildMeasure | null = measure()
+  ) => {
+    const f = foldPullRequestState(REF, rows, { runningBuild, liveBuild });
+    return f && "liveOnPod" in f
+      ? [f.liveOnPod, f.liveOnPodUnknown ?? null]
+      : undefined;
+  };
+
+  it("null when it cannot be told, with WHY: never false when unmeasured", () => {
+    const unstamped = { sha: null, repo: pod.repo };
+    expect(mark([merged(10, OLDER)], unstamped)).toEqual([
+      null,
+      "build_unstamped",
+    ]);
+    // no measure read
+    expect(mark([merged(10, OLDER)], pod, null)).toEqual([null, "no_measure"]);
+    // a measure of ANOTHER build (another pod, or before a redeploy), of no
+    // build, of an image, or of another repo
+    for (const other of [
+      measure({ sha: "1234567aaaa" }),
+      measure({ sha: null }),
+      measure({ kind: "image" }),
+      measure({ repo: "Synap-core/app-bases" }),
+    ]) {
+      expect(mark([merged(10, OLDER)], pod, other)).toEqual([
+        null,
+        "other_build",
+      ]);
+    }
     // a list cut short (absent): the newer merge is not called live nor not-live
     expect(
-      live([merged(20, NEWER)], pod, measure({ notLive: undefined }))
-    ).toBeNull();
-    // a measure of an image, or of another repo
-    expect(
-      live([merged(10, OLDER)], pod, measure({ kind: "image" }))
-    ).toBeNull();
-    expect(
-      live([merged(10, OLDER)], pod, measure({ repo: "Synap-core/app-bases" }))
-    ).toBeNull();
+      mark([merged(20, NEWER)], pod, measure({ notLive: undefined }))
+    ).toEqual([null, "list_incomplete"]);
     // merged after the measure began: it may not have been on main yet
-    expect(live([merged(40, LATE)])).toBeNull();
+    expect(mark([merged(40, LATE)])).toEqual([null, "merged_after_measure"]);
     // no merge commit recorded
-    expect(live([merged(10)])).toBeNull();
+    expect(mark([merged(10)])).toEqual([null, "no_merge_sha"]);
+    // a measured mark carries no reason
+    expect(mark([merged(10, OLDER)])).toEqual([true, null]);
+    expect(mark([merged(20, NEWER)])).toEqual([false, null]);
+  });
+
+  it("an image that names no repo (built from source): the measure that saw its sha names the repo", () => {
+    const fromSource = { sha: BUILD, repo: null };
+    expect(mark([merged(10, OLDER)], fromSource)).toEqual([true, null]);
+    expect(mark([merged(20, NEWER)], fromSource)).toEqual([false, null]);
+    // that measure is of another repo: this PR is not the pod's, no mark
+    expect(
+      mark(
+        [merged(10, OLDER)],
+        fromSource,
+        measure({ repo: "Synap-core/app-bases" })
+      )
+    ).toBeUndefined();
+    // no measure saw this sha on a pod: which repo it runs is not known, so
+    // every merge reads "not known", never absent
+    expect(mark([merged(10, OLDER)], fromSource, null)).toEqual([
+      null,
+      "no_measure",
+    ]);
+    expect(
+      mark([merged(10, OLDER)], fromSource, measure({ sha: "1234567aaaa" }))
+    ).toEqual([null, "no_measure"]);
+    expect(
+      mark([merged(10, OLDER)], fromSource, measure({ kind: "image" }))
+    ).toEqual([null, "no_measure"]);
+    // the running build IS this merge commit: live, with no measure at all
+    expect(mark([merged(25, BUILD)], fromSource, null)).toEqual([true, null]);
+    // nothing stamped at all
+    expect(mark([merged(10, OLDER)], { sha: null, repo: null })).toEqual([
+      null,
+      "build_unstamped",
+    ]);
   });
 
   it("absent where it does not apply: open, closed, not into main, another repo, no running build", () => {
     expect(live([pr(T.prOpened, 1, { sha: HEAD })])).toBeUndefined();
     expect(live([pr(T.prClosed, 1)])).toBeUndefined();
     expect(live([merged(10, OLDER, { intoDefault: false })])).toBeUndefined();
-    // the image names no repo: it marks nothing
-    expect(
-      live([merged(10, OLDER)], { sha: BUILD, repo: null })
-    ).toBeUndefined();
     // the pod runs another repo
     expect(
       live([merged(10, OLDER)], { sha: BUILD, repo: "Synap-core/app-bases" })

@@ -62,7 +62,7 @@ export const FRAME_IMPORT_MAP_SCRIPT = `(function () {
   if (blobs.viewSdk) imports['@synap/view-sdk'] = blobs.viewSdk;
   // The shared kit a space package imports (space-packages/kit.ts).
   if (blobs.kit) imports['@synap/kit'] = blobs.kit;
-  // Its layers (frame contract v5): blob "kit:<layer>" is "@synap/kit/<layer>".
+  // Its layers (frame contract v6): blob "kit:<layer>" is "@synap/kit/<layer>".
   for (var name in blobs) {
     if (Object.prototype.hasOwnProperty.call(blobs, name) && name.indexOf('kit:') === 0) {
       imports['@synap/kit/' + name.slice(4)] = blobs[name];

@@ -51,7 +51,7 @@ export const RENDERER_BUNDLE_MAX_MODULE_BYTES = 4 * 1024 * 1024;
 export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
 
 /**
- * KIT LAYERS (frame contract v5, design 03ceae14 §1): extra host modules a
+ * KIT LAYERS (frame contract v6, design 03ceae14 §1): extra host modules a
  * bundle may carry beside the base kit, each named `kit:<layer>` and imported
  * by a cell as `@synap/kit/<layer>`. Only a frame whose cell imports a layer
  * carries it (`buildCellModuleFrameSrcdoc`), so a heavy layer (the document
@@ -107,7 +107,7 @@ export interface RendererBundleHostModules {
   jsxDevRuntime?: RendererBundleModule;
   kit?: RendererBundleModule;
   tokensCss: RendererBundleModule;
-  /** A kit layer (`kit:editor`), imported as `@synap/kit/<layer>` (contract v5). */
+  /** A kit layer (`kit:editor`), imported as `@synap/kit/<layer>` (contract v6). */
   [layer: `kit:${string}`]: RendererBundleModule | undefined;
 }
 
@@ -139,7 +139,7 @@ export interface RendererBundleCell {
   /**
    * The names it imports from each kit layer (`@synap/kit/<layer>`): each
    * layer must be in the bundle, each name in `kitLayerExports[layer]`, and
-   * every layer its code imports must be named here (contract v5).
+   * every layer its code imports must be named here (contract v6).
    */
   kitLayerImports?: Record<string, string[]>;
   /**
@@ -163,7 +163,7 @@ export interface RendererBundleDefaults {
   "entity-card"?: string;
   "entity-detail"?: string;
   views?: Record<string, string>;
-  /** The cell that draws a text document (`contentKind: "document"`, contract v5). */
+  /** The cell that draws a text document (`contentKind: "document"`, contract v6). */
   document?: string;
 }
 

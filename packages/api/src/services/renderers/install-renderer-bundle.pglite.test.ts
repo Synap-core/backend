@@ -24,7 +24,7 @@
  *     of the same version keeps the one before it);
  *   - a bundle whose `requires` this pod does not meet is refused
  *     RENDERER_BUNDLE_REQUIRES_UNMET before anything is written;
- *   - FRAME CONTRACT v5: a bundle with a kit layer (`kit:editor`) and a
+ *   - FRAME CONTRACT v6: a bundle with a kit layer (`kit:editor`) and a
  *     document cell that declares the live room installs from source `synap`
  *     (its writes and editor schema on the cell row, `defaults.document` on
  *     the bundle row); from another source it is refused FORBIDDEN
@@ -657,7 +657,7 @@ describe("the reads", () => {
   });
 });
 
-describe("kit layers and the live room (frame contract v5)", () => {
+describe("kit layers and the live room (frame contract v6)", () => {
   const EDITOR = "export const DocumentEditorFrame = () => null;";
   const DOCUMENT_CELL =
     'import { DocumentEditorFrame } from "@synap/kit/editor";\nexport default function D() { return null; }';
@@ -689,7 +689,7 @@ describe("kit layers and the live room (frame contract v5)", () => {
         },
       ],
       defaults: { ...def.defaults, document: "document" },
-      requires: { bridgeContract: 5, bridgeOps: ["document.room"] },
+      requires: { bridgeContract: 6, bridgeOps: ["document.room"] },
     };
   }
   const cellRows = async () =>

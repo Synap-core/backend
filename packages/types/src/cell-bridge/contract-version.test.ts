@@ -22,14 +22,15 @@ import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
 /**
  * sha256 of the contract's shape at each version (only the current one is
  * checked). Up to 2 the shape was the op tables alone; from 3 it is the op
- * tables, the context's fields and the context messages; from 5 also the
+ * tables, the context's fields and the context messages; from 6 also the
  * live ops, the room messages and their version, and the kit layer name.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
   3: "bb0cb24f896deb40614855a370d227a32114bfd2b2690a0a90ba4af2ea6f75c4",
   4: "b8670c8df5a85e7e03437e995b314af9346bbd25a1d2675bab86b19d367e9fdf",
-  5: "5d49ade10d388be2112dcbf25565ffd667a3237d0f95a1a8b24e1b56acfc4089",
+  5: "ef43a8dca667fcd23c16fd46ad6ac55387be49a94d9e80cea9388e83076d0332",
+  6: "SHAPE6",
 };
 
 describe("the frame contract's version", () => {

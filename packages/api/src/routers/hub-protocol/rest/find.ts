@@ -100,6 +100,9 @@ const FindResultSchema = z
     marketplace: z.record(z.string(), z.unknown()).optional(),
     playbooks: z.record(z.string(), z.unknown()).optional(),
     spaces: z.record(z.string(), z.unknown()).optional(),
+    // The libraries the viewer can search, each with its door
+    // (`services/libraries/discover.ts`).
+    libraries: z.record(z.string(), z.unknown()).optional(),
     noConfidentMatch: z.record(z.string(), z.unknown()).optional(),
     ...Object.fromEntries(
       OBJECT_CATALOGS.map((c) => [c, FindObjectsSchema.optional()])
@@ -115,11 +118,12 @@ export function registerFindRoutes(app: HubHono): void {
     summary: "Find what is there for this: verbs, playbooks, spaces, objects",
     description:
       "The find door (the same service as MCP synap_find and tRPC knowledge.find): runnable " +
-      "capabilities, intents, playbooks, spaces, and the objects that can be opened (skills and " +
+      "capabilities, intents, playbooks, spaces, libraries (each with the door that searches it), " +
+      "and the objects that can be opened (skills and " +
       "rules, automations, sessions, goals, projects, views, documents, entities), each object with its " +
       "`open` link. A catalog absent from the answer was not searched; `matches: []` was " +
       "searched and nothing fit; `error` means that catalog's read failed. To recall CONTENT " +
-      "(runbooks, captures, the Library) use POST /knowledge/search. Requires hub-protocol.read.",
+      "(runbooks, captures, the Personal library) use POST /knowledge/search. Requires hub-protocol.read.",
     request: { query: FindQuerySchema },
     responses: {
       200: { description: "What was found", schema: FindResultSchema },

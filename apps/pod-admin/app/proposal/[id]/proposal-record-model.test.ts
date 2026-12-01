@@ -290,7 +290,7 @@ describe("proposedRecord — a skill's instructions are never cut", () => {
     (_, i) => `- Rule ${i}: write the caption the way the brief says.`
   ).join("\n");
 
-  it("an update draws the body's rewrite whole, as its changes, first", () => {
+  it("an update draws the body's rewrite whole, as the text's changes, never a field", () => {
     const record = proposedRecord({
       action: "update",
       kind: "skill",
@@ -313,13 +313,11 @@ describe("proposedRecord — a skill's instructions are never cut", () => {
       ],
     })!;
     expect(record.title).toBe("creative-director");
-    const field = record.fields[0]!;
-    expect(field.key).toBe("body");
+    // The text is the object (slice 1b): no "Body" field, the rest stay.
+    expect(record.fields.map((f) => f.key)).toEqual(["description"]);
     expect(after.length).toBeGreaterThan(9_000);
     // Read paragraph by paragraph: what went, and every character it became.
-    expect(field.after?.kind).toBe("changes");
-    const lines =
-      field.after?.kind === "changes" ? field.after.change.lines : [];
+    const lines = record.bodyChange?.lines ?? [];
     const added = lines
       .flatMap((l) =>
         l.op === "add" ? [l.text] : l.op === "change" ? [l.after] : []
@@ -332,11 +330,10 @@ describe("proposedRecord — a skill's instructions are never cut", () => {
       .join("\n");
     expect(added).toContain(after);
     expect(removed).toContain("Keep the brand voice.");
-    expect(field.before).toBeUndefined();
-    expect(field.wide).toBe(true);
+    expect(record.body).toBeUndefined();
   });
 
-  it("with no before on record, the new body is drawn whole as written", () => {
+  it("with no before on record, the new body is the text whole, as a create's", () => {
     const record = proposedRecord({
       action: "update",
       kind: "skill",
@@ -344,11 +341,9 @@ describe("proposedRecord — a skill's instructions are never cut", () => {
         { path: "body", label: "Body", operation: "update" as const, after },
       ],
     })!;
-    expect(record.fields[0]!.after).toEqual({
-      kind: "code",
-      text: after,
-      lines: 300,
-    });
+    expect(record.fields).toEqual([]);
+    expect(record.body).toBe(after);
+    expect(record.bodyChange).toBeUndefined();
   });
 
   it("code reads as a line diff over the whole code (never a prose diff)", () => {

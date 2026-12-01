@@ -378,6 +378,16 @@ const logger = createLogger({ module: "connectors-trpc" });
  */
 const cpUrlInput = z.object({ cpUrl: z.string().url().optional() }).optional();
 
+/**
+ * `connectors.providers`' `configured`, OPTIONAL on the wire (spread from this
+ * type, so the inferred output keeps it optional): a client typed before the
+ * field, and the app's sample world that stands in for the door, still
+ * typecheck. Readers treat an absent value as "not said", never as "no broker".
+ */
+function brokerConfigured(configured: boolean): { configured?: boolean } {
+  return { configured };
+}
+
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 export const connectorsRouter = router({
@@ -387,6 +397,13 @@ export const connectorsRouter = router({
    * `connectorLimit` is always -1: the pod never enforces a limit. The broker is
    * the ONE enforcement point and refuses an over-limit session
    * (`FORBIDDEN`, broker code `CONNECTOR_LIMIT`).
+   *
+   * `configured` — whether this pod has a connection broker at all (the
+   * control plane, or its own broker key). `false` ONLY when nothing is
+   * configured; a configured broker that faulted is `true` with
+   * `nangoStatus: "error"`. Without it, "no broker" and "a broker that offers
+   * no integration" were the same empty list, so no page could say plainly
+   * that the pod has no broker (customers bring their own: decision 31365424).
    */
   providers: protectedProcedure.input(cpUrlInput).query(async ({ ctx }) => {
     // The pod does not know its plan: the broker enforces limits. `tier` says
@@ -403,6 +420,7 @@ export const connectorsRouter = router({
           providers: [],
           connectorLimit: -1,
           tier,
+          ...brokerConfigured(false),
           nangoStatus: "ok" as const,
         };
       }
@@ -410,6 +428,7 @@ export const connectorsRouter = router({
         providers: [],
         connectorLimit: -1,
         tier,
+        ...brokerConfigured(true),
         nangoStatus: "error" as const,
         nangoError: { reason: resolved.reason, message: resolved.error },
       };
@@ -427,6 +446,7 @@ export const connectorsRouter = router({
         providers: [],
         connectorLimit: -1,
         tier,
+        ...brokerConfigured(true),
         nangoStatus: "error" as const,
         nangoError: { reason: fault.reason, message: fault.error },
       };
@@ -458,6 +478,7 @@ export const connectorsRouter = router({
       ),
       connectorLimit: -1,
       tier,
+      ...brokerConfigured(true),
       nangoStatus: "ok" as const,
     };
   }),

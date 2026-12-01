@@ -47,7 +47,7 @@ export interface CellBridgeDeclaredRead {
 export type CellBridgeDeclaredReads = CellBridgeDeclaredRead[];
 
 /**
- * One declared write: an op of the write ceiling, or (frame contract v5) a
+ * One declared write: an op of the write ceiling, or (frame contract v6) a
  * LIVE op (`live-room.ts`: `document.room`), which only the renderer-bundle
  * install may declare (`parseDeclaredWrites` with `liveOps`).
  */

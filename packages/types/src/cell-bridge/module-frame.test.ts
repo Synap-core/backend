@@ -280,7 +280,7 @@ describe("what a module frame needs", () => {
   });
 });
 
-describe("kit layers (frame contract v5)", () => {
+describe("kit layers (frame contract v6)", () => {
   const EDITOR = "export const DocumentEditorFrame = () => null;";
   const LAYERED: CellFrameHostModules = {
     ...MODULES,

@@ -38,6 +38,7 @@ import { resolveChatTarget } from "../../utils/resolve-chat-target.js";
 import { ensurePersonalAgentUser } from "../../utils/personal-agent-user.js";
 import { synapAiGate } from "../synap-ai-ceiling.js";
 import { listEnabledModels } from "./enabled-models.js";
+import { resolveTurnPersonalityForDoor } from "../personalities/personalities.js";
 
 const logger = createLogger({ module: "external-chat" });
 
@@ -53,6 +54,13 @@ export const streamBodySchema = z.object({
    * `GET /ai-providers/available` lists them). Pins the model for this turn only.
    */
   model: z.string().min(1).max(300).optional(),
+  /**
+   * The personality Synap AI wears on this turn, by slug (`GET
+   * /api/hub/personalities`). Unset: the channel's, else the space's, else
+   * none. A slug the person cannot wear is refused (400) before a turn is
+   * reserved.
+   */
+  personality: z.string().trim().min(1).max(100).optional(),
 });
 
 export interface ChatStreamTarget {
@@ -200,6 +208,25 @@ export async function handleChatStream<E extends Env>(
     if (turnOverrides === undefined) {
       return c.json({ error: "Could not read this agent's settings" }, 503);
     }
+  }
+
+  // The personality the turn wears (pick › channel › space › none), read
+  // BEFORE a turn is reserved: a refused pick leaves no turn row.
+  const personality = await resolveTurnPersonalityForDoor(
+    {
+      userId,
+      pick: input.personality,
+      channelId: resolvedChannelId,
+      workspaceId: resolvedWorkspaceId,
+    },
+    (err) =>
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Failed to read the turn's personality"
+      )
+  );
+  if (!personality.ok) {
+    return c.json({ error: personality.error }, personality.status);
   }
 
   // ── Step 3: Reserve durable chat_turn ────────────────────────────────────
@@ -410,6 +437,9 @@ export async function handleChatStream<E extends Env>(
       : turnOverrides !== undefined
         ? { agentOverrides: turnOverrides }
         : {}),
+    ...(personality.personality
+      ? { personality: personality.personality }
+      : {}),
   };
 
   // The turn's delegation headers. An app's token throws when it cannot be

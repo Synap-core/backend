@@ -44,7 +44,7 @@ export const renderersRouter = router({
             .optional(),
           /**
            * Exactly these modules (a kit layer `kit:editor`, frame contract
-           * v5); absent = the base set, never a layer.
+           * v6); absent = the base set, never a layer.
            */
           modules: z
             .array(

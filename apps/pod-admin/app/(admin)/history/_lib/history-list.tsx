@@ -44,16 +44,27 @@ const PAGE_SIZE = 50;
 
 export function HistoryList({
   sessionId,
+  subject,
   onOpen,
 }: {
   /** Narrowed to one session (Review's `?session=`): its decisions only. */
   sessionId?: string | null;
+  /**
+   * Narrowed to one object (`/history?entity=`): the requests ABOUT it,
+   * `proposals.list({ subject })`, the same derivation as its history line.
+   */
+  subject?: { kind: "entity" | "document"; id: string } | null;
   /** Inside Review: open the decision in Review's drawer instead of its page. */
   onOpen?: (proposalId: string, title: string) => void;
 }) {
   const t = useT(CATALOGS);
   const list = trpc.proposals.list.useInfiniteQuery(
-    { status: "all", limit: PAGE_SIZE, ...(sessionId ? { sessionId } : {}) },
+    {
+      status: "all",
+      limit: PAGE_SIZE,
+      ...(sessionId ? { sessionId } : {}),
+      ...(subject ? { subject } : {}),
+    },
     {
       getNextPageParam: (last) => last.pagination.nextCursor ?? undefined,
       staleTime: 30_000,

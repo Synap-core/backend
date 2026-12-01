@@ -136,6 +136,12 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     action: "transition",
     lifecycleMove: { intoTerminal: true, humanOnly: false },
   },
+  // A row born done/lost (the create door's floor): the same rung 2.85.
+  BORN_FINAL: {
+    subjectType: "entity",
+    action: "create",
+    lifecycleMove: { intoTerminal: true, humanOnly: false, born: true },
+  },
   LIFECYCLE_REOPEN: {
     subjectType: "entity",
     action: "transition",

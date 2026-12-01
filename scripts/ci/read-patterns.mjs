@@ -41,7 +41,10 @@
  *   and `<name>.push(…)` arguments ARE followed, one level deep;
  * - events: any comparison on `events.timestamp` in a drizzle chain counts as
  *   a bound, even one against another table's column (a correlated bound does
- *   not exclude chunks at plan time); in SQL text a bound against a bare
+ *   not exclude chunks at plan time), except one on a single branch of a
+ *   ternary whose other branch is `undefined`, `null` or `[]` (a bound whose
+ *   condition holds an optional chain, `opts?.since ? …`, is still counted);
+ *   in SQL text a bound against a bare
  *   `alias.column` or an imported table's column is NOT counted;
  * - key casts: only a column named `id` (the primary key), not foreign keys
  *   (`subject_entity_id::text`); a local alias of a subquery
@@ -398,7 +401,17 @@ export function findReadPatternSites(fileName, text) {
   const add = (pattern, line, what) => raw.push({ pattern, line, what });
 
   const evSpell = ev.spellings.map(esc).join("|");
-  const drizzleEvBound = (argText) => {
+  // A bound only on one branch (`since ? gte(events.timestamp, since) :
+  // undefined`, or `? [bound] : []`) leaves the other branch unbounded: it
+  // is no bound.
+  const optionalEvBound = evSpell
+    ? new RegExp(
+        String.raw`\?\s*\[?\s*(?:gte|gt|lte|lt|between)\(\s*(?:${evSpell})\.timestamp\b[^?:]*:\s*(?:undefined|null|\[\s*\])`,
+        "g"
+      )
+    : null;
+  const drizzleEvBound = (text) => {
+    const argText = optionalEvBound ? text.replace(optionalEvBound, "") : text;
     if (evSpell) {
       const a = new RegExp(
         String.raw`\b(?:gte|gt|lte|lt|between)\(\s*(?:${evSpell})\.timestamp\b`

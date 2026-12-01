@@ -88,6 +88,7 @@ export * from "./utils/owed-slot-predicate.js";
 export * from "./utils/open-room-question.js";
 export * from "./utils/seen-by-agent.js";
 export * from "./utils/stage-run-waiting.js";
+export * from "./utils/session-ai-hold.js";
 export * from "./utils/needs-you-predicate.js";
 export * from "./utils/awaited-gate-wait.js";
 export * from "./utils/stage-gate-wait.js";
@@ -260,6 +261,18 @@ export {
   ensureDefaultWhiteboard,
   type CreateDefaultWhiteboardResult,
 } from "./utils/create-default-whiteboard.js";
+
+// The `library` role (Libraries design b6ad886c): seeded at boot.
+export {
+  ensureLibraryRoleProfile,
+  libraryRoleFieldDefs,
+  LIBRARY_ROLE_SLUG,
+  LIBRARY_ROLE_FIELDS,
+  LIBRARY_STORAGES,
+  LIBRARY_DEFAULT_POD_ENGINE,
+  LIBRARY_ITEM_RELATION,
+  type LibraryStorage,
+} from "./utils/ensure-library-role.js";
 
 // Export ensureSystemProfiles utility
 export {

@@ -70,7 +70,7 @@ export const HOST_PROVIDED_FRAME_SPECIFIERS: readonly string[] = [
 ];
 
 /**
- * A kit LAYER the host may provide (frame contract v5): `@synap/kit/<layer>`,
+ * A kit LAYER the host may provide (frame contract v6): `@synap/kit/<layer>`,
  * the bundle's `kit:<layer>` host module. Whether THIS host has it is the
  * frame's question (`cellModuleHostModulesRefusal`), not the source's.
  */

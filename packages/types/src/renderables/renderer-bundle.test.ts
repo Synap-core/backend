@@ -218,7 +218,7 @@ function layered(): RendererBundleDefinition {
   return d;
 }
 
-describe("kit layers, the document default and declared writes (contract v5)", () => {
+describe("kit layers, the document default and declared writes (contract v6)", () => {
   it("a bundle with an editor layer and a document cell has no problems", () => {
     expect(validateRendererBundleDefinition(layered())).toEqual([]);
   });
@@ -379,12 +379,12 @@ describe("kit layers, the document default and declared writes (contract v5)", (
     expect(paths(readOnly)).toEqual([]);
   });
 
-  it("a v5 bundle (contract 5, document.room) is met by this pod; a newer one is held", () => {
-    expect(POD_BRIDGE_CONTRACT).toBeGreaterThanOrEqual(5);
+  it("a v6 bundle (contract 6, document.room) is met by this pod; a newer one is held", () => {
+    expect(POD_BRIDGE_CONTRACT).toBeGreaterThanOrEqual(6);
     expect(
       unmetRendererBundleRequirements({
         ...layered(),
-        requires: { bridgeContract: 5, bridgeOps: ["document.room"] },
+        requires: { bridgeContract: 6, bridgeOps: ["document.room"] },
       })
     ).toEqual([]);
     expect(

@@ -1,5 +1,5 @@
 /**
- * The live room's contract (frame contract v5, `live-room.ts`): the op a cell
+ * The live room's contract (frame contract v6, `live-room.ts`): the op a cell
  * declares, the messages both sides parse, their caps, and the presence rate.
  * A malformed room message is a VIOLATION (the relay closes), never dropped
  * in silence; anything that is not a room message is not ours (null).
@@ -62,7 +62,7 @@ describe("the live op", () => {
     expect(
       unmetRendererBundleRequirements({
         bundleApi: 1,
-        requires: { bridgeContract: 5, bridgeOps: ["document.room"] },
+        requires: { bridgeContract: 6, bridgeOps: ["document.room"] },
       })
     ).toEqual([]);
   });

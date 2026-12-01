@@ -21,12 +21,15 @@ import { db } from "@synap/database";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
 import { captureGraphEventKeys } from "./capture-graph-policy.js";
-import { initialCreateStatusFloorOfSlug } from "../lifecycle/initial-status-floor.js";
+import {
+  initialCreateStatusFloorOfSlug,
+  type InitialStatusFloor,
+} from "../lifecycle/initial-status-floor.js";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "capture-graph-governance" });
 
-type LifecycleMove = { intoTerminal: boolean; humanOnly: boolean };
+type LifecycleMove = InitialStatusFloor;
 
 /**
  * The strictest born-status floor per created kind slug. Keyed by slug because
@@ -54,6 +57,7 @@ async function createFloorsBySlug(
     floors.set(op.profileSlug, {
       intoTerminal: floor.intoTerminal || (prior?.intoTerminal ?? false),
       humanOnly: floor.humanOnly || (prior?.humanOnly ?? false),
+      born: true,
     });
   }
   return floors;

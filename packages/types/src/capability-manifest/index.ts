@@ -39,6 +39,8 @@ import { recipeSchema } from "./recipe.js";
 
 export * from "./computer.js";
 export * from "./recipe.js";
+// How a capability's tools authenticate (credentialRef rule, authBinding, scopes).
+export * from "./auth.js";
 
 /** Every key this leaf adds to a capability definition. */
 export const CAPABILITY_COMPUTER_KEYS = [

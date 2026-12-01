@@ -259,7 +259,9 @@ export const widgetDefinitionsRouter = router({
    * scopedDb, same `where`/`orderBy`) but selects ONLY the columns the browser's
    * "Made for you" lane reads — the provenance signals `aiOriginForCell` inspects
    * (`isActive`, `rendererType`, `typeKey`, `category`, `workspaceId`) plus the
-   * display fields (`name`, `description`, `createdAt`, `updatedAt`). It DROPS the
+   * display fields (`name`, `description`, `createdAt`, `updatedAt`), and
+   * `contentKind` (which slot a cell fills: pod admin's look picker offers
+   * only the cells made for the slot it changes). It DROPS the
    * heavy `rendererSource`/`bundleSource` blobs, so the lane's badge/count can be
    * derived without shipping compiled cell source. Studio still uses `list`.
    */
@@ -273,6 +275,7 @@ export const widgetDefinitionsRouter = router({
         | "isActive"
         | "rendererType"
         | "category"
+        | "contentKind"
         | "workspaceId"
         | "name"
         | "description"
@@ -285,6 +288,7 @@ export const widgetDefinitionsRouter = router({
         isActive: true,
         rendererType: true,
         category: true,
+        contentKind: true,
         workspaceId: true,
         name: true,
         description: true,

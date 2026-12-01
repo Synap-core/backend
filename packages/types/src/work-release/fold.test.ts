@@ -407,7 +407,7 @@ describe("one PR fact model: the recorded facts over the snapshot", () => {
         [BE, 363, merged(min(1), true)],
         // merged today (snapshot's mergedToday), not in the running build yet
         [BE, 329, merged(min(120), false)],
-        [BE, 274, merged(min(1), null)],
+        [BE, 274, { ...merged(min(1), null), liveOnPodUnknown: "no_measure" }],
       ]),
     });
     expect(prOf(read, BE, 363)).toMatchObject({
@@ -419,6 +419,9 @@ describe("one PR fact model: the recorded facts over the snapshot", () => {
       liveOnPod: false,
     });
     expect(prOf(read, BE, 274).liveOnPod).toBeNull();
+    // "not known" carries why, for the board to say it
+    expect(prOf(read, BE, 274).liveOnPodUnknown).toBe("no_measure");
+    expect(prOf(read, BE, 363)).not.toHaveProperty("liveOnPodUnknown");
     // no recorded mark: nothing drawn, never a guessed false
     const bare = foldWorkRelease(TONIGHT(), [], [], { now: NOW });
     expect(prOf(bare, BE, 329)).not.toHaveProperty("liveOnPod");

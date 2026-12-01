@@ -39,7 +39,7 @@ export interface RendererBundleDefaultsRow {
   "entity-card"?: string;
   "entity-detail"?: string;
   views?: Record<string, string>;
-  /** The cell that draws a text document (frame contract v5). */
+  /** The cell that draws a text document (frame contract v6). */
   document?: string;
 }
 
@@ -75,7 +75,7 @@ export const rendererHostModules = pgTable(
   "renderer_host_modules",
   {
     bundleSlug: text("bundle_slug").notNull(),
-    /** `react` | `reactDom` | `reactDomClient` | `jsxRuntime` | `jsxDevRuntime` | `kit` | `tokensCss`, or a kit layer `kit:<layer>` (contract v5). */
+    /** `react` | `reactDom` | `reactDomClient` | `jsxRuntime` | `jsxDevRuntime` | `kit` | `tokensCss`, or a kit layer `kit:<layer>` (contract v6). */
     module: text("module").notNull(),
     source: text("source").notNull(),
     /** sha256 (hex) of the UTF-8 source, recomputed by the pod. */

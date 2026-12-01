@@ -1,5 +1,5 @@
 /**
- * The LIVE ROOM a module frame may join (frame contract v5, design
+ * The LIVE ROOM a module frame may join (frame contract v6, design
  * 03ceae14 §2): the one shared document its host page shows, relayed by the
  * host, so a frame with no network (`connect-src blob:`, no socket, no token,
  * no ticket) can edit it live with the people already in it.

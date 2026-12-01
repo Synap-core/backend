@@ -26,7 +26,7 @@
  * `RENDERER_BUNDLE_REQUIRES_UNMET`, nothing written (the update pass holds it
  * for the owner instead: the bundle is built against backend `main`).
  *
- * DECLARED WRITES (frame contract v5): each cell's `writes` is parsed against
+ * DECLARED WRITES (frame contract v6): each cell's `writes` is parsed against
  * the write and live ceilings (`parseDeclaredWrites`, the one parser every
  * cell door uses; a bad op is RENDERER_BUNDLE_INVALID) and stored on the cell
  * (`widget_definitions.writes`), its `editorSchema` in the cell's config. A

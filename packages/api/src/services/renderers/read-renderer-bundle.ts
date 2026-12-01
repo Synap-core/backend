@@ -136,7 +136,7 @@ export async function readRendererSetSha256(): Promise<string | null> {
 }
 
 /**
- * The host modules, on demand (frame contract v5):
+ * The host modules, on demand (frame contract v6):
  *   - without `modules`: the BASE set (React, its DOM, the JSX runtimes, the
  *     kit, the tokens), never a kit layer (`kit:<layer>`), so a page that
  *     draws no document never downloads the editor;

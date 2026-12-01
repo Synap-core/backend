@@ -54,6 +54,9 @@ import {
 import { readReversibleDefault } from "@synap/database";
 import { assertCanManageRule } from "./governance-rules.js";
 import {
+  AGENT_DUTY_LABEL_MAX,
+  AGENT_DUTY_SENTENCE_MAX,
+  AGENT_DUTY_SKILLS_MAX,
   AGENT_WRITE_MODE_LINE,
   MACHINE_AGENT_TYPE,
   isAgentRoleSlug,
@@ -81,6 +84,11 @@ import { links, tools } from "@synap/database/schema";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { setAgentJob } from "../services/agent-job.js";
+import {
+  addAgentDuty,
+  listAgentDuties,
+  resolveAgentDutyForTrpc,
+} from "../services/agent-duties.js";
 import {
   agentMoveTargets,
   moveAgentToComputer,
@@ -1395,32 +1403,83 @@ export const agentUsersRouter = router({
     }),
 
   /**
-   * The Job door (0395, plan "Computer once, agents inside" §7): what an
-   * agent on a computer is FOR — its job (role slug), its name, and, for an
-   * agent made before seats, the OS user it runs as. Same agent, same key:
-   * nothing is re-keyed. PERSON-ONLY, signed in: every key is refused (an
-   * agent must never re-label itself or another). Owner only. A combination
-   * another agent holds is refused (CONFLICT).
+   * The pod's duties (`agent_duties`, 0469): what an agent can be FOR, with
+   * one sentence each, official ones first. The one list every duty picker
+   * (the agent page, the move dialog, the device approval row, the CLI's
+   * `--as`) shows. Read by any signed-in caller or key: a duty grants nothing.
+   */
+  duties: protectedProcedure.query(async () => {
+    return { duties: await listAgentDuties() };
+  }),
+
+  /**
+   * Add a pod-local duty ("Add a duty…"): a person or a pod admin adds it at
+   * once; an AGENT's key only files an `agentDuty/create` proposal its
+   * person approves (founder, 30 Nov 2026). A name the pod already has is
+   * refused (CONFLICT).
+   */
+  addDuty: protectedProcedure
+    .input(
+      z.object({
+        label: z.string().trim().min(1).max(AGENT_DUTY_LABEL_MAX),
+        sentence: z.string().trim().min(1).max(AGENT_DUTY_SENTENCE_MAX),
+        skills: z
+          .array(z.string().trim().min(1).max(200))
+          .max(AGENT_DUTY_SKILLS_MAX)
+          .optional(),
+        writeMode: z.enum(["ask-first", "create-with-undo"]).nullish(),
+        worker: z.boolean().optional(),
+        reason: z.string().trim().max(500).nullish(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const agentUserId = ctx.agentUserId ?? null;
+      if (!agentUserId)
+        assertSignedInPerson(
+          ctx,
+          "Only you, signed in, add a duty. An agent's key files it for your review."
+        );
+      return addAgentDuty({
+        userId: ctx.userId,
+        agentUserId,
+        draft: {
+          label: input.label,
+          sentence: input.sentence,
+          skills: input.skills ?? [],
+          writeMode: input.writeMode ?? null,
+          worker: input.worker ?? false,
+        },
+        reason: input.reason ?? null,
+      });
+    }),
+
+  /**
+   * The Duty door (0395, plan "Computer once, agents inside" §7; duties,
+   * 30 Nov 2026): what an agent is FOR — a duty of the pod's catalog (`role`,
+   * its slug; null = General) — and, for an agent made before seats, the OS
+   * user it runs as. Never free text: a value the pod does not list is
+   * refused with the list (`UNKNOWN_AGENT_DUTY`). Never renames the agent.
+   * Same agent, same key: nothing is re-keyed. PERSON-ONLY, signed in: every
+   * key is refused (an agent must never re-label itself or another). Owner
+   * only. A combination another agent holds is refused (CONFLICT).
    */
   setJob: protectedProcedure
     .input(
       z.object({
         agentUserId: z.string().uuid(),
         role: z.string().trim().max(63).nullable(),
-        label: z.string().trim().max(80).nullish(),
         seat: z.string().trim().max(64).nullish(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       assertSignedInPerson(
         ctx,
-        "Only you, signed in, can change an agent's job. A key cannot."
+        "Only you, signed in, can change an agent's duty. A key cannot."
       );
       return setAgentJob({
         callerId: ctx.userId,
         agentUserId: input.agentUserId,
         role: input.role,
-        label: input.label ?? null,
         seat: input.seat ?? null,
       });
     }),
@@ -1437,11 +1496,11 @@ export const agentUsersRouter = router({
    * key grants (the clip), so a Synap app's device token needs a fresh
    * sign-in (`credentialProcedure`).
    *
-   * `role` (+ `label`): a job it takes in the same write (the Job door's
-   * slug and name; its owner only), so a place its plain agent cannot take
-   * (another agent of its engine already runs there: CONFLICT,
-   * `AGENT_MOVE_TAKEN`) is taken under that job. A refused move leaves its
-   * job as it was.
+   * `role`: a duty it takes in the same write (a slug of the pod's duty
+   * catalog, its owner only; never renames it), so a place its plain agent
+   * cannot take (another agent of its engine already runs there: CONFLICT,
+   * `AGENT_MOVE_TAKEN`) is taken under that duty. A refused move leaves its
+   * duty as it was; an unknown duty is refused with the list.
    */
   move: credentialProcedure
     .input(
@@ -1454,10 +1513,9 @@ export const agentUsersRouter = router({
           .max(63)
           .refine((v) => isAgentRoleSlug(v), {
             message:
-              "A job is lowercase letters, digits and dashes (e.g. crm-worker).",
+              "A duty is one of the pod's duties, by its slug (e.g. reviewer).",
           })
           .optional(),
-        label: z.string().trim().max(80).nullish(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1465,13 +1523,13 @@ export const agentUsersRouter = router({
         ctx,
         "Only a person, signed in, can move an agent to another computer. A key cannot."
       );
+      // Only a duty the pod lists: refused with the list (UNKNOWN_AGENT_DUTY).
+      if (input.role) await resolveAgentDutyForTrpc({ role: input.role });
       const moved = await moveAgentToComputer({
         machineUserId: input.computerId,
         agentUserId: input.agentUserId,
         door: { kind: "person", callerId: ctx.userId },
-        job: input.role
-          ? { role: input.role, label: input.label ?? null }
-          : null,
+        job: input.role ? { role: input.role } : null,
       });
       if (!moved.ok)
         throw new TRPCError({

@@ -290,7 +290,7 @@ describe("formatCellSourceRefusal", () => {
   });
 });
 
-describe("kit layers (frame contract v5)", () => {
+describe("kit layers (frame contract v6)", () => {
   const frame = (source: string) =>
     checkCellSource({ source, mechanism: "frame" }).refusals.map((r) => r.code);
   it("a frame cell may import a kit layer, @synap/kit/<layer>", () => {

@@ -204,9 +204,12 @@ describe("TRIPWIRE: relation types named in MCP tool schemas must resolve", () =
     expect(RESOLVABLE.size).toBeGreaterThanOrEqual(20);
     expect(RESOLVABLE.has("relates_to")).toBe(true);
     // The exact tokens the reported defect used, pinned as the ground truth
-    // this file was written against: one real, one never real.
-    expect(RESOLVABLE.has("part_of")).toBe(false);
+    // this file was written against. `part_of` was not real then; it is a
+    // default relation since Libraries P3 (a library's items are part_of it).
+    // `related_to` and `child_of` never were.
+    expect(RESOLVABLE.has("part_of")).toBe(true);
     expect(RESOLVABLE.has("related_to")).toBe(false);
+    expect(RESOLVABLE.has("child_of")).toBe(false);
   });
 
   it("found relation-type sites to scan (never vacuously green)", () => {

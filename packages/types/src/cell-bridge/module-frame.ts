@@ -67,7 +67,7 @@ export type CellFrameHostModules = {
   kit?: string;
   /**
    * Kit LAYERS by layer name (`editor` → its source), each imported as
-   * `@synap/kit/<layer>` (frame contract v5). A frame embeds only the layers
+   * `@synap/kit/<layer>` (frame contract v6). A frame embeds only the layers
    * its code imports (`cellModuleKitLayers`), so a host may pass every layer
    * it holds, or only the ones it read for this frame.
    */

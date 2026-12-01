@@ -1,5 +1,10 @@
 /**
- * The review page's heading — what APPROVING WILL DO, in words.
+ * A request's title — what APPROVING WILL DO, in words. The ONE title
+ * reader: pod admin's review page, Review, History, the session page and the
+ * presence prompt read it (moved from pod admin's `proposal-heading.ts` on
+ * 30 Nov 2026, plan 3.1); the server's display door (`proposalDisplaySummary`,
+ * every proposal read and MCP reply) and the needs-you row read it too (wave
+ * 2, 30 Nov 2026), so a request has one title everywhere it has a reading.
  *
  * An Application asking for reach (`app/connect`) reads "<app> asks for
  * access" with one line per space, through the ONE wording every door shares
@@ -9,9 +14,10 @@
  * (`capability.run`) is the call it makes, its action and its tool ("Create
  * server · Hetzner cloud", the pod's `review.toolRun`) — it read "Run Tool";
  * a deploy approval names the step, commit and repo it lets ship
- * (`describeDevDeployProposal`) — it read "Approve deploy Session …"; every
- * other proposal is its imperative verb + noun (`buildObjectActionTitle`),
- * never the raw `proposalType` token.
+ * (`describeDevDeployProposal`) — it read "Approve deploy Session …"; a
+ * capture says what it saves ("Save 3 decisions", `./capture.ts`) — it read
+ * "Import"; every other proposal is its imperative verb + noun
+ * (`buildObjectActionTitle`), never the raw `proposalType` token.
  *
  * The object is named and kinded by the ONE subject derivation
  * (`proposalSubjectName`, `proposalSubjectKind`): a surface proposal reads
@@ -26,21 +32,19 @@
 import {
   describeAppConnectProposal,
   type AppConnectSummary,
-} from "@synap-core/types/proposals/intent";
-import { describeHeldWritesProposal } from "@synap-core/types/proposals/deferred-writes";
-import { describeDevDeployProposal } from "@synap-core/types/proposals/dev-deploy";
-import { describeVerbRunProposal } from "@synap-core/types/proposals/capability-run";
+} from "../intent.js";
+import { describeHeldWritesProposal } from "../deferred-writes.js";
+import { describeDevDeployProposal } from "../dev-deploy.js";
+import { describeVerbRunProposal, reviewToolRun } from "../capability-run.js";
+import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
   resolveActionLabel,
-} from "@synap-core/types/vocabulary";
-import { proposalPageT } from "./copy";
-import { reviewToolRun } from "./tool-run-model";
-import {
-  proposalSubjectKind,
-  proposalSubjectName,
-} from "./proposal-subject-kind";
-import { statusMoveView } from "./status-move-model";
+} from "../../vocabulary/index.js";
+import { captureTitle, captureView } from "./capture.js";
+import { readingKindOf } from "./registry.js";
+import { proposalSubjectKind, proposalSubjectName } from "./subject.js";
+import { statusMoveView } from "./status-move.js";
 
 export interface ProposalHeading {
   /** What approving does, as a sentence: the verb, the kind and the name. */
@@ -49,6 +53,14 @@ export interface ProposalHeading {
   title: string;
   /** Present only for a readable app/connect request — its lines replace the raw payload. */
   appConnect: AppConnectSummary | null;
+  /**
+   * The heading is only the generic verb + noun (`buildObjectActionTitle`):
+   * no reading of this type said more. The pod's display door
+   * (`proposalDisplaySummary`) and the needs-you row take the reader's
+   * heading whenever this is false, and keep their own fallback (the agent's
+   * stored summary when it names the object) only when it is true.
+   */
+  generic: boolean;
 }
 
 export function proposalHeading(
@@ -65,6 +77,14 @@ export function proposalHeading(
     review?: unknown;
     /** A lifecycle move, as the pod resolved it (`statusMove`). */
     statusMove?: unknown;
+    /** The stored envelope (`proposals.data`): a capture says so (`graphSource`). */
+    data?: unknown;
+    /**
+     * The request as the pod rebuilt it: its payload and the agent's own
+     * summary (the same shape `ProposalReadingRow.request` takes, so every
+     * reader of a row — the page, History — passes it as it has it).
+     */
+    request?: { data?: unknown; summary?: string | null } | null;
   },
   payload: unknown
 ): ProposalHeading {
@@ -83,7 +103,7 @@ export function proposalHeading(
   const toolRun = reviewToolRun(p.review);
   const toolRunTitle = toolRun
     ? toolRun.tool
-      ? proposalPageT()("toolRun.heading", {
+      ? proposalsT()("proposals.reading.toolRun.heading", {
           action: toolRun.action,
           tool: toolRun.tool,
         })
@@ -105,20 +125,25 @@ export function proposalHeading(
     describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
     null;
+  // A capture says what it saves ("Save 3 decisions"), from the pod's graph;
+  // the import of a process's app (`playbook_app`) keeps the generic title.
+  const capture =
+    !special && readingKindOf(p) === "capture" ? captureView(p, payload) : null;
+  const saves = capture ? captureTitle(capture, p.request?.summary) : null;
   // A lifecycle move names where it goes, in the kind's own word: `Move
   // "lab/dev-flow-lab#7" to Merged`, never a bare "Move" over raw keys.
   const move = statusMoveView(p.statusMove);
   const moveTitle =
     !special && move && name
-      ? proposalPageT()("move.heading", {
+      ? proposalsT()("proposals.reading.move.heading", {
           verb: resolveActionLabel("move", "imperative"),
           name,
           status: move.to.label,
         })
       : null;
+  const read = special ?? saves?.heading ?? moveTitle;
   const heading =
-    special ??
-    moveTitle ??
+    read ??
     buildObjectActionTitle({
       action,
       objectKind: kind,
@@ -126,9 +151,11 @@ export function proposalHeading(
     });
   return {
     appConnect,
+    generic: read === null,
     heading,
     title:
       special ??
+      saves?.title ??
       moveTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };

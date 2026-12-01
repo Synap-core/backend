@@ -210,6 +210,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // the ladder offers); a class/glob/profile-wide `auto` rule does not reach it.
   HUMAN_ONLY_STATUS: "floor",
   LIFECYCLE_TERMINAL: "below",
+  // The same rung (2.85) for a row BORN done/lost: a rule naming the create
+  // (or attach) reaches it exactly as it reaches a move.
+  BORN_FINAL: "below",
   // A session birth that would reopen a done/lost thing: decided ABOVE 2.8,
   // the person confirms every one (finding 2d84febb).
   LIFECYCLE_REOPEN: "floor",

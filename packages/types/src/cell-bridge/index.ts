@@ -94,6 +94,12 @@ export {
   isCellBridgeReadOp,
   pickBridgeParams,
   projectPillarsAnswer,
+  automationsListAnswer,
+  automationRunsAnswer,
+  automationTriggerSummary,
+  playbooksListAnswer,
+  surfacesOfAnswer,
+  type AutomationFrameRow,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "./read-ops.js";
