@@ -66,7 +66,7 @@ import { AccessContext, scopedDb } from "../../../access/index.js";
 import {
   finishHostJob,
   heartbeatHostJob,
-  leaseHostJob,
+  leaseHostJobWaiting,
   loadLeasedHostJob,
   noteHostRunner,
   reportHostJob,
@@ -237,7 +237,16 @@ export function registerHostJobsRoutes(app: HubHono): void {
         manifest: (parsed.data as { manifest?: unknown }).manifest,
         reporter: "host",
       });
-      const job = await leaseHostJob(who.runner, parsed.data);
+      // `waitSeconds` (a long poll, Libraries P3): an empty lease is held
+      // open until a job for this computer is queued, or that long, so a
+      // read recipe's run starts in about a second instead of at the
+      // runner's next idle pass. A runner that hangs up ends the wait.
+      const job = await leaseHostJobWaiting(
+        who.runner,
+        parsed.data,
+        parsed.data.waitSeconds ?? 0,
+        c.req.raw.signal
+      );
       return c.json({ job, device });
     } catch (err) {
       logger.error({ err }, "host-jobs lease failed");
@@ -441,7 +450,10 @@ function registerHostJobsOpenApi(app: HubHono): void {
       "version. Every lease is also the computer reporting: `manifest` " +
       "(optional, the device manifest v1) is stored on its device, and " +
       "`device` says what was recorded (`manifest`: accepted, absent or " +
-      `refused with \`error\`); it never fails the lease. ${runner}`,
+      `refused with \`error\`); it never fails the lease. ` +
+      "`waitSeconds` (0 to 25) holds an empty lease open until a job for " +
+      "this computer is queued, or that long (a long poll): the job starts " +
+      `in about a second instead of at the runner's next pass. ${runner}`,
     request: { body: HostJobLeaseBodySchema },
     responses: {
       200: {

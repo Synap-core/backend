@@ -16,8 +16,9 @@
  * forwards to the same resolver (`permission-check.ts`, the agent ladder).
  *
  * Rows that rule out a wrong rule:
- *  - born `accepted` ⇒ both carry `{ intoTerminal: true, humanOnly: false }`
- *    (the defect: the pre-check carried none);
+ *  - born `accepted` ⇒ both carry `{ intoTerminal: true, humanOnly: false,
+ *    born: true }` (the defect: the pre-check carried none; `born` makes the
+ *    engine say BORN_FINAL, not LIFECYCLE_TERMINAL, finding 6dada149);
  *  - born `proposed` (open) ⇒ neither carries one (rules out "every decision");
  *  - status left to the kind's default ⇒ both read the default.
  */
@@ -208,7 +209,7 @@ describe("pre-check and create door agree on a create's born-status floor", () =
   it("born `accepted` (done): both carry the terminal move", async () => {
     const door = await doorMove({ decisionStatus: "accepted" });
     const pre = await precheckMove({ decisionStatus: "accepted" });
-    expect(door).toEqual({ intoTerminal: true, humanOnly: false });
+    expect(door).toEqual({ intoTerminal: true, humanOnly: false, born: true });
     expect(pre).toEqual(door);
   });
 
@@ -222,7 +223,7 @@ describe("pre-check and create door agree on a create's born-status floor", () =
   it("no status given: both read the kind's default (`accepted`)", async () => {
     const door = await doorMove({});
     const pre = await precheckMove({});
-    expect(door).toEqual({ intoTerminal: true, humanOnly: false });
+    expect(door).toEqual({ intoTerminal: true, humanOnly: false, born: true });
     expect(pre).toEqual(door);
   });
 });

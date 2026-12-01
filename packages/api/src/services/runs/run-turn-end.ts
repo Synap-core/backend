@@ -34,7 +34,10 @@
  *
  * A turn that FAILED (`outcome: failed`: every pod read failed, the turn
  * threw, or its first call did not fit its budget) ends the run the same way,
- * with the IS's reason (`endFailedRun`).
+ * with the IS's reason (`endFailedRun`). Unless the turn was REFUSED because
+ * AI is not available (its `failure` envelope's code proves an availability
+ * state: out of credits, the AI budget paused...): then the run WAITS, live,
+ * its session held on AI until AI is back (`holdRunOnAi`, AI credits wave).
  *
  * STAGES LEFT (plan 7d71ddcc wave 0, founder decision D4, 16 Nov 2026). A
  * `completed` turn of a STAGED run that has not reached its last stage
@@ -72,6 +75,7 @@
 
 import { z } from "zod";
 import {
+  AI_HOLD_REF,
   and,
   db,
   desc,
@@ -80,6 +84,9 @@ import {
   liveRunStatusWhere,
   owedSlotWhere,
   playbookRuns,
+  readPodAiAvailability,
+  sessionHeldOnAiWhere,
+  setSessionStatus,
 } from "@synap/database";
 import type { PlaybookRun } from "@synap/database/schema";
 import type {
@@ -97,7 +104,23 @@ import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { isDeclinedValue } from "@synap-core/types/ask";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
+import type { IsFailureEnvelope } from "@synap-core/types";
+import {
+  HOLD_AI_MOVES,
+  type Hold,
+  type HoldUntil,
+} from "@synap-core/types/lifecycle";
+import {
+  aiAvailabilityCopy,
+  resolveAiRefusal,
+} from "@synap-core/types/ai-availability";
+import {
+  formatAbsoluteDate,
+  formatDateTime,
+} from "@synap-core/types/value-format";
 import type { RunToolProfile } from "@synap/intelligence-client";
+import { aiWaitOf } from "../../utils/ai-failure.js";
+import { JUDGE_RETRY_AFTER_MS } from "../playbooks/stage-gate.js";
 import { applyRunCapture } from "./apply-run-capture.js";
 import { judgeTurnEffect, type TurnEffect } from "./turn-effect.js";
 import { addTurnToCost, ledgerCost, type RunCost } from "./run-cost.js";
@@ -184,6 +207,34 @@ export const CHECKPOINT_MAX_LEFT_CHARS = 4_000;
 const checkpointRecordSchema = z.object({
   id: z.string().refine(isUuid, "not a uuid"),
   tool: z.string().min(1).max(200),
+});
+
+/** The longest `retryAfterSeconds` read off a failure (a month and a bit). */
+export const RUN_FAILURE_RETRY_AFTER_MAX_S = 40 * 24 * 3600;
+
+/**
+ * A `failed` turn's IS failure envelope (`IsFailureEnvelope`,
+ * `@synap-core/types` hub-protocol: the one vocabulary, never a second one):
+ * the fields this door reads. Other envelope fields (`message`, raw provider
+ * text, `status`, `providerId`...) are dropped. Each field lenient: a bad
+ * value reads as absent, never a 400 that would drop the turn's outcome.
+ */
+const runTurnFailureSchema = z.object({
+  code: z.string().trim().min(1).max(100).optional().catch(undefined),
+  retryable: z.boolean().optional().catch(undefined),
+  retryAfterSeconds: z
+    .number()
+    .int()
+    .positive()
+    .max(RUN_FAILURE_RETRY_AFTER_MAX_S)
+    .optional()
+    .catch(undefined),
+  actor: z.enum(["payer", "operator"]).optional().catch(undefined),
+  action: z
+    .enum(["top_up", "upgrade", "ask_admin", "fix_payment", "none"])
+    .optional()
+    .catch(undefined),
+  ownKey: z.boolean().optional().catch(undefined),
 });
 
 /**
@@ -315,6 +366,16 @@ export const completeRunBodySchema = z
       .transform((c) => (c.records.length > 0 || c.left !== "" ? c : undefined))
       .optional()
       .catch(undefined),
+    /**
+     * Why a `failed` turn failed, as the IS classified the error it threw
+     * (`classifyProviderFailure`): the envelope of an `error` frame. A code
+     * that proves an AI availability state (`resolveAiFailureState`: out of
+     * credits, plan, payment, the AI budget paused, provider or service down)
+     * HOLDS the run instead of failing it (`holdRunOnAi`); a transient one,
+     * or none (an IS that predates it), fails it as before. Lenient: an
+     * envelope that is not an object reads as absent.
+     */
+    failure: runTurnFailureSchema.optional().catch(undefined),
   })
   .refine((b) => b.outcome !== "stopped" || isRunStopReason(b.reason), {
     message: "outcome 'stopped' needs a reason ('turn_budget' | 'max_steps')",
@@ -372,6 +433,11 @@ export type CompleteRunStatus =
   | "stopped"
   /** The run could not read, its turn broke, or it could not continue. */
   | "failed"
+  /**
+   * Its AI turn was refused because AI is not available: the run stays live
+   * and its session is held until AI is back (`holdRunOnAi`).
+   */
+  | "held"
   /** A retried report of a turn already settled: nothing done again. */
   | "duplicate";
 
@@ -399,6 +465,8 @@ export interface RunTurnRecord {
   next?: "continue" | "ask";
   /** How many records the turn's checkpoint named (the ids ride in the room). */
   checkpointRecords?: number;
+  /** A failed turn's IS failure code (`CompleteRunBody.failure.code`). */
+  failureCode?: string;
 }
 
 /** `metadata.runTurns` — one run's turn ledger. */
@@ -555,6 +623,7 @@ async function recordTurnEnd(
         : {}),
       ...(body.turn?.firstCall ? { firstCall: body.turn.firstCall } : {}),
       ...(body.turn?.model ? { model: body.turn.model } : {}),
+      ...(body.failure?.code ? { failureCode: body.failure.code } : {}),
       ...(body.turn?.cacheReadInputTokens !== undefined
         ? { cacheReadInputTokens: body.turn.cacheReadInputTokens }
         : {}),
@@ -907,6 +976,282 @@ async function endFailedRun(p: {
     );
   }
   return "failed";
+}
+
+/**
+ * How long a payer's AI hold waits before someone looks at it again: a
+ * signal the status watcher reads (`reviewBy`), never a move. A payer's wait
+ * has no end the pod sets (founder decision 3 of the AI credits wave).
+ */
+export const AI_HOLD_PAYER_REVIEW_DAYS = 7;
+
+/**
+ * How many AI refusals IN A ROW a run is retried at the quick pace (the
+ * stated `retryAfterSeconds`, else `JUDGE_RETRY_AFTER_MS`). From this many
+ * on, a dated retry waits at least {@link AI_HOLD_SLOW_RETRY_MS}: a refusal
+ * that keeps coming back is not a blip, and an hourly turn that is refused at
+ * once only fills the room.
+ */
+export const AI_HOLD_QUICK_RETRIES = 3;
+
+/** The slow pace past {@link AI_HOLD_QUICK_RETRIES}: once a day. */
+export const AI_HOLD_SLOW_RETRY_MS = 24 * 3600_000;
+
+/** The first instant of the next UTC month: when the monthly AI budget resets. */
+export function nextUtcMonth(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+}
+
+/**
+ * How many of the run's latest turns IN A ROW the IS refused for AI
+ * availability (`failureCode` read through `aiWaitOf`), the current one
+ * included. Any other turn ends the row.
+ */
+export function aiRefusalsInARow(turns: readonly RunTurnRecord[]): number {
+  let n = 0;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i]!;
+    if (t.outcome !== "failed" || !aiWaitOf([t.failureCode])) break;
+    n++;
+  }
+  return n;
+}
+
+/**
+ * What the pod's own pull of its AI availability says (`readPodAiAvailability`):
+ *   - `unavailable`: a SUCCESSFUL pull reads AI unavailable, so the pull will
+ *     see it come back (an `ai:available` hold can wait on it);
+ *   - `available`: a successful pull reads AI available, so the IS knows
+ *     something the pull does not;
+ *   - `unknown`: no pull yet, the Control Plane has no door (CP #76 not on
+ *     main), the last pull failed, or the read failed.
+ */
+export type PodAiPull = "unavailable" | "available" | "unknown";
+
+/** The hold a refused AI turn records, its room notice and the notice's key. */
+export interface AiTurnHold {
+  hold: Hold;
+  notice: string;
+  /** One notice per run, state and resume: the re-hold of a new date says so. */
+  noticeKey: string;
+  /** The availability state. */
+  kind: string;
+  /** Who ends the wait. */
+  wait: "payer" | "service";
+}
+
+/**
+ * Pure: the hold a run whose Synap AI turn was REFUSED records, built the way
+ * the check gate builds its own (`checkGatePause`, stage-gate.ts), and the
+ * room notice from the one deck (`aiAvailabilityCopy`). `null` when the
+ * refusal is not an AI availability state (a transient fault, a code nobody
+ * classified, no code at all): the run fails as before.
+ *   - A PAYER state (credits, plan, payment) waits on `ai:available` ONLY
+ *     when a successful pull reads AI unavailable: that pull sees the payer
+ *     act, and the hold resumes then (hold-resume `aiHoldMet`), with a review
+ *     date after {@link AI_HOLD_PAYER_REVIEW_DAYS} days. Otherwise it retries
+ *     on a date. With no pull (no Control Plane door yet), an `ai:available`
+ *     hold would never resume; with a pull that reads AI available, it would
+ *     be met at once and refused again on every tick.
+ *   - A SERVICE state (the AI budget paused, the provider or the service
+ *     down; the pod's own provider key included, which the pull cannot see
+ *     fixed) resumes on a date.
+ *   - The date: `retryAfterSeconds` when the IS states it, else the next UTC
+ *     month for the monthly budget, else `JUDGE_RETRY_AFTER_MS` (the check
+ *     gate's retry). From the {@link AI_HOLD_QUICK_RETRIES}th refusal in a
+ *     row, at least {@link AI_HOLD_SLOW_RETRY_MS} away, and the notice says
+ *     why.
+ * Either way `on: external`, `ref: ai` ({@link AI_HOLD_REF}, which the
+ * reapers spare) and `wake: true`: the resume wakes the run's holder
+ * (`wakeSessionHolder`), which runs the next turn.
+ */
+export function aiTurnHold(p: {
+  failure: IsFailureEnvelope | undefined;
+  pull: PodAiPull;
+  /** {@link aiRefusalsInARow}, this refusal included. */
+  refusalsInARow?: number;
+  now?: Date;
+}): AiTurnHold | null {
+  const code = p.failure?.code;
+  const wait = aiWaitOf([code]);
+  const refusal = resolveAiRefusal(
+    code,
+    p.failure?.action ?? null,
+    p.failure?.ownKey ?? null
+  );
+  if (!wait || !refusal?.kind) return null;
+  const now = p.now ?? new Date();
+  const onAi = wait === "payer" && p.pull === "unavailable";
+  const after = p.failure?.retryAfterSeconds;
+  const quick = after
+    ? new Date(now.getTime() + after * 1000)
+    : refusal.kind === "budget_paused"
+      ? nextUtcMonth(now)
+      : new Date(now.getTime() + JUDGE_RETRY_AFTER_MS);
+  const slowed =
+    (p.refusalsInARow ?? 1) >= AI_HOLD_QUICK_RETRIES &&
+    quick.getTime() - now.getTime() < AI_HOLD_SLOW_RETRY_MS;
+  const retryAt = onAi
+    ? null
+    : slowed
+      ? new Date(now.getTime() + AI_HOLD_SLOW_RETRY_MS)
+      : quick;
+  const copy = aiAvailabilityCopy(refusal, {
+    resetsLabel:
+      refusal.kind === "budget_paused" && retryAt
+        ? formatAbsoluteDate(retryAt, now.getTime())
+        : null,
+  });
+  const until: HoldUntil = retryAt
+    ? { date: retryAt.toISOString() }
+    : { moves: HOLD_AI_MOVES };
+  const next = retryAt
+    ? `${slowed ? `AI refused this run ${p.refusalsInARow} times in a row, so it now tries again once a day. ` : ""}This run waits here and tries again by itself on ${formatDateTime(retryAt, now.getTime())}.`
+    : "This run waits here and goes on by itself once AI is back.";
+  return {
+    hold: {
+      on: "external",
+      ref: AI_HOLD_REF,
+      reason: copy?.title ?? null,
+      until,
+      wake: true,
+      ...(retryAt
+        ? {}
+        : {
+            reviewBy: new Date(
+              now.getTime() + AI_HOLD_PAYER_REVIEW_DAYS * 24 * 3600_000
+            ).toISOString(),
+          }),
+    },
+    notice: copy ? `${copy.detail} ${next}` : next,
+    noticeKey: `${refusal.kind}:${retryAt ? retryAt.toISOString() : HOLD_AI_MOVES}`,
+    kind: refusal.kind,
+    wait,
+  };
+}
+
+/** {@link PodAiPull}, read; a failed read is `unknown` (and logged). */
+async function readPodAiPull(log: Record<string, unknown>): Promise<PodAiPull> {
+  try {
+    const { availability, sync } = await readPodAiAvailability();
+    if (sync?.outcome !== "ok" || !availability) return "unknown";
+    return availability.availableSince ? "available" : "unavailable";
+  } catch (err) {
+    logger.warn(
+      { err, ...log },
+      "run-turn-end: the pod's AI availability could not be read; the AI hold retries on a date"
+    );
+    return "unknown";
+  }
+}
+
+/**
+ * A run whose Synap AI turn was REFUSED because AI is not available WAITS
+ * instead of failing (AI credits wave, decision a7bf6147: only the payer's
+ * credits stop their AI, and a stop is a wait). The run stays live, the
+ * session is paused by the system on the hold {@link aiTurnHold} builds, and
+ * a notice says why in the room. The hold resumes through the hold-resume
+ * worker (a date, or the pod's pull reading AI available), which wakes the
+ * run's holder for its next turn.
+ *
+ * A PAYER wait shows in Needs you (decision 1ffcfb13): the pod's payers get
+ * the `ai.unavailable` item with its way out ("Open credits"), the notice the
+ * pull sends when it sees the same state (`notifyPayersOfAiRefusal`). Sent
+ * here only when no successful pull already reads AI unavailable: then the
+ * pull's own notice stands.
+ *
+ * `null` = not an availability refusal, or the session could not be held
+ * (not active: closed, or paused by something else): the caller fails the run
+ * as before. A report with no turn key that comes again while the session
+ * stands held on AI answers `held`.
+ */
+async function holdRunOnAi(p: {
+  run: RunRow;
+  session: SessionRoom;
+  failure: IsFailureEnvelope | undefined;
+  turns: readonly RunTurnRecord[];
+}): Promise<CompleteRunStatus | null> {
+  if (!aiWaitOf([p.failure?.code])) return null;
+  const log = { runId: p.run.id, sessionId: p.session.id };
+  const pull = await readPodAiPull(log);
+  const plan = aiTurnHold({
+    failure: p.failure,
+    pull,
+    refusalsInARow: Math.max(1, aiRefusalsInARow(p.turns)),
+  });
+  if (!plan) return null;
+  let paused = false;
+  try {
+    const { rows } = await setSessionStatus(db, {
+      sessionId: p.session.id,
+      from: "active",
+      to: "paused",
+      actor: { kind: "system", userId: p.session.userId },
+      reason: plan.hold.reason ?? "AI is not available.",
+      hold: plan.hold,
+      set: { updatedAt: new Date() },
+    });
+    paused = rows.length > 0;
+  } catch (err) {
+    logger.error(
+      { err, ...log },
+      "run-turn-end: the session could not be held on AI; the run fails as before"
+    );
+    return null;
+  }
+  if (!paused) {
+    // A report with no turn key, again: the session stands held on AI.
+    const [already] = await db
+      .select({ id: focusSessions.id })
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.id, p.session.id),
+          sessionHeldOnAiWhere(focusSessions.id)
+        )
+      )
+      .limit(1);
+    return already ? "held" : null;
+  }
+  logger.info(
+    { ...log, code: p.failure?.code, until: plan.hold.until },
+    "run-turn-end: the run's AI turn was refused; the run waits on AI"
+  );
+  if (p.session.channelId) {
+    try {
+      await postChannelMessage({
+        channelId: p.session.channelId,
+        content: plan.notice,
+        userId: p.session.userId,
+        role: "system",
+        idempotencyKey: `run-ai-held:${p.run.id}:${plan.noticeKey}`,
+      });
+    } catch (err) {
+      logger.error(
+        { err, ...log },
+        "run-turn-end: the run waits on AI, but its notice could not be posted"
+      );
+    }
+  }
+  if (plan.wait === "payer" && pull !== "unavailable" && p.failure?.code) {
+    try {
+      // Loaded here, not at the top: the notifier pulls the notification
+      // service and the pod-owner resolver into every importer of this file
+      // (two suites that mock pod-owner without it broke on the static import).
+      const { notifyPayersOfAiRefusal } =
+        await import("../ai-availability/notify.js");
+      await notifyPayersOfAiRefusal({
+        code: p.failure.code,
+        action: p.failure.action ?? null,
+      });
+    } catch (err) {
+      logger.error(
+        { err, ...log },
+        "run-turn-end: the run waits on the payer, but the payers' notice could not be sent"
+      );
+    }
+  }
+  return "held";
 }
 
 /**
@@ -1714,6 +2059,20 @@ export async function settleRunTurnEnd(p: {
   // notice is keyed by the turn), so a retried report settles what its first
   // attempt could not.
   if (body.outcome === "failed") {
+    // An AI refusal (out of credits, the AI budget paused...) is a wait,
+    // not a failure: the run stays live and its session is held on AI. A
+    // retried report of a turn already settled holds nothing again (the
+    // session may have resumed since), as a retried stop.
+    if (aiWaitOf([body.failure?.code])) {
+      if (recorded?.duplicate) return "duplicate";
+      const held = await holdRunOnAi({
+        run,
+        session,
+        failure: body.failure,
+        turns: recorded?.state.turns ?? [],
+      });
+      if (held) return held;
+    }
     return endFailedRun({
       run,
       session,

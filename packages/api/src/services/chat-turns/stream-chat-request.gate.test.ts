@@ -25,6 +25,11 @@ vi.mock(
   })
 );
 
+// The turn's personality is not under test here (stream-chat-request.model.test.ts).
+vi.mock("../personalities/personalities.js", () => ({
+  resolveTurnPersonalityForDoor: async () => ({ ok: true, personality: null }),
+}));
+
 const { handleChatStream } = await import("./stream-chat-request.js");
 
 const claim = {

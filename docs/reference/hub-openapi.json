@@ -3734,6 +3734,7 @@
           "marketplace": { "type": "object", "additionalProperties": {} },
           "playbooks": { "type": "object", "additionalProperties": {} },
           "spaces": { "type": "object", "additionalProperties": {} },
+          "libraries": { "type": "object", "additionalProperties": {} },
           "noConfidentMatch": { "type": "object", "additionalProperties": {} },
           "skills": {
             "anyOf": [
@@ -15406,6 +15407,11 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 300
+                  },
+                  "personality": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 },
                 "required": ["query"]
@@ -17255,6 +17261,19 @@
                               "additionalProperties": {}
                             },
                             "credentialRef": { "type": "string" },
+                            "authBinding": {
+                              "type": "string",
+                              "enum": [
+                                "static",
+                                "per_user",
+                                "per_agent",
+                                "per_entity"
+                              ]
+                            },
+                            "scopes": {
+                              "type": "array",
+                              "items": { "type": "string", "minLength": 1 }
+                            },
                             "executor": {
                               "type": "string",
                               "enum": ["is-agent", "external-agent", "hybrid"]
@@ -22747,7 +22766,7 @@
       "post": {
         "tags": ["Loops"],
         "summary": "Apply a loop (autonomy) template",
-        "description": "Instantiates an autonomy loop ({playbooks · triggers}) from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each playbook/trigger is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). A playbook's inline `schedule` materializes its backing cron automation for free. Requires hub-protocol.write scope.",
+        "description": "Instantiates an autonomy loop ({playbooks · triggers}) from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each playbook/trigger is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). A playbook's schedule is a `schedule` activator (subjectProfile.activators); a `cron` trigger is folded into one (status `folded`), never a cron automation. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -28558,7 +28577,7 @@
       "get": {
         "tags": ["Knowledge"],
         "summary": "Find what is there for this: verbs, playbooks, spaces, objects",
-        "description": "The find door (the same service as MCP synap_find and tRPC knowledge.find): runnable capabilities, intents, playbooks, spaces, and the objects that can be opened (skills and rules, automations, sessions, goals, projects, views, documents, entities), each object with its `open` link. A catalog absent from the answer was not searched; `matches: []` was searched and nothing fit; `error` means that catalog's read failed. To recall CONTENT (runbooks, captures, the Library) use POST /knowledge/search. Requires hub-protocol.read.",
+        "description": "The find door (the same service as MCP synap_find and tRPC knowledge.find): runnable capabilities, intents, playbooks, spaces, libraries (each with the door that searches it), and the objects that can be opened (skills and rules, automations, sessions, goals, projects, views, documents, entities), each object with its `open` link. A catalog absent from the answer was not searched; `matches: []` was searched and nothing fit; `error` means that catalog's read failed. To recall CONTENT (runbooks, captures, the Personal library) use POST /knowledge/search. Requires hub-protocol.read.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -28576,10 +28595,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all."
+              "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, libraries, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all."
             },
             "required": false,
-            "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all.",
+            "description": "Comma-separated, some of: capabilities, intents, playbooks, spaces, libraries, skills, automations, sessions, goals, projects, views, documents, entities. Omit for all.",
             "name": "catalogs",
             "in": "query"
           },
@@ -50130,7 +50149,7 @@
                       "required": ["key", "statement", "check"],
                       "additionalProperties": false
                     },
-                    "maxItems": 12
+                    "maxItems": 24
                   },
                   "followPlaybookId": {
                     "type": ["string", "null"],
@@ -58906,6 +58925,202 @@
         }
       }
     },
+    "/personalities": {
+      "get": {
+        "tags": ["Personalities"],
+        "summary": "The personalities Synap AI can wear on a chat turn",
+        "description": "Pod-wide personalities and the caller's own, one per slug (the caller's own first), archived ones left out. Name one on a chat turn as `personality` (its slug). Requires hub-protocol.read; a scoped key needs `agent.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Personalities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "personalities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string" },
+                          "slug": { "type": "string" },
+                          "name": { "type": "string" },
+                          "icon": { "type": ["string", "null"] },
+                          "description": { "type": ["string", "null"] },
+                          "instructions": { "type": "string" },
+                          "skills": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "contextRefs": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": { "type": "string" },
+                                "id": { "type": "string" }
+                              },
+                              "required": ["kind", "id"]
+                            }
+                          },
+                          "toolEmphasis": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "modelTier": { "type": ["string", "null"] },
+                          "scope": {
+                            "type": "string",
+                            "enum": ["pod", "person"]
+                          },
+                          "mine": { "type": "boolean" },
+                          "origin": { "type": "string" },
+                          "archived": { "type": "boolean" },
+                          "updatedAt": { "type": "string" }
+                        },
+                        "required": [
+                          "id",
+                          "slug",
+                          "name",
+                          "icon",
+                          "description",
+                          "instructions",
+                          "skills",
+                          "contextRefs",
+                          "toolEmphasis",
+                          "modelTier",
+                          "scope",
+                          "mine",
+                          "origin",
+                          "archived",
+                          "updatedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["personalities"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/personalities/{slug}": {
+      "get": {
+        "tags": ["Personalities"],
+        "summary": "One personality, as the caller resolves its slug",
+        "description": "The caller's own personality of that slug, else the pod-wide one. Requires hub-protocol.read; a scoped key needs `agent.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "slug": { "type": "string" },
+                    "name": { "type": "string" },
+                    "icon": { "type": ["string", "null"] },
+                    "description": { "type": ["string", "null"] },
+                    "instructions": { "type": "string" },
+                    "skills": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "contextRefs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string" },
+                          "id": { "type": "string" }
+                        },
+                        "required": ["kind", "id"]
+                      }
+                    },
+                    "toolEmphasis": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "modelTier": { "type": ["string", "null"] },
+                    "scope": { "type": "string", "enum": ["pod", "person"] },
+                    "mine": { "type": "boolean" },
+                    "origin": { "type": "string" },
+                    "archived": { "type": "boolean" },
+                    "updatedAt": { "type": "string" }
+                  },
+                  "required": [
+                    "id",
+                    "slug",
+                    "name",
+                    "icon",
+                    "description",
+                    "instructions",
+                    "skills",
+                    "contextRefs",
+                    "toolEmphasis",
+                    "modelTier",
+                    "scope",
+                    "mine",
+                    "origin",
+                    "archived",
+                    "updatedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/computers/me/agents/move": {
       "post": {
         "tags": ["Computers"],
@@ -59148,7 +59363,7 @@
       "post": {
         "tags": ["HostJobs"],
         "summary": "Lease the next host job of an installation on this computer",
-        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
+        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -59167,7 +59382,12 @@
                     },
                     "additionalProperties": {}
                   },
-                  "manifest": {}
+                  "manifest": {},
+                  "waitSeconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 25
+                  }
                 },
                 "additionalProperties": {}
               }

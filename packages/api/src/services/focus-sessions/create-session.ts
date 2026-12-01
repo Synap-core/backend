@@ -50,6 +50,7 @@ import {
 import type { ExpectedOutput, SessionCriterion } from "@synap/playbooks";
 import {
   collectPlaybookCriteria,
+  criteriaOverflow,
   describeParamTypeError,
   mergeCriteria,
   readPlaybookParams,
@@ -891,6 +892,18 @@ export async function createFocusSession(
       ),
       { code: "BAD_REQUEST" }
     );
+  }
+  // The playbook's criteria join the caller's below (`mergeCriteria`): a list
+  // past what a session stores is refused here, before anything is written,
+  // never stored long and cut by a reader (which dropped the playbook's LAST
+  // criteria, its merge, deploy and dogfood checks, without a word).
+  const criteriaTooMany = playbook
+    ? criteriaOverflow(criteria, collectPlaybookCriteria(playbook))
+    : null;
+  if (criteriaTooMany) {
+    throw Object.assign(new Error(`Invalid criteria: ${criteriaTooMany}`), {
+      code: "BAD_REQUEST",
+    });
   }
   // A PERSON's start that names an agent hands the run to it through the one
   // launch path (`resolveRunChoice` → `dispatchRunOnSession`), refused by name

@@ -27,18 +27,26 @@
  * their reasons — a cell without `contentKind`/`viewTypes` and an automation
  * without `status`/`triggerType`/a real two-node flow install SILENTLY INERT.
  *
- * `skill` is deliberately NOT scaffoldable, matching the CLI: the Control Plane's
- * package schema has no standalone slot for a skill (skills only exist nested
- * inside a capability's `skills[]`), so a skeleton for one could never publish.
+ * `skill` IS scaffoldable (it was refused until 30 Nov 2026 on a stale claim):
+ * the Control Plane grew a standalone singular `skill:` slot on 2026-10-06
+ * (`synap-control-plane-api/src/routes/packages.ts`), the pod installs it
+ * (`marketplace-install.ts` `case "skill"`), and the CLI scaffolds it
+ * (`synap-cli/src/lib/kind-package.ts`, "RESOLVED 2026-10-06"). The skeleton
+ * below is the CLI's, field for field.
+ *
+ * A capability has two auth arms: `none` (pure know-how, the default) and
+ * `api-key` (a vault entry, a credentialRef and `config.auth`, derived from the
+ * catalog's `generic-apikey`). OAuth through Nango and MCP servers are taught,
+ * with examples, by the skill `system/synap-market/connect-a-capability`.
  */
 
 /**
  * The package categories `market.scaffold` can generate.
  *
- * `workspace` is the workspace-TEMPLATE skeleton (a `.template.yaml`); the other
- * four are standalone package files (`.<kind>.json`) and mirror the CLI's
- * `SCAFFOLDABLE_KINDS` exactly. `skill` is absent on purpose — see the file
- * header.
+ * `workspace` is the workspace-TEMPLATE skeleton (a `.template.yaml`); the
+ * others are standalone package files (`.<kind>.json`) and mirror the CLI's
+ * `SCAFFOLDABLE_KINDS` (its `renderer-bundle` is a CLI build artefact, not an
+ * agent draft, and is left out).
  */
 export const SCAFFOLDABLE_CATEGORIES = [
   "workspace",
@@ -46,8 +54,22 @@ export const SCAFFOLDABLE_CATEGORIES = [
   "view",
   "workflow",
   "capability",
+  "skill",
 ] as const;
 export type ScaffoldableCategory = (typeof SCAFFOLDABLE_CATEGORIES)[number];
+
+/**
+ * How a scaffolded capability authenticates. `none` = pure know-how (no
+ * credential). `api-key` = a key the installer types, kept in the pod's vault.
+ * OAuth (`nango://`) and MCP servers are not scaffolded: the skill
+ * {@link CONNECT_A_CAPABILITY_SKILL} carries a copyable example of each.
+ */
+export const SCAFFOLD_AUTH_KINDS = ["none", "api-key"] as const;
+export type ScaffoldAuthKind = (typeof SCAFFOLD_AUTH_KINDS)[number];
+
+/** The `load_skill` ref that teaches connection kinds (`skills/synap-market/connect-a-capability.md`). */
+export const CONNECT_A_CAPABILITY_SKILL =
+  "system/synap-market/connect-a-capability";
 
 /** Title-case a slug for a human-readable default name (`book-club` → `Book Club`). */
 function slugToTitle(slug: string): string {
@@ -99,7 +121,8 @@ profiles:
 function scaffoldDefinition(
   kind: Exclude<ScaffoldableCategory, "workspace">,
   slug: string,
-  displayName: string
+  displayName: string,
+  auth: ScaffoldAuthKind
 ): Record<string, unknown> {
   switch (kind) {
     case "cell":
@@ -124,6 +147,9 @@ function scaffoldDefinition(
         views: [{ slug, displayName, type: "list" }],
       };
     case "capability":
+      if (auth === "api-key") {
+        return { capability: apiKeyCapability(slug, displayName) };
+      }
       return {
         capability: {
           key: slug,
@@ -201,6 +227,27 @@ function scaffoldDefinition(
           },
         ],
       };
+    case "skill":
+      // The CLI's skeleton (`kind-package.ts` `case "skill"`), field for field:
+      // the CP's singular `skill:` slot, read by the pod's install branch.
+      return {
+        skill: {
+          // The pod-side `load_skill` ref. `system/` is reserved for seeded
+          // skills; both the CP slot and the pod's create door refuse it.
+          slug,
+          name: displayName,
+          // An instruction needs no code and no connection: usable on a fresh pod.
+          kind: "instruction",
+          scope: "pod",
+          description: `What ${displayName} teaches — replace this before publishing.`,
+          // The pod REQUIRES documentation or code; an empty body publishes and
+          // then fails to install.
+          body:
+            `## ${displayName}\n\n` +
+            `Describe the process an agent should follow, the rules it must not break, ` +
+            `and the DO NOTs — this is the instruction a space applies when it declares this skill.\n`,
+        },
+      };
     default: {
       const unhandled: never = kind;
       throw new Error(
@@ -208,6 +255,92 @@ function scaffoldDefinition(
       );
     }
   }
+}
+
+/**
+ * The API-key capability: one key the installer types, kept in the pod's vault,
+ * sent by one `kind:"api"` tool to one fixed https host. Derived from the
+ * catalog's `generic-apikey` (vault entry + credentialRef + `config.auth`), with
+ * what a published capability needs on top: the key param is `password` with no
+ * default and an `obtain` (the CP refuses a secret param with a default), the
+ * host is fixed (the confirm page shows where the key goes), and one
+ * declarative read verb makes it callable once installed. Every `example`
+ * value is a placeholder the author replaces.
+ */
+function apiKeyCapability(
+  slug: string,
+  displayName: string
+): Record<string, unknown> {
+  const prefix = slug.replace(/-/g, "_");
+  const tool = `${prefix}_api`;
+  return {
+    key: slug,
+    name: displayName,
+    description: `What ${displayName} does — replace this before publishing.`,
+    params: [
+      {
+        name: "apiKey",
+        label: `${displayName} API key`,
+        type: "password",
+        required: true,
+        description: `The ${displayName} API key. Kept encrypted in the pod's vault, never in the definition.`,
+        // Shown beside the field on the install form. An https url and 1 to 7
+        // steps of at most 200 characters (`param-obtain.ts`).
+        obtain: {
+          url: "https://example.com/settings/api-keys",
+          steps: [
+            "Replace: open the provider's API keys page",
+            "Replace: create a key and copy it",
+          ],
+        },
+      },
+    ],
+    // `value` is ONE placeholder of a declared param, never a key: the CP
+    // refuses anything else at publish.
+    vault: [
+      {
+        ref: "apiKeySecret",
+        name: `${displayName} API key`,
+        value: "{{apiKey}}",
+        type: "api_key",
+      },
+    ],
+    tools: [
+      {
+        name: tool,
+        // `api` is executable for vault:// (`SCHEME_ALLOWED_KINDS`).
+        kind: "api",
+        description: `Authenticated HTTP access to the ${displayName} API.`,
+        // A `vault[].ref`: the pod rewrites it to `vault://<id>` at install.
+        credentialRef: "apiKeySecret",
+        executor: "is-agent",
+        config: {
+          baseUrl: "https://api.example.com",
+          // `resolveVaultAuthConfig` in external-dispatch.ts: header or query.
+          auth: { in: "header", name: "Authorization", prefix: "Bearer " },
+        },
+      },
+    ],
+    skills: [
+      {
+        name: `${prefix}_get`,
+        kind: "declarative",
+        scope: "pod",
+        description: `Reads one ${displayName} resource. Args: { path: string } (relative, e.g. "v1/records").`,
+        requires: [tool],
+        executionMode: "sync",
+        parameters: { path: "string" },
+        // A read: without it every agent call is filed as a proposal.
+        metadata: { readOnly: true },
+        providerSpec: {
+          tool,
+          method: "GET",
+          pathTemplate: "/{{path}}",
+          paramMapping: { path: { required: true, encode: "path" } },
+        },
+      },
+    ],
+  };
 }
 
 export interface ScaffoldSkeleton {
@@ -227,7 +360,8 @@ export interface ScaffoldSkeleton {
  */
 export function buildPackageSkeleton(
   slug: string,
-  category: ScaffoldableCategory
+  category: ScaffoldableCategory,
+  auth: ScaffoldAuthKind = "none"
 ): ScaffoldSkeleton {
   const displayName = slugToTitle(slug);
   if (category === "workspace") {
@@ -248,7 +382,7 @@ export function buildPackageSkeleton(
         // the product's vocabulary renders as "card" and "automation" — echoing
         // the raw token into a publishable description would fork that table.
         description: `What ${displayName} does — replace this before publishing.`,
-        definition: scaffoldDefinition(category, slug, displayName),
+        definition: scaffoldDefinition(category, slug, displayName, auth),
       },
       null,
       2

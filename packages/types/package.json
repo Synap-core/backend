@@ -1,6 +1,6 @@
 {
   "name": "@synap-core/types",
-  "version": "1.12.14",
+  "version": "1.12.16",
   "description": "Shared TypeScript types and Zod schemas for the Synap platform",
   "type": "module",
   "publishConfig": {
@@ -277,6 +277,10 @@
     "./proposals/review-package": {
       "types": "./dist/proposals/review-package.d.ts",
       "import": "./dist/proposals/review-package.js"
+    },
+    "./proposals/readings": {
+      "types": "./dist/proposals/readings/index.d.ts",
+      "import": "./dist/proposals/readings/index.js"
     },
     "./text": {
       "types": "./dist/text/index.d.ts",

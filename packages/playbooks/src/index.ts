@@ -1871,8 +1871,36 @@ export const CRITERION_CHECK_KINDS = [
 ] as const;
 export type CriterionCheckKind = (typeof CRITERION_CHECK_KINDS)[number];
 
-/** A session carries at most this many criteria; the doors refuse more. */
+/**
+ * ONE declared criteria list carries at most this many: a playbook's own, a
+ * stage's, or the list a caller declares for a session. The doors refuse more.
+ */
 export const MAX_SESSION_CRITERIA = 12;
+
+/**
+ * A SESSION's stored list carries at most this many: its playbook's criteria
+ * plus its own, so a playbook's built-in criteria never use up the room a
+ * session has for its own (findings ff3e5706, 466ea662: "Ship a change" brings
+ * 12, which left a lane none). The doors refuse a list past it, in words, and
+ * a merge past it is refused rather than cut (`criteriaOverflow`).
+ */
+export const MAX_STORED_SESSION_CRITERIA = 2 * MAX_SESSION_CRITERIA;
+
+/**
+ * Why a session's merged criteria list cannot be stored, or null when it
+ * fits {@link MAX_STORED_SESSION_CRITERIA}. The merges (`mergeCriteria` at a
+ * start, a follow, an approved start) check it and refuse in these words: a
+ * list cut by a reader would drop the playbook's LAST criteria (its merge,
+ * deploy and dogfood checks) without anyone seeing it.
+ */
+export function criteriaOverflow(
+  own: readonly SessionCriterion[],
+  fromPlaybook: readonly SessionCriterion[]
+): string | null {
+  const total = mergeCriteria(own, fromPlaybook).length;
+  if (total <= MAX_STORED_SESSION_CRITERIA) return null;
+  return `A session carries at most ${MAX_STORED_SESSION_CRITERIA} criteria: its playbook brings ${fromPlaybook.length} and it declares ${own.length} of its own, ${total} in all once shared keys count once. Drop ${total - MAX_STORED_SESSION_CRITERIA}; nothing was changed.`;
+}
 
 /**
  * WHAT KIND of check a criterion is, in people's words (work model R5) — a
@@ -1954,14 +1982,19 @@ function optionalString(v: unknown): string | undefined {
  * `resolveStageGate`: a malformed entry (no key, no statement, an unknown check
  * kind, a duplicate key) is DROPPED, never thrown on — a stored bag written by
  * a newer pod or by hand must not break every reader. Capped at
- * `MAX_SESSION_CRITERIA` (the doors refuse more; the reader truncates).
+ * `MAX_STORED_SESSION_CRITERIA`, the largest list a door stores (the doors
+ * refuse more; the reader truncates).
  */
 export function readCriteria(raw: unknown): SessionCriterion[] {
+  return readCriteriaUpTo(raw, MAX_STORED_SESSION_CRITERIA);
+}
+
+function readCriteriaUpTo(raw: unknown, cap: number): SessionCriterion[] {
   if (!Array.isArray(raw)) return [];
   const out: SessionCriterion[] = [];
   const seen = new Set<string>();
   for (const entry of raw) {
-    if (out.length >= MAX_SESSION_CRITERIA) break;
+    if (out.length >= cap) break;
     if (!entry || typeof entry !== "object") continue;
     const e = entry as Record<string, unknown>;
     const key = optionalString(e.key);
@@ -2018,6 +2051,8 @@ export function readCriteria(raw: unknown): SessionCriterion[] {
  * The criteria a session instantiated from `playbook` starts with: the
  * playbook-level list, then every stage's with `stageKey` stamped. A key that
  * repeats is kept once (first wins) — keys are unique within a session.
+ * Never cut: a playbook whose stages carry more than a session can store is
+ * refused by the merge that would store it (`criteriaOverflow`), not trimmed.
  */
 export function collectPlaybookCriteria(playbook: {
   criteria?: unknown;
@@ -2036,7 +2071,7 @@ export function collectPlaybookCriteria(playbook: {
       }
     }
   }
-  return readCriteria(stamped);
+  return readCriteriaUpTo(stamped, Number.POSITIVE_INFINITY);
 }
 
 /** A stage carries at most this many lessons; the reader truncates. */
@@ -2205,7 +2240,7 @@ export function resolveStageCategory(stage: unknown): PlaybookStageCategory {
 
 /**
  * RETIRED: a schedule is a `schedule` activator ({@link PlaybookActivator}).
- * Still accepted as input; the activator pass folds it into one.
+ * Still accepted as input; the write door folds it into one and never stores it.
  */
 export interface PlaybookSchedule {
   /** 5-field cron expression (e.g. "0 9 * * MON"). */
@@ -2638,6 +2673,15 @@ export interface CapabilityToolDef {
    * template-local vault `ref` (resolved to the created `vault://<id>`).
    */
   credentialRef?: string;
+  /**
+   * Whose credential the tool runs with; omitted = "static". Mirrors
+   * `TOOL_AUTH_BINDINGS` (@synap-core/types/capability-manifest), which this
+   * package does not depend on: the applier hands it to `tools.create`, whose
+   * input is that enum, so a value missing there does not compile.
+   */
+  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  /** What the login will be allowed to do (display only). */
+  scopes?: string[];
   /** A tool is never a one-shot playbook: `generate` is a playbook executor only. */
   executor?: Exclude<ExecutorRef, "generate">;
   config?: Record<string, unknown>;
@@ -2938,13 +2982,13 @@ export interface CapabilityDefinition {
 // The applier (`createLoopFromDefinition`) interpolates `{{paramName}}`
 // placeholders in every string field (the SAME `{{var}}` scheme + shared
 // `interpolateDeep` the capability applier uses), then creates each playbook
-// THROUGH the governed `playbooksRouter.create` caller (which auto-materializes
-// the playbook's inline cron `schedule` via the one shared cron primitive) and
-// each trigger THROUGH the governed `automationsRouter.create` caller (a
-// trigger → single `playbook_run` flow node, the SAME flow primitive the
-// playbook-schedule sugar emits). These contracts are pure shapes — NO I/O,
-// NO zod — mirroring the rest of this package; the Hub-REST door + service own
-// validation.
+// THROUGH the governed `playbooksRouter.create` caller (its declared
+// activators compile there: a playbook is scheduled ONE way, its `schedule`
+// activator, and a `cron` trigger is folded into one) and each `event` /
+// `manual` trigger THROUGH the governed `automationsRouter.create` caller (a
+// trigger → single `playbook_run` flow node). These contracts are pure shapes
+// — NO I/O, NO zod — mirroring the rest of this package; the Hub-REST door +
+// service own validation.
 
 /** A declared parameter the loop applier fills from the `params` map. */
 export interface LoopParamSpec {
@@ -2960,8 +3004,8 @@ export interface LoopParamSpec {
  * A playbook (session template) the loop definition creates. `ref` is a
  * template-LOCAL handle a LoopTriggerDef.playbookRef references; the applier
  * maps it to the created playbook's real id. Mirrors the `playbooks.create`
- * body (string fields templated). An inline `schedule` auto-materializes its
- * backing cron automation for free (via the governed create path).
+ * body (string fields templated). Its schedule is a `schedule` activator in
+ * `subjectProfile.activators`.
  */
 export interface LoopPlaybookDef {
   /** Template-local handle (e.g. "briefing"); referenced by trigger playbookRef. */
@@ -2986,7 +3030,7 @@ export interface LoopPlaybookDef {
   tools?: string[];
   /** Capabilities granted to the playbook (resolved local refs → `grants` links). */
   grants?: CapabilityRef[];
-  /** RETIRED inline schedule — folded into a `schedule` activator. */
+  /** RETIRED inline schedule — the write door folds it into a `schedule` activator. */
   schedule?: PlaybookSchedule;
   /** Conforms to PlaybookStage[]; stored loosely (validated at the boundary). The
    * authored-loop path (create-from-definition) MUST thread these — playbooks.create
@@ -3020,9 +3064,11 @@ export interface LoopPlaybookDef {
 }
 
 /**
- * A trigger that fires one of the loop's playbooks. Maps to a single
- * `automations` row (trigger → `playbook_run` node). `playbookRef` resolves
- * against a LoopPlaybookDef.ref created in the same apply.
+ * A trigger that fires one of the loop's playbooks. An `event` / `manual`
+ * trigger maps to a single `automations` row (trigger → `playbook_run` node);
+ * a `cron` trigger is folded into its playbook's `schedule` activator (no
+ * automation of its own). `playbookRef` resolves against a LoopPlaybookDef.ref
+ * created in the same apply.
  */
 export interface LoopTriggerDef {
   name: string;

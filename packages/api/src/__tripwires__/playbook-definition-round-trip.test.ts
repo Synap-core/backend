@@ -319,7 +319,6 @@ describe("playbook definition round trip — grants.yaml Grant Process", () => {
           executor: (row.executor as string) ?? "is-agent",
           inputStrategy: row.inputStrategy ?? { kind: "none" },
           channelSpec: row.channelSpec ?? {},
-          schedule: row.schedule ?? null,
           subjectProfile: row.subjectProfile ?? null,
           status: (row.status as string) ?? "active",
           scope: (row.scope as string) ?? null,

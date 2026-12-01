@@ -328,7 +328,7 @@ describe("rung 4: the `main red:` title (rules/github-ci)", () => {
     });
   });
 
-  it("a title without the grammar binds with no params (the follow door owes them to the person)", () => {
+  it("a title without the grammar answers no param: an offer naming it, never a bind that owes it to a person (E3)", () => {
     const mainRed = pb({
       name: "main-red",
       params: [{ name: "repo", type: "text", required: true }],
@@ -336,8 +336,12 @@ describe("rung 4: the `main red:` title (rules/github-ci)", () => {
     const d = resolveBindingRung(at({ title: "main red: something broke" }), [
       mainRed,
     ]);
-    expect(d).toMatchObject({ kind: "bind", rung: "main-red" });
-    if (d.kind === "bind") expect(d.params).toBeUndefined();
+    expect(d).toMatchObject({
+      kind: "offer",
+      rung: "main-red",
+      candidates: [{ id: mainRed.id }],
+      needs: ["repo"],
+    });
   });
 
   it("no active main-red playbook: none; two: an offer", () => {
@@ -353,6 +357,262 @@ describe("rung 4: the `main red:` title (rules/github-ci)", () => {
         [pb({ name: "Fix main red" }), pb({ name: "Main-red triage" })]
       ).kind
     ).toBe("offer");
+  });
+});
+
+describe("a server bind answers every required param from the facts, or offers (E3)", () => {
+  const PARENT = "73ecd5cb-d41c-4d79-a46a-da72ccf6601d";
+  const wave = () =>
+    pb({
+      name: "Run a wave",
+      params: [
+        {
+          name: "waveName",
+          label: "What the wave ships, in a few words",
+          type: "text",
+          required: true,
+        },
+      ],
+    });
+
+  it("a lane of a wave whose parent has no waveName: an offer naming it, no bind", () => {
+    const w = wave();
+    const d = resolveBindingRung(
+      at({
+        parent: { id: PARENT, playbookId: w.id, currentStage: "lanes" },
+      }),
+      [w]
+    );
+    expect(d).toMatchObject({
+      kind: "offer",
+      rung: "parent",
+      candidates: [{ id: w.id, name: "Run a wave" }],
+      needs: ["waveName"],
+    });
+    if (d.kind === "offer") expect(d.reason).toContain('"waveName" (text)');
+  });
+
+  it("the parent's stored answer to the SAME playbook fills it: a bind with the value", () => {
+    const w = wave();
+    const d = resolveBindingRung(
+      at({
+        parent: {
+          id: PARENT,
+          playbookId: w.id,
+          currentStage: "lanes",
+          params: { waveName: "loop and typing", stray: "x" },
+        },
+      }),
+      [w]
+    );
+    expect(d).toMatchObject({
+      kind: "bind",
+      rung: "parent",
+      playbookId: w.id,
+      params: { waveName: "loop and typing" },
+    });
+    if (d.kind === "bind") expect(d.params).not.toHaveProperty("stray");
+  });
+
+  it("the parent fills only a REQUIRED param still missing, never an optional one it stored", () => {
+    const w = pb({
+      params: [
+        { name: "waveName", type: "text", required: true },
+        { name: "branch", type: "text" },
+        { name: "agentUserId", type: "text" },
+      ],
+    });
+    const d = resolveBindingRung(
+      at({
+        parent: {
+          id: PARENT,
+          playbookId: w.id,
+          currentStage: null,
+          params: {
+            waveName: "loop and typing",
+            branch: "feat/parent",
+            agentUserId: "agent-of-the-parent",
+          },
+        },
+      }),
+      [w]
+    );
+    expect(d.kind).toBe("bind");
+    if (d.kind === "bind") {
+      expect(d.params).toEqual({ waveName: "loop and typing" });
+    }
+  });
+
+  it("a parent following ANOTHER playbook answers nothing (same name, other meaning)", () => {
+    const mainRed = pb({
+      name: "Fix main red",
+      params: [{ name: "repo", type: "text", required: true }],
+    });
+    const parentPb = pb({
+      subjectProfile: { profileSlug: "devplane_feature" },
+    });
+    const d = resolveBindingRung(
+      at({
+        title: "main red: something broke",
+        parent: {
+          id: PARENT,
+          playbookId: parentPb.id,
+          currentStage: null,
+          params: { repo: "backend" },
+        },
+      }),
+      [mainRed, parentPb]
+    );
+    expect(d).toMatchObject({ kind: "offer", needs: ["repo"] });
+  });
+
+  it("the subject answers its entity param (the run funnel's fill): a bind with the subject's id", () => {
+    const fix = pb({
+      name: "Fix a bug",
+      subjectProfile: { profileSlug: "issue" },
+      params: [{ name: "issue", type: "entity", required: true }],
+    });
+    const subjectId = "5e2a7c1b-1111-4111-8111-111111111111";
+    const d = resolveBindingRung(
+      at({ subject: { id: subjectId, kind: "issue", properties: {} } }),
+      [fix]
+    );
+    expect(d).toMatchObject({
+      kind: "bind",
+      rung: "subject",
+      params: { issue: subjectId },
+    });
+  });
+
+  it("a subject that cannot answer a required text param: an offer, never a bind", () => {
+    const investigate = pb({
+      name: "Investigate",
+      subjectProfile: { profileSlug: "issue" },
+      params: [{ name: "question", type: "text", required: true }],
+    });
+    const d = resolveBindingRung(
+      at({
+        subject: {
+          id: "5e2a7c1b-2222-4222-8222-222222222222",
+          kind: "issue",
+          properties: {},
+        },
+      }),
+      [investigate]
+    );
+    expect(d).toMatchObject({
+      kind: "offer",
+      rung: "subject",
+      needs: ["question"],
+    });
+  });
+
+  it("a parent's stored value the param refuses (a choice outside its options) answers nothing: an offer naming it, never a bind the follow door refuses", () => {
+    const release = pb({
+      name: "Release",
+      params: [
+        {
+          name: "channel",
+          type: "choice",
+          options: ["fast", "stable"],
+          required: true,
+        },
+      ],
+    });
+    const d = resolveBindingRung(
+      at({
+        parent: {
+          id: PARENT,
+          playbookId: release.id,
+          currentStage: null,
+          params: { channel: "nightly" },
+        },
+      }),
+      [release]
+    );
+    expect(d).toMatchObject({
+      kind: "offer",
+      rung: "parent",
+      candidates: [{ id: release.id, name: "Release" }],
+      needs: ["channel"],
+    });
+  });
+
+  it("a subject field of the wrong type answers nothing: a required one is offered, an optional one is dropped from a bind", () => {
+    const subject = {
+      id: "5e2a7c1b-3333-4333-8333-333333333333",
+      kind: "issue",
+      properties: { severity: "huge", area: "nowhere" },
+    };
+    const severity = {
+      name: "severity",
+      type: "choice",
+      options: ["low", "high"],
+      from: "subject.severity",
+    };
+    const area = {
+      name: "area",
+      type: "choice",
+      options: ["api", "web"],
+      from: "subject.area",
+    };
+    const offered = resolveBindingRung(at({ subject }), [
+      pb({
+        subjectProfile: { profileSlug: "issue" },
+        params: [{ ...severity, required: true }],
+      }),
+    ]);
+    expect(offered).toMatchObject({ kind: "offer", needs: ["severity"] });
+
+    // The optional `area` would make the follow door refuse the whole bind.
+    const bound = resolveBindingRung(
+      at({ subject: { ...subject, title: "A thing" } }),
+      [
+        pb({
+          subjectProfile: { profileSlug: "issue" },
+          params: [
+            {
+              name: "title",
+              type: "text",
+              required: true,
+              from: "subject.title",
+            },
+            area,
+          ],
+        }),
+      ]
+    );
+    expect(bound.kind).toBe("bind");
+    if (bound.kind === "bind") {
+      expect(bound.params).toEqual({ title: "A thing" });
+    }
+  });
+
+  it("a declared default answers, as on every run", () => {
+    const w = pb({
+      params: [
+        { name: "waveName", type: "text", required: true, default: "the wave" },
+      ],
+    });
+    const d = resolveBindingRung(
+      at({ parent: { id: PARENT, playbookId: w.id, currentStage: null } }),
+      [w]
+    );
+    expect(d.kind).toBe("bind");
+  });
+
+  it("the offer line names the params to pass with the id", () => {
+    const line = bindingLine({
+      kind: "offer",
+      reason: "r",
+      candidates: [
+        { id: "00000000-0000-4000-8000-000000000abc", name: "Run a wave" },
+      ],
+      needs: ["waveName"],
+    });
+    expect(line).toContain(
+      "followPlaybookId: 00000000-0000-4000-8000-000000000abc (Run a wave) with params waveName."
+    );
   });
 });
 

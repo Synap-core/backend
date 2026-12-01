@@ -11,18 +11,19 @@
  * Where it may go is the pod's answer (`agentUsers.moveTargets`): a failed
  * read says so, never an empty list. Each computer names the agent already
  * in its place there (`holder`); then the way forward is shown, not a dead
- * end: its owner gives it a job and moves it in one step (`move` with
- * `role`, one write: a refused move leaves its job as it was), or gives the
- * holder a job on the holder's page. Disconnecting or pausing frees nothing:
+ * end: its owner gives it a duty — chosen with the ONE duty picker, never
+ * typed — and moves it in one step (`move` with `role`, one write: a
+ * refused move leaves its duty as it was), or gives the holder a duty on
+ * the holder's page. Disconnecting or pausing frees nothing:
  * the place is the agent's row, live or not.
  */
 
-import { Button, Input, Select, SelectItem, addToast } from "@heroui/react";
+import { Button, Select, SelectItem, addToast } from "@heroui/react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { agentRoleSlug } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
 import { agentHref } from "../../../../lib/console-nav";
+import { DutyPicker } from "../../duty-picker";
 import { objectViewsT } from "./copy";
 
 const LINK =
@@ -33,18 +34,18 @@ export function AgentMove({
   mayGiveJob,
 }: {
   agentUserId: string;
-  /** Its owner, signed in: the Job door's rule (`setJob` is owner-only). */
+  /** Its owner, signed in: the Duty door's rule (`setJob` is owner-only). */
   mayGiveJob: boolean;
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
   const targets = trpc.agentUsers.moveTargets.useQuery({ agentUserId });
   const [computerId, setComputerId] = useState<string | null>(null);
-  const [jobLabel, setJobLabel] = useState("");
+  const [jobRole, setJobRole] = useState<string | null>(null);
   const move = trpc.agentUsers.move.useMutation({
     onSuccess: (res) => {
       setComputerId(null);
-      setJobLabel("");
+      setJobRole(null);
       void utils.agentUsers.list.invalidate();
       void utils.agentUsers.roster.invalidate();
       void utils.agentUsers.moveTargets.invalidate({ agentUserId });
@@ -65,7 +66,7 @@ export function AgentMove({
   const selected = computers.find((c) => c.id === computerId) ?? null;
   const holder = selected?.holder ?? null;
   const takenError = move.error?.data?.reasonCode === "AGENT_MOVE_TAKEN";
-  // The job it was given is held there too: said in the page's words. A
+  // The duty it was given is held there too: said in the page's words. A
   // held place the list already names needs no second line.
   const errorLine =
     takenError && move.variables?.role && selected
@@ -131,18 +132,19 @@ export function AgentMove({
               holder={holder}
               computerName={selected.name}
               mayGiveJob={mayGiveJob}
-              jobLabel={jobLabel}
-              onJobLabel={setJobLabel}
+              jobRole={jobRole}
+              onJobRole={(role) => {
+                setJobRole(role);
+                move.reset();
+              }}
               pending={move.isPending}
               error={errorNode}
               onGiveJob={() => {
-                const role = agentRoleSlug(jobLabel);
-                if (role)
+                if (jobRole)
                   move.mutate({
                     agentUserId,
                     computerId: selected.id,
-                    role,
-                    label: jobLabel.trim(),
+                    role: jobRole,
                   });
               }}
             />
@@ -171,8 +173,8 @@ export function AgentMove({
 
 /**
  * The place on the chosen computer is held: what frees it, and the way
- * forward. Its owner gives it a job and moves it in one step; anyone who
- * may move it opens the holder (its owner straight to its Job section).
+ * forward. Its owner gives it a duty and moves it in one step; anyone who
+ * may move it opens the holder (its owner straight to its Duty section).
  * Never "retire" or "disconnect": a disconnected or paused agent still
  * holds its place.
  */
@@ -180,8 +182,8 @@ export function AgentMoveTaken({
   holder,
   computerName,
   mayGiveJob,
-  jobLabel,
-  onJobLabel,
+  jobRole,
+  onJobRole,
   pending,
   error,
   onGiveJob,
@@ -189,8 +191,9 @@ export function AgentMoveTaken({
   holder: { id: string; name: string | null };
   computerName: string;
   mayGiveJob: boolean;
-  jobLabel: string;
-  onJobLabel: (label: string) => void;
+  /** The duty chosen to take with the move; null = none chosen yet. */
+  jobRole: string | null;
+  onJobRole: (role: string | null) => void;
   pending: boolean;
   /** The refused move's line, when there is one. */
   error: ReactNode;
@@ -205,13 +208,10 @@ export function AgentMoveTaken({
       </p>
       {mayGiveJob && (
         <>
-          <Input
-            size="sm"
+          <DutyPicker
+            value={jobRole}
+            onChange={(role) => onJobRole(role)}
             label={t("move.job.label", { computer: computerName })}
-            placeholder={t("move.job.placeholder")}
-            value={jobLabel}
-            maxLength={80}
-            onValueChange={onJobLabel}
             isDisabled={pending}
           />
           <p className="text-small text-foreground/65">{t("job.same")}</p>
@@ -220,7 +220,7 @@ export function AgentMoveTaken({
             size="sm"
             variant="flat"
             className="self-start"
-            isDisabled={!agentRoleSlug(jobLabel)}
+            isDisabled={!jobRole}
             isLoading={pending}
             onPress={onGiveJob}
           >

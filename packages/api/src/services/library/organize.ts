@@ -186,10 +186,10 @@ async function resolveReferences(
       code: "BAD_REQUEST",
       message: [
         missingGroups.length
-          ? `No such group in this Library: ${missingGroups.join(", ")}.`
+          ? `No such group in this Personal library: ${missingGroups.join(", ")}.`
           : "",
         missingItems.length
-          ? `No such item in this Library: ${missingItems.join(", ")}.`
+          ? `No such item in this Personal library: ${missingItems.join(", ")}.`
           : "",
       ]
         .filter(Boolean)
@@ -221,7 +221,7 @@ export async function proposeLibraryOrganize(args: {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
-        "A person organises the Library directly (library.curate, library.build); proposals are for agents.",
+        "A person organises the Personal library directly (library.curate, library.build); proposals are for agents.",
       cause: { reasonCode: "PERSON_USE_CURATE" },
     });
   }
@@ -267,7 +267,7 @@ export async function proposeLibraryOrganize(args: {
   throw new TRPCError({
     code: "INTERNAL_SERVER_ERROR",
     message:
-      "An agent's Library organisation must be reviewed, but no proposal was filed. Nothing was changed.",
+      "An agent's Personal library organisation must be reviewed, but no proposal was filed. Nothing was changed.",
   });
 }
 
@@ -330,7 +330,7 @@ export function organizeGroupId(proposalId: string, opIndex: number): string {
 /** The approval was decided elsewhere (another approve won): nothing applied. */
 export class OrganizeApprovalTaken extends Error {
   constructor() {
-    super("This Library proposal is no longer waiting for approval.");
+    super("This Personal library proposal is no longer waiting for approval.");
     this.name = "OrganizeApprovalTaken";
   }
 }

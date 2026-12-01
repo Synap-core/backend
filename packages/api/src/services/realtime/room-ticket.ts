@@ -26,28 +26,54 @@
  * WHO may ask: a key held by a person (a pod app's `app_person` connection
  * token first of all). An agent never gets a live room — its writes are
  * proposals (`checkPermissionOrPropose`), and a room writes directly. A
- * signed-in person (Kratos session, Synap app device) opens the room with
- * their own token and needs no ticket. Both are refused at the route.
+ * signed-in person on a client that holds their token (the Synap app: a
+ * Kratos session token, a device token) opens the room with it and needs no
+ * ticket. Both are refused at the Hub route.
+ *
+ * SESSION TICKETS (0470, design 03ceae14 §2, founder default Q1): pod admin
+ * is signed in with the Kratos COOKIE, so its page holds no token for the
+ * `/yjs` handshake. Its session asks tRPC `realtime.roomTicket` instead,
+ * naming the ONE cell its frame relays the room to (`forCell`). The ticket is
+ * the same row and the same rules: one person, one document, 60 s, one use,
+ * the access decided here from the person's own floor (a session carries no
+ * grant) and lowered again by the gate. `issueSessionRoomTicket` refuses
+ * first unless that cell may hold a live room (`cellMayOpenRoom`, judged by
+ * the installed `synap` bundle's own definition). The ticket records the
+ * Kratos session that asked, and the realtime sweep drops the socket once
+ * that session expires or its person loses access to the pod.
  */
-import { db, eq, getRequestGrant, type KeyGrant } from "@synap/database";
+import {
+  db,
+  drizzleSql,
+  eq,
+  getRequestGrant,
+  type KeyGrant,
+} from "@synap/database";
 import { documents, views } from "@synap/database/schema";
-import { mintRoomTicket } from "@synap/database/realtime-room-tickets";
+import {
+  mintRoomTicket,
+  type RoomTicketHolder,
+} from "@synap/database/realtime-room-tickets";
 import { getViewCategory } from "@synap-core/types/views";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
+import { rowsOf } from "../../utils/execute-rows.js";
 
 export type RoomTicketAccess = "read" | "edit";
 
-export interface RoomTicketRequest {
+/**
+ * `apiKeyId`: the connection key asking (the socket lives no longer than it);
+ * or `forCell` + `session`: the cell a signed-in Kratos session asks for and
+ * that session (0470). Exactly one.
+ */
+export type RoomTicketRequest = {
   userId: string;
-  /** The connection key asking: the socket lives no longer than it. */
-  apiKeyId: string;
   documentId: string;
-  /** May the key write at all (`hub-protocol.write`)? */
+  /** May the caller write at all (a key: `hub-protocol.write`)? */
   mayWrite: boolean;
   /** Ask for less than the most allowed. */
   access?: RoomTicketAccess;
-}
+} & RoomTicketHolder;
 
 export type RoomTicketResult =
   | {
@@ -131,7 +157,9 @@ export async function issueRoomTicket(
     userId: req.userId,
     documentId: doc.id,
     access,
-    apiKeyId: req.apiKeyId,
+    ...(req.apiKeyId
+      ? { apiKeyId: req.apiKeyId }
+      : { forCell: req.forCell!, session: req.session! }),
   });
   return {
     ok: true,
@@ -142,4 +170,126 @@ export async function issueRoomTicket(
     room: roomNameFor(doc.id, doc.type),
     access,
   };
+}
+
+/**
+ * The write a cell declares to be handed a document's live room by its host
+ * (design 03ceae14 §2, bridge contract v5). Matched against the cell's stored
+ * declaration (`widget_definitions.writes`) and its bundle definition's.
+ */
+export const DOCUMENT_ROOM_OP = "document.room";
+
+/** A renderer bundle's cell type key: `cell:<bundle slug>:<cell key>`. */
+const BUNDLE_CELL_TYPE_KEY = /^cell:([^:]+):(.+)$/;
+
+/** Bundles from this catalog source may declare `document.room` (v1). */
+const ROOM_BUNDLE_SOURCE = "synap";
+
+/** Does a declaration (a cell row's `writes`, a bundle cell's) name the room? */
+export function declaresDocumentRoom(stored: unknown): boolean {
+  return (
+    Array.isArray(stored) &&
+    stored.some(
+      (entry) =>
+        !!entry &&
+        typeof entry === "object" &&
+        (entry as { op?: unknown }).op === DOCUMENT_ROOM_OP
+    )
+  );
+}
+
+/**
+ * May a frame of this cell type be handed a document's live room? A room
+ * write is direct, not a proposal (the threat model of design 03ceae14 §2),
+ * so in v1 only a cell of an installed renderer bundle from the `synap`
+ * source may, judged by the bundle's own PROVENANCE, never by the key's
+ * shape: a market package installs its cells under the same
+ * `cell:<package slug>:<cell key>` pattern (`packageCellTypeKey`), also with
+ * trust `installed`, so a package named like a bundle could take over a
+ * bundle cell's row. The cell passes only when
+ *   - its pod-wide, active row (`cell:<slug>:<key>`, trust `installed`)
+ *     declares `document.room` and
+ *   - the INSTALLED definition of the renderer bundle `<slug>` from source
+ *     `synap` (`renderer_bundles` at its version, the
+ *     `renderer_bundle_versions` row with the same content hash: the signed
+ *     definition the pod re-hashed at install) holds a cell `<key>` whose code
+ *     is exactly the row's source and which declares `document.room` too.
+ * A space's own cell of the same key never counts. Until the bundle contract
+ * carries cell declarations (L1), no installed bundle declares the room and
+ * every ask is refused: the door fails closed.
+ *
+ * Cost: the definition's `cells` are read from the stored bundle definition
+ * (one jsonb value, host modules included) on every ask; the asks are
+ * bounded by the door's budget (60 a minute per person).
+ */
+export async function cellMayOpenRoom(typeKey: string): Promise<boolean> {
+  const match = BUNDLE_CELL_TYPE_KEY.exec(typeKey);
+  if (!match) return false;
+  const [slug, cellKey] = [match[1]!, match[2]!];
+  const rows = rowsOf<{ cell_writes: unknown; bundle_writes: unknown }>(
+    await db.execute(drizzleSql`
+      SELECT w.writes AS cell_writes, c.value -> 'writes' AS bundle_writes
+      FROM widget_definitions w
+      JOIN renderer_bundles b
+        ON b.slug = ${slug} AND b.source = ${ROOM_BUNDLE_SOURCE}
+      JOIN renderer_bundle_versions v
+        ON v.slug = b.slug AND v.version = b.version
+       AND v.content_hash = b.content_hash
+      CROSS JOIN LATERAL jsonb_array_elements(
+        CASE WHEN jsonb_typeof(v.definition -> 'cells') = 'array'
+             THEN v.definition -> 'cells' ELSE '[]'::jsonb END
+      ) AS c
+      WHERE w.type_key = ${typeKey}
+        AND w.workspace_id IS NULL
+        AND w.is_active = true
+        AND w.trust_level = 'installed'
+        AND c.value ->> 'key' = ${cellKey}
+        AND c.value ->> 'code' = w.renderer_source
+      LIMIT 1
+    `)
+  );
+  const [row] = rows;
+  return (
+    !!row &&
+    declaresDocumentRoom(row.cell_writes) &&
+    declaresDocumentRoom(row.bundle_writes)
+  );
+}
+
+export interface SessionRoomTicketRequest {
+  /** The signed-in person (a Kratos session: no key, no grant). */
+  userId: string;
+  /** The Kratos session asking: the room's socket is bound to it. */
+  session: { id: string; expiresAt: Date | null };
+  documentId: string;
+  /** The cell type key of the frame the host relays the room to. */
+  forCell: string;
+  /** Ask for less than the most allowed. */
+  access?: RoomTicketAccess;
+}
+
+export type SessionRoomTicketResult =
+  RoomTicketResult | { ok: false; reason: "cell_undeclared" };
+
+/**
+ * A ticket for a signed-in session's host to relay ONE document's live room
+ * to the frame of `forCell` (0470). The cell is checked first, so a refusal
+ * says nothing about the document. The access is the person's own floor: a
+ * session holds no grant and may write (`mayWrite`), and the room's gate
+ * lowers it again when the ticket is claimed.
+ */
+export async function issueSessionRoomTicket(
+  req: SessionRoomTicketRequest
+): Promise<SessionRoomTicketResult> {
+  if (!(await cellMayOpenRoom(req.forCell))) {
+    return { ok: false, reason: "cell_undeclared" };
+  }
+  return issueRoomTicket({
+    userId: req.userId,
+    documentId: req.documentId,
+    mayWrite: true,
+    access: req.access,
+    forCell: req.forCell,
+    session: req.session,
+  });
 }

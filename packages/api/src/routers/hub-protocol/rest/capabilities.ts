@@ -22,6 +22,7 @@ import { z } from "@hono/zod-openapi";
 import { PACKAGE_UPDATE_ROW_KINDS } from "@synap-core/types/package-updates";
 import {
   CapabilityComputerSpecSchema,
+  TOOL_AUTH_BINDINGS,
   pickComputerSpec,
 } from "@synap-core/types/capability-manifest";
 
@@ -127,6 +128,16 @@ export const ToolDefSchema = z.object({
   description: z.string().optional(),
   inputSchema: z.record(z.string(), z.unknown()).optional(),
   credentialRef: z.string().optional(),
+  /**
+   * Whose credential the tool runs with: "static" (its own credentialRef,
+   * the default), "per_user", "per_agent" or "per_entity" (a vault key per
+   * principal). Persisted on the tool row at install. The rule that a
+   * per-principal binding needs a vault credential is checked by the
+   * installer (`capabilityAuthProblems`, @synap-core/types/capability-manifest).
+   */
+  authBinding: z.enum(TOOL_AUTH_BINDINGS).optional(),
+  /** What the login will be allowed to do (shown to the person; not enforced). */
+  scopes: z.array(z.string().min(1)).optional(),
   executor: z.enum(["is-agent", "external-agent", "hybrid"]).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   // Descriptive behavioral config stored in tool.metadata (the applier passes

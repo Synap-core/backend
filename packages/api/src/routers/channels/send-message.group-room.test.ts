@@ -49,6 +49,10 @@ const m = vi.hoisted(() => ({
   reach: {} as Record<string, "pod" | "dispatch" | "pull">,
   overrides: vi.fn(async (_k: unknown): Promise<unknown> => null),
   streamRequests: [] as Array<Record<string, unknown>>,
+  personality: vi.fn(async (_o: Record<string, unknown>): Promise<unknown> => ({
+    ok: true,
+    personality: null,
+  })),
 }));
 
 vi.mock("../../trpc.js", async (importOriginal) => {
@@ -187,6 +191,11 @@ vi.mock("../../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
 vi.mock("../../utils/personal-agent-user.js", () => ({
   ensurePersonalAgentUser: async (userId: string) => `personal-ai-of-${userId}`,
 }));
+// The ONE personality resolver (services/personalities): what it is asked and
+// what it answers is the case's; the door must send what it resolved.
+vi.mock("../../services/personalities/personalities.js", () => ({
+  resolveTurnPersonality: (o: Record<string, unknown>) => m.personality(o),
+}));
 vi.mock("./helpers.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./helpers.js")>()),
   resolveAgentId: vi.fn(async () => "9b0f7a52-3c61-4d0e-8f7e-5a1c2b3d4e5f"),
@@ -240,6 +249,7 @@ beforeEach(() => {
   m.chatEvents.length = 0;
   m.streamRequests.length = 0;
   m.overrides.mockResolvedValue(null);
+  m.personality.mockResolvedValue({ ok: true, personality: null });
   m.roster = [
     { agentUserId: RESEARCHER, name: "Researcher", agentType: "researcher" },
   ];
@@ -307,6 +317,67 @@ describe("chat.sendMessage — the agent's own config rides the IS turn", () => 
     m.overrides.mockResolvedValue(undefined);
     await send({ content: "@researcher again", workspaceId: WS });
     expect(m.streamRequests[1]).not.toHaveProperty("agentOverrides");
+  });
+});
+
+describe("chat.sendMessage — the turn wears a stored personality", () => {
+  const WS = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const CRITIC = {
+    slug: "critic",
+    name: "Critic",
+    instructions: "Pressure-test every idea.",
+    skills: [],
+    contextRefs: [],
+    toolEmphasis: [],
+    modelTier: null,
+  };
+
+  it("the turn's pick is resolved for the person and rides the IS turn", async () => {
+    m.personality.mockResolvedValue({ ok: true, personality: CRITIC });
+    await send({
+      content: "@researcher check this",
+      workspaceId: WS,
+      personality: "critic",
+    });
+    expect(m.personality).toHaveBeenCalledWith({
+      userId: "user-1",
+      pick: "critic",
+    });
+    expect(m.personality).toHaveBeenCalledTimes(1);
+    expect(m.streamRequests[0]).toMatchObject({ personality: CRITIC });
+  });
+
+  it("a refused pick is a BAD_REQUEST before anything is written", async () => {
+    m.personality.mockResolvedValue({
+      ok: false,
+      error: 'No personality "nope" is available to you',
+    });
+    const out = (await send({
+      content: "@researcher check this",
+      personality: "nope",
+    })) as { error?: { code?: string; message?: string } };
+    expect(out.error).toMatchObject({
+      code: "BAD_REQUEST",
+      message: 'No personality "nope" is available to you',
+    });
+    expect(m.inserted).toEqual([]);
+    expect(m.streamRequests).toEqual([]);
+  });
+
+  it("no pick: the channel's personality is resolved from what the door read", async () => {
+    m.channel = { ...m.channel!, agentConfig: { personality: "critic" } };
+    m.personality.mockResolvedValue({ ok: true, personality: CRITIC });
+    await send({ content: "@researcher check this", workspaceId: WS });
+    expect(m.personality).toHaveBeenCalledWith({
+      userId: "user-1",
+      inheritedSlug: "critic",
+    });
+    expect(m.streamRequests[0]).toMatchObject({ personality: CRITIC });
+  });
+
+  it("none resolved: the IS turn carries no personality", async () => {
+    await send({ content: "@researcher check this", workspaceId: WS });
+    expect(m.streamRequests[0]).not.toHaveProperty("personality");
   });
 });
 

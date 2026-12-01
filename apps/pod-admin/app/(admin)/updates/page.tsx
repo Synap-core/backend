@@ -13,9 +13,10 @@
  *   • Update now     — the exact host command. The console cannot run host
  *                      commands (the engine runs on the machine hosting the
  *                      pod), so it says so and offers the command to copy.
- *   • Renderers      — Synap's renderers and their updates
- *                      (`_lib/renderers-card.tsx`). Its own read: it shows
- *                      even when the update status cannot.
+ *   • Renderers      — a door to Display › Renderers, where Synap's
+ *                      renderers and their updates are handled (one door:
+ *                      this page never draws a second copy). That card
+ *                      links back to Auto-update and Update now here.
  *
  * Words: `_lib/copy.ts` (English source, French draft).
  *
@@ -23,12 +24,14 @@
  * owner's choice; a 404 is an older pod that cannot do this yet.
  */
 
-import { Radio, RadioGroup, Switch, addToast } from "@heroui/react";
+import { Button, Radio, RadioGroup, Switch, addToast } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { CommandLine } from "../../_lib/command-line";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { navLabel } from "../../../lib/console-nav";
+import { displayTabHref } from "../display/_lib/display-tabs";
 import { PageHeader, PageShell } from "../components/page-header";
 import {
   ResourceRowEmpty,
@@ -38,9 +41,11 @@ import {
 import { SectionCard } from "../components/section-card";
 import { StatusPill } from "../components/status-pill";
 import {
+  AUTO_UPDATE_ANCHOR,
   currentRelease,
   outcomeView,
   UPDATE_CHANNELS,
+  UPDATE_NOW_ANCHOR,
   updateCommand,
   type PodUpdatesView,
   type UpdateChannel,
@@ -52,11 +57,6 @@ import {
   readPodUpdatesResponse,
   usePodUpdates,
 } from "./_lib/use-pod-updates";
-import {
-  AUTO_UPDATE_ANCHOR,
-  RenderersCard,
-  UPDATE_NOW_ANCHOR,
-} from "./_lib/renderers-card";
 import { en, fr } from "./_lib/copy";
 import { useT } from "../../../lib/i18n/locale-provider";
 
@@ -106,9 +106,33 @@ export default function UpdatesPage() {
         </div>
       )}
       <div className="mt-4">
-        <RenderersCard />
+        <RenderersDoor />
       </div>
     </PageShell>
+  );
+}
+
+// ─── Renderers: a door to Display ──────────────────────────────────
+
+function RenderersDoor() {
+  const t = useT(CATALOGS);
+  return (
+    <SectionCard title={t("renderers.title")}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[12.5px] text-foreground/65">
+          {t("renderers.door")}
+        </p>
+        <Button
+          as={Link}
+          href={displayTabHref("renderers")}
+          size="sm"
+          radius="md"
+          variant="flat"
+        >
+          {t("renderers.door.open")}
+        </Button>
+      </div>
+    </SectionCard>
   );
 }
 

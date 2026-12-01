@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   changedDrafts,
-  reviewToolRun,
   runResultSplit,
   toolRunArguments,
   toolRunSplit,
@@ -75,16 +74,6 @@ describe("toolRunArguments", () => {
       ["userData", true],
       ["note", true],
     ]);
-  });
-});
-
-describe("reviewToolRun", () => {
-  it("reads the call from the review, or nothing", () => {
-    const run = { action: "Create server", parameters: [] };
-    expect(reviewToolRun({ toolRun: run })).toBe(run);
-    expect(reviewToolRun({})).toBeNull();
-    expect(reviewToolRun({ toolRun: { action: 1 } })).toBeNull();
-    expect(reviewToolRun(undefined)).toBeNull();
   });
 });
 

@@ -12,7 +12,7 @@ POST /api/hub/knowledge/ask   body: { query, workspaceId?, limit? }
   → { query, routedTo: [...], primary, answers: [{ substrate, items, status }], degraded, understanding, verdict }
 ```
 
-A link the person kept is in their Library: `ask` finds it (a `library` block — title, source URL, a snippet of what was read, who read it; `degraded: ["library"]` means the Library could not be read, never "nothing kept"). To read any URL use the `read_webpage` intent (builtin `web.read`).
+A link the person kept is in their Personal library: `ask` finds it (a `library` block — title, source URL, a snippet of what was read, who read it; `degraded: ["library"]` means the Personal library could not be read, never "nothing kept"). Other libraries (sounds, snippets, assets) are not searched by `ask`: its `libraries` block points to them, and `search_library` searches inside one (`libraries`). To read any URL use the `read_webpage` intent (builtin `web.read`).
 
 Low-level doors (`ask` routes to these — graph-based, not semantic; type filter →
 relations → neighborhood):

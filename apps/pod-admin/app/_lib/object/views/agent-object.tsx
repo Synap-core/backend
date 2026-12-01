@@ -989,18 +989,22 @@ export function AgentObject({
           viewerIsPodAdmin={viewerIsPodAdmin}
         />
         <AgentPause row={row} />
-        {/* 0395: what it is FOR on its computer — its owner only. */}
-        {row.hostComputer && view.ownedByViewer && (
-          <AgentJob
-            agentUserId={row.id}
-            computerName={row.hostComputer.name}
-            role={row.agentRole ?? null}
-            name={row.name ?? null}
-            seat={row.hostSeat ?? null}
-          />
-        )}
+        {/* What it is FOR: its duty, from the pod's catalog — its owner
+            only; on a computer or on none (30 Nov 2026). Never the pod's
+            own agent, nor one reached through the Synap account (a duty is
+            part of a connected agent's identity, 0395). */}
+        {view.ownedByViewer &&
+          view.mark.kind !== "builtIn" &&
+          !viaSynapAccount(row) && (
+            <AgentJob
+              agentUserId={row.id}
+              computerName={row.hostComputer?.name ?? null}
+              role={row.agentRole ?? null}
+              seat={row.hostSeat ?? null}
+            />
+          )}
         {/* Which computer it runs on, and moving it to another — its owner
-            or a pod admin (a job with the move: its owner only). Never the
+            or a pod admin (a duty with the move: its owner only). Never the
             pod's own agent, nor one reached through the Synap account (it
             runs on no computer by design). */}
         {view.mark.kind !== "builtIn" &&

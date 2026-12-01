@@ -47,7 +47,7 @@ import {
   type ExpectedOutput,
   type SessionCriterion,
 } from "@synap/playbooks";
-import { sessionCriteriaSchema } from "../../schemas/session-criteria.js";
+import { storedSessionCriteriaSchema } from "../../schemas/session-criteria.js";
 import { outputLandingSchema } from "../../schemas/playbook-definition.js";
 import { openLink } from "../../utils/deep-links.js";
 import { isHttpUrl } from "@synap/shared-utils";
@@ -311,7 +311,8 @@ export interface UpdateFocusSessionParams {
   /**
    * WHOLESALE replace of the session's binary acceptance criteria (an ad-hoc
    * session declaring its contract, or retuning it). Validated against
-   * `sessionCriteriaSchema` — max 12, unique keys. Evaluations already
+   * `storedSessionCriteriaSchema` — the whole list (the playbook's and the
+   * session's own), max `MAX_STORED_SESSION_CRITERIA`, unique keys. Evaluations already
    * recorded stay; a key no longer declared simply stops counting.
    */
   criteria?: SessionCriterion[];
@@ -2583,7 +2584,7 @@ export async function updateFocusSession(
   // and carried on as the write schema's output (an evidence check's key
   // filled in), the form they are stored in.
   if (params.criteria !== undefined) {
-    const parsed = sessionCriteriaSchema.safeParse(params.criteria);
+    const parsed = storedSessionCriteriaSchema.safeParse(params.criteria);
     if (!parsed.success) {
       return {
         status: "denied",

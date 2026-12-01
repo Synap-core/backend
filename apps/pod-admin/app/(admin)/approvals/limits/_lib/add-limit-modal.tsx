@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * Add a daily write limit: who (every agent, or one agent), where (the whole
- * pod, or one space), and a whole number of writes per day. The door is
+ * Add a limit: which (writes a day, or read-only runs at once), who (every
+ * agent, or one agent), where (the whole pod, or one space), and a whole
+ * number. The door is
  * `governanceCeilings.create`; the pod checks who may (pod admin for the whole
  * pod, an editor of the space, the agent's owner) and its refusal is shown as
  * it said it.
@@ -63,7 +64,10 @@ export function AddLimitModal({
       await create.mutateAsync(input);
       await utils.governanceCeilings.list.invalidate();
       addToast({
-        title: t("form.done", { count: input.limitValue }),
+        title:
+          input.axis === "read_recipe_open_runs"
+            ? t("form.doneReads", { count: input.limitValue })
+            : t("form.done", { count: input.limitValue }),
         color: "success",
       });
       onClose();
@@ -87,6 +91,27 @@ export function AddLimitModal({
         if (!create.isPending) onClose();
       }}
     >
+      <RadioGroup
+        label={t("form.axis")}
+        size="sm"
+        value={draft.axis}
+        onValueChange={(v) =>
+          set({
+            axis:
+              v === "read_recipe_open_runs"
+                ? "read_recipe_open_runs"
+                : "daily_write_count",
+          })
+        }
+      >
+        <Radio value="daily_write_count">{t("form.axisWrites")}</Radio>
+        <Radio
+          value="read_recipe_open_runs"
+          description={t("form.axisReadsHint")}
+        >
+          {t("form.axisReads")}
+        </Radio>
+      </RadioGroup>
       <RadioGroup
         label={t("form.who")}
         size="sm"
@@ -158,7 +183,11 @@ export function AddLimitModal({
         size="sm"
         radius="md"
         variant="bordered"
-        label={t("form.value")}
+        label={
+          draft.axis === "read_recipe_open_runs"
+            ? t("form.valueReads")
+            : t("form.value")
+        }
         className="max-w-48"
         min={1}
         step={1}

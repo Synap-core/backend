@@ -8,6 +8,11 @@
  * gate ONLY when it would propose. A born row in an open/active/paused option
  * returns `undefined`, so rung 2.86 (execute) can never WIDEN a create that
  * the gate would otherwise have proposed.
+ *
+ * `born: true` tells the engine the row has no status before: the same
+ * verdict, but a terminal one reads `BORN_FINAL` ("Starts as final"), not
+ * `LIFECYCLE_TERMINAL` ("Closes it"): a decision captured as accepted closes
+ * nothing (finding 6dada149).
  */
 import {
   db,
@@ -15,13 +20,20 @@ import {
   classifyStatusMove,
 } from "@synap/database";
 
+/** A born status's floor: a lifecycle move from no status, always `born`. */
+export type InitialStatusFloor = {
+  intoTerminal: boolean;
+  humanOnly: boolean;
+  born: true;
+};
+
 export async function initialStatusFloor(input: {
   profileId: string | null | undefined;
   workspaceId: string | null | undefined;
   /** The explicit status (facet attach), if given. */
   status?: unknown;
   properties?: Record<string, unknown> | null;
-}): Promise<{ intoTerminal: boolean; humanOnly: boolean } | undefined> {
+}): Promise<InitialStatusFloor | undefined> {
   if (!input.profileId) return undefined;
   const lifecycle = await new ProfileResolutionService(
     db
@@ -30,7 +42,9 @@ export async function initialStatusFloor(input: {
   const value = input.status ?? input.properties?.[lifecycle.propertySlug];
   if (typeof value !== "string") return undefined;
   const move = classifyStatusMove(lifecycle, value);
-  return move && (move.intoTerminal || move.humanOnly) ? move : undefined;
+  return move && (move.intoTerminal || move.humanOnly)
+    ? { intoTerminal: move.intoTerminal, humanOnly: move.humanOnly, born: true }
+    : undefined;
 }
 
 /**
@@ -45,7 +59,7 @@ export async function initialCreateStatusFloor(input: {
   profile: { id?: string | null; defaultValues?: unknown } | null | undefined;
   workspaceId: string | null | undefined;
   properties?: Record<string, unknown> | null;
-}): Promise<{ intoTerminal: boolean; humanOnly: boolean } | undefined> {
+}): Promise<InitialStatusFloor | undefined> {
   return initialStatusFloor({
     profileId: input.profile?.id,
     workspaceId: input.workspaceId,
@@ -67,7 +81,7 @@ export async function initialCreateStatusFloorOfSlug(input: {
   userId: string;
   workspaceId: string | null;
   properties?: Record<string, unknown> | null;
-}): Promise<{ intoTerminal: boolean; humanOnly: boolean } | undefined> {
+}): Promise<InitialStatusFloor | undefined> {
   const profile = await new ProfileResolutionService(db).resolveProfile(
     input.profileSlug,
     input.userId,

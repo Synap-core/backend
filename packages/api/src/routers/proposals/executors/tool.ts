@@ -9,6 +9,7 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import { toolAuthBindingSchema } from "@synap-core/types/capability-manifest";
 import { emitSideEffects } from "@synap/events";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
@@ -65,6 +66,9 @@ export function registerToolExecutors(): void {
         null;
 
       const owner = await ownerOfProposal(db, proposal, userId);
+      const authBinding = toolAuthBindingSchema.safeParse(
+        innerData.authBinding
+      );
       const [tool] = await db
         .insert(tools)
         .values({
@@ -78,6 +82,9 @@ export function registerToolExecutors(): void {
             (innerData.inputSchema as Record<string, unknown> | null) ?? {},
           credentialRef:
             (innerData.credentialRef as string | null) ?? undefined,
+          // Validated by `tools.create`'s input before it was proposed; an
+          // older proposal without it gets the column default (static).
+          ...(authBinding.success ? { authBinding: authBinding.data } : {}),
           executor:
             (innerData.executor as (typeof tools.$inferInsert)["executor"]) ??
             "is-agent",

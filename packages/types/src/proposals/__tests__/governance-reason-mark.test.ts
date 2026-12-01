@@ -47,6 +47,18 @@ describe("governanceReasonMark", () => {
     );
   });
 
+  // Finding 6dada149: a decision captured as accepted is created final, it
+  // closes nothing. Its mark says so; a real close keeps "Closes it".
+  it("a row born final reads as starting final, not as closing", () => {
+    expect(governanceReasonMark("BORN_FINAL")).toEqual({
+      code: "BORN_FINAL",
+      label: "Starts as final",
+      sentence: GOVERNANCE_POLICY_SENTENCES.BORN_FINAL,
+    });
+    expect(GOVERNANCE_POLICY_SENTENCES.BORN_FINAL).not.toMatch(/close/i);
+    expect(governanceReasonMark("LIFECYCLE_TERMINAL")?.label).toBe("Closes it");
+  });
+
   it("absent, unknown and inherited names draw no mark", () => {
     expect(governanceReasonMark(null)).toBeNull();
     expect(governanceReasonMark("")).toBeNull();

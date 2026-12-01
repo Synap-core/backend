@@ -11,6 +11,7 @@ import {
 import { PropertyValueType } from "../schema/property-defs.js";
 import { suggestClosest } from "./did-you-mean.js";
 import { resolvePropertyOptions } from "../utils/property-presentation.js";
+import { SERVER_DERIVED_PROPERTY_KEYS } from "../utils/worked-in.js";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "property-validation-service" });
@@ -265,6 +266,9 @@ export class PropertyValidationService {
         // stays at DEBUG: flexible-schema clients legitimately send extra keys
         // on every write, and a warn per key would be steady noise.
         if (ENTITY_COLUMN_KEYS.has(key)) continue;
+        // Stamped by the server on any kind (`utils/worked-in.ts`), not
+        // written by this caller: kept, never reported.
+        if (SERVER_DERIVED_PROPERTY_KEYS.has(key)) continue;
         const didYouMean = suggestClosest(
           key,
           effectiveProperties.map((p) => p.slug)

@@ -1,23 +1,30 @@
 "use client";
 
 /**
- * One daily write limit: the number as the title, who · where (an agent is a
- * door to its page) and, for an "approve and allow today" raise, that it ends
- * at midnight; today's use against it as the mark (one agent's limit only:
- * `governanceCeilings.usageToday`, the counter the gate reads); Take back.
+ * One limit: the number in its axis's words as the title (writes a day,
+ * read-only runs at once, or another door's limit by its humanized name),
+ * who · where (an agent is a door to its page) and, for an "approve and allow
+ * today" raise, that it ends at midnight; for one agent's daily write limit,
+ * today's use against it as the mark (`governanceCeilings.usageToday`, the
+ * counter the gate reads); Take back. And the line of a default that holds
+ * where no row does (`DefaultLimitLine`).
  */
 
 import { Button } from "@heroui/react";
 import { Gauge } from "lucide-react";
 import Link from "next/link";
 import { useCallback } from "react";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { agentHref } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import {
+  limitAxis,
+  limitCountsToday,
   limitEndsAt,
   limitSpaceId,
   limitUsage,
+  type LimitAxis,
   type LimitRowLike,
   type LimitWho,
 } from "../../../../../lib/governance-ceilings/limits-model";
@@ -41,6 +48,57 @@ export function useWhoWords(): (who: LimitWho) => string {
   );
 }
 
+/** A limit's number in its axis's words (the line's title). */
+export function useLimitWords(): (row: LimitRowLike, count: number) => string {
+  const t = useT(CATALOGS);
+  return useCallback(
+    (row: LimitRowLike, count: number) => {
+      const axis = limitAxis(row);
+      if (axis === "read_recipe_open_runs")
+        return t("row.readsOpen", { count });
+      if (axis === "other")
+        return t("row.other", {
+          name: humanizeToken(row.axis ?? ""),
+          count: String(count),
+        });
+      return limitEndsAt(row) !== null
+        ? t("row.perDayUntilMidnight", { count })
+        : t("row.perDay", { count });
+    },
+    [t]
+  );
+}
+
+/** The default of an axis where no row holds (e.g. 5 read-only runs at once). */
+export function DefaultLimitLine({
+  axis,
+  value,
+}: {
+  axis: LimitAxis;
+  value: number;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <div data-default-axis={axis} className="rounded-md">
+      <ResourceRow
+        Icon={Gauge}
+        primary={
+          axis === "read_recipe_open_runs"
+            ? t("row.readsOpen", { count: value })
+            : t("row.perDay", { count: value })
+        }
+        secondary={
+          <>
+            {t("row.default")} · {t("who.any")} · {t("where.pod")} ·{" "}
+            {t("row.defaultHint")}
+          </>
+        }
+        wrap
+      />
+    </div>
+  );
+}
+
 export function LimitLine({
   row,
   who,
@@ -55,14 +113,16 @@ export function LimitLine({
   const t = useT(CATALOGS);
   const whoWords = useWhoWords();
   const whoText = whoWords(who);
-  const endsTonight = limitEndsAt(row) !== null;
+  const limitWords = useLimitWords();
   const agentId = who.kind === "agent" ? who.agentUserId : null;
+  // Today's use is the daily write limit's only: no other axis has its count.
+  const counts = limitCountsToday(limitAxis(row));
   const usage = trpc.governanceCeilings.usageToday.useQuery(
     {
       agentUserId: agentId ?? "",
       ...(limitSpaceId(row) ? { workspaceId: limitSpaceId(row)! } : {}),
     },
-    { enabled: agentId !== null, staleTime: 30_000 }
+    { enabled: counts && agentId !== null, staleTime: 30_000 }
   );
   const gauge = limitUsage(usage.data?.count, row.limitValue);
   const inForce = usage.data?.limit ?? null;
@@ -82,11 +142,7 @@ export function LimitLine({
     <div data-row-id={row.id} className="rounded-md transition-shadow">
       <ResourceRow
         Icon={Gauge}
-        primary={
-          endsTonight
-            ? t("row.perDayUntilMidnight", { count: row.limitValue })
-            : t("row.perDay", { count: row.limitValue })
-        }
+        primary={limitWords(row, row.limitValue)}
         secondary={
           <>
             {agentId ? (
