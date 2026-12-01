@@ -158,7 +158,11 @@ function accessState(verdict: {
 
 function userState(user: RoomUser | null) {
   return user
-    ? { id: user.id, name: user.name, ...(user.tint ? { tint: user.tint } : {}) }
+    ? {
+        id: user.id,
+        name: user.name,
+        ...(user.tint ? { tint: user.tint } : {}),
+      }
     : null;
 }
 
@@ -247,9 +251,16 @@ export function createFrameRoomRelay(options: {
     origin: unknown
   ) => {
     if (phase !== "open" || !awareness || origin === FRAME_ORIGIN) return;
-    const ids = othersOf([...change.added, ...change.updated, ...change.removed]);
+    const ids = othersOf([
+      ...change.added,
+      ...change.updated,
+      ...change.removed,
+    ]);
     if (ids.length === 0) return;
-    sendUpdate(FRAME_ROOM_AWARENESS_TYPE, encodeAwarenessUpdate(awareness, ids));
+    sendUpdate(
+      FRAME_ROOM_AWARENESS_TYPE,
+      encodeAwarenessUpdate(awareness, ids)
+    );
   };
 
   /** Take the frame's presence out of the room (its clientID leaves). */
@@ -375,7 +386,9 @@ export function createFrameRoomRelay(options: {
   };
 
   const mayEdit = () =>
-    verdict !== null && verdict.status === "access" && verdict.access === "edit";
+    verdict !== null &&
+    verdict.status === "access" &&
+    verdict.access === "edit";
 
   const writeBack = (markdown: string, baseRevision: number) => {
     writing = true;
@@ -389,9 +402,9 @@ export function createFrameRoomRelay(options: {
           : { type: FRAME_ROOM_WRITTEN_TYPE, v: 1, refused: answer.refused }
       );
     };
-    options.writeBack({ markdown, baseRevision }).then(deliver, () =>
-      deliver({ ok: false, refused: "failed" })
-    );
+    options
+      .writeBack({ markdown, baseRevision })
+      .then(deliver, () => deliver({ ok: false, refused: "failed" }));
   };
 
   return {
