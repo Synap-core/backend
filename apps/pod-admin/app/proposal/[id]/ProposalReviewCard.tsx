@@ -99,6 +99,7 @@ import { DocumentChanges } from "../../_lib/object/content/document-changes";
 import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
+import { ChangeFold, LiveObject, type LiveObjectRef } from "./LiveObject";
 import {
   decidedLineOf,
   frameStateOf,
@@ -1385,10 +1386,18 @@ export function ProposalReviewBody({
     (p as { reviewedAt?: string | Date | null }).reviewedAt ??
     (p as { updatedAt?: string | Date | null }).updatedAt ??
     null;
+  /* Approved and landed, the request IS the document now (founder, 30 Nov
+     2026): drawn live, as its own page draws it, its change folded under
+     it. Pending, rejected or set aside, the request stays as it was asked. */
+  const live: LiveObjectRef | null =
+    decided?.mark === "approved" && landedDocument
+      ? { kind: "document", id: landedDocument }
+      : null;
   /* The one object, framed: its door sits on the frame while it is to
      decide (once applied, the decided line carries it). */
-  const inFrame = (node: ReactNode) =>
-    docLayer ? (
+  const inFrame = (node: ReactNode) => {
+    if (!docLayer) return node;
+    const framed = (
       <ProposedFrame
         state={frame}
         layer={docLayer}
@@ -1403,9 +1412,16 @@ export function ProposalReviewBody({
       >
         {node}
       </ProposedFrame>
-    ) : (
-      node
     );
+    return live ? (
+      <>
+        <LiveObject object={live} />
+        <ChangeFold>{framed}</ChangeFold>
+      </>
+    ) : (
+      framed
+    );
+  };
 
   /* A single create's twins sit under its own card; a graph item's sit inside
      that item's card, with its choice. */
@@ -1668,9 +1684,6 @@ export function ProposalReviewBody({
                         media={recordMedia}
                         mediaAlt={recordMediaAlt}
                         inline={singleObject}
-                        landedDocumentId={
-                          record === docText ? landedDocument : null
-                        }
                       >
                         {twinsUnderCard && (
                           <div className="border-t border-foreground/[0.06] pt-3">
