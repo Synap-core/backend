@@ -631,7 +631,7 @@ describe("buildSpaceBrief", () => {
   });
 });
 
-describe("the PROTECTED block — purpose, always skill refs, rule keys", () => {
+describe("the PROTECTED block — purpose, persona, always skill refs, rule keys", () => {
   // The defect (audit 56cda355, 2026-12-01): the IS prepends a space's
   // `always` skills from THIS fitted brief, and `fitBrief`'s tail deleted the
   // whole `skills` list before any kind name — so Content OS's
@@ -674,8 +674,9 @@ describe("the PROTECTED block — purpose, always skill refs, rule keys", () => 
     manyKinds(12, 20);
     const brief = await build(contentOsShaped());
     expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
-    // The protected block, value for value.
+    // The protected block, value for value (persona clipped at 240 + "…").
     expect(brief.purpose).toBe(prose(240));
+    expect(brief.persona).toBe(`${prose(239, "f")}…`);
     expect(brief.rules).toEqual(["rule-key-0", "rule-key-1", "rule-key-2"]);
     expect(brief.skills).toContainEqual(ALWAYS);
     // The documented order: ladder rungs, then kind prose, then the skills'
@@ -685,10 +686,13 @@ describe("the PROTECTED block — purpose, always skill refs, rule keys", () => 
       expect(t, name).toContain(name);
       return t.indexOf(name);
     };
-    expect(at("persona")).toBeLessThan(at("keyKinds.description"));
+    expect(at("playbooks.items")).toBeLessThan(at("keyKinds.description:60"));
+    expect(at("keyKinds.description:60")).toBeLessThan(
+      at("keyKinds.description")
+    );
     expect(at("keyKinds.description")).toBeLessThan(at("skills.when"));
-    expect(t).not.toContain("rules");
-    expect(t).not.toContain("skills");
+    for (const kept of ["rules", "persona", "skills", "purpose"])
+      expect(t).not.toContain(kept);
   });
 
   it("(b) an always and an on-demand skill: only the always ref is protected", async () => {
@@ -726,14 +730,15 @@ describe("the PROTECTED block — purpose, always skill refs, rule keys", () => 
     manyKinds(12, 60);
     const brief = await build(
       contentOsShaped({
-        rules: Array.from({ length: 8 }, (_, i) => ({
+        rules: Array.from({ length: BRIEF_RULE_KEY_CAP }, (_, i) => ({
           key: `rule-key-${i}-${prose(30, "r")}`,
         })),
       })
     );
     expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
     expect(brief.purpose).toBe(prose(240));
-    expect(brief.rules).toHaveLength(8);
+    expect(brief.persona).toBe(`${prose(239, "f")}…`);
+    expect(brief.rules).toHaveLength(BRIEF_RULE_KEY_CAP);
     expect(brief.skills).toEqual([ALWAYS]);
     // Non-vacuity: the tail ran to its final step (only it pushes this).
     expect(brief.trimmed).toContain("keyKinds.items");
@@ -771,6 +776,8 @@ describe("the PROTECTED block — purpose, always skill refs, rule keys", () => 
       )
     );
     expect(brief.rules).toHaveLength(BRIEF_RULE_KEY_CAP);
+    // The "+k more": every declared key is counted.
+    expect(brief.rulesTotal).toBe(1 + BRIEF_RULE_KEY_CAP + 4);
     expect(brief.rules).not.toContain(longRef);
     expect(
       (brief.rules ?? []).every((k) => k.length <= BRIEF_REF_CHAR_CAP)
@@ -778,8 +785,9 @@ describe("the PROTECTED block — purpose, always skill refs, rule keys", () => 
     // Never silent: the bound names what it dropped.
     expect(brief.trimmed).toContain("skills.always.bounded");
     expect(brief.trimmed).toContain("rules.bounded");
-    // Worst case at every cap (purpose 240, 4 refs of 64, 8 keys of 64,
-    // kinds with 60-char slugs) still fits the budget.
+    // Worst case at every cap (purpose 240, persona 240, 4 refs and 6 keys
+    // near the 48-char cap, kinds with 64-char slugs) still fits the budget.
+    expect(brief.persona).toBe(`${prose(239, "f")}…`);
     expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
   });
 });

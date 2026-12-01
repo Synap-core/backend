@@ -65,16 +65,21 @@ export const BRIEF_PLAYBOOK_CAP = 8;
  * `space-brief.templates.test.ts` asserts all 26 briefed templates fit:
  * Brand Library 2024 B (sheds starters, blind spots, collect prose; keeps
  * purpose, persona, anchors, rule keys, every kind's prose), CRM 1789 B,
- * largest content-studio 2030 B.
+ * largest content-studio 2030 B. Since 2026-12-01 the PROTECTED BLOCK below
+ * (purpose, persona, `always` skill refs, rule keys) is never shed, so the
+ * same test also prints each protected element's bytes for Content OS, CRM
+ * and Brand Library (`[space-brief parts]`): the budget stays visible.
  */
 export const BRIEF_BUDGET_BYTES = 2048;
 
 /**
  * THE PROTECTED BLOCK — what `fitBrief` never sheds, whatever the budget:
- *   - `purpose` (clipped to `BRIEF_PROSE_CAP` characters, never removed);
+ *   - `purpose` and `persona` (what the space is for, and for whom / in which
+ *     voice), each clipped to `BRIEF_PROSE_CAP` (240) characters with "…",
+ *     never removed;
  *   - the `always` skill refs, as `{ slug, mode }` (their `when` and every
  *     `on-demand` ref are shed like any other section);
- *   - the rule KEYS (`rules`).
+ *   - the rule KEYS (`rules`; `rulesTotal` says how many exist when capped).
  * WHY (audit 56cda355, 2026-12-01): the intelligence service prepends a
  * space's `always` skills from THIS fitted brief (`dynamic-skill-loader.ts`
  * reads `orient(...).brief.skills`), so a shed `skills` meant Content OS's
@@ -83,16 +88,21 @@ export const BRIEF_BUDGET_BYTES = 2048;
  * `list_profiles`.
  *
  * Bounded so it cannot outgrow the budget on its own: at most
- * `BRIEF_ALWAYS_SKILL_CAP` always refs and `BRIEF_RULE_KEY_CAP` rule keys,
- * each at most `BRIEF_REF_CHAR_CAP` characters. A ref over the length cap is
- * DROPPED, never clipped (a clipped slug names no skill). Worst case, ASCII:
- * purpose ~253 B + skills ~380 B + rules ~550 B ≈ 1.2 KB, leaving ~850 B for
- * the id, the name, `more`, `trimmed` and one kind. Anything the bound drops
- * is named in `trimmed` and logged at warn (ids and counts only).
+ * `BRIEF_ALWAYS_SKILL_CAP` (4) always refs and `BRIEF_RULE_KEY_CAP` (6) rule
+ * keys, each at most `BRIEF_REF_CHAR_CAP` (48) characters. A ref over the
+ * length cap is DROPPED, never clipped (a clipped slug names no skill).
+ * Worst case, ASCII: purpose ~253 B + persona ~253 B + skills ~320 B + rules
+ * ~330 B ≈ 1.16 KB, leaving ~880 B for the id, the name, `more`, `trimmed`,
+ * the root anchor and at least one kind. Anything the bound drops is named
+ * in `trimmed` and logged at warn (ids and counts only).
+ *
+ * Shed order (what goes, first to last): the `TRIM_LADDER` rungs below, then
+ * the tail of `fitBrief`: each kind's prose, `skills.when`, `skills.onDemand`,
+ * then kind names from the end (their total kept). Nothing removes the block.
  */
 export const BRIEF_ALWAYS_SKILL_CAP = 4;
-export const BRIEF_RULE_KEY_CAP = 8;
-export const BRIEF_REF_CHAR_CAP = 64;
+export const BRIEF_RULE_KEY_CAP = 6;
+export const BRIEF_REF_CHAR_CAP = 48;
 
 const logger = createLogger({ module: "space-brief" });
 
@@ -122,7 +132,10 @@ export interface BuiltSpaceBrief {
   name: string;
   /** `resolveSpacePurpose` — the ONE ladder every door uses. */
   purpose?: string;
-  /** `onboarding.framing` — the voice/expertise to adopt here. */
+  /**
+   * `onboarding.framing` — the voice/expertise to adopt here. Protected:
+   * never shed to fit (clipped to `BRIEF_PROSE_CAP`).
+   */
   persona?: string;
   /**
    * What to read first. `root` = THE entity this space is about (its id once
@@ -137,6 +150,8 @@ export interface BuiltSpaceBrief {
    * Protected: never shed to fit (bounded by `BRIEF_RULE_KEY_CAP`).
    */
   rules?: string[];
+  /** Present only when `rules` was capped: how many rule keys exist. */
+  rulesTotal?: number;
   /**
    * Skills this space declares. An `always` one is already prepended to a
    * session started here; the list is how the agent knows the rest. The
@@ -393,7 +408,7 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
     },
   ],
   ["keyKinds.description:60", (b) => shortenKindDescriptions(b, 60)],
-  ["persona", (b) => !!b.persona && (delete b.persona, true)],
+  // `persona` is NOT a rung since 2026-12-01: it is in the PROTECTED BLOCK.
   // `skills` is deliberately NOT a rung: see `fitBrief`'s tail, where its
   // shed-able half (`when`, then the on-demand refs) goes after every kind
   // description and before any kind name. Its `always` refs never go.
@@ -401,15 +416,18 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
 
 /**
  * Bound the PROTECTED BLOCK so it cannot outgrow the budget by itself (caps
- * on `BRIEF_ALWAYS_SKILL_CAP`). Runs on every brief, before any shedding: a
- * dropped ref is named in `trimmed` and logged at warn with ids and counts.
+ * on `BRIEF_ALWAYS_SKILL_CAP`; purpose and persona to `BRIEF_PROSE_CAP`,
+ * which `buildSpaceBrief` already applies). Runs on every brief, before any
+ * shedding: a dropped ref is named in `trimmed` and logged at warn with ids
+ * and counts.
  */
 function boundProtectedBlock(b: BuiltSpaceBrief, trimmed: string[]): void {
-  const purpose = line(b.purpose, BRIEF_PROSE_CAP);
-  if (b.purpose !== undefined && purpose !== b.purpose) {
-    if (purpose) b.purpose = purpose;
-    else delete b.purpose;
-    trimmed.push(`purpose:${BRIEF_PROSE_CAP}`);
+  for (const key of ["purpose", "persona"] as const) {
+    const clipped = line(b[key], BRIEF_PROSE_CAP);
+    if (b[key] === undefined || clipped === b[key]) continue;
+    if (clipped) b[key] = clipped;
+    else delete b[key];
+    trimmed.push(`${key}:${BRIEF_PROSE_CAP}`);
   }
   const fits = (ref: string) => ref.length <= BRIEF_REF_CHAR_CAP;
   let droppedSkills = 0;
@@ -435,6 +453,7 @@ function boundProtectedBlock(b: BuiltSpaceBrief, trimmed: string[]): void {
     const kept = b.rules.filter(fits).slice(0, BRIEF_RULE_KEY_CAP);
     droppedRules = b.rules.length - kept.length;
     if (droppedRules) {
+      b.rulesTotal = b.rules.length;
       if (kept.length) b.rules = kept;
       else delete b.rules;
       trimmed.push("rules.bounded");
@@ -450,9 +469,9 @@ function boundProtectedBlock(b: BuiltSpaceBrief, trimmed: string[]): void {
 
 /**
  * Shed sections until the brief fits; the last resort drops list tails.
- * The PROTECTED BLOCK (purpose, `always` skill refs, rule keys) is bounded
- * first and then never touched: neither the ladder nor the tail below has a
- * step that removes it.
+ * The PROTECTED BLOCK (purpose, persona, `always` skill refs, rule keys) is
+ * bounded first and then never touched: neither the ladder nor the tail
+ * below has a step that removes it.
  */
 export function fitBrief(
   brief: BuiltSpaceBrief,

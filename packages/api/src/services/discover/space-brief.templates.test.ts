@@ -176,6 +176,33 @@ describe("built brief — measured from the real templates", () => {
       const brief = await build(t);
       const bytes = briefBytes(brief);
       report[t.slug] = bytes;
+      if (["content-os", "crm", "brand-library"].includes(t.slug)) {
+        // The budget made visible: bytes of each protected element, the
+        // root anchor and the kind NAMES, as serialized.
+        const kinds = Array.isArray(brief.keyKinds) ? brief.keyKinds : [];
+        const parts = {
+          purpose: brief.purpose,
+          persona: brief.persona,
+          alwaysSkills: (brief.skills ?? []).filter((s) => s.mode === "always"),
+          ruleKeys: brief.rules,
+          rootAnchor: brief.anchors?.root,
+          kindNames: kinds.map((k) => k.slug),
+          skillsAll: brief.skills,
+          trimmed: brief.trimmed,
+        };
+        console.info(
+          `[space-brief parts] ${t.slug} total=${bytes}`,
+          JSON.stringify(
+            Object.fromEntries(
+              Object.entries(parts).map(([k, v]) => [
+                k,
+                v === undefined ? 0 : briefBytes(v),
+              ])
+            )
+          ),
+          JSON.stringify(brief.trimmed ?? [])
+        );
+      }
       expect(bytes, t.slug).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
       expect(brief.purpose, `${t.slug}: purpose`).toBeDefined();
       if (typeof t.onboarding?.framing === "string")
