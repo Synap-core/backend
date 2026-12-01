@@ -65,6 +65,7 @@ import {
   tools,
   focusSessions,
   playbookRuns,
+  sessionStageRuns,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { cancelRun } from "../cancel-run.js";
@@ -144,6 +145,7 @@ describe("cancelRun", () => {
       tools,
       focusSessions,
       playbookRuns,
+      sessionStageRuns,
       lifecycleTransitionOutbox,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));

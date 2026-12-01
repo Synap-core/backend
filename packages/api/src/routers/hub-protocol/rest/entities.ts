@@ -102,7 +102,6 @@ import {
   UpdateEntityRequestSchema,
   UpdateEntityResponseSchema,
   LifecycleConflictResponseSchema,
-  WireEntitySchema,
   WireEntityDetailSchema,
   WireListedEntitySchema,
   type WireListedEntity,
