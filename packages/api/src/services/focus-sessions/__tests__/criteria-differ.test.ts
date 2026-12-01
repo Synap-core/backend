@@ -13,8 +13,12 @@
  * `governance-seams.pglite.test.ts` ("a criteria change is filed alone").
  */
 import { describe, it, expect } from "vitest";
-import type { SessionCriterion } from "@synap/playbooks";
-import { sessionCriteriaSchema } from "../../../schemas/session-criteria.js";
+import {
+  MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
+  type SessionCriterion,
+} from "@synap/playbooks";
+import { storedSessionCriteriaSchema } from "../../../schemas/session-criteria.js";
 import { criteriaDiffer, criteriaSplitMessage } from "../update-session.js";
 
 /** As `collectPlaybookCriteria` stores it: no `evidenceKey`. */
@@ -33,9 +37,9 @@ const STORED = [
   },
 ];
 
-/** What the door compares: the agent's list after the write schema. */
+/** What the door compares: the agent's list after the whole-list schema. */
 const parsed = (list: unknown) =>
-  sessionCriteriaSchema.parse(list) as SessionCriterion[];
+  storedSessionCriteriaSchema.parse(list) as SessionCriterion[];
 
 describe("criteriaDiffer", () => {
   it("an echo of a playbook-copied list is NOT a change", () => {
@@ -45,6 +49,27 @@ describe("criteriaDiffer", () => {
       "typecheck"
     );
     expect(criteriaDiffer(STORED, echo)).toBe(false);
+  });
+
+  it("an echo of a playbook-copied list LONGER than a declared list may be is NOT a change", () => {
+    // A playbook's criteria do not use up the session's own: the whole stored
+    // list may exceed MAX_SESSION_CRITERIA (up to MAX_STORED_SESSION_CRITERIA).
+    const long = [
+      ...STORED,
+      ...Array.from({ length: MAX_SESSION_CRITERIA }, (_, i) => ({
+        key: `step-${i}`,
+        statement: `Step ${i} is done`,
+        check: { kind: "human" },
+        stageKey: "build",
+      })),
+    ];
+    expect(long.length).toBeGreaterThan(MAX_SESSION_CRITERIA);
+    expect(long.length).toBeLessThanOrEqual(MAX_STORED_SESSION_CRITERIA);
+    const echo = parsed(JSON.parse(JSON.stringify([...long].reverse())));
+    expect(echo.find((c) => c.key === "typecheck")?.check.evidenceKey).toBe(
+      "typecheck"
+    );
+    expect(criteriaDiffer(long, echo)).toBe(false);
   });
 
   it("a changed statement IS a change", () => {

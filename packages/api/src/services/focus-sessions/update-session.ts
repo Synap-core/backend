@@ -2227,8 +2227,9 @@ export function describeRetireOutput(
  * would drop makes any clean rewrite a change, which is the fail-closed side.
  *
  * ECHO: both sides are compared in the form the write schema stores
- * (`sessionCriteriaSchema`: a statement trimmed, an evidence check's key
- * filled). A playbook-born session's list was copied by the tolerant reader
+ * (`storedSessionCriteriaSchema`, the WHOLE list's schema: a statement
+ * trimmed, an evidence check's key filled). A playbook-born session's list
+ * can hold more than a declared list may, and was copied by the tolerant reader
  * (`collectPlaybookCriteria`), never through that schema, so an agent re-sending
  * it unchanged read as a change and filed a CRITERIA_CHANGE for nothing. A side
  * the strict schema refuses is compared RAW: still the fail-closed side.
@@ -2239,7 +2240,7 @@ export function criteriaDiffer(
 ): boolean {
   if (!Array.isArray(stored)) return true;
   const canonical = (list: readonly unknown[]): readonly unknown[] => {
-    const parsed = sessionCriteriaSchema.safeParse(list);
+    const parsed = storedSessionCriteriaSchema.safeParse(list);
     return parsed.success ? parsed.data : list;
   };
   const byKey = (list: readonly unknown[]) =>
