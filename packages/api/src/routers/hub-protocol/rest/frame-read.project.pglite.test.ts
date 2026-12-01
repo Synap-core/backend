@@ -251,8 +251,8 @@ beforeAll(async () => {
   ] as const) {
     await q(
       `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type, created_at)
-       values ($1,'project',$2,'workspace',$1,'uses', now() - $3::interval)`,
-      [ws, P, age]
+       values ($1,'project',$2,'workspace',$4,'uses', now() - $3::interval)`,
+      [ws, P, age, ws]
     );
   }
   await q(

@@ -312,8 +312,8 @@ describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
     ] as const) {
       await q(
         `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type, created_at)
-         values ($1,'project',$2,'workspace',$1,'uses', now() - $3::interval)`,
-        [ws, MAP, age]
+         values ($1,'project',$2,'workspace',$4,'uses', now() - $3::interval)`,
+        [ws, MAP, age, ws]
       );
     }
     const result = await resolveSurfaceContext({
