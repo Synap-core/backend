@@ -868,7 +868,9 @@ export function culpritComment({ record, culprit, revertable }) {
     at(culprit.namedAt) + GRACE_MINUTES * 60_000
   ).toISOString();
   return [
-    `### This PR's merge made main red`,
+    revertable
+      ? `### This PR's merge made main red`
+      : `### This PR's merge is a suspect for main's red`,
     "",
     `Main's post-merge run ${record.runUrl} of \`${short(record.redSha)}\` is red. The culprit finder (scripts/ci/culprit-finder.mjs) names this PR's merge \`${short(culprit.sha)}\`, confidence **${culprit.confidence}**, for:`,
     "",

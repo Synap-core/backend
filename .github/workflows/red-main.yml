@@ -77,8 +77,12 @@ jobs:
       # the record check run on the red commit
       checks: write
       # the comment on the culprit PR
+      # A comment on a PULL REQUEST (POST issues/<n>/comments) needs
+      # pull-requests: write; with issues: write alone GitHub answered 403
+      # "Resource not accessible by integration" (post job 142082385800,
+      # #1466): no culprit comment ever landed before 1 Dec 2026.
       issues: write
-      pull-requests: read
+      pull-requests: write
     outputs:
       bisect: ${{ steps.name.outputs.bisect }}
       plan: ${{ steps.name.outputs.plan }}
@@ -221,8 +225,9 @@ jobs:
     permissions:
       contents: read
       checks: write
+      # the comment on the culprit PR (pull-requests: write, see the name job)
       issues: write
-      pull-requests: read
+      pull-requests: write
     steps:
       # The DEFAULT branch's finder, never the bisect job's copy.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -263,9 +268,10 @@ jobs:
       contents: read
       actions: read
       checks: read
-      # the once-only "held" / "reverted" notes on the culprit PR
+      # the once-only "held" / "reverted" notes on the culprit PR (a PR
+      # comment needs pull-requests: write, see the name job)
       issues: write
-      pull-requests: read
+      pull-requests: write
     env:
       REVERT_CONFIGURED: ${{ secrets.SYNAP_MERGE_BOT_APP_ID != '' && secrets.SYNAP_MERGE_BOT_KEY != '' }}
     steps:

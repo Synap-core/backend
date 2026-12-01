@@ -1862,6 +1862,17 @@ describe("the wire and the workflow", () => {
     }
   });
 
+  it("every job that comments on a culprit PR holds pull-requests: write (issues: write alone is a 403 on a PR: no culprit comment ever landed before 1 Dec 2026)", () => {
+    const commenters = ["name", "post", "sweep"];
+    for (const name of commenters) {
+      const body = job(name);
+      expect(body, name).toMatch(
+        new RegExp(`node scripts/ci/culprit-finder\\.mjs ${name}\\b`)
+      ); // non-vacuity: the job really runs the commenting mode
+      expect(body, name).toMatch(/\n {6}pull-requests: write\n/);
+    }
+  });
+
   it("the merge bot app's secrets: only in jobs of environment ci-bots; the probe job holds no token and no pod secret", () => {
     const jobs = [...jobsText.matchAll(/\n {2}([a-z-]+):\n/g)].map((m) => m[1]);
     expect(jobs).toEqual(["name", "rerun", "bisect", "post", "sweep"]); // non-vacuity: every job is looked at
