@@ -29,15 +29,13 @@ vi.mock("../../(admin)/review/_lib/review-rows", async (importOriginal) => ({
   ],
 }));
 
-/* next/dynamic needs the Next runtime: draw the real markdown view directly. */
-vi.mock("../../_lib/object/content/content-block", async () => {
+/* next/dynamic needs the Next runtime: its one use here (content-block's
+   markdown view) draws the real markdown view directly, so the real content
+   renderer (the one a document's own page uses) is what is drawn. */
+vi.mock("next/dynamic", async () => {
   const { default: MarkdownView } =
     await import("../../_lib/object/content/markdown-view");
-  return {
-    ContentBody: ({ prepared }: { prepared: { text: string } }) => (
-      <MarkdownView source={prepared.text} />
-    ),
-  };
+  return { default: () => MarkdownView };
 });
 
 const { state, presses, approveCalls, revertCalls, docQueries, ids } =
@@ -870,11 +868,18 @@ describe("a decided Create document: the document as it is, one line", () => {
     expect(text(line)).toContain("5m ago");
     expect(presses.has("undo")).toBe(true);
     expect(line).toContain(`href="/open/document/${ids.NEW}"`);
-    // The document as it is now (a live read), with no outline left.
-    expect(html).toContain('data-proposed-frame="applied"');
-    expect(html).toContain('data-landed-document="live"');
-    expect(text(html)).toContain("Body as it is now.");
-    expect(text(html)).not.toContain("Body as approved.");
+    // The document as it is now (a live read), what was approved folded
+    // under it, with no outline left.
+    const live = html.slice(
+      html.indexOf("data-live-object"),
+      html.indexOf("data-what-changed")
+    );
+    expect(html.indexOf("data-live-object")).toBeGreaterThan(-1);
+    expect(text(live)).toContain("Body as it is now.");
+    expect(text(live)).not.toContain("Body as approved.");
+    const fold = html.slice(html.indexOf("data-what-changed"));
+    expect(fold).toContain('data-proposed-frame="applied"');
+    expect(text(fold)).toContain("Body as approved.");
     // The old outcome block is not drawn a second time.
     expect(text(html)).not.toContain("it’s now in your pod");
   });
@@ -902,7 +907,7 @@ describe("a decided Create document: the document as it is, one line", () => {
     expect(line).toContain("Approved by Ada Lovelace");
   });
 
-  it("a document that cannot be read now shows what was approved, and says why", () => {
+  it("a document that cannot be read now is said so in one line, what was approved folded", () => {
     state.proposal = decidedCreate("approved");
     state.document = () => ({
       data: undefined,
@@ -910,9 +915,13 @@ describe("a decided Create document: the document as it is, one line", () => {
       error: { data: { code: "NOT_FOUND" } },
     });
     const html = render();
-    expect(html).toContain('data-landed-document="hidden"');
-    expect(text(html)).toContain("You can’t open this document now");
-    expect(text(html)).toContain("Body as approved.");
+    expect(html).toContain('data-live-object="hidden"');
+    expect(text(html)).toContain(
+      "You can’t open this document, so it isn’t shown here."
+    );
+    expect(text(html.slice(html.indexOf("data-what-changed")))).toContain(
+      "Body as approved."
+    );
   });
 
   it("rejected: the request stays as it was asked, set aside, with no Undo", () => {
@@ -1101,5 +1110,168 @@ describe("a rule or skill edit, drawn as its text in the proposed frame (slice 1
       "Rejected by you"
     );
     expect(headingOf(html)).not.toBe("ui-start");
+  });
+});
+
+/* ── Wave 7 slice 2: a decided request IS the object it landed on ─────────────
+   Founder, 30 Nov 2026: "when I approved, we should switch into the real
+   entity", with "a link to the current entity after that". Approved and
+   landed, the page draws the document LIVE through the renderer its own page
+   uses (an HTML page with its reads answered by the frame read door), the
+   decided line on top, the change folded under it. */
+
+/** What landed: the document the request updated. */
+const landedDoc = [
+  {
+    id: ids.DOC,
+    kind: "document",
+    name: "Lean report",
+    role: "updated",
+    next: null,
+  },
+];
+
+/** The fold's opening tag, and everything from it on. */
+const foldTag = (html: string) =>
+  html.match(/<details\b[^>]*data-what-changed[^>]*>/)?.[0] ?? "";
+const foldOf = (html: string) => html.slice(html.indexOf("data-what-changed"));
+/** The live object: from its mark to the fold. */
+const liveOf = (html: string) =>
+  html.slice(
+    html.indexOf("data-live-object"),
+    html.indexOf("data-what-changed")
+  );
+
+describe("a decided request whose change landed: the object itself, live", () => {
+  it("approved HTML update: the page runs with its read door, decided line on top, the change folded", () => {
+    state.proposal = {
+      ...documentUpdate("approved", { stamped: true }),
+      approverName: "Grace Hopper",
+      reviewedAt: new Date(),
+      landed: landedDoc,
+    };
+    state.document = liveDocument("html", PAGE_AFTER);
+    const html = render();
+    // The live page: one frame, sandboxed, its reads answered as the document.
+    const live = liveOf(html);
+    expect(html.indexOf("data-live-object")).toBeGreaterThan(-1);
+    expect(iframes(live)).toHaveLength(1);
+    expect(iframes(live)[0]).toContain('sandbox="allow-scripts"');
+    expect(iframes(live)[0]).not.toContain("allow-same-origin");
+    expect(iframes(live)[0]).toContain(
+      `data-frame-reads="document:${ids.DOC}"`
+    );
+    expect(live).toContain("NEW-HEADLINE");
+    // No "reads nothing until approved" anywhere: it was approved.
+    expect(text(html)).not.toContain("until approved");
+    // The decided line leads, carrying the one door to the document.
+    const lineAt = html.indexOf("data-decided-line");
+    expect(lineAt).toBeGreaterThan(-1);
+    expect(lineAt).toBeLessThan(html.indexOf("data-live-object"));
+    const line = html.slice(lineAt, html.indexOf("data-live-object"));
+    expect(text(line)).toContain("Approved by you");
+    expect(line).toContain(`href="/open/document/${ids.DOC}"`);
+    expect(html.match(/href="\/open\/document\//g)).toHaveLength(1);
+    // What changed: closed by default, holding the pages as they were asked.
+    expect(foldTag(html)).not.toBe("");
+    expect(foldTag(html)).not.toMatch(/\sopen/);
+    const fold = foldOf(html);
+    expect(text(fold)).toContain("What changed");
+    expect(fold).toContain("data-html-update");
+    expect(text(fold)).toContain("Before | After");
+    expect(text(fold)).toContain("The change as it was asked.");
+    // A preview in the fold still reads nothing.
+    expect(iframes(fold).length).toBeGreaterThan(0);
+    for (const f of iframes(fold)) {
+      expect(f).toContain('data-frame-reads="none"');
+    }
+  });
+
+  it("pending HTML update: still the proposed frame and the no-read preview", () => {
+    state.proposal = documentUpdate("pending");
+    state.document = liveDocument("html", PAGE_BEFORE);
+    const html = render();
+    expect(html).not.toContain("data-live-object");
+    expect(html).not.toContain("data-what-changed");
+    expect(html).toContain('data-proposed-frame="proposed"');
+    expect(text(html)).toContain(
+      "Preview. It reads nothing from your pod until approved."
+    );
+    expect(iframes(html).length).toBeGreaterThan(0);
+    for (const f of iframes(html)) {
+      expect(f).toContain('data-frame-reads="none"');
+    }
+  });
+
+  it("approved Markdown update: the live document, decided line, the change folded", () => {
+    state.proposal = { ...markdownEdit("approved"), landed: landedDoc };
+    state.document = liveDocument(
+      "markdown",
+      GUIDE.replace(REGION.before, REGION.after)
+    );
+    const html = render();
+    const live = liveOf(html);
+    expect(live.startsWith('data-live-object="content"')).toBe(true);
+    // The whole document as it reads now, drawn as the document.
+    expect(text(live)).toContain("Onboarding guide");
+    expect(text(live)).toContain("Invite your team from Settings and Members.");
+    expect(text(live)).toContain("LAST-PARAGRAPH");
+    expect(live).not.toContain("<ins");
+    expect(iframes(live)).toHaveLength(0);
+    expect(html.indexOf("data-decided-line")).toBeLessThan(
+      html.indexOf("data-live-object")
+    );
+    expect(foldTag(html)).not.toMatch(/\sopen/);
+    const fold = foldOf(html);
+    expect(fold).toContain("data-document-inline");
+    expect(fold).toMatch(/<ins[^>]*>.*Members/);
+  });
+
+  it("a viewer who cannot read it: the decided line and one sentence, no frame", () => {
+    state.proposal = {
+      ...documentUpdate("approved", { stamped: true }),
+      approverName: "Grace Hopper",
+      reviewedAt: new Date(),
+      landed: landedDoc,
+    };
+    state.document = () => ({
+      data: undefined,
+      isLoading: false,
+      error: { data: { code: "FORBIDDEN" } },
+    });
+    const html = render();
+    expect(html).toContain("data-decided-line");
+    expect(html).toContain('data-live-object="hidden"');
+    const live = liveOf(html);
+    expect(text(live)).toContain(
+      "You can’t open this document, so it isn’t shown here."
+    );
+    expect(iframes(live)).toHaveLength(0);
+    expect(html).not.toContain(`data-frame-reads="document:`);
+    expect(text(html)).not.toContain("Nothing written here yet.");
+  });
+
+  it("a failed read of the live document says so, with Retry", () => {
+    state.proposal = { ...markdownEdit("approved"), landed: landedDoc };
+    state.document = () => ({
+      data: undefined,
+      isLoading: false,
+      error: new Error("boom"),
+    });
+    const html = render();
+    expect(text(liveOf(html))).toContain("The content couldn’t be loaded.");
+    expect(presses.has("Retry")).toBe(true);
+    expect(html).not.toContain("boom");
+  });
+
+  it("rejected: unchanged, the request as it was asked, nothing live", () => {
+    state.proposal = { ...decidedCreate("rejected"), landed: [] };
+    state.document = liveDocument("markdown", "# Note\n\nBody as it is now.");
+    const html = render();
+    expect(html).not.toContain("data-live-object");
+    expect(html).not.toContain("data-what-changed");
+    expect(html).toContain('data-proposed-frame="set-aside"');
+    expect(text(html)).toContain("Body as approved.");
+    expect(text(html)).not.toContain("Body as it is now.");
   });
 });

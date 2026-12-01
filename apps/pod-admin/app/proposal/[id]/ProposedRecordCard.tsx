@@ -21,7 +21,7 @@ import { MediaView } from "../../_lib/media/media-view";
 import { TextDiff } from "../../_lib/object/content/document-changes";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { HtmlPagePreview } from "../../_lib/object/content/html-preview";
-import { LandedDocument, ProposedDocumentBody } from "./ProposedDocumentBody";
+import { ProposedDocumentBody } from "./ProposedDocumentBody";
 import { proposalPageT } from "./copy";
 import { textIsObject } from "./document-layer-model";
 import type { PartEdge } from "./composite-parts-model";
@@ -277,14 +277,8 @@ export function ProposedRecordCard({
   media,
   mediaAlt,
   inline = false,
-  landedDocumentId = null,
   children,
 }: {
-  /**
-   * The document this create made, once it applied: its body is then read
-   * as it is NOW (`LandedDocument`), not as it was proposed.
-   */
-  landedDocumentId?: string | null;
   record: ProposedRecord;
   /**
    * The record IS the proposal's one object: drawn on the page's own surface,
@@ -317,11 +311,7 @@ export function ProposedRecordCard({
         <TextDiff change={record.bodyChange} />
       </div>
     ) : record.body !== undefined ? (
-      landedDocumentId ? (
-        <LandedDocument documentId={landedDocumentId} approved={record.body} />
-      ) : (
-        <ProposedDocumentBody content={record.body} defaultOpen={textLeads} />
-      )
+      <ProposedDocumentBody content={record.body} defaultOpen={textLeads} />
     ) : null;
 
   return (

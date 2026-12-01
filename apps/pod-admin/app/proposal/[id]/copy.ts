@@ -160,10 +160,6 @@ export const en = {
     "The document couldn’t be read, so only the parts this request changes are shown.",
   "doc.driftedRegion":
     "This part no longer reads as it did when it was asked, so it is shown on its own.",
-  "doc.landedHidden":
-    "You can’t open this document now, so this is what was approved.",
-  "doc.landedUnreadable":
-    "The document couldn’t be read as it is now, so this is what was approved.",
   // The one line a decided document request shows (design §3.4).
   "decided.approvedByYou": "Approved by you",
   "decided.approvedBy": "Approved by {who}",
@@ -176,6 +172,12 @@ export const en = {
   "decided.undoConfirm":
     "Undo this change? What it changed goes back to how it was.",
   "decided.undoKeep": "Keep it",
+  // Once it applied, the request is the object it landed on, live; the
+  // change folds under it (founder, 30 Nov 2026, `LiveObject.tsx`).
+  "live.title": "As it is now",
+  "live.hidden": "You can’t open this document, so it isn’t shown here.",
+  "live.changed": "What changed",
+  "live.previewNote": "The change as it was asked. It reads none of your data.",
   "doc.showLess": "Show less",
   "doc.readWhole": "Read the whole document",
   "doc.truncated":
@@ -348,10 +350,6 @@ export const fr: Catalog<typeof en> = {
     "Le document n’a pas pu être lu : seules les parties que cette demande modifie sont affichées.",
   "doc.driftedRegion":
     "Cette partie a changé depuis la demande : elle est affichée à part.",
-  "doc.landedHidden":
-    "Vous ne pouvez pas ouvrir ce document maintenant : voici ce qui a été approuvé.",
-  "doc.landedUnreadable":
-    "Le document n’a pas pu être lu tel qu’il est maintenant : voici ce qui a été approuvé.",
   "decided.approvedByYou": "Approuvé par vous",
   "decided.approvedBy": "Approuvé par {who}",
   "decided.approvedByRule": "Approuvé par une règle permanente",
@@ -363,6 +361,12 @@ export const fr: Catalog<typeof en> = {
   "decided.undoConfirm":
     "Annuler ce changement ? Ce qu’il a modifié revient à l’état d’avant.",
   "decided.undoKeep": "Le garder",
+  "live.title": "Tel qu’il est maintenant",
+  "live.hidden":
+    "Vous ne pouvez pas ouvrir ce document : il n’est pas affiché ici.",
+  "live.changed": "Ce qui a changé",
+  "live.previewNote":
+    "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",
   "doc.showLess": "Afficher moins",
   "doc.readWhole": "Lire tout le document",
   "doc.truncated":
