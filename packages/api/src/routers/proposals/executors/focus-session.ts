@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import {
   collectPlaybookCriteria,
+  criteriaOverflow,
   describeParamTypeError,
   mergeCriteria,
   readPlaybookParams,
@@ -91,7 +92,10 @@ import {
 import { resolveFilingStage } from "../../../services/tracks/tracks-service.js";
 import { paramOwedSlots } from "../../../services/focus-sessions/param-slots.js";
 import { z } from "zod";
-import { sessionCriteriaSchema } from "../../../schemas/session-criteria.js";
+import {
+  sessionCriteriaSchema,
+  storedSessionCriteriaSchema,
+} from "../../../schemas/session-criteria.js";
 import type { Hold } from "@synap-core/types/lifecycle";
 
 /**
@@ -268,12 +272,13 @@ export function registerFocusSessionExecutors(): void {
       const plainCriteria =
         typeof innerData.playbookId === "string"
           ? []
-          : mergeCriteria(
+          : mergeWithinCap(
               ownCriteria,
               await visibleTemplateCriteria(
                 innerData.templateId,
                 proposal.workspaceId
-              )
+              ),
+              criteriaRefusals
             );
       const insertProposedSession = async (
         database: typeof db,
@@ -532,6 +537,7 @@ export function registerFocusSessionExecutors(): void {
             userId,
             innerData,
             ownCriteria,
+            criteriaRefusals,
             startedByAgentId: proposal.agentUserId ?? null,
           })
         : claimed.rows;
@@ -1114,7 +1120,9 @@ export function registerFocusSessionExecutors(): void {
             ? parseProposedCriteria(
                 innerData.criteria,
                 sessionId,
-                criteriaRefusals
+                criteriaRefusals,
+                // An update sends the WHOLE stored list (its playbook's too).
+                storedSessionCriteriaSchema
               )
             : undefined;
         outputRefusals.push(...criteriaRefusals);
@@ -1526,10 +1534,13 @@ export function registerFocusSessionExecutors(): void {
 function parseProposedCriteria(
   raw: unknown,
   sessionId: string,
-  refusals: string[]
+  refusals: string[],
+  schema:
+    | typeof sessionCriteriaSchema
+    | typeof storedSessionCriteriaSchema = sessionCriteriaSchema
 ): SessionCriterion[] {
   if (raw === undefined) return [];
-  const parsed = sessionCriteriaSchema.safeParse(raw);
+  const parsed = schema.safeParse(raw);
   if (parsed.success) return parsed.data as SessionCriterion[];
   logger.warn(
     { sessionId, issues: parsed.error.issues },
@@ -1539,6 +1550,25 @@ function parseProposedCriteria(
     `The criteria were not changed: ${parsed.error.issues[0]?.message ?? "invalid criteria"}.`
   );
   return [];
+}
+
+/**
+ * A start's criteria once its playbook's join (`mergeCriteria`), within what a
+ * session stores. The start door refused an overflowing list when the
+ * proposal was filed; a playbook that grew in the queue makes the proposer's
+ * own criteria drop here, REPORTED on `refusals`, never cut by a reader.
+ */
+function mergeWithinCap(
+  own: SessionCriterion[],
+  fromPlaybook: SessionCriterion[],
+  refusals: string[]
+): SessionCriterion[] {
+  const overflow = criteriaOverflow(own, fromPlaybook);
+  if (!overflow) return mergeCriteria(own, fromPlaybook);
+  refusals.push(
+    `The session's own criteria were not applied, only its playbook's: ${overflow}`
+  );
+  return mergeCriteria([], fromPlaybook);
 }
 
 /**
@@ -1590,6 +1620,8 @@ async function instantiateApprovedPlaybook(args: {
   innerData: Record<string, unknown>;
   /** The proposer's own criteria (already parsed); the playbook's join after. */
   ownCriteria: SessionCriterion[];
+  /** Where an own list the playbook leaves no room for is reported. */
+  criteriaRefusals: string[];
   /** The proposing agent: it started the session (`startedByAgentPatch`). */
   startedByAgentId: string | null;
 }) {
@@ -1606,9 +1638,10 @@ async function instantiateApprovedPlaybook(args: {
   });
   const row = await instantiateSessionRow({
     id: args.sessionId,
-    criteria: mergeCriteria(
+    criteria: mergeWithinCap(
       args.ownCriteria,
-      collectPlaybookCriteria(playbook)
+      collectPlaybookCriteria(playbook),
+      args.criteriaRefusals
     ),
     correlationId: args.correlationId,
     playbookId: playbook.id,

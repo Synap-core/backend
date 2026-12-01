@@ -16,6 +16,7 @@ import {
   CRITERION_CHECK_KINDS,
   CRITERION_CHECK_MEANINGS,
   MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
   type CriterionAbout,
   type CriterionCheckKind,
   type CriterionCheckMeaning,
@@ -161,23 +162,39 @@ export const sessionCriterionSchema = z
       : c
   );
 
-/** A criteria list: at most `MAX_SESSION_CRITERIA`, keys unique. */
-export const sessionCriteriaSchema = z
-  .array(sessionCriterionSchema)
-  .max(MAX_SESSION_CRITERIA)
-  .superRefine((list, ctx) => {
-    const seen = new Set<string>();
-    list.forEach((c, index) => {
-      if (seen.has(c.key)) {
-        ctx.addIssue({
-          code: "custom",
-          message: `Duplicate criterion key "${c.key}" — keys are unique within a session`,
-          path: [index, "key"],
-        });
-      }
-      seen.add(c.key);
+/** A criteria list of at most `max`, keys unique. */
+const criteriaListSchema = (max: number) =>
+  z
+    .array(sessionCriterionSchema)
+    .max(max)
+    .superRefine((list, ctx) => {
+      const seen = new Set<string>();
+      list.forEach((c, index) => {
+        if (seen.has(c.key)) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Duplicate criterion key "${c.key}" — keys are unique within a session`,
+            path: [index, "key"],
+          });
+        }
+        seen.add(c.key);
+      });
     });
-  });
+
+/**
+ * ONE declared list: a playbook's, a stage's, or a session's own at its start
+ * — at most `MAX_SESSION_CRITERIA`.
+ */
+export const sessionCriteriaSchema = criteriaListSchema(MAX_SESSION_CRITERIA);
+
+/**
+ * A session's WHOLE stored list (its playbook's criteria plus its own), as an
+ * update writes it — at most `MAX_STORED_SESSION_CRITERIA`, so a playbook's
+ * built-in criteria never use up the session's own room.
+ */
+export const storedSessionCriteriaSchema = criteriaListSchema(
+  MAX_STORED_SESSION_CRITERIA
+);
 
 /**
  * Evidence an agent posts for `evidence`-checked criteria: one entry per

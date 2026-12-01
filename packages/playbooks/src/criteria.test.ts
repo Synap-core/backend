@@ -6,7 +6,10 @@
 import { describe, it, expect } from "vitest";
 import {
   collectPlaybookCriteria,
+  criteriaOverflow,
   MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
+  mergeCriteria,
   readCriteria,
   resolveStageGate,
 } from "./index.js";
@@ -42,12 +45,25 @@ describe("readCriteria", () => {
     expect(out[0]!.statement).toBe("Typecheck passes");
   });
 
-  it("truncates at MAX_SESSION_CRITERIA", () => {
-    const many = Array.from({ length: MAX_SESSION_CRITERIA + 3 }, (_, i) => ({
+  it("truncates at MAX_STORED_SESSION_CRITERIA, the largest list a door stores", () => {
+    const many = Array.from(
+      { length: MAX_STORED_SESSION_CRITERIA + 3 },
+      (_, i) => ({ ...ok, key: `k${i}` })
+    );
+    expect(readCriteria(many)).toHaveLength(MAX_STORED_SESSION_CRITERIA);
+  });
+
+  // Findings ff3e5706, 466ea662: a playbook's 12 used to fill the session's 12,
+  // and a reader cut whatever came after — the playbook's last criteria.
+  it("keeps a full playbook's criteria AND the session's own", () => {
+    const own = [0, 1, 2].map((i) => ({ ...ok, key: `own${i}` }));
+    const playbook = Array.from({ length: MAX_SESSION_CRITERIA }, (_, i) => ({
       ...ok,
-      key: `k${i}`,
+      key: `pb${i}`,
     }));
-    expect(readCriteria(many)).toHaveLength(MAX_SESSION_CRITERIA);
+    const read = readCriteria(mergeCriteria(own as never, playbook as never));
+    expect(read).toHaveLength(MAX_SESSION_CRITERIA + 3);
+    expect(read.at(-1)!.key).toBe(`pb${MAX_SESSION_CRITERIA - 1}`);
   });
 
   it("keeps required:false and drops non-string optional fields", () => {
@@ -158,6 +174,52 @@ describe("collectPlaybookCriteria", () => {
 
   it("an empty playbook has no criteria", () => {
     expect(collectPlaybookCriteria({})).toEqual([]);
+  });
+
+  it("never cuts a playbook's criteria: a list too long is refused by the merge", () => {
+    const stages = Array.from({ length: 10 }, (_, s) => ({
+      key: `s${s}`,
+      criteria: [0, 1, 2].map((i) => ({ ...ok, key: `s${s}c${i}` })),
+    }));
+    expect(collectPlaybookCriteria({ stages })).toHaveLength(30);
+  });
+});
+
+describe("criteriaOverflow", () => {
+  const list = (n: number, prefix: string) =>
+    Array.from({ length: n }, (_, i) => ({
+      ...ok,
+      key: `${prefix}${i}`,
+      check: { kind: "judge" as const },
+    }));
+
+  it("a playbook's 12 and 12 of the session's own fit", () => {
+    expect(
+      criteriaOverflow(
+        list(MAX_SESSION_CRITERIA, "own"),
+        list(MAX_SESSION_CRITERIA, "pb")
+      )
+    ).toBeNull();
+  });
+
+  it("one past the stored cap is refused, in counts", () => {
+    expect(
+      criteriaOverflow(
+        list(MAX_SESSION_CRITERIA + 1, "own"),
+        list(MAX_SESSION_CRITERIA, "pb")
+      )
+    ).toMatch(
+      /at most 24 criteria: its playbook brings 12 and it declares 13 of its own, 25 in all/
+    );
+  });
+
+  it("a key the session shares with its playbook counts once", () => {
+    expect(
+      criteriaOverflow(
+        list(MAX_SESSION_CRITERIA + 1, "k"),
+        list(MAX_SESSION_CRITERIA, "k")
+      )
+    ).toBeNull();
   });
 });
 

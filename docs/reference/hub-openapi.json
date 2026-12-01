@@ -50149,7 +50149,7 @@
                       "required": ["key", "statement", "check"],
                       "additionalProperties": false
                     },
-                    "maxItems": 12
+                    "maxItems": 24
                   },
                   "followPlaybookId": {
                     "type": ["string", "null"],

@@ -76,6 +76,7 @@ import {
 import type { FocusSession } from "@synap/database";
 import {
   collectPlaybookCriteria,
+  criteriaOverflow,
   mergeCriteria,
   readCriteria,
   readPlaybookParams,
@@ -381,6 +382,15 @@ export async function followPlaybook(
           : `"${playbook.name}" declares no stages, so no stage key is valid. Omit followStageKey.`,
     };
   }
+
+  // CRITERIA ROOM — the playbook's criteria merge onto the session's own
+  // below: a list past what a session stores is refused before anything is
+  // written, never stored long and cut by a reader.
+  const criteriaTooMany = criteriaOverflow(
+    readCriteria(session.criteria),
+    collectPlaybookCriteria(playbook)
+  );
+  if (criteriaTooMany) return { status: "refused", reason: criteriaTooMany };
 
   // PARAMS — validated before anything is written, with the one pure
   // validator. A mistyped value is a malformed call and refuses here; an
