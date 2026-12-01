@@ -215,6 +215,26 @@ describe("built brief — measured from the real templates", () => {
     );
   });
 
+  it("every template's `always` skills and rule keys survive the worst-case fit (the IS prepends them from this brief)", async () => {
+    let declaredAlways = 0;
+    for (const t of all.filter((x) => x.onboarding)) {
+      const always = (
+        (t.onboarding?.skills ?? []) as Array<{ slug: string; mode: string }>
+      ).filter((s) => s.mode === "always");
+      declaredAlways += always.length;
+      const brief = await build(t);
+      for (const s of always)
+        expect(brief.skills, `${t.slug}: ${s.slug}`).toContainEqual(
+          expect.objectContaining({ slug: s.slug, mode: "always" })
+        );
+      expect(brief.rules ?? [], `${t.slug}: rules`).toEqual(
+        t.rules.map((r) => r.key)
+      );
+    }
+    // Non-vacuity: Content OS declares creative-director `always`.
+    expect(declaredAlways).toBeGreaterThan(0);
+  });
+
   it("CRM fits and keeps its kinds", async () => {
     const brief = await build(all.find((x) => x.slug === "crm")!);
     expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
