@@ -1208,7 +1208,9 @@ function mergedMove() {
 
 describe("a lifecycle move reads as the move", () => {
   it("draws Ready → Merged, final, never the raw payload or a 'Closes it' chip", () => {
-    state.proposal = mergedMove();
+    // Still to decide: approved, the page is the entity itself, the move
+    // folded under it (`proposed-entity.test.tsx`).
+    state.proposal = { ...mergedMove(), status: "pending", landed: [] };
     const html = render();
     expect(
       text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
@@ -1224,14 +1226,9 @@ describe("a lifecycle move reads as the move", () => {
     expect(html).not.toContain("data-proposed-record");
   });
 
-  it("approved, its object is the outcome's door, not a 'What it made' row", () => {
-    state.proposal = mergedMove();
-    const html = render();
-    expect(html).not.toContain("data-made=");
-    expect(html).toContain(
-      'data-outcome-open="0b6c2d1e-4f3a-4b5c-8d7e-9f0a1b2c3d4e"'
-    );
-  });
+  /* Approved, its object's one door is the decided line's Open, never a
+     "What it made" row: pinned with the live entity it now is, in
+     `proposed-entity.test.tsx` ("has exactly ONE Open door"). */
 });
 
 /*
