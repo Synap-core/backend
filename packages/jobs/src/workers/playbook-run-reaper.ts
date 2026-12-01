@@ -248,7 +248,8 @@ export const RUN_STAGE_AGENT_NOT_LIVE = drizzleSql`NOT ${stageRunAgentLiveWhere(
 /**
  * A run whose session is HELD ON AI (its Synap AI turn was refused because
  * AI is not available: out of credits, the AI budget paused...; api
- * `run-turn-end.ts` `holdRunOnAi`) is waiting, not idle: it resumes when AI
+ * `run-turn-end.ts` `holdRunOnAi`), or held at a check gate whose AI judge
+ * could not run (api `checkGatePause`), is waiting, not idle: it resumes when AI
  * is back, and a payer's wait has no end the pod sets (founder decision 3 of
  * the AI credits wave). Never stale-marked, never failed, whatever its
  * holder's window. `sessionHeldOnAiWhere` is the one rule the session stale

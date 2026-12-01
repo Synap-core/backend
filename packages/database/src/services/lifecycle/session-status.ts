@@ -96,6 +96,14 @@ export interface SetSessionStatusInput {
   hold?: Hold | null;
   /** A person's or the system's hold when none is given (the reaper: nobody). */
   defaultHold?: Hold;
+  /**
+   * RE-HOLD: a row already standing at `to` (a paused status) records ONE
+   * move to that same status carrying `hold`, its `since` and `resumeTo`
+   * kept: the wait goes on, re-dated (a check gate whose AI judge still
+   * cannot run, `regradeAiHeldGate`). Without it a row already at `to` is
+   * written and owes nothing. Needs `hold` and a paused `to`.
+   */
+  rehold?: boolean;
   /** When it really happened (already bounded by the door); default now. */
   occurredAt?: Date | null;
   /** A replay: the app its proposal was filed by (`proposals.app_id`). */
@@ -161,9 +169,12 @@ export async function setSessionStatus(
         carried.set(h.subjectId, h.hold);
       }
     }
+    const reholding =
+      input.rehold === true && toCategory === "paused" && Boolean(input.hold);
     const holds = new Map<string, RecordedHold | null>();
     for (const r of locked) {
-      if (r.status === input.to) continue;
+      if (r.status === input.to && !reholding) continue;
+      const current = carried.get(r.id) ?? null;
       const decided = decideMoveHold({
         from: r.status,
         fromCategory: SESSION_STATUS_DECLARATION[r.status].category,
@@ -171,9 +182,13 @@ export async function setSessionStatus(
         actorKind: input.actor.kind,
         approved: Boolean(input.proposalId),
         given: input.hold,
-        current: carried.get(r.id) ?? null,
+        current,
         fallback: input.defaultHold,
-        since,
+        // A re-hold continues the wait: it has stood since the pause began.
+        since:
+          reholding && r.status === input.to && current
+            ? new Date(current.since)
+            : since,
         // A session has a holder a resume can wake (`hold.wake`).
         wakeable: true,
       });
@@ -212,7 +227,7 @@ export async function setSessionStatus(
 
     const prior = new Map(locked.map((r) => [r.id, r.status]));
     const transitions = rows
-      .filter((row) => prior.get(row.id) !== input.to)
+      .filter((row) => prior.get(row.id) !== input.to || holds.has(row.id))
       .map((row) => {
         const was = prior.get(row.id)!;
         return buildWorkUnitTransition({

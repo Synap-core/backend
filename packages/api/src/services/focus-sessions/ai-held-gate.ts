@@ -11,8 +11,10 @@
  *   - it passes: the gate's own release (`resumeCheckGateIfMet`), the run
  *     moves on by itself;
  *   - the judge still cannot run, for the same kind of wait: the session
- *     stays held exactly as it was (no move, no new hold). A dated one is
- *     tried again by the next sweep; an AI one by the worker's next wake;
+ *     stays held at the same check. A dated one is RE-DATED (one paused →
+ *     paused move, `setSessionStatus` `rehold`), so its hold never reads due
+ *     while nothing moves; an AI one stays exactly as it was, graded again on
+ *     the worker's next wake;
  *   - otherwise the hold is REPLACED by the one this grade calls for, in one
  *     transaction (resumed, then held again by `checkGatePause`: the record
  *     says why), and a real fail goes back to the stage's `onFail` as a fresh
@@ -20,7 +22,14 @@
  *     reason keeps holding for the owner's grade, with a dated retry
  *     (founder decision 8, 20 Nov 2026).
  */
-import { and, db, eq, focusSessions, setSessionStatus } from "@synap/database";
+import {
+  and,
+  db,
+  drizzleSql,
+  eq,
+  focusSessions,
+  setSessionStatus,
+} from "@synap/database";
 import type { Hold } from "@synap-core/types/lifecycle";
 import { createLogger } from "@synap-core/core";
 import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
@@ -97,6 +106,26 @@ export async function regradeAiHeldGate(params: {
     params.until !== undefined &&
     waitOf(params.until) === waitOf(hold.until)
   ) {
+    // A dated wait whose date came is RE-DATED (finding b058af24): left in
+    // the past, the hold read `resumeDue` on every read while nothing moved,
+    // and every sweep graded it again. One paused → paused move carries the
+    // new date, the wait's `since` kept; `updatedAt` stays the last real
+    // activity (a regrade is not work). An AI wait has no date to move.
+    if (waitOf(hold.until) === "date") {
+      await setSessionStatus(db, {
+        sessionId: session.id,
+        from: "paused",
+        to: "paused",
+        rehold: true,
+        actor: { kind: "system", userId: params.userId },
+        reason:
+          "Its check could not be graded again: the AI judge still cannot run.",
+        hold,
+        set: {
+          metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(metadataPatch)}::jsonb`,
+        },
+      });
+    }
     return "held";
   }
 

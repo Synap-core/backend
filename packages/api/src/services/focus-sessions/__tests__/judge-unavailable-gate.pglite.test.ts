@@ -364,12 +364,35 @@ describe("a check gate whose judge ran and said fail", () => {
 });
 
 /** The session's current hold, as the transition log records it. */
-const holdOf = async (sessionId: string) =>
+const currentOf = async (sessionId: string, now?: Date) =>
   (
-    await listHolds((await h.init()) as Parameters<typeof listHolds>[0], {
-      subjects: [{ subjectType: "focus_session", subjectId: sessionId }],
-    })
-  )[0]?.hold;
+    await listHolds(
+      (await h.init()) as Parameters<typeof listHolds>[0],
+      { subjects: [{ subjectType: "focus_session", subjectId: sessionId }] },
+      now
+    )
+  )[0];
+const holdOf = async (sessionId: string) => (await currentOf(sessionId))?.hold;
+
+/** Every move the log recorded for the session, as `from→to`, oldest first. */
+const movesOf = async (sessionId: string) =>
+  (
+    await q<{ m: string }>(
+      `select (transition->>'from') || '→' || (transition->>'to') as m
+         from lifecycle_transition_outbox
+        where transition->>'subjectId' = $1
+        order by coalesce((transition->>'recordedAt')::timestamptz, created_at), created_at`,
+      [sessionId]
+    )
+  ).rows.map((r) => r.m);
+
+const updatedAtOf = async (sessionId: string) =>
+  (
+    await q<{ updated_at: string }>(
+      `select updated_at::text from focus_sessions where id = $1`,
+      [sessionId]
+    )
+  ).rows[0]!.updated_at;
 
 /** The pod's pull records an answer from the CP at `at`. */
 const pulled = (state: "ok" | "empty", at: Date) =>
@@ -509,10 +532,31 @@ describe("a check gate held because AI was not available grades again when AI is
     const until = hold?.until as { date?: string } | undefined;
     expect(Date.parse(until?.date ?? "")).toBeGreaterThan(Date.now());
 
-    // The date comes and the judge still fails: the same hold, still held.
+    // The date comes and the judge still fails: still held at the same
+    // check, never resumed ungraded (decision 8), and the hold RE-DATED
+    // (finding b058af24): its date lies ahead again, so it no longer reads
+    // due; the wait keeps its start; one paused → paused move, no `active`.
+    const movesBefore = await movesOf(sessionId);
+    const updatedBefore = await updatedAtOf(sessionId);
     await handleHoldResume({}, later(2 * 3_600_000));
-    expect(await sessionOf(sessionId)).toMatchObject({ status: "paused" });
-    expect(await holdOf(sessionId)).toEqual(hold);
+    expect(await sessionOf(sessionId)).toMatchObject({
+      status: "paused",
+      current_stage: "review",
+    });
+    const redated = await currentOf(sessionId);
+    expect(redated?.hold).toMatchObject({
+      on: "thing",
+      ref: "check:review",
+      since: hold!.since,
+      resumeTo: hold!.resumeTo,
+    });
+    const next = (redated?.hold.until as { date?: string } | undefined)?.date;
+    expect(Date.parse(next ?? "")).toBeGreaterThan(Date.parse(until!.date!));
+    expect(Date.parse(next ?? "")).toBeGreaterThan(Date.now());
+    expect(redated?.resumeDue).toBe(false);
+    expect(await movesOf(sessionId)).toEqual([...movesBefore, "paused→paused"]);
+    // A regrade is not activity: the session's last real touch stays.
+    expect(await updatedAtOf(sessionId)).toBe(updatedBefore);
 
     // A later sweep, the judge runs and passes: the run moves on.
     h.judge = VERDICT("pass");
@@ -521,6 +565,37 @@ describe("a check gate held because AI was not available grades again when AI is
       status: "active",
       current_stage: "review",
     });
+  });
+
+  it("the AI budget still paused when its date comes: held at the same check, re-dated, graded again only once the new date comes", async () => {
+    h.judge = BUDGET_503;
+    const sessionId = await sessionAtWork();
+    await advanceToReview(sessionId);
+    const first = await holdOf(sessionId);
+    expect(first).toMatchObject({ on: "external", ref: "check:review" });
+    const firstDate = (first?.until as { date: string }).date;
+
+    let judged = 0;
+    h.judge = () => {
+      judged++;
+      return BUDGET_503();
+    };
+    await handleHoldResume({}, later(2 * 3_600_000));
+    expect(judged).toBe(1);
+    expect(await sessionOf(sessionId)).toMatchObject({
+      status: "paused",
+      current_stage: "review",
+    });
+    const after = await currentOf(sessionId);
+    expect(after?.hold.ref).toBe("check:review");
+    const nextDate = (after?.hold.until as { date: string }).date;
+    expect(Date.parse(nextDate)).toBeGreaterThan(Date.parse(firstDate));
+    expect(after?.resumeDue).toBe(false);
+
+    // The next sweep before the new date grades nothing.
+    await handleHoldResume({});
+    expect(judged).toBe(1);
+    expect(await sessionOf(sessionId)).toMatchObject({ status: "paused" });
   });
 
   it("the AI service's own state (budget, provider, service) retries on a date, never on ai:available", async () => {
