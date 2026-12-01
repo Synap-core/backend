@@ -46,7 +46,6 @@ import { Chip } from "@heroui/react";
 import { planEntityFields } from "@synap-core/types/property-render";
 import { objectNextOf } from "@synap-core/types/units";
 import { trpc } from "../../../lib/trpc";
-import { formatRelative } from "../../../lib/format";
 import { FieldList } from "../../_lib/object/field-list";
 import { MediaView } from "../../_lib/media/media-view";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
@@ -78,6 +77,7 @@ import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { RenderedObject } from "../../_lib/object/content/rendered-object";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { SurfacesSection } from "../../_lib/object/surfaces-section";
+import { HistoryLine } from "../../_lib/object/history/history-line";
 
 /** The slice of `entities.get({ includeProfile: true })` this page reads. */
 type EntityPayload = {
@@ -200,12 +200,16 @@ export function EntityView({ id }: { id: string }) {
         title,
         summary: summaryShownBelow ? null : summary.text,
         primaryAction: openInApp,
+        // Its history, on the header's provenance line (it says "Updated …
+        // by …", so the Updated fact it replaces is not drawn twice).
+        provenance: (
+          <HistoryLine
+            key={id}
+            subject={{ kind: "entity", id }}
+            showAllHref={`/history?entity=${encodeURIComponent(id)}`}
+          />
+        ),
       }}
-      facts={
-        entity.updatedAt
-          ? [{ label: "Updated", value: formatRelative(entity.updatedAt) }]
-          : undefined
-      }
       advanced={{
         ids: [
           { label: "Entity id", value: entity.id ?? id },

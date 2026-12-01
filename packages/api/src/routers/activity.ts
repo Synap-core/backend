@@ -38,6 +38,7 @@ import {
   listActivity,
 } from "../services/activity/list-activity.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { PROPOSAL_SUBJECT_KINDS } from "../services/proposals/object-subject.js";
 import { proposalUserFloor } from "./proposals/scope-conditions.js";
 import { db, proposals, and, eq, isNotNull, count } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -68,6 +69,17 @@ export const activityRouter = router({
         trackId: z.string().uuid().optional(),
         /** Only acts inside this ONE session (a session lens's "Show all"). */
         sessionId: z.string().uuid().optional(),
+        /**
+         * Only acts ON this one object (an object page's history line): the
+         * proposals about it and their decisions, the same derivation as
+         * `proposals.list({ subject })`. No run or session row.
+         */
+        subject: z
+          .object({
+            kind: z.enum(PROPOSAL_SUBJECT_KINDS),
+            id: z.string().uuid(),
+          })
+          .optional(),
         /**
          * Same three-state lens as `signals`: a string = that workspace,
          * `null` = pod-personal only, absent = the WHOLE floor (never the
@@ -106,6 +118,7 @@ export const activityRouter = router({
         projectId: input.projectId,
         trackId: input.trackId,
         sessionId: input.sessionId,
+        subject: input.subject,
         outcome: input.outcome,
         source: input.source,
         since: input.since,

@@ -91,11 +91,12 @@ const NOW_PARTS: ReadonlySet<RequestContextPartName> = new Set([
   "subject",
 ]);
 
-type Mark = "done" | "now" | "next" | "wait" | "unread";
+export type Mark = "done" | "now" | "next" | "wait" | "unread";
 
 // ─── One item of the timeline ───────────────────────────────────────────────
 
-function Item({
+/** One timeline item, [when | mark | what]; an object's history line draws it too. */
+export function Item({
   when,
   mark,
   rail,

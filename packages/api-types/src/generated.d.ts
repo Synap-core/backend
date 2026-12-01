@@ -32829,6 +32829,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionId?: string | undefined;
 				since?: string | undefined;
 				source?: "decision" | "proposal" | "run" | "session" | undefined;
+				subject?: {
+					id: string;
+					kind: "document" | "entity";
+				} | undefined;
 				trackId?: string | undefined;
 				until?: string | undefined;
 				workspaceId?: string | null | undefined;
