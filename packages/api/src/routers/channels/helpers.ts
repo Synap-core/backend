@@ -208,6 +208,13 @@ export const channelSendMessageInputSchema = z.object({
   agentId: z.string().uuid().optional(),
   /** @mention handle, e.g. "cto" or "ai" — resolved to agent slug for this call only */
   agentHandle: z.string().optional(),
+  /**
+   * The personality Synap AI wears on THIS turn, by slug (`GET
+   * /api/hub/personalities`). Unset: the channel's, else the space's, else
+   * none. A slug the person cannot wear (unknown, archived, another person's)
+   * is refused (400) before anything is written.
+   */
+  personality: z.string().trim().min(1).max(100).optional(),
   /** Originating channel ID when spawning a new THREAD from a non-AI channel */
   parentChannelId: z.string().uuid().optional(),
   /** Entity IDs of uploaded files to attach to this message */

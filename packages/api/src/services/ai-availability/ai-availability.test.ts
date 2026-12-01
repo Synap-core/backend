@@ -26,7 +26,10 @@ import {
   aiAvailabilityAgentLine,
   aiAvailabilityForAgents,
 } from "./for-agents.js";
-import { notifyAiAvailabilityChange } from "./notify.js";
+import {
+  notifyAiAvailabilityChange,
+  notifyPayersOfAiRefusal,
+} from "./notify.js";
 
 const stored = (
   state: "ok" | "low" | "empty" | "suspended" | "unmetered",
@@ -279,5 +282,61 @@ describe("the payers' notices (notifyAiAvailabilityChange)", () => {
       type: "ai.unavailable",
       data: { title: "Payment needed" },
     });
+  });
+});
+
+/**
+ * A run held because its AI turn was refused for a payer state (run-turn-end
+ * `holdRunOnAi`): the payer's wait shows in Needs you through the SAME pushed
+ * item the pull sends (founder decision 1ffcfb13), with no pull at all.
+ */
+describe("the payers' notice of a refused run (notifyPayersOfAiRefusal)", () => {
+  const deps = () => {
+    const created: Array<Record<string, unknown>> = [];
+    return {
+      created,
+      deps: {
+        recipients: async () => ["owner", "admin"],
+        create: async (input: Record<string, unknown>) => {
+          created.push(input);
+          return "n";
+        },
+      },
+    };
+  };
+
+  it("out of credits: the ai.unavailable item to every payer, in the deck's words, keyed by the state", async () => {
+    const d = deps();
+    const out = await notifyPayersOfAiRefusal(
+      { code: "credits_empty", action: "top_up" },
+      d.deps as never
+    );
+    expect(out).toEqual({
+      action: "notified",
+      type: "ai.unavailable",
+      sent: 2,
+    });
+    expect(d.created.map((c) => c.userId)).toEqual(["owner", "admin"]);
+    expect(d.created[0]).toMatchObject({
+      type: "ai.unavailable",
+      groupKey: "ai:credits_empty:-:-",
+      data: { title: "No AI credits left" },
+    });
+  });
+
+  it("a failed payment and a plan without AI send it too; an operator state or a transient code send nothing", async () => {
+    for (const code of ["access_suspended", "not_entitled"]) {
+      const d = deps();
+      expect(
+        (await notifyPayersOfAiRefusal({ code }, d.deps as never)).action
+      ).toBe("notified");
+    }
+    for (const code of ["llm_budget_exceeded", "circuit_open", "rate_limit"]) {
+      const d = deps();
+      expect(await notifyPayersOfAiRefusal({ code }, d.deps as never)).toEqual({
+        action: "none",
+      });
+      expect(d.created).toEqual([]);
+    }
   });
 });

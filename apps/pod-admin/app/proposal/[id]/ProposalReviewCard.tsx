@@ -103,6 +103,7 @@ import {
   decidedLineOf,
   frameStateOf,
   landedDocumentOf,
+  recordTextLayer,
   type DocumentLayerOp,
 } from "./document-layer-model";
 import { htmlReplaceCandidate } from "./document-update-model";
@@ -1337,17 +1338,20 @@ export function ProposalReviewBody({
      change on it, inside one frame (wave 7 slice 1, design fe9803a4): a
      create is the document as it will read, an edit the whole document with
      its changes in place. Once decided, one line says who and when, with
-     Undo while the pod can take it back; never the request's verb. */
-  const docCreate =
+     Undo while the pod can take it back; never the request's verb. A rule or
+     a skill is its text: the same layer, both sides from the row (slice 1b). */
+  const docText =
     !docChanges && singleObject && records.length === 1
-      ? (records.find((r) => r.body !== undefined) ?? null)
+      ? (records.find(
+          (r) => r.body !== undefined || r.bodyChange !== undefined
+        ) ?? null)
       : null;
   const docLayer: DocumentLayerOp | null = docChanges
     ? htmlReplaceCandidate(payload)
       ? { op: "replace" }
       : { op: "update", changes: docChanges.length }
-    : docCreate
-      ? { op: "create" }
+    : docText
+      ? recordTextLayer(docText)
       : null;
   const frame = frameStateOf(status, actionable);
   const landedDocument = docLayer
@@ -1430,7 +1434,7 @@ export function ProposalReviewBody({
     subjectKind: p.targetType
       ? proposalSubjectKind({ targetType: String(p.targetType) }, payload)
       : null,
-    documentChanges: !!docChanges,
+    documentChanges: !!docChanges || !!docLayer,
     toolArguments: toolRun ? toolRunArguments(toolRun) : [],
     records,
   });
@@ -1567,7 +1571,11 @@ export function ProposalReviewBody({
             proposalId={p.id}
             decidedAt={decidedAt}
             open={
-              landedDocument ? { kind: "document", id: landedDocument } : null
+              landedDocument
+                ? { kind: "document", id: landedDocument }
+                : madeSubject
+                  ? { kind: madeSubject.openKind, id: madeSubject.id }
+                  : null
             }
             // An undone decision is a new state: read the request again, the
             // same way a decision does.
@@ -1661,7 +1669,7 @@ export function ProposalReviewBody({
                         mediaAlt={recordMediaAlt}
                         inline={singleObject}
                         landedDocumentId={
-                          record === docCreate ? landedDocument : null
+                          record === docText ? landedDocument : null
                         }
                       >
                         {twinsUnderCard && (

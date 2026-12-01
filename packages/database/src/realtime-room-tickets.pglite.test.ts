@@ -12,7 +12,15 @@
  *   - peek consumes nothing;
  *   - a connection stands while its key is live, or while another live
  *     `app_person` key holds the same slot (a pod app's hourly rotation), and
- *     only while its person still holds access to the pod.
+ *     only while its person still holds access to the pod;
+ *   - 0470: a ticket is held by a connection key OR a Kratos session's cell
+ *     (`for_cell` + `kratos_session_id`), exactly one: the table refuses
+ *     neither, both, and a cell with no session; so does `mintRoomTicket`
+ *     before writing; a session's ticket claims like a key's (one document,
+ *     once) and answers its session (id, expiry) with `apiKeyId: null`; 0470
+ *     runs twice, the baseline and the coherence list carry the columns;
+ *   - a session's socket stands while its session has not expired and its
+ *     person holds access to the pod (`liveSessionTickets`).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -30,15 +38,18 @@ import {
   claimRoomTicket,
   hashRoomTicket,
   isRoomTicket,
+  liveSessionTickets,
   liveTicketConnections,
   mintRoomTicket,
   peekRoomTicket,
+  type SessionTicketHolder,
 } from "./utils/realtime-room-tickets.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const M0438 = read("0438_realtime_room_tickets.sql");
+const M0470 = read("0470_session_room_tickets.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const DOC = randomUUID();
@@ -63,6 +74,8 @@ beforeAll(async () => {
   `);
   await pg.exec(M0438);
   await pg.exec(M0438);
+  await pg.exec(M0470);
+  await pg.exec(M0470);
   db = drizzle(pg, { schema });
 }, 60_000);
 afterAll(async () => {
@@ -104,7 +117,7 @@ describe("0438 realtime_room_tickets", () => {
 });
 
 describe("the room ticket store", () => {
-  const mint = (over: Partial<Parameters<typeof mintRoomTicket>[1]> = {}) =>
+  const mint = (over: { access?: "read" | "edit"; now?: Date } = {}) =>
     mintRoomTicket(db, {
       userId: "person-1",
       documentId: DOC,
@@ -136,6 +149,8 @@ describe("the room ticket store", () => {
       userId: "person-1",
       access: "read",
       apiKeyId: KEY,
+      kratosSessionId: null,
+      sessionExpiresAt: null,
     });
     // Reused.
     await expect(claimRoomTicket(db, ticket, DOC)).resolves.toBeNull();
@@ -176,6 +191,163 @@ describe("the room ticket store", () => {
       [hashRoomTicket(old.ticket)]
     );
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe("0470 a ticket's holder: a key or a session's cell", () => {
+  const CELL = "cell:synap-renderers:document";
+
+  it("refuses a ticket with no holder, or with both", async () => {
+    await expect(
+      pg.query(
+        `INSERT INTO realtime_room_tickets
+           (ticket_hash, user_id, document_id, access, expires_at)
+         VALUES ('h-none', 'u', $1, 'read', now())`,
+        [DOC]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_holder_check/);
+    await expect(
+      pg.query(
+        `INSERT INTO realtime_room_tickets
+           (ticket_hash, user_id, document_id, access, api_key_id, for_cell, kratos_session_id, expires_at)
+         VALUES ('h-both', 'u', $1, 'read', $2, $3, 'ks-1', now())`,
+        [DOC, KEY, CELL]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_holder_check/);
+    // A session's cell with no session to bind its socket to.
+    await expect(
+      pg.query(
+        `INSERT INTO realtime_room_tickets
+           (ticket_hash, user_id, document_id, access, for_cell, expires_at)
+         VALUES ('h-unbound', 'u', $1, 'read', $2, now())`,
+        [DOC, CELL]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_holder_check/);
+  });
+
+  it("mint refuses no holder, or both, before writing", async () => {
+    const base = {
+      userId: "person-1",
+      documentId: DOC,
+      access: "read",
+    } as const;
+    await expect(mintRoomTicket(db, base as never)).rejects.toThrow(
+      /exactly one/
+    );
+    await expect(
+      mintRoomTicket(db, { ...base, apiKeyId: KEY, forCell: CELL } as never)
+    ).rejects.toThrow(/exactly one/);
+    await expect(
+      mintRoomTicket(db, { ...base, forCell: CELL } as never)
+    ).rejects.toThrow(/exactly one/);
+  });
+
+  it("a session's ticket records its cell and session, and claims ONE document ONCE", async () => {
+    const sessionEnds = new Date(Date.now() + 3_600_000);
+    const { ticket } = await mintRoomTicket(db, {
+      userId: "person-1",
+      documentId: DOC,
+      access: "edit",
+      forCell: CELL,
+      session: { id: "ks-1", expiresAt: sessionEnds },
+    });
+    const { rows } = await pg.query<{
+      api_key_id: string | null;
+      for_cell: string | null;
+      kratos_session_id: string | null;
+    }>(
+      `SELECT api_key_id, for_cell, kratos_session_id FROM realtime_room_tickets WHERE ticket_hash = $1`,
+      [hashRoomTicket(ticket)]
+    );
+    expect(rows).toEqual([
+      { api_key_id: null, for_cell: CELL, kratos_session_id: "ks-1" },
+    ]);
+    await expect(claimRoomTicket(db, ticket, OTHER_DOC)).resolves.toBeNull();
+    await expect(claimRoomTicket(db, ticket, DOC)).resolves.toEqual({
+      userId: "person-1",
+      access: "edit",
+      apiKeyId: null,
+      kratosSessionId: "ks-1",
+      sessionExpiresAt: sessionEnds,
+    });
+    await expect(claimRoomTicket(db, ticket, DOC)).resolves.toBeNull();
+  });
+
+  it("is in the baseline and the boot coherence list", () => {
+    expect(BASELINE).toMatch(/"for_cell"\s+text,/);
+    expect(BASELINE).toContain('"realtime_room_tickets_holder_check"');
+    // A session's ticket has no key: the baseline's column is nullable.
+    expect(BASELINE).toMatch(/"api_key_id"\s+uuid,/);
+    expect(BASELINE).toMatch(/"kratos_session_id"\s+text,/);
+    expect(BASELINE).toMatch(/"session_expires_at"\s+timestamptz,/);
+    for (const column of ["for_cell", "kratos_session_id"]) {
+      expect(
+        REQUIRED_COLUMNS.some(
+          (c) => c.table === "realtime_room_tickets" && c.column === column
+        ),
+        column
+      ).toBe(true);
+    }
+  });
+});
+
+describe("which session tickets' sockets still stand (0470)", () => {
+  const hour = 3_600_000;
+  const now = new Date();
+  const holder = (over: Partial<SessionTicketHolder> = {}) => ({
+    sessionId: "ks-live",
+    userId: "person-1",
+    expiresAt: new Date(now.getTime() + hour),
+    ...over,
+  });
+
+  it("a session past its expiry does not stand; one with no expiry does", async () => {
+    const live = await liveSessionTickets(
+      db,
+      [
+        holder(),
+        holder({
+          sessionId: "ks-expired",
+          expiresAt: new Date(now.getTime() - 1),
+        }),
+        holder({ sessionId: "ks-open", expiresAt: null }),
+      ],
+      { now, holdsAccess: async () => true }
+    );
+    expect([...live].sort()).toEqual(["ks-live", "ks-open"]);
+  });
+
+  it("a person who lost access to the pod loses every session socket", async () => {
+    const asked: string[] = [];
+    const live = await liveSessionTickets(
+      db,
+      [
+        holder(),
+        holder({ sessionId: "ks-gone", userId: "person-gone" }),
+        holder({ sessionId: "ks-gone-2", userId: "person-gone" }),
+      ],
+      {
+        now,
+        holdsAccess: async (u) => {
+          asked.push(u);
+          return u !== "person-gone";
+        },
+      }
+    );
+    expect([...live]).toEqual(["ks-live"]);
+    // Asked once per person, not per socket.
+    expect(asked.sort()).toEqual(["person-1", "person-gone"]);
+  });
+
+  it("a failed access read throws (an unanswered question is not ended)", async () => {
+    await expect(
+      liveSessionTickets(db, [holder()], {
+        now,
+        holdsAccess: async () => {
+          throw new Error("db down");
+        },
+      })
+    ).rejects.toThrow(/db down/);
   });
 });
 

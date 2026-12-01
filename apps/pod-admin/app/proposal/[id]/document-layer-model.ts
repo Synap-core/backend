@@ -14,6 +14,12 @@
  */
 
 import type { ProposalWho } from "@synap-core/types/proposals/ended";
+import {
+  hasChanges,
+  textChanges,
+  type ChangeLine,
+  type TextChange,
+} from "../../_lib/object/content/document-changes-model";
 import { proposalPageT } from "./copy";
 
 /** A request whose change is now in the pod. */
@@ -150,4 +156,136 @@ export function landedDocumentOf(input: {
   return input.targetType === "document" && input.targetId
     ? input.targetId
     : null;
+}
+
+/* ── A TEXT PAIR: an object whose one text is the object (slice 1b) ─────────
+   A rule or a skill IS its instruction text: an edit to it is drawn like a
+   Markdown document's (design fe9803a4 slice 1b), the text itself in the
+   proposed frame with its changes inline. Unlike a document, both sides ride
+   the request's own row (`review.changes`, path `body`: `before` read by the
+   pod while it is to decide), so nothing is read live. */
+
+/** Which field holds the text that IS the object, per kind. */
+const OBJECT_TEXT_PATH: Readonly<Record<string, string>> = {
+  skill: "body",
+};
+
+/**
+ * What runs, when a request carries it: a code skill or a card is its code,
+ * read line by line first, and its `body` stays one field beside it.
+ */
+const RUNNABLE_PATHS: ReadonlySet<string> = new Set(["code", "rendererSource"]);
+
+/**
+ * The request's field that is the object's own text (an instruction skill's
+ * or a rule's `body`), or null: another kind, or a request carrying code.
+ */
+export function objectTextPath(
+  kind: string | null | undefined,
+  changes: readonly { path: string }[] | undefined
+): string | null {
+  const path = kind ? OBJECT_TEXT_PATH[kind] : undefined;
+  if (!path) return null;
+  return (changes ?? []).some((c) => RUNNABLE_PATHS.has(c.path)) ? null : path;
+}
+
+/** The kind's text is the object: read whole, and before any other field. */
+export function textIsObject(kind: string | null | undefined): boolean {
+  return !!kind && kind in OBJECT_TEXT_PATH;
+}
+
+/**
+ * A rule's YAML front matter (`---` … `---` opening the text) drawn as the
+ * code it is: read as Markdown, its `---` became a rule line and a heading
+ * and its globs turned bold.
+ */
+export function fenceFrontMatter(text: string): string {
+  const m = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(
+    text
+  );
+  if (!m) return text;
+  const rest = text.slice(m[0].length).replace(/^\s*\n/, "");
+  return `\`\`\`yaml\n${m[1]}\n\`\`\`\n${rest ? `\n${rest}` : ""}`;
+}
+
+/**
+ * One text, both sides on the request's row, as the document layer reads it:
+ *   whole   a create's text, or an update whose `before` the pod did not
+ *           send (it read nothing, or the change already applied): drawn
+ *           whole, as a create would be;
+ *   change  an update with both sides: the whole text, changes in place.
+ * Null when there is no text to draw (a removal, an empty text, no change).
+ */
+export type TextPair = { whole: string } | { change: TextChange };
+
+export function textPairOf(input: {
+  op: "create" | "update" | "delete";
+  before: unknown;
+  after: unknown;
+}): TextPair | null {
+  const { op, before, after } = input;
+  if (op === "delete" || typeof after !== "string" || after.trim() === "") {
+    return null;
+  }
+  const next = fenceFrontMatter(after);
+  if (op === "create" || typeof before !== "string" || before.trim() === "") {
+    return { whole: next };
+  }
+  const prior = fenceFrontMatter(before);
+  const lines = textChanges(prior, next);
+  return hasChanges(lines)
+    ? { change: { before: prior, after: next, lines } }
+    : null;
+}
+
+/** How many places a text changes: each run of changed blocks is one. */
+export function changeRuns(lines: readonly ChangeLine[]): number {
+  let runs = 0;
+  let inRun = false;
+  for (const line of lines) {
+    const changed = line.op !== "same";
+    if (changed && !inRun) runs += 1;
+    inRun = changed;
+  }
+  return runs;
+}
+
+/**
+ * The layer a record carrying its text is drawn as: a create's text is new,
+ * an update with both sides is its changes, an update known only by its new
+ * text is a new version. Null when the record carries no text.
+ */
+export function recordTextLayer(record: {
+  op: "create" | "update" | "delete";
+  body?: string;
+  bodyChange?: TextChange;
+}): DocumentLayerOp | null {
+  if (record.bodyChange) {
+    return { op: "update", changes: changeRuns(record.bodyChange.lines) };
+  }
+  if (record.body === undefined) return null;
+  return record.op === "create" ? { op: "create" } : { op: "replace" };
+}
+
+/**
+ * The request carries the object's own text (a rule's or a skill's body) the
+ * layer draws: the header then names the object once it applied, as a
+ * document's does (`documentLayerTitle`).
+ */
+export function carriesObjectText(input: {
+  kind: string | null | undefined;
+  action: string;
+  changes:
+    readonly { path: string; before?: unknown; after?: unknown }[] | undefined;
+}): boolean {
+  const op =
+    input.action === "create" || input.action === "delete"
+      ? input.action
+      : "update";
+  const path = objectTextPath(input.kind, input.changes);
+  return (input.changes ?? []).some(
+    (c) =>
+      c.path === path &&
+      textPairOf({ op, before: c.before, after: c.after }) !== null
+  );
 }
