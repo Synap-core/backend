@@ -30,11 +30,13 @@ import {
   MAX_PROBES,
   RECORD_CHECK,
   RECORD_WORKFLOW,
+  RECORD_WRITER_PREFIX,
   REVERT_BRANCH_RE,
   attribute,
   bisect,
   bisectHints,
   buildFilters,
+  culpritComment,
   failingFiles,
   ghTransport,
   isFixMerge,
@@ -49,6 +51,7 @@ import {
   revertBranch,
   revertDecision,
   rerunDecision,
+  touchesFailing,
   trustedBisect,
   verdict,
   // @ts-expect-error — plain ESM script, no declarations
@@ -136,16 +139,29 @@ describe("attribute: cheapest correct method first", () => {
   });
   const f = (file: string) => [{ file, kind: "test" }];
 
-  it("a range of ONE commit: that commit, high", () => {
-    const a = attribute(
-      f("packages/c/src/x.test.ts"),
-      [c("a", 1, ["packages/x/src/unrelated.ts"])],
-      GRAPH
-    );
+  it("a range of ONE commit: high for a static (lint, type) red; a TEST red is medium and goes to the bisect with that commit as its hint", () => {
+    const one = [c("a", 1, ["packages/x/src/unrelated.ts"])];
+    for (const kind of ["lint", "type"])
+      expect(
+        attribute([{ file: "packages/c/src/x.ts", kind }], one, GRAPH).get(
+          "packages/c/src/x.ts"
+        ),
+        kind
+      ).toMatchObject({ method: "range", confidence: "high" });
+    // A sibling repo read at its moving main, or a flake, reddens a test
+    // under ANY commit: 5 of 11 recorded reds named a one-commit range's
+    // innocent PR (#819, #1117, #1184, #1296, #1371).
+    const a = attribute(f("packages/c/src/x.test.ts"), one, GRAPH);
     expect(a.get("packages/c/src/x.test.ts")).toMatchObject({
       method: "range",
-      confidence: "high",
+      confidence: "medium",
     });
+    expect(
+      needsBisect(f("packages/c/src/x.test.ts"), a).map((x: any) => x.file)
+    ).toEqual(["packages/c/src/x.test.ts"]);
+    expect(bisectHints(["packages/c/src/x.test.ts"], a).get(
+      "packages/c/src/x.test.ts"
+    )).toBe(sha("a"));
   });
 
   it("exactly one PR changed the file and no other reaches it: high; two changed it: ambiguous", () => {
@@ -375,6 +391,52 @@ describe("bisect: only the unsettled files, at a few commits, in one job", () =>
     expect(results.get(OBS).why).toContain("used its 2 probes");
   });
 
+  it("a file pinned on the FIRST commit has the last all-green main PROBED: failing there too is low (a sibling repo, the environment), never that commit", async () => {
+    const BASE = REAL.lastGreen;
+    const calls: string[] = [];
+    const everywhere = async (s: string, files: string[]) => {
+      calls.push(s);
+      return new Map(files.map((f) => [f, "fail"]));
+    };
+    // The search pins it on shas[0], as run 42126553031's did (#852).
+    const drift = await bisect(shas, [OBS], everywhere, { base: BASE });
+    expect(drift.results.get(OBS)).toMatchObject({
+      sha: null,
+      confidence: "low",
+    });
+    expect(drift.results.get(OBS).why).toContain(
+      `fails at the last all-green main ${BASE.slice(0, 9)} too`
+    );
+    expect(calls).toContain(BASE);
+    // A hint on the first commit (a one-commit range): its parent IS base.
+    const one = [shas[0]];
+    const hinted = await bisect(one, [OBS], everywhere, {
+      base: BASE,
+      hints: new Map([[OBS, shas[0]]]),
+    });
+    expect(hinted.results.get(OBS)).toMatchObject({ sha: null, confidence: "low" });
+    // No base given: the first commit cannot be told apart from a red that
+    // was already there.
+    const blind = await bisect(shas, [OBS], everywhere);
+    expect(blind.results.get(OBS)).toMatchObject({ sha: null, confidence: "low" });
+    expect(blind.results.get(OBS).why).toContain("last all-green main is unknown");
+    // Base passes: the first commit is named, and the why names base.
+    const real = async (s: string, files: string[]) =>
+      new Map(files.map((f) => [f, s === BASE ? "pass" : "fail"]));
+    const ok = await bisect(one, [OBS], real, {
+      base: BASE,
+      hints: new Map([[OBS, shas[0]]]),
+    });
+    expect(ok.results.get(OBS)).toMatchObject({
+      sha: shas[0],
+      confidence: "high",
+    });
+    expect(ok.results.get(OBS).why).toContain(
+      `passes at the last all-green main ${BASE.slice(0, 9)}`
+    );
+    expect(ok.probes).toBe(3); // the commit, base, the repeat
+  });
+
   it("the post job keeps only what the plan allows from a bisect result (it ran merged code)", () => {
     const plan = {
       bisect: [OBS],
@@ -584,6 +646,42 @@ describe("verdict: who is named, and when a revert is even possible", () => {
     });
     expect(m.revertable).toBe(false);
     expect(m.why.join()).toContain("adds a migration");
+  });
+
+  it("a failing TEST the culprit changed itself passed in its own run: main moved under it, so not revertable (and not when its files are unknown)", () => {
+    const T = OBS;
+    const test = (cands: any[]) =>
+      verdict({
+        ...base,
+        candidates: cands,
+        failing: [{ file: T, kind: "test", check: "Full suite" }],
+        attribution: new Map([[T, high(PR[476].mergeSha)]]),
+      });
+    const withFiles = (files: string[] | null, own?: string[] | null) =>
+      candidates.map((c: any) =>
+        c.pr === 476
+          ? { ...c, files, ...(own !== undefined ? { touchesFailing: own } : {}) }
+          : c
+      );
+    // Another PR's change broke it: revertable.
+    expect(test(withFiles(["packages/api/src/x.ts"])).revertable).toBe(true);
+    // Its own test (from files, as in the name job; from touchesFailing, as
+    // in the post job's plan): not.
+    for (const v of [
+      test(withFiles([T, "packages/api/src/x.ts"])),
+      test(withFiles(undefined as any, [T])),
+    ]) {
+      expect(v.revertable).toBe(false);
+      expect(v.why.join()).toContain(`#476 changed ${T} itself`);
+    }
+    // Files never read: not known, so not revertable.
+    const unknown = test(withFiles(null));
+    expect(unknown.revertable).toBe(false);
+    expect(unknown.why.join()).toContain("not known whether it changed");
+    // A static red in its own file stays the PR's own (#467's lint error).
+    expect(one().revertable).toBe(true);
+    // The failing step rides on the named file (for the uncertain comment).
+    expect(test(withFiles(null)).culprits[0].files[0].check).toBe("Full suite");
   });
 
   it("N7: no all-green main below the range: not revertable", () => {
@@ -1263,6 +1361,7 @@ function sweepWorld(
     openPrs?: any[];
     recordWorkflow?: string;
     runs?: any[];
+    checkRun?: Record<string, any>;
   } = {}
 ) {
   const red = PR[467];
@@ -1310,11 +1409,18 @@ function sweepWorld(
     [
       /^GET repos\/o\/r\/commits\/[0-9a-f]+\/check-runs/,
       () => ({
+        // The REAL shape (1 Dec 2026, all 38 records of 30 days): GitHub
+        // filed the record under the merge queue's ci.yml suite, not under
+        // the red-main.yml run that wrote it.
         check_runs: [
           {
             name: RECORD_CHECK,
+            app: { slug: "github-actions" },
+            external_id: `${RECORD_WRITER_PREFIX}4242`,
+            started_at: "2026-10-29T01:50:00Z",
             check_suite: { id: 55 },
             output: { text: recordText(record) },
+            ...over.checkRun,
           },
         ],
       }),
@@ -1323,8 +1429,21 @@ function sweepWorld(
       /^GET repos\/o\/r\/actions\/runs\?check_suite_id=55$/,
       () => ({
         workflow_runs: [
-          { path: over.recordWorkflow ?? RECORD_WORKFLOW, head_branch: "main" },
+          {
+            path: ".github/workflows/ci.yml",
+            head_branch: "gh-readonly-queue/main/pr-467-abc",
+          },
         ],
+      }),
+    ],
+    [
+      /^GET repos\/o\/r\/actions\/runs\/4242$/,
+      () => ({
+        path: over.recordWorkflow ?? RECORD_WORKFLOW,
+        head_branch: "main",
+        status: "completed",
+        run_started_at: "2026-10-29T01:47:00Z",
+        updated_at: "2026-10-29T01:51:00Z",
       }),
     ],
     [
@@ -1437,17 +1556,52 @@ describe("end to end: sweep", () => {
     ).toBe(true);
   });
 
-  it("S4: a record posted by any other workflow is ignored, so nothing is reverted", async () => {
-    const w = sweepWorld({ recordWorkflow: ".github/workflows/evil.yml" });
-    const logs: string[] = [];
-    const d = await sweepAt(w, 45, sweepEnv(), (l) => logs.push(l));
-    expect(d.revert).toBe(false);
-    expect(d.reasons.join()).toContain("no culprit record");
-    expect(logs.join("\n")).toContain(
-      "is not from .github/workflows/red-main.yml on main"
+  it("S4: the record is trusted by its writer run (external_id), not by the suite GitHub filed it under; anything else is ignored and nothing is reverted", async () => {
+    // The real shape: the suite is the merge queue's ci.yml run, the writer
+    // a red-main.yml run on main. Until 1 Dec 2026 recordOf read the suite
+    // and ignored every record of 30 days.
+    expect(recordOf(sweepWorld().gh, "o/r", sha("e"))).toMatchObject({
+      redSha: sha("e"),
+      revertable: true,
+    });
+    const forged: Array<[string, any]> = [
+      ["another workflow wrote it", { recordWorkflow: ".github/workflows/evil.yml" }],
+      ["no writer named", { checkRun: { external_id: null } }],
+      ["a writer that is not a run id", { checkRun: { external_id: "red-main-run:x" } }],
+      ["another app", { checkRun: { app: { slug: "some-app" } } }],
+      ["written before its writer ran", { checkRun: { started_at: "2026-10-29T01:00:00Z" } }],
+      ["written after its writer ended", { checkRun: { started_at: "2026-10-29T03:00:00Z" } }],
+      ["a record for another commit", { record: { v: 1, redSha: sha("f"), revertable: true, why: [], culprits: [] } }],
+    ];
+    for (const [why, over] of forged) {
+      const w = sweepWorld(over);
+      const logs: string[] = [];
+      const d = await sweepAt(w, 45, sweepEnv(), (l) => logs.push(l));
+      expect(d.revert, why).toBe(false);
+      expect(d.reasons.join(), why).toContain("no culprit record");
+      expect(logs.join("\n"), why).toContain(
+        "is not a record of .github/workflows/red-main.yml on main"
+      );
+      expect(pushes(w.git), why).toEqual([]);
+    }
+  });
+
+  it("the name job writes the record's provenance: external_id = red-main-run:<GITHUB_RUN_ID>", async () => {
+    const { gh, sh } = nameWorld();
+    await main({
+      argv: ["name"],
+      env: { GITHUB_REPOSITORY: "o/r", RUN_ID: "77", GITHUB_RUN_ID: "4242" },
+      gh,
+      sh,
+      now: NAMED,
+      log: () => {},
+      root: REPO,
+      readVerdict: lastGreenOnly,
+    });
+    const rec = gh.calls.find(
+      (c) => c.method === "POST" && c.path === "repos/o/r/check-runs"
     );
-    expect(pushes(w.git)).toEqual([]);
-    expect(recordOf(sweepWorld().gh, "o/r", sha("e"))).not.toBeNull();
+    expect(rec?.body.external_id).toBe(`${RECORD_WRITER_PREFIX}4242`);
   });
 
   it("S7: a newer running main run holds it only when it is a main-red fix or a revert", async () => {
@@ -1677,6 +1831,35 @@ describe("the wire and the workflow", () => {
     expect(sweep).toMatch(
       /\n {4}concurrency:\n {6}group: red-main-sweep\n {6}cancel-in-progress: false\n/
     );
+  });
+
+  it("red-main.yml: no event gives the workflow the concurrency group one of its jobs waits on (GitHub fails such a job at once: 115 of 118 scheduled sweeps, run 46535259998)", () => {
+    // The workflow-level group: `prefix${{ COND && A || B }}`. Evaluate it
+    // per event: `workflow_run` takes A, every other event takes B.
+    const top = wf.slice(0, wf.indexOf("\njobs:\n"));
+    const m =
+      /\nconcurrency:\n(?: {2}#[^\n]*\n)* {2}group: ([^\n$]*)\$\{\{ github\.event_name == 'workflow_run' && (.+?) \|\| (.+?) \}\}\n/.exec(
+        top
+      );
+    expect(m, "the workflow-level group keeps its shape").toBeTruthy();
+    const [, prefix, onRun, otherwise] = m!;
+    /** A literal ('x') is one group for every run; anything else names the run. */
+    const value = (expr: string) => {
+      const lit = /^'([^']*)'$/.exec(expr.trim());
+      return lit ? `${prefix}${lit[1]}` : null;
+    };
+    const jobGroups = [...jobsText.matchAll(/\n {6}group: ([^\n]+)\n/g)].map(
+      (g) => g[1].trim()
+    );
+    expect(jobGroups).toContain("red-main-sweep"); // non-vacuity: the sweep's own group is seen
+    for (const [event, expr] of [
+      ["workflow_run", onRun],
+      ["schedule / workflow_dispatch", otherwise],
+    ]) {
+      const v = value(expr);
+      if (v) expect(jobGroups, event).not.toContain(v);
+      else expect(expr, event).toMatch(/github\.(run_id|event\.workflow_run\.id)/);
+    }
   });
 
   it("the merge bot app's secrets: only in jobs of environment ci-bots; the probe job holds no token and no pod secret", () => {
@@ -1946,16 +2129,16 @@ describe("end to end: the re-run rule in the name flow (real import graph, real 
     expect(posted, "no comment, no record check run").toEqual([]);
   }, 60_000);
 
-  it("attempt 2 of the same red: no re-run; the usual naming (comment and record)", async () => {
+  it("attempt 2 of the same red: no re-run; the usual naming, which for a TEST red in a one-commit range is the bisect (#1371 its hint), nothing posted yet", async () => {
     const { r, out, posted } = await go(
       incidentWorld({ attempt: 2, files: TOOLING })
     );
     expect(r.rerun).toBeUndefined();
     expect(out).not.toContain("rerun<<");
-    expect(posted.map((c) => c.path)).toEqual([
-      "repos/o/r/issues/1371/comments",
-      "repos/o/r/check-runs",
-    ]);
+    expect(r.bisect).toBe(true);
+    expect(out).toContain("bisect<<__CULPRIT__\ntrue\n");
+    expect(r.plan.hints).toEqual({ [INCIDENT.file]: INCIDENT.redSha });
+    expect(posted).toEqual([]);
   }, 60_000);
 
   it("a diff that changes the failing test itself: no re-run (the graph reaches it)", async () => {
@@ -2010,4 +2193,135 @@ describe("red-main.yml: the re-run job", () => {
     for (const o of ["rerun", "rerun_run", "rerun_sha", "rerun_text"])
       expect(wf).toContain(`${o}: \${{ steps.name.outputs.${o} }}`);
   });
+});
+
+// ── THE REPLAY (lane M5, 1 Dec 2026) ─────────────────────────────────────────
+// Every red main of 31 Oct - 30 Nov whose culprit record said "revertable",
+// run again through attribute → bisect → verdict. Before: 11 revertable, and
+// only #629 and #689 were the PR the fix named; the other 9 would have
+// reverted an innocent PR (sibling drift x5, a flake, a guard that caught an
+// older clash) or one half of a clash. The probes answer what the fixture
+// says each commit returns (observed in a bisect log, or derived from the fix
+// PR's stated cause: `probeEvidence`). The fixture's rows DISCRIMINATE: each
+// wrong row is revertable under the old rules (a one-commit range is high;
+// the last all-green main is taken as passing; a culprit's own test counts).
+const REPLAY = JSON.parse(
+  readFileSync(
+    join(REPO, "scripts/ci/__fixtures__/red-main-replay-2026-11.json"),
+    "utf8"
+  )
+);
+/** What the fixed finder must decide, per red commit. */
+const AFTER: Record<string, { revert?: number; uncertain?: string }> = {
+  fcc8e29b: { revert: 629 },
+  fc86b562: { uncertain: "#653 changed" },
+  "37694ffc": { revert: 689 },
+  "2cb0712b": { uncertain: "fails at the last all-green main" },
+  "7dfed19b": { uncertain: "#833 changed" },
+  "94a90330": { uncertain: "fails at the last all-green main" },
+  e27832e0: { uncertain: "fails at the last all-green main" },
+  cf965005: { uncertain: "fails at the last all-green main" },
+  ae5729eb: { uncertain: "fails at the last all-green main" },
+  "212fc51f": { uncertain: "did not fail when run alone" },
+  "2c109408": { uncertain: "#1466 changed" },
+};
+
+async function replay(ep: any, deps: any) {
+  const candidates = ep.candidates.map((c: any) => ({
+    sha: c.sha,
+    pr: c.pr,
+    files: c.changedFailing,
+  }));
+  const failing = ep.failing.map((f: any) => ({ ...f }));
+  const at = (s: string) => candidates.findIndex((c: any) => c.sha === s);
+  const from =
+    ep.failsFrom == null || ep.failsFrom === "base"
+      ? null
+      : candidates.findIndex((c: any) => c.pr === ep.failsFrom);
+  const probe = async (s: string, files: string[]) =>
+    new Map(
+      files.map((f) => [
+        f,
+        ep.failsFrom === "base" ||
+        (from != null && s !== ep.lastGreen && at(s) >= from)
+          ? "fail"
+          : "pass",
+      ])
+    );
+  const attribution = attribute(failing, candidates, deps);
+  const toBisect = needsBisect(failing, attribution).map((f: any) => f.file);
+  const { results } = await bisect(
+    candidates.map((c: any) => c.sha),
+    toBisect,
+    probe,
+    { hints: bisectHints(toBisect, attribution), base: ep.lastGreen }
+  );
+  return verdict({
+    failing,
+    candidates: candidates.map((c: any) => ({
+      ...c,
+      touchesFailing: touchesFailing(c.files, failing),
+    })),
+    attribution,
+    bisected: results,
+    lastGreen: ep.lastGreen,
+    silentJobs: [],
+  });
+}
+
+describe("replay: 30 days of recorded red main, 0 reverts of a PR the fix did not name", () => {
+  const eps = REPLAY.episodes;
+
+  it("the fixture is the whole recorded set and discriminates (before: 11 revertable, 9 not the fix's culprit)", () => {
+    expect(eps).toHaveLength(11);
+    expect(Object.keys(AFTER).sort()).toEqual(
+      eps.map((e: any) => e.redSha.slice(0, 8)).sort()
+    );
+    expect(eps.every((e: any) => e.recorded.revertable)).toBe(true);
+    const wrong = eps.filter((e: any) => e.recorded.blamed !== e.truth.culprit);
+    expect(wrong.map((e: any) => e.recorded.blamed)).toEqual([
+      653, 819, 833, 852, 1117, 1184, 1296, 1371, 1466,
+    ]);
+  });
+
+  it("after: reverts only #629 and #689, the PRs their fixes named; every other red is uncertain, for the reason it really had", async () => {
+    const deps = { ...loadGraph(REPO, isTripwire), isTripwire };
+    const reverted: number[] = [];
+    for (const ep of eps) {
+      const key = ep.redSha.slice(0, 8);
+      const v = await replay(ep, deps);
+      const why = [
+        ...v.why,
+        ...v.unattributed.map((u: any) => u.why),
+      ].join("; ");
+      if (v.revertable) {
+        reverted.push(v.culprits[0].pr);
+        expect(v.culprits[0].pr, key).toBe(ep.truth.culprit);
+        expect(AFTER[key].revert, `${key}: ${why}`).toBe(v.culprits[0].pr);
+      } else expect(why, key).toContain(AFTER[key].uncertain);
+    }
+    expect(reverted).toEqual([629, 689]);
+  }, 60_000);
+
+  it("30 Nov (#1466 + #1460, run 46477080092 at 2c109408f): #1466 is named as a suspect with the failing step, and not reverted", async () => {
+    const ep = eps.find((e: any) => e.runId === 46477080092);
+    const v = await replay(ep, { ...loadGraph(REPO, isTripwire), isTripwire });
+    expect(v.revertable).toBe(false);
+    expect(v.culprits.map((c: any) => c.pr)).toEqual([1466]);
+    expect(v.culprits[0].files[0].check).toBe("Full suite");
+    const text = culpritComment({
+      record: {
+        ...v,
+        redSha: ep.redSha,
+        runUrl: "https://ci/46477080092",
+        failing: ep.failing,
+      },
+      culprit: { ...v.culprits[0], namedAt: iso(NAMED) },
+      revertable: v.revertable,
+    });
+    expect(text).toContain("Uncertain: no automatic revert");
+    expect(text).toContain("Failing step: Full suite");
+    expect(text).toContain("Suspects named for this red: #1466");
+    expect(text).not.toContain("fix/main-red-revert-");
+  }, 60_000);
 });

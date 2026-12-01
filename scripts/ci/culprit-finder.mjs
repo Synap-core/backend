@@ -35,13 +35,18 @@
  * merge: a hidden marker carries its files and when it was first named), a
  * message in the culprit's pod session room (the `Pod session:` line), posted
  * as the pod key's owner, and the check run RECORD_CHECK on the red commit,
- * whose text holds the record as JSON. The sweep reads a record only from a
- * check suite of a red-main.yml run on main (recordOf).
+ * whose text holds the record as JSON. The sweep reads a record only when
+ * the check run's `external_id` names a red-main.yml run on main that was
+ * alive when it was written (recordOf; never its check suite, which GitHub
+ * picks).
  *
  * Env: GITHUB_REPOSITORY, GH_TOKEN, RUN_ID (name), PLAN and RESULT (bisect,
  * post), REVERT_TOKEN (sweep: the merge bot app's token), SYNAP_POD_URL +
  * SYNAP_OBS_KEY + SYNAP_POD_WORKSPACE_ID (the pod), CULPRIT_ROOT (the
- * checkout, when the script runs from a copy), CULPRIT_DRY_RUN=true.
+ * checkout, when the script runs from a copy), GITHUB_RUN_ID (the writer of
+ * a record), CULPRIT_DRY_RUN=true or `--dry-run` (reads GitHub, writes
+ * nothing, logs what it would write: `node scripts/ci/culprit-finder.mjs
+ * name --dry-run` with RUN_ID of a recorded red run).
  * Transport: the `gh` CLI, global fetch and a shell, all injected (the
  * tripwire drives them with fakes). Node built-ins only.
  */
@@ -74,6 +79,8 @@ export const GRACE_MINUTES = 30;
 export const RECORD_CHECK = "Red main: culprit";
 /** The workflow allowed to write a record. */
 export const RECORD_WORKFLOW = ".github/workflows/red-main.yml";
+/** A record's `external_id`: this prefix and the id of the red-main.yml run that wrote it. */
+export const RECORD_WRITER_PREFIX = "red-main-run:";
 /** A revert branch: the merge bot's `fix/main-red-*` rule makes it jump. */
 export const REVERT_BRANCH_RE = /^fix\/main-red-revert-(\d+)-([0-9a-f]{8})$/;
 /** A branch that fixes main red (an owner at work), revert branches included. */
@@ -224,7 +231,13 @@ export const BISECTABLE = new Set(["test", "lint", "type"]);
  * correct method. `candidates` oldest first: [{ sha, pr, files }] (files =
  * the PR's changed paths, null when unread: such a PR reaches everything).
  * Returns Map file → { method, confidence, shas }:
- *   range      one commit in the range: it (high)
+ *   range      one commit in the range: it. High only for a static red
+ *              (lint, type: the commit's own text decides it). A TEST red is
+ *              medium and goes to the bisect, which probes the commit AND the
+ *              last all-green main under one sibling layout: in 30 days of
+ *              recorded reds a one-commit range named an innocent PR 5 times
+ *              (a sibling repo read at its moving main, a flake; replay
+ *              fixture __fixtures__/red-main-replay-2026-11.json)
  *   direct     exactly one PR changed the file: high only when NO OTHER
  *              candidate can reach the file, else medium (a rename in one PR
  *              breaks a file another PR only touched: the bisect decides)
@@ -234,11 +247,11 @@ export const BISECTABLE = new Set(["test", "lint", "type"]);
  */
 export function attribute(failing, candidates, deps) {
   const out = new Map();
-  for (const { file } of failing) {
+  for (const { file, kind } of failing) {
     if (candidates.length === 1) {
       out.set(file, {
         method: "range",
-        confidence: "high",
+        confidence: kind === "test" ? "medium" : "high",
         shas: [candidates[0].sha],
       });
       continue;
@@ -285,6 +298,17 @@ export function needsBisect(failing, attribution) {
   );
 }
 
+/**
+ * The failing files a PR changed itself (null when its files were not read).
+ * A failing TEST the PR changed passed in that PR's own run (a changed test
+ * file is always selected there): red on main, main moved under it.
+ */
+export function touchesFailing(files, failing) {
+  if (files == null) return null;
+  const changed = new Set(files);
+  return failing.map((f) => f.file).filter((f) => changed.has(f));
+}
+
 /** A suspect per file for the bisect to confirm first (a medium attribution). */
 export function bisectHints(files, attribution) {
   return new Map(
@@ -297,14 +321,21 @@ export function bisectHints(files, attribution) {
 
 /**
  * Find, per file, the first commit of `shas` (oldest first) at which it fails.
- * The commit before shas[0] is the last all-green main, taken as passing.
+ * `base` is the commit before shas[0], the last all-green main. It is PROBED,
+ * never assumed: every probe runs under ONE sibling layout, so a file that
+ * also fails at `base` was not broken by a commit of the range (a sibling
+ * repo read at its moving main, the environment). Until 1 Dec 2026 it was
+ * "taken as passing", and run 42126553031's bisect named #852 for five files
+ * that control-plane-api 2c755f8e had broken (fix #859).
  * `probe(sha, files)` runs `files` at `sha` → Map file → "pass" | "fail" |
  * "absent" | "error". Probes are cached and shared: each runs every file not
  * yet known at that commit.
  *   1. A file with a hint (a medium suspect): two probes, the suspect (fails?)
- *      and its first parent (passes?). Else, or with no hint:
+ *      and its first parent (passes?; `base` for the first commit). Else, or
+ *      with no hint:
  *   2. the red commit first (a file passing there alone does not reproduce),
- *      then a binary search.
+ *      then a binary search; a file it pins on the FIRST commit has `base`
+ *      probed too, and is low when `base` does not pass (or is unknown).
  *   3. CONFIRM: one fresh probe at each named commit, its files together. A
  *      file that does not fail again is a flake (low), never a culprit.
  * At most `maxProbes` probes in all. Returns { results: Map file → { sha |
@@ -314,11 +345,12 @@ export async function bisect(
   shas,
   files,
   probe,
-  { maxProbes = MAX_PROBES, hints = new Map() } = {}
+  { maxProbes = MAX_PROBES, hints = new Map(), base = null } = {}
 ) {
   const seen = new Map(); // sha → Map(file → result)
   let probes = 0;
   const result = async (sha, file) => {
+    if (!sha) return "unknown";
     const known = seen.get(sha);
     if (known?.has(file)) return known.get(file);
     if (probes >= maxProbes) return "budget";
@@ -339,15 +371,20 @@ export async function bisect(
   const order = [...files].sort(
     (a, b) => Number(hints.has(b)) - Number(hints.has(a))
   );
+  const parentOf = (i) => (i === 0 ? base : shas[i - 1]);
+  const parentText = (i) =>
+    i === 0
+      ? `the last all-green main ${short(base)}`
+      : `${short(shas[i - 1])} (its first parent on main)`;
   for (const file of order) {
     const hint = hints.has(file) ? shas.indexOf(hints.get(file)) : -1;
     if (hint >= 0) {
       const a = await result(shas[hint], file);
-      const b = hint === 0 ? "pass" : await result(shas[hint - 1], file);
+      const b = await result(parentOf(hint), file);
       if (a === "fail" && passes(b)) {
         found.set(file, {
           idx: hint,
-          why: `fails at ${short(shas[hint])}, passes at ${hint === 0 ? "the last all-green main" : `${short(shas[hint - 1])} (its first parent on main)`}`,
+          why: `fails at ${short(shas[hint])}, passes at ${parentText(hint)}`,
         });
         continue;
       }
@@ -388,9 +425,25 @@ export async function bisect(
       );
       continue;
     }
+    if (hi === 0) {
+      const r = await result(base, file);
+      if (!passes(r)) {
+        low(
+          file,
+          r === "fail"
+            ? `fails at the last all-green main ${short(base)} too: no commit of the range made it fail (a sibling repo read at its moving main, or the environment)`
+            : r === "budget"
+              ? `fails from ${short(shas[0])}; the last all-green main was not probed: the bisect used its ${maxProbes} probes`
+              : r === "unknown"
+                ? `fails from ${short(shas[0])}; the last all-green main is unknown, so it cannot be told apart from a red that was already there`
+                : `fails from ${short(shas[0])}; a probe could not run the file at the last all-green main (${r})`
+        );
+        continue;
+      }
+    }
     found.set(file, {
       idx: hi,
-      why: `fails at ${short(shas[hi])}, passes at ${lo === -1 ? "the last all-green main" : `${short(shas[lo])} (its first parent on main)`}`,
+      why: `fails at ${short(shas[hi])}, passes at ${parentText(hi)}`,
     });
   }
   // 3. Confirm: a fresh run at each named commit (a flake failing once at
@@ -436,7 +489,11 @@ export async function bisect(
  * range; no failed job that names no file; exactly one culprit, a PR merge,
  * at high confidence, explaining every failing file; no ratchet-baseline red
  * among its files (a revert would undo a test fix); it adds no migration
- * (forward-only: a person decides).
+ * (forward-only: a person decides); no failing TEST is one the culprit
+ * changed itself (`touchesFailing` on the candidate, else its `files`; not
+ * known: not revertable). A red that is not revertable is UNCERTAIN: the
+ * suspects are named on their PRs with the failing step, and nothing is
+ * reverted.
  */
 export function verdict({
   failing,
@@ -470,7 +527,7 @@ export function verdict({
     } else if (a?.confidence === "medium") {
       sha = a.shas[0];
       confidence = "medium";
-      why = `${a.method === "direct" ? `the only PR that changed this file, but ${a.others} other PR(s) can reach it` : "the only PR in the range that can reach this file (affected graph)"}${b ? `; bisect: ${b.why}` : ""}`;
+      why = `${a.method === "direct" ? `the only PR that changed this file, but ${a.others} other PR(s) can reach it` : a.method === "range" ? "the only commit since the last all-green main, not yet shown to make it fail (the bisect did not settle it)" : "the only PR in the range that can reach this file (affected graph)"}${b ? `; bisect: ${b.why}` : ""}`;
     } else {
       unattributed.push({
         file: f.file,
@@ -491,7 +548,13 @@ export function verdict({
       confidence: "low",
       files: [],
     };
-    g.files.push({ file: f.file, kind: f.kind, confidence, why });
+    g.files.push({
+      file: f.file,
+      kind: f.kind,
+      ...(f.check ? { check: f.check } : {}),
+      confidence,
+      why,
+    });
     if (RANK[confidence] > RANK[g.confidence]) g.confidence = confidence;
     groups.set(sha, g);
   }
@@ -518,6 +581,26 @@ export function verdict({
     );
   if (only && bySha.get(only.sha)?.migration)
     why.push("the culprit adds a migration (forward-only): a person decides");
+  // A failing TEST the culprit changed itself passed in its own run: main
+  // moved under it (a clash with another merge, a sibling repo, a flake).
+  // Reverting it greens main by deleting the test, not by undoing the cause:
+  // #653, #833 and #1466 in the replay (__fixtures__/red-main-replay-2026-11.json).
+  const tests = only ? only.files.filter((f) => f.kind === "test") : [];
+  if (tests.length) {
+    const c = bySha.get(only.sha);
+    const own = c?.touchesFailing ?? touchesFailing(c?.files ?? null, failing);
+    if (own == null)
+      why.push(
+        "the culprit's changed files were not read, so it is not known whether it changed its failing test itself"
+      );
+    else {
+      const mine = tests.filter((f) => own.includes(f.file));
+      if (mine.length)
+        why.push(
+          `${only.pr ? `#${only.pr}` : short(only.sha)} changed ${mine.map((f) => f.file).join(", ")} itself, and its own run passed it: main moved under it (a clash with another merge, a sibling repo or a flake), so the suspects are named and a person decides`
+        );
+    }
+  }
   if (unattributed.length)
     why.push(`${unattributed.length} failing file(s) no culprit explains`);
   return { culprits, unattributed, revertable: why.length === 0, why };
@@ -793,7 +876,13 @@ export function culpritComment({ record, culprit, revertable }) {
     "",
     revertable
       ? `Revert-first (founder decision ${FOUNDER_DECISION}): if main is still red on these files at ${until} and nobody owns the fix, the bot opens \`${revertBranch(culprit.pr, culprit.sha)}\`, a revert of this merge that jumps the merge queue. Nobody owns it while one of these is open: a \`fix/main-red-*\` PR, a PR naming this PR's pod session, an active pod session titled \`main red: backend …\`. To fix forward, open one of them now.`
-      : `No automatic revert for this red: ${record.why.join("; ")}. One owner fixes it (.claude/rules/github-ci.md, "Never pile onto a red main").`,
+      : [
+          `**Uncertain: no automatic revert for this red**: ${record.why.join("; ")}.`,
+          "",
+          `Failing step: ${[...new Set((record.failing ?? []).map((f) => f.check).filter(Boolean))].join(", ") || "not named"}. Suspects named for this red: ${(record.culprits ?? []).map((c) => (c.pr ? `#${c.pr}` : short(c.sha))).join(", ") || "none"}.`,
+          "",
+          `One owner fixes it (.claude/rules/github-ci.md, "Never pile onto a red main"): a \`fix/main-red-*\` PR or a pod session titled \`main red: backend …\`.`,
+        ].join("\n"),
   ].join("\n");
 }
 
@@ -1059,29 +1148,60 @@ function firstParentLine(sh, sha, limit) {
 }
 
 /**
- * The record of a red commit, from a "Red main: culprit" check run whose
- * check suite is a red-main.yml run on main (a check run posted by any other
- * workflow, or from another branch, is not a record). Null when none.
+ * The record of a red commit, from a "Red main: culprit" check run that a
+ * red-main.yml run on main wrote. Its provenance is the check run's own:
+ * the github-actions app, `external_id` = RECORD_WRITER_PREFIX + the writer
+ * run's id, that run being red-main.yml on main, and the check run created
+ * while that run was alive. NOT the check suite: a check run created with
+ * GITHUB_TOKEN is filed under whichever github-actions suite GitHub picks on
+ * the commit (in 30 days, all 38 records on red main went to ci.yml,
+ * depends-on.yml or cancel-superseded-queue-runs.yml runs of the merge
+ * queue's branch, so the sweep ignored every one of them and never reverted).
+ * A record for another commit is ignored too. Null when none.
+ * NOT COVERED: a workflow that holds `checks: write` and runs while a real
+ * red-main.yml run is alive could still forge one (today only depends-on.yml
+ * and merge-bot.yml, both default-branch code).
  */
 export function recordOf(gh, repo, sha, log = () => {}) {
   const runs =
     gh.rest(
       `repos/${repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent(RECORD_CHECK)}&per_page=20`
     )?.check_runs ?? [];
+  const ignored = (why) =>
+    log(
+      `::warning::a "${RECORD_CHECK}" check run on ${short(sha)} is not a record of ${RECORD_WORKFLOW} on main for this commit (${why}): ignored`
+    );
   for (const r of runs) {
-    const suite = r.check_suite?.id;
-    const owner = suite
-      ? (gh.rest(`repos/${repo}/actions/runs?check_suite_id=${suite}`)
-          ?.workflow_runs ?? [])[0]
-      : null;
-    if (owner?.path !== RECORD_WORKFLOW || owner?.head_branch !== "main") {
-      log(
-        `::warning::a "${RECORD_CHECK}" check run on ${short(sha)} is not from ${RECORD_WORKFLOW} on main (${owner?.path ?? "no workflow run"} @ ${owner?.head_branch ?? "?"}): ignored`
-      );
+    const ext = String(r.external_id ?? "");
+    const id = ext.startsWith(RECORD_WRITER_PREFIX)
+      ? ext.slice(RECORD_WRITER_PREFIX.length)
+      : "";
+    if (r.app?.slug !== "github-actions" || !/^\d+$/.test(id)) {
+      ignored(`app ${r.app?.slug ?? "?"}, external_id "${ext.slice(0, 40)}"`);
+      continue;
+    }
+    let w = null;
+    try {
+      w = gh.rest(`repos/${repo}/actions/runs/${id}`);
+    } catch (e) {
+      ignored(`its writer run ${id} could not be read: ${e.message}`);
+      continue;
+    }
+    const t = at(r.started_at ?? r.completed_at);
+    const from = at(w?.run_started_at ?? w?.created_at);
+    const to = w?.status === "completed" ? at(w?.updated_at) : Infinity;
+    if (w?.path !== RECORD_WORKFLOW || w?.head_branch !== "main") {
+      ignored(`run ${id} is ${w?.path ?? "?"} @ ${w?.head_branch ?? "?"}`);
+      continue;
+    }
+    // A minute of clock slack before, ten after (updated_at moves late).
+    if (!(t >= from - 60_000 && t <= to + 10 * 60_000)) {
+      ignored(`created outside the life of run ${id}`);
       continue;
     }
     const rec = readRecord(r.output?.text);
-    if (rec) return rec;
+    if (rec && rec.redSha === sha) return rec;
+    if (rec) ignored(`its record is for ${short(rec.redSha)}`);
   }
   return null;
 }
@@ -1198,11 +1318,12 @@ export function nameRun({
     failing,
     failedJobs,
     silentJobs,
-    candidates: candidates.map(({ sha, pr, subject: s, migration }) => ({
+    candidates: candidates.map(({ sha, pr, subject: s, migration, files }) => ({
       sha,
       pr,
       subject: s,
       migration,
+      touchesFailing: touchesFailing(files, failing),
     })),
     attribution: Object.fromEntries(attribution),
     bisect: toBisect.map((f) => f.file),
@@ -1350,6 +1471,7 @@ export async function postVerdict({
   now,
   log,
   dryRun,
+  writerRunId = null,
 }) {
   const record = {
     v: 1,
@@ -1360,19 +1482,18 @@ export async function postVerdict({
     failing: plan.failing,
     silentJobs: plan.silentJobs ?? [],
     candidates: plan.candidates,
-    culprits: [],
+    // Every suspect first: an uncertain red's comment lists them all.
+    culprits: v.culprits.map((c) => ({
+      ...c,
+      namedAt: new Date(now).toISOString(),
+      namedFiles: c.files.map((f) => f.file),
+    })),
     unattributed: v.unattributed,
     revertable: v.revertable,
     why: v.why,
     bisected: plan.bisect,
   };
-  for (const c of v.culprits) {
-    const entry = {
-      ...c,
-      namedAt: new Date(now).toISOString(),
-      namedFiles: c.files.map((f) => f.file),
-    };
-    record.culprits.push(entry);
+  for (const c of record.culprits) {
     if (c.pr == null) continue;
     const prior = postOnce(
       gh,
@@ -1382,18 +1503,18 @@ export async function postVerdict({
       {
         merge: c.sha,
         red: record.redSha,
-        files: entry.namedFiles,
-        namedAt: entry.namedAt,
+        files: c.namedFiles,
+        namedAt: c.namedAt,
       },
-      culpritComment({ record, culprit: entry, revertable: v.revertable }),
+      culpritComment({ record, culprit: c, revertable: v.revertable }),
       log,
       dryRun
     );
     if (prior) {
       // Named before: the grace window keeps its first start.
-      entry.namedAt = prior.namedAt ?? prior.at;
-      entry.namedFiles = prior.files ?? entry.namedFiles;
-      log(`#${c.pr}: already named at ${entry.namedAt}; not posted again`);
+      c.namedAt = prior.namedAt ?? prior.at;
+      c.namedFiles = prior.files ?? c.namedFiles;
+      log(`#${c.pr}: already named at ${c.namedAt}; not posted again`);
       continue;
     }
     if (dryRun) continue;
@@ -1417,7 +1538,7 @@ export async function postVerdict({
           pr.session,
           podMessage({
             record,
-            culprit: entry,
+            culprit: c,
             prUrl: pr.url,
             revertable: v.revertable,
           })
@@ -1462,6 +1583,12 @@ export async function postVerdict({
         head_sha: plan.redSha,
         status: "completed",
         conclusion: "neutral",
+        // The provenance the sweep checks (recordOf): GitHub files this
+        // check run under whichever github-actions suite it picks on the
+        // commit, never under this run's.
+        ...(writerRunId
+          ? { external_id: `${RECORD_WRITER_PREFIX}${writerRunId}` }
+          : {}),
         output: {
           title: record.culprits.length
             ? `Culprit: ${record.culprits.map((c) => (c.pr ? `#${c.pr}` : short(c.sha))).join(", ")}`
@@ -1780,7 +1907,13 @@ export async function main({
 } = {}) {
   const mode = argv[0];
   const repo = env.GITHUB_REPOSITORY;
-  const dryRun = env.CULPRIT_DRY_RUN === "true" || env.CULPRIT_DRY_RUN === "1";
+  // --dry-run (or CULPRIT_DRY_RUN=true): the whole flow reads GitHub and
+  // logs what it WOULD comment, post, write and revert; it writes nothing.
+  const dryRun =
+    argv.includes("--dry-run") ||
+    env.CULPRIT_DRY_RUN === "true" ||
+    env.CULPRIT_DRY_RUN === "1";
+  const writerRunId = env.GITHUB_RUN_ID || null;
   if (!repo) throw new Error("GITHUB_REPOSITORY is not set");
   const out = (name, value) => {
     if (env.GITHUB_OUTPUT)
@@ -1819,6 +1952,8 @@ export async function main({
     log(`no auto re-run: ${rr.reasons.join("; ")}`);
     if (toBisect.length) {
       log(`bisect: ${toBisect.map((f) => f.file).join(", ")}`);
+      // A dry run hands the plan on by hand (PLAN= for `post --dry-run`).
+      if (dryRun) log(`plan: ${JSON.stringify(plan)}`);
       out("bisect", "true");
       out("plan", JSON.stringify(plan));
       return { plan, bisect: true };
@@ -1840,6 +1975,7 @@ export async function main({
       now,
       log,
       dryRun,
+      writerRunId,
     });
     return { plan, record, bisect: false };
   }
@@ -1856,6 +1992,7 @@ export async function main({
     const probe = makeProbe({ sh, root, log, env, filters, kinds });
     const { results, probes } = await bisect(shas, plan.bisect, probe, {
       hints: new Map(Object.entries(plan.hints ?? {})),
+      base: plan.lastGreen,
     });
     log(`bisect: ${probes} probe(s)`);
     const result = { bisected: Object.fromEntries(results), probes };
@@ -1882,7 +2019,17 @@ export async function main({
       silentJobs: plan.silentJobs,
     });
     const pod = podClient(env, fetchImpl);
-    return postVerdict({ gh, pod, repo, plan, v, now, log, dryRun });
+    return postVerdict({
+      gh,
+      pod,
+      repo,
+      plan,
+      v,
+      now,
+      log,
+      dryRun,
+      writerRunId,
+    });
   }
   if (mode === "sweep")
     return sweep({
@@ -1895,7 +2042,9 @@ export async function main({
       token: env.REVERT_TOKEN || "",
       dryRun,
     });
-  throw new Error("usage: culprit-finder.mjs name | bisect | post | sweep");
+  throw new Error(
+    "usage: culprit-finder.mjs name | bisect | post | sweep [--dry-run]"
+  );
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
