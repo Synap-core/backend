@@ -1871,8 +1871,36 @@ export const CRITERION_CHECK_KINDS = [
 ] as const;
 export type CriterionCheckKind = (typeof CRITERION_CHECK_KINDS)[number];
 
-/** A session carries at most this many criteria; the doors refuse more. */
+/**
+ * ONE declared criteria list carries at most this many: a playbook's own, a
+ * stage's, or the list a caller declares for a session. The doors refuse more.
+ */
 export const MAX_SESSION_CRITERIA = 12;
+
+/**
+ * A SESSION's stored list carries at most this many: its playbook's criteria
+ * plus its own, so a playbook's built-in criteria never use up the room a
+ * session has for its own (findings ff3e5706, 466ea662: "Ship a change" brings
+ * 12, which left a lane none). The doors refuse a list past it, in words, and
+ * a merge past it is refused rather than cut (`criteriaOverflow`).
+ */
+export const MAX_STORED_SESSION_CRITERIA = 2 * MAX_SESSION_CRITERIA;
+
+/**
+ * Why a session's merged criteria list cannot be stored, or null when it
+ * fits {@link MAX_STORED_SESSION_CRITERIA}. The merges (`mergeCriteria` at a
+ * start, a follow, an approved start) check it and refuse in these words: a
+ * list cut by a reader would drop the playbook's LAST criteria (its merge,
+ * deploy and dogfood checks) without anyone seeing it.
+ */
+export function criteriaOverflow(
+  own: readonly SessionCriterion[],
+  fromPlaybook: readonly SessionCriterion[]
+): string | null {
+  const total = mergeCriteria(own, fromPlaybook).length;
+  if (total <= MAX_STORED_SESSION_CRITERIA) return null;
+  return `A session carries at most ${MAX_STORED_SESSION_CRITERIA} criteria: its playbook brings ${fromPlaybook.length} and it declares ${own.length} of its own, ${total} in all once shared keys count once. Drop ${total - MAX_STORED_SESSION_CRITERIA}; nothing was changed.`;
+}
 
 /**
  * WHAT KIND of check a criterion is, in people's words (work model R5) — a
@@ -1954,14 +1982,19 @@ function optionalString(v: unknown): string | undefined {
  * `resolveStageGate`: a malformed entry (no key, no statement, an unknown check
  * kind, a duplicate key) is DROPPED, never thrown on — a stored bag written by
  * a newer pod or by hand must not break every reader. Capped at
- * `MAX_SESSION_CRITERIA` (the doors refuse more; the reader truncates).
+ * `MAX_STORED_SESSION_CRITERIA`, the largest list a door stores (the doors
+ * refuse more; the reader truncates).
  */
 export function readCriteria(raw: unknown): SessionCriterion[] {
+  return readCriteriaUpTo(raw, MAX_STORED_SESSION_CRITERIA);
+}
+
+function readCriteriaUpTo(raw: unknown, cap: number): SessionCriterion[] {
   if (!Array.isArray(raw)) return [];
   const out: SessionCriterion[] = [];
   const seen = new Set<string>();
   for (const entry of raw) {
-    if (out.length >= MAX_SESSION_CRITERIA) break;
+    if (out.length >= cap) break;
     if (!entry || typeof entry !== "object") continue;
     const e = entry as Record<string, unknown>;
     const key = optionalString(e.key);
@@ -2018,6 +2051,8 @@ export function readCriteria(raw: unknown): SessionCriterion[] {
  * The criteria a session instantiated from `playbook` starts with: the
  * playbook-level list, then every stage's with `stageKey` stamped. A key that
  * repeats is kept once (first wins) — keys are unique within a session.
+ * Never cut: a playbook whose stages carry more than a session can store is
+ * refused by the merge that would store it (`criteriaOverflow`), not trimmed.
  */
 export function collectPlaybookCriteria(playbook: {
   criteria?: unknown;
@@ -2036,7 +2071,7 @@ export function collectPlaybookCriteria(playbook: {
       }
     }
   }
-  return readCriteria(stamped);
+  return readCriteriaUpTo(stamped, Number.POSITIVE_INFINITY);
 }
 
 /** A stage carries at most this many lessons; the reader truncates. */

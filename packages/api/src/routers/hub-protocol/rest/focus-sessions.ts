@@ -33,8 +33,8 @@ import {
 } from "../../../services/focus-sessions/outcome-declarations.js";
 import { z } from "@hono/zod-openapi";
 import {
-  sessionCriteriaSchema,
   sessionEvidenceSchema,
+  storedSessionCriteriaSchema,
 } from "../../../schemas/session-criteria.js";
 import {
   db,
@@ -647,8 +647,9 @@ const UpdateBodySchema = z.object({
   // Free-form metadata bag — SHALLOW-MERGED into the existing row metadata.
   metadata: z.record(z.string(), z.unknown()).optional(),
   // DEPRECATED alias — prefer `outcomes` (kind "fact"). WHOLESALE replace of
-  // the session's binary acceptance criteria (max 12).
-  criteria: sessionCriteriaSchema.optional(),
+  // the session's binary acceptance criteria: the whole list, its playbook's
+  // and its own (max `MAX_STORED_SESSION_CRITERIA`).
+  criteria: storedSessionCriteriaSchema.optional(),
   // FOLLOW a playbook with this live session; `null` RELEASES it. The session
   // joins that playbook's runs and STAYS in the work lens (follow ≠ run,
   // 2026-10-12). ONE implementation (`follow-playbook.ts`), shared with the
