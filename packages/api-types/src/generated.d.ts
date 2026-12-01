@@ -13270,6 +13270,12 @@ export type PropertyRelationRefusedReason =
  | "property-def-not-found"
 /** The live def is not an `entity_id`: no value of it can be linked. */
  | "property-not-entity-id"
+/** `visible_to` / `belongs_to_project` are exposure relations: they have their own doors. */
+ | "exposure-relation"
+/** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
+ | "shared-property-def"
+/** Another property of this template already declares the same relation. */
+ | "duplicate-relation"
 /** Reading the live defs failed (transient) — retried on the next reconcile. */
  | "read-failed"
 /** The UPDATE failed — retried on the next reconcile. */
