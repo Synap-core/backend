@@ -30,6 +30,30 @@ export const REVIEW_LATER_AFTER_DAYS = workClockIn("stuck", "days");
 export const REVIEW_LATER_AFTER_MS = REVIEW_LATER_AFTER_DAYS * 24 * 3_600_000;
 
 /**
+ * A MESSAGE TO SOMEONE OUTSIDE THE POD, waiting for the person to send it
+ * (finding fee32117). Only the person can send it, nothing replaces their
+ * answer, and every day it waits the conversation it belongs to goes cold:
+ * it is a commitment, like a gate. It never ages into Review later (here) and
+ * never falls to a change to review (`classifyPendingProposal`). Before, five
+ * LinkedIn messages drafted on 9 Nov sat out of the founder's count for 21
+ * days. A message the pod HOLDS (`cannotApplyYet`: not connected yet, past
+ * the day's limit) is still not the headline: nobody can send it now. The
+ * person's own "Later" still holds: it is their decision.
+ */
+export const OUTBOUND_SEND_PROPOSAL_TYPES = [
+  "messaging.external.send",
+] as const;
+
+/** Is this proposal a message to someone outside the pod ({@link OUTBOUND_SEND_PROPOSAL_TYPES})? */
+export function isOutboundSendProposal(
+  proposalType: string | null | undefined
+): boolean {
+  return (OUTBOUND_SEND_PROPOSAL_TYPES as readonly string[]).includes(
+    proposalType ?? ""
+  );
+}
+
+/**
  * SESSION-BOUND DRAFTS: document edits die when their session closes (the
  * pod's close sweep, api `expire-lapsed-proposals.ts`, which re-exports this).
  * Here so the browser's close moment reads the same predicate from types
@@ -78,7 +102,8 @@ function time(at: string | Date): number {
  *  1. A lifetime (the server's class table) → `expires`, and `orSessionEnd`
  *     when it has a session (`diesWithSession`'s first arm).
  *  2. A session-bound draft WITH a session → `dies_with_session`.
- *  3. `objectWork` older than {@link REVIEW_LATER_AFTER_DAYS} → `review_later`.
+ *  3. `objectWork` older than {@link REVIEW_LATER_AFTER_DAYS} → `review_later`,
+ *     except a message to send outside the pod ({@link isOutboundSendProposal}).
  *  4. Everything else → `until_decided`.
  * An unreadable `createdAt` fails toward KEEPING: no clock is started from it.
  */
@@ -97,7 +122,11 @@ export function proposalFate(input: ProposalFateInput): ProposalFate {
   if (hasSession && isSessionBoundDraft(input)) {
     return { kind: "dies_with_session" };
   }
-  if (input.proposalClass === "objectWork" && readable) {
+  if (
+    input.proposalClass === "objectWork" &&
+    readable &&
+    !isOutboundSendProposal(input.proposalType)
+  ) {
     const since = created + REVIEW_LATER_AFTER_MS;
     const now = input.now instanceof Date ? input.now.getTime() : input.now;
     if (now > since) {

@@ -17,7 +17,15 @@
  *   3. each row whose status actually changed owes its transition
  *      (`playbook_run.transition.completed`, categories from
  *      `RUN_STATUS_DECLARATION`) through the outbox. A bulk sweep owes one
- *      transition per row.
+ *      transition per row;
+ *   4. a run that ENDED (category done or lost) ends its open step with it:
+ *      every `session_stage_runs` row of that run still open
+ *      (`OPEN_STAGE_RUN_STATUSES`) is closed `done` / `failed` / `cancelled`
+ *      like the run ({@link STAGE_RUN_END_OF}). Before (finding fee32117), a
+ *      step was only ever ended by the NEXT step's entry (`enterStage`), so a
+ *      run that failed, stopped at its budget or was cancelled left its step
+ *      `running` forever (run 65af6eb5's `draft` step, still running three
+ *      days after its run failed), and every "who is on it now" read lied.
  *
  * NOT here, by design: settling the parent automation run. That helper lives
  * in @synap/jobs (`settleParentAutomationRunFromChild`), which this package
@@ -34,6 +42,7 @@ import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import {
+  OPEN_STAGE_RUN_STATUSES,
   RUN_STATUS_DECLARATION,
   runStatusesIn,
   type RunHolder,
@@ -54,6 +63,7 @@ import {
   type PlaybookRunStatus,
 } from "../../schema/playbook-runs.js";
 import { focusSessions } from "../../schema/focus-sessions.js";
+import { sessionStageRuns } from "../../schema/session-stage-runs.js";
 import { ownerAndActor } from "../../utils/owner-person.js";
 import { insertTransitionOutbox } from "./transition-outbox.js";
 import { HoldRefusedError, listHolds } from "./holds.js";
@@ -78,6 +88,17 @@ export const RUN_PAUSE_DEFAULT_HOLD: Hold = {
   on: "person",
   reason: "The run waits on its session's person.",
 };
+
+/**
+ * How an open step ends when its run ends (move 4 of {@link setRunStatus}):
+ * a run's verdict is its open step's. Only the run statuses whose category
+ * is done or lost are keys; a live or paused run keeps its step open.
+ */
+export const STAGE_RUN_END_OF = {
+  completed: "done",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const satisfies Partial<Record<PlaybookRunStatus, string>>;
 
 export interface SetRunStatusInput {
   /** The run to move. */
@@ -257,6 +278,24 @@ export async function setRunStatus(
         };
       });
     await insertTransitionOutbox(tx, transitions);
+
+    // 4. The run ended: so does its open step, in the same transaction.
+    const stageEnd =
+      STAGE_RUN_END_OF[input.to as keyof typeof STAGE_RUN_END_OF];
+    if (stageEnd && rows.length > 0) {
+      await tx
+        .update(sessionStageRuns)
+        .set({ status: stageEnd, endedAt: since })
+        .where(
+          and(
+            inArray(
+              sessionStageRuns.playbookRunId,
+              rows.map((r) => r.id)
+            ),
+            inArray(sessionStageRuns.status, [...OPEN_STAGE_RUN_STATUSES])
+          )
+        );
+    }
     return { rows, transitions };
   });
 }

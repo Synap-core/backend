@@ -1695,6 +1695,22 @@
         },
         "required": ["id", "profileSlug", "type", "properties", "userId"]
       },
+      "EntityDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Entity" },
+          {
+            "type": "object",
+            "properties": {
+              "facets": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/EntityFacetRow" },
+                "description": "Each role facet the entity wears that the caller may see, with its overlay values (e.g. a lead's `leadStage`). Empty when it wears none."
+              }
+            },
+            "required": ["facets"]
+          }
+        ]
+      },
       "CreateEntityResponse": {
         "type": "object",
         "properties": {
@@ -11615,7 +11631,7 @@
       "get": {
         "tags": ["Entities"],
         "summary": "Fetch a single entity",
-        "description": "Returns the entity row by ID. Verifies workspace access on shared pods.",
+        "description": "Returns the entity row by ID, with the role facets it wears and their overlay values (`facets`). Verifies workspace access on shared pods.",
         "parameters": [
           {
             "schema": {
@@ -11636,10 +11652,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Canonical entity wire record",
+            "description": "Canonical entity wire record, with its role facets (`facets`)",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Entity" }
+                "schema": { "$ref": "#/components/schemas/EntityDetail" }
               }
             }
           },

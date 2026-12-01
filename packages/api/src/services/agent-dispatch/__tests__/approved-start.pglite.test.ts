@@ -57,6 +57,7 @@ import {
   tools,
   focusSessions,
   playbookRuns,
+  sessionStageRuns,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { recordApprovedAgentStart } from "../approved-start.js";
@@ -113,6 +114,7 @@ describe("recordApprovedAgentStart", () => {
       tools,
       focusSessions,
       playbookRuns,
+      sessionStageRuns,
       lifecycleTransitionOutbox,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));

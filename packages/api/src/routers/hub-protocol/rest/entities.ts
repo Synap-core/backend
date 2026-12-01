@@ -23,6 +23,7 @@ import {
   and,
   isNull,
   getEffectiveFacets,
+  loadFacetRowsBatch,
   listableEntityWhere,
   getRequestGrant,
 } from "@synap/database";
@@ -101,7 +102,7 @@ import {
   UpdateEntityRequestSchema,
   UpdateEntityResponseSchema,
   LifecycleConflictResponseSchema,
-  WireEntitySchema,
+  WireEntityDetailSchema,
   WireListedEntitySchema,
   type WireListedEntity,
   entityToWire,
@@ -1594,7 +1595,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     tags: ["Entities"],
     summary: "Fetch a single entity",
     description:
-      "Returns the entity row by ID. Verifies workspace access on shared pods.",
+      "Returns the entity row by ID, with the role facets it wears and their overlay values (`facets`). Verifies workspace access on shared pods.",
     request: {
       params: z.object({ id: uuidPathParam }),
       // No workspaceId: a single-entity fetch resolves visibility from the user
@@ -1608,8 +1609,9 @@ export function registerEntitiesRoutes(app: HubHono): void {
     responses: {
       ...trpcErrorResponses,
       200: {
-        description: "Canonical entity wire record",
-        content: { "application/json": { schema: WireEntitySchema } },
+        description:
+          "Canonical entity wire record, with its role facets (`facets`)",
+        content: { "application/json": { schema: WireEntityDetailSchema } },
       },
       403: {
         description: "Forbidden",
@@ -1670,7 +1672,20 @@ export function registerEntitiesRoutes(app: HubHono): void {
           return c.json({ error: "Access denied to entity's workspace" }, 403);
         }
       }
-      return c.json(entityToWire(result), 200);
+      // The roles it wears, with their values, under the same lens as the
+      // facets door (`resolveFacetVisibilityScope` + `facetVisibilityConditions`):
+      // one batched read, the projection list rows already use with
+      // `includeFacets` (finding fee32117: an agent could not read a lead's
+      // `leadStage` from its read of the lead).
+      const facets =
+        (
+          await loadFacetRowsBatch(
+            db,
+            [entityId],
+            await resolveFacetVisibilityScope(userId)
+          )
+        ).get(entityId) ?? [];
+      return c.json({ ...entityToWire(result), facets }, 200);
     } catch (err) {
       logger.error({ err, entityId }, "entities.get failed");
       return c.json(
