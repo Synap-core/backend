@@ -408,6 +408,7 @@ describe("bisect: only the unsettled files, at a few commits, in one job", () =>
       `fails at the last all-green main ${BASE.slice(0, 9)} too`
     );
     expect(calls).toContain(BASE);
+    expect(drift.results.get(OBS).cleared).toBe(true); // shown innocent, not undecided
     // A hint on the first commit (a one-commit range): its parent IS base.
     const one = [shas[0]];
     const hinted = await bisect(one, [OBS], everywhere, {
@@ -420,6 +421,7 @@ describe("bisect: only the unsettled files, at a few commits, in one job", () =>
     const blind = await bisect(shas, [OBS], everywhere);
     expect(blind.results.get(OBS)).toMatchObject({ sha: null, confidence: "low" });
     expect(blind.results.get(OBS).why).toContain("last all-green main is unknown");
+    expect(blind.results.get(OBS).cleared).toBeUndefined(); // undecided, not shown innocent
     // Base passes: the first commit is named, and the why names base.
     const real = async (s: string, files: string[]) =>
       new Map(files.map((f) => [f, s === BASE ? "pass" : "fail"]));
@@ -435,6 +437,37 @@ describe("bisect: only the unsettled files, at a few commits, in one job", () =>
       `passes at the last all-green main ${BASE.slice(0, 9)}`
     );
     expect(ok.probes).toBe(3); // the commit, base, the repeat
+  });
+
+  it("a bisect that CLEARS the range un-names the mapping's medium suspect (it goes unattributed); one that could not decide keeps it named, not revertable", () => {
+    const F = OBS;
+    const medium = new Map([
+      [F, { method: "range", confidence: "medium", shas: [PR[476].mergeSha] }],
+    ]);
+    const plan = {
+      bisect: [F],
+      candidates: REAL.prs.map((p: any) => ({ sha: p.mergeSha, pr: p.number })),
+    };
+    const run = (r: any) =>
+      verdict({
+        failing: [{ file: F, kind: "test" }],
+        candidates: plan.candidates,
+        attribution: medium,
+        bisected: trustedBisect(plan, { bisected: { [F]: r } }),
+        lastGreen: REAL.lastGreen,
+      });
+    const cleared = run({ sha: null, why: "fails at the last all-green main x too", cleared: true });
+    expect(cleared.culprits).toEqual([]);
+    expect(cleared.unattributed[0].why).toContain("fails at the last all-green main");
+    const undecided = run({ sha: null, why: "the bisect used its 8 probes" });
+    expect(undecided.culprits.map((c: any) => [c.pr, c.confidence])).toEqual([[476, "medium"]]);
+    expect(undecided.revertable).toBe(false);
+    // A named commit cannot also be cleared (trustedBisect drops the flag).
+    expect(
+      trustedBisect(plan, {
+        bisected: { [F]: { sha: PR[476].mergeSha, cleared: true } },
+      }).get(F).cleared
+    ).toBeUndefined();
   });
 
   it("the post job keeps only what the plan allows from a bisect result (it ran merged code)", () => {

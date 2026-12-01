@@ -365,8 +365,16 @@ export async function bisect(
   const passes = (r) => r === "pass" || r === "absent";
   const found = new Map(); // file → { idx, why }
   const results = new Map();
-  const low = (file, why) =>
-    results.set(file, { sha: null, confidence: "low", why });
+  // `cleared`: the probes SHOW no commit of the range made it fail (it
+  // passes alone at the red commit, or fails at the last all-green main
+  // too), as opposed to a bisect that could not decide (budget, error).
+  const low = (file, why, cleared = false) =>
+    results.set(file, {
+      sha: null,
+      confidence: "low",
+      why,
+      ...(cleared ? { cleared: true } : {}),
+    });
   // Hinted files first: their two probes also serve the searches.
   const order = [...files].sort(
     (a, b) => Number(hints.has(b)) - Number(hints.has(a))
@@ -396,7 +404,8 @@ export async function bisect(
         file,
         atTip === "budget"
           ? `not probed: the bisect used its ${maxProbes} probes`
-          : `did not fail when run alone at the red commit (${atTip})`
+          : `did not fail when run alone at the red commit (${atTip})`,
+        atTip === "pass" || atTip === "absent"
       );
       continue;
     }
@@ -436,7 +445,8 @@ export async function bisect(
               ? `fails from ${short(shas[0])}; the last all-green main was not probed: the bisect used its ${maxProbes} probes`
               : r === "unknown"
                 ? `fails from ${short(shas[0])}; the last all-green main is unknown, so it cannot be told apart from a red that was already there`
-                : `fails from ${short(shas[0])}; a probe could not run the file at the last all-green main (${r})`
+                : `fails from ${short(shas[0])}; a probe could not run the file at the last all-green main (${r})`,
+          r === "fail"
         );
         continue;
       }
@@ -520,6 +530,15 @@ export function verdict({
         a.method === "range"
           ? "the only commit since the last all-green main"
           : "the only PR in the range that changed this file, and no other can reach it";
+    } else if (b?.cleared) {
+      // The bisect showed no commit of the range made it fail: naming the
+      // mapping's medium suspect would send a person to an innocent PR.
+      unattributed.push({
+        file: f.file,
+        kind: f.kind,
+        why: `bisect: ${b.why}`,
+      });
+      continue;
     } else if (b?.sha) {
       sha = b.sha;
       confidence = b.confidence;
@@ -622,6 +641,8 @@ export function trustedBisect(plan, result) {
       sha: r.sha ?? null,
       confidence: r.sha ? "high" : "low",
       why: String(r.why ?? "").slice(0, 300),
+      // Only ever makes a red LESS revertable, so a hostile probe gains nothing.
+      ...(r.sha == null && r.cleared === true ? { cleared: true } : {}),
     });
   }
   return out;
