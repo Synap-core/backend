@@ -598,6 +598,26 @@ describe("a check gate held because AI was not available grades again when AI is
     expect(await sessionOf(sessionId)).toMatchObject({ status: "paused" });
   });
 
+  it("a session that moved to another gate while the judge was asked is left as it stands: no re-hold over the newer gate", async () => {
+    h.judge = BUDGET_503;
+    const sessionId = await sessionAtWork();
+    await advanceToReview(sessionId);
+    const movesBefore = await movesOf(sessionId);
+    // While the judge is asked, the session's gate record moves on (an
+    // advance and a pause at another gate, compressed to its record).
+    h.judge = (async () => {
+      await q(
+        `update focus_sessions
+            set metadata = jsonb_set(metadata, '{checkGate,stageKey}', '"publish"')
+          where id = $1`,
+        [sessionId]
+      );
+      return BUDGET_503();
+    }) as unknown as () => Response;
+    await handleHoldResume({}, later(2 * 3_600_000));
+    expect(await movesOf(sessionId)).toEqual(movesBefore);
+  });
+
   it("the AI service's own state (budget, provider, service) retries on a date, never on ai:available", async () => {
     h.judge = BUDGET_503;
     const sessionId = await sessionAtWork();

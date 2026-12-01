@@ -169,8 +169,10 @@ export async function setSessionStatus(
         carried.set(h.subjectId, h.hold);
       }
     }
-    const reholding =
-      input.rehold === true && toCategory === "paused" && Boolean(input.hold);
+    const reholding = input.rehold === true;
+    if (reholding && (toCategory !== "paused" || !input.hold)) {
+      throw new Error("setSessionStatus: a rehold needs a hold and a pause");
+    }
     const holds = new Map<string, RecordedHold | null>();
     for (const r of locked) {
       if (r.status === input.to && !reholding) continue;

@@ -28,6 +28,7 @@ import {
   drizzleSql,
   eq,
   focusSessions,
+  sessionStageIs,
   setSessionStatus,
 } from "@synap/database";
 import type { Hold } from "@synap-core/types/lifecycle";
@@ -111,9 +112,15 @@ export async function regradeAiHeldGate(params: {
     // and every sweep graded it again. One paused → paused move carries the
     // new date, the wait's `since` kept; `updatedAt` stays the last real
     // activity (a regrade is not work). An AI wait has no date to move.
+    // Compare-and-set on the gate graded: a session that moved and paused
+    // at another step while the judge was asked is left as it stands.
     if (waitOf(hold.until) === "date") {
       await setSessionStatus(db, {
         sessionId: session.id,
+        where: and(
+          sessionStageIs(session.currentStage ?? null),
+          drizzleSql`${focusSessions.metadata} -> ${CHECK_GATE_METADATA_KEY}::text ->> 'stageKey' = ${stageKey}`
+        ),
         from: "paused",
         to: "paused",
         rehold: true,
