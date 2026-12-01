@@ -602,6 +602,7 @@ describe("a check gate held because AI was not available grades again when AI is
     h.judge = BUDGET_503;
     const sessionId = await sessionAtWork();
     await advanceToReview(sessionId);
+    const due = await holdOf(sessionId);
     const movesBefore = await movesOf(sessionId);
     // While the judge is asked, the session's gate record moves on (an
     // advance and a pause at another gate, compressed to its record).
@@ -614,7 +615,22 @@ describe("a check gate held because AI was not available grades again when AI is
       );
       return BUDGET_503();
     }) as unknown as () => Response;
-    await handleHoldResume({}, later(2 * 3_600_000));
+    // The door itself, for this session only: a sweep would also grade the
+    // other suites' due holds, and their judge calls would move this record
+    // before its own grade began (then nothing is graded at all).
+    let judged = 0;
+    const moveOn = h.judge;
+    h.judge = (async () => {
+      judged++;
+      return (moveOn as unknown as () => Promise<Response>)();
+    }) as unknown as () => Response;
+    const graded = await regradeAiHeldGate({
+      sessionId,
+      userId: USER,
+      until: due!.until,
+    });
+    expect(judged).toBe(1);
+    expect(graded).toBe("held");
     expect(await movesOf(sessionId)).toEqual(movesBefore);
   });
 
