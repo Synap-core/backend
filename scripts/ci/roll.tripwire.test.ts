@@ -304,9 +304,7 @@ describe("a sibling with no mirror (app-bases)", () => {
     const pins = new Map([[APP, OLD]]);
     const bare = { dir: APP, repo: "Synap-core/app-bases", mirrors: [] };
     expect(registryProblems([bare], pins).join()).toContain("lists no mirror");
-    expect(
-      registryProblems([{ ...bare, noMirror: "why" }], pins)
-    ).toEqual([]);
+    expect(registryProblems([{ ...bare, noMirror: "why" }], pins)).toEqual([]);
     expect(
       registryProblems(
         [{ ...CP_ONLY[0], noMirror: "why" }],

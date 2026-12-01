@@ -958,16 +958,50 @@ describe("ci-changes: a sibling pin bump runs the tests that read the sibling", 
     const a = "a".repeat(40);
     const b = "b".repeat(40);
     expect(
-      movedPins([pins([[...CP, a], [...APP, a]]), pins([[...CP, a], [...APP, b]])], REPO)
+      movedPins(
+        [
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+          pins([
+            [...CP, a],
+            [...APP, b],
+          ]),
+        ],
+        REPO
+      )
     ).toEqual(["synap-app"]);
     expect(
-      movedPins([pins([[...CP, a]]), pins([[...CP, a], [...APP, a]])], REPO)
+      movedPins(
+        [
+          pins([[...CP, a]]),
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+        ],
+        REPO
+      )
     ).toEqual(["synap-app"]);
     expect(
-      movedPins([pins([[...CP, a], [...APP, a]]), pins([[...CP, a]])], REPO)
+      movedPins(
+        [
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+          pins([[...CP, a]]),
+        ],
+        REPO
+      )
     ).toEqual(["synap-app"]);
     expect(movedPins([null, pins([[...APP, a]])], REPO)).toEqual(["synap-app"]);
-    const every = [...new Map(JSON.parse(realPins).repos.map((r: { dir: string }) => [r.dir, 1])).keys()];
+    const every = [
+      ...new Map(
+        JSON.parse(realPins).repos.map((r: { dir: string }) => [r.dir, 1])
+      ).keys(),
+    ];
     expect(movedPins([null, null], REPO).sort()).toEqual(every.sort());
     expect(movedPins(["{", pins([[...APP, a]])], REPO).sort()).toEqual(
       every.sort()
@@ -983,11 +1017,7 @@ describe("ci-changes: a sibling pin bump runs the tests that read the sibling", 
       "'synap-app'",
     ])
       expect(namesSibling(t, "synap-app"), t).toBe(true);
-    for (const t of [
-      '"synap-app-ids-reserved"',
-      "synap-app",
-      '"my-synap-app"',
-    ])
+    for (const t of ['"synap-app-ids-reserved"', "synap-app", '"my-synap-app"'])
       expect(namesSibling(t, "synap-app"), t).toBe(false);
   });
 

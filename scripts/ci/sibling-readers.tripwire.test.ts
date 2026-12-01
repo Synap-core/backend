@@ -72,7 +72,9 @@ const READERS = new Map<string, string[]>(
 function unpinned(readers: Map<string, string[]>, pins: Map<string, string>) {
   return [...readers]
     .filter(([dir, files]) => files.length > 0 && !pins.has(dir))
-    .map(([dir, files]) => `${dir} (${files.length} readers, e.g. ${files[0]})`);
+    .map(
+      ([dir, files]) => `${dir} (${files.length} readers, e.g. ${files[0]})`
+    );
 }
 
 describe("the reader scan sees what it hunts", () => {
@@ -102,9 +104,15 @@ describe("the reader scan sees what it hunts", () => {
 
   it("a name only in a comment, or a longer name, is not a read", () => {
     const strip = (t: string) => stripComments(t, "ts");
-    expect(namesSibling(strip('// "../synap-app/x"\nconst a = 1;'), "synap-app")).toBe(false);
-    expect(namesSibling(strip('const a = "synap-app-ids";'), "synap-app")).toBe(false);
-    expect(namesSibling(strip('const a = "../synap-app/x";'), "synap-app")).toBe(true);
+    expect(
+      namesSibling(strip('// "../synap-app/x"\nconst a = 1;'), "synap-app")
+    ).toBe(false);
+    expect(namesSibling(strip('const a = "synap-app-ids";'), "synap-app")).toBe(
+      false
+    );
+    expect(
+      namesSibling(strip('const a = "../synap-app/x";'), "synap-app")
+    ).toBe(true);
   });
 });
 
@@ -181,7 +189,8 @@ describe("no file reads GitHub content outside the pins", () => {
 
   it("each one reads the pins, or is classified as not a read", () => {
     const bad = network.filter(
-      (f) => !(f in NOT_A_READ) && !READS_PINS.test(stripComments(read(f), "ts"))
+      (f) =>
+        !(f in NOT_A_READ) && !READS_PINS.test(stripComments(read(f), "ts"))
     );
     expect(bad).toEqual([]);
     // a stale classification is red too
@@ -203,9 +212,9 @@ describe("check-publish-freshness reads app-bases at its pin", () => {
     expect(
       synapAppRef({ env: { SYNAP_APP_REPO: APP, SYNAP_APP_BRANCH: "x" } }).ref
     ).toBe("x");
-    expect(synapAppRef({ env: { SYNAP_APP_REPO: "Synap-core/other" } }).ref).toBe(
-      "main"
-    );
+    expect(
+      synapAppRef({ env: { SYNAP_APP_REPO: "Synap-core/other" } }).ref
+    ).toBe("main");
   });
 
   it("a malformed pins file throws, never reads main", () => {
