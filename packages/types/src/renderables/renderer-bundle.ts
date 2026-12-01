@@ -54,10 +54,11 @@ export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
  * KIT LAYERS (frame contract v6, design 03ceae14 §1): extra host modules a
  * bundle may carry beside the base kit, each named `kit:<layer>` and imported
  * by a cell as `@synap/kit/<layer>`. Only a frame whose cell imports a layer
- * carries it (`buildCellModuleFrameSrcdoc`), so a heavy layer (the document
- * editor) costs nothing to the board and card frames. A layer is built with
- * React and the base kit external: it shares the frame's one React and the
- * kit's one bridge link.
+ * carries it (`buildCellModuleFrameSrcdoc`), so a heavy layer (the
+ * whiteboard) costs nothing to the board and card frames. A layer is built
+ * with React external, and either with the base kit external (it shares the
+ * kit's one bridge link, and its frame carries the kit too) or
+ * self-contained (it imports no `@synap/kit`, and its frame carries no kit).
  */
 export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
 /** The most kit layers one bundle carries. */
@@ -69,6 +70,8 @@ export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 4;
  */
 export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = 2 * 1024 * 1024;
 
+/** The base kit's specifier, read as `cellModuleNeedsKit` reads it. */
+const IMPORTS_BASE_KIT = /["']@synap\/kit["']/;
 const KIT_LAYER_SPECIFIER = /["']@synap\/kit\/([a-z][a-z0-9-]{0,31})["']/g;
 
 /** The host-module name of a kit layer (`editor` → `kit:editor`). */
@@ -345,7 +348,13 @@ export function validateRendererBundleDefinition(
         add(`${path}.sha256`, "sha256 must be a sha256 in hex.");
       if (htmlByteLength(m.source) > RENDERER_BUNDLE_MAX_MODULE_BYTES)
         add(path, `The ${name} module is larger than 4 MB.`);
-      if (!hasKit) add(path, `The ${name} layer needs the base kit module.`);
+      // A layer built with `@synap/kit` external needs the base kit; a
+      // self-contained one does not (`cellModuleNeedsKitWith`, frame side).
+      if (!hasKit && IMPORTS_BASE_KIT.test(m.source))
+        add(
+          path,
+          `The ${name} layer imports @synap/kit, and the bundle has no kit module.`
+        );
     }
     if (layers.size > RENDERER_BUNDLE_MAX_KIT_LAYERS)
       add(

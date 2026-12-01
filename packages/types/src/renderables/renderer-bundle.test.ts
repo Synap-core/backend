@@ -199,8 +199,9 @@ describe("validateRendererBundleDefinition", () => {
 /** Today's bundle plus an editor layer and a document cell that joins the room. */
 function layered(): RendererBundleDefinition {
   const d = bundle();
+  // Built with the base kit external: it imports @synap/kit.
   d.hostModules["kit:editor"] = mod(
-    "export const DocumentEditorFrame = () => null;"
+    'import { Card } from "@synap/kit";\nexport const DocumentEditorFrame = () => Card;'
   );
   d.kitLayerExports = { editor: ["DocumentEditorFrame"] };
   d.cells.push({
@@ -254,9 +255,15 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(validateRendererBundleDefinition(noKit)).toEqual([
       {
         path: "hostModules.kit:editor",
-        message: "The kit:editor layer needs the base kit module.",
+        message:
+          "The kit:editor layer imports @synap/kit, and the bundle has no kit module.",
       },
     ]);
+    // A self-contained layer (it imports no @synap/kit) needs no kit.
+    noKit.hostModules["kit:editor"] = mod(
+      "export const DocumentEditorFrame = () => null;"
+    );
+    expect(validateRendererBundleDefinition(noKit)).toEqual([]);
     const bad = layered() as unknown as {
       hostModules: Record<string, unknown>;
     };

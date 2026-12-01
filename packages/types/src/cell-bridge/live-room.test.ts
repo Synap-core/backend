@@ -7,9 +7,12 @@
 import { describe, expect, it } from "vitest";
 import {
   CELL_BRIDGE_LIVE_OP_NAMES,
+  FRAME_ROOM_MAX_CLIENT_ID,
   FRAME_ROOM_MAX_PRESENCE_CHARS,
   FRAME_ROOM_MAX_PRESENCE_PER_SECOND,
   FRAME_ROOM_MAX_UPDATE_BYTES,
+  FRAME_ROOM_MAX_WRITEBACK_CHARS,
+  FRAME_ROOM_MESSAGE_TYPES,
   FRAME_ROOM_OP,
   createFrameRoomPresenceGate,
   declaresFrameRoom,
@@ -80,15 +83,37 @@ describe("parseFrameRoomMessage (what the host reads from a frame)", () => {
       expect(parseFrameRoomMessage(data)).toBeNull();
   });
 
-  it("open and close carry nothing: a document id the frame adds is dropped, never read", () => {
+  it("open carries only the frame document's clientId: a document id or a user the frame adds is dropped, never read", () => {
     expect(
       parseFrameRoomMessage({
         type: "synap:room:open",
         v: 1,
+        clientId: 1234567,
         documentId: "someone-elses",
         user: { name: "Mallory" },
       })
-    ).toEqual({ ok: true, message: { type: "synap:room:open", v: 1 } });
+    ).toEqual({
+      ok: true,
+      message: { type: "synap:room:open", v: 1, clientId: 1234567 },
+    });
+    for (const clientId of [0, FRAME_ROOM_MAX_CLIENT_ID])
+      expect(
+        parseFrameRoomMessage({ type: "synap:room:open", v: 1, clientId })
+      ).toMatchObject({ ok: true });
+    for (const clientId of [
+      undefined,
+      -1,
+      1.5,
+      FRAME_ROOM_MAX_CLIENT_ID + 1,
+      "42",
+      Number.NaN,
+    ])
+      expect(
+        violation(
+          parseFrameRoomMessage({ type: "synap:room:open", v: 1, clientId })
+        ),
+        String(clientId)
+      ).toBe(true);
     expect(parseFrameRoomMessage({ type: "synap:room:close", v: 1 })).toEqual({
       ok: true,
       message: { type: "synap:room:close", v: 1 },
@@ -216,6 +241,8 @@ describe("parseHostRoomMessage (what the frame reads from its host)", () => {
       { status: "access", access: "read", reason: "because" },
       { status: "refused" },
       { status: "gone" },
+      // No leader state: the frame picks the leader from the relayed awareness.
+      { status: "leader", leader: true },
       null,
     ])
       expect(
@@ -263,5 +290,118 @@ describe("the presence rate", () => {
       expect(gate.allow(t0 + i)).toBe(true);
     expect(gate.allow(t0 + 500)).toBe(false);
     expect(gate.allow(t0 + 1000)).toBe(true);
+  });
+});
+
+describe("write-back (decision A: the leader's markdown, saved by the host)", () => {
+  it("both directions are part of the contract's messages", () => {
+    expect(FRAME_ROOM_MESSAGE_TYPES).toContain("synap:room:writeback");
+    expect(FRAME_ROOM_MESSAGE_TYPES).toContain("synap:room:written");
+  });
+
+  it("a writeback carries markdown and a positive baseRevision, and nothing else is read", () => {
+    expect(
+      parseFrameRoomMessage({
+        type: "synap:room:writeback",
+        v: 1,
+        markdown: "# Title\n\nBody",
+        baseRevision: 7,
+        documentId: "someone-elses",
+        collab: false,
+      })
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "synap:room:writeback",
+        v: 1,
+        markdown: "# Title\n\nBody",
+        baseRevision: 7,
+      },
+    });
+    // An empty document is a real write-back.
+    expect(
+      parseFrameRoomMessage({
+        type: "synap:room:writeback",
+        v: 1,
+        markdown: "",
+        baseRevision: 1,
+      })
+    ).toMatchObject({ ok: true });
+  });
+
+  it("a writeback with no markdown, too much markdown, or a bad baseRevision is a violation", () => {
+    const at = (markdown: unknown, baseRevision: unknown) =>
+      parseFrameRoomMessage({
+        type: "synap:room:writeback",
+        v: 1,
+        markdown,
+        baseRevision,
+      });
+    expect(at("x".repeat(FRAME_ROOM_MAX_WRITEBACK_CHARS), 3)).toMatchObject({
+      ok: true,
+    });
+    for (const [markdown, base] of [
+      [undefined, 3],
+      [42, 3],
+      ["x".repeat(FRAME_ROOM_MAX_WRITEBACK_CHARS + 1), 3],
+      ["ok", 0],
+      ["ok", -1],
+      ["ok", 1.5],
+      ["ok", "3"],
+      ["ok", undefined],
+    ] as const)
+      expect(
+        violation(at(markdown, base)),
+        `${String(markdown).slice(0, 10)} ${String(base)}`
+      ).toBe(true);
+  });
+
+  it("the host answers written with a revision, or refused conflict or failed: never both, never neither", () => {
+    expect(
+      parseHostRoomMessage({ type: "synap:room:written", v: 1, revision: 8 })
+    ).toEqual({
+      ok: true,
+      message: { type: "synap:room:written", v: 1, revision: 8 },
+    });
+    for (const refused of ["conflict", "failed"])
+      expect(
+        parseHostRoomMessage({ type: "synap:room:written", v: 1, refused })
+      ).toEqual({
+        ok: true,
+        message: { type: "synap:room:written", v: 1, refused },
+      });
+    for (const bad of [
+      {},
+      { revision: 0 },
+      { revision: 1.5 },
+      { revision: "8" },
+      { refused: "busy" },
+      { refused: "refused" },
+      { revision: 8, refused: "conflict" },
+    ])
+      expect(
+        violation(
+          parseHostRoomMessage({ type: "synap:room:written", v: 1, ...bad })
+        ),
+        JSON.stringify(bad)
+      ).toBe(true);
+  });
+
+  it("each side refuses the other side's message", () => {
+    expect(
+      violation(
+        parseHostRoomMessage({
+          type: "synap:room:writeback",
+          v: 1,
+          markdown: "x",
+          baseRevision: 1,
+        })
+      )
+    ).toBe(true);
+    expect(
+      violation(
+        parseFrameRoomMessage({ type: "synap:room:written", v: 1, revision: 2 })
+      )
+    ).toBe(true);
   });
 });
