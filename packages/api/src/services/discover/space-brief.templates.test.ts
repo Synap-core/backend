@@ -73,6 +73,7 @@ type Tpl = {
   profiles: Array<Record<string, unknown>>;
   playbooks: Array<Record<string, unknown>>;
   rules: Array<{ key: string }>;
+  skills: Array<{ slug: string; mode: string; when?: string }>;
 };
 
 async function templates(): Promise<Tpl[]> {
@@ -89,11 +90,17 @@ async function templates(): Promise<Tpl[]> {
       profiles: ws.profiles ?? [],
       playbooks: pkg.playbooks ?? [],
       rules: pkg.rules ?? [],
+      skills: pkg.skills ?? [],
     };
   });
 }
 
-/** The brief as the pod stores it after install (create path + rule applier). */
+/**
+ * The brief as the pod stores it after install (create path + rule applier +
+ * skill linker, which writes each template `skills[]` entry verbatim as
+ * `{ slug, mode, when }` once it resolves to an approved row: worst case,
+ * every one resolves).
+ */
 function installedBrief(t: Tpl): Record<string, unknown> {
   const o = { ...(t.onboarding ?? {}) };
   if (Array.isArray(o.anchors)) {
@@ -104,6 +111,7 @@ function installedBrief(t: Tpl): Record<string, unknown> {
   if (t.rules.length) {
     o.rules = t.rules.map((r, i) => ({ key: r.key, ruleId: uuid(800 + i) }));
   }
+  if (t.skills.length) o.skills = t.skills;
   return o;
 }
 
@@ -218,9 +226,7 @@ describe("built brief — measured from the real templates", () => {
   it("every template's `always` skills and rule keys survive the worst-case fit (the IS prepends them from this brief)", async () => {
     let declaredAlways = 0;
     for (const t of all.filter((x) => x.onboarding)) {
-      const always = (
-        (t.onboarding?.skills ?? []) as Array<{ slug: string; mode: string }>
-      ).filter((s) => s.mode === "always");
+      const always = t.skills.filter((s) => s.mode === "always");
       declaredAlways += always.length;
       const brief = await build(t);
       for (const s of always)

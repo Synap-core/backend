@@ -547,11 +547,13 @@ describe("buildSpaceBrief", () => {
 
   it("the playbook LIST is shed before purpose, persona, the root anchor and the kinds", async () => {
     const prose = (n: number) => "z".repeat(n);
+    // Kind prose 80 (was 90): the rule keys below are protected since
+    // 2026-12-01, so they now stay where the ladder used to shed them.
     h.ranked = Array.from({ length: 8 }, (_, i) =>
       row(`kind-${i}`, {
         workspaceId: WS,
         entityCount: 1,
-        description: prose(90),
+        description: prose(80),
       })
     );
     h.playbooks = Array.from({ length: 8 }, (_, i) => ({
@@ -587,7 +589,9 @@ describe("buildSpaceBrief", () => {
     const kinds = brief.keyKinds as Array<{ description?: string }>;
     expect(kinds).toHaveLength(8);
     // Kind prose was not touched: the list went first.
-    expect(kinds.every((k) => k.description?.length === 90)).toBe(true);
+    expect(kinds.every((k) => k.description?.length === 80)).toBe(true);
+    // The rule keys are protected: never shed.
+    expect(brief.rules).toEqual(["rule-a", "rule-b"]);
   });
 
   it("W3 steady-state fields arrive: anchors, rule keys; the authored description outranks brief.purpose", async () => {
@@ -696,18 +700,23 @@ describe("the PROTECTED block — purpose, always skill refs, rule keys", () => 
     expect(small.skills).toEqual([ALWAYS, onDemand(0)]);
     // Over budget down to the skills: the on-demand ref goes, the always
     // ref stays as `{ slug, mode }` — the exact shape the IS filters on.
+    // The on-demand refs carry no `when` here, so only the on-demand step
+    // can shed them; the kinds are long enough that the tail reaches it.
     manyKinds(12, 60);
     const brief = await build(
       contentOsShaped({
         skills: [
           { ...ALWAYS, when: prose(200, "w") },
-          { ...onDemand(0), when: prose(200, "w") },
+          ...Array.from({ length: 11 }, (_, i) => ({
+            slug: `on-demand-skill-${i}`,
+            mode: "on-demand" as const,
+          })),
         ],
       })
     );
     expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
-    expect(brief.trimmed).toContain("skills.onDemand");
     expect(brief.skills).toEqual([ALWAYS]);
+    expect(brief.trimmed).toContain("skills.onDemand");
   });
 
   it("(c) the tail-loop trap: even when the tail reaches kind NAMES, the protected block is still there", async () => {
@@ -723,12 +732,12 @@ describe("the PROTECTED block — purpose, always skill refs, rule keys", () => 
       })
     );
     expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
-    // Non-vacuity: the tail ran to its final step (only it pushes this).
-    expect(brief.trimmed).toContain("keyKinds.items");
-    expect(brief.keyKindsTotal).toBe(12);
     expect(brief.purpose).toBe(prose(240));
     expect(brief.rules).toHaveLength(8);
     expect(brief.skills).toEqual([ALWAYS]);
+    // Non-vacuity: the tail ran to its final step (only it pushes this).
+    expect(brief.trimmed).toContain("keyKinds.items");
+    expect(brief.keyKindsTotal).toBe(12);
   });
 
   it("(d) the protected block is bounded: count and length, named in `trimmed`, and the worst case fits", async () => {
