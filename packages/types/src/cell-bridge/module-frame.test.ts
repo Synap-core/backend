@@ -281,13 +281,22 @@ describe("what a module frame needs", () => {
 });
 
 describe("kit layers (frame contract v6)", () => {
-  const EDITOR = "export const DocumentEditorFrame = () => null;";
+  // A layer built with the base kit external (it imports @synap/kit) ...
+  const EDITOR =
+    'import { Card } from "@synap/kit";\nexport const DocumentEditorFrame = () => Card;';
+  // ... and a self-contained one (it bundles what it uses).
+  const WHITEBOARD = "export const WhiteboardFrame = () => null;";
   const LAYERED: CellFrameHostModules = {
     ...MODULES,
-    kitLayers: { editor: EDITOR, charts: "export const Chart = 1;" },
+    kitLayers: {
+      editor: EDITOR,
+      whiteboard: WHITEBOARD,
+      charts: "export const Chart = 1;",
+    },
   };
   const BOARD = `import { Board } from "@synap/kit";\n${CELL}`;
   const DOCUMENT = `import { DocumentEditorFrame } from "@synap/kit/editor";\n${CELL}`;
+  const BOARD_DRAWING = `import { WhiteboardFrame } from "@synap/kit/whiteboard";\n${CELL}`;
   const build = (code: string, hostModules: CellFrameHostModules) =>
     buildCellModuleFrameSrcdoc({
       code,
@@ -328,6 +337,14 @@ describe("kit layers (frame contract v6)", () => {
     expect(p["kit:editor"]).toBe(EDITOR);
     expect(p.kit).toBe(MODULES.kit);
     expect(p["kit:charts"]).toBeUndefined();
+    expect(p["kit:whiteboard"]).toBeUndefined();
+  });
+
+  it("a frame whose only layer is self-contained carries that layer and no kit", () => {
+    const p = payload(build(BOARD_DRAWING, LAYERED));
+    expect(p["kit:whiteboard"]).toBe(WHITEBOARD);
+    expect(p.kit).toBeUndefined();
+    expect(p["kit:editor"]).toBeUndefined();
   });
 
   it("refuses a frame whose host lacks a layer it imports, or the base kit a layer needs", () => {
@@ -339,6 +356,8 @@ describe("kit layers (frame contract v6)", () => {
     expect(cellModuleHostModulesRefusal(DOCUMENT, noKit)).toMatch(
       /needs @synap\/kit, which/
     );
+    // A self-contained layer needs no kit.
+    expect(cellModuleHostModulesRefusal(BOARD_DRAWING, noKit)).toBe(null);
   });
 
   it("the import map maps each kit:<layer> blob to @synap/kit/<layer>", () => {

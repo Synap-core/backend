@@ -18,11 +18,33 @@
  *     no room message answered;
  *   - while the server's verdict is `read`, the host applies no frame update
  *     (the server drops them anyway: `yjs-server.ts` read sockets);
- *   - presence sets ONLY the `cursor` field of the host's own awareness
- *     state: the frame never sets `user` (the host stamps the person);
+ *   - the FRAME is the room participant, not the host (decision A): the
+ *     host keeps no awareness state of its own (`setLocalState(null)`) and
+ *     publishes the frame's presence under the frame document's clientID,
+ *     which `open` carries (`clientId`); a clientId another client already
+ *     holds in the room's awareness is a violation;
+ *   - presence sets ONLY the `cursor` field of that state: the frame never
+ *     sets `user` (the host stamps the person);
+ *   - the host relays every room client's awareness to the frame except the
+ *     frame's own, so the frame's view of the room equals the room's;
  *   - a violation (`parseFrameRoomMessage` answers `violation`, or the rate
  *     gate says no) CLOSES the relay and shows a failure: an edit is never
- *     dropped in silence.
+ *     dropped in silence;
+ *   - SEED and WRITE-BACK (decision A, the desktop's D-collab): the stored
+ *     markdown stays canonical and ONE client of the room seeds it and
+ *     writes it back, the leader: the lowest Yjs client id among the room's
+ *     awareness states (`pickLeader`). The frame decides it alone, over the
+ *     awareness the host relays plus its own clientId (no message: the host
+ *     holds no state of its own, so the frame's view is the room's). The
+ *     leading frame seeds the room from the stored markdown it reads through
+ *     the `documents.get` bridge read (no room message: the seed is an edit
+ *     like any other), and sends its markdown as `writeback`. The host runs
+ *     a writeback only while the verdict is `edit` (else it answers
+ *     `refused: "failed"`), on the documentId of its own route, as the person, through
+ *     the door the desktop's write-back uses: `documents.update { delta:
+ *     [{content}], baseRevision, collab: true }` (CONFLICT → `conflict`,
+ *     anything else → `failed`). One in flight per relay: a second
+ *     `writeback` before its `written` is a violation.
  *
  * In v1 only a renderer bundle from source `synap` may declare
  * `document.room` (`FRAME_ROOM_SOURCE`): a room write is direct, the person's
@@ -71,6 +93,10 @@ export const FRAME_ROOM_MAX_UPDATE_BYTES = 1024 * 1024;
 export const FRAME_ROOM_MAX_PRESENCE_CHARS = 4 * 1024;
 /** The most presence messages a frame may send in one second. */
 export const FRAME_ROOM_MAX_PRESENCE_PER_SECOND = 20;
+/** The largest Yjs clientID (an unsigned 32-bit integer). */
+export const FRAME_ROOM_MAX_CLIENT_ID = 0xffffffff;
+/** The largest markdown a write-back carries: 2 Mi characters. */
+export const FRAME_ROOM_MAX_WRITEBACK_CHARS = 2 * 1024 * 1024;
 /**
  * The largest update the HOST hands the frame (the document's whole state
  * on open, an awareness update): 16 MiB. A bigger one is a failure the frame
@@ -85,6 +111,8 @@ export const FRAME_ROOM_PRESENCE_TYPE = "synap:room:presence" as const;
 export const FRAME_ROOM_CLOSE_TYPE = "synap:room:close" as const;
 export const FRAME_ROOM_STATE_TYPE = "synap:room:state" as const;
 export const FRAME_ROOM_AWARENESS_TYPE = "synap:room:awareness" as const;
+export const FRAME_ROOM_WRITEBACK_TYPE = "synap:room:writeback" as const;
+export const FRAME_ROOM_WRITTEN_TYPE = "synap:room:written" as const;
 
 /** Every room message type (both directions), for the contract's shape. */
 export const FRAME_ROOM_MESSAGE_TYPES = [
@@ -94,6 +122,8 @@ export const FRAME_ROOM_MESSAGE_TYPES = [
   FRAME_ROOM_CLOSE_TYPE,
   FRAME_ROOM_STATE_TYPE,
   FRAME_ROOM_AWARENESS_TYPE,
+  FRAME_ROOM_WRITEBACK_TYPE,
+  FRAME_ROOM_WRITTEN_TYPE,
 ] as const;
 
 /** A JSON value (a Yjs relative position, as `Y.relativePositionToJSON` gives it). */
@@ -114,13 +144,28 @@ export type FrameRoomCursor = {
 /** Frame → host. */
 export type FrameRoomFrameMessage =
   /** "Join the room of my anchor" (no id: the host's page decides). */
-  | { type: typeof FRAME_ROOM_OPEN_TYPE; v: 1 }
+  | {
+      type: typeof FRAME_ROOM_OPEN_TYPE;
+      v: 1;
+      /** The frame's Y.Doc clientID: the host publishes its presence under it. */
+      clientId: number;
+    }
   /** A Yjs update of the frame's document. */
   | { type: typeof FRAME_ROOM_UPDATE_TYPE; v: 1; update: Uint8Array }
   /** The frame's caret; the host sets only its awareness `cursor`. */
   | { type: typeof FRAME_ROOM_PRESENCE_TYPE; v: 1; cursor: FrameRoomCursor }
   /** Release the room. */
-  | { type: typeof FRAME_ROOM_CLOSE_TYPE; v: 1 };
+  | { type: typeof FRAME_ROOM_CLOSE_TYPE; v: 1 }
+  /**
+   * The leader's markdown of the room, to save over `baseRevision` (the
+   * revision the room holds). Never carries a document id.
+   */
+  | {
+      type: typeof FRAME_ROOM_WRITEBACK_TYPE;
+      v: 1;
+      markdown: string;
+      baseRevision: number;
+    };
 
 /**
  * Why a member reads only: `editor-outdated` (the room's schema stamp is
@@ -151,13 +196,34 @@ export type FrameRoomState =
   | { status: "access"; access: "read"; reason?: FrameRoomReadReason }
   | { status: "refused"; reason: FrameRoomRefusal };
 
+/**
+ * Why the host did not save a write-back: `conflict` (something else wrote
+ * the document since `baseRevision`), `failed` (anything else, a verdict
+ * that is not `edit` included).
+ */
+export const FRAME_ROOM_WRITE_REFUSALS = ["conflict", "failed"] as const;
+export type FrameRoomWriteRefusal = (typeof FRAME_ROOM_WRITE_REFUSALS)[number];
+
 /** Host → frame. */
 export type FrameRoomHostMessage =
   | { type: typeof FRAME_ROOM_STATE_TYPE; v: 1; state: FrameRoomState }
   /** A Yjs update of the host's document (its whole state on open). */
   | { type: typeof FRAME_ROOM_UPDATE_TYPE; v: 1; update: Uint8Array }
   /** `encodeAwarenessUpdate` of the OTHER clients, so their carets draw. */
-  | { type: typeof FRAME_ROOM_AWARENESS_TYPE; v: 1; update: Uint8Array };
+  | { type: typeof FRAME_ROOM_AWARENESS_TYPE; v: 1; update: Uint8Array }
+  /**
+   * The answer to a write-back: saved, with the new revision (the next
+   * `baseRevision`), or not, with why (`FRAME_ROOM_WRITE_REFUSALS`).
+   */
+  | { type: typeof FRAME_ROOM_WRITTEN_TYPE; v: 1; revision: number }
+  | {
+      type: typeof FRAME_ROOM_WRITTEN_TYPE;
+      v: 1;
+      refused: FrameRoomWriteRefusal;
+    };
+
+const isRevision = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
 /**
  * What a parse of one message gives:
@@ -260,8 +326,20 @@ export function parseFrameRoomMessage(
       violation: `${type} must say v: ${FRAME_ROOM_PROTOCOL_VERSION}.`,
     };
   switch (type) {
-    case FRAME_ROOM_OPEN_TYPE:
-      return { ok: true, message: { type, v: 1 } };
+    case FRAME_ROOM_OPEN_TYPE: {
+      const clientId = msg.clientId;
+      if (
+        typeof clientId !== "number" ||
+        !Number.isInteger(clientId) ||
+        clientId < 0 ||
+        clientId > FRAME_ROOM_MAX_CLIENT_ID
+      )
+        return {
+          ok: false,
+          violation: `${type} must carry its document's clientId (a whole number from 0 to ${FRAME_ROOM_MAX_CLIENT_ID}).`,
+        };
+      return { ok: true, message: { type, v: 1, clientId } };
+    }
     case FRAME_ROOM_CLOSE_TYPE:
       return { ok: true, message: { type, v: 1 } };
     case FRAME_ROOM_UPDATE_TYPE: {
@@ -302,6 +380,29 @@ export function parseFrameRoomMessage(
             anchor: FrameRoomJson;
             head: FrameRoomJson;
           },
+        },
+      };
+    }
+    case FRAME_ROOM_WRITEBACK_TYPE: {
+      if (typeof msg.markdown !== "string")
+        return { ok: false, violation: `${type} must carry its markdown.` };
+      if (msg.markdown.length > FRAME_ROOM_MAX_WRITEBACK_CHARS)
+        return {
+          ok: false,
+          violation: `${type} is too large (${msg.markdown.length} characters; at most ${FRAME_ROOM_MAX_WRITEBACK_CHARS}).`,
+        };
+      if (!isRevision(msg.baseRevision))
+        return {
+          ok: false,
+          violation: `${type} must name its baseRevision (a whole number above 0).`,
+        };
+      return {
+        ok: true,
+        message: {
+          type,
+          v: 1,
+          markdown: msg.markdown,
+          baseRevision: msg.baseRevision,
         },
       };
     }
@@ -373,6 +474,29 @@ export function parseHostRoomMessage(
       const b = bytesField(msg, FRAME_ROOM_MAX_HOST_UPDATE_BYTES, type);
       if (!b.ok) return b;
       return { ok: true, message: { type, v: 1, update: b.update } };
+    }
+    case FRAME_ROOM_WRITTEN_TYPE: {
+      const hasRevision = msg.revision !== undefined;
+      const hasRefusal = msg.refused !== undefined;
+      if (hasRevision && !hasRefusal && isRevision(msg.revision))
+        return { ok: true, message: { type, v: 1, revision: msg.revision } };
+      if (
+        hasRefusal &&
+        !hasRevision &&
+        (FRAME_ROOM_WRITE_REFUSALS as readonly unknown[]).includes(msg.refused)
+      )
+        return {
+          ok: true,
+          message: {
+            type,
+            v: 1,
+            refused: msg.refused as FrameRoomWriteRefusal,
+          },
+        };
+      return {
+        ok: false,
+        violation: `${type} must carry a revision (a whole number above 0) or refused (conflict or failed), not both.`,
+      };
     }
     default:
       return {

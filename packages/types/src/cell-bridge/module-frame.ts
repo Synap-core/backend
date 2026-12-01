@@ -178,6 +178,23 @@ export function cellModuleKitLayers(code: string): string[] {
 }
 
 /**
+ * Whether a frame needs the base kit: its code imports it, or one of the kit
+ * layers its code imports does (a layer built with `@synap/kit` external). A
+ * self-contained layer (one that bundles what it uses) needs no kit.
+ */
+export function cellModuleNeedsKitWith(
+  code: string,
+  kitLayers: Readonly<Record<string, string>> | undefined
+): boolean {
+  return (
+    cellModuleNeedsKit(code) ||
+    cellModuleKitLayers(code).some((layer) =>
+      cellModuleNeedsKit(kitLayers?.[layer] ?? "")
+    )
+  );
+}
+
+/**
  * Why this frame cannot run, when it asks for code from the network: a
  * declared runtime dependency the host does not provide, or a source that
  * names esm.sh (`frameEsmShAt`). Null when it can. A MODULE cell's rule; a
@@ -222,8 +239,7 @@ export function cellModuleHostModulesRefusal(
   if (cellModuleNeedsJsxDev(code) && !has("jsxDevRuntime"))
     missing.push("react/jsx-dev-runtime");
   const layers = cellModuleKitLayers(code);
-  // A layer imports the base kit (built with it external): it needs it too.
-  if ((cellModuleNeedsKit(code) || layers.length > 0) && !has("kit"))
+  if (cellModuleNeedsKitWith(code, modules?.kitLayers) && !has("kit"))
     missing.push("@synap/kit");
   for (const layer of layers) {
     const source = modules?.kitLayers?.[layer];
@@ -284,13 +300,12 @@ export function buildCellModuleFrameSrcdoc(
       add("jsxDevRuntime", hostModules.jsxDevRuntime);
     add("reactDom", hostModules.reactDom);
     add("reactDomClient", hostModules.reactDomClient);
-    // Only the layers this code imports: the board never carries the editor.
-    // A layer imports the base kit (built with `@synap/kit` external), so a
-    // frame with a layer carries the kit as well.
-    const layers = cellModuleKitLayers(code);
-    if (cellModuleNeedsKit(code) || layers.length > 0)
+    // Only the layers this code imports: the board never carries the
+    // whiteboard. The kit only when the code or one of those layers imports
+    // it: a self-contained layer's frame carries no kit.
+    if (cellModuleNeedsKitWith(code, hostModules.kitLayers))
       add("kit", hostModules.kit);
-    for (const layer of layers)
+    for (const layer of cellModuleKitLayers(code))
       add(`kit:${layer}`, hostModules.kitLayers?.[layer]);
   }
 
