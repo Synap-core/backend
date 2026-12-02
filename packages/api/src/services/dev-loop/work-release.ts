@@ -36,7 +36,10 @@
  *
  * NARROWED for a key that does not read every subject unbounded (a pod app,
  * pinned to its spaces): `workReleaseReach` (access/grant-door-fence.ts) says
- * which snapshots and whether the sessions it reads; a part it does not reach
+ * which snapshots and whether the sessions it reads, and which PR facts: all,
+ * or only the merge facts of its snapshots' rows (`mergeFactsOnly`, an
+ * allow-list: merged or closed, when, into main, live on this pod; never the
+ * checks), or none; a part it does not reach
  * reads `withheld` in `sources`, and `narrowed` says what was covered. The
  * grant is the request's (`getRequestGrant`), so every door narrows the same.
  */
@@ -56,7 +59,11 @@ import {
   users,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { parsePullRequestRef, type PullRequestRef } from "@synap-core/types";
+import {
+  parsePullRequestRef,
+  type PullRequestRef,
+  type PullRequestStateFacts,
+} from "@synap-core/types";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
   REPO_SNAPSHOT_EVENT_TYPE,
@@ -250,6 +257,44 @@ function snapshotPullRequests(
   return out;
 }
 
+/**
+ * The PRs a key pinned to spaces already sees: the ROWS of the snapshots it
+ * reads (open, merged today), whose number, title and url it holds. Not a
+ * `dependsOn` or `fixedBy` ref: those read as the snapshot says.
+ */
+function snapshotRowPullRequests(
+  snapshots: readonly RepoSnapshotFact[]
+): PullRequestRef[] {
+  return snapshots.flatMap((s) =>
+    [...s.prs, ...s.mergedToday].map((p) => ({
+      repo: s.repo,
+      number: p.number,
+    }))
+  );
+}
+
+type PullRequestFacts = Map<string, PullRequestStateFacts>;
+
+/**
+ * The MERGE facts of each PR, by an ALLOW-LIST (a field added to the facts
+ * later is never handed to a pinned key): merged or closed, when, into the
+ * default branch, and whether this pod runs it. Never its checks: the
+ * verdict stays the snapshot's.
+ */
+function mergeFactsOnly(facts: PullRequestFacts): PullRequestFacts {
+  const out: PullRequestFacts = new Map();
+  for (const [key, f] of facts) {
+    out.set(key, {
+      state: f.state,
+      at: f.at,
+      ...(f.intoDefault !== undefined ? { intoDefault: f.intoDefault } : {}),
+      ...(f.liveOnPod !== undefined ? { liveOnPod: f.liveOnPod } : {}),
+      ...(f.liveOnPodUnknown ? { liveOnPodUnknown: f.liveOnPodUnknown } : {}),
+    });
+  }
+  return out;
+}
+
 /** What a narrowed read covered, in the pod's words. */
 function narrowingOf(reach: WorkReleaseReach): WorkReleaseNarrowing {
   const withheld = [...reach.withheld];
@@ -273,8 +318,16 @@ function narrowingOf(reach: WorkReleaseReach): WorkReleaseNarrowing {
       "are measured from activity this key cannot all see." +
       (withheld.includes("pullRequests")
         ? " Each pull request reads as its repo snapshot says: the facts the " +
-          "pod recorded about it come from spaces this key cannot all read."
-        : ""),
+          "pod recorded about it come from spaces this key cannot all read" +
+          (spaces.length > 0
+            ? ", and this key may record dev events itself."
+            : ".")
+        : reach.pullRequestFacts === "merge"
+          ? " Of the facts the pod recorded about each pull request listed, " +
+            "only whether it merged or closed, when, and whether this pod " +
+            "runs the merge are read; its checks read as its repo snapshot " +
+            "says."
+          : ""),
   };
 }
 
@@ -323,14 +376,20 @@ export async function readWorkRelease(
   const pullRequestFacts = async (): Promise<Awaited<
     ReturnType<typeof readPullRequestStates>
   > | null> => {
-    if (withheld.has("pullRequests")) return new Map();
+    if (withheld.has("pullRequests") || reach.pullRequestFacts === "none") {
+      return new Map();
+    }
+    const merge = reach.pullRequestFacts === "merge";
     try {
-      return await readPullRequestStates(
-        snapshotPullRequests(snapshots),
+      const facts = await readPullRequestStates(
+        merge
+          ? snapshotRowPullRequests(snapshots)
+          : snapshotPullRequests(snapshots),
         reader,
         database,
         { now }
       );
+      return merge ? mergeFactsOnly(facts) : facts;
     } catch (err) {
       logger.error({ err }, "work-release: the PR facts read failed");
       return null;
