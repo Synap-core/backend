@@ -168,6 +168,8 @@ describe("no file reads GitHub content outside the pins", () => {
   const NOT_A_READ: Record<string, string> = {
     "scripts/pod-observation.tripwire.test.ts":
       "a redaction fixture: `git clone https://user:pw@…` strings it scrubs, never run",
+    "scripts/ci/security-audit.mjs":
+      "reads THIS repository (Synap-core/backend) at the event's base sha (its lockfile and audit config), never a sibling",
   };
   const network = TRACKED.filter((f) => {
     try {

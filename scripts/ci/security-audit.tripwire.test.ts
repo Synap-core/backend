@@ -477,7 +477,8 @@ describe("the audit wiring (derived from .github/workflows)", () => {
   it("a schedule owns main's advisories with issue write access", () => {
     const own =
       workflows.find((w) => w.file === "security-audit.yml")?.text ?? "";
-    expect(own).toMatch(/^ {2}schedule:\n {4}- cron: "[^"]+"/m);
+    // A comment line may sit between `schedule:` and its cron.
+    expect(own).toMatch(/^ {2}schedule:\n(?: {4}#.*\n)* {4}- cron: "[^"]+"/m);
     expect(own).toMatch(/^ {6}issues: write$/m);
     expect(own).toContain(
       'node scripts/ci/security-audit.mjs own --repo="$REPO"'
