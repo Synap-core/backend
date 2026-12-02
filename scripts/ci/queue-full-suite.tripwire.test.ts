@@ -131,7 +131,7 @@ const outBlock = /const out = \[\n([\s\S]*?)\n {2}\];/.exec(CHANGES)?.[1] ?? "";
 const OUTPUTS: Record<string, (d: unknown) => string> = Object.fromEntries(
   [...outBlock.matchAll(/^ {4}`(\w+)=\$\{(.+)\}`,$/gm)].map((m) => [
     m[1],
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    // The expression ci-changes.mjs itself writes to GITHUB_OUTPUT.
     (d: unknown) =>
       String(
         new Function("d", "shardMatrix", `return (${m[2]});`)(d, shardMatrix)
