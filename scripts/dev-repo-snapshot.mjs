@@ -15,10 +15,17 @@
  *                       gate run of the PR head, from `devbox-status.py --json` (the one reader)
  *   redInheritedFromMain  every failing check also fails on main (GitHub: by check name; devbox: the
  *                       `[vs main: same-as-main …]` mark red-vs-main.py puts on each red gate)
- *   main health         GitHub: the rollup of main's newest commits (one GraphQL call); else the newest
- *                       devbox baselines (`baseline-*` runs); else "unmeasured"
- *   live                backend: the pod's public /health buildSha; app-bases: the ghcr image tag;
- *                       synap-cli: the npm version; the others: null. `behindBy` and `notLive` (the
+ *   main health         GitHub: the rollup of main's newest commits (one GraphQL call), WITHOUT the devbox's own
+ *                       status on GitHub (`synap/devbox`: one context per commit that EVERY devbox job on that sha
+ *                       overwrites, a lane's `app-file` included); the devbox speaks for main only through its own
+ *                       records, which hold no lane job: the newest baselines (`baseline-*` runs) and the CI
+ *                       watcher's verdict files. A private repo folds both (red when either is red); a repo with no
+ *                       GitHub check reads the devbox alone; else "unmeasured". `redSince.at` is when the red
+ *                       VERDICT landed (a check's completion), never a commit date; `redSince` is null (unknown)
+ *                       when the red run reaches past everything read (no green before it)
+ *   live                backend: the pod's public /health buildSha; app-bases: the newest green "Publish Official
+ *                       Workspace Templates" run on main (the catalog and SDK publish: what app-bases ships);
+ *                       synap-cli: the npm version; the others: null (not tracked). `behindBy` and `notLive` (the
  *                       commits on main the live build lacks, when the list is complete) come from ONE
  *                       GitHub compare of the live sha with main (`compareWithMain`)
  *
@@ -159,20 +166,28 @@ export function authorLogin(author) {
 
 // ── pure: checks ─────────────────────────────────────────────────────────────
 
-/** One rollup entry (CheckRun or StatusContext) -> { name, kind: pass|fail|run|queue }. */
+const isStatusContext = (c) =>
+  c.__typename === "StatusContext" || Boolean(c.context && !c.name);
+
+/**
+ * One rollup entry (CheckRun or StatusContext) -> { name, kind: pass|fail|run|queue, at? }. `at` = when its verdict
+ * landed: a check run's completion, a status's post; absent when the payload does not say.
+ */
 function classifyCheck(c) {
-  if (c.__typename === "StatusContext" || (c.context && !c.name)) {
+  if (isStatusContext(c)) {
     const name = c.context;
-    if (c.state === "SUCCESS") return { name, kind: "pass" };
+    const at = c.createdAt ? { at: c.createdAt } : {};
+    if (c.state === "SUCCESS") return { name, kind: "pass", ...at };
     if (c.state === "FAILURE" || c.state === "ERROR")
-      return { name, kind: "fail" };
+      return { name, kind: "fail", ...at };
     return { name, kind: "queue" };
   }
   const name = c.name;
   if (c.status === "COMPLETED") {
+    const at = c.completedAt ? { at: c.completedAt } : {};
     if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion))
-      return { name, kind: "pass" };
-    return { name, kind: "fail" };
+      return { name, kind: "pass", ...at };
+    return { name, kind: "fail", ...at };
   }
   if (c.status === "IN_PROGRESS") return { name, kind: "run" };
   return { name, kind: "queue" };
@@ -244,10 +259,61 @@ export function inheritedFromMain(failing, mainFailing) {
 const DECIDED = new Set(["SUCCESS", "FAILURE", "ERROR"]);
 
 /**
- * main's newest commits (newest first: { oid, committedDate, prNumber?, state, failing }) -> the contract's `main`.
- * state = the commit's statusCheckRollup.state, null when it has no checks at all. Health is the newest DECIDED
- * commit's (a pending head does not hide a red main); redSince = the oldest commit of the red run that reaches
- * the newest decided one (the first red merge). No commit with any check = "unmeasured", source none.
+ * The devbox's echo on GitHub: gate.sh posts `synap/devbox` on the full sha of EVERY job (a lane's `app-file` on a
+ * main commit included; the newest job overwrites it), the CI watcher `devbox-ci`. Neither is a GitHub check of
+ * main: the devbox's verdict on main is read from its own records (`mainHealthFromBaselines`, `readCiResult`).
+ */
+export const DEVBOX_STATUS_CONTEXTS = new Set(["synap/devbox", "devbox-ci"]);
+
+/**
+ * One commit of main's GraphQL history -> mainHealthFromGithub's input node, the devbox's statuses left out.
+ * `state` is re-derived from the checks that remain (GitHub's rollup state counts the devbox's status): FAILURE when
+ * one fails, PENDING when one runs or waits, SUCCESS when all passed, null when none is left. `redAt` = when the
+ * commit's first red verdict landed (absent when no failing check says when).
+ */
+export function mainNodeFromGithub(n) {
+  const contexts = (n.statusCheckRollup?.contexts?.nodes ?? []).filter(
+    (c) => !(isStatusContext(c) && DEVBOX_STATUS_CONTEXTS.has(c.context))
+  );
+  const checks = classifyChecks(contexts);
+  const fails = checks.filter((c) => c.kind === "fail");
+  const state = !checks.length
+    ? null
+    : fails.length
+      ? "FAILURE"
+      : checks.some((c) => c.kind === "run" || c.kind === "queue")
+        ? "PENDING"
+        : "SUCCESS";
+  const redAt = earliest(fails.map((c) => c.at));
+  return {
+    checks,
+    oid: n.oid,
+    committedDate: n.committedDate,
+    prNumber: n.associatedPullRequests?.nodes?.[0]?.number,
+    state,
+    failing: fails.map((c) => c.name),
+    ...(redAt ? { redAt } : {}),
+  };
+}
+
+/** The earliest of ISO instants (unparseable ones ignored); undefined when none. */
+function earliest(times) {
+  let best;
+  for (const t of times) {
+    const ms = typeof t === "string" ? Date.parse(t) : Number.NaN;
+    if (Number.isFinite(ms) && (best === undefined || ms < best.ms))
+      best = { ms, t };
+  }
+  return best?.t;
+}
+
+/**
+ * main's newest commits (newest first: { oid, committedDate, prNumber?, state, failing, redAt? }) -> the contract's
+ * `main`. state = the commit's check state (mainNodeFromGithub), null when it has no checks at all. Health is the
+ * newest DECIDED commit's (a pending head does not hide a red main); redSince = the oldest commit of the red run
+ * that reaches the newest decided one (the first red merge), `at` = the earliest red verdict of that run (when main
+ * turned red, never a commit date). A red run that reaches past the commits read (no green before it) started
+ * earlier than anything measured: redSince null, unknown. No commit with any check = "unmeasured", source none.
  */
 export function mainHealthFromGithub(nodes) {
   const sha = nodes[0]?.oid ?? null;
@@ -290,15 +356,26 @@ export function mainHealthFromGithub(nodes) {
     };
   }
   let since = d0;
+  let greenBefore = false;
+  const run = [d0];
   for (const n of nodes.slice(i0 + 1)) {
-    if (n.state === "SUCCESS") break;
-    if (DECIDED.has(n.state)) since = n;
+    if (n.state === "SUCCESS") {
+      greenBefore = true;
+      break;
+    }
+    if (DECIDED.has(n.state)) {
+      since = n;
+      run.push(n);
+    }
   }
-  const redSince = {
-    sha: since.oid,
-    ...(since.prNumber ? { prNumber: since.prNumber } : {}),
-    ...(since.committedDate ? { at: since.committedDate } : {}),
-  };
+  const at = earliest(run.map((n) => n.redAt));
+  const redSince = greenBefore
+    ? {
+        sha: since.oid,
+        ...(since.prNumber ? { prNumber: since.prNumber } : {}),
+        ...(at ? { at } : {}),
+      }
+    : null;
   const mainFailing = nodes.some((n) => n.checks)
     ? mainFailingNames(nodes)
     : d0.failing;
@@ -338,7 +415,9 @@ function healthOfGates(gates) {
  * The newest devbox baselines (`recent` of devbox-status.py --json) -> the contract's `main` for `dir`, or null when
  * no baseline measured this repo. Per gate the newest baseline result counts (a light baseline measures fewer
  * gates than a full one); `sha` is the main the newest contributing baseline measured, not necessarily GitHub's head.
- * redSince = the oldest main sha, in the contiguous run reaching the newest, where a currently red gate was red.
+ * redSince = the oldest main sha, in the contiguous run reaching the newest, where a currently red gate was red; `at`
+ * = the earliest baseline of that run that found it red. A run that reaches the oldest baseline read (no green
+ * before it: `recent` holds the last few dozen jobs) started earlier than anything measured: redSince null.
  */
 export function mainHealthFromBaselines(recent, dir) {
   const runs = (recent ?? [])
@@ -376,26 +455,40 @@ export function mainHealthFromBaselines(recent, dir) {
         groups.push(
           (grp = {
             sha,
-            at: doneAt(r),
+            redAt: [],
             subject: r.repos[dir].subject ?? "",
             gates: [],
           })
         );
       grp.gates.push(...g);
+      if (g.some((x) => x.status === "red" && red.includes(gateId(x))))
+        grp.redAt.push(doneAt(r));
     }
     let since = null;
+    let greenBefore = false;
+    const redTimes = [];
     for (const grp of groups) {
-      const hit = grp.gates.filter((g) => red.includes(gateId(g)));
+      // a gate that did not run (infra) on that sha says nothing either way
+      const hit = grp.gates.filter(
+        (g) =>
+          red.includes(gateId(g)) &&
+          (g.status === "red" || g.status === "green")
+      );
       if (!hit.length) continue;
-      if (!hit.every((g) => g.status === "red")) break;
+      if (hit.some((g) => g.status === "green")) {
+        greenBefore = true;
+        break;
+      }
       since = grp;
+      redTimes.push(...grp.redAt);
     }
-    if (since) {
+    if (since && greenBefore) {
       const pr = /pull request #(\d+)/i.exec(since.subject)?.[1];
+      const at = earliest(redTimes);
       redSince = {
         sha: since.sha,
         ...(pr ? { prNumber: Number(pr) } : {}),
-        at: since.at,
+        ...(at ? { at } : {}),
       };
     }
   }
@@ -422,6 +515,45 @@ export function mainHealthFromCiResult(firstLine, sha) {
     redSince: null,
     reason: m[1] === "RED" ? m[2].slice(0, 200) : null,
   };
+}
+
+/** Which of two healths a main reads when both are measured: the first that either one shows. */
+const HEALTH_ORDER = ["red", "infra", "unmeasured", "ok"];
+
+/**
+ * A private repo's main from its two measures: GitHub's checks (the publish workflows) and the devbox (baseline or
+ * CI watcher), each a contract `main`. Red when either is red, then infra, then unmeasured, else ok; `reason` names
+ * every measure in that health. Two reds: `redSince` is the one that started first, and null (unknown) when either
+ * start is unknown, since that one may be the older. `sha` stays GitHub's head. No devbox measure: GitHub alone; no
+ * GitHub check: the devbox alone.
+ */
+export function combineMainHealth(github, devbox) {
+  if (!devbox) return github;
+  if (github.source === "none") return devbox;
+  const both = [github, devbox];
+  const health =
+    HEALTH_ORDER.find((h) => both.some((m) => m.health === h)) ?? "unmeasured";
+  const worst = both.filter((m) => m.health === health);
+  const reason =
+    worst
+      .map((m) => m.reason)
+      .filter(Boolean)
+      .join("; ")
+      .slice(0, 500) || null;
+  let pick = worst[0];
+  let redSince = null;
+  if (health === "red" && worst.length === 1) {
+    redSince = pick.redSince ?? null;
+  } else if (health === "red") {
+    const starts = worst.map((m) => Date.parse(m.redSince?.at ?? ""));
+    if (starts.every(Number.isFinite)) {
+      pick = worst[starts.indexOf(Math.min(...starts))];
+      redSince = pick.redSince;
+    } else {
+      pick = worst[starts.findIndex((s) => !Number.isFinite(s))];
+    }
+  }
+  return { sha: github.sha, health, source: pick.source, redSince, reason };
 }
 
 // ── pure: PR checks from devbox gate runs ────────────────────────────────────
@@ -680,7 +812,7 @@ async function getJson(url, timeout = 15_000) {
 const PR_FIELDS =
   "number,title,url,headRefOid,headRefName,isDraft,author,updatedAt,mergeStateStatus,statusCheckRollup,autoMergeRequest,body,isCrossRepository";
 
-const HISTORY_QUERY = `query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){defaultBranchRef{name target{... on Commit{history(first:$k){nodes{oid committedDate associatedPullRequests(first:1){nodes{number}} statusCheckRollup{state contexts(first:60){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}}`;
+const HISTORY_QUERY = `query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){defaultBranchRef{name target{... on Commit{history(first:$k){nodes{oid committedDate associatedPullRequests(first:1){nodes{number}} statusCheckRollup{state contexts(first:60){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt} ... on StatusContext{context state createdAt}}}}}}}}}}}`;
 
 /** main's newest commits with their check state (one GraphQL call) -> mainHealthFromGithub's input. */
 async function readMainHistory(repo) {
@@ -699,19 +831,7 @@ async function readMainHistory(repo) {
   ]);
   const nodes = out?.data?.repository?.defaultBranchRef?.target?.history?.nodes;
   if (!Array.isArray(nodes)) throw new Error(`no main history for ${repo}`);
-  return nodes.map((n) => {
-    const rollup = n.statusCheckRollup;
-    const contexts = rollup?.contexts?.nodes ?? [];
-    const failing = rollup ? checksFromRollup(contexts).failing : [];
-    return {
-      checks: classifyChecks(contexts),
-      oid: n.oid,
-      committedDate: n.committedDate,
-      prNumber: n.associatedPullRequests?.nodes?.[0]?.number,
-      state: rollup?.state ?? null,
-      failing,
-    };
-  });
+  return nodes.map(mainNodeFromGithub);
 }
 
 /** What the devbox status reader says (gate runs, queue, baselines); null + the error when it fails. */
@@ -826,9 +946,38 @@ async function liveFromHealth(repo, kind, label, url, getJson_, compare) {
   };
 }
 
+/**
+ * What app-bases ships from main: the catalog (and the renderer bundle) its "Publish Official Workspace Templates"
+ * workflow publishes on a catalog push, nightly and on dispatch. Its ghcr `app` image is not live: the two image
+ * workflows are disabled, so that image stopped moving (behind by thousands of merges).
+ */
+export const APP_BASES_PUBLISH_WORKFLOW = "publish-official-templates.yml";
+
+/**
+ * The newest green publish run on main (`GET …/actions/workflows/<file>/runs`, newest first) -> the contract's `live`.
+ * A run of a pull request or another branch never counts; none found = sha null, unknown (never the image).
+ */
+export async function liveFromPublishRuns(repo, runs, compare) {
+  const run = (runs?.workflow_runs ?? []).find(
+    (r) =>
+      r.conclusion === "success" &&
+      r.head_branch === "main" &&
+      r.event !== "pull_request"
+  );
+  const raw = typeof run?.head_sha === "string" ? run.head_sha : "";
+  const sha = /^[0-9a-f]{40}$/i.test(raw) ? raw.toLowerCase() : null;
+  return {
+    kind: "npm",
+    sha,
+    label: "catalog publish",
+    ...(sha ? await compare(repo, sha) : { behindBy: null }),
+  };
+}
+
 /** What is deployed from this repo, when it can be read; null when it cannot be (the caller keeps the last good). */
 export async function readLive(repo, deps = {}) {
   const getJson_ = deps.getJson ?? getJson;
+  const ghJson_ = deps.ghJson ?? ghJson;
   const compare = deps.compareWithMain ?? compareWithMain;
   if (repo === "Synap-core/control-plane-api") {
     return liveFromHealth(
@@ -869,31 +1018,11 @@ export async function readLive(repo, deps = {}) {
     );
   }
   if (repo === "Synap-core/app-bases") {
-    const versions = await ghJson([
+    const runs = await ghJson_([
       "api",
-      "/orgs/Synap-core/packages/container/app/versions?per_page=10",
+      `repos/${repo}/actions/workflows/${APP_BASES_PUBLISH_WORKFLOW}/runs?branch=main&status=success&per_page=10`,
     ]);
-    for (const v of versions ?? []) {
-      const tag = (v.metadata?.container?.tags ?? [])
-        .map((t) => /^(?:main-)?([0-9a-f]{7,40})$/.exec(t)?.[1])
-        .find(Boolean);
-      if (!tag) continue;
-      const sha = (
-        await gh(["api", `repos/${repo}/commits/${tag}`, "--jq", ".sha"])
-      ).trim();
-      return {
-        kind: "image",
-        sha,
-        label: "ghcr app image",
-        ...(await compare(repo, sha)),
-      };
-    }
-    return {
-      kind: "image",
-      sha: null,
-      label: "ghcr app image",
-      behindBy: null,
-    };
+    return liveFromPublishRuns(repo, runs, compare);
   }
   if (repo === "Synap-core/synap-cli") {
     const doc = await getJson("https://registry.npmjs.org/@synap-core%2fcli");
@@ -947,17 +1076,28 @@ export async function readRepoSnapshot(repo, { devbox, now, tz, lastLive }) {
   ]);
 
   let { main, mainFailing } = mainHealthFromGithub(history);
-  if (main.source === "none" && dir) {
-    const fromBaseline = devbox.status
-      ? mainHealthFromBaselines(devbox.status.recent, dir)
-      : null;
-    const fromCi = readCiResult(dir, main.sha);
-    if (fromBaseline) {
-      main = fromBaseline.main;
-    } else if (fromCi) {
-      main = fromCi;
+  // The devbox measures main of a private repo (its CI) and of a repo with no GitHub check; a public repo's main is
+  // its GitHub CI. Only the devbox's own main records count, never a lane's status on a main commit.
+  if (dir && (main.source === "none" || meta.isPrivate)) {
+    const fromDevbox =
+      (devbox.status
+        ? mainHealthFromBaselines(devbox.status.recent, dir)?.main
+        : null) ?? readCiResult(dir, main.sha);
+    if (fromDevbox) {
+      main = combineMainHealth(main, fromDevbox);
     } else if (devbox.error) {
-      main = { ...main, reason: `devbox status unreadable: ${devbox.error}` };
+      // the devbox could not be read: its measure is unknown, never folded into GitHub's "ok"
+      const reason = `devbox status unreadable: ${devbox.error}`;
+      main =
+        main.source === "none"
+          ? { ...main, reason }
+          : combineMainHealth(main, {
+              sha: main.sha,
+              health: "unmeasured",
+              source: "none",
+              redSince: null,
+              reason,
+            });
     }
   }
 
