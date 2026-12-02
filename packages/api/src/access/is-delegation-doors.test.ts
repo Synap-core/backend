@@ -28,10 +28,14 @@ const scope = (
   workspaceIds: string[] | null = null
 ) => ({ permissions, workspaceIds, projectIds: null, entityIds: null });
 /** What a turn holds when the person's Synap AI reads every kind. */
-const EVERY_KIND: KeyGrant = { scopes: [scope(["entity.*.read"])] };
+const EVERY_KIND: KeyGrant = {
+  scopes: [scope(["entity.*.read"])],
+  clientId: null,
+};
 /** The same, limited to one space. */
 const ONE_SPACE: KeyGrant = {
   scopes: [scope(["entity.*.read"], ["11111111-1111-1111-1111-111111111111"])],
+  clientId: null,
 };
 const TURN = "22222222-2222-2222-2222-222222222222";
 const OTHER = "33333333-3333-3333-3333-333333333333";
