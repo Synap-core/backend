@@ -89,7 +89,7 @@ function PartlyRead() {
  * A failed draw with its step and cause and Retry, the door beside it; focus
  * returns to it after Retry. `content` (the page's own) sits under it.
  */
-function FailedWithDoor({
+export function FailedWithDoor({
   subject,
   failure,
   retry,
