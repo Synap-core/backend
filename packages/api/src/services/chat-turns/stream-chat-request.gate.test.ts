@@ -32,18 +32,6 @@ vi.mock("../personalities/personalities.js", () => ({
 
 const { handleChatStream } = await import("./stream-chat-request.js");
 
-const claim = {
-  scopes: [
-    {
-      permissions: ["chat.stream"],
-      workspaceIds: ["ws"],
-      projectIds: null,
-      entityIds: null,
-    },
-  ],
-  clientId: "app_chat",
-};
-
 async function post(opts: Parameters<typeof handleChatStream>[1]) {
   const app = new Hono();
   app.post("/chat/stream", (c) => handleChatStream(c, opts));
@@ -73,7 +61,7 @@ describe("the app chat door and Synap AI", () => {
         connectUrl: "https://admin.test/keys",
       },
     });
-    const res = await post({ userId: "person", appGrant: claim });
+    const res = await post({ userId: "person", appTurn: true });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({
       code: "SYNAP_AI_NOT_CONNECTED",
@@ -86,7 +74,7 @@ describe("the app chat door and Synap AI", () => {
   it("connected: the turn goes on to be reserved", async () => {
     spies.gate.mockResolvedValue({ open: true });
     await expect(
-      post({ userId: "person", appGrant: claim })
+      post({ userId: "person", appTurn: true })
     ).resolves.toBeDefined();
     expect(spies.begin).toHaveBeenCalledTimes(1);
   });
@@ -100,7 +88,7 @@ describe("the app chat door and Synap AI", () => {
   it("a target outside the app's grant is refused first (403), the gate never runs", async () => {
     const res = await post({
       userId: "person",
-      appGrant: claim,
+      appTurn: true,
       authorizeTarget: () => false,
     });
     expect(res.status).toBe(403);

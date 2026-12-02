@@ -6,18 +6,19 @@
  *
  * #1500 let the door fence admit `GET /threads/<turn channel>/context`, but
  * the route then floors the channel row by the person's channel visibility
- * AND the turn's grant, and the grant (the person's Synap AI ceiling narrowed
- * by the app's) names what the AI may read OF THE POD, never the conversation
- * it answers in: no `channel.read`, so the row was filtered out. The fix: the
+ * AND the turn's grant, and the grant (the person's Synap AI ceiling) names
+ * what the AI may read OF THE POD, never the conversation it answers in: no
+ * `channel.read`, so the row was filtered out. The fix: the
  * channel the pod signed the turn for reads beside the grant
  * (`runWithTurnChannel` → `grantReadPredicate`), and the fence admits the
  * conversation's own session memory (`/sessions/active`,
  * `/compacted-states/latest`) for that channel only.
  *
  * Through the REAL hub door: a real pod-signed delegation
- * (`mintIsDelegationToken`) naming the person's Synap AI and carrying an app
- * grant claim, the REAL ceiling read, fence, `runWithGrant`, and the REAL
- * thread-context and session routes on PGlite.
+ * (`mintIsDelegationToken`) as the pod mints an app's chat turn (the person's
+ * Synap AI in `act.sub`, `ceilingRequired`, no app grant), the REAL ceiling
+ * read, fence, `runWithGrant`, and the REAL thread-context and session routes
+ * on PGlite.
  *
  * Pins:
  *   - the turn reads its own thread's messages, its active session and its
@@ -134,29 +135,6 @@ const OTHER_CHANNEL = randomUUID(); // another conversation of the person
 const STRANGER_CHANNEL = randomUUID(); // a conversation the person cannot see
 const SESSION = randomUUID();
 const STATE = randomUUID();
-
-/**
- * An app grant that reads the pod and even holds `channel.read`: the turn
- * still lacks it, because the person's Synap AI ceiling does not grant it.
- */
-const APP_GRANT = {
-  scopes: [
-    {
-      permissions: [
-        "entity.read",
-        "document.read",
-        "relation.read",
-        "project.read",
-        "session.read",
-        "channel.read",
-      ],
-      workspaceIds: null,
-      projectIds: null,
-      entityIds: null,
-    },
-  ],
-  clientId: "app_synap_chat",
-};
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -287,7 +265,7 @@ function turn(pathAndQuery: string, channelId = TURN_CHANNEL) {
     operatorUserId: OPERATOR,
     agentUserId: AI,
     channelId,
-    appGrant: APP_GRANT,
+    ceilingRequired: true,
   });
   return app().request(pathAndQuery, {
     headers: { authorization: `Bearer ${token}` },
