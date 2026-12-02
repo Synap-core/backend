@@ -99,6 +99,7 @@ import { DocumentChanges } from "../../_lib/object/content/document-changes";
 import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
+import { StartWorkExit } from "./StartWorkExit";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
 import {
   decidedLineOf,
@@ -1677,6 +1678,7 @@ export function ProposalReviewBody({
             onUndone={onDecided}
           />
         )}
+        <StartWorkExit proposalId={p.id} status={p.status} />
 
         {/* The change first; once it landed, the object it landed on, live,
             with the change folded under it. */}

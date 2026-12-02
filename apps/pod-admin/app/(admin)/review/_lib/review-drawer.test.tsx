@@ -353,6 +353,15 @@ vi.mock("../../../../lib/trpc", async () => ({
       source: {
         useQuery: () => ({ ...state.source, refetch() {} }),
       },
+      // What work can start once it applied (`StartWorkExit`): none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
       approvalProgress: {
         useQuery: () => ({
           data: state.progress,
