@@ -92,7 +92,7 @@
         "reason": "correlated latest-event subqueries (max(timestamp) per row) on the Needs-you read: hot path, a candidate for the next latency lane"
       },
       "packages/database/src/utils/own-fresh-work.ts": {
-        "count": 2
+        "count": 1
       },
       "packages/jobs/src/workers/hold-resume.ts": {
         "count": 1

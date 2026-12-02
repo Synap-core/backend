@@ -82,10 +82,11 @@ describe("expirePendingHandOffsOfAttachedAgent", () => {
     expect(expired).toEqual([handOff]);
     const r = await row(handOff);
     expect(r.status).toBe("expired");
-    expect(r.data).toMatchObject({
-      expiredBy: "agent_attached",
-      ended: { reason: "agent_attached" },
-    });
+    expect(r.data).toMatchObject({ ended: { reason: "agent_attached" } });
+    // The legacy end keys are no longer written: `data.ended` is the one stamp.
+    for (const key of ["expiredBy", "supersededByProposalId"])
+      expect(r.data).not.toHaveProperty(key);
+
     expect((await row(otherAgent)).status).toBe("pending");
     expect((await row(otherSession)).status).toBe("pending");
     expect((await row(decided)).status).toBe("rejected");
@@ -117,8 +118,6 @@ describe("expirePendingHandOffsOfAttachedAgent", () => {
     );
     expect(expired).toEqual([twin]);
     expect((await row(approving)).status).toBe("pending");
-    expect((await row(twin)).data).toMatchObject({
-      supersededByProposalId: approving,
-    });
+    expect((await row(twin)).data).not.toHaveProperty("supersededByProposalId");
   });
 });

@@ -59,6 +59,16 @@ export interface SurfaceContext {
   /** The language the host speaks (`@synap-core/types/i18n` `Locale`). */
   locale: string;
   theme: "light" | "dark";
+  /**
+   * Every space the frame draws (frame contract 7): for a project anchor, the
+   * project's home space and the spaces it uses that the viewer sees (home
+   * first, then the spaces it uses, oldest first); for any other anchor its
+   * one space (`[workspaceId]`), or none. A cell on a project reads across
+   * them by naming the project as its lens (`CELL_BRIDGE_PROJECT_SPACE_OPS`).
+   * Optional for hosts that build a context themselves; the pod always sends
+   * it and `parseSurfaceContext` always fills it.
+   */
+  workspaceIds?: string[];
 }
 
 /** The fields of {@link SurfaceContext}, in order: what the contract version pins. */
@@ -71,6 +81,7 @@ export const SURFACE_CONTEXT_FIELDS = [
   "brand",
   "locale",
   "theme",
+  "workspaceIds",
 ] as const satisfies ReadonlyArray<keyof SurfaceContext>;
 
 /** Frame → host: "where am I?" (`window.synap.context()`). */
@@ -83,6 +94,8 @@ export const FRAME_NO_CONTEXT = "This frame has no context here.";
 
 /** The largest brand CSS a context carries (a token set is a few KB). */
 export const SURFACE_CONTEXT_MAX_BRAND_CHARS = 64_000;
+/** The most spaces a context names (a project uses at most 50, plus its home). */
+export const SURFACE_CONTEXT_MAX_SPACES = 51;
 /** The largest filters a context carries, as JSON. */
 export const SURFACE_CONTEXT_MAX_FILTERS_CHARS = 8_000;
 
@@ -152,6 +165,20 @@ export function parseSurfaceContext(data: unknown): SurfaceContext | null {
     brand = { id: b.id, hash: b.hash, css: b.css };
   }
 
+  // The spaces it draws: an older pod sends none, so its one space stands in.
+  let workspaceIds: string[];
+  if (data.workspaceIds === undefined || data.workspaceIds === null) {
+    workspaceIds = workspaceId ? [workspaceId] : [];
+  } else {
+    if (
+      !Array.isArray(data.workspaceIds) ||
+      data.workspaceIds.length > SURFACE_CONTEXT_MAX_SPACES ||
+      !data.workspaceIds.every(shortString)
+    )
+      return null;
+    workspaceIds = [...new Set(data.workspaceIds as string[])];
+  }
+
   const theme = data.theme === "light" ? "light" : "dark";
   const locale =
     typeof data.locale === "string" &&
@@ -167,6 +194,7 @@ export function parseSurfaceContext(data: unknown): SurfaceContext | null {
     brand,
     locale,
     theme,
+    workspaceIds,
   };
 }
 

@@ -241,6 +241,7 @@ export async function personTouchedSubjectIds(
   const madeByPlan = [...(options?.madeByPlan ?? [])];
   const touched = await db
     .selectDistinct({ id: events.subjectId })
+    // read-guard: "ever touched by a person" has no age: a touch older than any bound would read as untouched and let an agent edit what a person owns. Bounded by the subject ids instead.
     .from(events)
     .where(
       and(
