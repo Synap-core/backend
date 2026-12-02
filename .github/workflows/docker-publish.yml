@@ -172,8 +172,8 @@ jobs:
             gh api -X POST "repos/$REPO/actions/runs/$id/cancel"
           done
 
-  # RELEASE CHECKS: the deploy tests and the backend image smoke on the exact
-  # commit a release builds, BEFORE any build job asks for the `production`
+  # RELEASE CHECKS: the security audit, the deploy tests and the backend image
+  # smoke on the exact commit a release builds, BEFORE any build job asks for the `production`
   # approval (a red check: no approval request, no image). Why a release runs
   # them itself: scripts/ci-changes.mjs IMAGE_INPUTS. This job has no
   # environment and publishes nothing; the build jobs keep `production`.
@@ -199,6 +199,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
+
+      # `pnpm audit` needs pnpm, not an install.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # NO RELEASE WITH AN OPEN HIGH ADVISORY (founder, 2026-12-02). A pull
+      # request is red only for an advisory it ADDS (ci.yml "Security Audit"),
+      # so one published against main's lockfile blocks no PR: it is refused
+      # HERE, on every door (nightly, per green commit, tag, Run workflow),
+      # until main's fix lands. Its one owner is the `security` issue
+      # security-audit.yml opens. An exception needs a written reason in
+      # pnpm-workspace.yaml auditConfig.ignoreGhsas.
+      - name: No open high advisory (security audit)
+        run: node scripts/ci/security-audit.mjs full
 
       - name: Deploy safety tests
         run: bash scripts/ci/deploy-tests.sh
