@@ -457,11 +457,10 @@ export async function assembleSpaceContract(
       })();
 
   // ── rules and their readers ──
-  const rules: SpaceContract["rules"] =
-    !row || !playbooks.ok
-      ? !row
-        ? spaceFail(["space brief"])
-        : unavailable(["space brief", "playbooks"], playbooks.error)
+  const rules: SpaceContract["rules"] = !row
+    ? spaceFail(["space brief"])
+    : !playbooks.ok
+      ? unavailable(["space brief", "playbooks"], playbooks.error)
       : (() => {
           const byRef = new Map<string, string[]>();
           for (const p of playbooks.value)
@@ -485,11 +484,10 @@ export async function assembleSpaceContract(
       : missing("The space declares no skill.");
 
   // ── side spaces: declared edges + the projects that use this space ──
-  const sideSpaces: SpaceContract["sideSpaces"] =
-    !row || !uses.ok
-      ? !row
-        ? spaceFail(["space edges"])
-        : unavailable(["project uses"], uses.error)
+  const sideSpaces: SpaceContract["sideSpaces"] = !row
+    ? spaceFail(["space edges"])
+    : !uses.ok
+      ? unavailable(["project uses"], uses.error)
       : (() => {
           const sources = row.defaultSources.map((s) => ({
             domain: s.domain,
