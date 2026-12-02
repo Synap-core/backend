@@ -128,6 +128,7 @@ const contractWithStatus = (status: string) =>
       helpers: [],
       sourceRoles: {},
       defaultSources: [],
+      hiddenSources: 0,
     }),
     flow: async () => ({
       profileSlug: "post",
@@ -144,8 +145,8 @@ const contractWithStatus = (status: string) =>
       flows: [],
       withheld: [],
     }),
-    playbooks: async () => [],
-    uses: async () => [],
+    playbooks: async () => ({ rows: [], truncated: false }),
+    uses: async () => ({ rows: [], truncated: false }),
     surfaces: async () => ({ rows: [], unavailable: [] }),
   });
 
@@ -203,7 +204,7 @@ describe("orient: the start block", () => {
   it("a failed derivation is unavailable, not an empty block", async () => {
     shared.read.mockRejectedValue(new Error("flow down"));
     const out = await run({ workspaceId: "ws-a", detail: "full" });
-    expect(out.start).toEqual({ status: "unavailable" });
-    expect(out.contract).toEqual({ status: "unavailable" });
+    expect(out.start).toEqual({ status: "unavailable", error: "flow down" });
+    expect(out.contract).toEqual({ status: "unavailable", error: "flow down" });
   });
 });

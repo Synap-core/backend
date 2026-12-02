@@ -83,6 +83,8 @@ export interface SpaceStart {
   rules: ContractField<{
     items: Array<{ key: string; readBy: string[] }>;
     total: number;
+    /** False when the contract capped its readers: an empty `readBy` is then not "none". */
+    readersComplete: boolean;
   }>;
   /** Skills the space declares always on (the generated one is separate). */
   skills: ContractField<{
@@ -92,6 +94,8 @@ export interface SpaceStart {
   sideSpaces: ContractField<{
     items: Array<{ domain: string; role: string | null; why: string | null }>;
     total: number;
+    /** Declared side spaces the reader cannot see: counted, never named. */
+    hidden: number;
   }>;
   /** The generated always-on skill: what it is called and what it is made of. */
   howWeWork: { slug: string; note: string };
@@ -214,7 +218,9 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
               .filter((r) => r.ref === `skill:${key}`)
               .flatMap((r) => r.playbooks)
               .map((p) => oneLine(p, 60));
+          const { readers: r } = contract.totals;
           return derived(["space brief", "playbook guidance"], {
+            readersComplete: r.total <= r.shown && !r.atLeast,
             items: declared.slice(0, START_CAPS.rules).map((key) => ({
               key: oneLine(key, 80),
               readBy: readBy(key),
@@ -250,7 +256,7 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
     contract.sideSpaces.status !== "derived"
       ? (contract.sideSpaces as ContractField<never>)
       : (() => {
-          const { sources, usedBy } = contract.sideSpaces.value;
+          const { sources, usedBy, hiddenSources } = contract.sideSpaces.value;
           const items = [
             ...sources.map((s) => ({
               domain: oneLine(s.domain, 60),
@@ -266,6 +272,7 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
           return derived(["space edges", "project uses"], {
             items: items.slice(0, START_CAPS.sides),
             total: items.length,
+            hidden: hiddenSources,
           });
         })();
 
@@ -404,7 +411,7 @@ export function renderHowWeWorkHere(start: SpaceStart): {
       ? `**Rules:** ${r.value.items
           .map(
             (x) =>
-              `${x.key}${x.readBy.length ? ` (read by ${x.readBy.join(", ")})` : " (no playbook reads it)"}`
+              `${x.key}${x.readBy.length ? ` (read by ${x.readBy.join(", ")})` : r.value.readersComplete ? " (no playbook reads it)" : ""}`
           )
           .join(
             "; "
@@ -426,7 +433,9 @@ export function renderHowWeWorkHere(start: SpaceStart): {
     sd.status === "derived"
       ? `**Side spaces:** ${sd.value.items
           .map((x) => `${x.domain}${x.why ? ` (${x.why})` : ""}`)
-          .join("; ")}`
+          .join(
+            "; "
+          )}${sd.value.hidden > 0 ? `${sd.value.items.length ? "; " : ""}${sd.value.hidden} more you cannot see` : ""}`
       : state(sd, "**Side spaces**"),
     5
   );

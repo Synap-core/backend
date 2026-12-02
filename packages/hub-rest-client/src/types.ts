@@ -2345,14 +2345,15 @@ export interface HubOrientResult {
    * `services/space-contract`). Every field is `derived | missing |
    * unavailable`; typed loosely here for version skew.
    */
-  contract?: Record<string, unknown> | { status: "unavailable" };
+  contract?:
+    Record<string, unknown> | { status: "unavailable"; error?: string };
   /**
    * A space-pinned orient: the START BLOCK, read first (what to do first, the
    * path of the main object, who moves each step, rules, side spaces). Each
    * part is `derived | missing | unavailable`; `{ status: "unavailable" }`
    * when the derivation failed. Structural: the pod's `SpaceStart`.
    */
-  start?: Record<string, unknown> | { status: "unavailable" };
+  start?: Record<string, unknown> | { status: "unavailable"; error?: string };
 }
 
 export interface HubOrientOptions {

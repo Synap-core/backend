@@ -38,6 +38,7 @@ const SPACE: ContractSpaceRow = {
   helpers: [],
   sourceRoles: { brand: "consumer" },
   defaultSources: [{ domain: "brand", workspaceId: "b", label: "Voice" }],
+  hiddenSources: 0,
 };
 
 const FLOW: ContractFlow = {
@@ -70,16 +71,19 @@ const sources = (over: Partial<ContractSources> = {}): ContractSources => ({
   now: () => NOW,
   space: async () => SPACE,
   flow: async () => FLOW,
-  playbooks: async () => [
-    {
-      id: "pb1",
-      name: "Write",
-      version: 1,
-      subjectProfile: "post",
-      guidanceRefs: ["skill:voice"],
-    },
-  ],
-  uses: async () => [],
+  playbooks: async () => ({
+    rows: [
+      {
+        id: "pb1",
+        name: "Write",
+        version: 1,
+        subjectProfile: "post",
+        guidanceRefs: ["skill:voice"],
+      },
+    ],
+    truncated: false,
+  }),
+  uses: async () => ({ rows: [], truncated: false }),
   surfaces: async () => ({ rows: [], unavailable: [] }),
   ...over,
 });
@@ -160,7 +164,7 @@ describe("start block: honest about what the space does not declare", () => {
 
   it("a rule with no reader says that no playbook reads it", async () => {
     const start = buildSpaceStart(
-      await contractOf({ playbooks: async () => [] })
+      await contractOf({ playbooks: async () => ({ rows: [], truncated: false }) })
     );
     const skill = renderHowWeWorkHere(start).body;
     expect(skill).toMatch(/voice \(no playbook reads it\)/);
@@ -179,13 +183,48 @@ describe("start block: honest about what the space does not declare", () => {
           produces: [],
           defaultSources: [],
           sourceRoles: {},
+          hiddenSources: 0,
         }),
-        playbooks: async () => [],
+        playbooks: async () => ({ rows: [], truncated: false }),
       })
     );
     const { body } = renderHowWeWorkHere(start);
     expect(body).toMatch(/Path: not declared/);
     expect(body).toMatch(/do not invent it/);
+  });
+});
+
+describe("start block: what the contract capped or hid is not claimed as none", () => {
+  it("readers the contract could not fully read never read as 'no playbook reads it'", async () => {
+    const start = buildSpaceStart(
+      await contractOf({
+        playbooks: async () => ({ rows: [], truncated: true }),
+      })
+    );
+    if (start.rules.status !== "derived") throw new Error("rules");
+    expect(start.rules.value.readersComplete).toBe(false);
+    const body = renderHowWeWorkHere(start).body;
+    expect(body).toMatch(/\*\*Rules:\*\* voice/);
+    expect(body).not.toMatch(/no playbook reads it/);
+  });
+
+  it("side spaces the reader cannot see are counted, not dropped", async () => {
+    const start = buildSpaceStart(
+      await contractOf({
+        space: async () => ({
+          ...SPACE,
+          defaultSources: [],
+          hiddenSources: 2,
+        }),
+      })
+    );
+    expect(start.sideSpaces).toMatchObject({
+      status: "derived",
+      value: { items: [], hidden: 2 },
+    });
+    expect(renderHowWeWorkHere(start).body).toMatch(
+      /2 more you cannot see/
+    );
   });
 });
 

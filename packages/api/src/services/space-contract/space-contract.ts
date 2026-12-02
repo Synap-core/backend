@@ -33,6 +33,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import type { FlowOf } from "../lifecycle/flow-schema.js";
 
 /** The three things a field can be. Never fold `unavailable` into `missing`. */
 export type ContractField<T> =
@@ -40,38 +41,41 @@ export type ContractField<T> =
   | { status: "missing"; reason: string }
   | { status: "unavailable"; from: string[]; error: string };
 
-/** The slice of `FlowOf` the contract reads (a structural subset). */
-export interface ContractFlow {
-  profileSlug: string;
-  states: Array<{
-    key: string;
-    label: string;
-    category: string;
-    humanOnly: boolean;
-    count: number;
-    owners: Array<{
-      playbookName: string;
-      stageKey: string;
-      gate: string | null;
-      executor: string;
-    }>;
-  }>;
-  flows: Array<{
-    id: string;
-    name: string;
-    version: number | string | null;
-    executor: string;
-    stages: Array<{
-      key: string;
-      name: string;
-      subjectStatus: string | null;
-      gate: string | null;
-    }>;
-    startsAfter: unknown[];
-    workers: Array<{ activatorKey: string; mode: string; state: string }>;
-  }>;
-  withheld: string[];
-}
+type FlowStateOf = FlowOf["states"][number];
+type FlowOfFlowT = FlowOf["flows"][number];
+
+/**
+ * The slice of `FlowOf` the contract reads: a `Pick` of the real type, so a
+ * change to `FlowOf` fails the typecheck here instead of drifting.
+ */
+export type ContractFlow = Pick<FlowOf, "profileSlug" | "withheld"> & {
+  states: Array<
+    Pick<FlowStateOf, "key" | "label" | "category" | "humanOnly" | "count"> & {
+      owners: Array<
+        Pick<
+          FlowStateOf["owners"][number],
+          "playbookName" | "stageKey" | "gate" | "executor"
+        >
+      >;
+    }
+  >;
+  flows: Array<
+    Pick<
+      FlowOfFlowT,
+      "id" | "name" | "version" | "executor" | "startsAfter"
+    > & {
+      stages: Array<
+        Pick<
+          FlowOfFlowT["stages"][number],
+          "key" | "name" | "subjectStatus" | "gate"
+        >
+      >;
+      workers: Array<
+        Pick<FlowOfFlowT["workers"][number], "activatorKey" | "mode" | "state">
+      >;
+    }
+  >;
+};
 
 export interface ContractSpaceRow {
   id: string;
@@ -85,17 +89,20 @@ export interface ContractSpaceRow {
   produces: string[];
   helpers: string[];
   sourceRoles: Record<string, string>;
+  /** Declared source spaces the reader can see. */
   defaultSources: Array<{
     domain: string;
     workspaceId: string;
     label: string | null;
   }>;
+  /** Declared source spaces the reader cannot see: counted, never named. */
+  hiddenSources: number;
 }
 
 export interface ContractPlaybookRow {
   id: string;
   name: string;
-  version: number | string | null;
+  version: number;
   /** The kind the playbook works; null = it names none. */
   subjectProfile: string | null;
   /** Declared `guidance` refs (`skill:…`, `kind:…`), as stored. */
@@ -122,8 +129,9 @@ export interface ContractSources {
   space: () => Promise<ContractSpaceRow | null>;
   /** `null` = the kind declares no lifecycle (a fact); a throw = a failed read. */
   flow: (profileSlug: string) => Promise<ContractFlow | null>;
-  playbooks: () => Promise<ContractPlaybookRow[]>;
-  uses: () => Promise<ContractUse[]>;
+  /** `truncated`: the store had more rows than it answered. */
+  playbooks: () => Promise<{ rows: ContractPlaybookRow[]; truncated: boolean }>;
+  uses: () => Promise<{ rows: ContractUse[]; truncated: boolean }>;
   surfaces: () => Promise<{
     rows: ContractSurfaceRow[];
     unavailable: Array<{ source: string; error: string }>;
@@ -131,6 +139,16 @@ export interface ContractSources {
 }
 
 export const CONTRACT_LIST_CAP = 20;
+/** Kinds whose flow is read: the main one, its helpers, then the other outputs. */
+export const CONTRACT_KIND_CAP = 8;
+
+/** How many of a list the contract carries, and how many exist. */
+export interface ContractTotal {
+  total: number;
+  shown: number;
+  /** The source stopped reading: `total` is a floor. */
+  atLeast?: true;
+}
 
 export interface ContractKindPath {
   profileSlug: string;
@@ -154,7 +172,7 @@ export interface ContractKindPath {
     flows: Array<{
       id: string;
       name: string;
-      version: number | string | null;
+      version: number;
       executor: string;
       stages: Array<{
         key: string;
@@ -176,7 +194,21 @@ export interface SpaceContract {
   derivedAt: string;
   versions: {
     spaceUpdatedAt: string | null;
-    playbooks: Record<string, string | number | null>;
+    /** Capped at `CONTRACT_LIST_CAP` (see `totals.playbookVersions`). */
+    playbooks: Record<string, number>;
+  };
+  /**
+   * Every list below is capped; this says how many exist. A list that is not
+   * here is not capped. `atLeast` = the source itself stopped reading.
+   */
+  totals: {
+    kinds: ContractTotal;
+    otherPlaybooks: ContractTotal;
+    readers: ContractTotal;
+    usedBy: ContractTotal;
+    automations: ContractTotal;
+    governance: ContractTotal;
+    playbookVersions: ContractTotal;
   };
   purpose: ContractField<{ purpose: string | null; persona: string | null }>;
   /** The kinds the space makes, each with its lifecycle (main first). */
@@ -198,6 +230,8 @@ export interface SpaceContract {
       workspaceId: string;
       why: string | null;
     }>;
+    /** Declared source spaces the reader cannot see (not named). */
+    hiddenSources: number;
     usedBy: Array<{
       projectId: string;
       projectName: string;
@@ -210,7 +244,12 @@ export interface SpaceContract {
     /** Stores that could not be read: the rows are then not all of them. */
     unavailable: Array<{ source: string; error: string }>;
   }>;
-  /** Show-only: who moves the main kind, per status, and behind which gate. */
+  /**
+   * Show-only: the statuses of the main kind that something governs (a
+   * person alone moves into it, or a gate stands on it). A status of
+   * `objects` that is not listed here has neither. The states and owners
+   * themselves are in `objects`, not repeated.
+   */
   governance: ContractField<
     Array<{
       status: string;
@@ -254,6 +293,38 @@ const missing = (reason: string): ContractField<never> => ({
   reason,
 });
 
+/** The first `CONTRACT_LIST_CAP` of a list, and how many there are. */
+function capped<T>(
+  items: T[],
+  atLeast = false,
+  cap = CONTRACT_LIST_CAP
+): { items: T[]; total: ContractTotal } {
+  const shown = items.slice(0, cap);
+  return {
+    items: shown,
+    total: {
+      total: items.length,
+      shown: shown.length,
+      ...(atLeast ? { atLeast: true as const } : {}),
+    },
+  };
+}
+
+/**
+ * What a key's grant keeps out of a flow read, as one sentence, or null.
+ * `readFlowOf` answers a withheld source as an EMPTY list plus a name in
+ * `withheld`: empty here is "not shown to you", never "none".
+ */
+function withheldReason(
+  flow: Pick<ContractFlow, "withheld">,
+  needs: ReadonlyArray<"flows" | "workers">
+): string | null {
+  const hit = needs.filter((n) => flow.withheld.includes(n));
+  return hit.length > 0
+    ? `${hit.join(" and ")} withheld by this key's grant: not read, not "none"`
+    : null;
+}
+
 function pathOf(
   profileSlug: string,
   role: ContractKindPath["role"],
@@ -272,6 +343,11 @@ function pathOf(
         `"${profileSlug}" declares no lifecycle, so it has no path.`
       ),
     };
+  }
+  // Without `flows` the owners of every status are unknown, not absent.
+  const withheld = withheldReason(flow, ["flows"]);
+  if (withheld) {
+    return { profileSlug, role, lifecycle: unavailable(from, withheld) };
   }
   return {
     profileSlug,
@@ -315,6 +391,8 @@ export class SpaceContractNotFound extends Error {
   }
 }
 
+const NONE: ContractTotal = { total: 0, shown: 0 };
+
 /**
  * Assemble the contract. Throws only when the space itself is not there for
  * the reader; every other failure is a named `unavailable` field.
@@ -330,23 +408,28 @@ export async function assembleSpaceContract(
   const surfacesRead = settle(src.surfaces);
 
   // The kinds' flows wait only on the space's declared outputs, then run
-  // together (one read per kind, never one after another).
+  // together (one read per kind, never one after another). The main kind,
+  // then its helpers, then the other outputs, up to `CONTRACT_KIND_CAP`.
   const flowsRead = spaceRead.then(async (space) => {
     if (!space.ok || !space.value) return null;
     const { primaryOutput, produces, helpers } = space.value;
-    const kinds: Array<[string, ContractKindPath["role"]]> = [];
-    if (primaryOutput) kinds.push([primaryOutput, "main"]);
-    for (const k of produces) {
-      if (k === primaryOutput) continue;
-      kinds.push([k, helpers.includes(k) ? "helper" : "output"]);
-    }
+    const all: Array<[string, ContractKindPath["role"]]> = [];
+    if (primaryOutput) all.push([primaryOutput, "main"]);
+    for (const k of produces)
+      if (k !== primaryOutput && helpers.includes(k)) all.push([k, "helper"]);
+    for (const k of produces)
+      if (k !== primaryOutput && !helpers.includes(k)) all.push([k, "output"]);
+    const kinds = all.slice(0, CONTRACT_KIND_CAP);
     const reads = await Promise.all(
       kinds.map(([slug]) => settle(() => src.flow(slug)))
     );
-    return kinds.map(([slug, role], i) => [slug, role, reads[i]!] as const);
+    return {
+      totalKinds: all.length,
+      kinds: kinds.map(([slug, role], i) => [slug, role, reads[i]!] as const),
+    };
   });
 
-  const [space, playbooks, uses, surfaces, flows] = await Promise.all([
+  const [space, playbooks, uses, surfaces, flowsAll] = await Promise.all([
     spaceRead,
     playbooksRead,
     usesRead,
@@ -356,6 +439,7 @@ export async function assembleSpaceContract(
 
   if (space.ok && !space.value) throw new SpaceContractNotFound(workspaceId);
   const row = space.ok ? space.value! : null;
+  const flows = flowsAll?.kinds ?? null;
   const spaceFail = (from: string[]): ContractField<never> =>
     unavailable(from, space.ok ? "" : space.error);
 
@@ -382,41 +466,61 @@ export async function assembleSpaceContract(
       flows.map(([slug, role, read]) => pathOf(slug, role, read))
     );
 
-  // ── the main kind's flow, for governance and automations ──
+  // ── governance: the main kind's statuses that something governs ──
   const main = flows?.find(([, role]) => role === "main") ?? null;
-
-  const governance: SpaceContract["governance"] = !row
-    ? spaceFail(["flow.of"])
-    : !main
-      ? missing("The space declares no main object.")
-      : !main[2].ok
-        ? unavailable(["flow.of"], main[2].error)
-        : !main[2].value
-          ? missing(`"${main[0]}" declares no lifecycle: no status to govern.`)
-          : derived(
-              ["flow.of"],
-              main[2].value.states.map((s) => ({
-                status: s.key,
-                humanOnly: s.humanOnly,
-                gates: [
-                  ...new Set(
-                    s.owners
-                      .map((o) => o.gate)
-                      .filter((g): g is string => g !== null)
-                  ),
-                ],
-                executors: [...new Set(s.owners.map((o) => o.executor))],
-              }))
+  let governanceTotal = NONE;
+  let governance: SpaceContract["governance"];
+  if (!row) governance = spaceFail(["flow.of"]);
+  else if (!main) governance = missing("The space declares no main object.");
+  else if (!main[2].ok) governance = unavailable(["flow.of"], main[2].error);
+  else if (!main[2].value)
+    governance = missing(
+      `"${main[0]}" declares no lifecycle: no status to govern.`
+    );
+  else {
+    const why = withheldReason(main[2].value, ["flows"]);
+    if (why) governance = unavailable(["flow.of"], why);
+    else {
+      const governed = main[2].value.states
+        .map((s) => ({
+          status: s.key,
+          humanOnly: s.humanOnly,
+          gates: [
+            ...new Set(
+              s.owners.map((o) => o.gate).filter((g): g is string => g !== null)
+            ),
+          ],
+          executors: [...new Set(s.owners.map((o) => o.executor))],
+        }))
+        .filter((g) => g.humanOnly || g.gates.length > 0);
+      const c = capped(governed);
+      governanceTotal = c.total;
+      governance =
+        governed.length > 0
+          ? derived(["flow.of"], c.items)
+          : missing(
+              `No status of "${main[0]}" is human-only or behind a gate.`
             );
+    }
+  }
 
-  // Workers of every kind's flows: one list, each row named by its playbook.
+  // ── automations: the workers of every read kind's flows ──
+  let automationsTotal = NONE;
   let automations: SpaceContract["automations"];
   if (!row) automations = spaceFail(["flow.of"]);
-  else if (!flows) automations = missing("The space declares no output kind.");
+  else if (!flows || flows.length === 0)
+    automations = missing("The space declares no output kind.");
   else {
     const failed = flows.find(([, , r]) => !r.ok);
+    const withheld = flows
+      .map(([, , r]) =>
+        r.ok && r.value ? withheldReason(r.value, ["flows", "workers"]) : null
+      )
+      .find((w): w is string => w !== null);
     if (failed && !failed[2].ok) {
       automations = unavailable(["flow.of"], failed[2].error);
+    } else if (withheld) {
+      automations = unavailable(["flow.of"], withheld);
     } else {
       const rows = flows.flatMap(([, , r]) =>
         r.ok && r.value
@@ -430,19 +534,22 @@ export async function assembleSpaceContract(
             )
           : []
       );
+      const c = capped(rows);
+      automationsTotal = c.total;
       automations =
         rows.length > 0
-          ? derived(["flow.of"], rows)
+          ? derived(["flow.of"], c.items)
           : missing("No enabled worker on any flow of this space.");
     }
   }
 
   // ── playbooks outside any kind's flow ──
   const outputKinds = new Set(row ? [...row.produces] : []);
+  let otherTotal = NONE;
   const otherPlaybooks: SpaceContract["otherPlaybooks"] = !playbooks.ok
     ? unavailable(["playbooks"], playbooks.error)
     : (() => {
-        const rows = playbooks.value
+        const all = playbooks.value.rows
           .filter(
             (p) => !p.subjectProfile || !outputKinds.has(p.subjectProfile)
           )
@@ -451,29 +558,34 @@ export async function assembleSpaceContract(
             name: p.name,
             subjectProfile: p.subjectProfile,
           }));
-        return rows.length > 0
-          ? derived(["playbooks"], rows)
+        const c = capped(all, playbooks.value.truncated);
+        otherTotal = c.total;
+        return all.length > 0
+          ? derived(["playbooks"], c.items)
           : missing("Every active playbook works a kind the space makes.");
       })();
 
   // ── rules and their readers ──
+  let readersTotal = NONE;
   const rules: SpaceContract["rules"] = !row
     ? spaceFail(["space brief"])
     : !playbooks.ok
       ? unavailable(["space brief", "playbooks"], playbooks.error)
       : (() => {
           const byRef = new Map<string, string[]>();
-          for (const p of playbooks.value)
+          for (const p of playbooks.value.rows)
             for (const ref of p.guidanceRefs)
               byRef.set(ref, [...(byRef.get(ref) ?? []), p.name]);
-          const readers = [...byRef.entries()]
+          const all = [...byRef.entries()]
             .map(([ref, names]) => ({ ref, playbooks: names.sort() }))
             .sort((a, b) => a.ref.localeCompare(b.ref));
-          return row.rules.length === 0 && readers.length === 0
+          const c = capped(all, playbooks.value.truncated);
+          readersTotal = c.total;
+          return row.rules.length === 0 && all.length === 0
             ? missing("No rule declared and no playbook reads one.")
             : derived(["space brief", "playbook guidance"], {
                 declared: row.rules,
-                readers,
+                readers: c.items,
               });
         })();
 
@@ -484,6 +596,7 @@ export async function assembleSpaceContract(
       : missing("The space declares no skill.");
 
   // ── side spaces: declared edges + the projects that use this space ──
+  let usedByTotal = NONE;
   const sideSpaces: SpaceContract["sideSpaces"] = !row
     ? spaceFail(["space edges"])
     : !uses.ok
@@ -495,14 +608,24 @@ export async function assembleSpaceContract(
             workspaceId: s.workspaceId,
             why: s.label,
           }));
-          const usedBy = uses.value.map((u) => ({
-            projectId: u.projectId,
-            projectName: u.projectName,
-            why: u.purpose,
-          }));
-          return sources.length === 0 && usedBy.length === 0
+          const c = capped(
+            uses.value.rows.map((u) => ({
+              projectId: u.projectId,
+              projectName: u.projectName,
+              why: u.purpose,
+            })),
+            uses.value.truncated
+          );
+          usedByTotal = c.total;
+          return sources.length === 0 &&
+            c.items.length === 0 &&
+            row.hiddenSources === 0
             ? missing("No side space declared and no project uses this space.")
-            : derived(["space edges", "project uses"], { sources, usedBy });
+            : derived(["space edges", "project uses"], {
+                sources,
+                hiddenSources: row.hiddenSources,
+                usedBy: c.items,
+              });
         })();
 
   const surfacesField: SpaceContract["surfaces"] = !surfaces.ok
@@ -516,15 +639,29 @@ export async function assembleSpaceContract(
           unavailable: surfaces.value.unavailable,
         });
 
+  const versions = playbooks.ok
+    ? capped(playbooks.value.rows.map((p) => [p.id, p.version] as const))
+    : null;
+
   return {
     workspaceId,
     name: row?.name ?? "",
     derivedAt: src.now().toISOString(),
     versions: {
       spaceUpdatedAt: row?.updatedAt ?? null,
-      playbooks: playbooks.ok
-        ? Object.fromEntries(playbooks.value.map((p) => [p.id, p.version]))
-        : {},
+      playbooks: versions ? Object.fromEntries(versions.items) : {},
+    },
+    totals: {
+      kinds: {
+        total: flowsAll?.totalKinds ?? 0,
+        shown: flows?.length ?? 0,
+      },
+      otherPlaybooks: otherTotal,
+      readers: readersTotal,
+      usedBy: usedByTotal,
+      automations: automationsTotal,
+      governance: governanceTotal,
+      playbookVersions: versions?.total ?? NONE,
     },
     purpose,
     objects,

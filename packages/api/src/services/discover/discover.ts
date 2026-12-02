@@ -89,12 +89,15 @@ import {
   type SpaceStart,
 } from "../space-contract/space-start.js";
 import type { SpaceContract } from "../space-contract/space-contract.js";
+import { createLogger } from "@synap-core/core";
 import {
   ONE_SPACE_PER_DOMAIN_REFLEX,
   ONE_SPACE_PER_DOMAIN_RULE,
 } from "../one-space-per-domain.js";
 import { isHiddenAsArchived } from "../../utils/workspace-archived.js";
 import { clip } from "../../utils/section-excerpt.js";
+
+const logger = createLogger({ module: "discover" });
 
 export type DiscoverDetail = "light" | "full";
 
@@ -525,17 +528,17 @@ interface DiscoverResult {
    * `detail: "full"` orient pinned to a space; `{ status: "unavailable" }`
    * when the derivation itself failed (each field also names its own state).
    */
-  contract?: SpaceContract | { status: "unavailable" };
+  contract?: SpaceContract | { status: "unavailable"; error: string };
   /**
    * The pinned space's START BLOCK (L2): the small, never-trimmed read of what
    * to do first: purpose, the path of the main object and who moves each step,
    * what waits on a person, rules with their readers, always-on skills, side
    * spaces. Derived from the same contract as `contract`, each part marked
    * derived / missing / unavailable. Present on any orient pinned to a space
-   * that lists workspaces; `{ status: "unavailable" }` when the derivation
-   * failed (never an empty block).
+   * that lists workspaces; `{ status: "unavailable", error }` when the
+   * derivation failed (never an empty block).
    */
-  start?: SpaceStart | { status: "unavailable" };
+  start?: SpaceStart | { status: "unavailable"; error: string };
   me: { userId: string; scopes: string[] };
   detail: DiscoverDetail;
   projects: DiscoverProject[];
@@ -1200,7 +1203,17 @@ export async function discover(
           { fresh: detail === "full" }
         ).then(
           (c) => ({ ok: true as const, c }),
-          () => ({ ok: false as const })
+          (err: unknown) => {
+            // Named, never swallowed: a wrong read must not look like "no contract".
+            logger.warn(
+              { err, workspaceId },
+              "orient: space contract NOT derived: unavailable"
+            );
+            return {
+              ok: false as const,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
         )
       : Promise.resolve(undefined);
   const [who, startHere, brief, contractOut] = await Promise.all([
@@ -1218,19 +1231,25 @@ export async function discover(
       : Promise.resolve(undefined),
     contractRead,
   ]);
-  const unavailableMark = { status: "unavailable" as const };
+  const unavailableMark = (error: string) => ({
+    status: "unavailable" as const,
+    error,
+  });
   const contract =
     contractOut && detail === "full"
       ? contractOut.ok
         ? contractOut.c
-        : unavailableMark
+        : unavailableMark(contractOut.error)
       : undefined;
-  let start: SpaceStart | typeof unavailableMark | undefined;
+  let start: SpaceStart | ReturnType<typeof unavailableMark> | undefined;
   if (contractOut) {
     try {
-      start = contractOut.ok ? buildSpaceStart(contractOut.c) : unavailableMark;
-    } catch {
-      start = unavailableMark;
+      start = contractOut.ok
+        ? buildSpaceStart(contractOut.c)
+        : unavailableMark(contractOut.error);
+    } catch (err) {
+      logger.warn({ err, workspaceId }, "orient: start block NOT built");
+      start = unavailableMark(err instanceof Error ? err.message : String(err));
     }
   }
 
