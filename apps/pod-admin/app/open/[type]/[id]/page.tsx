@@ -33,6 +33,7 @@ import {
   parseOpenSurfaceParam,
 } from "../../open-params";
 import { packageUpdateOpenPath } from "../../open-model";
+import { parseMapLayer } from "../../../_lib/space-map/layer";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,7 @@ interface OpenPageProps {
  */
 const ROLE_AWARE_KINDS: ReadonlySet<string> = new Set([
   "workspace",
+  "project",
   "playbook",
   "capability",
   "agent",
@@ -67,7 +69,7 @@ export default async function OpenPage({
   searchParams,
 }: OpenPageProps) {
   const { type, id } = await params;
-  const { flowType, surface } = await searchParams;
+  const { flowType, surface, layer } = await searchParams;
   // `/open/update/<slug>`: one template update's Review page.
   const update = packageUpdateOpenPath([type, id]);
   if (update) redirect(update);
@@ -84,8 +86,9 @@ export default async function OpenPage({
     ROLE_AWARE_KINDS.has(parsed.type) &&
     role === "admin";
   // The review surface lives at /proposal/:id, a space's page at
-  // /workspaces/:id, an agent's at /agents/:id: don't draw a card for any.
-  const to = openRedirect(parsed, viewerIsPodAdmin);
+  // /workspaces/:id, a project's at /projects/:id (each on its map, with the
+  // link's `?layer=`), an agent's at /agents/:id: don't draw a card for any.
+  const to = openRedirect(parsed, viewerIsPodAdmin, parseMapLayer(layer));
   if (to) redirect(to);
   // Same identity plumbing as /proposal: an object link arriving from an
   // email or a CLI must say which pod it belongs to before it shows content.
