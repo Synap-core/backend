@@ -24,7 +24,8 @@
  *                       VERDICT landed (a check's completion), never a commit date; `redSince` is null (unknown)
  *                       when the red run reaches past everything read (no green before it)
  *   live                backend: the pod's public /health buildSha; app-bases: the newest green "Publish Official
- *                       Workspace Templates" run on main (the catalog and SDK publish: what app-bases ships);
+ *                       Workspace Templates" run on main (the catalog publish; the SDK ships from
+ *                       publish-packages.yml and is not tracked here);
  *                       synap-cli: the npm version; the others: null (not tracked). `behindBy` and `notLive` (the
  *                       commits on main the live build lacks, when the list is complete) come from ONE
  *                       GitHub compare of the live sha with main (`compareWithMain`)
@@ -556,6 +557,40 @@ export function combineMainHealth(github, devbox) {
   return { sha: github.sha, health, source: pick.source, redSince, reason };
 }
 
+/**
+ * Whether the devbox measures this repo's main: its CI for a private repo (GitHub runs only its publish workflows
+ * there, if any), and the only measure of a repo with no GitHub check. A public repo's main is its GitHub CI.
+ */
+export function devboxMeasuresMain(github, dir, isPrivate) {
+  return Boolean(dir) && (github.source === "none" || Boolean(isPrivate));
+}
+
+/**
+ * One repo's `main` from GitHub's read and the devbox's main record (`devboxMain`: baselines, else the CI watcher's
+ * verdict on the head; null when neither has one). Only the devbox's own main records count, never a lane's status
+ * on a main commit. A private repo with no devbox record, or an unreadable devbox, is not "ok" on GitHub's publish
+ * alone: that measure is unmeasured and folded as such. A repo with no GitHub check keeps the devbox alone.
+ */
+export function mainOfRepo(
+  github,
+  { dir, isPrivate, devboxMain, devboxError }
+) {
+  if (!devboxMeasuresMain(github, dir, isPrivate)) return github;
+  if (devboxMain) return combineMainHealth(github, devboxMain);
+  const reason = devboxError
+    ? `devbox status unreadable: ${devboxError}`
+    : "no devbox baseline or CI verdict on main in what was read";
+  if (github.source === "none")
+    return devboxError ? { ...github, reason } : github;
+  return combineMainHealth(github, {
+    sha: github.sha,
+    health: "unmeasured",
+    source: "none",
+    redSince: null,
+    reason,
+  });
+}
+
 // ── pure: PR checks from devbox gate runs ────────────────────────────────────
 
 const shaMatches = (runSha, head) =>
@@ -812,7 +847,7 @@ async function getJson(url, timeout = 15_000) {
 const PR_FIELDS =
   "number,title,url,headRefOid,headRefName,isDraft,author,updatedAt,mergeStateStatus,statusCheckRollup,autoMergeRequest,body,isCrossRepository";
 
-const HISTORY_QUERY = `query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){defaultBranchRef{name target{... on Commit{history(first:$k){nodes{oid committedDate associatedPullRequests(first:1){nodes{number}} statusCheckRollup{state contexts(first:60){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt} ... on StatusContext{context state createdAt}}}}}}}}}}}`;
+const HISTORY_QUERY = `query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){defaultBranchRef{name target{... on Commit{history(first:$k){nodes{oid committedDate associatedPullRequests(first:1){nodes{number}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt} ... on StatusContext{context state createdAt}}}}}}}}}}}`;
 
 /** main's newest commits with their check state (one GraphQL call) -> mainHealthFromGithub's input. */
 async function readMainHistory(repo) {
@@ -1075,30 +1110,19 @@ export async function readRepoSnapshot(repo, { devbox, now, tz, lastLive }) {
     readMainHistory(repo),
   ]);
 
-  let { main, mainFailing } = mainHealthFromGithub(history);
-  // The devbox measures main of a private repo (its CI) and of a repo with no GitHub check; a public repo's main is
-  // its GitHub CI. Only the devbox's own main records count, never a lane's status on a main commit.
-  if (dir && (main.source === "none" || meta.isPrivate)) {
-    const fromDevbox =
-      (devbox.status
-        ? mainHealthFromBaselines(devbox.status.recent, dir)?.main
-        : null) ?? readCiResult(dir, main.sha);
-    if (fromDevbox) {
-      main = combineMainHealth(main, fromDevbox);
-    } else if (devbox.error) {
-      // the devbox could not be read: its measure is unknown, never folded into GitHub's "ok"
-      const reason = `devbox status unreadable: ${devbox.error}`;
-      main =
-        main.source === "none"
-          ? { ...main, reason }
-          : combineMainHealth(main, {
-              sha: main.sha,
-              health: "unmeasured",
-              source: "none",
-              redSince: null,
-              reason,
-            });
-    }
+  const github = mainHealthFromGithub(history);
+  let main = github.main;
+  const { mainFailing } = github;
+  if (devboxMeasuresMain(main, dir, meta.isPrivate)) {
+    main = mainOfRepo(main, {
+      dir,
+      isPrivate: meta.isPrivate,
+      devboxMain:
+        (devbox.status
+          ? mainHealthFromBaselines(devbox.status.recent, dir)?.main
+          : null) ?? readCiResult(dir, main.sha),
+      devboxError: devbox.error,
+    });
   }
 
   if (main.health === "red") {

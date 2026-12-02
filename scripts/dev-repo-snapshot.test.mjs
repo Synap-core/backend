@@ -25,6 +25,7 @@ import {
   liveCompareOf,
   liveFromPublishRuns,
   mainNodeFromGithub,
+  mainOfRepo,
   readLive,
   snapshotObservation,
   startOfDayMs,
@@ -1049,31 +1050,82 @@ test("app-bases live is the newest green catalog publish on main, never the ghcr
     /actions\/workflows\/publish-official-templates\.yml\/runs\?branch=main&status=success/
   );
   assert.doesNotMatch(asked[0], /packages\/container/);
-  // a pull request's run, another branch, a failure: never live; nothing left = unknown, not a guess
-  const none = await liveFromPublishRuns(
-    "Synap-core/app-bases",
-    {
-      workflow_runs: [
-        {
-          head_sha: "a".repeat(40),
-          head_branch: "feat/x",
-          event: "pull_request",
-          conclusion: "success",
-        },
-        {
-          head_sha: "b".repeat(40),
-          head_branch: "main",
-          event: "push",
-          conclusion: "failure",
-        },
-      ],
-    },
-    async () => assert.fail("no compare without a sha")
+  // a run of another branch, a pull request's run, a failed run: each alone is never live; nothing left = unknown
+  for (const only of [
+    { head_branch: "feat/x", event: "push", conclusion: "success" },
+    { head_branch: "main", event: "pull_request", conclusion: "success" },
+    { head_branch: "main", event: "push", conclusion: "failure" },
+  ]) {
+    const none = await liveFromPublishRuns(
+      "Synap-core/app-bases",
+      { workflow_runs: [{ head_sha: "a".repeat(40), ...only }] },
+      async () => assert.fail("no compare without a sha")
+    );
+    assert.deepEqual(
+      none,
+      { kind: "npm", sha: null, label: "catalog publish", behindBy: null },
+      JSON.stringify(only)
+    );
+  }
+});
+
+test("mainOfRepo: the devbox speaks for a private repo's main; a public repo keeps its GitHub CI", () => {
+  // the GitHub read of app-bases on 2 Dec (publish green) and its devbox baseline (app-tsc-web red)
+  const github = mainHealthFromGithub(
+    abNodes("346fbb513", "e1abf738d", "523d4e4c8", "5802b4596")
+  ).main;
+  const devboxMain = mainHealthFromBaselines(AB_RECENT, "synap-app").main;
+  const at = (isPrivate, extra = {}) =>
+    mainOfRepo(github, {
+      dir: "synap-app",
+      isPrivate,
+      devboxMain,
+      devboxError: null,
+      ...extra,
+    });
+  // private: the red baseline makes main red, whatever GitHub's publish says
+  assert.deepEqual(
+    [at(true).health, at(true).source],
+    ["red", "devbox-baseline"]
   );
-  assert.deepEqual(none, {
-    kind: "npm",
-    sha: null,
-    label: "catalog publish",
-    behindBy: null,
+  // public: main is its GitHub CI; a devbox baseline does not change it
+  assert.equal(at(false), github);
+  // private, the devbox unreadable or holding no main record: unmeasured, never the publish's "ok"
+  const unread = at(true, { devboxMain: null, devboxError: "timeout" });
+  assert.deepEqual(
+    [unread.health, unread.reason],
+    ["unmeasured", "devbox status unreadable: timeout"]
+  );
+  assert.equal(at(true, { devboxMain: null }).health, "unmeasured");
+  // no devbox directory for the repo (control-plane): GitHub alone
+  assert.equal(
+    mainOfRepo(github, {
+      dir: undefined,
+      isPrivate: true,
+      devboxMain,
+      devboxError: null,
+    }),
+    github
+  );
+  // no GitHub check at all (a lane's status was the only one): the devbox alone, public or private
+  const none = mainHealthFromGithub([mainNodeFromGithub(AB.a4998095c)]).main;
+  assert.equal(
+    mainOfRepo(none, {
+      dir: "synap-app",
+      isPrivate: false,
+      devboxMain,
+      devboxError: null,
+    }),
+    devboxMain
+  );
+  const noneUnread = mainOfRepo(none, {
+    dir: "synap-app",
+    isPrivate: false,
+    devboxMain: null,
+    devboxError: "timeout",
   });
+  assert.deepEqual(
+    [noneUnread.health, noneUnread.source, noneUnread.reason],
+    ["unmeasured", "none", "devbox status unreadable: timeout"]
+  );
 });
