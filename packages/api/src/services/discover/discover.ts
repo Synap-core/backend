@@ -83,7 +83,11 @@ import {
   spacePurposeLine,
   type BuiltSpaceBrief,
 } from "./space-brief.js";
-import { readSpaceContract } from "../space-contract/space-contract-sources.js";
+import { readSpaceContractShared } from "../space-contract/space-start-read.js";
+import {
+  buildSpaceStart,
+  type SpaceStart,
+} from "../space-contract/space-start.js";
 import type { SpaceContract } from "../space-contract/space-contract.js";
 import {
   ONE_SPACE_PER_DOMAIN_REFLEX,
@@ -522,6 +526,16 @@ interface DiscoverResult {
    * when the derivation itself failed (each field also names its own state).
    */
   contract?: SpaceContract | { status: "unavailable" };
+  /**
+   * The pinned space's START BLOCK (L2): the small, never-trimmed read of what
+   * to do first: purpose, the path of the main object and who moves each step,
+   * what waits on a person, rules with their readers, always-on skills, side
+   * spaces. Derived from the same contract as `contract`, each part marked
+   * derived / missing / unavailable. Present on any orient pinned to a space
+   * that lists workspaces; `{ status: "unavailable" }` when the derivation
+   * failed (never an empty block).
+   */
+  start?: SpaceStart | { status: "unavailable" };
   me: { userId: string; scopes: string[] };
   detail: DiscoverDetail;
   projects: DiscoverProject[];
@@ -1171,7 +1185,25 @@ export async function discover(
   const pinnedRow = workspaceId
     ? wsRaw.find((w) => w.id === workspaceId)
     : undefined;
-  const [who, startHere, brief, contract] = await Promise.all([
+  // ONE contract read (shared and briefly kept: `space-start-read.ts`) feeds
+  // both `start` and, on a full orient, `contract`. A failure is named on both.
+  const contractRead =
+    workspaceId && want("workspaces")
+      ? readSpaceContractShared(
+          {
+            userId,
+            agentUserId: params.agentUserId ?? null,
+            isHubProtocol: true,
+          },
+          workspaceId,
+          // A full orient reads the definitions again; light reuses a recent read.
+          { fresh: detail === "full" }
+        ).then(
+          (c) => ({ ok: true as const, c }),
+          () => ({ ok: false as const })
+        )
+      : Promise.resolve(undefined);
+  const [who, startHere, brief, contractOut] = await Promise.all([
     whoRead,
     startHereRead,
     workspaceId
@@ -1184,22 +1216,27 @@ export async function discover(
           ranked,
         })
       : Promise.resolve(undefined),
-    // The contract rides on a FULL pinned orient only (the start block of the
-    // next lot reads the service directly); a failure is named, never dropped.
-    workspaceId && detail === "full"
-      ? readSpaceContract(
-          {
-            userId,
-            agentUserId: params.agentUserId ?? null,
-            isHubProtocol: true,
-          },
-          workspaceId
-        ).catch((): { status: "unavailable" } => ({ status: "unavailable" }))
-      : Promise.resolve(undefined),
+    contractRead,
   ]);
+  const unavailableMark = { status: "unavailable" as const };
+  const contract =
+    contractOut && detail === "full"
+      ? contractOut.ok
+        ? contractOut.c
+        : unavailableMark
+      : undefined;
+  let start: SpaceStart | typeof unavailableMark | undefined;
+  if (contractOut) {
+    try {
+      start = contractOut.ok ? buildSpaceStart(contractOut.c) : unavailableMark;
+    } catch {
+      start = unavailableMark;
+    }
+  }
 
   const result: DiscoverResult = {
     startHere,
+    ...(start ? { start } : {}),
     ...(brief ? { brief } : {}),
     ...(contract ? { contract } : {}),
     me: { userId, scopes: authScopes },
