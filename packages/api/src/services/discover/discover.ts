@@ -85,12 +85,15 @@ import {
 } from "./space-brief.js";
 import { readSpaceContract } from "../space-contract/space-contract-sources.js";
 import type { SpaceContract } from "../space-contract/space-contract.js";
+import { createLogger } from "@synap-core/core";
 import {
   ONE_SPACE_PER_DOMAIN_REFLEX,
   ONE_SPACE_PER_DOMAIN_RULE,
 } from "../one-space-per-domain.js";
 import { isHiddenAsArchived } from "../../utils/workspace-archived.js";
 import { clip } from "../../utils/section-excerpt.js";
+
+const logger = createLogger({ module: "discover" });
 
 export type DiscoverDetail = "light" | "full";
 
@@ -521,7 +524,7 @@ interface DiscoverResult {
    * `detail: "full"` orient pinned to a space; `{ status: "unavailable" }`
    * when the derivation itself failed (each field also names its own state).
    */
-  contract?: SpaceContract | { status: "unavailable" };
+  contract?: SpaceContract | { status: "unavailable"; error: string };
   me: { userId: string; scopes: string[] };
   detail: DiscoverDetail;
   projects: DiscoverProject[];
@@ -1194,7 +1197,17 @@ export async function discover(
             isHubProtocol: true,
           },
           workspaceId
-        ).catch((): { status: "unavailable" } => ({ status: "unavailable" }))
+        ).catch((err: unknown): { status: "unavailable"; error: string } => {
+          // Named, never swallowed: a wrong read must not look like "no contract".
+          logger.warn(
+            { err, workspaceId },
+            "orient: space contract NOT derived: unavailable"
+          );
+          return {
+            status: "unavailable",
+            error: err instanceof Error ? err.message : String(err),
+          };
+        })
       : Promise.resolve(undefined),
   ]);
 

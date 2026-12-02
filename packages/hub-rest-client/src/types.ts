@@ -2345,7 +2345,8 @@ export interface HubOrientResult {
    * `services/space-contract`). Every field is `derived | missing |
    * unavailable`; typed loosely here for version skew.
    */
-  contract?: Record<string, unknown> | { status: "unavailable" };
+  contract?:
+    Record<string, unknown> | { status: "unavailable"; error?: string };
 }
 
 export interface HubOrientOptions {

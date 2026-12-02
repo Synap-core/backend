@@ -2,6 +2,8 @@ import { TRPCError } from "@trpc/server";
 import { describe, expect, it } from "vitest";
 import {
   assembleSpaceContract,
+  CONTRACT_KIND_CAP,
+  CONTRACT_LIST_CAP,
   isNoLifecycleError,
   SpaceContractNotFound,
   type ContractFlow,
@@ -25,6 +27,7 @@ const SPACE: ContractSpaceRow = {
   helpers: ["campaign"],
   sourceRoles: { brand: "consumer" },
   defaultSources: [{ domain: "brand", workspaceId: "b", label: "Voice" }],
+  hiddenSources: 0,
 };
 
 const flowOf = (slug: string, human = false): ContractFlow => ({
@@ -71,7 +74,7 @@ const flowOf = (slug: string, human = false): ContractFlow => ({
         { key: "write", name: "Write", subjectStatus: "draft", gate: null },
       ],
       startsAfter: [],
-      workers: [{ activatorKey: "cron", mode: "auto", state: "on" }],
+      workers: [{ activatorKey: "cron", mode: "run", state: "running" }],
     },
   ],
   withheld: [],
@@ -82,25 +85,31 @@ function sources(over: Partial<ContractSources> = {}): ContractSources {
     now: () => NOW,
     space: async () => SPACE,
     flow: async (slug) => flowOf(slug, slug === "post"),
-    playbooks: async () => [
-      {
-        id: "pb1",
-        name: "Write",
-        version: 4,
-        subjectProfile: "post",
-        guidanceRefs: ["skill:voice"],
-      },
-      {
-        id: "pb2",
-        name: "Weekly review",
-        version: 1,
-        subjectProfile: null,
-        guidanceRefs: ["skill:voice", "kind:brand-guide"],
-      },
-    ],
-    uses: async () => [
-      { projectId: "p1", projectName: "Launch", purpose: "Posts for launch" },
-    ],
+    playbooks: async () => ({
+      rows: [
+        {
+          id: "pb1",
+          name: "Write",
+          version: 4,
+          subjectProfile: "post",
+          guidanceRefs: ["skill:voice"],
+        },
+        {
+          id: "pb2",
+          name: "Weekly review",
+          version: 1,
+          subjectProfile: null,
+          guidanceRefs: ["skill:voice", "kind:brand-guide"],
+        },
+      ],
+      truncated: false,
+    }),
+    uses: async () => ({
+      rows: [
+        { projectId: "p1", projectName: "Launch", purpose: "Posts for launch" },
+      ],
+      truncated: false,
+    }),
     surfaces: async () => ({
       rows: [
         {
@@ -146,15 +155,12 @@ describe("space contract: a space with a full lifecycle", () => {
     });
     expect(c.governance).toMatchObject({
       status: "derived",
-      value: [
-        { status: "draft", humanOnly: false, gates: [], executors: ["ai"] },
-        { status: "approved", humanOnly: true, gates: ["human"] },
-      ],
+      value: [{ status: "approved", humanOnly: true, gates: ["human"] }],
     });
     expect(c.automations).toMatchObject({
       status: "derived",
       value: expect.arrayContaining([
-        { playbook: "Write", activator: "cron", mode: "auto", state: "on" },
+        { playbook: "Write", activator: "cron", mode: "run", state: "running" },
       ]),
     });
     expect(c.otherPlaybooks).toMatchObject({
@@ -217,13 +223,14 @@ describe("space contract: a space with no lifecycle", () => {
       helpers: [],
       sourceRoles: {},
       defaultSources: [],
+      hiddenSources: 0,
     };
     const c = await assembleSpaceContract(
       WS,
       sources({
         space: async () => bare,
-        playbooks: async () => [],
-        uses: async () => [],
+        playbooks: async () => ({ rows: [], truncated: false }),
+        uses: async () => ({ rows: [], truncated: false }),
         surfaces: async () => ({ rows: [], unavailable: [] }),
       })
     );
@@ -390,6 +397,129 @@ describe("space contract: the reads run in parallel", () => {
     for (const g of gates.values()) g();
     const c = await run;
     expect(c.objects.status).toBe("derived");
+  });
+});
+
+describe("space contract: a source the key's grant withholds is not 'none'", () => {
+  const fenced = (withheld: Array<"flows" | "workers">): ContractFlow => ({
+    ...flowOf("post", true),
+    // What readFlowOf answers for a fenced key: empty, plus the name.
+    states: flowOf("post", true).states.map((s) => ({ ...s, owners: [] })),
+    flows: withheld.includes("flows")
+      ? []
+      : flowOf("post").flows.map((f) => ({ ...f, workers: [] })),
+    withheld,
+  });
+
+  it("workers withheld: automations are unavailable, never missing", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({ flow: async () => fenced(["workers"]) })
+    );
+    expect(c.automations).toMatchObject({ status: "unavailable" });
+    if (c.automations.status === "unavailable")
+      expect(c.automations.error).toContain("withheld");
+    // The lifecycle itself was read.
+    if (c.objects.status !== "derived") throw new Error("objects");
+    expect(c.objects.value[0]!.lifecycle.status).toBe("derived");
+  });
+
+  it("flows withheld: lifecycle, governance and automations are all unavailable", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({ flow: async () => fenced(["flows", "workers"]) })
+    );
+    if (c.objects.status !== "derived") throw new Error("objects");
+    for (const o of c.objects.value) {
+      expect(o.lifecycle.status).toBe("unavailable");
+      if (o.lifecycle.status === "unavailable")
+        expect(o.lifecycle.error).toContain("withheld");
+    }
+    expect(c.governance.status).toBe("unavailable");
+    expect(c.automations.status).toBe("unavailable");
+  });
+});
+
+describe("space contract: bounded lists", () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `pb${i}`,
+      name: `Playbook ${String(i).padStart(3, "0")}`,
+      version: 1,
+      subjectProfile: null,
+      guidanceRefs: [`skill:rule-${i}`],
+    }));
+
+  it("caps each list and says how many exist", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        playbooks: async () => ({ rows: many(45), truncated: true }),
+        uses: async () => ({
+          rows: Array.from({ length: 33 }, (_, i) => ({
+            projectId: `p${i}`,
+            projectName: `P${i}`,
+            purpose: null,
+          })),
+          truncated: false,
+        }),
+      })
+    );
+    if (c.otherPlaybooks.status !== "derived") throw new Error("other");
+    expect(c.otherPlaybooks.value).toHaveLength(CONTRACT_LIST_CAP);
+    expect(c.totals.otherPlaybooks).toEqual({
+      total: 45,
+      shown: CONTRACT_LIST_CAP,
+      atLeast: true,
+    });
+    if (c.rules.status !== "derived") throw new Error("rules");
+    expect(c.rules.value.readers).toHaveLength(CONTRACT_LIST_CAP);
+    expect(c.totals.readers.total).toBe(45);
+    if (c.sideSpaces.status !== "derived") throw new Error("side");
+    expect(c.sideSpaces.value.usedBy).toHaveLength(CONTRACT_LIST_CAP);
+    expect(c.totals.usedBy).toEqual({ total: 33, shown: CONTRACT_LIST_CAP });
+    expect(Object.keys(c.versions.playbooks)).toHaveLength(CONTRACT_LIST_CAP);
+    expect(c.totals.playbookVersions.total).toBe(45);
+  });
+
+  it("reads the flow of at most CONTRACT_KIND_CAP kinds, main and helpers first", async () => {
+    const outputs = Array.from({ length: 12 }, (_, i) => `kind${i}`);
+    const asked: string[] = [];
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: "post",
+          produces: ["post", ...outputs, "campaign"],
+          helpers: ["campaign"],
+        }),
+        flow: async (slug) => {
+          asked.push(slug);
+          return flowOf(slug);
+        },
+      })
+    );
+    expect(asked).toHaveLength(CONTRACT_KIND_CAP);
+    expect(asked.slice(0, 2)).toEqual(["post", "campaign"]);
+    expect(c.totals.kinds).toEqual({ total: 14, shown: CONTRACT_KIND_CAP });
+  });
+
+  it("lists only the statuses something governs, not the main kind's states again", async () => {
+    const c = await assembleSpaceContract(WS, sources());
+    if (c.governance.status !== "derived") throw new Error("governance");
+    expect(c.governance.value.map((g) => g.status)).toEqual(["approved"]);
+  });
+
+  it("names a declared source space the reader cannot see only as a count", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({ ...SPACE, defaultSources: [], hiddenSources: 2 }),
+      })
+    );
+    if (c.sideSpaces.status !== "derived") throw new Error("side");
+    expect(c.sideSpaces.value).toMatchObject({ sources: [], hiddenSources: 2 });
   });
 });
 

@@ -1,0 +1,324 @@
+/**
+ * `readSpaceContract` on a seeded space: the REAL adapters (workspace row,
+ * `readFlowOf`, the playbook and project reads, `surfacesForObject`) against
+ * real SQL (PGlite, every table), the real access floors. Only
+ * `getEffectiveLifecycle` is stubbed (its own suites prove it).
+ *
+ * Rows rule out:
+ *  - the space's purpose, persona, rules, skills or declared outputs not read
+ *    from its settings, or its kind's states, owners and gates not drawn from
+ *    the flow read;
+ *  - a playbook that names no kind going missing from `otherPlaybooks`, or a
+ *    playbook's `guidance` ref not joined to the rule it reads;
+ *  - a project the reader CANNOT see appearing in `usedBy`, or a declared
+ *    source space the reader cannot see being named;
+ *  - a key bounded by a grant told "no workers" instead of "withheld".
+ *
+ * Cannot see: a real pod's data, the Hub and MCP doors.
+ */
+import { describe, it, expect, beforeAll, vi } from "vitest";
+
+vi.setConfig({ testTimeout: 120_000 });
+
+const FINDING = "11111111-1111-4111-8111-111111111111";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  tables: [] as unknown[],
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const { is } = await import("drizzle-orm");
+  const { PgTable } = await import("drizzle-orm/pg-core");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const tables = Object.entries(actual).filter(([, v]) => is(v, PgTable));
+  h.tables = tables.map(([, v]) => v);
+  const pg = drizzle(client, { schema: Object.fromEntries(tables) as never });
+  const lifecycle = {
+    propertySlug: "findingStatus",
+    options: [
+      { key: "open", category: "open" },
+      { key: "fixing", category: "active" },
+      { key: "fixed", category: "active" },
+      { key: "verified", category: "done" },
+      { key: "wont_fix", category: "lost", humanOnly: true },
+    ],
+    unclassified: [],
+    initialStatus: "open",
+  };
+  return {
+    ...actual,
+    db: pg,
+    getDb: async () => pg,
+    countWorkerPendingApprovals: async () => 0,
+    countWorkerPendingApprovalsBulk: async (ids: readonly string[]) =>
+      new Map(ids.map((id) => [id, 0])),
+    ProfileResolutionService: class extends (actual.ProfileResolutionService as new (
+      db: unknown
+    ) => object) {
+      async getEffectiveLifecycle(profileId: string) {
+        return profileId === FINDING ? lifecycle : null;
+      }
+      async getEffectiveLifecycles(ids: readonly string[]) {
+        return new Map(
+          ids.map((id) => [id, id === FINDING ? lifecycle : null])
+        );
+      }
+    },
+  };
+});
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { runWithGrant, type KeyGrant } from "@synap/database";
+import { readSpaceContract } from "./space-contract-sources.js";
+
+const ALICE = "user-alice";
+const BOB = "user-bob";
+const WS = "55555555-5555-4555-8555-555555555555";
+const WS_SRC = "66666666-6666-4666-8666-666666666666"; // Alice's: visible
+const WS_HID = "77777777-7777-4777-8777-777777777777"; // Bob's: Alice cannot see it
+const P_SEEN = "88888888-8888-4888-8888-888888888888";
+const P_HIDDEN = "99999999-9999-4999-8999-999999999999";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
+    const def =
+      c.primary && type === "uuid" ? " default gen_random_uuid()" : "";
+    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
+  });
+  const schema = cfg.schema ? `"${cfg.schema}".` : "";
+  return `create table if not exists ${schema}"${cfg.name}" (${cols.join(", ")});`;
+}
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+async function playbook(o: {
+  name: string;
+  profileSlug: string | null;
+  stages: unknown[];
+  guidance?: unknown[];
+}) {
+  await q(
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version, executor, status, subject_profile, guidance, metadata, created_at, updated_at)
+     values (gen_random_uuid(),$1,$2,$3,'g','[]','{"kind":"none"}','{}','[]',$4::jsonb,'[]','[]',3,'is-agent','active',$5::jsonb,$6::jsonb,'{}',now(),now())`,
+    [
+      WS,
+      ALICE,
+      o.name,
+      JSON.stringify(o.stages),
+      JSON.stringify(o.profileSlug ? { profileSlug: o.profileSlug } : {}),
+      JSON.stringify(o.guidance ?? []),
+    ]
+  );
+}
+
+const reader = { userId: ALICE };
+
+beforeAll(async () => {
+  for (const t of h.tables) {
+    const cfg = getTableConfig(t as PgTable);
+    if (cfg.schema)
+      await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
+    await h.client!.exec(ddlFor(t as PgTable));
+  }
+  for (const [id, name] of [
+    [ALICE, "Alice"],
+    [BOB, "Bob"],
+  ] as const)
+    await q(
+      `insert into users (id, name, email, user_type) values ($1,$2,$3,'human')`,
+      [id, name, `${id}@x.io`]
+    );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, entity_scope) values ($1,'finding','finding','kind','workspace')`,
+    [FINDING]
+  );
+  const spaces: Array<[string, string, string, unknown]> = [
+    [
+      WS,
+      "Builder",
+      ALICE,
+      {
+        intent: {
+          label: "Product",
+          produces: ["finding"],
+          primary: "finding",
+        },
+        onboarding: {
+          purpose: "Keep findings moving to verified",
+          framing: "Triage lead",
+          rules: [{ key: "triage-voice" }],
+          skills: [{ slug: "triage", mode: "always" }],
+        },
+        sourceRoles: { brand: "consumer" },
+        defaultSources: {
+          brand: { workspaceId: WS_SRC, label: "Brand voice" },
+          secret: { workspaceId: WS_HID, label: "Not for Alice" },
+        },
+      },
+    ],
+    [WS_SRC, "Brand", ALICE, {}],
+    [WS_HID, "Bob's", BOB, {}],
+  ];
+  for (const [id, name, owner, settings] of spaces) {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, created_at, updated_at) values ($1,$2,$3,$4::jsonb,now(),now())`,
+      [id, name, owner, JSON.stringify(settings)]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, joined_at) values (gen_random_uuid(),$1,$2,'owner',now())`,
+      [id, owner]
+    );
+  }
+  await playbook({
+    name: "Fix a finding",
+    profileSlug: "finding",
+    guidance: [{ ref: "skill:triage" }],
+    stages: [
+      { key: "fix", name: "Fix", subjectStatus: "fixing" },
+      {
+        key: "verify",
+        name: "Verify",
+        subjectStatus: "fixed",
+        gate: { kind: "human" },
+      },
+    ],
+  });
+  await playbook({
+    name: "Weekly review",
+    profileSlug: null,
+    guidance: [{ ref: "skill:triage" }, { ref: "kind:brand-guide" }],
+    stages: [{ key: "look", name: "Look" }],
+  });
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Launch'), ($4,$5,null,'Bob private')`,
+    [P_SEEN, ALICE, WS, P_HIDDEN, BOB]
+  );
+  for (const [p, purpose] of [
+    [P_SEEN, "Findings for the launch"],
+    [P_HIDDEN, "secret"],
+  ] as const)
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at)
+       values (gen_random_uuid(),'project',$1,'workspace',$2,'uses',$3::jsonb,now())`,
+      [p, WS, JSON.stringify({ purpose })]
+    );
+});
+
+describe("readSpaceContract on a seeded space", () => {
+  it("derives the fields from the real reads", async () => {
+    const c = await readSpaceContract(reader, WS);
+    expect(c.name).toBe("Builder");
+    expect(Number.isNaN(Date.parse(c.derivedAt))).toBe(false);
+    expect(c.purpose).toMatchObject({
+      status: "derived",
+      value: {
+        purpose: "Keep findings moving to verified",
+        persona: "Triage lead",
+      },
+    });
+    if (c.objects.status !== "derived")
+      throw new Error(JSON.stringify(c.objects));
+    const main = c.objects.value[0]!;
+    expect(main).toMatchObject({ profileSlug: "finding", role: "main" });
+    if (main.lifecycle.status !== "derived")
+      throw new Error(JSON.stringify(main.lifecycle));
+    const fixed = main.lifecycle.value.states.find((s) => s.key === "fixed")!;
+    expect(fixed.owners).toMatchObject([
+      { playbook: "Fix a finding", stage: "verify", gate: "human" },
+    ]);
+    expect(c.governance).toMatchObject({
+      status: "derived",
+      value: [
+        { status: "fixed", gates: ["human"] },
+        { status: "wont_fix", humanOnly: true },
+      ],
+    });
+    expect(c.otherPlaybooks).toMatchObject({
+      status: "derived",
+      value: [{ name: "Weekly review" }],
+    });
+    expect(c.rules).toMatchObject({
+      status: "derived",
+      value: {
+        declared: ["triage-voice"],
+        readers: [
+          { ref: "kind:brand-guide", playbooks: ["Weekly review"] },
+          {
+            ref: "skill:triage",
+            playbooks: ["Fix a finding", "Weekly review"],
+          },
+        ],
+      },
+    });
+    expect(c.skills).toMatchObject({
+      status: "derived",
+      value: [{ slug: "triage", mode: "always" }],
+    });
+    expect(c.versions.playbooks).toBeTypeOf("object");
+    expect(Object.values(c.versions.playbooks)).toEqual([3, 3]);
+  });
+
+  it("names a project the reader cannot see nowhere, and a space it cannot see only as a count", async () => {
+    const c = await readSpaceContract(reader, WS);
+    if (c.sideSpaces.status !== "derived")
+      throw new Error(JSON.stringify(c.sideSpaces));
+    expect(c.sideSpaces.value.usedBy).toEqual([
+      {
+        projectId: P_SEEN,
+        projectName: "Launch",
+        why: "Findings for the launch",
+      },
+    ]);
+    expect(c.sideSpaces.value.sources).toEqual([
+      {
+        domain: "brand",
+        role: "consumer",
+        workspaceId: WS_SRC,
+        why: "Brand voice",
+      },
+    ]);
+    expect(c.sideSpaces.value.hiddenSources).toBe(1);
+    expect(JSON.stringify(c)).not.toContain(WS_HID);
+    expect(JSON.stringify(c)).not.toContain(P_HIDDEN);
+    expect(JSON.stringify(c)).not.toContain("Bob private");
+  });
+
+  it("a space the reader cannot see is not found, never an empty contract", async () => {
+    await expect(readSpaceContract(reader, WS_HID)).rejects.toThrow(
+      /No space .* that you can see/
+    );
+  });
+
+  it("a key bounded by a grant is told what is withheld, not 'none'", async () => {
+    const grant = {
+      scopes: [
+        {
+          permissions: ["entity.finding.read"],
+          workspaceIds: [WS],
+          projectIds: null,
+          entityIds: null,
+        },
+      ],
+      clientId: null,
+    } as KeyGrant;
+    const c = await runWithGrant(grant, () => readSpaceContract(reader, WS));
+    expect(c.automations.status).toBe("unavailable");
+    expect(c.governance.status).toBe("unavailable");
+    if (c.objects.status !== "derived")
+      throw new Error(JSON.stringify(c.objects));
+    expect(c.objects.value[0]!.lifecycle.status).toBe("unavailable");
+  });
+});

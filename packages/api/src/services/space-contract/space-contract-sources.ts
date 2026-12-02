@@ -4,6 +4,7 @@
  */
 import {
   and,
+  asc,
   db,
   drizzleSql,
   eq,
@@ -26,8 +27,8 @@ import { flowOfInput, readFlowOf } from "../lifecycle/flow-read.js";
 import { surfacesForObject } from "../surfaces/for-object.js";
 import {
   assembleSpaceContract,
+  CONTRACT_LIST_CAP,
   isNoLifecycleError,
-  type ContractFlow,
   type ContractSources,
   type SpaceContract,
 } from "./space-contract.js";
@@ -43,6 +44,10 @@ const asRecord = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : {};
+
+/** Rows a source reads before it says it stopped (`truncated`). */
+const PLAYBOOK_READ_CAP = 10 * CONTRACT_LIST_CAP;
+const USES_READ_CAP = 10 * CONTRACT_LIST_CAP;
 
 export function spaceContractSources(
   reader: SpaceContractReader,
@@ -72,6 +77,20 @@ export function spaceContractSources(
       const settings = asRecord(row.settings);
       const roles = asRecord(settings.sourceRoles);
       const defaults = asRecord(settings.defaultSources);
+      const declaredSources = Object.entries(defaults).flatMap(
+        ([domain, v]) => {
+          const d = asRecord(v);
+          return typeof d.workspaceId === "string"
+            ? [
+                {
+                  domain,
+                  workspaceId: d.workspaceId,
+                  label: typeof d.label === "string" ? d.label : null,
+                },
+              ]
+            : [];
+        }
+      );
       return {
         id: row.id,
         name: row.name,
@@ -92,18 +111,13 @@ export function spaceContractSources(
             (e): e is [string, string] => typeof e[1] === "string"
           )
         ),
-        defaultSources: Object.entries(defaults).flatMap(([domain, v]) => {
-          const d = asRecord(v);
-          return typeof d.workspaceId === "string"
-            ? [
-                {
-                  domain,
-                  workspaceId: d.workspaceId,
-                  label: typeof d.label === "string" ? d.label : null,
-                },
-              ]
-            : [];
-        }),
+        defaultSources: declaredSources.filter((d) =>
+          visible.includes(d.workspaceId)
+        ),
+        // A target space the reader cannot see is counted, never named.
+        hiddenSources: declaredSources.filter(
+          (d) => !visible.includes(d.workspaceId)
+        ).length,
       };
     },
 
@@ -114,7 +128,7 @@ export function spaceContractSources(
           flowOfInput.parse({ profileSlug, workspaceId, firstN: 0 }),
           { ...reader, workspaceId }
         );
-        return flow as ContractFlow;
+        return flow;
       } catch (e) {
         if (isNoLifecycleError(e)) return null;
         throw e;
@@ -144,8 +158,11 @@ export function spaceContractSources(
             })
           )
         )
-        .orderBy(playbooks.name);
-      return rows.map((r) => ({
+        .orderBy(playbooks.name)
+        .limit(PLAYBOOK_READ_CAP + 1);
+      const truncated = rows.length > PLAYBOOK_READ_CAP;
+      const kept = truncated ? rows.slice(0, PLAYBOOK_READ_CAP) : rows;
+      const mapped = kept.map((r) => ({
         id: r.id,
         name: r.name,
         version: r.version,
@@ -159,9 +176,13 @@ export function spaceContractSources(
           }
         ),
       }));
+      return { rows: mapped, truncated };
     },
 
     uses: async () => {
+      // Not `listProjectsUsingWorkspace`: that floors on owner/private only,
+      // while this read runs under the caller's access context (lens and key
+      // grant), the same floor as every other field of the contract.
       // The literal keeps this reader visible to the `links-type-ssot` scan.
       const edges = await db
         .select({ projectId: links.fromId, metadata: links.metadata })
@@ -173,8 +194,11 @@ export function spaceContractSources(
             eq(links.toType, "workspace"),
             eq(links.toId, workspaceId)
           )
-        );
-      if (edges.length === 0) return [];
+        )
+        .orderBy(asc(links.createdAt), asc(links.id))
+        .limit(USES_READ_CAP + 1);
+      const truncated = edges.length > USES_READ_CAP;
+      if (edges.length === 0) return { rows: [], truncated: false };
       // Names come through the project floor: a project the reader cannot see
       // is not listed (its id never leaves).
       const visible = await scopedDb(access).findMany<{
@@ -187,7 +211,7 @@ export function spaceContractSources(
         ),
       });
       const names = new Map(visible.map((p) => [p.id, p.name]));
-      return edges.flatMap((e) =>
+      const rows = edges.slice(0, USES_READ_CAP).flatMap((e) =>
         names.has(e.projectId)
           ? [
               {
@@ -198,6 +222,7 @@ export function spaceContractSources(
             ]
           : []
       );
+      return { rows, truncated };
     },
 
     surfaces: async () => {
