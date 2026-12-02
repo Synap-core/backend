@@ -25,6 +25,18 @@
  * through a stored scope or has a bound refresher) leads with the app, where
  * its parts are drawn live; the body here is the second door, "a copy to
  * read" (founder Q8, 3 Nov 2026). A plain note still reads in place.
+ *
+ * A TEXT document (markdown, text) on a pod with Synap's renderers opens in
+ * the bundle's document editor instead (frame contract v6, design 03ceae14
+ * §3): the ONE resolution picks the bundle's `defaults.document` cell, which
+ * runs in its frame and edits the document live through the room THIS page
+ * relays (`roomDocumentId` is this route's id, never the frame's word).
+ *   no bundle            the reader, and one line that editing comes with
+ *                        Synap's renderers (only to a person who may edit)
+ *   bundle without it    the reader, no line
+ *   status read failed   the failure with Retry, the reader under it
+ *   room failed          "The live document couldn't open" + Retry, the
+ *                        reader under it, read-only (`module-frame`)
  */
 
 import { trpc } from "../../../lib/trpc";
@@ -41,6 +53,12 @@ import {
   isLivingDocument,
 } from "../../_lib/object/content/document-model";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
+import {
+  RenderedObject,
+  useDrawsCell,
+} from "../../_lib/object/content/rendered-object";
+import { frameT } from "../../_lib/object/content/frame-copy";
+import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
@@ -78,6 +96,13 @@ export function DocumentView({
     retry: false,
   });
   useReauthOnUnauthorized(query.error);
+  // The editor is the bundle's, for a text document (the one resolution).
+  const editorSubject = {
+    kind: "document" as const,
+    documentId: id,
+    documentType: query.data?.document.type ?? "",
+  };
+  const editorDraws = useDrawsCell(editorSubject, workspaceId);
 
   if (query.isLoading) return <OpenLoading label="Loading document…" />;
   const content = documentContent(query.error, query.data);
@@ -108,18 +133,38 @@ export function DocumentView({
   const openInApp = <OpenInAppLink type="document" id={id} />;
   const living = query.data ? isLivingDocument(query.data) : false;
   const t = openT();
-  // A body that reads here (text, a stored HTML page, an image) opens in the
-  // full-window reader at the document frame; an empty, linked or failed body
-  // keeps the card, where its one sentence reads (`readerLayout`).
+  // Text the bundle's editor may open: written or still empty, stored in the
+  // pod (a linked address keeps its card).
+  const editable =
+    !media &&
+    EDITABLE_DOCUMENT_TYPES.has(doc.type) &&
+    (content.kind === "content" || content.kind === "empty");
+  // A body that reads here (text, a stored HTML page, an image, the live
+  // editor) opens in the full-window reader at the document frame; an empty,
+  // linked or failed body keeps the card, where its one sentence reads
+  // (`readerLayout`).
   const drawn =
-    Boolean(media) || content.kind === "page" || content.kind === "content";
+    Boolean(media) ||
+    content.kind === "page" ||
+    content.kind === "content" ||
+    (editable && editorDraws);
+  const title = doc.title?.trim() || "Untitled document";
+  const reader = (
+    <DocumentContentSection
+      title={living ? t("document.copy") : "Content"}
+      content={content}
+      openInApp={openInApp}
+      measure="wide"
+      onRetry={() => void query.refetch()}
+    />
+  );
   return (
     <OpenObject
       width={openWidth({ header: { kind: "document" } })}
       reader={readerLayout("document", { drawn })}
       header={{
         kind: "document",
-        title: doc.title?.trim() || "Untitled document",
+        title,
         breadcrumb,
         status: living
           ? { kind: "healthy", label: t("document.mark.live") }
@@ -153,14 +198,25 @@ export function DocumentView({
     >
       {media ? (
         <MediaView media={media} alt={mediaAlt(doc.title, null)} size="full" />
-      ) : (
-        <DocumentContentSection
-          title={living ? t("document.copy") : "Content"}
-          content={content}
-          openInApp={openInApp}
-          measure="wide"
-          onRetry={() => void query.refetch()}
+      ) : editable ? (
+        <RenderedObject
+          subject={editorSubject}
+          workspaceId={workspaceId}
+          title={title}
+          roomDocumentId={id}
+          fallback={({ notInstalled }) => (
+            <div className="flex flex-col gap-3">
+              {notInstalled && query.data?.canEdit && (
+                <p className="text-tiny text-foreground/60">
+                  {frameT()("document.editHere")}
+                </p>
+              )}
+              {reader}
+            </div>
+          )}
         />
+      ) : (
+        reader
       )}
     </OpenObject>
   );

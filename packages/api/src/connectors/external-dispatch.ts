@@ -3263,24 +3263,15 @@ export const __vaultHandlerForTests = vaultHandler;
  * capability-manifest), the list the install check accepts: a handler added
  * here without its scheme there (or the reverse) does not compile, so the
  * install can never accept a ref this table cannot call. Adding a connector
- * type = one entry there + one entry here.
+ * type = one entry there + one entry here (and a row in the skill
+ * `skills/synap-market/connect-a-capability.md`, held equal to that list by
+ * `__tripwires__/connect-a-capability-skill-drift.test.ts`).
  */
 const SCHEME_HANDLERS: Record<CredentialRefScheme, SchemeHandler> = {
   nango: brokerHandler,
   vault: vaultHandler,
   mcp: mcpHandler,
 };
-
-/**
- * The credentialRef schemes this pod resolves, read off SCHEME_HANDLERS. The
- * skill that teaches authors which scheme to pick
- * (`skills/synap-market/connect-a-capability.md`) is held equal to it by
- * `__tripwires__/connect-a-capability-skill-drift.test.ts`: a new handler fails that test until
- * the skill teaches it.
- */
-export const DISPATCHABLE_CREDENTIAL_SCHEMES: readonly string[] = Object.freeze(
-  Object.keys(SCHEME_HANDLERS)
-);
 
 /**
  * Execute an agnostic provider tool, dispatching by the tool's credentialRef

@@ -15,6 +15,7 @@ import { z } from "zod";
 import {
   db,
   agentOverridesForTurn,
+  persistAssistantReply,
   isDelegationHeaders,
   mintIsDelegationToken,
   IS_DELEGATION_HEADER,
@@ -34,16 +35,30 @@ import {
   hasUsefulAssistantForTurn,
   reopenChatTurn,
 } from "../../services/chat-turns/chat-turn-store.js";
-import { resolveChatTarget } from "../../utils/resolve-chat-target.js";
+import {
+  chatThreadTitle,
+  createChatThread,
+  resolveChatTarget,
+} from "../../utils/resolve-chat-target.js";
+import { createSseReplyCollector } from "./sse-reply-collector.js";
 import { ensurePersonalAgentUser } from "../../utils/personal-agent-user.js";
 import { synapAiGate } from "../synap-ai-ceiling.js";
 import { listEnabledModels } from "./enabled-models.js";
+import { resolveTurnPersonalityForDoor } from "../personalities/personalities.js";
 
 const logger = createLogger({ module: "external-chat" });
 
 export const streamBodySchema = z.object({
   query: z.string().min(1, "query is required"),
   channelId: z.string().uuid().optional(),
+  /**
+   * Start a NEW AI conversation with this id (a UUID the app mints), instead
+   * of the person's default thread: the pod makes it a thread in the turn's
+   * workspace on the first turn, and a later turn (or a retry) that sends the
+   * same id continues it. Never with `channelId`. The turn's first frame
+   * (`type: "turn"`) names the channel every turn ran in.
+   */
+  newChannelId: z.string().uuid().optional(),
   workspaceId: z.string().uuid().optional(),
   agentType: z.string().optional(),
   /** Client idempotency key (UUID). Also accepted via X-Request-Id header. */
@@ -53,6 +68,13 @@ export const streamBodySchema = z.object({
    * `GET /ai-providers/available` lists them). Pins the model for this turn only.
    */
   model: z.string().min(1).max(300).optional(),
+  /**
+   * The personality Synap AI wears on this turn, by slug (`GET
+   * /api/hub/personalities`). Unset: the channel's, else the space's, else
+   * none. A slug the person cannot wear is refused (400) before a turn is
+   * reserved.
+   */
+  personality: z.string().trim().min(1).max(100).optional(),
 });
 
 export interface ChatStreamTarget {
@@ -126,6 +148,12 @@ export async function handleChatStream<E extends Env>(
   } catch {
     return c.json({ error: "Request body must be valid JSON" }, 400);
   }
+  if (input.channelId && input.newChannelId) {
+    return c.json(
+      { error: "Send channelId (an existing chat) or newChannelId, not both" },
+      400
+    );
+  }
 
   // ── Steps 1-2: Resolve workspace + channel ──────────────────────────────
   // The ONE resolver, shared with `/api/chat/stream`: an explicit channelId
@@ -134,6 +162,7 @@ export async function handleChatStream<E extends Env>(
   const target = await resolveChatTarget(db, userId, {
     workspaceId: input.workspaceId,
     channelId: input.channelId,
+    newChannelId: input.newChannelId,
   });
   if (!target.ok) {
     return c.json({ error: target.error }, target.status);
@@ -202,6 +231,46 @@ export async function handleChatStream<E extends Env>(
     }
   }
 
+  // The personality the turn wears (pick › channel › space › none), read
+  // BEFORE a turn is reserved: a refused pick leaves no turn row.
+  const personality = await resolveTurnPersonalityForDoor(
+    {
+      userId,
+      pick: input.personality,
+      channelId: resolvedChannelId,
+      workspaceId: resolvedWorkspaceId,
+    },
+    (err) =>
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Failed to read the turn's personality"
+      )
+  );
+  if (!personality.ok) {
+    return c.json({ error: personality.error }, personality.status);
+  }
+
+  // A new conversation is made only now, once every refusal above is past:
+  // a refused turn never leaves an empty chat behind.
+  if (target.create) {
+    let made: boolean;
+    try {
+      made = await createChatThread(db, {
+        id: resolvedChannelId,
+        userId,
+        workspaceId: resolvedWorkspaceId,
+        title: chatThreadTitle(input.query),
+      });
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Failed to start the chat thread"
+      );
+      return c.json({ error: "Failed to start chat turn" }, 500);
+    }
+    if (!made) return c.json({ error: "Channel not found" }, 404);
+  }
+
   // ── Step 3: Reserve durable chat_turn ────────────────────────────────────
   const requestId = resolveExternalRequestId(
     c.req.header("x-request-id") ?? c.req.header("X-Request-Id"),
@@ -253,6 +322,7 @@ export async function handleChatStream<E extends Env>(
                   type: "turn",
                   turnId: durableTurn!.id,
                   requestId: durableTurn!.requestId,
+                  channelId: resolvedChannelId,
                   status: "running",
                   reused: true,
                   error: "turn_in_progress",
@@ -285,6 +355,7 @@ export async function handleChatStream<E extends Env>(
         type: "turn",
         turnId: durableTurn.id,
         requestId: durableTurn.requestId,
+        channelId: resolvedChannelId,
         status: durableTurn.status,
         reused: true,
       })}\n\n`;
@@ -410,6 +481,9 @@ export async function handleChatStream<E extends Env>(
       : turnOverrides !== undefined
         ? { agentOverrides: turnOverrides }
         : {}),
+    ...(personality.personality
+      ? { personality: personality.personality }
+      : {}),
   };
 
   // The turn's delegation headers. An app's token throws when it cannot be
@@ -518,16 +592,46 @@ export async function handleChatStream<E extends Env>(
     );
   }
 
+  // The first frame names the turn and the channel it runs in (a new
+  // conversation's, or the default thread the pod picked).
   const leadingSseFrame = `data: ${JSON.stringify({
     type: "turn",
     turnId: durableTurn.id,
     requestId: durableTurn.requestId,
+    channelId: resolvedChannelId,
   })}\n\n`;
 
+  // The answer is the pod's to keep: the AI service streams it and keeps
+  // nothing, so it is read as it passes and written in the channel when the
+  // stream ends, as the reply to the person's message (whose turn reserved its
+  // id). The turn runs to its end when the app goes away (a closed page): the
+  // person finds the answer when they come back.
+  const turn = durableTurn;
+  const reply = createSseReplyCollector();
   const body = wrapUpstreamStreamWithTurnLifecycle({
     upstream: isResponse.body,
-    turnId: durableTurn.id,
+    turnId: turn.id,
     leadingSseFrame,
+    keepRunningWhenClientGoes: true,
+    onChunk: reply.feed,
+    beforeFinish: async () => {
+      const { text, completed } = reply.result();
+      if (!text.trim()) return;
+      await persistAssistantReply({
+        assistantId: turn.assistantMessageId,
+        channelId: resolvedChannelId,
+        userMessageId: turn.userMessageId,
+        triggerContent: input.query,
+        content: text,
+        userId,
+        metadata: {
+          source: "external_chat",
+          turnId: turn.id,
+          agentType,
+          ...(completed ? {} : { incomplete: true }),
+        },
+      });
+    },
   });
 
   return c.newResponse(body, 200, {

@@ -30,6 +30,10 @@ import {
 import { createLogger } from "@synap-core/core";
 import { postRunSummary } from "../utils/post-run-summary.js";
 import { closeSessionViaDoor } from "../utils/session-close.js";
+import {
+  settleAutomationRunCounters,
+  STALE_RUN_ERROR_MESSAGE,
+} from "./automation-breaker.js";
 
 const logger = createLogger({ module: "automation-run-reaper" });
 
@@ -57,9 +61,6 @@ export const REAPER_STALE_MINUTES = 45;
  * ordinary stale window, so a resumed walk gets the same slack as any other.
  */
 export const REAPER_DELAY_GRACE_MINUTES = REAPER_STALE_MINUTES;
-
-const STALE_RUN_ERROR_MESSAGE =
-  "Timed out: the run never finalized (worker died or hung). Auto-failed by the run reaper.";
 
 /**
  * A run is delay-suspended (and must NOT be reaped/force-failed) iff its
@@ -157,6 +158,8 @@ export async function handleAutomationRunReaper(): Promise<void> {
     //    failed (W2 calm). Marked before the fail sweep, so the sweep below
     //    (status = 'running') can never reach it. Its session is left open —
     //    no close, no timeout narration. No `completedAt`: it did not finish.
+    //    No counter either: parking is not an end; the run is counted once it
+    //    settles (`settleAutomationRunCounters`' table).
     const waiting = await db
       .update(automationRuns)
       .set({ status: "waiting_on_you" })
@@ -180,11 +183,31 @@ export async function handleAutomationRunReaper(): Promise<void> {
         completedAt: new Date(),
       })
       .where(RUN_IS_STALE)
-      .returning({ id: automationRuns.id });
+      .returning({
+        id: automationRuns.id,
+        automationId: automationRuns.automationId,
+      });
 
     if (reaped.length === 0) {
       logger.debug("No stale automation runs to reap");
       return;
+    }
+
+    // 1b. A reaped run is a failure on its rule's counters, and the breakers
+    //     see it: a rule whose runs always die or hang is turned off and its
+    //     owner told, like one whose steps fail (the ONE settle door, whose
+    //     table says how every end counts). This write is guarded on
+    //     `running`, so the executor never counts the same run. A run that
+    //     never started (it waited in the queue past the window: a backlog,
+    //     not the rule breaking) still counts as a failure, but the breakers
+    //     leave it out of their ledger reads (`RUN_IS_A_FAULT`), so a burst
+    //     of queued runs cannot turn a healthy rule off.
+    for (const { automationId } of reaped) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: "failed",
+        reason: STALE_RUN_ERROR_MESSAGE,
+      });
     }
 
     // 2. Close each reaped run's orphaned focus session through the ONE door.

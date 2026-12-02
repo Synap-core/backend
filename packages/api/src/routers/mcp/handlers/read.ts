@@ -314,9 +314,15 @@ export const readHandlers = {
     requireScope(apiKeyScopes, "mcp.read", toolName);
     const { searchLibrary } =
       await import("../../../services/libraries/search.js");
-    const { library, kind, query, filters, limit } = args;
+    const { library, kind, query, filters, limit, hostJobId } = args;
     const result = await searchLibrary({
       userId,
+      // A computer library is searched by its read recipe on that computer,
+      // through the capability door as this agent, in this session.
+      agentUserId: ctx.agentUserId ?? null,
+      sessionId: ctx.sessionId ?? null,
+      workspaceId: ctx.lensWorkspaceId ?? null,
+      hostJobId,
       library,
       kind,
       query,

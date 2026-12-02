@@ -97,6 +97,8 @@ import {
   BLOCKED_REASONS,
   CRITERION_ABOUT,
   CRITERION_CHECK_MEANINGS,
+  MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
   OUTPUT_REF_KINDS,
   PLAYBOOK_FOR_EACH_MAX_BATCH,
   PLAYBOOK_FOR_EACH_MAX_ITEMS,
@@ -198,7 +200,9 @@ const LONG_FORM_BODY_RULE =
 
 /**
  * The ONE advertised shape of a session criterion (start + update doors).
- * Validated server-side with `sessionCriteriaSchema`; this only teaches it.
+ * Validated server-side with `sessionCriteriaSchema` (a list the caller
+ * declares) or `storedSessionCriteriaSchema` (update's whole list); this only
+ * teaches it.
  */
 const SESSION_CRITERION_INPUT = z.looseObject({
   key: z.string().describe("Lowercase slug, unique in the session."),
@@ -226,7 +230,7 @@ const SESSION_CRITERION_INPUT = z.looseObject({
 });
 const SESSION_CRITERIA_INPUT = z
   .array(SESSION_CRITERION_INPUT)
-  .max(12)
+  .max(MAX_SESSION_CRITERIA)
   .describe(
     "Optional binary acceptance criteria — your definition of done, each one observable (e.g. 'Typecheck passes with 0 errors'). Closing never blocks on them; unmet ones are flagged."
   );
@@ -2794,7 +2798,7 @@ export function toolDefinitions() {
         outcomes: SESSION_OUTCOMES_INPUT.optional(),
         criteria: z
           .array(z.record(z.string(), z.unknown()))
-          .max(12)
+          .max(MAX_SESSION_CRITERIA)
           .optional()
           .describe(
             "DEPRECATED alias — prefer `outcomes` with kind 'fact'. Binary acceptance criteria, each observable; written to the same storage."
@@ -2917,7 +2921,8 @@ export function toolDefinitions() {
         outcomes: SESSION_OUTCOMES_INPUT.optional(),
         criteria: z
           .array(z.record(z.string(), z.unknown()))
-          .max(12)
+          // The whole stored list: the playbook's criteria and the session's own.
+          .max(MAX_STORED_SESSION_CRITERIA)
           .optional()
           .describe(
             "DEPRECATED alias — prefer `outcomes` (kind 'fact'), which upserts by key. Replaces the session's acceptance criteria wholesale — the full list, not a delta."
@@ -7107,7 +7112,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Search INSIDE a library: items of one kind (sounds, snippets, brand assets…) held by an entity wearing the library role, or the Personal library (what the person kept: library "personal"). Find libraries with synap_find (catalog libraries); synap_ask points to them but never searches inside. Read the card of a library (synap_get_entity) for its counts, fields and gaps. `query` matches words and meaning; `filters` are typed conditions on the fields of the item kind, and a wrong field is refused with `validFields`. Rows: key, itemId, title, kind, values, why (what matched), score, location. A library stored on a computer or a provider comes back with searched:false and why. Read-only.',
+        'Search INSIDE a library: items of one kind (sounds, snippets, brand assets…) held by an entity wearing the library role, or the Personal library (what the person kept: library "personal"). Find libraries with synap_find (catalog libraries); synap_ask points to them but never searches inside. Read the card of a library (synap_get_entity) for its counts, fields and gaps. `query` matches words and meaning; `filters` are typed conditions on the fields of the item kind, and a wrong field is refused with `validFields`. Rows: key, itemId, title, kind, values, why (what matched), score, location (a pod link, a kept URL, or a computer path such as studio:/…; never the bytes), licence. A library stored on a computer is searched there by its read recipe and waited for up to 10 s; still running, it comes back searched:false with a hostJobId: call again with it for the rows. One that cannot be searched comes back searched:false with why, never a proposal. Read-only.',
       input: z.object({
         library: z
           .string()
@@ -7134,6 +7139,12 @@ export function toolDefinitions() {
           )
           .optional(),
         limit: z.number().describe("Rows, 1-50 (default 10).").optional(),
+        hostJobId: z
+          .string()
+          .describe(
+            "A computer search still running (searched:false gave it): its rows, with the same library."
+          )
+          .optional(),
       }),
     }),
     defineTool({

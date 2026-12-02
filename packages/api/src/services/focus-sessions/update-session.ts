@@ -47,7 +47,7 @@ import {
   type ExpectedOutput,
   type SessionCriterion,
 } from "@synap/playbooks";
-import { sessionCriteriaSchema } from "../../schemas/session-criteria.js";
+import { storedSessionCriteriaSchema } from "../../schemas/session-criteria.js";
 import { outputLandingSchema } from "../../schemas/playbook-definition.js";
 import { openLink } from "../../utils/deep-links.js";
 import { isHttpUrl } from "@synap/shared-utils";
@@ -311,7 +311,8 @@ export interface UpdateFocusSessionParams {
   /**
    * WHOLESALE replace of the session's binary acceptance criteria (an ad-hoc
    * session declaring its contract, or retuning it). Validated against
-   * `sessionCriteriaSchema` — max 12, unique keys. Evaluations already
+   * `storedSessionCriteriaSchema` — the whole list (the playbook's and the
+   * session's own), max `MAX_STORED_SESSION_CRITERIA`, unique keys. Evaluations already
    * recorded stay; a key no longer declared simply stops counting.
    */
   criteria?: SessionCriterion[];
@@ -382,6 +383,24 @@ function stageConflictOf(err: unknown): StageConflictResult | null {
   );
 }
 
+/**
+ * What happened to a patch's CRITERIA CHANGE when it was filed ALONE, apart
+ * from the rest of the patch (`updateSplittingCriteria`). `message` says in
+ * one plain sentence what applied and what was filed (`criteriaSplitMessage`).
+ */
+type CriteriaChangeOutcome =
+  | {
+      status: "proposed";
+      message: string;
+      proposalId: string;
+      proposalType?: string;
+      summary?: string;
+      reviewPath?: string;
+      reviewUrl?: string;
+    }
+  | { status: "applied"; message: string }
+  | { status: "not_filed"; message: string; reason: string };
+
 export type UpdateFocusSessionResult =
   | { status: "not_found" }
   /** A stale move (`expectedStatus` no longer holds): nothing was written. */
@@ -412,9 +431,16 @@ export type UpdateFocusSessionResult =
       filing?: SessionFilingDecision;
       /** The sub-sessions a filing applied before the rest was proposed carried (S5 Q7). */
       subSessionsFiled?: string[];
+      /** The criteria change, filed on its own beside this proposal. */
+      criteriaChange?: CriteriaChangeOutcome;
     }
   | {
       status: "updated";
+      /**
+       * The patch's criteria change, filed ON ITS OWN while the rest of the
+       * patch (this result) applied. Present only when the patch was split.
+       */
+      criteriaChange?: CriteriaChangeOutcome;
       session: typeof focusSessions.$inferSelect;
       /**
        * What the patch's `completeOutput` did — present only when the patch
@@ -2199,14 +2225,26 @@ export function describeRetireOutput(
  * changed statement, check or `required` is a change. Compared against the RAW
  * stored jsonb, not `readCriteria`'s tolerant read — a stored entry that reader
  * would drop makes any clean rewrite a change, which is the fail-closed side.
+ *
+ * ECHO: both sides are compared in the form the write schema stores
+ * (`storedSessionCriteriaSchema`, the WHOLE list's schema: a statement
+ * trimmed, an evidence check's key filled). A playbook-born session's list
+ * can hold more than a declared list may, and was copied by the tolerant reader
+ * (`collectPlaybookCriteria`), never through that schema, so an agent re-sending
+ * it unchanged read as a change and filed a CRITERIA_CHANGE for nothing. A side
+ * the strict schema refuses is compared RAW: still the fail-closed side.
  */
 export function criteriaDiffer(
   stored: unknown,
   next: SessionCriterion[]
 ): boolean {
   if (!Array.isArray(stored)) return true;
+  const canonical = (list: readonly unknown[]): readonly unknown[] => {
+    const parsed = storedSessionCriteriaSchema.safeParse(list);
+    return parsed.success ? parsed.data : list;
+  };
   const byKey = (list: readonly unknown[]) =>
-    [...list].sort((a, b) =>
+    [...canonical(list)].sort((a, b) =>
       String((a as { key?: unknown })?.key).localeCompare(
         String((b as { key?: unknown })?.key)
       )
@@ -2343,6 +2381,125 @@ export function mergeSessionMetadataSql(patch: Record<string, unknown>): SQL {
   return drizzleSql`${base} || ${JSON.stringify(keep)}::jsonb`;
 }
 
+/**
+ * The one sentence a split patch's reply carries: what applied, what was
+ * filed. Pure: every word is here.
+ */
+/** A reason as one sentence: closed by a stop unless it already ends in one. */
+function asSentence(text: string): string {
+  const t = text.trimEnd();
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
+export function criteriaSplitMessage(
+  rest: { status: "updated" } | { status: "proposed"; proposalId: string },
+  criteria:
+    | { status: "proposed"; proposalId: string }
+    | { status: "applied" }
+    | { status: "not_filed"; reason: string }
+): string {
+  const restLine =
+    rest.status === "updated"
+      ? "The rest of this update applied."
+      : `The rest of this update was filed for review on its own (proposal ${rest.proposalId}).`;
+  switch (criteria.status) {
+    case "proposed":
+      return `${restLine} The criteria change was filed on its own for review (proposal ${criteria.proposalId}); the criteria stay as they were until a person approves it.`;
+    case "applied":
+      return `${restLine} The criteria change applied too.`;
+    case "not_filed":
+      return `${restLine} The criteria change was not filed: ${asSentence(criteria.reason)} Send the criteria again on their own to file them.`;
+  }
+}
+
+/**
+ * A patch that CHANGES the criteria and also asks for other things, from an
+ * agent whose criteria change is not its own to apply: the criteria change is
+ * a contract change a person decides (`CRITERIA_CHANGE`, rung 2.1), the rest
+ * is progress (outcomes, stage, a completed output, a commit record) that was
+ * held hostage inside that one proposal (session 2c2942ab closed with its
+ * commit records stuck in pending proposal b1e2fedb). So the two halves take
+ * their own decisions, through this same door, every floor and rung included:
+ *
+ * 1. THE REST FIRST, criteria left out. Refused, conflicting or not found ⇒
+ *    that answer is returned and NOTHING is filed for the criteria: no
+ *    proposal may describe a session the caller's own patch could not reach.
+ *    A rest that throws files nothing either. Applied or proposed by its own
+ *    rung ⇒ step 2.
+ * 2. THE CRITERIA ALONE, re-read against the row as the rest left it. An
+ *    agent dropping or weakening its criteria still files `CRITERIA_CHANGE`:
+ *    nothing here decides that; the ordinary gate does.
+ *
+ * Not one transaction: the rest is committed before the criteria are filed.
+ * A failure filing the criteria is said back (`not_filed`), never thrown over
+ * a rest that landed.
+ */
+async function updateSplittingCriteria(
+  params: UpdateFocusSessionParams & { criteria: SessionCriterion[] }
+): Promise<UpdateFocusSessionResult> {
+  const rest = await updateFocusSession({ ...params, criteria: undefined });
+  // A refusal says the criteria change sent with it was not filed either.
+  if (rest.status === "denied") {
+    return {
+      ...rest,
+      reason: `${asSentence(rest.reason)} The criteria change sent with it was not filed either.`,
+    };
+  }
+  if (rest.status !== "updated" && rest.status !== "proposed") return rest;
+  let filed: UpdateFocusSessionResult;
+  try {
+    filed = await updateFocusSession({
+      sessionId: params.sessionId,
+      userId: params.userId,
+      agentUserId: params.agentUserId,
+      criteria: params.criteria,
+    });
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: params.sessionId },
+      "split session update: the rest landed, the criteria change was not filed"
+    );
+    filed = {
+      status: "denied",
+      reason: "The criteria change could not be filed (a server error).",
+    };
+  }
+  let criteriaChange: CriteriaChangeOutcome;
+  if (filed.status === "proposed") {
+    criteriaChange = {
+      status: "proposed",
+      message: criteriaSplitMessage(rest, filed),
+      proposalId: filed.proposalId,
+      ...(filed.proposalType ? { proposalType: filed.proposalType } : {}),
+      ...(filed.summary ? { summary: filed.summary } : {}),
+      ...(filed.reviewPath ? { reviewPath: filed.reviewPath } : {}),
+      ...(filed.reviewUrl ? { reviewUrl: filed.reviewUrl } : {}),
+    };
+  } else if (filed.status === "updated") {
+    criteriaChange = {
+      status: "applied",
+      message: criteriaSplitMessage(rest, { status: "applied" }),
+    };
+  } else {
+    const reason =
+      filed.status === "denied"
+        ? filed.reason
+        : filed.status === "not_found"
+          ? "the session was not found."
+          : "the session moved while it was being filed.";
+    criteriaChange = {
+      status: "not_filed",
+      reason,
+      message: criteriaSplitMessage(rest, { status: "not_filed", reason }),
+    };
+  }
+  // Criteria applied: the row they wrote is the latest the caller can read.
+  if (rest.status === "updated" && filed.status === "updated") {
+    return { ...rest, session: filed.session, criteriaChange };
+  }
+  return { ...rest, criteriaChange };
+}
+
 export async function updateFocusSession(
   params: UpdateFocusSessionParams
 ): Promise<UpdateFocusSessionResult> {
@@ -2428,7 +2585,7 @@ export async function updateFocusSession(
   // and carried on as the write schema's output (an evidence check's key
   // filled in), the form they are stored in.
   if (params.criteria !== undefined) {
-    const parsed = sessionCriteriaSchema.safeParse(params.criteria);
+    const parsed = storedSessionCriteriaSchema.safeParse(params.criteria);
     if (!parsed.success) {
       return {
         status: "denied",
@@ -2450,6 +2607,37 @@ export async function updateFocusSession(
   // C6: on the agent's OWN session, a criteria change applies directly.
   const ownSessionCriteria =
     criteriaChange && (await isAgentsOwnSession(existing, agentUserId));
+  // SPLIT: an agent's criteria change that is not its own to apply is filed
+  // ALONE; the rest of the patch takes its own decision first
+  // (`updateSplittingCriteria`). The compare-and-set keys are preconditions,
+  // not asks: a criteria change sent with only them is not split.
+  // NEVER with a playbook FOLLOW (`followPlaybookId`, `followStageKey`,
+  // `params`): the follow MERGES the playbook's criteria onto the row after
+  // the field write, so a criteria list filed apart from it would replace
+  // that merge when approved (or win by approval order). Such a patch is held
+  // whole, as before.
+  const followsPlaybook =
+    params.followPlaybookId !== undefined ||
+    params.followStageKey !== undefined ||
+    params.params !== undefined;
+  if (
+    agentUserId &&
+    criteriaChange &&
+    !ownSessionCriteria &&
+    !followsPlaybook &&
+    params.criteria !== undefined &&
+    patchAsksForMore(
+      {
+        ...params,
+        criteria: undefined,
+        expectedStatus: undefined,
+        expectedStage: undefined,
+      },
+      false
+    )
+  ) {
+    return updateSplittingCriteria({ ...params, criteria: params.criteria });
+  }
 
   // AUTHORITY FLOOR, BEFORE THE MEMBRANE. The merge enforces this too — it is
   // the one door and it throws — but reaching it via governance would mean an

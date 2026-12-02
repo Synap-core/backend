@@ -9,9 +9,13 @@
  * down. Pinned here:
  *
  *   1. The scheme table lists EXACTLY the schemes the dispatcher resolves.
- *      The set is DERIVED from `SCHEME_HANDLERS` (`DISPATCHABLE_CREDENTIAL_SCHEMES`),
- *      never hand-listed: a new handler fails this test until the skill
- *      teaches it, and a row for a scheme with no handler fails it too.
+ *      The set is `CREDENTIAL_REF_SCHEMES` (@synap-core/types
+ *      capability-manifest), never hand-listed here: the runtime's
+ *      `SCHEME_HANDLERS` is typed `Record<CredentialRefScheme, …>`, so a
+ *      handler and that list cannot differ without a type error (the Release
+ *      gate's typecheck, not this test, holds that half). A new scheme fails
+ *      this test until the skill teaches it, and a row for a scheme with no
+ *      handler fails it too.
  *   2. The first-call error the skill quotes is the sentence the dispatcher
  *      builds from that same set.
  *   3. The API-key example IS the `market.scaffold` output (`auth: "api-key"`)
@@ -34,7 +38,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { DISPATCHABLE_CREDENTIAL_SCHEMES } from "../connectors/external-dispatch.js";
+import { CREDENTIAL_REF_SCHEMES } from "@synap-core/types/capability-manifest";
 import { CapabilityDefinitionSchema } from "../routers/hub-protocol/rest/capabilities.js";
 import {
   buildPackageSkeleton,
@@ -75,8 +79,8 @@ describe("connect-a-capability skill matches the runtime", () => {
   const skill = readFileSync(TOPIC, "utf8");
 
   it("NON-VACUITY: the runtime has schemes, the skill exists, the parser can see a row", () => {
-    expect(DISPATCHABLE_CREDENTIAL_SCHEMES.length).toBeGreaterThanOrEqual(3);
-    expect(DISPATCHABLE_CREDENTIAL_SCHEMES).toContain("vault");
+    expect(CREDENTIAL_REF_SCHEMES.length).toBeGreaterThanOrEqual(3);
+    expect(CREDENTIAL_REF_SCHEMES).toContain("vault");
     expect(
       tableSchemes(
         "## Pick the connection kind\n\n| Scheme | x |\n| --- | --- |\n| `vault://` | y |\n"
@@ -92,13 +96,11 @@ describe("connect-a-capability skill matches the runtime", () => {
     const rows = tableSchemes(skill);
     expect(rows.length).toBeGreaterThan(0);
     expect(new Set(rows).size, "a scheme row is duplicated").toBe(rows.length);
-    expect([...rows].sort()).toEqual(
-      [...DISPATCHABLE_CREDENTIAL_SCHEMES].sort()
-    );
+    expect([...rows].sort()).toEqual([...CREDENTIAL_REF_SCHEMES].sort());
   });
 
   it("quotes the dispatcher's unsupported-scheme sentence as it is built", () => {
-    const supported = `Supported: ${DISPATCHABLE_CREDENTIAL_SCHEMES.map((s) => `${s}://`).join(", ")}.`;
+    const supported = `Supported: ${CREDENTIAL_REF_SCHEMES.map((s) => `${s}://`).join(", ")}.`;
     expect(skill).toContain(`Unsupported provider scheme. ${supported}`);
   });
 
@@ -122,7 +124,7 @@ describe("connect-a-capability skill matches the runtime", () => {
         expect(
           vaultRefs.has(ref ?? "") ||
             (scheme !== undefined &&
-              DISPATCHABLE_CREDENTIAL_SCHEMES.includes(scheme)),
+              (CREDENTIAL_REF_SCHEMES as readonly string[]).includes(scheme)),
           `credentialRef ${ref} resolves to nothing`
         ).toBe(true);
       }

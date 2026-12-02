@@ -88,11 +88,17 @@ import { frameT, type RendererWordSubject } from "./frame-copy";
 import type { DrawFailure } from "./draw-failure";
 import { objectPage } from "./markdown-model";
 import {
+  contextRequired,
   frameBrandCss,
   frameContextAnswer,
+  frameLensFor,
   moduleFrameAnchor,
   useFrameContext,
+  withHostFilters,
+  type ScopeFrameAnchor,
 } from "./use-frame-context";
+import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
+import type { FrameRoomRelayEnd } from "./frame-room-relay";
 
 /** What the frame IS: the pod resolves a write's trust from it. */
 export interface ModuleFrameIdentity {
@@ -103,6 +109,16 @@ export interface ModuleFrameIdentity {
   /** The entity it draws, when it draws one (init context only). */
   entityId?: string;
   profileSlug?: string;
+  /** The document it draws, when it draws one (its context's anchor). */
+  documentId?: string;
+  /**
+   * The space or project it draws WHOLE (the space map on its console page):
+   * its context's anchor, read before the frame runs. A project reads with
+   * the project lens (`frameLensFor`).
+   */
+  anchor?: ScopeFrameAnchor;
+  /** The host's filters on what it shows (`?layer=`), over the context's. */
+  filters?: Record<string, unknown>;
 }
 
 /**
@@ -168,7 +184,7 @@ export function createModuleFrameHost(options: {
     read: frameReadFor(
       client,
       identity.typeKey ? { kind: "cell", typeKey: identity.typeKey } : null,
-      { workspaceId: lens.workspaceId }
+      { workspaceId: lens.workspaceId, projectId: lens.projectId ?? null }
     ),
     write: async (request) => {
       let result: CellBridgeMutateResult;
@@ -337,6 +353,8 @@ export function drawStepLine(failure: DrawFailure): string {
       });
     case "stopped":
       return t("renderer.failed.step.stopped");
+    case "context":
+      return t("renderer.failed.step.context");
   }
 }
 
@@ -423,14 +441,17 @@ export function DrawFailed({
 export function ModuleFrameEnd({
   end,
   failure,
+  roomEnd,
   subject = "cell",
   notDrawn,
   failedContent,
   door,
   onRetry,
 }: {
-  end: "not-drawn" | "left" | "failed";
+  end: "not-drawn" | "left" | "failed" | "room";
   failure?: DrawFailure | null;
+  /** Why the live room ended (`end: "room"`). */
+  roomEnd?: FrameRoomRelayEnd | null;
   subject?: RendererWordSubject;
   notDrawn?: ReactNode;
   failedContent?: ReactNode;
@@ -453,6 +474,16 @@ export function ModuleFrameEnd({
       <div className="flex flex-col items-center gap-1">
         {end === "left" ? (
           <ResourceRowError message={t("left.line")} onRetry={onRetry} />
+        ) : end === "room" ? (
+          <ResourceRowError
+            message={t("room.failed")}
+            hint={
+              <p className="max-w-prose text-center text-tiny text-foreground/65">
+                {roomEndLine(roomEnd ?? null)}
+              </p>
+            }
+            onRetry={onRetry}
+          />
         ) : (
           <DrawFailed
             subject={subject}
@@ -465,6 +496,26 @@ export function ModuleFrameEnd({
       {failedContent}
     </div>
   );
+}
+
+/**
+ * Why the live room ended, in one quiet line under "The live document
+ * couldn't open". The body under it is the saved text, read-only.
+ */
+export function roomEndLine(end: FrameRoomRelayEnd | null): string {
+  const t = frameT();
+  if (end?.reason === "refused") {
+    switch (end.refusal) {
+      case "unauthorized":
+        return t("room.failed.unauthorized");
+      case "not-found":
+        return t("room.failed.notFound");
+      case "failed":
+        return t("room.failed.failed");
+    }
+  }
+  if (end?.reason === "violation") return t("room.failed.violation");
+  return t("room.failed.failed");
 }
 
 /** The reader's theme as the frame takes it. */
@@ -697,6 +748,7 @@ export function ModuleFrame({
   cover,
   notDrawn,
   failedContent,
+  room,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -722,6 +774,12 @@ export function ModuleFrame({
   notDrawn?: ReactNode;
   /** Under a failed draw: the page's own content, so its door stays. */
   failedContent?: ReactNode;
+  /**
+   * The live room this frame may join (its cell declares `document.room`
+   * and the page shows a document): relayed by the host, never opened by
+   * the frame. Absent: the frame's room messages go unanswered.
+   */
+  room?: FrameRoomTarget | null;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -755,9 +813,20 @@ export function ModuleFrame({
   // frame's `data-theme`, so a theme flip is still posted, never rebuilt.
   const [contextTheme] = useState(themeRef.current);
   const anchor = moduleFrameAnchor(identity);
-  const frameContext = useFrameContext(anchor, contextTheme, localeRef.current);
+  const readContext = useFrameContext(anchor, contextTheme, localeRef.current);
+  // The host's filters (`?layer=`) ride the context, keyed by value.
+  const filtersKey = JSON.stringify(identity.filters ?? {});
+  const frameContext = useMemo(
+    () => withHostFilters(readContext, JSON.parse(filtersKey)),
+    [readContext, filtersKey]
+  );
   const brandCss = frameBrandCss(frameContext);
   const contextWaits = frameContext.state === "loading";
+  // A frame that draws a space or a project does not run without its context.
+  const contextFailed =
+    contextRequired(anchor) && frameContext.state === "failed"
+      ? frameContext
+      : null;
 
   // Keyed by value: a caller that hands a new but equal array must not
   // rebuild the srcdoc, which would reload (and so tear down) the frame.
@@ -789,16 +858,28 @@ export function ModuleFrame({
     [code, hostsKey, hostModules, refusal, run, near, contextWaits, brandCss]
   );
 
-  const lensKey = workspaceId ?? "";
+  const lens = frameLensFor(anchor, workspaceId, frameContext);
+  const lensKey = lens.workspaceId ?? "";
+  const projectKey = lens.projectId ?? "";
   const { typeKey, viewId, entityId, profileSlug } = identity;
-  const live = near && !left && !refusal && !contextWaits;
+  const live = near && !left && !refusal && !contextWaits && !contextFailed;
+  // The page's live room, relayed to this frame run (`use-frame-room`).
+  const liveRoom = useFrameRoom({
+    target: room ?? null,
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live,
+    run,
+    client,
+  });
+  const roomGateRef = useRef(liveRoom.gate);
+  roomGateRef.current = liveRoom.gate;
   useEffect(() => {
     if (!live) return;
     const frameIdentity = { typeKey, viewId, entityId, profileSlug };
     const host = createModuleFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
-      lens: { workspaceId: lensKey || null },
+      lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       identity: frameIdentity,
       theme: () => themeRef.current,
       locale: () => localeRef.current,
@@ -825,13 +906,29 @@ export function ModuleFrame({
       },
       onWriteError: (err) => showReceipt(writeErrorReceipt(err)),
     });
-    const onMessage = (event: MessageEvent) => void host(event);
+    const onMessage = (event: MessageEvent) => {
+      // A room message from THIS frame's window (opaque origin) goes to its
+      // relay; every other message, and a room message of a frame with no
+      // room, to the bridge (which answers no room message).
+      const frame = frameRef.current?.contentWindow ?? null;
+      const gate = roomGateRef.current;
+      if (
+        gate &&
+        frame &&
+        event.source === frame &&
+        event.origin === "null" &&
+        gate.receive(event.data)
+      )
+        return;
+      void host(event);
+    };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [
     utils,
     client,
     lensKey,
+    projectKey,
     typeKey,
     viewId,
     entityId,
@@ -892,6 +989,34 @@ export function ModuleFrame({
         line={refusal.line}
         why={refusal.why}
         action={refusedAction}
+      />
+    );
+  }
+  if (contextFailed) {
+    // What it draws could not be read: the failure with its step and Retry
+    // (which reads the context again), never a frame running on nothing.
+    return (
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "context", message: contextFailed.error }}
+        subject={subject}
+        failedContent={failedContent}
+        door={refusedAction}
+        onRetry={contextFailed.retry}
+      />
+    );
+  }
+  if (liveRoom.end) {
+    // The live document could not open (or broke its rules): the saved text,
+    // read-only, under the failure and its Retry. Never an empty editor.
+    return (
+      <ModuleFrameEnd
+        end="room"
+        roomEnd={liveRoom.end}
+        subject={subject}
+        failedContent={failedContent}
+        door={refusedAction}
+        onRetry={again}
       />
     );
   }

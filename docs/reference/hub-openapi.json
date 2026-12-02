@@ -1695,6 +1695,22 @@
         },
         "required": ["id", "profileSlug", "type", "properties", "userId"]
       },
+      "EntityDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Entity" },
+          {
+            "type": "object",
+            "properties": {
+              "facets": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/EntityFacetRow" },
+                "description": "Each role facet the entity wears that the caller may see, with its overlay values (e.g. a lead's `leadStage`). Empty when it wears none."
+              }
+            },
+            "required": ["facets"]
+          }
+        ]
+      },
       "CreateEntityResponse": {
         "type": "object",
         "properties": {
@@ -3109,6 +3125,20 @@
           "lifetimeHours": {
             "type": ["number", "null"],
             "description": "Hours this proposal stays answerable once its context is gone. `null` for every class that never expires; only `ephemeral` has one."
+          },
+          "package": {
+            "type": "string",
+            "enum": [
+              "questions",
+              "access",
+              "releases",
+              "how-things-work",
+              "data-changes",
+              "hand-offs",
+              "knowledge",
+              "bookkeeping"
+            ],
+            "description": "Review package this row files under: the one derivation the `package` list filter reads (`reviewPackageOfRow`)."
           },
           "setup": { "$ref": "#/components/schemas/ProposalSetup" },
           "fate": { "$ref": "#/components/schemas/ProposalFate" },
@@ -11615,7 +11645,7 @@
       "get": {
         "tags": ["Entities"],
         "summary": "Fetch a single entity",
-        "description": "Returns the entity row by ID. Verifies workspace access on shared pods.",
+        "description": "Returns the entity row by ID, with the role facets it wears and their overlay values (`facets`). Verifies workspace access on shared pods.",
         "parameters": [
           {
             "schema": {
@@ -11636,10 +11666,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Canonical entity wire record",
+            "description": "Canonical entity wire record, with its role facets (`facets`)",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Entity" }
+                "schema": { "$ref": "#/components/schemas/EntityDetail" }
               }
             }
           },
@@ -15400,6 +15430,7 @@
                 "properties": {
                   "query": { "type": "string", "minLength": 1 },
                   "channelId": { "type": "string", "format": "uuid" },
+                  "newChannelId": { "type": "string", "format": "uuid" },
                   "workspaceId": { "type": "string", "format": "uuid" },
                   "agentType": { "type": "string" },
                   "requestId": { "type": "string", "format": "uuid" },
@@ -15407,6 +15438,11 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 300
+                  },
+                  "personality": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 },
                 "required": ["query"]
@@ -50144,7 +50180,7 @@
                       "required": ["key", "statement", "check"],
                       "additionalProperties": false
                     },
-                    "maxItems": 12
+                    "maxItems": 24
                   },
                   "followPlaybookId": {
                     "type": ["string", "null"],
@@ -54905,7 +54941,7 @@
       "get": {
         "tags": ["Surfaces"],
         "summary": "What a frame anchored to an object is about, and its brand",
-        "description": "The context a host hands a frame (frame contract v3, `window.synap.context()`): the anchor, its space, project and goal, and the project's brand as `--synap-*` CSS to write after the host's tokens. `brand` is null when the anchor has no project or its project no brand. 404 when the caller cannot read the anchor; a failed read is a 5xx, never an empty context.",
+        "description": "The context a host hands a frame (frame contract v3, `window.synap.context()`): the anchor, its space, project and goal, and the project's brand as `--synap-*` CSS to write after the host's tokens. `brand` is null when the anchor has no project or its project no brand. `workspaceIds` names every space the frame draws: a project's home space and the spaces it uses that the caller sees, else the anchor's one space. 404 when the caller cannot read the anchor; a failed read is a 5xx, never an empty context.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -54985,7 +55021,11 @@
                       "required": ["id", "hash", "css"]
                     },
                     "locale": { "type": "string" },
-                    "theme": { "type": "string", "enum": ["light", "dark"] }
+                    "theme": { "type": "string", "enum": ["light", "dark"] },
+                    "workspaceIds": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
                   },
                   "required": [
                     "anchor",
@@ -54995,7 +55035,8 @@
                     "filters",
                     "brand",
                     "locale",
-                    "theme"
+                    "theme",
+                    "workspaceIds"
                   ]
                 }
               }
@@ -55729,7 +55770,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -55774,7 +55815,8 @@
                   "workspaceId": {
                     "type": ["string", "null"],
                     "format": "uuid"
-                  }
+                  },
+                  "projectId": { "type": ["string", "null"], "format": "uuid" }
                 },
                 "required": ["surface", "op"]
               }
@@ -58920,6 +58962,202 @@
         }
       }
     },
+    "/personalities": {
+      "get": {
+        "tags": ["Personalities"],
+        "summary": "The personalities Synap AI can wear on a chat turn",
+        "description": "Pod-wide personalities and the caller's own, one per slug (the caller's own first), archived ones left out. Name one on a chat turn as `personality` (its slug). Requires hub-protocol.read; a scoped key needs `agent.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Personalities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "personalities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string" },
+                          "slug": { "type": "string" },
+                          "name": { "type": "string" },
+                          "icon": { "type": ["string", "null"] },
+                          "description": { "type": ["string", "null"] },
+                          "instructions": { "type": "string" },
+                          "skills": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "contextRefs": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": { "type": "string" },
+                                "id": { "type": "string" }
+                              },
+                              "required": ["kind", "id"]
+                            }
+                          },
+                          "toolEmphasis": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "modelTier": { "type": ["string", "null"] },
+                          "scope": {
+                            "type": "string",
+                            "enum": ["pod", "person"]
+                          },
+                          "mine": { "type": "boolean" },
+                          "origin": { "type": "string" },
+                          "archived": { "type": "boolean" },
+                          "updatedAt": { "type": "string" }
+                        },
+                        "required": [
+                          "id",
+                          "slug",
+                          "name",
+                          "icon",
+                          "description",
+                          "instructions",
+                          "skills",
+                          "contextRefs",
+                          "toolEmphasis",
+                          "modelTier",
+                          "scope",
+                          "mine",
+                          "origin",
+                          "archived",
+                          "updatedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["personalities"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/personalities/{slug}": {
+      "get": {
+        "tags": ["Personalities"],
+        "summary": "One personality, as the caller resolves its slug",
+        "description": "The caller's own personality of that slug, else the pod-wide one. Requires hub-protocol.read; a scoped key needs `agent.read`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "slug": { "type": "string" },
+                    "name": { "type": "string" },
+                    "icon": { "type": ["string", "null"] },
+                    "description": { "type": ["string", "null"] },
+                    "instructions": { "type": "string" },
+                    "skills": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "contextRefs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string" },
+                          "id": { "type": "string" }
+                        },
+                        "required": ["kind", "id"]
+                      }
+                    },
+                    "toolEmphasis": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "modelTier": { "type": ["string", "null"] },
+                    "scope": { "type": "string", "enum": ["pod", "person"] },
+                    "mine": { "type": "boolean" },
+                    "origin": { "type": "string" },
+                    "archived": { "type": "boolean" },
+                    "updatedAt": { "type": "string" }
+                  },
+                  "required": [
+                    "id",
+                    "slug",
+                    "name",
+                    "icon",
+                    "description",
+                    "instructions",
+                    "skills",
+                    "contextRefs",
+                    "toolEmphasis",
+                    "modelTier",
+                    "scope",
+                    "mine",
+                    "origin",
+                    "archived",
+                    "updatedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/computers/me/agents/move": {
       "post": {
         "tags": ["Computers"],
@@ -59162,7 +59400,7 @@
       "post": {
         "tags": ["HostJobs"],
         "summary": "Lease the next host job of an installation on this computer",
-        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
+        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -59181,7 +59419,12 @@
                     },
                     "additionalProperties": {}
                   },
-                  "manifest": {}
+                  "manifest": {},
+                  "waitSeconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 25
+                  }
                 },
                 "additionalProperties": {}
               }

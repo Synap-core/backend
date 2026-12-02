@@ -47,6 +47,20 @@ export const HOST_LOG_CAP = 64 * 1024;
 /** A body is refused past this size (413). */
 export const HOST_BODY_MAX_BYTES = 2 * 1024 * 1024;
 
+/**
+ * The longest a lease may wait for a job (seconds): an empty lease asked with
+ * `waitSeconds` is held open until a job for this computer is queued, or this
+ * long (Libraries P3: a read recipe's run starts in about a second instead of
+ * at the runner's next idle pass). Under the runner's 30 s request timeout.
+ */
+export const HOST_LEASE_WAIT_MAX_SECONDS = 25;
+
+/**
+ * A READ recipe's answer: what its last step printed, in UTF-8 bytes, carried
+ * as the finish's `output.stdout` (`truncated: true` when the runner cut it).
+ */
+export const HOST_VERB_STDOUT_CAP = 64 * 1024;
+
 const LeaseId = z.string().uuid();
 const LogEnd = z.string().max(4 * HOST_LOG_CAP);
 
@@ -81,6 +95,16 @@ export const HostJobLeaseBodySchema = z
      * and never fails the lease.
      */
     manifest: z.unknown().optional(),
+    /**
+     * Hold an empty lease open up to this many seconds for a job to arrive (a
+     * long poll). Absent or 0: answer at once, as before.
+     */
+    waitSeconds: z
+      .number()
+      .int()
+      .min(0)
+      .max(HOST_LEASE_WAIT_MAX_SECONDS)
+      .optional(),
   })
   .passthrough();
 
@@ -232,7 +256,11 @@ export const HostJobFinishBodySchema = z
       .max(100)
       .optional(),
     log: HostLogSchema.optional(),
-    /** A provider op's contract output (url, state, handle, …). */
+    /**
+     * A provider op's contract output (url, state, handle, …), or a READ
+     * recipe's answer (kind `verb`): `{ stdout, truncated? }`, its last
+     * step's stdout, at most {@link HOST_VERB_STDOUT_CAP} bytes.
+     */
     output: z.record(z.string(), z.unknown()).optional(),
     /** What the runner removed on a failure path. */
     cleanedUp: z.array(z.string().max(300)).max(100).optional(),

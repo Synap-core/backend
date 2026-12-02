@@ -5,6 +5,7 @@ import {
   REVIEW_LATER_AFTER_DAYS,
   fateEndsWithSession,
   isReviewLater,
+  isOutboundSendProposal,
   isSessionBoundDraft,
   proposalFate,
   type ProposalFateInput,
@@ -81,6 +82,24 @@ describe("proposalFate — each row names the rule it rules out", () => {
         Date.parse(createdAt) + REVIEW_LATER_AFTER_DAYS * DAY
       ).toISOString(),
     });
+  });
+
+  // Finding fee32117: five LinkedIn messages waited 21 days out of the count.
+  it("a message to send outside the pod never ages into Review later; the same objectWork row of another type does", () => {
+    const send = row({
+      proposalType: "messaging.external.send",
+      targetType: "messaging",
+      createdAt: at(21 * DAY),
+    });
+    expect(isOutboundSendProposal(send.proposalType)).toBe(true);
+    expect(proposalFate(send)).toEqual({ kind: "until_decided" });
+    expect(isReviewLater(send)).toBe(false);
+    // The discriminating row: identical but for its type.
+    expect(proposalFate({ ...send, proposalType: "update" }).kind).toBe(
+      "review_later"
+    );
+    expect(isOutboundSendProposal("capability.run")).toBe(false);
+    expect(isOutboundSendProposal(null)).toBe(false);
   });
 
   it("exactly 7 days old is still in the count (strictly greater-than)", () => {

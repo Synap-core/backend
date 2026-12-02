@@ -379,6 +379,32 @@ export async function listWorkspacesUsedByProjects(
 }
 
 /**
+ * Every space a project spans, as `userId` sees them: its home space (when
+ * the viewer sees it) first, then the spaces it uses (`uses` edges, oldest
+ * first), each once. The space map's lens (a project anchor's context
+ * `workspaceIds`, and the spaces a cell on a project reads across). Floored
+ * on `userVisibleWhere` like `listWorkspacesUsedByProjects`; a caller that
+ * reads through a key narrows it further (`callerReadsLens`).
+ */
+export async function listProjectSpaceIds(
+  db: Awaited<ReturnType<typeof getDb>>,
+  project: { id: string; workspaceId: string | null },
+  userId: string
+): Promise<string[]> {
+  const home = project.workspaceId;
+  const [used, visibleHome] = await Promise.all([
+    listWorkspacesUsedByProjects(db, [project.id], userId),
+    home ? hydrateUsedWorkspaces(db, [home], userId) : Promise.resolve([]),
+  ]);
+  return [
+    ...new Set([
+      ...visibleHome.map((w) => w.id),
+      ...(used.get(project.id) ?? []),
+    ]),
+  ];
+}
+
+/**
  * Reverse: project ids that use this workspace. Same typed uses-edge, other
  * direction — "which projects run through this domain?"
  *

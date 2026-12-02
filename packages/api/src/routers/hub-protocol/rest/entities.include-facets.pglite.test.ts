@@ -407,3 +407,48 @@ describe("GET /entities?includeFacets=true — a space-limited key sees only its
     }
   });
 });
+
+// Finding fee32117: the ONE read of one record carries the roles it wears and
+// their values. An agent reading a lead (the IS `get_entity` tool reads this
+// door first) could not see its `leadStage`: the values sat only behind the
+// facets door, whose heavy rows came last and were cut by the IS's cap.
+describe("GET /entities/{id} — the record wears its role facets, lean", () => {
+  async function one(key: KeyName, id: string): Promise<Row> {
+    const res = await app().request(`/api/hub/entities/${id}`, {
+      headers: { authorization: `Bearer synap_${key}` },
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as Row;
+  }
+  const slugs = (row: Row) => (row.facets ?? []).map((f) => f.slug).sort();
+
+  it("each role it wears, with its overlay values, under the user floor", async () => {
+    const row = await one("full", IN_CRM);
+    expect(row.id).toBe(IN_CRM);
+    expect(slugs(row)).toEqual(["investor", "lead", "vip"]);
+    expect(row.facets!.find((f) => f.slug === "lead")).toEqual({
+      facetId: IN_CRM_LEAD,
+      slug: "lead",
+      properties: { leadStage: "prospect" },
+      status: "active",
+    });
+    // Lean: the facet row, never its role's property schema.
+    for (const f of row.facets!) {
+      expect(Object.keys(f).sort()).toEqual(
+        ["facetId", "properties", "slug", "status"].sort()
+      );
+    }
+  });
+
+  it("a record wearing no role says so: an empty list, never an absent key", async () => {
+    expect((await one("full", PLAIN)).facets).toEqual([]);
+  });
+
+  it("a space-limited key reads only its spaces' facets", async () => {
+    const row = await one("space", POD_WIDE);
+    expect(slugs(row)).toEqual(["hot", "lead"]);
+    expect(row.facets!.find((f) => f.slug === "lead")!.properties).toEqual({
+      leadStage: "qualified",
+    });
+  });
+});

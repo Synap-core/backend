@@ -174,6 +174,7 @@ import {
   enrichProposalsForDisplay,
   actorDisplayName,
   findFlowNode,
+  proposalTitleReview,
 } from "./proposals/display.js";
 import {
   loadKeyComputerNames,
@@ -1541,6 +1542,9 @@ export const proposalsRouter = router({
           createdAt: r.createdAt,
           workspaceId: r.workspaceId ?? null,
           agentLabel: agentLabelOf(r),
+          // What the title reader reads beyond the payload (a capture's
+          // records): the row's title, never its fingerprint.
+          review: proposalTitleReview(r),
           agentUserId: r.agentUserId ?? null,
           sessionId: r.sessionId ?? null,
           automationId: r.stepRunId
@@ -1832,6 +1836,8 @@ export const proposalsRouter = router({
         revertable,
         viewerCanReview,
         viewerCanReviewReason,
+        // The SAME derivation `list` stamps and the `package` filter reads.
+        package: reviewPackageOfRow(proposal),
         // The "allow without review" tick the card may offer (an agent-made
         // verb's own pending proposal): the ONE derivation `approve` enforces.
         allowWithoutReview: verbAllowOffer(proposal),

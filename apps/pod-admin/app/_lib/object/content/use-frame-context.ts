@@ -11,33 +11,101 @@
  * before, and `context()` answers that there is none), loading (the frame
  * waits, so it is built once with its brand), ready, and failed (the frame
  * still runs, in the console's own tokens, and `context()` answers the
- * error: a failed read is never an empty context).
+ * error: a failed read is never an empty context). A frame that draws a
+ * space or a project (`contextRequired`) does not run on a failed read: its
+ * host draws the failure with Retry (`retry`).
  */
 
 import type { SurfaceContext } from "@synap-core/types/cell-bridge";
 import { useMemo } from "react";
 import { trpc } from "../../../../lib/trpc";
 
-/** The object a frame is anchored to. */
+/**
+ * The object a frame is anchored to. A space or a project is the anchor of a
+ * frame that draws it whole (the space map on its console page): its
+ * context names every space it spans (`workspaceIds`, frame contract 7).
+ */
 export interface FrameAnchor {
-  kind: "entity" | "document" | "view";
+  kind: "entity" | "document" | "view" | "workspace" | "project";
   id: string;
 }
+
+/** The anchors a frame draws WHOLE: it cannot be drawn without its context. */
+export type ScopeFrameAnchor = FrameAnchor & { kind: "workspace" | "project" };
 
 export type FrameContextState =
   | { state: "none" }
   | { state: "loading" }
   | { state: "ready"; context: SurfaceContext }
-  | { state: "failed"; error: string };
+  | { state: "failed"; error: string; retry?: () => void };
 
-/** The anchor a module frame draws, from what it is: an entity, else a view. */
+/**
+ * The anchor a module frame draws, from what it is: the scope the host names
+ * (a space or a project), else an entity, else a view, else a document.
+ */
 export function moduleFrameAnchor(identity: {
+  anchor?: ScopeFrameAnchor;
   entityId?: string;
   viewId?: string;
+  documentId?: string;
 }): FrameAnchor | null {
+  if (identity.anchor) return identity.anchor;
   if (identity.entityId) return { kind: "entity", id: identity.entityId };
   if (identity.viewId) return { kind: "view", id: identity.viewId };
+  if (identity.documentId) return { kind: "document", id: identity.documentId };
   return null;
+}
+
+/**
+ * Whether a frame cannot run without its context: a frame that draws a space
+ * or a project learns WHAT it draws only from it. A failed read is then a
+ * failed draw (with Retry), never a frame that runs on nothing. Any other
+ * frame still runs, and `context()` answers the error.
+ */
+export function contextRequired(anchor: FrameAnchor | null): boolean {
+  return anchor?.kind === "workspace" || anchor?.kind === "project";
+}
+
+/**
+ * The host's own filters on what the frame shows (the space map's
+ * `?layer=`), laid over the pod's: the pod answers `filters: {}` for a space
+ * or a project, so the host is the only one who knows them. They ride
+ * `synap:init` and `context()` alike.
+ */
+export function withHostFilters(
+  state: FrameContextState,
+  filters: Record<string, unknown> | undefined
+): FrameContextState {
+  if (state.state !== "ready" || !filters || Object.keys(filters).length === 0)
+    return state;
+  return {
+    state: "ready",
+    context: {
+      ...state.context,
+      filters: { ...state.context.filters, ...filters },
+    },
+  };
+}
+
+/**
+ * The lens a frame reads and writes in. A project anchor reads with the
+ * project lens (`projectId`: the pod reads each space op in every space of
+ * the project the caller reads), in the project's own space (a project
+ * with no home space: the first space it spans, so a space op is not
+ * refused for want of one); any other frame reads in the host's space.
+ */
+export function frameLensFor(
+  anchor: FrameAnchor | null,
+  workspaceId: string | null,
+  state: FrameContextState
+): { workspaceId: string | null; projectId: string | null } {
+  if (anchor?.kind !== "project") return { workspaceId, projectId: null };
+  const context = state.state === "ready" ? state.context : null;
+  return {
+    workspaceId:
+      workspaceId ?? context?.workspaceId ?? context?.workspaceIds?.[0] ?? null,
+    projectId: anchor.id,
+  };
 }
 
 /** The brand CSS a frame writes after the console's tokens, when it has one. */
@@ -86,11 +154,13 @@ export function useFrameContext(
     ? query.error?.message || "The frame's context could not be read."
     : null;
   const data = query.data as SurfaceContext | undefined;
+  const { refetch } = query;
   // One object per answer: a host keys its frame's bridge on it.
   return useMemo((): FrameContextState => {
     if (!has) return { state: "none" };
-    if (failed !== null) return { state: "failed", error: failed };
+    if (failed !== null)
+      return { state: "failed", error: failed, retry: () => void refetch() };
     if (!data) return { state: "loading" };
     return { state: "ready", context: data };
-  }, [has, failed, data]);
+  }, [has, failed, data, refetch]);
 }

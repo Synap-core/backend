@@ -16,8 +16,8 @@ import {
   proposalSubjectKind,
   proposalSubjectName,
 } from "@synap-core/types/proposals/readings";
-import { documentLayerTitle } from "./document-layer-model";
-import { changeBadge } from "./proposal-review-model";
+import { carriesObjectText, documentLayerTitle } from "./document-layer-model";
+import { changeBadge, landedEntityOf } from "./proposal-review-model";
 import { ProposalMark } from "./ProposalMark";
 import {
   isActionable,
@@ -152,15 +152,27 @@ export function ProposalReview({
   });
   const badge = changeBadge(action);
   /* A document a request made or changed is, once applied, that document:
-     the header names it, never "Create…" (wave 7, design fe9803a4 §3.4). */
+     the header names it, never "Create…" (wave 7, design fe9803a4 §3.4); so
+     is a rule or a skill whose text the request writes (slice 1b), and the
+     one entity an approval landed on (founder, 1 Dec 2026: the page
+     "transforms into the entity itself"), by the name the pod read. */
+  const landedEntity = landedEntityOf(status, p.landed);
   const title =
-    subjectKind === "document" && (action === "create" || action === "update")
+    (action === "create" || action === "update") &&
+    (subjectKind === "document" ||
+      carriesObjectText({
+        kind: subjectKind,
+        action,
+        changes: (p.review as { changes?: { path: string }[] } | null)?.changes,
+      }))
       ? documentLayerTitle({
           status,
           requestTitle,
           name: proposalSubjectName(p, payload),
         })
-      : requestTitle;
+      : landedEntity
+        ? documentLayerTitle({ status, requestTitle, name: landedEntity.name })
+        : requestTitle;
 
   return shell(
     <>

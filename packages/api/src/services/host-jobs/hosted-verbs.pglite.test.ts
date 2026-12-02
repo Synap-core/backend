@@ -152,9 +152,13 @@ import {
   recipeRunRefusalAtFiling,
 } from "../capabilities/builtin-verbs.js";
 import {
+  awaitHostVerbRun,
   installedRecipesFor,
+  isDoneHostVerbResult,
   isQueuedHostVerbResult,
   listHostVerbRunsForFeed,
+  readRecipeOutput,
+  stillRunningResult,
 } from "./hosted-verbs.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import type {
@@ -1014,5 +1018,187 @@ describe("computer.run_recipe — checked when it is filed", () => {
     ).not.toBeNull();
     expect((await q(`SELECT 1 FROM host_jobs`)).rows).toHaveLength(0);
     expect(h.notices).toHaveLength(0);
+  });
+});
+
+/**
+ * A READ recipe answers in the same call (Libraries P3, founder decision D4:
+ * "waits up to 10 s, then returns a handle"), and an empty lease may be held
+ * open (`waitSeconds`) so the computer takes the run at once. Through the
+ * real handler and the real routes:
+ *
+ *   - the run is waited for: the runner's finish carries what the recipe
+ *     printed (`output.stdout`), and the call answers `done` with it parsed,
+ *     with the measured pickup;
+ *   - a failed read is refused with why, never answered as queued;
+ *   - a run still open when the wait ends answers the handle;
+ *   - a lease held open takes a run queued while it waits, in about a second;
+ *     an empty one answers null when its wait ends.
+ *
+ * Negative control: without the wait in `runRecipeHandler` the first case
+ * answers `{status: "queued"}` and is red.
+ */
+describe("a READ recipe: waited for, and the lease long-polls", () => {
+  const SEARCH = {
+    name: "library-search",
+    description: "Search a library on this computer and print its rows.",
+    params: {
+      location: { type: "string", description: "Where.", required: true },
+      query: { type: "string", description: "Words.", default: "" },
+    },
+    steps: [
+      {
+        program: "python",
+        args: ["{script:search.py}", "{location}", "{query}"],
+      },
+    ],
+    scripts: [
+      { name: "search.py", sha256: "1".repeat(64), source: "print(1)\n" },
+    ],
+    gotchas: ["Reads only."],
+    effect: "read",
+  };
+  const searchAsk = {
+    capability: "media-ffmpeg",
+    recipe: "library-search",
+    params: {
+      location: "devbox:/data/media-library/sfx/ocular",
+      query: "door",
+    },
+  };
+  const ROWS = { rows: [{ key: "sha-1", title: "Door Slam 01" }], matched: 1 };
+
+  beforeAll(async () => {
+    await q(`UPDATE installations SET manifest = $2::jsonb WHERE id = $1`, [
+      INST_MAC,
+      JSON.stringify({ recipes: [LOUDNORM, SEARCH] }),
+    ]);
+  });
+
+  /** The Mac's runner: lease (held open up to `wait` s), then finish with `body`. */
+  async function runnerTakes(
+    body: Record<string, unknown>,
+    wait = 5
+  ): Promise<Leased> {
+    const res = await post("/host-jobs/lease", { waitSeconds: wait });
+    const job = ((await res.json()) as { job: Leased | null }).job;
+    expect(job).not.toBeNull();
+    const fin = await post(`/host-jobs/${job!.id}/finish`, {
+      leaseId: job!.leaseId,
+      durationMs: 40,
+      ...body,
+    });
+    expect(fin.status).toBe(200);
+    return job!;
+  }
+
+  it("is waited for: the call answers what the recipe printed, parsed, with the measured pickup", async () => {
+    const t0 = Date.now();
+    const [answer, job] = await Promise.all([
+      run(searchAsk, ctx),
+      runnerTakes({
+        status: "done",
+        output: { stdout: JSON.stringify(ROWS) },
+      }),
+    ]);
+    expect(isDoneHostVerbResult(answer)).toBe(true);
+    expect(answer).toMatchObject({
+      status: "done",
+      hostJobId: job.id,
+      computer: { id: MAC, name: "MacBook-Pro" },
+      recipe: "library-search",
+      output: ROWS,
+      timing: { pickupMs: expect.any(Number), runMs: expect.any(Number) },
+    });
+    // The lease was held open and took the run at once: no idle pass.
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    const [row] = (
+      await q<{ spec: Record<string, unknown>; status: string }>(
+        `SELECT spec, status FROM host_jobs WHERE id = $1`,
+        [job.id]
+      )
+    ).rows;
+    expect(row).toMatchObject({ status: "done", spec: { effect: "read" } });
+  });
+
+  it("a failed read is refused with why, never answered as queued", async () => {
+    await expect(
+      Promise.all([
+        run(searchAsk, ctx),
+        runnerTakes({
+          status: "failed",
+          steps: [{ name: "1. python", ok: false, detail: "no index" }],
+        }),
+      ])
+    ).rejects.toMatchObject(
+      refusal(
+        "RECIPE_FAILED",
+        "provider",
+        /library-search.*failed on MacBook-Pro.*no index/
+      )
+    );
+  });
+
+  it("past the wait the run answers its handle; read later by it, it is done", async () => {
+    // The queue alone (no runner): a short wait ends with the run open.
+    const { queueRecipeRun } = await import("./hosted-verbs.js");
+    const queued = await queueRecipeRun({
+      userId: PERSON,
+      agentUserId: AGENT,
+      sessionId: SESSION,
+      workspaceId: SPACE,
+      capabilityKey: "media-ffmpeg",
+      recipe: "library-search",
+      values: searchAsk.params,
+      computer: "MacBook-Pro",
+    });
+    expect(queued.ok).toBe(true);
+    if (!queued.ok) return;
+    const open = await awaitHostVerbRun(PERSON, queued.job.id, 300);
+    expect(open?.state).toBe("open");
+    const handle = stillRunningResult(queued.result, 10_000);
+    expect(isQueuedHostVerbResult(handle)).toBe(true);
+    expect(handle).toMatchObject({
+      stillRunning: true,
+      hostJobId: queued.job.id,
+      message: expect.stringMatching(/still running on MacBook-Pro after 10 s/),
+    });
+    // Not the person's: nothing.
+    expect(
+      await awaitHostVerbRun("someone-else", queued.job.id, 10)
+    ).toBeNull();
+    await runnerTakes({ status: "done", output: { stdout: "plain words" } });
+    const done = await awaitHostVerbRun(PERSON, queued.job.id, 10);
+    expect(done).toMatchObject({
+      state: "done",
+      result: { status: "done", output: "plain words" },
+    });
+  });
+
+  it("an empty lease held open answers null when its wait ends", async () => {
+    const t0 = Date.now();
+    const res = await post("/host-jobs/lease", { waitSeconds: 1 });
+    expect(((await res.json()) as { job: unknown }).job).toBeNull();
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
+    // A wait past the cap is refused as a bad body, never held 10 minutes.
+    expect((await post("/host-jobs/lease", { waitSeconds: 600 })).status).toBe(
+      400
+    );
+  });
+
+  it("what a read printed: JSON parsed, text kept, a cut answer never parsed", () => {
+    expect(
+      readRecipeOutput({ output: { stdout: '{"a":1}' } } as never)
+    ).toEqual({ output: { a: 1 } });
+    expect(readRecipeOutput({ output: { stdout: "words" } } as never)).toEqual({
+      output: "words",
+    });
+    expect(
+      readRecipeOutput({
+        output: { stdout: '{"a":', truncated: true },
+      } as never)
+    ).toEqual({ output: '{"a":', truncated: true });
+    expect(readRecipeOutput({ output: {} } as never)).toEqual({ output: null });
+    expect(readRecipeOutput(null)).toEqual({ output: null });
   });
 });

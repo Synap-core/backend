@@ -18,5 +18,15 @@
  *      `filters` / `brand`, and the brand's CSS after the host's tokens
  *   4  `graph.of`: an entity's graph neighbours (semantic relations and
  *      structural property links) for HTML pages and frames
+ *   5  what a space runs: `automations.list`, `automations.runs`,
+ *      `playbooks.list`, `surfaces.of` (lean answers)
+ *   6  kit layers (`@synap/kit/<layer>`, a bundle's `kit:<layer>` host
+ *      modules, embedded only in a frame whose cell imports them) and the
+ *      live room (`live-room.ts`: the `document.room` op a cell declares,
+ *      the `synap:room:*` messages)
+ *   7  a space map's doors: context `workspaceIds` (a project's spaces), a
+ *      cell on a project reads `CELL_BRIDGE_PROJECT_SPACE_OPS` across them
+ *      (`CellBridgeProjectAnswer`), and what a space connects to:
+ *      `connections.list`, `capabilities.list` (lean answers)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 4;
+export const CELL_BRIDGE_CONTRACT_VERSION = 7;

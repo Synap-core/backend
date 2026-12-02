@@ -18,10 +18,19 @@
  */
 
 import {
+  automationRunsAnswer,
+  automationsListAnswer,
+  capabilitiesListAnswer,
+  CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeReadRefusal,
+  connectionsListAnswer,
+  type CellBridgeProjectAnswer,
+  type CellBridgeProjectSpaceAnswer,
   cellBridgeViewPage,
   narrowHomeToSpace,
+  playbooksListAnswer,
   projectPillarsAnswer,
+  surfacesOfAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
@@ -342,10 +351,163 @@ export async function runFrameReadOp(
         })
       );
     }
+    // ── What a space runs (the machinery reads, decision d2389fad). Each answer
+    // goes through its allowlist in `@synap-core/types/cell-bridge`, so a
+    // frame never receives a flow definition, a trigger's settings, a run's
+    // payload or a surface's address.
+    case "automations.list": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      const status = str(p.status);
+      return automationsListAnswer(
+        await automationsRouter.createCaller(ctx).list(
+          defined({
+            workspaceId: workspaceId ?? undefined,
+            // The procedure validates it (draft, active, paused, error).
+            status: status as never,
+            limit: int(p.limit, 1, 100) ?? 50,
+            offset: int(p.offset, 0, 100_000),
+          })
+        )
+      );
+    }
+    case "automations.runs": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      return automationRunsAnswer(
+        await automationsRouter.createCaller(ctx).listRuns(
+          defined({
+            automationId: required(op, "an automationId", str(p.automationId)),
+            workspaceId: workspaceId ?? undefined,
+            limit: int(p.limit, 1, 100) ?? 20,
+          })
+        )
+      );
+    }
+    case "playbooks.list": {
+      // `listAllPage` narrows to the playbooks usable in the space
+      // (`usableInSpaceWhere`: its home, pod-wide, or shared with it).
+      const { playbooksRouter } = await import("../../routers/playbooks.js");
+      const status = str(p.status);
+      return playbooksListAnswer(
+        await playbooksRouter.createCaller(ctx).listAllPage(
+          defined({
+            workspaceId: workspaceId ?? undefined,
+            status: status as never,
+            limit: int(p.limit, 1, 100) ?? 50,
+            cursor: str(p.cursor),
+          })
+        )
+      );
+    }
+    case "surfaces.of": {
+      const { surfacesRouter } = await import("../../routers/surfaces.js");
+      return surfacesOfAnswer(
+        await surfacesRouter.createCaller(ctx).forObject({
+          // The procedure validates the kind against its anchor kinds.
+          kind: required(op, "a kind", str(p.kind)) as never,
+          id: required(op, "an id", str(p.id)),
+          workspaceId,
+        })
+      );
+    }
+    // ── What a space connects to (the outside layer of a space map). ──────
+    case "connections.list": {
+      // One space's own wiring: refused with no space to stamp.
+      const refusal = cellBridgeReadRefusal(op, { workspaceId });
+      if (refusal || !ws) throw badRequest(refusal ?? `"${op}" needs a space.`);
+      const [{ workspacesRouter }, { webhooksRouter }] = await Promise.all([
+        import("../../routers/workspaces.js"),
+        import("../../routers/webhooks.js"),
+      ]);
+      // Two independent reads, together; one that fails is named in the
+      // answer (`unavailable`), both failing is an error.
+      const [workspace, webhooks] = await Promise.allSettled([
+        workspacesRouter.createCaller(ctx).get({ id: ws }),
+        webhooksRouter.createCaller(ctx).listForWorkspace(),
+      ]);
+      return connectionsListAnswer({ workspace, webhooks });
+    }
+    case "capabilities.list": {
+      const { capabilitiesRouter } =
+        await import("../../routers/capabilities.js");
+      return capabilitiesListAnswer(
+        await capabilitiesRouter.createCaller(ctx).registry.sections(
+          defined({
+            workspaceId: workspaceId ?? undefined,
+            limit: int(p.limit, 1, 200) ?? 100,
+          })
+        )
+      );
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
       throw new Error(`"${String(unanswered)}" has no frame read.`);
     }
   }
+}
+
+/** The reason a space's read failed, as the frame may read it. */
+function spaceErrorText(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return text.slice(0, 280) || "This space could not be read.";
+}
+
+/**
+ * Run a `CELL_BRIDGE_PROJECT_SPACE_OPS` op once per space of a project
+ * (`spaces`: the project's spaces the caller can read, in the project's
+ * order), together, and answer a `CellBridgeProjectAnswer`:
+ *
+ *   - a space that answered: `{status: "ok", answer}`, the op's own answer;
+ *   - a space whose read failed: `{status: "unavailable", error}`, never an
+ *     empty answer, and the other spaces still answer;
+ *   - a space where the object an op names is not (`NOT_FOUND`: the
+ *     automation of `automations.runs` lives in another space) is left out;
+ *     when no space has it, the read throws NOT_FOUND;
+ *   - a read the frame asked wrongly (`BAD_REQUEST`, a missing param) is the
+ *     frame's error, the same in every space: it throws.
+ *
+ * At most `CELL_BRIDGE_PROJECT_MAX_SPACES` spaces are read; the rest are
+ * counted in `omitted`. `run` reads one space (`runFrameReadOp` in the door);
+ * it is a parameter so the fold is tested on its own.
+ */
+export async function runAcrossProjectSpaces(
+  projectId: string,
+  spaces: readonly string[],
+  run: (workspaceId: string) => Promise<unknown>
+): Promise<CellBridgeProjectAnswer> {
+  const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
+  const settled = await Promise.allSettled(read.map((ws) => run(ws)));
+  const out: CellBridgeProjectSpaceAnswer[] = [];
+  let notFound = 0;
+  settled.forEach((result, i) => {
+    const workspaceId = read[i]!;
+    if (result.status === "fulfilled") {
+      out.push({ workspaceId, status: "ok", answer: result.value });
+      return;
+    }
+    const err: unknown = result.reason;
+    if (err instanceof TRPCError && err.code === "BAD_REQUEST") throw err;
+    if (err instanceof TRPCError && err.code === "NOT_FOUND") {
+      notFound += 1;
+      return;
+    }
+    out.push({
+      workspaceId,
+      status: "unavailable",
+      error: spaceErrorText(err),
+    });
+  });
+  if (read.length > 0 && notFound === read.length) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Not found in any space of this project.",
+    });
+  }
+  return {
+    projectId,
+    spaces: out,
+    omitted: Math.max(0, spaces.length - read.length),
+  };
 }

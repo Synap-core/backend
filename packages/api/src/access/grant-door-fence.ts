@@ -353,6 +353,63 @@ export function grantReadsInSpace(
   );
 }
 
+/**
+ * What an entity LIST (`GET /entities`, `GET /users/:id/entities`) asks of a
+ * fenced grant that NO scope of it can answer, or `null` when one scope
+ * might return a row. The list reads through the entity floor with the grant
+ * ANDed, so a list the grant cannot reach at all would answer `200 []`: an
+ * empty list where the truth is "not allowed" (finding 88167026: Synap AI
+ * said "zero tasks across the pod"). The door refuses it instead, naming the
+ * permission that would open it (`entity.<kind>.read`).
+ *
+ * Refuse only when certain: a scope reads the list when it reads entities of
+ * `profileSlug` (any kind when none is asked) AND its place reaches the asked
+ * space: anywhere (unbounded, or an app's pod-wide read), spaces that include
+ * it, or a project or object pin (those may hold rows in any space; the floor
+ * narrows them). Without a `workspaceId` any place reaches. A scope whose
+ * place does not parse reaches nothing.
+ */
+export function entityListOutsideGrant(
+  grant: KeyGrant,
+  query: { profileSlug?: string; workspaceId?: string | null }
+): { missing: string; workspaceId: string | null } | null {
+  const holder = holderOfGrant(grant);
+  const workspaceId = query.workspaceId ?? null;
+  const readsKind = (scope: GrantScope): boolean => {
+    const kinds = allowedQualifiers(scope, "entity", "read");
+    if (kinds === "all") return true;
+    return query.profileSlug
+      ? kinds.includes(query.profileSlug)
+      : kinds.length > 0;
+  };
+  const reachesSpace = (scope: GrantScope): boolean => {
+    if (workspaceId === null || scope.projectIds || scope.entityIds)
+      return true;
+    let place: ReturnType<typeof parsePlace>;
+    try {
+      place = parsePlace(scope, holder);
+    } catch {
+      return false; // not a place (PlaceError): it reaches no space
+    }
+    if (place.kind === "unbounded" || place.kind === "pod") return true;
+    return place.kind === "spaces" && place.ids.includes(workspaceId);
+  };
+  if (grant.scopes.some((s) => readsKind(s) && reachesSpace(s))) return null;
+  return {
+    missing: `entity.${query.profileSlug ?? "*"}.read`,
+    workspaceId,
+  };
+}
+
+/** The 403 message of a list {@link entityListOutsideGrant} refused. */
+export function entityListOutsideMessage(refusal: {
+  missing: string;
+  workspaceId: string | null;
+}): string {
+  const where = refusal.workspaceId ? ` in space ${refusal.workspaceId}` : "";
+  return `This key's grant does not let it list these records${where}: it needs '${refusal.missing}'${where ? " there" : ""}. Nothing was read: this is a refusal, not an empty list. The person can widen this access in pod admin.`;
+}
+
 /** Does one live scope grant `<subject>.read`, whatever it is pinned to? */
 function grantReadsSubject(grant: KeyGrant, subject: string): boolean {
   return grant.scopes.some((scope) =>
@@ -1049,6 +1106,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // space holds, so it is a PERSON door: the app asks for `agent.read` and the
   // person ticks it. `agent` is the subject `agent_configs` reads under.
   [/^\/agent-users\/?$/, PERSON("agent")],
+  // The personalities Synap AI can wear on a chat turn (0471, design
+  // 880e6ec7): the pod-wide ones and the person's own (registry rule on
+  // `personalities`). The person's roster, which no space holds: a PERSON door
+  // on `agent`, the subject `personalities` reads under (grant-read.ts).
+  [/^\/personalities(?:\/[^/]+)?\/?$/, PERSON("agent")],
   // What is installed on the person's computers (installations, 0409). The
   // ROUTE bounds it (`rest/installations.ts`), as the waker poll below: a
   // key whose grant reads `installation` (`installationsReadableByGrant`,
@@ -1794,6 +1856,152 @@ export function restDoorAllowed(
     return !read || grantBoundsDoor(read[1], grant);
   }
   return true; // PUT / PATCH / DELETE — writes, bounded by the gate
+}
+
+/**
+ * What a BOUNDED IS delegation reads beyond its grant's subjects. Only the
+ * delegation door calls this (`authenticateIsDelegation`: the pod signed the
+ * token for one AI service and one turn, keyType `is_internal`); an API key,
+ * an app's token or any other scoped key never reaches it and stays on
+ * `restDoorAllowed` alone. A delegation is bounded when the person set what
+ * their Synap AI may read (a ceiling) or an app's grant rides the turn: those
+ * grants name what the AI may read OF THE POD (`entity.*.read`, …), never the
+ * conversation it answers in nor the AI service's own configuration, so the
+ * fence refused the founder's turn all of them (403, 1 Dec 2026). Each read
+ * below exposes nothing the turn does not already hold:
+ *
+ *  - `GET /threads/:id/context` when `:id` is the channel the pod signed the
+ *    turn for (`channel_id`, `mintIsDelegationToken` in
+ *    `stream-chat-request.ts`): the conversation itself. Any other thread
+ *    stays on THREAD_CONTEXT. The route reads everything else it returns
+ *    through the grant (`context.getThreadContext`: recent entities through
+ *    the entity floor, linked entities and documents through `scopedDb`,
+ *    under `runWithGrant`).
+ *  - `GET /ai-providers/credentials`: the model keys the AI service runs the
+ *    turn with (the operator's own key first, BYOI, then the space's, then
+ *    the pod's). Plaintext is already gated on keyType `is_internal`
+ *    (`PLAINTEXT_KEY_TYPES`, `rest/ai-providers.ts`), which only the AI
+ *    service holds, and that same service holds the pod's unbounded stored
+ *    key: no reader gains a secret it could not already read.
+ *  - `GET /briefs`: the advisory text that teaches the AI the tools it was
+ *    offered (`composeCapabilityBrief`). With `?workspaceId=` it carries
+ *    that space's governance posture, which is space data: admitted only for
+ *    a space the grant reaches (`grantReachesSpace`); another space is
+ *    refused, naming it, never answered with its posture. The route also
+ *    requires the operator to be a member of the space.
+ *  - `GET /discover`: the kinds catalog (schemas and the relation
+ *    vocabulary), admitted when the grant reads every kind unbounded
+ *    (`READS("entity")`), because the summary tier counts each kind's
+ *    records over the person's floor: with every kind readable those counts
+ *    are within the grant; a grant pinned to a space or limited to some kinds
+ *    stays refused (`READS("entity", "relation_def")` below).
+ *
+ * The skill catalog (`GET /agent-skills`, LOAD_SKILL) needs nothing here: it
+ * declares no subject, so any live grant already passes it. GET only.
+ */
+const TURN_THREAD_CONTEXT = new RegExp(`^/threads/(${ID})/context/?$`);
+const BRIEFS = /^\/briefs\/?$/;
+const IS_RUNTIME_READS: readonly RegExp[] = [
+  /^\/ai-providers\/credentials\/?$/,
+  BRIEFS,
+];
+export function isDelegationDoorAllowed(
+  method: string,
+  path: string,
+  turnChannelId: string | null | undefined,
+  grant: KeyGrant,
+  workspaceId?: string | null
+): boolean {
+  const m = method.toUpperCase();
+  if (m !== "GET" && m !== "HEAD") return false;
+  if (IS_RUNTIME_READS.some((r) => r.test(path)))
+    return (
+      !BRIEFS.test(path) ||
+      !workspaceId ||
+      grantReachesSpace(grant, workspaceId)
+    );
+  if (/^\/discover\/?$/.test(path))
+    return grantBoundsDoor(READS("entity"), grant);
+  const match = TURN_THREAD_CONTEXT.exec(path);
+  return (
+    match !== null &&
+    Boolean(turnChannelId) &&
+    match[1]!.toLowerCase() === turnChannelId!.toLowerCase()
+  );
+}
+
+/**
+ * Does one live scope of the grant reach space `workspaceId`: anywhere
+ * (unbounded, or an app's pod-wide read) or spaces that include it? A scope
+ * pinned to projects or objects, one with no permission, or one whose place
+ * does not parse reaches no space (fail closed), as `grantReadsInSpace`.
+ */
+function grantReachesSpace(grant: KeyGrant, workspaceId: string): boolean {
+  const holder = holderOfGrant(grant);
+  return grant.scopes.some((scope) => {
+    if (scope.permissions.length === 0) return false;
+    if (scope.projectIds || scope.entityIds) return false;
+    let place: ReturnType<typeof parsePlace>;
+    try {
+      place = parsePlace(scope, holder);
+    } catch {
+      return false; // not a place (PlaceError): it reaches no space
+    }
+    if (place.kind === "unbounded" || place.kind === "pod") return true;
+    return place.kind === "spaces" && place.ids.includes(workspaceId);
+  });
+}
+
+/**
+ * What a bounded IS delegation is told when the fence refuses it: tool briefs
+ * for a space its grant does not reach name that space; anything else is
+ * {@link restDoorRefusal}.
+ */
+export function isDelegationDoorRefusal(
+  method: string,
+  path: string,
+  grant: KeyGrant,
+  workspaceId?: string | null
+): { error: string; missing?: string[] } {
+  if (
+    BRIEFS.test(path) &&
+    workspaceId &&
+    !grantReachesSpace(grant, workspaceId)
+  )
+    return {
+      error: `This turn's grant does not reach space ${workspaceId}: the tool briefs carry that space's governance, so they are not read there. Nothing was read: this is a refusal, not an empty answer. The person can widen what their AI may reach in pod admin.`,
+    };
+  return restDoorRefusal(method, path, grant);
+}
+
+/**
+ * What a fenced key is told when `restDoorAllowed` refuses it. A classified
+ * read door that the grant does not reach names the permissions that would
+ * open it ("it needs 'project.read'"), as the MCP refusal does
+ * (`mcpToolRefusal`): "does not support scoped keys yet" sent the agent and
+ * the person looking for a missing feature when the fix was one permission
+ * (knowledge 10bc6340). Any other refusal (an unclassified door, a pinned
+ * key on an aggregate door) keeps {@link GRANT_DOOR_UNSUPPORTED}.
+ */
+export function restDoorRefusal(
+  method: string,
+  path: string,
+  grant: KeyGrant
+): { error: string; missing?: string[] } {
+  const m = method.toUpperCase();
+  const door =
+    m === "GET" || m === "HEAD"
+      ? GRANT_REST_GET_READS.find(([r]) => r.test(path))?.[1]
+      : m === "POST"
+        ? GRANT_REST_POST_READS.find(([r]) => r.test(path))?.[1]
+        : undefined;
+  const missing = readDoorMissing(door, grant);
+  if (!missing || missing.length === 0)
+    return { error: GRANT_DOOR_UNSUPPORTED };
+  return {
+    error: `This key's grant does not let it read this: it needs ${missing.map((p) => `'${p}'`).join(" and ")}. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.`,
+    missing,
+  };
 }
 
 /**

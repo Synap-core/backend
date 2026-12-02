@@ -52,6 +52,16 @@ export const SIBLINGS = [
     noMirror:
       "Read, never mirrored: backend tests read it at the pin (its pod-tool catalog, package schema, content kinds, reserved app ids); the door tool names derive from each tool's definition (cpOmit), so nothing here is generated from it.",
   },
+  {
+    dir: "synap-app",
+    repo: "Synap-core/app-bases",
+    mirrors: [],
+    // Its readers (workspace-templates, design-tokens, hooks and web source)
+    // are guards that read ../synap-app in place; none generates a file here.
+    // A bump writes the pin only, and CI runs those readers on it.
+    noMirror:
+      "no file in this repo is generated from app-bases: its readers read ../synap-app in place",
+  },
 ];
 
 // ── pure decisions ───────────────────────────────────────────────────────────
@@ -59,9 +69,8 @@ export const SIBLINGS = [
 /**
  * Every way the registry and the pins can disagree, as strings (empty = fine):
  * a pinned sibling with no row (a pin could be bumped with its mirrors stale),
- * a row with no pin (nothing to roll), a row with no mirror and no reason, a
- * mirror that regenerates nothing or has no check, a mirror output that does
- * not exist, a duplicate row.
+ * a row with no pin (nothing to roll), a row that regenerates nothing or has
+ * no check, a mirror output that does not exist, a duplicate row.
  */
 export function registryProblems(
   registry,
@@ -77,12 +86,16 @@ export function registryProblems(
       problems.push(
         `registry row ${row.dir} has no pin in ${pinsFile}: add the pin or drop the row`
       );
+    // A sibling with no mirror says so, with its reason: an empty list alone
+    // reads the same as a row whose mirrors were forgotten.
     if (!row.mirrors?.length && !row.noMirror)
       problems.push(
-        `registry row ${row.dir} lists no mirror and says no reason (noMirror)`
+        `registry row ${row.dir} lists no mirror (a sibling with none declares noMirror: "<why>")`
       );
     if (row.mirrors?.length && row.noMirror)
-      problems.push(`registry row ${row.dir} lists mirrors AND noMirror`);
+      problems.push(
+        `registry row ${row.dir} lists mirrors and declares noMirror: keep one`
+      );
     for (const m of row.mirrors ?? []) {
       const at = `${row.dir} mirror ${m.id}`;
       if (!m.regenerate?.length || !m.regenerate.every((s) => s.argv?.length))
@@ -115,8 +128,15 @@ export function withPin(text, dir, sha) {
 }
 
 /** Picks the registry rows an invocation names (all when no `--sibling`). */
-export function selectSiblings(registry, dir) {
-  if (!dir) return registry;
+export function selectSiblings(registry, dir, ref) {
+  if (!dir) {
+    // A --ref is one repo's commit: it cannot be every sibling's target.
+    if (ref && registry.length > 1)
+      throw new Error(
+        `--ref ${ref} names one sibling's commit: pass --sibling (${registry.map((r) => r.dir).join(", ")})`
+      );
+    return registry;
+  }
   const rows = registry.filter((r) => r.dir === dir);
   if (!rows.length)
     throw new Error(
@@ -150,6 +170,7 @@ export function planOne({
     head,
     // true / false once the checkout is at the target; null when unknowable
     mirrorsChanged,
+    // the registry's reason when the sibling has no mirror at all
     noMirror: row.noMirror ?? null,
   };
 }
@@ -158,7 +179,7 @@ export function render(plans) {
   return plans
     .map((p) => {
       const mirrors = p.noMirror
-        ? `none: ${p.noMirror}`
+        ? `none (${p.noMirror})`
         : p.mirrorsChanged === null
           ? p.checkout === "absent"
             ? `unknown: ../${p.dir} is not checked out (check it out at ${p.target.slice(0, 10)} to learn)`
@@ -210,7 +231,7 @@ export async function plan(io, { sibling, ref } = {}, registry = SIBLINGS) {
   });
   if (problems.length) throw new Error(problems.join("\n"));
   const out = [];
-  for (const row of selectSiblings(registry, sibling)) {
+  for (const row of selectSiblings(registry, sibling, ref)) {
     const target = await resolveTarget(io, row, ref);
     const head = io.head(row.dir);
     let lag = null;
@@ -222,9 +243,9 @@ export async function plan(io, { sibling, ref } = {}, registry = SIBLINGS) {
       }
     } else if (pins.get(row.dir) === target) lag = 0;
     let mirrorsChanged = null;
-    if (head === target) {
+    if (head === target && row.mirrors?.length) {
       mirrorsChanged = false;
-      for (const m of row.mirrors) {
+      for (const m of row.mirrors ?? []) {
         try {
           for (const s of m.check) runStep(io, s);
         } catch {
@@ -255,15 +276,15 @@ export async function apply(io, { sibling, ref } = {}, registry = SIBLINGS) {
   if (problems.length) throw new Error(problems.join("\n"));
   const done = [];
   let text = pinsText;
-  for (const row of selectSiblings(registry, sibling)) {
+  for (const row of selectSiblings(registry, sibling, ref)) {
     const target = await resolveTarget(io, row, ref);
     const head = io.head(row.dir);
-    // A row with no mirror regenerates nothing: no checkout to be wrong.
-    if (row.mirrors.length && head !== target)
+    // Only a mirror needs the checkout: a sibling without one rolls by its pin.
+    if (row.mirrors?.length && head !== target)
       throw new Error(
         `../${row.dir} is ${head ? `at ${head}` : "not checked out"}, not at ${target}: check it out at the target first (a mirror regenerated from another commit would be wrong)`
       );
-    for (const m of row.mirrors) {
+    for (const m of row.mirrors ?? []) {
       for (const s of m.regenerate) runStep(io, s);
       for (const s of m.check) runStep(io, s);
     }
@@ -358,7 +379,7 @@ async function main() {
   } else if (command === "apply") {
     for (const d of await apply(io, opts))
       console.log(
-        `${d.dir}: pin ${d.from.slice(0, 10)} -> ${d.to.slice(0, 10)}, mirrors regenerated and fresh`
+        `${d.dir}: pin ${d.from.slice(0, 10)} -> ${d.to.slice(0, 10)}, ${SIBLINGS.find((r) => r.dir === d.dir)?.mirrors?.length ? "mirrors regenerated and fresh" : "no mirror to regenerate"}`
       );
     console.log(
       `commit ${PINS_FILE_NAME} and the regenerated mirrors in ONE pull request`

@@ -173,7 +173,15 @@ Write it by hand from this example (trimmed from the catalog's `notion`):
 
 ## C. An MCP server
 
-Declare `mcpServers[]` and point a tool (`kind: "mcp"`) at `mcp://<server slug>`, with `config.serverSlug` (catalog: `freellmapi`). The server's key is a vault entry: `"auth": {"credentialRef": "<vault ref>", "header": "Authorization", "prefix": "Bearer "}`. `toolPolicy.inline` lists the reads an agent may call directly; every other tool is governed. The server lands unapproved: an owner approves it under Settings → MCP Servers.
+Declare `mcpServers[]` and point a tool (`kind: "mcp"`) at `mcp://<server slug>`, with `config.serverSlug` (catalog: `freellmapi`). The server's key is a vault entry: `"auth": {"credentialRef": "<vault ref>", "header": "Authorization", "prefix": "Bearer "}`. That `credentialRef` takes only a `vault[]` ref or `vault://<id>`: the install refuses `nango://` or `mcp://` there. `toolPolicy.inline` lists the reads an agent may call directly; every other tool is governed. The server lands unapproved: an owner approves it under Settings → MCP Servers.
+
+## Whose key a call uses: `authBinding` and `scopes`
+
+Both are optional fields of a `tools[]` entry.
+
+- `authBinding`: `"static"` (the default: the tool's own `credentialRef`), `"per_user"` (the acting person's own key for this capability), `"per_agent"` (the acting agent's own key) or `"per_entity"` (the run's subject entity's key, e.g. one key per client). The install stores it on the tool; after install only the owner changes it, and the change asks for approval again.
+- A `per_user`, `per_agent` or `per_entity` binding resolves a vault key at run time, so the tool's `credentialRef` must be a vault key (a `vault[]` ref or `vault://<id>`). On a `nango://` or `mcp://` tool the install refuses it: a `nango://` tool already uses the acting person's own connection.
+- `scopes`: a list of strings, the permissions the login asks for as the provider names them (e.g. `["repo", "read:user"]`). Shown to the person; nothing enforces them.
 
 ## Who does what
 
@@ -196,27 +204,31 @@ At publish (`market_publish`, the control plane), one line per problem, `<path>:
 - `params[i].default`: "a secret param has no default: each installer types their own."
 - `tools[i].config.baseUrl`: "must be an https URL." or "must be a public host, not localhost, a local name or an IP address."
 
-At install (the pod):
+At install (the pod), before anything is written. Every problem is named at once, then "Nothing was installed.":
 
+- "Capability "<key>" cannot be installed: Tool "<name>": credentialRef "<ref>" matches no vault[] entry of this capability. Use ... ; or add a vault[] entry whose ref is "<ref>". (at tools[i].credentialRef)" A typo, or a ref with no `vault[]` entry: fix the ref or add the entry. A scheme the pod cannot call ("uses the scheme "<x>://", which this pod cannot call") and an MCP server key that is not a vault key ("which this field cannot use") read the same way.
+- "Tool "<name>": authBinding "per_user" resolves a vault key per user at run time, but credentialRef "<ref>" is not a vault key. ..." Remove `authBinding`, or point `credentialRef` at a `vault[]` entry. An unknown `authBinding` value or `scopes` that is not a list of strings is refused the same way.
 - "Needs setup: <param label>." A required param (the key) is empty: get it from the person.
 - "Needs setup: connect <provider>." or "Needs setup: reconnect <provider> — its access expired or was revoked." The person has no live Nango connection for it.
 - "Needs setup: <vault name> points at a vault secret you cannot use (or that no longer exists)." The `vault://<id>` you passed is not theirs or was deleted.
 
 At the first call (the pod):
 
-- "Unsupported provider scheme. Supported: nango://, vault://, mcp://. Got: <ref>" The `credentialRef` is a typo or names no `vault[].ref`. The pod does not check this at install yet (Lane A1 adds that check): fix the definition.
+- "Unsupported provider scheme. Supported: nango://, vault://, mcp://. Got: <ref>" The install now refuses such a ref, so this comes from a tool installed before that check or made another way: fix the definition and install it again.
 - "Tool kind "<kind>" is not executable for <scheme>://. Expected one of: ..." The tool's `kind` does not fit its scheme (table above).
 - "No connection broker is configured on this pod" No Nango key: the customer brings their own (B).
 - "No connection found for provider "<key>". Ask the user to connect it in Settings → Connectors."
 - "Your "<key>" connection needs to be reconnected — its credential could not be refreshed (...)." The person signs in again.
 - "Vault secret "<id>" could not be resolved (missing or deleted)." The key was deleted: get a new one and run `capability.rotate_key`.
 - "Vault grant check failed: ..." An agent used a key that is not the capability's own and holds no grant for it.
+- "No credential is bound to this principal for "<tool>". Bind one in the capability's Authentication step." (or "this entity") A `per_*` tool found no key for that person, agent or entity: the person binds one.
 - "No MCP server found for "<slug>". Register it under Settings → MCP Servers first." or "MCP server "<slug>" is not approved. An owner must approve it under Settings → MCP Servers before its tools can run."
 
 ## Before `market_publish`
 
 - [ ] Every `credentialRef` is a `vault[].ref`, a `nango://<providerConfigKey>`, or `mcp://<slug>` of an `mcpServers[]` entry.
 - [ ] Every tool `kind` fits its scheme.
+- [ ] A `per_user` / `per_agent` / `per_entity` `authBinding` sits only on a vault-key tool; `scopes`, when present, is a list of strings.
 - [ ] Every `vault[].value` is `{{param}}` of a declared param; that param is `password`, `required`, has no `default`, and has `obtain`.
 - [ ] Every `baseUrl` is a public https host: no localhost, no IP address.
 - [ ] No key, token or password anywhere in the definition.
@@ -224,5 +236,3 @@ At the first call (the pod):
 - [ ] Every read verb, and only a read, has `metadata.readOnly: true`.
 - [ ] The `key` and the slug are your own: an official key is refused (409 `OFFICIAL_CAPABILITY_KEY_RESERVED`).
 - [ ] You told the person what they will do: confirm the publish, approve the install, type the key or sign in.
-
-Coming (Lane A1, not on the pod yet): on each `tools[]` entry, `authBinding` (`"static"` default, `"per_user"`, `"per_agent"` or `"per_entity"`: whose key a call uses) and `scopes` (a list of strings, shown only). A non-static binding needs a vault key, never `nango://` or `mcp://`. Today a tool's `authBinding` can only be changed after install.

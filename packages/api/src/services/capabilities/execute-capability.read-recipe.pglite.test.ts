@@ -105,6 +105,20 @@ vi.mock("../installations/request-installation.js", async (importOriginal) => {
   };
 });
 
+// A read recipe's run is waited for up to 10 s (Libraries P3); no runner
+// takes it here, so the wait reads the run once and answers its handle
+// (`stillRunning`, still `status: "queued"`). The wait itself is covered by
+// `host-jobs/hosted-verbs.pglite.test.ts`.
+vi.mock("../host-jobs/hosted-verbs.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../host-jobs/hosted-verbs.js")>();
+  return {
+    ...actual,
+    awaitHostVerbRun: (userId: string, hostJobId: string) =>
+      actual.readHostVerbAnswer(userId, hostJobId),
+  };
+});
+
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { READ_RECIPE_OPEN_RUNS_DEFAULT } from "@synap/governance-policy";

@@ -80,6 +80,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
   playbookRuns,
+  sessionStageRuns,
   proposals,
   entities,
   focusSessions,
@@ -169,6 +170,7 @@ describe("run status writers write only onto a LIVE run", () => {
   beforeAll(async () => {
     for (const t of [
       playbookRuns,
+      sessionStageRuns,
       proposals,
       entities,
       lifecycleTransitionOutbox,

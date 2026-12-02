@@ -148,13 +148,17 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
 
 /**
  * Where `/open/:type/:id` goes instead of drawing a card, or `null` to draw
- * it. A proposal has its review page; a space and an agent have their console
- * page, which only a pod admin may open (a member keeps the card `/open`
- * draws: the bounce card for a space, the agent's receiver page).
+ * it. A proposal has its review page; a space, a project and an agent have
+ * their console page, which only a pod admin may open (a member keeps the
+ * card `/open` draws: the bounce card for a space or a project, the agent's
+ * receiver page). A space's and a project's page open on their map (plan
+ * d6587451): the link's `?layer=` focus goes along (`layer`, already
+ * checked by `parseMapLayer`).
  */
 export function openRedirect(
   parsed: ParsedOpen,
-  viewerIsPodAdmin: boolean
+  viewerIsPodAdmin: boolean,
+  layer: string | null = null
 ): string | null {
   if (parsed.status === "host") {
     return parsed.type === "agent" && viewerIsPodAdmin
@@ -163,8 +167,12 @@ export function openRedirect(
   }
   if (parsed.status !== "bounce") return null;
   if (parsed.type === "proposal") return `/proposal/${parsed.id}`;
+  const focus = layer ? `?layer=${encodeURIComponent(layer)}` : "";
   if (parsed.type === "workspace" && viewerIsPodAdmin) {
-    return `/workspaces/${encodeURIComponent(parsed.id)}`;
+    return `/workspaces/${encodeURIComponent(parsed.id)}${focus}`;
+  }
+  if (parsed.type === "project" && viewerIsPodAdmin) {
+    return `/projects/${encodeURIComponent(parsed.id)}${focus}`;
   }
   return null;
 }

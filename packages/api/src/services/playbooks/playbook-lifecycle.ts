@@ -78,6 +78,7 @@ import {
 import {
   collectPlaybookCriteria,
   describeMissingParams,
+  MAX_STORED_SESSION_CRITERIA,
   LONG_RUN_WRITES,
   readToolsList,
   fillParamsFromSubject,
@@ -734,6 +735,17 @@ export async function instantiateSessionRow(
     );
   }
 
+  // Playbook-level + every stage's criteria, stageKey stamped (the one copy
+  // rule), or the merged list the caller already checked. Past what a session
+  // stores it is refused here, before anything is written: a reader would cut
+  // the playbook's LAST criteria without a word.
+  const sessionCriteria = input.criteria ?? collectPlaybookCriteria(playbook);
+  if (sessionCriteria.length > MAX_STORED_SESSION_CRITERIA) {
+    throw new Error(
+      `"${playbook.name}" would give this session ${sessionCriteria.length} criteria; a session stores at most ${MAX_STORED_SESSION_CRITERIA}. Nothing was started.`
+    );
+  }
+
   // The rendered goalTemplate is the agent's PROMPT, not the row's title. The
   // scheduled path's `goalOverride` (resolved against the automation
   // StepContext) is the same thing — an instruction — so it overrides the
@@ -828,10 +840,9 @@ export async function instantiateSessionRow(
         ...withBirthStageSlots(playbook, declaredOutputs),
         ...paramSlots,
       ],
-      // Playbook-level + every stage's criteria, stageKey stamped — the one
-      // copy rule. Written in this body, so the approved-proposal path grades
-      // against the same list as a direct instantiate.
-      criteria: input.criteria ?? collectPlaybookCriteria(playbook),
+      // Written in this body, so the approved-proposal path grades against
+      // the same list as a direct instantiate (checked above).
+      criteria: sessionCriteria,
       channelId: input.channelId ?? null,
       agentIds: input.agentIds ?? [],
       status: input.status ?? "active",

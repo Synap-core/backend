@@ -766,9 +766,9 @@ describe("the conversation change feed", () => {
       events: ["all"],
     });
     expect(bad.ok).toBe(false);
-    expect(
-      !bad.ok && (bad.result.content[0] as { text: string }).text
-    ).toMatch(/NOTHING WAS CHANGED[\s\S]*scope/);
+    expect(!bad.ok && (bad.result.content[0] as { text: string }).text).toMatch(
+      /NOTHING WAS CHANGED[\s\S]*scope/
+    );
     const stage = await wait({ events: ["stage_moved", "proposal_decided"] });
     expect(stage.notCovered).toEqual(["stage_moved"]);
   });

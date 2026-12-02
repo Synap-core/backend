@@ -686,6 +686,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "intent.download_media": "Télécharger un média",
   "intent.provision_compute": "Démarrer une machine cloud",
   "intent.release_compute": "Arrêter une machine cloud",
+  "intent.search_library": "Chercher dans une bibliothèque",
   // ── Needs-you counts: `needsYou.count.<kind>` (French counts 0 and 1 as
   // singular; `many` is a whole number of millions: "1000000 de décisions") ──
   "needsYou.count.decision":

@@ -2259,6 +2259,13 @@ export interface HubBuiltSpaceBrief {
   persona?: string;
   anchors?: { root?: { kind: string; entityId?: string }; context?: string[] };
   rules?: string[];
+  /** Present only when `rules` was capped: how many rule keys exist. */
+  rulesTotal?: number;
+  /**
+   * The space's declared skills. The `always` refs are never shed to fit;
+   * `when` and the on-demand refs may be (named in `trimmed`).
+   */
+  skills?: HubSpaceBriefSkillRef[];
   expertise?: HubSpaceBriefExpertise;
   collect?: Array<{ kind: string; what?: string; cardinality?: string }>;
   keyKinds?:

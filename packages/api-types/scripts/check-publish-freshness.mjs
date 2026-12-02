@@ -44,6 +44,7 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { behindVerdict, satisfiesRange } from "./semver-range.mjs";
+import { synapAppRef } from "./synap-app-ref.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PKG_DIR = resolve(__dirname, "..");
@@ -51,8 +52,14 @@ const PKG_JSON = join(PKG_DIR, "package.json");
 const PKG_NAME = "@synap-core/api-types";
 
 const MAX_PATCH_DRIFT = Number(process.env.API_TYPES_MAX_PATCH_DRIFT ?? 1);
-const SYNAP_APP_REPO = process.env.SYNAP_APP_REPO ?? "Synap-core/first-app";
-const SYNAP_APP_BRANCH = process.env.SYNAP_APP_BRANCH ?? "main";
+// The repo and the commit synap-app's package.json is read at: the pin in
+// sibling-pins.json when this checkout pins that repo (as CI lays it out),
+// never its moving main (synap-app-ref.mjs).
+const {
+  repo: SYNAP_APP_REPO,
+  ref: SYNAP_APP_BRANCH,
+  from: SYNAP_APP_REF_FROM,
+} = synapAppRef();
 const SYNAP_APP_TOKEN = process.env.CROSS_REPO_TOKEN;
 // A checkout BEHIND npm: how long to wait for publish-types.yml's bump commit
 // to reach main before calling it drift (it publishes, then pushes the bump).
@@ -163,6 +170,9 @@ async function checkBehindPublished(local, published) {
 
 async function checkSynapAppRange(publishedVer) {
   const url = `https://raw.githubusercontent.com/${SYNAP_APP_REPO}/${SYNAP_APP_BRANCH}/package.json`;
+  log(
+    `synap-app's package.json is read from ${SYNAP_APP_REPO} at ${SYNAP_APP_BRANCH}, from ${SYNAP_APP_REF_FROM}.`
+  );
   let res;
   try {
     res = await fetch(url, {

@@ -7,8 +7,11 @@
  * and logs it. The console no longer maps an op to a procedure itself.
  *
  * The lens is the door's: a cell reads in the host's space (`workspaceId`),
- * a page in its own space (the door ignores any other). The params go as the
- * frame host picked them; never a `workspaceId` or `projectId` among them.
+ * a page in its own space (the door ignores any other). A cell on a project
+ * (the space map on a project's page) also names the project (`projectId`,
+ * frame contract 7): the door reads each space op in every space of the
+ * project the caller reads. The params go as the frame host picked them;
+ * never a `workspaceId` or `projectId` among them.
  *
  * A refusal (403 `FRAME_READ_UNDECLARED` / `FRAME_SPACE_FORBIDDEN`, 400
  * `FRAME_READ_UNKNOWN_OP`, 404) throws: the frame host answers the frame with
@@ -21,6 +24,12 @@ import {
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
 import type { BridgeClient } from "./html-bridge-reads";
+
+/** The host's lens: its space, and the project a cell on a project reads across. */
+export interface FrameReadLens {
+  workspaceId: string | null;
+  projectId?: string | null;
+}
 
 /** The surface a frame draws, as the door names it. */
 export type FrameSurface =
@@ -37,14 +46,19 @@ export function readThroughFrameDoor(
   surface: FrameSurface,
   op: CellBridgeReadOp,
   params: Record<string, CellBridgeParamValue>,
-  lens: { workspaceId: string | null }
+  lens: FrameReadLens
 ): Promise<unknown> {
   return client.surfaces.frameRead.query({
     surface,
     op,
     params,
     // A cell reads in the host's lens; a page reads in its own space.
-    ...(surface.kind === "cell" ? { workspaceId: lens.workspaceId } : {}),
+    ...(surface.kind === "cell"
+      ? {
+          workspaceId: lens.workspaceId,
+          ...(lens.projectId ? { projectId: lens.projectId } : {}),
+        }
+      : {}),
   });
 }
 
@@ -56,7 +70,7 @@ export function readThroughFrameDoor(
 export function frameReadFor(
   client: BridgeClient,
   surface: FrameSurface | null | undefined,
-  lens: { workspaceId: string | null }
+  lens: FrameReadLens
 ): FrameRead {
   if (!surface) {
     return async () => {

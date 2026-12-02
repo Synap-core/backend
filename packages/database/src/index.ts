@@ -88,6 +88,7 @@ export * from "./utils/owed-slot-predicate.js";
 export * from "./utils/open-room-question.js";
 export * from "./utils/seen-by-agent.js";
 export * from "./utils/stage-run-waiting.js";
+export * from "./utils/session-ai-hold.js";
 export * from "./utils/needs-you-predicate.js";
 export * from "./utils/awaited-gate-wait.js";
 export * from "./utils/stage-gate-wait.js";
@@ -344,6 +345,12 @@ export {
   seedPropertyRelationMappings,
   type SeedMappingsResult,
 } from "./utils/seed-property-relation-mappings.js";
+
+// A template property's declared relation → its relation_def_id (both doors)
+export {
+  resolvePropertyRelationDefs,
+  type PropertyRelationResolutionReport,
+} from "./utils/resolve-property-relation-defs.js";
 
 // Export default relation defs constants
 export {

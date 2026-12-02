@@ -41,8 +41,10 @@
  *    it), and a page of the key's own space is answered.
  *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
- * same `frameRead`), every op of the table (only `entities.list` runs; the
- * others go through the same `runFrameReadOp` table), and the grant
+ * same `frameRead`), every op of the table (`entities.list` and the machinery
+ * reads `automations.list`, `automations.runs`, `playbooks.list` run; the
+ * others, `surfaces.of` included, go through the same `runFrameReadOp` table,
+ * its answer allowlist tested in `cell-bridge.test.ts`), and the grant
  * fence (its classification tripwire covers the route).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -571,5 +573,136 @@ describe("a declared op missing its required param", () => {
     });
     expect(res.status).toBe(400);
     expect((await res.json()).error).toContain("needs an id");
+  });
+});
+
+describe("what a space runs, read through the door (the machinery reads)", () => {
+  // A's page in A's second space (it declares nothing: answered, logged
+  // declared=false). Rules out "the door reads automations or playbooks of a
+  // space the viewer is not in", "a space's read lists another space's", and
+  // "the answer carries the flow, the trigger's settings or a run's payload".
+  const surface = { kind: "document", id: C_PAGE };
+  const AUTO_C = randomUUID(); // A's automation in A's second space
+  const AUTO_B = randomUUID(); // B's automation in B's space
+  const RUN_C = randomUUID();
+  const RUN_B = randomUUID();
+  const PB_C = randomUUID(); // a playbook homed in A's second space
+  const PB_POD = randomUUID(); // a pod-wide playbook
+  const PB_B = randomUUID(); // B's playbook in B's space
+  const PB_A = randomUUID(); // A's playbook in A's FIRST space: not usable in the second
+
+  beforeAll(async () => {
+    const flow = JSON.stringify({
+      nodes: [
+        { id: "t", type: "trigger", data: {} },
+        {
+          id: "r",
+          type: "playbook_run",
+          data: {
+            playbookId: PB_C,
+            playbookName: "Follow up",
+            prompt: "private prompt",
+          },
+        },
+      ],
+      edges: [],
+    });
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, run_count, success_count, failure_count)
+       values ($1,$2,$3,'C rule','event',$4::jsonb,$5::jsonb,'active','{}','{}',27,13,14),
+              ($6,$7,$8,'B rule','manual','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active','{}','{}',1,1,0)`,
+      [
+        AUTO_C,
+        WC,
+        A,
+        JSON.stringify({
+          eventPattern: "entity.transition.completed",
+          secretToken: "s3cret",
+        }),
+        flow,
+        AUTO_B,
+        WB,
+        B,
+      ]
+    );
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status, trigger_payload, started_at)
+       values ($1,$2,$3,'failed','{"email":"lead@x.test"}'::jsonb, now()),
+              ($4,$5,$6,'completed','{}'::jsonb, now())`,
+      [RUN_C, AUTO_C, WC, RUN_B, AUTO_B, WB]
+    );
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template)
+       values ($1,$2,$3,'C playbook','g'), ($4,null,$3,'Pod playbook','g'),
+              ($5,$6,$7,'B playbook','g'), ($8,$9,$3,'A first-space playbook','g')`,
+      [PB_C, WC, A, PB_POD, PB_B, WB, B, PB_A, WA]
+    );
+  });
+
+  it("automations.list: the page space's automations, lean, never another space's", async () => {
+    const res = await read({ surface, op: "automations.list", params: {} });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      automations: Array<Record<string, unknown>>;
+    };
+    const ids = answer.automations.map((a) => a.id);
+    expect(ids).toContain(AUTO_C);
+    expect(ids).not.toContain(AUTO_B);
+    const c = answer.automations.find((a) => a.id === AUTO_C)!;
+    expect(c).toMatchObject({
+      trigger: { eventPattern: "entity.transition.completed" },
+      runsPlaybooks: [{ playbookId: PB_C, playbookName: "Follow up" }],
+      runs: { total: 27, succeeded: 13, failed: 14 },
+    });
+    const wire = JSON.stringify(answer);
+    for (const leaked of [
+      "s3cret",
+      "private prompt",
+      "flowDefinition",
+      "triggerConfig",
+    ])
+      expect(wire).not.toContain(leaked);
+    expect(await lastLog()).toMatchObject({
+      op: "automations.list",
+      allowed: true,
+      declared: false,
+      workspace_id: WC,
+    });
+  });
+
+  it("automations.runs: its runs without their payload; another person's automation is not answered", async () => {
+    const res = await read({
+      surface,
+      op: "automations.runs",
+      params: { automationId: AUTO_C },
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      runs: Array<Record<string, unknown>>;
+    };
+    expect(answer.runs.map((r) => r.id)).toEqual([RUN_C]);
+    expect(answer.runs[0]).toMatchObject({ status: "failed" });
+    expect(JSON.stringify(answer)).not.toContain("lead@x.test");
+
+    const other = await read({
+      surface,
+      op: "automations.runs",
+      params: { automationId: AUTO_B },
+    });
+    expect(other.status).not.toBe(200);
+    expect(JSON.stringify(await other.json())).not.toContain(RUN_B);
+  });
+
+  it("playbooks.list: the playbooks usable in the page's space (its own, pod-wide), not another space's", async () => {
+    const res = await read({ surface, op: "playbooks.list", params: {} });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      playbooks: Array<Record<string, unknown>>;
+    };
+    const ids = answer.playbooks.map((p) => p.id);
+    expect(ids).toEqual(expect.arrayContaining([PB_C, PB_POD]));
+    expect(ids).not.toContain(PB_B);
+    expect(ids).not.toContain(PB_A);
+    expect(JSON.stringify(answer)).not.toContain("goalTemplate");
   });
 });
