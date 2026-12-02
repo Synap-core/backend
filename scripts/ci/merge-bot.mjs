@@ -1178,7 +1178,6 @@ export async function runBot({
       log,
       windows: [
         mainRedWindow(mainRuns, { now }),
-        mainRedFixWindow(merged, mainRuns, { now }),
       ].filter(Boolean),
       out,
     });
