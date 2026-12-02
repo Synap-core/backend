@@ -102,11 +102,23 @@ export function addCount(
 }
 
 /**
+ * A transition that ENTERED a status: not a re-hold, the move to the same
+ * status that only re-dates the hold of a thing still paused (a check gate
+ * whose AI judge still cannot run, `setSessionStatus` `rehold`). An event with
+ * no `from` (written before moves carried it) counts. Read by both readers
+ * below, so a held thing's "since" and its "moved" stay true.
+ */
+function enteredStatusSql(data: SQL | AnyColumn): SQL {
+  return drizzleSql`NOT coalesce((${data}->>'from') = (${data}->>'to'), false)`;
+}
+
+/**
  * When each subject last ENTERED its status: its latest transition event
  * (`<subject>.transition.completed`), an entity's own lifecycle only (a role's
  * move is the facet's). A subject with none is absent: the caller falls back
  * to a stored date and says the time was not measured. Goal and session
  * events carry their DELIVERY time (the sweeper, up to ~90 s after the move).
+ * A re-hold is not an entry ({@link enteredStatusSql}).
  */
 export async function lastTransitionAt(
   refs: ReadonlyArray<{ type: TransitionSubjectType; id: string }>
@@ -128,7 +140,8 @@ export async function lastTransitionAt(
         // index answers it: orient must never scan the event log.
         inArray(events.subjectType, [...new Set(refs.map((r) => r.type))]),
         inArray(events.subjectId, [...new Set(refs.map((r) => r.id))]),
-        drizzleSql`(${events.subjectType} <> 'entity' OR ${events.data}->>'role' IS NULL)`
+        drizzleSql`(${events.subjectType} <> 'entity' OR ${events.data}->>'role' IS NULL)`,
+        enteredStatusSql(events.data)
       )
     )
     .groupBy(events.subjectType, events.subjectId);
@@ -157,6 +170,7 @@ export async function movedWithinDaysSql(
       AND mw_e.subject_id = ${subjectId}::text
       AND mw_e.type = ${TRANSITION_EVENT_TYPES[subjectType]}
       AND mw_e.timestamp >= now() - (${days}::int * interval '1 day')
+      AND ${enteredStatusSql(drizzleSql.raw("mw_e.data"))}
   )`;
 }
 

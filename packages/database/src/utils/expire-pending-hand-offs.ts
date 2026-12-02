@@ -48,9 +48,6 @@ export async function expirePendingHandOffsOfAttachedAgent(
     set: {
       ...endedByNoPersonSet(),
       updatedAt: new Date(),
-      data: sql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(
-        'expiredBy', 'agent_attached',
-        'supersededByProposalId', ${input.landedByProposalId ?? null}::text)`,
     },
     where: and(
       eq(proposals.targetType, "focus_session"),

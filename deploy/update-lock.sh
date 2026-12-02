@@ -42,6 +42,19 @@ _synap_lock_busy() { # <operation> <owner text> [mkdir lock dir] [flock file]
             return 0
         fi
     fi
+    # A live holder blocked writing to a terminal that stopped reading never
+    # finishes; "wait for it" would be wrong (finding 454a7fc9: 5 h 30 on 30 Nov).
+    _slb_stuck=""
+    for _slb_p in $_slb_pid $( [ -n "${4:-}" ] && _synap_lock_holders "$4" | cut -d' ' -f1 ); do
+        _slb_tty="$(_synap_pid_tty_stall "$_slb_p")" && { _slb_stuck="$_slb_p"; break; }
+    done
+    if [ -n "$_slb_stuck" ]; then
+        echo "❌ The update lock is held by a pod operation that is stuck writing to its terminal." >&2
+        echo "   Holder: ${2:-unknown}" >&2
+        echo "   pid ${_slb_stuck} is blocked writing to ${_slb_tty}, a terminal that stopped reading (an SSH session whose computer went to sleep, or output paused with Ctrl-S). It will not finish on its own." >&2
+        echo "   Resume that terminal (wake it, or press Ctrl-Q in it); if it is gone, stop the operation, then re-run '${1}':  kill ${_slb_stuck}" >&2
+        return 0
+    fi
     echo "❌ Another Synap pod operation is already running against this deploy dir." >&2
     echo "   Holder: ${2:-unknown}" >&2
     echo "   Refusing to start '${1}' concurrently — wait for it to finish, then re-run." >&2
@@ -58,6 +71,22 @@ _synap_pid_alive() {
     fi
     [ -d /proc/self ] && return 1
     kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1
+}
+
+# The terminal <pid> is blocked writing to, or non-zero. Linux only:
+# /proc/<pid>/syscall names the call a sleeping process is in ("running" when
+# it runs). A write to a healthy terminal blocks for a moment too, so it must
+# still be blocked in the same write a second later.
+_synap_pid_tty_stall() {
+    case "$(uname -m 2>/dev/null)" in x86_64|amd64) _sts_nr=1 ;; aarch64|arm64) _sts_nr=64 ;; *) return 1 ;; esac
+    _sts_a="$(cat "/proc/$1/syscall" 2>/dev/null)" || return 1
+    case "$_sts_a" in "$_sts_nr "*) ;; *) return 1 ;; esac
+    sleep 1
+    [ "$(cat "/proc/$1/syscall" 2>/dev/null)" = "$_sts_a" ] || return 1
+    _sts_fd="$(printf '%s' "$_sts_a" | cut -d' ' -f2)"
+    _sts_fd=$(( $_sts_fd ))
+    _sts_tty="$(readlink "/proc/$1/fd/$_sts_fd" 2>/dev/null)" || return 1
+    case "$_sts_tty" in /dev/pts/*|/dev/tty*|/dev/console) printf '%s\n' "$_sts_tty" ;; *) return 1 ;; esac
 }
 
 # The processes that hold <file> open (Linux /proc), one "pid command" line

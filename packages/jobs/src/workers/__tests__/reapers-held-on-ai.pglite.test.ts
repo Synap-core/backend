@@ -125,19 +125,36 @@ const OTHER_HOLD = {
 };
 /** A check gate whose AI judge could not run for a payer state (stage-gate `checkGatePause`). */
 const GATE_ON_AI = { ...AI_HOLD, ref: "check:review" };
-/** The same gate on a dated retry: not a wait on AI, the window applies. */
-const GATE_DATED = { ...OTHER_HOLD, ref: "check:review" };
+/**
+ * The same gate on a dated retry: its judge could not run for the AI
+ * service's own state (the AI budget paused) or another fault (decision 8).
+ * Still a wait on AI: staled, nothing would grade it again (finding b058af24).
+ */
+const GATE_DATED = { ...OTHER_HOLD, on: "thing", ref: "check:review" };
+/**
+ * A check the judge graded and FAILED: no `until`, it waits on the agent's
+ * own work, not on AI: the window applies. The twin that rules out "every
+ * `check:` hold is spared".
+ */
+const GATE_FAILED = {
+  on: "thing",
+  ref: "check:review",
+  reason: 'The check of "work" did not pass: audit.',
+  resumeTo: "active",
+  since: new Date().toISOString(),
+};
 
 /**
- * The sessions: held on AI (a refused run's `ref: ai` hold, and a check
- * gate's `ai:available` hold), paused on another hold (one of them a check
- * gate on a date), and an AI hold that is no longer current.
+ * The sessions: held on AI (a refused run's `ref: ai` hold, a check gate's
+ * `ai:available` hold and its dated retry), paused on another hold (a vendor
+ * date, a check that really failed), and an AI hold that is no longer current.
  */
 async function trio(): Promise<{
   onAi: string;
   gateOnAi: string;
   onOther: string;
   gateDated: string;
+  gateFailed: string;
   wasOnAi: string;
 }> {
   const onAi = await session("paused");
@@ -184,7 +201,14 @@ async function trio(): Promise<{
     hold: GATE_DATED,
     hoursAgo: 30,
   });
-  return { onAi, gateOnAi, onOther, gateDated, wasOnAi };
+  const gateFailed = await session("paused");
+  await move(gateFailed, {
+    to: "paused",
+    category: "paused",
+    hold: GATE_FAILED,
+    hoursAgo: 30,
+  });
+  return { onAi, gateOnAi, onOther, gateDated, gateFailed, wasOnAi };
 }
 
 const statusOf = async (table: string, id: string) =>
@@ -233,12 +257,14 @@ beforeEach(async () => {
 });
 
 describe("focus-session reaper: a session held on AI is not idle", () => {
-  it("never stales a quiet session held on AI (a refused run's, a check gate's); stales its twins on another hold or a hold no longer current", async () => {
-    const { onAi, gateOnAi, onOther, gateDated, wasOnAi } = await trio();
+  it("never stales a quiet session held on AI (a refused run's, a check gate's on AI or on a dated retry); stales its twins on another hold, a failed check or a hold no longer current", async () => {
+    const { onAi, gateOnAi, onOther, gateDated, gateFailed, wasOnAi } =
+      await trio();
     await handleFocusSessionReaper();
     expect(await statusOf("focus_sessions", onAi)).toBe("paused");
     expect(await statusOf("focus_sessions", gateOnAi)).toBe("paused");
-    expect(await statusOf("focus_sessions", gateDated)).toBe("stale");
+    expect(await statusOf("focus_sessions", gateDated)).toBe("paused");
+    expect(await statusOf("focus_sessions", gateFailed)).toBe("stale");
     expect(await statusOf("focus_sessions", onOther)).toBe("stale");
     expect(await statusOf("focus_sessions", wasOnAi)).toBe("stale");
   });
@@ -256,18 +282,58 @@ describe("playbook-run reaper: a run whose session is held on AI is not reaped",
   }
 
   it("leaves a Synap AI run held on AI running past every window; the twins fail", async () => {
-    const { onAi, gateOnAi, onOther, gateDated, wasOnAi } = await trio();
+    const { onAi, gateOnAi, onOther, gateDated, gateFailed, wasOnAi } =
+      await trio();
     const held = await runOn(onAi);
     const gated = await runOn(gateOnAi);
     const dated = await runOn(gateDated);
+    const failedCheck = await runOn(gateFailed);
     const other = await runOn(onOther);
     const was = await runOn(wasOnAi);
     await handlePlaybookRunReaper();
     expect(await statusOf("playbook_runs", held)).toBe("running");
     expect(closed).not.toContain(onAi);
     expect(await statusOf("playbook_runs", gated)).toBe("running");
-    expect(await statusOf("playbook_runs", dated)).toBe("failed");
+    expect(await statusOf("playbook_runs", dated)).toBe("running");
+    expect(await statusOf("playbook_runs", failedCheck)).toBe("failed");
     expect(await statusOf("playbook_runs", other)).toBe("failed");
     expect(await statusOf("playbook_runs", was)).toBe("failed");
+  });
+
+  /** The live case of finding b058af24: an external agent's run (a lane). */
+  async function externalRunOn(sessionId: string): Promise<string> {
+    const run = randomUUID();
+    await q(
+      `insert into playbook_runs (id, playbook_id, session_id, executor, status, started_at, created_by, input)
+       values ($1, $2, $3, 'external-agent', 'running', now() - interval '30 hours', 'u1', '{}'::jsonb)`,
+      [run, randomUUID(), sessionId]
+    );
+    return run;
+  }
+
+  /** The session's recorded move into `to` (the DDL here has no defaults). */
+  const moveInto = async (sessionId: string, to: string) =>
+    (
+      await q<{ transition: { to: string; hold?: { ref?: string } } }>(
+        `select transition from lifecycle_transition_outbox
+          where transition->>'subjectId' = $1 and transition->>'to' = $2`,
+        [sessionId, to]
+      )
+    ).rows;
+
+  it("never stales an external agent's run, nor its session, while a check whose AI judge could not run holds it; a failed check goes stale, its hold carried", async () => {
+    const { gateDated, gateFailed } = await trio();
+    const dated = await externalRunOn(gateDated);
+    const failedCheck = await externalRunOn(gateFailed);
+    await handlePlaybookRunReaper();
+    expect(await statusOf("playbook_runs", dated)).toBe("running");
+    expect(await statusOf("focus_sessions", gateDated)).toBe("paused");
+    expect(await statusOf("playbook_runs", failedCheck)).toBe("stale");
+    expect(await statusOf("focus_sessions", gateFailed)).toBe("stale");
+    // paused → stale carries the hold it had: the check's, never "went quiet".
+    const staled = await moveInto(gateFailed, "stale");
+    expect(staled).toHaveLength(1);
+    expect(staled[0]!.transition.hold).toMatchObject({ ref: "check:review" });
+    expect(await moveInto(gateDated, "stale")).toHaveLength(0);
   });
 });

@@ -106,10 +106,6 @@ export async function expirePendingCreatesOfLandedRecord(
     set: {
       ...endedByNoPersonSet(),
       updatedAt: new Date(),
-      data: sql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(
-        'expiredBy', 'record_landed',
-        'supersededByEntityId', ${input.entityId}::text,
-        'supersededByProposalId', ${input.landedByProposalId ?? null}::text)`,
     },
     // Re-checked at write (`from`): a copy decided between the read and here
     // keeps its decision.

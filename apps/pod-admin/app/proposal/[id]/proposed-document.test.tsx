@@ -1264,6 +1264,17 @@ describe("a decided request whose change landed: the object itself, live", () =>
     expect(html).not.toContain("boom");
   });
 
+  it("the live document's one door is the decided line's, never a 'What it made' row too", () => {
+    // A create read before its id was the target: the landed row is not the
+    // target, yet it is the document drawn live (wave 7 slice 3).
+    state.proposal = { ...decidedCreate("approved"), targetId: null };
+    state.document = liveDocument("markdown", "# Note\n\nBody as it is now.");
+    const html = render();
+    expect(html).toContain("data-live-object");
+    expect(html).not.toContain("data-made-object");
+    expect(html.match(/data-outcome-open=/g)).toHaveLength(1);
+  });
+
   it("rejected: unchanged, the request as it was asked, nothing live", () => {
     state.proposal = { ...decidedCreate("rejected"), landed: [] };
     state.document = liveDocument("markdown", "# Note\n\nBody as it is now.");

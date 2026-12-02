@@ -60,6 +60,8 @@ import {
   suitesPassed,
   summary,
   withSiblingPinReaders,
+  movedPins,
+  namesSibling,
   // @ts-expect-error — plain ESM script, no declarations
 } from "./ci-changes.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -907,8 +909,116 @@ describe("ci-changes: a sibling pin bump runs the tests that read the sibling", 
     const src = readFileSync(join(REPO, "scripts/ci-changes.mjs"), "utf8");
     const body = src.slice(src.indexOf("function tierOfCheckout("));
     expect(body.slice(0, body.indexOf("\n}\n"))).toMatch(
-      /selectTier\(\s*withSiblingPinReaders\(files, \{ root, codeFiles: g\.imports\.files \}\)/
+      /selectTier\(\s*withSiblingPinReaders\(files, \{\s*root,\s*codeFiles: g\.imports\.files,\s*sides,\s*\}\)/
     );
+  });
+
+  // The pins file before and after a bump of ONE sibling (the real file is
+  // the after side; the before side has that sibling's ref moved).
+  const realPins = readFileSync(join(REPO, "sibling-pins.json"), "utf8");
+  const bumped = (dir: string) => {
+    const m = JSON.parse(realPins);
+    for (const r of m.repos) if (r.dir === dir) r.ref = "f".repeat(40);
+    return JSON.stringify(m);
+  };
+  const bumpOf = (dir: string) =>
+    withSiblingPinReaders(["sibling-pins.json"], {
+      root: REPO,
+      codeFiles: graph.imports.files,
+      sides: (f: string) =>
+        f === "sibling-pins.json" ? [bumped(dir), realPins] : [null, null],
+    });
+  // An app-bases reader that names the sibling only as a path segment
+  // ("../../../../../synap-app/packages/…"): the quoted-name match of
+  // 12 Nov did not see it.
+  const APP_PATH_READER =
+    "packages/api/src/services/discover/space-brief.templates.test.ts";
+
+  it("a bump of ONE sibling selects its readers and not the other sibling's", () => {
+    const app = pr(bumpOf("synap-app"));
+    expect(app.scope).toBe("selected");
+    expect(tests(app)).toContain(APP_PATH_READER);
+    expect(tests(app)).not.toContain(CP_READERS[0]);
+    const cp = pr(bumpOf("synap-control-plane-api"));
+    expect(cp.scope).toBe("selected");
+    expect(tests(cp)).toEqual(expect.arrayContaining(CP_READERS));
+    expect(tests(cp)).not.toContain(APP_PATH_READER);
+  });
+
+  it("movedPins: changed, added and removed rows move; a side it cannot read stands for every pin", () => {
+    const pins = (rows: Array<[string, string, string]>) =>
+      JSON.stringify({
+        repos: rows.map(([dir, repo, ref]) => ({ dir, repo, ref })),
+      });
+    const CP: [string, string] = [
+      "synap-control-plane-api",
+      "Synap-core/control-plane-api",
+    ];
+    const APP: [string, string] = ["synap-app", "Synap-core/app-bases"];
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    expect(
+      movedPins(
+        [
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+          pins([
+            [...CP, a],
+            [...APP, b],
+          ]),
+        ],
+        REPO
+      )
+    ).toEqual(["synap-app"]);
+    expect(
+      movedPins(
+        [
+          pins([[...CP, a]]),
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+        ],
+        REPO
+      )
+    ).toEqual(["synap-app"]);
+    expect(
+      movedPins(
+        [
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+          pins([[...CP, a]]),
+        ],
+        REPO
+      )
+    ).toEqual(["synap-app"]);
+    expect(movedPins([null, pins([[...APP, a]])], REPO)).toEqual(["synap-app"]);
+    const every = [
+      ...new Map(
+        JSON.parse(realPins).repos.map((r: { dir: string }) => [r.dir, 1])
+      ).keys(),
+    ];
+    expect(movedPins([null, null], REPO).sort()).toEqual(every.sort());
+    expect(movedPins(["{", pins([[...APP, a]])], REPO).sort()).toEqual(
+      every.sort()
+    );
+  });
+
+  it("namesSibling sees a quoted name and a path segment, not a longer name or a bare word", () => {
+    for (const t of [
+      'siblingCheckout("synap-app")',
+      'join(ROOT, "synap-app")',
+      '"../../../../../synap-app/packages/x.ts"',
+      "`${root}/synap-app/x`",
+      "'synap-app'",
+    ])
+      expect(namesSibling(t, "synap-app"), t).toBe(true);
+    for (const t of ['"synap-app-ids-reserved"', "synap-app", '"my-synap-app"'])
+      expect(namesSibling(t, "synap-app"), t).toBe(false);
   });
 
   it("without the pins file in the change, nothing is added", () => {
@@ -1669,6 +1779,33 @@ describe("ci-changes: holds never read as passed", () => {
     ).toBe(true);
   });
 
+  it("control-plane-api parity looks at every pull request with code, nothing else", () => {
+    // Which files its tests read is derived in the job (scripts/ci/cp-parity.mjs).
+    expect(pr(["packages/api/src/x.ts"]).cpParity, "api source").toBe(true);
+    expect(
+      pr(["packages/api/src/x.ts"], { draft: true }).cpParity,
+      "a draft"
+    ).toBe(true);
+    expect(pr(null).cpParity, "unknown files").toBe(true);
+    expect(pr(["docs/DEVELOPER.md"]).cpParity, "docs only").toBe(false);
+    expect(
+      pr(["packages/api/src/x.ts"], { headRef: "negctl/x" }).cpParity,
+      "negctl"
+    ).toBe(false);
+    for (const event of ["push", "merge_group", "workflow_dispatch"])
+      expect(
+        decide({
+          event,
+          headRef: "",
+          draft: false,
+          files: ["packages/api/src/x.ts"],
+          siblingTests: none,
+          tier,
+        }).cpParity,
+        event
+      ).toBe(false);
+  });
+
   it("the decision reaches the job outputs and the run's summary (the script's own files)", () => {
     const run = (draft: string) => {
       const dir = mkdtempSync(join(tmpdir(), "ci-changes-"));
@@ -1812,10 +1949,18 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     // Every step after the pass does work: each one is gated.
     const after = j!.steps.slice(i + 1);
     expect(after.length, name).toBeGreaterThan(0);
-    for (const s of after)
-      expect(s, `${name}: ${s.split("\n")[0]}`).toMatch(
-        /\n\s+if: \$\{\{ .*env\.RUN_WORK == 'true'.* \}\}\n/
+    // "Dependent repos typecheck" has two halves: RUN_WORK (the typecheck)
+    // and CP_WORK (control-plane-api parity, scripts/ci/cp-parity.mjs); a
+    // step gated on CP_WORK alone must be one of the parity steps.
+    for (const s of after) {
+      const head = s.split("\n")[0];
+      const cpStep = /Control plane parity|control-plane-api/.test(head);
+      expect(s, `${name}: ${head}`).toMatch(
+        cpStep
+          ? /\n\s+if: \$\{\{ .*env\.CP_WORK == 'true'.* \}\}\n/
+          : /\n\s+if: \$\{\{ .*env\.RUN_WORK == 'true'.* \}\}\n/
       );
+    }
   });
 
   it("the shards and the judge read the same selection and shard count", () => {
@@ -1933,6 +2078,58 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(changes?.block).toContain(
       "dependents: ${{ steps.decide.outputs.dependents }}"
     );
+    expect(changes?.block).toContain(
+      "cp_parity: ${{ steps.decide.outputs.cp_parity }}"
+    );
+  });
+
+  it("the Dependent repos job runs control-plane-api's parity tests on a PR, head vs base", () => {
+    const job = jobs.find((j) => j.name === "Dependent repos typecheck")!;
+    expect(job.env).toContain(
+      "CP_WORK: ${{ github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.cp_parity != 'false') }}"
+    );
+    const step = (name: string) => {
+      const s = job.steps.find(
+        (x) => x.startsWith(`name: ${name}`) || x.startsWith(`name: "${name}`)
+      );
+      expect(s, name).toBeDefined();
+      return s!;
+    };
+    // The Companion parser hands a control-plane-api branch to its checkout.
+    expect(step("Companion refs")).toContain(
+      'synap-control-plane-api) echo "cp=$r"'
+    );
+    expect(step("Mint control-plane-api read token")).toMatch(
+      /repositories: control-plane-api\n\s+permission-contents: read/
+    );
+    expect(step("Checkout control-plane-api")).toContain(
+      "ref: ${{ steps.companions.outputs.cp }}"
+    );
+    expect(step("Control plane parity: which")).toContain(
+      "cp-parity.mjs affected --cp .cp-parity-checkout"
+    );
+    const runs = step("Control plane parity: run the tests");
+    expect(runs).toContain('--backend "$ROOT/backend-head"');
+    expect(runs).toContain('--backend "$ROOT/backend-base"');
+    // Nothing installs or runs unless a test reads what the PR changed.
+    for (const name of [
+      "Control plane parity: Node 20",
+      "Control plane parity: pnpm store path",
+      "Control plane parity: pnpm store cache",
+      "Control plane parity: run the tests",
+      "Control plane parity: Verdict",
+    ])
+      expect(step(name), name).toContain(
+        "steps.cp-affected.outputs.affected == 'true'"
+      );
+    const v = step("Control plane parity: Verdict");
+    expect(v).toContain("cp-parity.mjs verdict");
+    expect(v).not.toContain("continue-on-error");
+    // A red typecheck never hides it.
+    for (const s of job.steps.filter((x) =>
+      /Control plane parity|control-plane-api/.test(x.split("\n")[0])
+    ))
+      expect(s, s.split("\n")[0]).toContain("!cancelled()");
   });
 
   it("the Dependent repos job fails on what the change breaks, at a companion when named", () => {

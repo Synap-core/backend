@@ -43,8 +43,8 @@ import {
   startOrchestratorInputSchema,
 } from "../services/focus-sessions/start-orchestrator.js";
 import {
-  sessionCriteriaSchema,
   sessionEvidenceSchema,
+  storedSessionCriteriaSchema,
 } from "../schemas/session-criteria.js";
 import { playbookStagesSchema } from "../schemas/playbook-stage.js";
 import {
@@ -2284,8 +2284,11 @@ export const focusSessionsRouter = router({
         trackId: z.string().uuid().nullable().optional(),
         /** The step key the track pinned. Absent ⇒ the track's current stage. */
         trackStage: z.string().min(1).max(120).nullable().optional(),
-        /** WHOLESALE replace of the session's binary acceptance criteria. */
-        criteria: sessionCriteriaSchema.optional(),
+        /**
+         * WHOLESALE replace of the session's binary acceptance criteria: the
+         * whole list, its playbook's and its own.
+         */
+        criteria: storedSessionCriteriaSchema.optional(),
         /**
          * WHOLESALE replace of the session's OWN phases (`focus_sessions.
          * stages`, migration 0270 — the session's snapshot, not the playbook's

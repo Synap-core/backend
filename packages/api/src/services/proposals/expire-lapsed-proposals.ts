@@ -496,8 +496,9 @@ export async function expireLapsedProposals(
 
   // Stage gates of a session that already ENDED: their approval can only fail
   // (the session's end expires its gates since 9 Nov; these were left before
-  // that, or by a race). Expired here by the same door, stamped
-  // `expiredBy: "session_ended"`. Same failure rule as the scans above.
+  // that, or by a race). Expired here by the same door, ended
+  // `session_ended` on the one stamp (`data.ended`). Same failure rule as the
+  // scans above.
   let orphanedGates: string[] = [];
   try {
     orphanedGates = await expireOrphanedStageGates(db);

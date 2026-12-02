@@ -31,6 +31,12 @@ export const frameReadInput = z.object({
   params: z.record(z.string(), z.unknown()).optional(),
   /** The host's lens: the space the frame draws in (a cell's read runs there). */
   workspaceId: z.string().uuid().nullable().optional(),
+  /**
+   * The host's project lens (a cell or a draft on a project, frame contract
+   * 7): a space op (`CELL_BRIDGE_PROJECT_SPACE_OPS`) reads in every space of
+   * the project the caller reads, answered per space. A page ignores it.
+   */
+  projectId: z.string().uuid().nullable().optional(),
 });
 
 const TRPC_CODE = {

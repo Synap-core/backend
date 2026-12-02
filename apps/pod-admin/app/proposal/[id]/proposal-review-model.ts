@@ -46,6 +46,7 @@ import { GOVERNANCE_REASON_RULE_REACH } from "@synap-core/types/trust-ladder";
 import { needsYouRisk } from "@synap-core/types/needs-you";
 import { isDestructiveAction } from "@synap/governance-policy";
 import { proposalPageT } from "./copy";
+import { isApplied } from "./document-layer-model";
 
 /** The change a header badge draws: one glyph per shape of change. */
 export type ChangeBadgeShape =
@@ -253,4 +254,28 @@ export function landedOnlySubject(
   // state the pod measured. An unmeasured mark ("Not checked") says nothing.
   if (only.step?.act || only.step?.measured) return null;
   return only;
+}
+
+/**
+ * The entity an approved request landed on, drawn live in its place (founder,
+ * 1 Dec 2026: "after we validate, this page should transform into the entity
+ * itself"): the ONE object the pod's landed read names, when it is an entity
+ * (a create, an update, a status move). Only from the landed read, never from
+ * the target: a removal lands nothing, so nothing is drawn. Null while it has
+ * not applied, or when it landed several objects or another kind (they stay
+ * "What it made" rows).
+ */
+export function landedEntityOf(
+  status: string,
+  landed: readonly LandedInput[] | undefined
+): { id: string; profileSlug: string | null; name: string | null } | null {
+  if (!isApplied(status)) return null;
+  if (landed?.length !== 1) return null;
+  const only = landed[0]!;
+  if (only.kind !== "entity") return null;
+  return {
+    id: only.id,
+    profileSlug: only.profileSlug?.trim() || null,
+    name: only.name?.trim() || null,
+  };
 }

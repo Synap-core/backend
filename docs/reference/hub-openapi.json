@@ -1695,6 +1695,22 @@
         },
         "required": ["id", "profileSlug", "type", "properties", "userId"]
       },
+      "EntityDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Entity" },
+          {
+            "type": "object",
+            "properties": {
+              "facets": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/EntityFacetRow" },
+                "description": "Each role facet the entity wears that the caller may see, with its overlay values (e.g. a lead's `leadStage`). Empty when it wears none."
+              }
+            },
+            "required": ["facets"]
+          }
+        ]
+      },
       "CreateEntityResponse": {
         "type": "object",
         "properties": {
@@ -3109,6 +3125,20 @@
           "lifetimeHours": {
             "type": ["number", "null"],
             "description": "Hours this proposal stays answerable once its context is gone. `null` for every class that never expires; only `ephemeral` has one."
+          },
+          "package": {
+            "type": "string",
+            "enum": [
+              "questions",
+              "access",
+              "releases",
+              "how-things-work",
+              "data-changes",
+              "hand-offs",
+              "knowledge",
+              "bookkeeping"
+            ],
+            "description": "Review package this row files under: the one derivation the `package` list filter reads (`reviewPackageOfRow`)."
           },
           "setup": { "$ref": "#/components/schemas/ProposalSetup" },
           "fate": { "$ref": "#/components/schemas/ProposalFate" },
@@ -11615,7 +11645,7 @@
       "get": {
         "tags": ["Entities"],
         "summary": "Fetch a single entity",
-        "description": "Returns the entity row by ID. Verifies workspace access on shared pods.",
+        "description": "Returns the entity row by ID, with the role facets it wears and their overlay values (`facets`). Verifies workspace access on shared pods.",
         "parameters": [
           {
             "schema": {
@@ -11636,10 +11666,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Canonical entity wire record",
+            "description": "Canonical entity wire record, with its role facets (`facets`)",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Entity" }
+                "schema": { "$ref": "#/components/schemas/EntityDetail" }
               }
             }
           },
@@ -50149,7 +50179,7 @@
                       "required": ["key", "statement", "check"],
                       "additionalProperties": false
                     },
-                    "maxItems": 12
+                    "maxItems": 24
                   },
                   "followPlaybookId": {
                     "type": ["string", "null"],
@@ -54910,7 +54940,7 @@
       "get": {
         "tags": ["Surfaces"],
         "summary": "What a frame anchored to an object is about, and its brand",
-        "description": "The context a host hands a frame (frame contract v3, `window.synap.context()`): the anchor, its space, project and goal, and the project's brand as `--synap-*` CSS to write after the host's tokens. `brand` is null when the anchor has no project or its project no brand. 404 when the caller cannot read the anchor; a failed read is a 5xx, never an empty context.",
+        "description": "The context a host hands a frame (frame contract v3, `window.synap.context()`): the anchor, its space, project and goal, and the project's brand as `--synap-*` CSS to write after the host's tokens. `brand` is null when the anchor has no project or its project no brand. `workspaceIds` names every space the frame draws: a project's home space and the spaces it uses that the caller sees, else the anchor's one space. 404 when the caller cannot read the anchor; a failed read is a 5xx, never an empty context.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -54990,7 +55020,11 @@
                       "required": ["id", "hash", "css"]
                     },
                     "locale": { "type": "string" },
-                    "theme": { "type": "string", "enum": ["light", "dark"] }
+                    "theme": { "type": "string", "enum": ["light", "dark"] },
+                    "workspaceIds": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
                   },
                   "required": [
                     "anchor",
@@ -55000,7 +55034,8 @@
                     "filters",
                     "brand",
                     "locale",
-                    "theme"
+                    "theme",
+                    "workspaceIds"
                   ]
                 }
               }
@@ -55734,7 +55769,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -55779,7 +55814,8 @@
                   "workspaceId": {
                     "type": ["string", "null"],
                     "format": "uuid"
-                  }
+                  },
+                  "projectId": { "type": ["string", "null"], "format": "uuid" }
                 },
                 "required": ["surface", "op"]
               }
