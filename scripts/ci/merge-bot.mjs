@@ -1187,7 +1187,7 @@ export async function runBot({
       botToken,
       dryRun,
       log,
-      windows: [mainRedWindow(mainRuns, { now }), fixWindow].filter(Boolean),
+      windows: [mainRedWindow(mainRuns, { now })].filter(Boolean),
       out,
     });
   }
