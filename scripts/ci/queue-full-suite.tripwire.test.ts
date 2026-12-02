@@ -195,7 +195,8 @@ const SHAPES: (string[] | null)[] = [
   ["packages/database/migrations/0400_x.sql"],
   ["deploy/Dockerfile"],
   ["pnpm-lock.yaml"],
-  ["packages/types/src/x.ts", "docs/DEVELOPER.md"],
+  ["packages/types/src/x.ts", "docs/guides/queue-fixture.md"],
+  ["docs/guides/queue-fixture.md"],
   [],
   null,
 ];
@@ -334,7 +335,16 @@ describe("the merge queue runs every test step a push to main runs", () => {
         e.reuse?.testedTree === e.reuse?.queueTree &&
         REUSABLE_SCOPES.includes(e.reuse?.testedScope);
       expect(e.d.reuse === true, "reuse only on a FULL-tier run").toBe(reused);
-      if (docsOnly || reused) return;
+      if (docsOnly) {
+        // The docs exception, and only it: no suite, the Release gate runs.
+        expect([e.d.gate, e.d.suites, e.d.scope]).toEqual([
+          true,
+          false,
+          "none",
+        ]);
+        return;
+      }
+      if (reused) return;
       for (const s of pushSet)
         for (const a of failing(s, e.d))
           expect(
