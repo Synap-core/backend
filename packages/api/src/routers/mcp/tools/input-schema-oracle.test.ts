@@ -76,6 +76,11 @@ const ACCEPTED: Record<string, string> = {
   "synap_run_playbook.properties.suspendedIntent.maxLength": ALIAS_INTENT_MAX,
   "synap_start_session.properties.params.additionalProperties": VACUOUS_OPEN,
   "synap_update_session.properties.params.additionalProperties": VACUOUS_OPEN,
+  // backend#1484 (main, after this fixture was frozen): update's criteria
+  // replace the WHOLE stored list, the playbook's criteria and the session's
+  // own, so its cap is MAX_STORED_SESSION_CRITERIA (24), not 12.
+  "synap_update_session.properties.criteria.maxItems":
+    "the stored-list cap of backend#1484: playbook criteria plus the session's own (24)",
   "synap_set_track_params.properties.params.additionalProperties": VACUOUS_OPEN,
   "synap_create_playbook.properties.expectedOutputs.items.additionalProperties":
     VACUOUS_OPEN,

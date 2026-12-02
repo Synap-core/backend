@@ -165,7 +165,7 @@ describe("the registry agrees with the repo", () => {
 
   it("names a mirror whose output file is missing", () => {
     expect(
-      registryProblems(SIBLINGS, PINS, { exists: () => false }).join()
+      registryProblems(CP_ONLY, PINS, { exists: () => false }).join()
     ).toContain("does not exist");
   });
 
