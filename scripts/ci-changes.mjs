@@ -32,27 +32,36 @@
  * summary; it is never skipped by its `if:` (GitHub counts a skipped job as a
  * passed required check, #441).
  *
- * ── THE MERGE QUEUE (founder, 2026-10-28: "light queue run", #428; every
- * tripwire since 2026-11-12, plan b5820982 §1) ────────────────────────────────
- * A queue entry re-checks what can break when PRs combine — the Release gate
- * (install, lint, typecheck, build, migrate, boot; the image per
- * IMAGE_INPUTS) and EVERY TRIPWIRE (the tier of an empty change: affected.mjs
- * selectTier([]), planned like a PR selection) — and takes the rest of the
- * Full suite + API e2e from the PR's OWN run, but only when that run really
- * ran them: both checks concluded `success` on the PR's head commit (since
- * 2026-10-29 that run checked the PR's tier, not everything: main's
- * post-merge run checks everything, and only an all-green one reaches a pod).
- * Why the tripwires: two PRs each green alone broke main together four times
- * on a tripwire (uuid-one-check, grant-door-classification,
- * presence-approve-doors x2) while the queue re-ran only the Release gate. The
- * one tripwire shard (~7 min) runs beside the Release gate (~10 min).
- * A skipped or neutral conclusion, a failure, a missing check or any API
- * error falls through to the tier of what the entry changes on top of the
- * main it will land on (`git diff <merge_group.base_sha>...<merge_group.
- * head_sha>`: the PR plus any entry ahead of it), on the combined tree.
+ * ── THE MERGE QUEUE: THE FULL SUITE ON THE COMBINED TREE (founder, 2026-12-02,
+ * option A of lane M2's options document 0478d70c; finding 5d17588f) ────────
+ * A queue entry checks the tree it will land: the Release gate (install,
+ * lint, typecheck, build, migrate, boot; the image per IMAGE_INPUTS) and the
+ * WHOLE Full suite, every test file, on the combined tree (the PR plus every
+ * entry ahead of it, on the main it lands on). Planned like a PR's full
+ * tier, by measured cost, in up to QUEUE_MAX_SHARDS shards (a COMMITTED_PLAN
+ * change keeps the committed 4-shard plan: a cost-sized plan cannot vouch for
+ * it). API e2e is taken from the PR's OWN run when that run's API e2e AND
+ * Full suite both concluded `success` on the PR's head (the approved option
+ * keeps it); otherwise it runs too. A docs-only entry (its whole diff from
+ * the base, entries ahead included) runs no suite: no test reads a docs-only
+ * path (the guard in ci-changes.tripwire.test.ts).
+ * Why: until 2 Dec 2026 a light entry re-ran only every tripwire and took the
+ * rest of the Full suite from its PR's own run, a SELECTED tier against an
+ * older main. #1466 and #1460, each green alone, broke main together on a
+ * normal test (145 red minutes, 30 Nov); the queue could not see it. Since
+ * then nothing a push to main runs can be skipped by a queue entry, except
+ * the image jobs (IMAGE_INPUTS) and API e2e as above
+ * (scripts/ci/queue-full-suite.tripwire.test.ts derives both from ci.yml).
+ * Cost (measured 2 Dec on PR runs of the full tier in 8 shards): the verdict
+ * 22-25 min after Preflight; 12 shards bring it to ~17 min (inferred). The
+ * queue builds 6 entries at once (ruleset ALLGREEN: one run per entry), so
+ * ~19 merges an hour against a busiest hour of 11. Runner minutes are free
+ * (public repo); concurrency is the limit.
+ * (Before: "light queue run", #428, 28 Oct; every tripwire since 12 Nov, plan
+ * b5820982 §1, decision 51d42f97, superseded by this.)
  *
  * RED AT BASE (Chromium CQ's rule: a failure is the change's when it fails
- * with it, fails on retry, and passes without it). A light entry's selection
+ * with it, fails on retry, and passes without it). A queue entry's selection
  * carries `redAtBase`: the test files main's latest FINISHED push run named
  * as new failures (its Full suite log, culprit-finder.mjs failingFiles; the
  * run merge-bot.mjs finishedMainRuns calls main's state, so the queue and the
@@ -76,11 +85,14 @@
  * whose tree equals the tree of the commit tested by the PR run on which ALL
  * 5 required checks (4 until 2026-11-09) concluded `success` (one run; skipped, neutral or missing
  * is not success) re-runs nothing: the required checks skip, which GitHub
- * reports as passed, and the step summary names the reused run. That run's
- * Full suite already judged every tripwire on this exact tree (or, for a
- * docs-only PR, judged that none needed to run), so re-running them would
- * re-ask the question it answered. Anything else
- * falls through to the light queue run above, then to the tier. What it
+ * reports as passed, and the step summary names the reused run. Since
+ * 2026-12-02 only a run whose own tier was the FULL suite (or, for a
+ * docs-only PR, no suite) vouches for the entry: "What changed" names it in a
+ * second step (`Tested scope <scope>`, TESTED_SCOPE_STEP), and a run that
+ * ran a selection, or names no scope, re-runs the whole Full suite in the
+ * queue. That run's Full suite already judged every test file on this exact
+ * tree, so re-running it would re-ask the question it answered. Anything else
+ * falls through to the full queue run above. What it
  * does not re-check: the sibling repos (control-plane-api, app-bases) at
  * main may have moved since; Preflight re-reads the one cross-repo red we
  * measured (door-tool-names) on every queue run.
@@ -88,7 +100,8 @@
  * (A log-only "semantic overlap" measure ran here from 31 Oct to 12 Nov,
  * plan d679e92c C1(a). Its answer, from 292 light entries: a median 1,752 of
  * ~3,785 test files overlap, so selecting the overlap would re-run nearly the
- * PR tier; it was deleted for the every-tripwire run above.)
+ * PR tier; it was deleted for the every-tripwire run, itself replaced by the
+ * full queue run above.)
  *
  * ── OUTPUTS (GITHUB_OUTPUT) ──────────────────────────────────────────────────
  *   gate          Release gate runs           false: negctl branch, docs-only
@@ -99,19 +112,20 @@
  *                                             docs-only, a same-tree queue
  *                                             entry
  *   scope         what the shards run: "full" | "selected" | "none"
- *   shards        the shard matrix, JSON (`[1,2,3,4]`; scope=selected: 1 to
- *                 SELECTION_MAX_SHARDS, sized from the selection's measured
- *                 cost, scripts/test-ratchet-shards.mjs planSelection)
+ *   shards        the shard matrix, JSON (`[1,2,3,4]`; a planned tier: 1 to
+ *                 SELECTION_MAX_SHARDS, QUEUE_MAX_SHARDS for a queue entry,
+ *                 sized from the measured cost, scripts/test-ratchet-shards.mjs
+ *                 planSelection)
  *   shard_count   the number of shards (the job name's "k/N")
- *   selected      scope=selected: how many test files run
+ *   selected      a planned tier: how many test files run
  *   The selection itself (which files, in which shard, under which report id)
  *   is written to SELECTION_OUT (default coverage/selection.json); ci.yml
  *   uploads it, and the shards and the judge read that one file
- *   (test-ratchet.mjs --select=). A light queue entry's adds `redAtBase`
+ *   (test-ratchet.mjs --select=). A queue entry's adds `redAtBase`
  *   (header, "RED AT BASE").
  *   e2e           API e2e runs (the API surface changed, or everything runs)
  *   reuse         a queue entry re-runs nothing (same tree as its PR's
- *                 all-green run)
+ *                 all-green run of the full tier)
  *   negctl        a negctl/* branch           true: run "Targeted tests" only
  *   negctl_tests  the test files a negctl runs (space-separated, repo-relative)
  *   hold          why a required check reports RED instead of being skipped:
@@ -350,8 +364,21 @@ export function queuePrNumber(queueHeadRef) {
   return m ? Number(m[1]) : null;
 }
 
-/** The suites a light queue entry takes from the PR's own run (#428). */
+/**
+ * The checks that must have passed on the PR's own run for a queue entry to
+ * take API e2e from it (#428; since 2026-12-02 the entry runs the Full suite
+ * itself either way, header "THE MERGE QUEUE").
+ */
 export const QUEUE_TRUSTED_CHECKS = ["Full suite", "API e2e"];
+
+/**
+ * The most shards a queue entry's full suite uses (SELECTION_MAX_SHARDS, 8,
+ * for a PR). Measured 2 Dec 2026: a PR's full tier in 8 shards gave its
+ * verdict 22-25 min after Preflight (per-shard setup ~4 min, ~110 min of
+ * test work); 12 shards bring it to ~17 min (inferred), so 6 entries built
+ * at once merge ~19 an hour, above the busiest hour seen (11).
+ */
+export const QUEUE_MAX_SHARDS = 12;
 
 /**
  * The check run that decides `name` on a commit: the newest one (highest id),
@@ -398,6 +425,16 @@ export const QUEUE_REUSE_CHECKS = [
 /** The "What changed" step that names the commit a run tested. */
 export const TESTED_STEP = /^Tested commit ([0-9a-f]{40})$/;
 
+/** The "What changed" step that names the tier a run's Full suite ran. */
+export const TESTED_SCOPE_STEP = /^Tested scope (full|selected|none)$/;
+
+/**
+ * The tiers whose all-green run vouches for a same-tree queue entry: the
+ * full suite ran on that tree, or (docs only) no test reads what changed.
+ * A selection does not: the queue runs every test file (header, "SAME TREE").
+ */
+export const REUSABLE_SCOPES = ["full", "none"];
+
 /** The workflow run id of a check run (`/actions/runs/<id>/` in details_url), or null. */
 export function runIdOf(checkRun) {
   const id = /\/actions\/runs\/(\d+)\//.exec(checkRun?.details_url ?? "")?.[1];
@@ -430,10 +467,13 @@ export function reusableRun(checkRuns) {
  * The decision for one run. Pure: `files` is the changed path list, or null
  * when it could not be read (then everything runs).
  * `siblingTests(path)` lists test files beside a changed source file.
- * `tier(files)` is scripts/ci/affected.mjs selectTier over this checkout's
- * graph, or null when the graph could not be read (then the full suite runs).
+ * `tier(files, { queue })` is scripts/ci/affected.mjs selectTier over this
+ * checkout's graph, planned (withPlan; `queue: true` = queueFull, planned in
+ * up to QUEUE_MAX_SHARDS), or null when the graph could not be read (then the
+ * full suite runs).
  * `queue` is a merge-queue entry's evidence ({ pr, headSha, suitesPassed,
- * reuse: { runId, testedCommit, testedTree, queueTree } | null }), or null.
+ * reuse: { runId, testedCommit, testedScope, testedTree, queueTree } |
+ * null }), or null.
  */
 // Bases a pull request may land on through the ruleset. Any other base is a
 // stack: nothing checks it before it reaches main as one big PR (#372).
@@ -479,12 +519,13 @@ export function decide({
     reuse?.runId &&
     typeof reuse.testedTree === "string" &&
     /^[0-9a-f]{40}$/.test(reuse.testedTree) &&
-    reuse.testedTree === reuse.queueTree
+    reuse.testedTree === reuse.queueTree &&
+    REUSABLE_SCOPES.includes(reuse.testedScope)
   )
     return {
       ...nothing,
       reuse: true,
-      reason: `merge queue: tree ${reuse.testedTree.slice(0, 9)} is the tree #${queue.pr}'s run ${reuse.runId} tested (commit ${String(reuse.testedCommit).slice(0, 9)}), where all ${QUEUE_REUSE_CHECKS.length} required checks passed, the tripwires included; nothing re-runs`,
+      reason: `merge queue: tree ${reuse.testedTree.slice(0, 9)} is the tree #${queue.pr}'s run ${reuse.runId} tested (commit ${String(reuse.testedCommit).slice(0, 9)}, ${reuse.testedScope === "full" ? "the full suite" : "no suite: docs only"}), where all ${QUEUE_REUSE_CHECKS.length} required checks passed; nothing re-runs`,
     };
   if (event !== "pull_request" && event !== "merge_group")
     return { ...all, reason: `${event}: every check runs (tier 2: main)` };
@@ -525,64 +566,55 @@ export function decide({
     why: t.why,
   });
 
-  // The light queue run (#428; every tripwire since 2026-11-12, header "THE
-  // MERGE QUEUE"): the PR's own Full suite and API e2e passed, so the entry
-  // re-checks the Release gate and every tripwire on the combined tree (the
-  // tier of an empty change). API e2e passes through its "Not affected" step,
-  // which names this reason. Docs only still runs no suite; an unreadable
-  // graph runs the full suite (fail-safe).
-  if (event === "merge_group" && queue?.suitesPassed === true) {
+  // THE MERGE QUEUE (header; founder 2026-12-02, option A): every entry runs
+  // the Release gate and the FULL suite on the combined tree, planned by cost
+  // in up to QUEUE_MAX_SHARDS shards (`tier(files, { queue: true })`); a
+  // COMMITTED_PLAN change keeps the committed 4-shard plan. A tier function
+  // that answers anything but the full tier (or no graph) runs the committed
+  // 4-shard full suite: never a selection. API e2e is taken from the PR's own
+  // run only when its Full suite and API e2e both passed (`suitesPassed`); it
+  // passes through its "Not affected" step, which names this reason. Docs only
+  // runs no suite (the whole diff from the base, entries ahead included).
+  if (event === "merge_group") {
+    const taken = queue?.suitesPassed === true;
+    const planned = docsOnly
+      ? null
+      : (tier?.(
+          files.filter((f) => !isDocsOnly(f)),
+          { queue: true }
+        ) ?? null);
     const t = docsOnly
       ? pick()
-      : ((tier && tier([])) ?? {
-          scope: "full",
-          tests: [],
-          e2e: false,
-          why: ["full suite: the dependency graph could not be read"],
-        });
+      : planned?.scope === "full"
+        ? planned
+        : {
+            scope: "full",
+            tests: [],
+            e2e: true,
+            why: [
+              planned
+                ? `full suite: the tier answered "${planned.scope}" for a queue entry, so the committed plan runs`
+                : "full suite: the dependency graph could not be read",
+            ],
+          };
+    const e2e = t.scope !== "none" && !taken;
     const suite =
       t.scope === "none"
         ? "no test suite (docs only)"
-        : t.scope === "full"
-          ? `the full suite [${t.why.join("; ")}]`
-          : `every tripwire (${t.tests.length} test file(s)${t.selection ? ` in ${t.selection.shards} shard(s)` : ""})`;
+        : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "the committed 4-shard plan"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
     return {
       ...all,
       image,
       imageWhy,
       ...tierFields(t),
-      e2e: false,
+      e2e,
       reason: [
-        `merge queue: #${queue.pr}'s own Full suite and API e2e passed on ${String(queue.headSha).slice(0, 9)}; this run re-checks the Release gate and ${suite} on the combined tree, and takes API e2e from that run`,
-        imageWhy,
-      ]
-        .filter(Boolean)
-        .join("; "),
-    };
-  }
-
-  // A queue entry whose PR run did not pass both: the Release gate and the
-  // FULL suite on the combined tree (rare: the PR's own suites were red,
-  // skipped or unreadable, so nothing vouches for a selection). Docs only
-  // still runs no suite.
-  if (event === "merge_group") {
-    const t = docsOnly
-      ? pick()
-      : {
-          scope: "full",
-          tests: [],
-          e2e: true,
-          why: [
-            "full suite: the PR's own Full suite and API e2e did not both pass, so the entry is checked whole",
-          ],
-        };
-    return {
-      ...all,
-      image,
-      imageWhy,
-      ...tierFields(t),
-      reason: [
-        `merge queue${queue?.pr ? ` (#${queue.pr})` : ""}: the Release gate, and ${tierText(t)} on the tree it will land`,
+        `merge queue${queue?.pr ? ` (#${queue.pr})` : ""}: the Release gate, and ${suite} on the combined tree it will land`,
+        t.scope === "none"
+          ? ""
+          : taken
+            ? `API e2e taken from #${queue.pr}'s own run, where its Full suite and API e2e passed on ${String(queue.headSha).slice(0, 9)}`
+            : "API e2e runs: the PR's own Full suite and API e2e did not both pass",
         imageWhy,
       ]
         .filter(Boolean)
@@ -903,16 +935,22 @@ async function reuseEvidence(get, checkRuns) {
   const queueSha = process.env.QUEUE_HEAD_SHA;
   if (!runId || !queueSha) return null;
   try {
-    const testedCommit = await testedCommitOf(get, runId);
+    const { testedCommit, testedScope } = await testedOf(get, runId);
     if (!testedCommit) {
       console.log(
         `merge queue: run ${runId} names no tested commit (it predates the "Tested commit" step); no reuse`
       );
       return null;
     }
+    if (!REUSABLE_SCOPES.includes(testedScope)) {
+      console.log(
+        `merge queue: run ${runId} ran ${testedScope ? `the ${testedScope} tier` : 'a tier it does not name (it predates the "Tested scope" step)'}, not the full suite; no reuse`
+      );
+      return null;
+    }
     const testedTree = (await get(`/git/commits/${testedCommit}`)).tree.sha;
     const queueTree = (await get(`/git/commits/${queueSha}`)).tree.sha;
-    return { runId, testedCommit, testedTree, queueTree };
+    return { runId, testedCommit, testedScope, testedTree, queueTree };
   } catch (err) {
     console.log(
       `merge queue: could not compare trees (${err.message}); no reuse`
@@ -921,15 +959,18 @@ async function reuseEvidence(get, checkRuns) {
   }
 }
 
-// The commit a workflow run tested (its "Tested commit <sha>" step), or null.
-async function testedCommitOf(get, runId) {
+// The commit a workflow run tested and the tier its Full suite ran (its
+// "Tested commit <sha>" and "Tested scope <scope>" steps), each null when
+// the run does not name it.
+async function testedOf(get, runId) {
   const jobs = (await get(`/actions/runs/${runId}/jobs?per_page=100`)).jobs;
-  return (
-    jobs
-      .find((j) => j.name === "What changed")
-      ?.steps?.map((st) => TESTED_STEP.exec(st.name)?.[1])
-      .find(Boolean) ?? null
-  );
+  const steps = jobs.find((j) => j.name === "What changed")?.steps ?? [];
+  const first = (re) =>
+    steps.map((st) => re.exec(st.name)?.[1]).find(Boolean) ?? null;
+  return {
+    testedCommit: first(TESTED_STEP),
+    testedScope: first(TESTED_SCOPE_STEP),
+  };
 }
 
 /**
@@ -990,9 +1031,9 @@ function baselineAt(sha) {
 // comes with its shard plan (scripts/test-ratchet-shards.mjs planSelection).
 // So does a PR's FULL tier (lead decision, 29 Oct): every test file, planned
 // by cost in up to 8 shards, judged with the full mode's floors (`full`).
-// A light merge-queue entry plans the tier of an empty change (every
-// tripwire). Main pushes and a queue entry's full fall-through never reach
-// this function: they keep the 4-shard plan.
+// A merge-queue entry (`{ queue: true }`) plans the FULL tier the same way
+// in up to QUEUE_MAX_SHARDS (queueFull). Main pushes never reach this
+// function: they keep the 4-shard plan.
 // This checkout's graph, read once ({ root, g, everyTest }); throws when it
 // cannot be read.
 let graphMemo = null;
@@ -1021,28 +1062,28 @@ function tierOfCheckout(baseSha, headSha) {
     const baseBaseline = baselineAt(baseSha);
     const sides = sidesOf(baseSha, headSha);
     const added = addedFiles(baseSha, headSha).filter((f) => TEST_FILE.test(f));
-    return (files) =>
-      withPlan(
-        selectTier(
-          withSiblingPinReaders(files, {
-            root,
-            codeFiles: g.imports.files,
-            sides,
-          }),
-          g,
-          {
-            baseBaseline,
-            collectionInert: collectionInert(files, sides),
-          }
-        ),
+    return (files, { queue = false } = {}) => {
+      const t = selectTier(
+        withSiblingPinReaders(files, {
+          root,
+          codeFiles: g.imports.files,
+          sides,
+        }),
+        g,
         {
-          everyTest,
-          suiteDirs: suites,
-          plan,
-          countByDir,
-          added,
+          baseBaseline,
+          collectionInert: collectionInert(files, sides),
         }
       );
+      return withPlan(queue ? queueFull(t) : t, {
+        everyTest,
+        suiteDirs: suites,
+        plan,
+        countByDir,
+        added,
+        ...(queue ? { maxShards: QUEUE_MAX_SHARDS } : {}),
+      });
+    };
   } catch (err) {
     console.log(`dependency graph unreadable (${err.message}): full suite`);
     return null;
@@ -1050,10 +1091,30 @@ function tierOfCheckout(baseSha, headSha) {
 }
 
 /**
+ * A merge-queue entry's tier (header, "THE MERGE QUEUE"): the full suite,
+ * whatever the change selected. A tier that is already full keeps its own
+ * why and `committedPlan` (a COMMITTED_PLAN change runs the committed
+ * 4-shard plan). Pure.
+ */
+export function queueFull(t) {
+  if (t.scope === "full") return t;
+  return {
+    scope: "full",
+    tests: [],
+    e2e: t.e2e,
+    committedPlan: false,
+    why: [
+      "full suite: a merge-queue entry runs every test file on the combined tree (option A, 2026-12-02)",
+    ],
+  };
+}
+
+/**
  * A PR tier with its shard plan: a selection plans its files; the full tier
  * plans `everyTest` (marked `full`: the judge adds the 2,000-file floor),
  * unless it is a COMMITTED_PLAN change. `ctx` = { everyTest, suiteDirs, plan,
- * countByDir, added (the test files the PR adds) }.
+ * countByDir, added (the test files the PR adds), maxShards (a queue entry:
+ * QUEUE_MAX_SHARDS; else planSelection's SELECTION_MAX_SHARDS) }.
  */
 export function withPlan(t, ctx) {
   if (t.scope !== "selected" && t.scope !== "full") return t;
@@ -1073,14 +1134,15 @@ export function withPlan(t, ctx) {
       countByDir: ctx.countByDir,
       full,
       added: ctx.added ?? [],
+      ...(ctx.maxShards ? { maxShards: ctx.maxShards } : {}),
     }),
   };
 }
 
 /**
  * The shard matrix of a decision: a selection's own count (a PR's selected or
- * full tier, a light queue entry's tripwires), else the committed plan's 4
- * (main, a queue entry's full fall-through, fail-safe).
+ * full tier, a queue entry's full tier), else the committed plan's 4 (main,
+ * a COMMITTED_PLAN change, no graph: fail-safe).
  */
 export function shardMatrix(d) {
   const n = d.selection ? d.selection.shards : 4;
@@ -1114,7 +1176,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // A selection reaches the shards and the judge as one file (ci.yml uploads
   // it); without it they fail, they never run something else.
   if (d.selection) {
-    if (event === "merge_group" && queue?.suitesPassed === true) {
+    if (event === "merge_group") {
       const base = await redAtBase(githubGet());
       d.selection.redAtBase = base?.files ?? [];
       console.log(

@@ -42,9 +42,12 @@ import { isTripwire } from "./tripwire-discovery.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { TEST_FILE as GRAPH_TEST_FILE } from "./ci/import-graph.mjs";
 import {
+  QUEUE_MAX_SHARDS,
   QUEUE_REUSE_CHECKS,
+  TESTED_SCOPE_STEP,
   TESTED_STEP,
   decide,
+  queueFull,
   isDocsOnly,
   isImageInput,
   queuePrNumber,
@@ -84,14 +87,18 @@ const shardPlan = loadShardPlan();
 const everyTest = (graph.imports.files as string[]).filter((f) =>
   TEST_FILE.test(f)
 );
-// The production wrapper (ci-changes.mjs withPlan), not a copy of it.
-const tier = (files: string[]) =>
-  withPlan(selectTier(files, graph), {
+// The production wrappers (ci-changes.mjs queueFull and withPlan), not a
+// copy of them; a queue entry asks with `{ queue: true }` (tierOfCheckout).
+const tier = (files: string[], { queue = false } = {}) => {
+  const t = selectTier(files, graph);
+  return withPlan(queue ? queueFull(t) : t, {
     everyTest,
     suiteDirs: SUITES,
     plan: shardPlan,
     countByDir,
+    ...(queue ? { maxShards: QUEUE_MAX_SHARDS } : {}),
   });
+};
 const pr = (files: string[] | null, extra = {}) =>
   decide({
     event: "pull_request",
@@ -210,7 +217,7 @@ describe("ci-changes: every check runs unless a narrow match says otherwise", ()
       ).toBe(true);
   });
 
-  it("a merge-queue entry follows the same rule, in the light run and in the tier", () => {
+  it("a merge-queue entry follows the same rule, whether or not its PR's suites passed", () => {
     const q = (files: string[] | null, suitesPassed: boolean) =>
       decide({
         event: "merge_group",
@@ -1187,17 +1194,16 @@ describe("ci-changes: the merge queue", () => {
       queue: { pr: 471, headSha: "bc328a622", suitesPassed, reuse },
     });
 
-  // The light queue run (#428; every tripwire since 2026-11-12, plan
-  // b5820982 §1): the PR's own Full suite and API e2e passed, so the entry
-  // re-checks the Release gate AND every tripwire on the combined tree; API
-  // e2e passes out loud ("Not affected", this reason).
-  it("the PR's own suites passed, main moved: the Release gate and EVERY tripwire, API e2e taken", () => {
-    // A change that reaches files beyond the tripwires: the entry still
-    // runs only the tripwires (the PR's run judged the rest).
+  // THE MERGE QUEUE (founder 2026-12-02, option A; header of ci-changes.mjs):
+  // every entry runs the Release gate and the FULL suite on the combined
+  // tree, planned by cost in up to QUEUE_MAX_SHARDS shards; API e2e is taken
+  // from the PR's run only when its Full suite and API e2e both passed.
+  it("the PR's own suites passed, main moved: the Release gate and the FULL suite, API e2e taken", () => {
+    // A change whose own tier is a selection: the entry still runs every
+    // test file (#1466 + #1460 broke main together on a file neither
+    // selection's run could see on the combined tree).
     const files = ["packages/types/src/x.ts"];
-    expect(
-      tier(files).tests.filter((f: string) => !isTripwire(f)).length
-    ).toBeGreaterThan(0);
+    expect(tier(files).scope).toBe("selected");
     const d = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
       files,
@@ -1206,32 +1212,61 @@ describe("ci-changes: the merge queue", () => {
     expect([d.gate, d.suites, d.scope, d.e2e, d.reuse, d.dependents]).toEqual([
       true,
       true,
-      "selected",
+      "full",
       false,
       undefined,
       false,
     ]);
-    // Exactly every tripwire of this checkout, planned like a PR selection.
-    expect(graph.tripwires.length).toBeGreaterThan(300);
-    expect(d.selection.tests).toEqual([...graph.tripwires].sort());
+    // Every test file of this checkout, planned like a PR's full tier.
+    expect(d.selection.full).toBe(true);
+    expect(d.selection.tests.length).toBeGreaterThan(2000);
+    expect(d.selection.tests).toEqual(expect.arrayContaining(allSuiteTests));
     expect(selectionProblems(d.selection, graph.tripwires)).toEqual([]);
+    // Wider than a PR's plan may go, never wider than the queue's cap.
+    expect(QUEUE_MAX_SHARDS).toBeGreaterThan(SELECTION_MAX_SHARDS);
+    expect(d.selection.shards).toBeGreaterThan(SELECTION_MAX_SHARDS);
+    expect(d.selection.shards).toBeLessThanOrEqual(QUEUE_MAX_SHARDS);
     expect(shardMatrix(d)).toEqual(
       Array.from({ length: d.selection.shards }, (_, i) => i + 1)
     );
-    expect(d.reason).toContain("#471's own Full suite and API e2e passed");
-    expect(d.reason).toContain(
-      `every tripwire (${graph.tripwires.length} test file(s)`
-    );
-    expect(d.reason).toContain("takes API e2e from that run");
+    expect(d.reason).toContain("the Release gate, and the full suite (");
+    expect(d.reason).toContain("on the combined tree it will land");
+    expect(d.reason).toContain("API e2e taken from #471's own run");
     const s = summary(d, files);
-    expect(s).toContain(
-      `| Full suite | runs: ${graph.tripwires.length} selected test file(s)`
-    );
+    expect(s).toContain("| Full suite | runs: everything (");
     expect(s).toContain("| API e2e | not affected |");
     expect(s).toContain("| Release gate | runs |");
   });
 
-  it("a light entry that changes only docs runs no suite; an unreadable graph runs the full suite", () => {
+  it("a queue entry's tier is the full suite whatever its change selected (queueFull)", () => {
+    const sel = selectTier(["packages/types/src/x.ts"], graph);
+    expect(sel.scope).toBe("selected");
+    const q = queueFull(sel);
+    expect([q.scope, q.committedPlan, q.tests]).toEqual(["full", false, []]);
+    expect(q.why.join()).toContain("merge-queue entry runs every test file");
+    // A tier already full keeps its own why and committed plan.
+    const root = selectTier(["pnpm-lock.yaml"], graph);
+    expect(root.scope).toBe("full");
+    expect(queueFull(root)).toBe(root);
+  });
+
+  it("a tier that answers a selection for a queue entry is not trusted: the committed full suite", () => {
+    const d = decide({
+      event: "merge_group",
+      headRef: "",
+      draft: false,
+      files: ["packages/types/src/x.ts"],
+      siblingTests: none,
+      // An old tier function that ignores `{ queue: true }`.
+      tier: (files: string[]) => tier(files),
+      queue: { pr: 471, headSha: "bc328a622", suitesPassed: true, reuse: null },
+    });
+    expect([d.suites, d.scope, d.selection]).toEqual([true, "full", null]);
+    expect(shardMatrix(d)).toEqual([1, 2, 3, 4]);
+    expect(d.reason).toContain('the tier answered "selected"');
+  });
+
+  it("a queue entry that changes only docs runs no suite; an unreadable graph runs the full suite", () => {
     const docs = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
       ["docs/DEVELOPER.md"],
@@ -1261,11 +1296,17 @@ describe("ci-changes: the merge queue", () => {
     expect(blind.reason).toContain("the dependency graph could not be read");
   });
 
-  it("same tree beats the light run: nothing re-runs, the tripwires included", () => {
-    // The PR's run judged every tripwire on this very tree: re-running them
+  it("same tree as a FULL-tier all-green PR run: nothing re-runs", () => {
+    // The PR's run judged every test file on this very tree: re-running them
     // re-asks the question it answered.
     const d = queued(
-      { runId: 1, testedCommit: "c", testedTree: T, queueTree: T },
+      {
+        runId: 1,
+        testedCommit: "c",
+        testedScope: "full",
+        testedTree: T,
+        queueTree: T,
+      },
       ["packages/types/src/x.ts"],
       true
     );
@@ -1277,11 +1318,48 @@ describe("ci-changes: the merge queue", () => {
       true,
       null,
     ]);
-    expect(d.reason).toContain("the tripwires included; nothing re-runs");
+    expect(d.reason).toContain("the full suite), where all 5 required checks");
+    // A docs-only PR's all-green run (no suite) vouches for its own tree too.
+    expect(
+      queued(
+        {
+          runId: 1,
+          testedCommit: "c",
+          testedScope: "none",
+          testedTree: T,
+          queueTree: T,
+        },
+        ["docs/DEVELOPER.md"],
+        true
+      ).reuse
+    ).toBe(true);
+  });
+
+  it("same tree as a SELECTED-tier run, or a run naming no tier: the full suite runs", () => {
+    // A selection never ran most test files on that tree (option A).
+    for (const testedScope of ["selected", undefined, "", "full "]) {
+      const d = queued(
+        {
+          runId: 1,
+          testedCommit: "c",
+          testedScope,
+          testedTree: T,
+          queueTree: T,
+        },
+        ["packages/types/src/x.ts"],
+        true
+      );
+      expect(d.reuse, String(testedScope)).not.toBe(true);
+      expect([d.gate, d.suites, d.scope], String(testedScope)).toEqual([
+        true,
+        true,
+        "full",
+      ]);
+    }
   });
 
   // RED AT BASE: what main's latest FINISHED push run named as new failures
-  // (the light entry's selection carries it; test-ratchet.mjs judges it).
+  // (every queue entry's selection carries it; test-ratchet.mjs judges it).
   describe("red at base: main's latest finished push run", () => {
     const FULL_SUITE_LOG = readFileSync(
       join(REPO, "scripts/ci/__fixtures__/red-main-40797830929/full-suite.txt"),
@@ -1477,6 +1555,7 @@ describe("ci-changes: the merge queue", () => {
     const d = queued({
       runId: 40776509345,
       testedCommit: "0a42579a9" + "0".repeat(31),
+      testedScope: "full",
       testedTree: T,
       queueTree: T,
     });
@@ -1491,23 +1570,26 @@ describe("ci-changes: the merge queue", () => {
     expect(d.reason).toContain("#471");
   });
 
-  it("main moved and the PR's own suites did not both pass: the Release gate and the FULL suite, on the combined tree", () => {
+  it("main moved and the PR's own suites did not both pass: the Release gate, the FULL suite and API e2e, on the combined tree", () => {
     const d = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
       ["apps/pod-admin/app/x.tsx"]
     );
     expect(d.reuse).not.toBe(true);
-    // Never a selection here: nothing vouches for one (review of #522).
     expect([d.gate, d.suites, d.scope, d.e2e]).toEqual([
       true,
       true,
       "full",
       true,
     ]);
-    expect(d.selection).toBeNull();
-    // ... on the merge queue's 4-shard plan, never a cost-sized one.
-    expect(shardMatrix(d)).toEqual([1, 2, 3, 4]);
-    expect(d.reason).toContain("on the tree it will land");
+    // Every test file, planned like any queue entry (no subset: #522's
+    // review ruled out a selection here, and this is none).
+    expect(d.selection.full).toBe(true);
+    expect(d.selection.tests).toEqual(expect.arrayContaining(allSuiteTests));
+    expect(d.reason).toContain("on the combined tree it will land");
+    expect(d.reason).toContain(
+      "API e2e runs: the PR's own Full suite and API e2e did not both pass"
+    );
   });
 
   it("a queue entry touching root config runs everything", () => {
@@ -1599,6 +1681,16 @@ describe("ci-changes: the merge queue", () => {
       ci.indexOf("\n  preflight:\n")
     );
     expect(changes).toContain("- name: Tested commit ${{ github.sha }}");
+    // ... and the tier it ran, which decides whether a queue entry reuses it.
+    expect(changes).toContain(
+      "- name: Tested scope ${{ steps.decide.outputs.scope }}"
+    );
+    expect(changes.indexOf("- name: Tested scope")).toBeGreaterThan(
+      changes.indexOf("id: decide")
+    );
+    for (const scope of ["full", "selected", "none"])
+      expect(TESTED_SCOPE_STEP.exec(`Tested scope ${scope}`)?.[1]).toBe(scope);
+    expect(TESTED_SCOPE_STEP.exec("Tested scope ")).toBeNull();
     expect(changes).toContain("reuse: ${{ steps.decide.outputs.reuse }}");
     expect(changes).toContain(
       "QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}"
