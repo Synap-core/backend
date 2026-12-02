@@ -11,8 +11,10 @@
  *     project lens (`frameLensFor`), so the map covers what the viewer reads
  *     in each of them.
  *   - `?layer=` (`parseMapLayer`) rides the context as `filters.layer`.
- *   - No bundle, a bundle without the cell, or a cell this pod cannot show:
- *     the identity card and why, beside the door (`MapAbsent`), never blank.
+ *   - No bundle, or a bundle without the cell: the map comes with a Synap
+ *     plan (founder, 2 Dec 2026), and the page says so in a plain tone
+ *     (`MapAbsent`), never blank. A cell this pod hides: the identity card
+ *     and why, beside the door.
  *   - A failed renderer read, or a failed context read: the failure with its
  *     step and Retry (`FailedWithDoor`, `ModuleFrame`).
  */
@@ -39,8 +41,20 @@ import {
 export type MapAbsentReason = SpaceMapAbsence | "unavailable";
 
 /**
- * The map is not drawn here: what the page is about (its identity card, no
- * door: the reader is on its page), the mark and why, then the page's door.
+ * The map comes with a Synap plan (founder, 2 Dec 2026): a pod with no
+ * bundle, or a bundle without the `space-map` cell, has no plan that carries
+ * it. Not a failure: the page keeps its identity and its tabs.
+ */
+export function comesWithPlan(reason: MapAbsentReason): boolean {
+  return reason === "no-bundle" || reason === "no-cell";
+}
+
+/**
+ * The map is not drawn here. With no plan carrying it: what the map is and
+ * that it comes with a Synap plan, in a plain tone (no mark, no Retry, no
+ * door: the page's header already holds its identity and its door). A cell
+ * this pod hides: the identity card (no door: the reader is on its page),
+ * the mark and why, then the page's door.
  */
 export function MapAbsent({
   anchor,
@@ -54,12 +68,21 @@ export function MapAbsent({
   door?: ReactNode;
 }) {
   const t = useT(SPACE_MAP_CATALOGS);
-  const line =
-    reason === "no-bundle"
-      ? t("map.absent.noBundle")
-      : reason === "no-cell"
-        ? t("map.absent.noCell")
-        : t("map.absent.unavailable");
+  if (comesWithPlan(reason)) {
+    return (
+      <section
+        aria-label={t("map.plan.title")}
+        className="flex flex-col gap-1 rounded-lg bg-content2 px-4 py-4"
+      >
+        <p className="text-small font-medium text-foreground">
+          {t("map.plan.title")}
+        </p>
+        <p className="max-w-prose text-small text-foreground/70">
+          {t("map.plan.body", { kind: anchor.kind })}
+        </p>
+      </section>
+    );
+  }
   return (
     <div className="flex flex-col items-start gap-2 rounded-lg bg-content2 px-3 py-3">
       <IdentityCard
@@ -69,7 +92,9 @@ export function MapAbsent({
       />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <StatusPill kind="unknown" label={frameT()("renderer.refused.mark")} />
-        <p className="text-small text-foreground/85">{line}</p>
+        <p className="text-small text-foreground/85">
+          {t("map.absent.unavailable")}
+        </p>
       </div>
       {door}
     </div>

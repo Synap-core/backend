@@ -8,7 +8,8 @@
  *   loading  the pod's renderer status is being read
  *   failed   that read failed, or answered no status (step `resolve`)
  *   absent   no bundle on this pod, or a bundle with no space-map frame cell:
- *            the page draws the identity card and this reason, never a blank
+ *            the map comes with a Synap plan (founder, 2 Dec 2026), and the
+ *            page says so in its place, never a blank
  *   cell     the cell's type key, to run in a frame
  */
 import { readFailure, type DrawFailure } from "../object/content/draw-failure";

@@ -1,9 +1,10 @@
 /**
  * The space map on pod admin's space and project pages (plan d6587451,
  * wave 3): where it is drawn from (the bundle's `space-map` frame cell), the
- * `?layer=` focus, and its honest states. No bundle, a bundle without the
- * cell, or a cell this pod cannot show: the identity card and why, never a
- * blank. A failed renderer read: the failure with Retry, never "absent".
+ * `?layer=` focus, and its honest states. No bundle, or a bundle without the
+ * cell: the map comes with a Synap plan, said plainly (founder, 2 Dec 2026).
+ * A cell this pod hides: the identity card and why. Never a blank. A failed
+ * renderer read: the failure with Retry, never the plan note.
  */
 import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
@@ -154,25 +155,45 @@ describe("SpaceMap — what the page draws", () => {
       />
     );
 
-  it("with no bundle: the space's identity card, the reason and the door", () => {
-    h.status = status([], null);
-    const out = map();
-    expect(out).toContain("Builder");
-    expect(out).toContain("Synap’s renderers aren’t on this pod");
-    expect(out).toContain("Open in app");
+  // A pod with no Synap plan (founder, 2 Dec 2026): no bundle, or a bundle
+  // without the map. The page says the map comes with a plan, plainly: no
+  // error tone, no mark, no Retry, no dead button, never a blank.
+  const plainPlanNote = (out: string, noun: "space" | "project") => {
+    expect(out).toContain("The map comes with a Synap plan");
+    expect(out).toContain(`It shows what this ${noun} holds, runs, shows`);
+    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Not drawn");
+    expect(out).not.toContain('role="alert"');
+    expect(out).not.toContain("<button");
     expect(out).not.toContain("<iframe");
+  };
+
+  it("with no bundle (no plan): says the map comes with a Synap plan", () => {
+    h.status = status([], null);
+    plainPlanNote(map(), "space");
   });
 
-  it("with a bundle that lacks the cell: says the map is not there yet", () => {
+  it("with a bundle that lacks the cell (no plan): the same plain note", () => {
     h.status = status([
       { key: "cell:synap-renderers:board", runtime: "frame" },
     ]);
-    const out = map();
-    expect(out).toContain("Builder");
-    expect(out).toContain("don’t have the space map yet");
+    plainPlanNote(map(), "space");
   });
 
-  it("a failed renderer read: the failure and Retry, not the card", () => {
+  it("on a project with no plan: the note speaks of the project", () => {
+    h.status = status([], null);
+    const out = html(
+      <SpaceMap
+        anchor={{ kind: "project", id: SPACE }}
+        workspaceId={null}
+        name="The Architech"
+        layer={null}
+      />
+    );
+    plainPlanNote(out, "project");
+  });
+
+  it("a failed renderer read: the failure and Retry, never the plan note", () => {
     h.status = {
       isLoading: false,
       error: { data: { code: "INTERNAL_SERVER_ERROR" } },
@@ -180,7 +201,7 @@ describe("SpaceMap — what the page draws", () => {
     };
     const out = map();
     expect(out).toContain("Retry");
-    expect(out).not.toContain("aren’t on this pod");
+    expect(out).not.toContain("comes with a Synap plan");
   });
 
   it("with the cell: reads that cell's code, never draws the map itself", () => {
