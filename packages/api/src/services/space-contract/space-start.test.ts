@@ -341,6 +341,25 @@ describe("the contract is read once and shared", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("a slow derivation answers 'took too long' to the waiter and is kept for the next call", async () => {
+    let release: (c: SpaceContract) => void = () => undefined;
+    const slow = (() =>
+      new Promise<SpaceContract>((r) => {
+        release = r;
+      })) as never;
+    await expect(
+      readSpaceContractShared(reader, WS, { read: slow, timeoutMs: 10 })
+    ).rejects.toThrow(/took longer than 10 ms/);
+    release(await contractOf());
+    // The read finished after the waiter left: the next call is answered from it.
+    await new Promise((r) => setTimeout(r, 0));
+    const calls = { n: 0 };
+    await expect(
+      readSpaceContractShared(reader, WS, { read: fake(calls) })
+    ).resolves.toMatchObject({ workspaceId: WS });
+    expect(calls.n).toBe(0);
+  });
+
   it("an entry older than the TTL is read again", async () => {
     const calls = { n: 0 };
     const read = fake(calls);

@@ -99,6 +99,9 @@ import { clip } from "../../utils/section-excerpt.js";
 
 const logger = createLogger({ module: "discover" });
 
+/** Orient waits this long for the contract; then `start` says it took too long. */
+const CONTRACT_ORIENT_TIMEOUT_MS = 4_000;
+
 export type DiscoverDetail = "light" | "full";
 
 /**
@@ -1200,7 +1203,7 @@ export async function discover(
           },
           workspaceId,
           // A full orient reads the definitions again; light reuses a recent read.
-          { fresh: detail === "full" }
+          { fresh: detail === "full", timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS }
         ).then(
           (c) => ({ ok: true as const, c }),
           (err: unknown) => {

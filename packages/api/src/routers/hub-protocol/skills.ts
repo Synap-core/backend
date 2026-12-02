@@ -107,7 +107,10 @@ export const skillsRouter = router({
             agentUserId: ctx.agentUserId ?? null,
             isHubProtocol: true,
           },
-          input.workspaceId
+          input.workspaceId,
+          // The IS waits 5 s for this whole read: the skill then says it could
+          // not be read, and the derivation goes on for the next turn.
+          { timeoutMs: 3_000 }
         );
         if (how) {
           const at = new Date().toISOString();

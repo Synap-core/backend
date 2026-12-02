@@ -47,6 +47,8 @@ export async function readSpaceContractShared(
   workspaceId: string,
   opts: {
     fresh?: boolean;
+    /** Answer "took too long" after this long; the read goes on and is kept. */
+    timeoutMs?: number;
     now?: () => number;
     read?: typeof readSpaceContract;
   } = {}
@@ -54,11 +56,29 @@ export async function readSpaceContractShared(
   const now = opts.now ?? Date.now;
   const read = opts.read ?? readSpaceContract;
   const key = keyOf(reader, workspaceId);
+  const within = (p: Promise<SpaceContract>): Promise<SpaceContract> => {
+    if (!opts.timeoutMs) return p;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      p,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `the space contract took longer than ${opts.timeoutMs} ms to derive`
+              )
+            ),
+          opts.timeoutMs
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
+  };
   if (!opts.fresh) {
     const hit = cache.get(key);
     if (hit && hit.expiresAt > now()) return hit.contract;
     const pending = inflight.get(key);
-    if (pending) return pending;
+    if (pending) return within(pending);
   }
   const run = read(reader, workspaceId).then((contract) => {
     if (cache.size >= CONTRACT_CACHE_MAX) {
@@ -77,7 +97,7 @@ export async function readSpaceContractShared(
     if (inflight.get(key) === run) inflight.delete(key);
   };
   run.then(done, done);
-  return run;
+  return within(run);
 }
 
 /** The start block of a space; rejects as the contract does (no such space). */

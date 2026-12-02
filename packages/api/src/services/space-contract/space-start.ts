@@ -177,7 +177,10 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
             : owners.length > 0
               ? "agent"
               : "nobody declared",
-          by: [...new Set(owners.map((o) => oneLine(o.playbook, 60)))],
+          by: [...new Set(owners.map((o) => oneLine(o.playbook, 60)))].slice(
+            0,
+            3
+          ),
           gate,
           count: s.count,
         };
@@ -404,6 +407,8 @@ export function renderHowWeWorkHere(start: SpaceStart): {
       2
     );
   }
+
+  if (w.status === "unavailable") add(state(w, "**Waiting on the person**"), 2);
 
   const r = start.rules;
   add(
