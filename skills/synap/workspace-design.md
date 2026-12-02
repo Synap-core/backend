@@ -40,14 +40,14 @@ Before you create a workspace, run the decision rule. A workspace (an operationa
 
 **Declare the core** of a new space in the same plan (one `synap_capture` plan or one `definition`), not later:
 
-| Declare                     | What it is                                                                                                                                                                    |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Purpose                     | One sentence: what the space is for and for whom. It is the first line of every agent's brief.                                                                                |
-| Main object                 | The one kind the space exists to move, with its lifecycle: each status, who moves it (person or agent), and which statuses wait for a person.                                 |
-| Supporting objects          | The few other kinds the main object needs (produced by it, or helping it). Name each one's role.                                                                              |
-| Rules, each with its reader | A rule nobody reads is dead weight: say which playbook or agent reads each one. Keep the list short.                                                                          |
-| Always-on skill             | At most one skill declared `always`: how we work here. Everything else is on-demand.                                                                                          |
-| Playbooks                   | 5 to 8 for the whole space. Above that, fold overlapping ones (a parameter instead of a twin playbook). The budget is a soft lint, not a refusal: go over only with a reason. |
+| Declare                     | What it is                                                                                                                                           |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Purpose                     | One sentence: what the space is for and for whom. It is the first line of every agent's brief.                                                       |
+| Main object                 | The one kind the space exists to move, with its lifecycle: each status, who moves it (person or agent), and which statuses wait for a person.        |
+| Supporting objects          | The few other kinds the main object needs (produced by it, or helping it). Name each one's role.                                                     |
+| Rules, each with its reader | A rule nobody reads is dead weight: say which playbook or agent reads each one. Keep the list short.                                                 |
+| Always-on skill             | At most one skill declared `always`: how we work here. Everything else is on-demand.                                                                 |
+| Playbooks                   | 5 to 8 for the whole space is the guideline. Above that, fold overlapping ones (a parameter instead of a twin playbook); go over only with a reason. |
 
 **A property that points at another entity declares the relation it creates.** In a `definition` (`profiles[].properties[]`, also a template's YAML), an `entity_id` property takes `targetProfileSlug` AND `relation: <relation-def slug>` (for example `relation: part_of_campaign`). Without `relation` the property stores an id and creates NO link: the graph, counts and views stay empty. The slug must resolve in the space (an `entityLinks` or `relationDefs` entry, or an existing slug from `synap_list_profiles` `relationTypes`); an apply reports a slug it cannot find. Never model a link as a plain string or id field. Fields added later through `synap_define_kind` carry no `relation`: create those edges with `synap_link_entities`.
 
