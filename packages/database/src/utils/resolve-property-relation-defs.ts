@@ -90,8 +90,8 @@ export interface ResolvePropertyRelationsOptions {
   profileMap: Record<string, string>;
   propDefRepo: PropertyDefRepository;
   relDefRepo: RelationDefRepository;
-  /** Profiles this space reuses (it does not own them): their base defs are shared. */
-  reusedProfileSlugs?: ReadonlySet<string>;
+  /** Profiles owned by another space or the pod: their base defs are shared. */
+  foreignProfileSlugs?: ReadonlySet<string>;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
 }
@@ -194,7 +194,7 @@ export async function resolvePropertyRelationDefs(
       if (
         live.workspaceId == null &&
         relDef.workspaceId != null &&
-        opts.reusedProfileSlugs?.has(profile.slug)
+        opts.foreignProfileSlugs?.has(profile.slug)
       ) {
         refuse(entry, "shared-property-def");
         continue;

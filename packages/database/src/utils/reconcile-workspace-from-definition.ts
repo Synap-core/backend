@@ -690,7 +690,7 @@ export async function reconcileWorkspaceFromDefinition(
 
   // ── 2. Profiles + property-defs (mirrors the create-path additive pass) ─────
   const profileMap: Record<string, string> = {};
-  const reusedProfileSlugs = new Set<string>();
+  const foreignProfileSlugs = new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
     // case-insensitive door. A local uppercase-keyed map here is what silently
@@ -757,10 +757,12 @@ export async function reconcileWorkspaceFromDefinition(
       report.profiles.scopeConflicts.push(resolution.scopeConflict);
     let resolved = resolution.profile;
     const profileIsReused = resolution.reused;
-    if (resolution.reused) reusedProfileSlugs.add(profile.slug);
     if (resolution.reused) {
       report.profiles.reused.push(profile.slug);
       if (resolution.promoted) report.profiles.promoted.push(profile.slug);
+      // A profile another space (or the pod) owns: its base defs are shared.
+      if (resolution.profile && resolution.profile.workspaceId !== workspaceId)
+        foreignProfileSlugs.add(profile.slug);
     }
     if (!resolved) {
       // Create the profile. A DEFERRED promotion lands here too — a same-slug
@@ -1857,7 +1859,7 @@ export async function reconcileWorkspaceFromDefinition(
     definition,
     workspaceId,
     profileMap,
-    reusedProfileSlugs,
+    foreignProfileSlugs,
     propDefRepo,
     relDefRepo,
     dryRun,
