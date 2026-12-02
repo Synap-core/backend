@@ -528,3 +528,168 @@ describe("a ceiling that reads only people: a list of tasks is refused", () => {
     ).toEqual([PERSON_POD]);
   });
 });
+
+/**
+ * Every OTHER door the AI service read on the founder's turn (1 Dec 2026,
+ * thread 001ce451), under the founder's verbatim grants. The routes are stubs
+ * that answer 200: the subject is the door fence in `hubAuthMiddleware` (a
+ * refused door never reaches its route). What each pins:
+ *   - the turn's OWN conversation is read (the pod signed the token for that
+ *     channel; the route reads the rest through the grant), another thread
+ *     is refused;
+ *   - the person-data aggregates the grant does not cover (orient: projects,
+ *     sessions, proposals, goals; the spaces list; remembered facts) are
+ *     REFUSED and say which permission would open them, never answered;
+ *   - the kinds the grant reads are listed;
+ *   - the AI service's runtime reads ride the delegation: provider
+ *     credentials (BYOI), tool briefs, the kinds catalog (/discover, since
+ *     the grant reads every kind) and the skill catalog;
+ *   - doors nobody opened for a turn (tools, installed) stay refused.
+ */
+describe("the turn's other doors, under the founder's REAL grants", () => {
+  beforeAll(() =>
+    setCeiling(["entity.*.read", "entity.*.create", "entity.*.update"], null)
+  );
+  const THREAD = randomUUID();
+
+  function doorsApp() {
+    const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    hub.use("/*", hubAuthMiddleware as never);
+    const ok = (c: { json: (b: unknown) => Response }) => c.json({ ok: true });
+    for (const p of [
+      "/threads/:id/context",
+      "/orient",
+      "/profiles",
+      "/workspaces",
+      "/memory",
+      "/discover",
+      "/tools",
+      "/installed",
+      "/ai-providers/credentials",
+      "/briefs",
+      "/agent-skills",
+    ])
+      hub.get(p, ok as never);
+    hub.post("/memory/search", ok as never);
+    const root = new Hono();
+    root.route("/api/hub", hub);
+    return root;
+  }
+
+  function call(method: "GET" | "POST", path: string) {
+    const token = mintIsDelegationToken({
+      isUrl: IS_ORIGIN,
+      operatorUserId: OPERATOR,
+      agentUserId: AI,
+      channelId: THREAD,
+      appGrant: FOUNDER_APP_GRANT,
+    });
+    return doorsApp().request(`/api/hub${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(method === "POST" ? { "content-type": "application/json" } : {}),
+      },
+      ...(method === "POST" ? { body: JSON.stringify({ query: "x" }) } : {}),
+    });
+  }
+
+  async function refused(res: Response): Promise<{
+    error: string;
+    code: string;
+    missing?: string[];
+  }> {
+    const body = await res.text();
+    expect(res.status, body).toBe(403);
+    return JSON.parse(body);
+  }
+
+  it("reads the turn's own conversation", async () => {
+    const res = await call("GET", `/threads/${THREAD}/context`);
+    expect(res.status, await res.text()).toBe(200);
+  });
+
+  it("refuses another thread's context", async () => {
+    const body = await refused(
+      await call("GET", `/threads/${randomUUID()}/context`)
+    );
+    expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    expect(body.missing).toEqual(
+      expect.arrayContaining(["channel.read", "document.read"])
+    );
+  });
+
+  it("lists the kinds (the grant reads every kind)", async () => {
+    const res = await call("GET", "/profiles");
+    expect(res.status, await res.text()).toBe(200);
+  });
+
+  it.each([
+    ["GET", "/orient", ["project.read", "session.read", "proposal.read"]],
+    ["GET", "/workspaces", ["project.read", "proposal.read"]],
+    ["GET", "/memory", ["preference.read"]],
+    ["POST", "/memory/search", ["preference.read"]],
+  ] as const)(
+    "%s %s is refused and names what would open it",
+    async (method, path, needs) => {
+      const body = await refused(await call(method, path));
+      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+      expect(body.missing).toEqual(expect.arrayContaining([...needs]));
+      expect(body.error).toContain("refusal, not an empty answer");
+    }
+  );
+
+  it.each([
+    "/ai-providers/credentials",
+    "/briefs?tools=synap_create_entity",
+    "/discover?summary=true",
+    "/agent-skills?system=true&limit=200",
+  ])("the AI service's runtime read %s rides the turn", async (path) => {
+    const res = await call("GET", path);
+    expect(res.status, await res.text()).toBe(200);
+  });
+
+  it.each(["/tools", "/installed"])(
+    "%s stays refused to the bounded turn",
+    async (path) => {
+      const body = await refused(await call("GET", path));
+      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    }
+  );
+
+  describe("a ceiling limited to space A", () => {
+    beforeAll(() => setCeiling(["entity.*.read"], [WS_A]));
+    afterAll(() =>
+      setCeiling(["entity.*.read", "entity.*.create", "entity.*.update"], null)
+    );
+
+    it("the kinds catalog is refused (its counts would reach space B)", async () => {
+      const body = await refused(await call("GET", "/discover?summary=true"));
+      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    });
+
+    it("the provider credentials still ride the turn", async () => {
+      const res = await call("GET", "/ai-providers/credentials");
+      expect(res.status, await res.text()).toBe(200);
+    });
+
+    it("tool briefs for space A (reached) ride the turn", async () => {
+      const res = await call(
+        "GET",
+        `/briefs?tools=synap_create_entity&workspaceId=${WS_A}`
+      );
+      expect(res.status, await res.text()).toBe(200);
+    });
+
+    it("tool briefs for space B (outside) are refused, naming it", async () => {
+      const body = await refused(
+        await call(
+          "GET",
+          `/briefs?tools=synap_create_entity&workspaceId=${WS_B}`
+        )
+      );
+      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+      expect(body.error).toContain(WS_B);
+    });
+  });
+});
