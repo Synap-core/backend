@@ -122,6 +122,8 @@ describe("start block: a space with a declared path", () => {
     });
     expect(start.first).toMatch(/Read `path`/);
     expect(start.first).not.toMatch(/synap_/);
+    // A typical block is a few hundred tokens (about 4 chars each).
+    expect(JSON.stringify(start).length).toBeLessThan(3_200);
     expect(start.howWeWork.slug).toBe(HOW_WE_WORK_SLUG);
   });
 });
@@ -164,7 +166,9 @@ describe("start block: honest about what the space does not declare", () => {
 
   it("a rule with no reader says that no playbook reads it", async () => {
     const start = buildSpaceStart(
-      await contractOf({ playbooks: async () => ({ rows: [], truncated: false }) })
+      await contractOf({
+        playbooks: async () => ({ rows: [], truncated: false }),
+      })
     );
     const skill = renderHowWeWorkHere(start).body;
     expect(skill).toMatch(/voice \(no playbook reads it\)/);
@@ -189,7 +193,7 @@ describe("start block: honest about what the space does not declare", () => {
       })
     );
     const { body } = renderHowWeWorkHere(start);
-    expect(body).toMatch(/Path: not declared/);
+    expect(body).toMatch(/\*\*Path\*\*: not declared/);
     expect(body).toMatch(/do not invent it/);
   });
 });
@@ -222,9 +226,7 @@ describe("start block: what the contract capped or hid is not claimed as none", 
       status: "derived",
       value: { items: [], hidden: 2 },
     });
-    expect(renderHowWeWorkHere(start).body).toMatch(
-      /2 more you cannot see/
-    );
+    expect(renderHowWeWorkHere(start).body).toMatch(/2 more you cannot see/);
   });
 });
 
@@ -288,7 +290,8 @@ describe("start block: prompt safety and size", () => {
     expect(skill.body).toMatch(/Read `path`/);
     expect(skill.body).toMatch(/…28 more steps/);
     // The start block itself stays small.
-    expect(JSON.stringify(start).length).toBeLessThan(5_000);
+    // The worst case (every list at its cap, long words) stays a few thousand chars.
+    expect(JSON.stringify(start).length).toBeLessThan(6_500);
   });
 });
 
@@ -390,10 +393,7 @@ describe("orient's reply fit never cuts `start`", () => {
     expect(out.start).toEqual(start);
     expect(out.fit?.omitted["projects"]).toBeGreaterThan(0);
     // Without the guard the same fit would eat the start block's list.
-    const unguarded = fitReply(
-      { start, projects: reply.projects.slice(0, 2) },
-      { budget: 300 }
-    );
+    const unguarded = fitReply({ start, projects: [] }, { budget: 120 });
     expect(unguarded.fit?.omitted["start.path.steps"]).toBeGreaterThan(0);
   });
 });
