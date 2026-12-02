@@ -54,6 +54,8 @@ type ViewPayload = {
     workspaceId?: string | null;
     updatedAt?: Date | string | null;
     config?: unknown;
+    /** A canvas view's own document: its live room (`whiteboard-<id>`). */
+    documentId?: string | null;
   };
 };
 
@@ -167,6 +169,10 @@ export function ViewView({
         title={title}
         fill
         fallback={({ notInstalled }) => identity(notInstalled)}
+        // A canvas's live room is its OWN document, read from the pod with
+        // the view: a cell that declares `document.room` joins it through
+        // the page, never by naming it.
+        roomDocumentId={canvas ? (view.documentId ?? null) : null}
       />
     </OpenObject>
   );

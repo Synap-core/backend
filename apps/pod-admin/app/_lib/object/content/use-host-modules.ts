@@ -25,7 +25,7 @@
  * refusal is the same on every try, so it shows at once.
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { CellFrameHostModules } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
 import { looksTransient, readFailure, type DrawFailure } from "./draw-failure";
@@ -167,22 +167,123 @@ export function hostModulesState(query: HostModulesQuery): HostModulesState {
   return { state: "ready", ...cached };
 }
 
+/** The host module name of a kit layer (`editor` → `kit:editor`). */
+export function kitLayerModule(layer: string): string {
+  return `kit:${layer}`;
+}
+
 /**
- * The installed set's host modules. `enabled: false` reads nothing (a cell
- * that needs no frame). The sha sent is the one cached when this frame
- * mounted, so the query's key stays the same for its life.
+ * The base set with the kit LAYERS a cell imports (frame contract v6:
+ * `@synap/kit/<layer>`, read on demand with `renderers.hostModules`
+ * `modules`, so a page that draws no editor never downloads it).
+ *
+ *   - the base set not ready: its own state;
+ *   - no layer asked: the base set;
+ *   - the layer read failed: failed (step `modules`), or `none` when the pod
+ *     has no bundle at all;
+ *   - the layers answered for ANOTHER set than the base (the bundle was
+ *     replaced between the two reads): unusable, never a mix of two sets;
+ *   - a layer the set lacks is left out: the frame then refuses to run the
+ *     cell and names it (`cellModuleHostModulesRefusal`).
  */
-export function useHostModules(enabled = true): HostModulesState {
+export function withKitLayers(
+  base: HostModulesState,
+  layers: readonly string[],
+  query: HostModulesQuery
+): HostModulesState {
+  if (base.state !== "ready" || layers.length === 0) return base;
+  const failed = (failure: DrawFailure): HostModulesState => ({
+    state: "failed",
+    failure,
+    ...(query.retry ? { retry: query.retry } : {}),
+  });
+  if (query.error) {
+    return query.error.data?.code === "NOT_FOUND"
+      ? { state: "none" }
+      : failed(readFailure("modules", query.error));
+  }
+  if (query.isLoading) return { state: "loading" };
+  const answer = query.data as
+    { setSha256?: unknown; modules?: unknown } | null | undefined;
+  if (
+    !answer ||
+    answer.setSha256 !== base.setSha256 ||
+    !answer.modules ||
+    typeof answer.modules !== "object"
+  ) {
+    return failed({ step: "modules", unusable: true });
+  }
+  const wire = answer.modules as Record<string, unknown>;
+  const kitLayers: Record<string, string> = {};
+  for (const layer of layers) {
+    const source = sourceOf(wire[kitLayerModule(layer)]);
+    if (source) kitLayers[layer] = source;
+  }
+  return {
+    ...base,
+    modules: { ...base.modules, kitLayers },
+  };
+}
+
+/**
+ * The installed set's host modules, with the kit layers `layers` names.
+ * `enabled: false` reads nothing (a cell that needs no frame). The sha sent
+ * is the one cached when this frame mounted, so the query's key stays the
+ * same for its life.
+ */
+export function useHostModules(
+  enabled = true,
+  layers: readonly string[] = []
+): HostModulesState {
   const [known] = useState(() => cached?.setSha256);
   const query = trpc.renderers.hostModules.useQuery(
     known ? { knownSetSha256: known } : {},
     { enabled, retry: retryHostModulesRead, staleTime: Infinity }
   );
-  if (!enabled) return { state: "loading" };
-  return hostModulesState({
-    isLoading: query.isLoading,
-    error: query.error,
-    data: query.data,
-    retry: () => void query.refetch(),
-  });
+  const base: HostModulesState = enabled
+    ? hostModulesState({
+        isLoading: query.isLoading,
+        error: query.error,
+        data: query.data,
+        retry: () => void query.refetch(),
+      })
+    : { state: "loading" };
+  const layersKey = layers.join(" ");
+  const wanted = useMemo(
+    () => (layersKey ? layersKey.split(" ").map(kitLayerModule) : []),
+    [layersKey]
+  );
+  const layerQuery = trpc.renderers.hostModules.useQuery(
+    { modules: wanted },
+    {
+      enabled: enabled && wanted.length > 0 && base.state === "ready",
+      retry: retryHostModulesRead,
+      staleTime: Infinity,
+    }
+  );
+  const baseSet = base.state === "ready" ? base : null;
+  // One object per answer: the frame's srcdoc is built from it once.
+  const combined = useMemo(
+    () =>
+      withKitLayers(base, layersKey ? layersKey.split(" ") : [], {
+        isLoading: layerQuery.isLoading,
+        error: layerQuery.error,
+        data: layerQuery.data,
+        retry: () => {
+          void query.refetch();
+          void layerQuery.refetch();
+        },
+      }),
+    // Only a READY base is memoised (below), and a ready base is its set:
+    // stable from the cache.
+    [
+      baseSet?.setSha256,
+      baseSet?.modules,
+      layersKey,
+      layerQuery.isLoading,
+      layerQuery.error,
+      layerQuery.data,
+    ]
+  );
+  return baseSet ? combined : base;
 }

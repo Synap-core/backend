@@ -62,6 +62,20 @@ export const en = {
   "renderer.write.review": "Review",
   "renderer.write.failed": "Couldn’t save this change",
   "renderer.write.failedHint": "Nothing changed. Try again.",
+  // A live document (frame contract v6): the room its editor joins through
+  // the page. When it cannot open, the saved text reads under it, read-only.
+  "room.failed": "The live document couldn’t open",
+  "room.failed.unauthorized":
+    "You can’t open this document live. Its saved text is below, read-only.",
+  "room.failed.notFound":
+    "This document wasn’t found live. Its saved text is below, read-only.",
+  "room.failed.failed":
+    "The live connection failed. Its saved text is below, read-only.",
+  "room.failed.violation":
+    "The editor broke the live room’s rules, so it was stopped. Its saved text is below, read-only.",
+  // A text document on a pod without Synap's renderers.
+  "document.editHere":
+    "Editing here comes with Synap’s renderers; open it in the app to edit.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -118,6 +132,17 @@ export const fr: Catalog<typeof en> = {
   "renderer.write.review": "Examiner",
   "renderer.write.failed": "Impossible d’enregistrer cette modification",
   "renderer.write.failedHint": "Rien n’a changé. Réessayez.",
+  "room.failed": "Le document en direct n’a pas pu s’ouvrir",
+  "room.failed.unauthorized":
+    "Vous ne pouvez pas ouvrir ce document en direct. Son texte enregistré est ci-dessous, en lecture seule.",
+  "room.failed.notFound":
+    "Ce document est introuvable en direct. Son texte enregistré est ci-dessous, en lecture seule.",
+  "room.failed.failed":
+    "La connexion en direct a échoué. Son texte enregistré est ci-dessous, en lecture seule.",
+  "room.failed.violation":
+    "L’éditeur n’a pas respecté les règles du document en direct : il a été arrêté. Son texte enregistré est ci-dessous, en lecture seule.",
+  "document.editHere":
+    "L’édition ici vient avec les moteurs d’affichage de Synap ; ouvrez-le dans l’app pour le modifier.",
 };
 
 /** What a renderer draws, as the words choose (`renderer.loading`, `renderer.failed`). */
