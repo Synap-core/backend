@@ -68,10 +68,11 @@
  *    live rules say so (liveRequiredChecks); otherwise a dependent waits for
  *    its dependency to merge.
  * D. MAIN'S VICTIMS RUN AGAIN. After main's latest red→green transition of
- *    the last 24 h (mainRedWindow), every open, non-draft, non-queued PR whose
- *    latest CI run FAILED and was CREATED in the red window (from the first
- *    red push to the green run's end) gets ONE fresh CI run (victimReasons),
- *    at most MAX_TOGGLES_PER_SWEEP per sweep.
+ *    the last 24 h (mainRedWindow), or a main-red fix merged in the last 24 h
+ *    (mainRedFixWindow, below), every open, non-draft, non-queued PR whose
+ *    latest CI run FAILED and was CREATED in the window (from the first red
+ *    push to the green run's end; for a fix, before it merged) gets ONE fresh
+ *    CI run (victimReasons), at most MAX_TOGGLES_PER_SWEEP per sweep.
  *    NOT `gh run rerun --failed`: a re-run reuses the run's GITHUB_SHA, which
  *    for a pull_request run is GitHub's test merge AS IT WAS, red main
  *    included. Seen on run 40594912129: attempt 1 (22:31Z) and attempt 2
@@ -93,10 +94,10 @@
  *    The app has no `workflows` permission, so GitHub may refuse an update
  *    that brings in a change under .github/workflows/. Any refused update is
  *    told once, on the marker, and a person runs `gh pr update-branch <n>`.
- *    ONCE per main red: after the run it posts a neutral check run
+ *    ONCE per window: after the run it posts a neutral check run
  *    "Re-run after main green" on the PR's head with external_id
- *    `main-green-<green run id>`; a PR carrying it for that green run is
- *    skipped. (A re-run PR's newest run is also created after the window, so
+ *    `main-green-<green run id>` (or `main-red-fix-<PR number>`); a PR
+ *    carrying it for that window is skipped. (A re-run PR's newest run is also created after the window, so
  *    it no longer reads as a victim either.)
  *    A MAIN-RED FIX OPENS A WINDOW TOO (mainRedFixWindow), whatever made the
  *    PRs red. 1-2 Dec 2026: a security advisory turned Preflight's audit red
@@ -111,7 +112,11 @@
  *    per fix (external_id `main-red-fix-<PR number>`). A PR red for its own
  *    reason is run again too, and stays red: it was tested on today's main.
  *    Both windows share one sweep: one cap, a PR is run again once per sweep,
- *    and a marker of either open window keeps it from the other.
+ *    and a marker of either open window on its head keeps it from the other.
+ *    The marker sits on the head the bot judged: after an update-branch the
+ *    new head carries none, so a PR whose fresh run fails on its own, created
+ *    before a LATER fix merged, is run again once for that fix. One run per
+ *    fix merge, by design.
  * E. A /hold TAKES A QUEUED PR OUT (dequeueReason). A `/hold` only kept a PR
  *    from being enqueued: #1080 (16 Nov) was enqueued at 22:56Z, held at
  *    22:58Z and merged at 23:08Z. Every pass now takes out of the queue
@@ -1168,6 +1173,12 @@ export async function runBot({
         `::warning::could not read the merged PRs (${e.message}); no main-red fix window this sweep`
       );
     }
+    const fixWindow = mainRedFixWindow(merged, mainRuns, { now });
+    // The list is one page: a fix it does not hold is not a fix that never merged.
+    if (!fixWindow && Array.isArray(merged) && merged.length >= 100)
+      log(
+        "::warning::the 100 most recently updated closed PRs hold no main-red fix merged in the last 24 h; an older-updated one would be missed"
+      );
     await victims({
       gh,
       repo,
@@ -1176,10 +1187,7 @@ export async function runBot({
       botToken,
       dryRun,
       log,
-      windows: [
-        mainRedWindow(mainRuns, { now }),
-        mainRedFixWindow(merged, mainRuns, { now }),
-      ].filter(Boolean),
+      windows: [mainRedWindow(mainRuns, { now }), fixWindow].filter(Boolean),
       out,
     });
   }

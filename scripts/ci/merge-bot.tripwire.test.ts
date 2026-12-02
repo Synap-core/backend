@@ -2075,6 +2075,77 @@ describe(
       );
     });
 
+    it("2 Dec replayed, an update GitHub refuses: said once on the fix's marker with the command to run; a dry run writes nothing", async () => {
+      const { r, calls } = await bot(replay1503({ refuseUpdate: [1501] }), {
+        now: NOW_1503,
+      });
+      expect(r).toMatchObject({ code: 1, failures: 1 });
+      expect([...r.rerun].sort()).toEqual([1500, 1502]);
+      const refused = markersOf(calls).find((m) => m.head_sha === sha("2"));
+      expect(refused).toMatchObject({ external_id: "main-red-fix-1503" });
+      expect(refused.output.title).toBe(
+        "Main-red fix #1503 merged: bring main in by hand"
+      );
+      expect(refused.output.summary).toContain(
+        "Run 46870957603 failed before main-red fix #1503 merged"
+      );
+      expect(refused.output.summary).toContain("gh pr update-branch 1501");
+      const dry = await bot(replay1503(), {
+        now: NOW_1503,
+        vars: { MERGE_BOT_DRY_RUN: "true" },
+      });
+      expect(dry.calls.filter(isWrite)).toEqual([]);
+      expect(dry.out).toMatch(
+        /#1500 WOULD run CI again, main brought in .*failed before main-red fix #1503 merged/
+      );
+    });
+
+    it(`both windows share ONE cap of ${MAX_TOGGLES_PER_SWEEP}: main's victims first, then the fix's`, async () => {
+      // 4 victims of main's red (runs at 04:00, in 01:00 → 10:54) and 3 red
+      // only before main's red (20:00 the day before): the fix (merged 10:30)
+      // takes them, within what is left of the cap.
+      const many = Array.from({ length: 7 }, (_x, i) => {
+        const h = (i + 1).toString(16).padStart(2, "0").repeat(20);
+        return {
+          pr: pr({ number: 30 + i, id: `PR_${30 + i}`, headRefOid: h }),
+          h,
+          created: i < 4 ? "2026-10-29T04:00:00Z" : "2026-10-28T20:00:00Z",
+        };
+      });
+      const { r, calls, out } = await bot(
+        victimData({
+          prs: many.map((m) => m.pr),
+          prRuns: Object.fromEntries(
+            many.map((m) => [
+              m.h,
+              [prRun({ id: 200, head_sha: m.h, created_at: m.created })],
+            ])
+          ),
+          markers: {},
+          pulls: Object.fromEntries(
+            many.map((m) => [m.pr.number, { mergeable: true }])
+          ),
+          merged: [
+            closedPr(
+              20,
+              "fix: main red: x",
+              "fix/main-red-x",
+              "2026-10-29T10:30:00Z"
+            ),
+          ],
+        })
+      );
+      expect(r.rerun).toEqual([30, 31, 32, 33, 34]);
+      expect(markersOf(calls).map((m) => m.external_id)).toEqual([
+        "main-green-3",
+        "main-green-3",
+        "main-green-3",
+        "main-green-3",
+        "main-red-fix-20",
+      ]);
+      expect(out).toMatch(/#35 and later victims wait for the next sweep/);
+    });
+
     it("the merged PRs unreadable: the main-red window still works, and the sweep says why there is no fix window", async () => {
       const { r, out } = await bot(victimData({ merged: null }));
       expect(r.rerun).toEqual([10]);
