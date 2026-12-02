@@ -1374,7 +1374,6 @@ async function victims({
   );
   for (const { window, pr } of candidates) {
     const tag = `#${pr.number}`;
-    if (chosen.has(pr.number)) continue;
     if (victimReasons({ pr, window }).length) continue;
     if (toggled >= MAX_TOGGLES_PER_SWEEP) {
       log(
@@ -1409,7 +1408,6 @@ async function victims({
       const other = markers.find(
         (m) => m.external_id !== window.key && openKeys.includes(m.external_id)
       );
-      if (other) why.push(`already run again for ${other.external_id}`);
       if (why.length) {
         log(`${tag} not run again: ${why.join("; ")}`);
         continue;
