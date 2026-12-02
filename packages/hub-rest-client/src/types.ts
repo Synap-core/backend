@@ -2340,6 +2340,12 @@ export interface HubOrientResult {
   teamRoster?: HubOrientTeamRoster;
   /** The pinned space's brief — present only when orient was pinned. */
   brief?: HubBuiltSpaceBrief | { status: "unavailable" };
+  /**
+   * `detail: "full"` pinned orient only: the space contract, derived (pod
+   * `services/space-contract`). Every field is `derived | missing |
+   * unavailable`; typed loosely here for version skew.
+   */
+  contract?: Record<string, unknown> | { status: "unavailable" };
 }
 
 export interface HubOrientOptions {

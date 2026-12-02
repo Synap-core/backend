@@ -83,6 +83,8 @@ import {
   spacePurposeLine,
   type BuiltSpaceBrief,
 } from "./space-brief.js";
+import { readSpaceContract } from "../space-contract/space-contract-sources.js";
+import type { SpaceContract } from "../space-contract/space-contract.js";
 import {
   ONE_SPACE_PER_DOMAIN_REFLEX,
   ONE_SPACE_PER_DOMAIN_RULE,
@@ -512,6 +514,14 @@ interface DiscoverResult {
    * with a workspaceId. See `space-brief.ts`.
    */
   brief?: BuiltSpaceBrief | { status: "unavailable" };
+  /**
+   * The pinned space's CONTRACT (what the space is: objects and their paths,
+   * rules and their readers, side spaces, surfaces, governance, automations),
+   * derived from existing reads: `services/space-contract`. Present only on a
+   * `detail: "full"` orient pinned to a space; `{ status: "unavailable" }`
+   * when the derivation itself failed (each field also names its own state).
+   */
+  contract?: SpaceContract | { status: "unavailable" };
   me: { userId: string; scopes: string[] };
   detail: DiscoverDetail;
   projects: DiscoverProject[];
@@ -1161,7 +1171,7 @@ export async function discover(
   const pinnedRow = workspaceId
     ? wsRaw.find((w) => w.id === workspaceId)
     : undefined;
-  const [who, startHere, brief] = await Promise.all([
+  const [who, startHere, brief, contract] = await Promise.all([
     whoRead,
     startHereRead,
     workspaceId
@@ -1174,11 +1184,24 @@ export async function discover(
           ranked,
         })
       : Promise.resolve(undefined),
+    // The contract rides on a FULL pinned orient only (the start block of the
+    // next lot reads the service directly); a failure is named, never dropped.
+    workspaceId && detail === "full"
+      ? readSpaceContract(
+          {
+            userId,
+            agentUserId: params.agentUserId ?? null,
+            isHubProtocol: true,
+          },
+          workspaceId
+        ).catch((): { status: "unavailable" } => ({ status: "unavailable" }))
+      : Promise.resolve(undefined),
   ]);
 
   const result: DiscoverResult = {
     startHere,
     ...(brief ? { brief } : {}),
+    ...(contract ? { contract } : {}),
     me: { userId, scopes: authScopes },
     detail,
     projects: projectsOut,
