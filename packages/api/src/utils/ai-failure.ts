@@ -52,6 +52,7 @@ import type {
   IsFailureEnvelope,
 } from "@synap-core/types";
 import {
+  IS_FAILURE_ACTIONS,
   aiAvailabilityCopy,
   resolveAiFailureState,
   resolveAiRefusal,
@@ -493,14 +494,9 @@ const PAYER_CLASSES: ReadonlySet<AiFailureClass> = new Set([
   "account_inactive",
 ]);
 
-const ACTIONS: ReadonlySet<string> = new Set<IsFailureAction>([
-  "top_up",
-  "upgrade",
-  "ask_admin",
-  "fix_payment",
-  "raise_limit",
-  "none",
-]);
+const ACTIONS: ReadonlySet<string> = new Set<IsFailureAction>(
+  IS_FAILURE_ACTIONS
+);
 
 function actorAndAction(
   failureClass: AiFailureClass,

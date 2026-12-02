@@ -4,6 +4,7 @@ import {
   AI_AVAILABILITY_PRECEDENCE,
   AI_AVAILABILITY_RECOVERED_TITLE,
   AI_FAILURE_CODES,
+  IS_FAILURE_ACTIONS,
   aiAvailabilityBanner,
   aiAvailabilityCopy,
   resolveAiAvailability,
@@ -712,5 +713,18 @@ describe("the owner's monthly spending limit (limit_reached)", () => {
         failureCode: "llm_budget_exceeded",
       }).kind
     ).toBe("limit_reached");
+  });
+});
+
+describe("the payer actions are ONE list", () => {
+  it("IS_FAILURE_ACTIONS is the CP's BILLING_ACTIONS, in order, raise_limit included", () => {
+    expect([...IS_FAILURE_ACTIONS]).toEqual([
+      "top_up",
+      "upgrade",
+      "ask_admin",
+      "fix_payment",
+      "raise_limit",
+      "none",
+    ]);
   });
 });

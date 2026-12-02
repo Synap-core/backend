@@ -111,6 +111,7 @@ import {
   type HoldUntil,
 } from "@synap-core/types/lifecycle";
 import {
+  IS_FAILURE_ACTIONS,
   aiAvailabilityCopy,
   resolveAiRefusal,
 } from "@synap-core/types/ai-availability";
@@ -230,17 +231,7 @@ const runTurnFailureSchema = z.object({
     .optional()
     .catch(undefined),
   actor: z.enum(["payer", "operator"]).optional().catch(undefined),
-  action: z
-    .enum([
-      "top_up",
-      "upgrade",
-      "ask_admin",
-      "fix_payment",
-      "raise_limit",
-      "none",
-    ])
-    .optional()
-    .catch(undefined),
+  action: z.enum(IS_FAILURE_ACTIONS).optional().catch(undefined),
   ownKey: z.boolean().optional().catch(undefined),
 });
 

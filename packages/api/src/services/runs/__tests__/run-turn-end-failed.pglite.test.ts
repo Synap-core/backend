@@ -797,6 +797,29 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       expect(h.notified).toEqual([{ code: "credits_empty", action: "top_up" }]);
     });
 
+    it("the owner's monthly limit reached: the raise_limit envelope is kept, held like a payer state, the room and the payers' item say the limit", async () => {
+      const { sessionId, runId, channelId } = await seedRun();
+      const r = await completeRun(
+        sessionId,
+        refused({
+          code: "spend_limit_reached",
+          actor: "payer",
+          action: "raise_limit",
+        })
+      );
+      expect(r.json).toEqual({ status: "held" });
+      expect((await runOf(runId)).status).toBe("running");
+      const hold = await lastHoldOf(sessionId);
+      expect(hold).toMatchObject({ on: "external", ref: "ai", wake: true });
+      expect((await roomOf(channelId))[0]!.content).toContain(
+        "monthly AI spending limit its owner set"
+      );
+      // The action reached the payers' item: the way out is not lost.
+      expect(h.notified).toEqual([
+        { code: "spend_limit_reached", action: "raise_limit" },
+      ]);
+    });
+
     it("out of credits while a pull reads AI available, or a pull that failed: retries on a date", async () => {
       for (const p of [
         { outcome: "ok", availableSince: new Date().toISOString() },

@@ -24,6 +24,8 @@ import type {
   IsFailureActor,
   IsFailureEnvelope,
 } from "../hub-protocol/index.js";
+/** The payer actions, from their one list (`IsFailureAction`). */
+export { IS_FAILURE_ACTIONS } from "../hub-protocol/index.js";
 import { resolveActionLabel, resolveStatusLabel } from "../vocabulary/index.js";
 import type { LensBannerInput } from "../lens/header.js";
 

@@ -260,8 +260,21 @@ export interface IsFailureEnvelope {
 
 export type IsFailureActor = "payer" | "operator";
 
-export type IsFailureAction =
-  "top_up" | "upgrade" | "ask_admin" | "fix_payment" | "raise_limit" | "none";
+/**
+ * WHAT the actor does: the ONE list (the CP's `BILLING_ACTIONS` order). Every
+ * reader that checks an action on the wire (the run report, the pod's pull,
+ * a client's stream error) reads this list, never a copy of its own.
+ */
+export const IS_FAILURE_ACTIONS = [
+  "top_up",
+  "upgrade",
+  "ask_admin",
+  "fix_payment",
+  "raise_limit",
+  "none",
+] as const;
+
+export type IsFailureAction = (typeof IS_FAILURE_ACTIONS)[number];
 
 // =============================================================================
 // AI Step Types (Contract)

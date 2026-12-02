@@ -60,6 +60,7 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { IS_FAILURE_ACTIONS } from "@synap-core/types/ai-availability";
 import { wakeAiHolds } from "./hold-resume.js";
 
 const logger = createLogger({ module: "cp-entitlement-sync" });
@@ -118,14 +119,7 @@ const aiAvailabilitySchema = z.object({
       resetsAt: z.string().nullable(),
       viewerRole: z.enum(["pod_owner", "owner", "admin", "member"]),
       canTopUp: z.boolean(),
-      action: z.enum([
-        "top_up",
-        "upgrade",
-        "ask_admin",
-        "fix_payment",
-        "raise_limit",
-        "none",
-      ]),
+      action: z.enum(IS_FAILURE_ACTIONS),
       actionUrl: z
         .string()
         .url()
