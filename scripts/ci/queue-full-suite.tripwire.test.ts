@@ -31,9 +31,15 @@
  *           suite: docs only), which already ran every test file on it.
  * An exception no push-set step needs is stale, and fails.
  *
- * NOT COVERED: the condition reader takes `&&` of atoms (every test step's
- * condition is that shape today, the parse checks it); a runner started
- * under another name than TEST_RUNNER is not seen.
+ * The gate reader takes `&&` of atoms; every atom it neither reads nor knows
+ * (KNOWN_ATOMS) fails `unread()`, so a new gate (`github.ref == …`,
+ * `fromJSON(…)`, a folded `>-` block) must be classified, never read as true.
+ * NOT COVERED: a runner started under another name than TEST_RUNNER (a
+ * wrapper script, a composite `uses:`); a remap in the `changes` job's
+ * `outputs:` block (the guard values each output from ci-changes.mjs's own
+ * expression, never from that block); what a planned full tier does not
+ * collect that main's full mode does (compiled dist tests, the per-package
+ * floors: header of ci-changes.mjs).
  * Named `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it.
  */
 import { readFileSync } from "node:fs";
@@ -107,19 +113,44 @@ const testSteps: Step[] = jobs.flatMap((j) =>
 );
 
 // The fail-safe disjunct (`changes` crashed: run everything) only widens.
-const FAIL_SAFE = /needs\.changes\.result != 'success' \|\|\s*/g;
+const FAIL_SAFE = /needs\.changes\.result\s*!=\s*'success'\s*\|\|\s*/g;
+const OUTPUT_ATOM = /needs\.changes\.outputs\.(\w+)\s*(==|!=)\s*'([^']*)'/g;
+const EVENT_ATOM = /github\.event_name\s*(==|!=)\s*'(\w+)'/g;
 type Atom = { output: string; op: "==" | "!="; value: string };
 const outputAtoms = (c: string): Atom[] =>
-  [
-    ...c
-      .replace(FAIL_SAFE, "")
-      .matchAll(/needs\.changes\.outputs\.(\w+) (==|!=) '([^']*)'/g),
-  ].map((m) => ({ output: m[1], op: m[2] as Atom["op"], value: m[3] }));
-const eventAtoms = (c: string) =>
-  [...c.matchAll(/github\.event_name (==|!=) '(\w+)'/g)].map((m) => ({
-    op: m[1],
-    value: m[2],
+  [...c.replace(FAIL_SAFE, "").matchAll(OUTPUT_ATOM)].map((m) => ({
+    output: m[1],
+    op: m[2] as Atom["op"],
+    value: m[3],
   }));
+const eventAtoms = (c: string) =>
+  [...c.matchAll(EVENT_ATOM)].map((m) => ({ op: m[1], value: m[2] }));
+
+/**
+ * The atoms a test step's gate may hold besides the two the guard reads
+ * (OUTPUT_ATOM, EVENT_ATOM). Each one is read and cannot turn a test step off
+ * for a queue entry alone: the job's own status functions, the preflight hold
+ * (a red preflight fails the required checks, never skips them), an `env.X`
+ * whose value the scan reads in its place, and the infra re-run's trigger.
+ * Anything else left in a gate (a `github.ref` test, `fromJSON(...)`, a
+ * folded `>-` block, an output read another way) fails `unread()`: classify
+ * it here, with why, or teach the guard to read it.
+ */
+const KNOWN_ATOMS = [
+  /!cancelled\(\)/g,
+  /\balways\(\)/g,
+  /\bsuccess\(\)/g,
+  /needs\.preflight\.outputs\.hold\s*!=\s*'true'/g,
+  /\benv\.[A-Z_]+\s*==\s*'true'/g,
+  /needs\.full-suite-infra\.result\s*==\s*'success'/g,
+  /needs\.full-suite-infra\.outputs\.rerun\s*!=\s*'(\[\])?'/g,
+];
+/** What a gate holds that the guard neither reads nor knows ("" = all read). */
+const unread = (c: string) =>
+  [FAIL_SAFE, OUTPUT_ATOM, EVENT_ATOM, ...KNOWN_ATOMS]
+    .reduce((rest, re) => rest.replace(re, " "), c)
+    .replace(/\$\{\{|\}\}|&&|[()]/g, " ")
+    .trim();
 
 const runsOnEvent = (s: Step, event: string) =>
   s.conditions
@@ -273,6 +304,24 @@ describe("the merge queue runs every test step a push to main runs", () => {
     ])
       expect(Object.keys(OUTPUTS), o).toContain(o);
     expect(OUTPUTS.suites(push)).toBe("true");
+    // ... and the gate reader still sees what it must, in any spacing, and
+    // refuses what it cannot read.
+    expect(eventAtoms("github.event_name!='merge_group'")).toEqual([
+      { op: "!=", value: "merge_group" },
+    ]);
+    expect(outputAtoms("needs.changes.outputs.e2e!='false'")).toHaveLength(1);
+    for (const gate of [
+      "${{ github.ref == 'refs/heads/main' && needs.changes.outputs.suites == 'true' }}",
+      "${{ !fromJSON(needs.changes.outputs.reuse) }}",
+      "${{ needs.changes.outputs['e2e'] != 'false' }}",
+      ">-",
+    ])
+      expect(unread(gate), gate).not.toBe("");
+    expect(
+      unread(
+        "${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.suites == 'true') }}"
+      )
+    ).toBe("");
     const names = testSteps.map((s) => `${s.job} › ${s.name}`);
     // The shards, the infra re-run, the judge, API e2e, the deploy tests.
     for (const job of [
@@ -288,11 +337,10 @@ describe("the merge queue runs every test step a push to main runs", () => {
       ).toBe(true);
     for (const s of testSteps) {
       expect(s.conditions.join(" "), s.name).not.toContain("MISSING env.");
-      // `&&` of atoms only (plus the fail-safe disjunct): the reader's shape.
+      // Every atom of every gate is read or known: `&&` of atoms only (plus
+      // the fail-safe disjunct), nothing the reader would treat as true.
       for (const c of s.conditions)
-        expect(c.replace(FAIL_SAFE, ""), `${s.job} › ${s.name}`).not.toMatch(
-          /\|\|/
-        );
+        expect(unread(c), `${s.job} › ${s.name}: ${c}`).toBe("");
     }
     // Every output a gate reads is one ci-changes.mjs writes.
     for (const a of testSteps.flatMap((s) => s.conditions.flatMap(outputAtoms)))

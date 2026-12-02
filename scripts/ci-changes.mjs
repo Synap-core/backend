@@ -49,14 +49,24 @@
  * rest of the Full suite from its PR's own run, a SELECTED tier against an
  * older main. #1466 and #1460, each green alone, broke main together on a
  * normal test (145 red minutes, 30 Nov); the queue could not see it. Since
- * then nothing a push to main runs can be skipped by a queue entry, except
+ * then no test step a push to main runs is skipped by a queue entry, except
  * the image jobs (IMAGE_INPUTS) and API e2e as above
  * (scripts/ci/queue-full-suite.tripwire.test.ts derives both from ci.yml).
+ * What a planned full tier is not: main's full mode also collects what each
+ * package's vitest config finds (compiled dist tests included) and applies
+ * the per-package floors (test-floors.json); the planned tier runs every
+ * test file of the import graph, with the 2,000-file floor.
+ * Not tolerated: a COMMITTED_PLAN entry (a lockfile, a package.json, ci.yml,
+ * a vitest config; and every entry behind it, whose diff includes it) runs
+ * main's full mode, which reads no redAtBase: while main is red, such an
+ * entry fails on main's red files too, and takes ~37 min (4 shards).
  * Cost (measured 2 Dec on PR runs of the full tier in 8 shards): the verdict
  * 22-25 min after Preflight; 12 shards bring it to ~17 min (inferred). The
  * queue builds 6 entries at once (ruleset ALLGREEN: one run per entry), so
- * ~19 merges an hour against a busiest hour of 11. Runner minutes are free
- * (public repo); concurrency is the limit.
+ * ~19 merges an hour against a busiest hour of 11 while runners are free.
+ * Runner minutes are free (public repo); the 60-job org cap is the limit:
+ * once it binds, 12 shards cost ~16 job-minutes more setup per entry than 8
+ * (QUEUE_MAX_SHARDS is the one number to tune from busy-hour queue waits).
  * (Before: "light queue run", #428, 28 Oct; every tripwire since 12 Nov, plan
  * b5820982 §1, decision 51d42f97, superseded by this.)
  *

@@ -633,11 +633,11 @@ jobs:
 
   # The Full suite: shard jobs run the tests, one judge job ("Full suite", the
   # required check) reads their reports and applies the ratchet once. A PR's
-  # selection (scope=selected, lane L8) and a light queue entry's tripwires
-  # run in 1 to 8 shards sized from their measured cost (`shards`,
-  # scripts/test-ratchet-shards.mjs planSelection); everything else (main, a
-  # queue entry's full fall-through, `changes` failed) runs the 4-shard
-  # plan. Measured
+  # selection (scope=selected, lane L8) and its full tier run in 1 to 8
+  # shards sized from their measured cost (`shards`,
+  # scripts/test-ratchet-shards.mjs planSelection), a merge-queue entry's full
+  # tier in up to 12 (QUEUE_MAX_SHARDS); everything else (main, a
+  # COMMITTED_PLAN change, `changes` failed) runs the 4-shard plan. Measured
   # 2026-10-27: one job took 65 min, of which packages/api (1,950 files) was
   # ~38 min of critical path; split 4 ways it is ~10 min per shard. Since
   # 2026-10-28 every packages/api file and every other package has a shard from
@@ -1001,7 +1001,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      RUN_WORK: ${{ needs.changes.outputs.reuse != 'true' }}
+      RUN_WORK: ${{ needs.changes.result != 'success' || needs.changes.outputs.reuse != 'true' }}
     steps:
       # A negctl/* branch never merges and runs only its own tests. This
       # required check reports red for it instead of being skipped: a job
