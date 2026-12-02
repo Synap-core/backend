@@ -237,6 +237,14 @@ beforeAll(async () => {
           mergedAt: ago(30).toISOString(),
         },
       ],
+      // A red main whose fix is a PR of a repo no snapshot observes.
+      main: {
+        sha: SHA(1),
+        health: "red",
+        source: "github-checks",
+        reason: "main red",
+        fixedBy: { repo: APP_BASES, number: 6 },
+      },
       // The producer's measure of this pod's build: it lacks only NOT_YET.
       live: {
         kind: "pod",
@@ -263,6 +271,7 @@ beforeAll(async () => {
     workflow: "CI",
   });
   await fact(T.prMerged, 15, merged(APP_BASES, 5, "5".repeat(40)));
+  await fact(T.prMerged, 15, merged(APP_BASES, 6, "6".repeat(40)));
   await fact(T.prMerged, 15, merged(CRM, 7, "7".repeat(40)));
   await snapshot(BR, null, [pr(BR, 60)]);
   await snapshot(CRM, ELSEWHERE, [pr(CRM, 7)]);
@@ -336,6 +345,24 @@ describe("GET /work-release — an app pinned to Builder reads Ship, narrowed", 
     // CONTROL: the person reads the merge, so it blocks nothing.
     const person = JSON.parse((await get()).text) as WorkReleaseRead;
     expect(prOf(person, 365)?.blockedBy).toEqual([]);
+  });
+
+  it("never a fact of a main's fix it does not list: the fix PR still blocks, as the snapshot says", async () => {
+    const fixBlocks = (r: WorkReleaseRead) =>
+      r.blockers.some(
+        (b) =>
+          b.ref.kind === "pr" &&
+          b.ref.repo === APP_BASES &&
+          b.ref.number === 6 &&
+          b.waitingMains === 1
+      );
+    const app = JSON.parse(
+      (await get(pinned("event.dev.read", "session.read"))).text
+    ) as WorkReleaseRead;
+    expect(fixBlocks(app)).toBe(true);
+    // CONTROL: the person reads the fix's merge, so the main waits on nothing.
+    const person = JSON.parse((await get()).text) as WorkReleaseRead;
+    expect(fixBlocks(person)).toBe(false);
   });
 
   it("a key that may record dev events itself reads no PR fact: its snapshot could be its own", async () => {

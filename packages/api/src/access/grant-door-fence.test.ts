@@ -1037,6 +1037,7 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
       app("event.dev.read", "event.dev.create"),
       app("event.dev.read", "event.create"),
       app("event.dev.read", "event"),
+      key({ permissions: ["*"], workspaceIds: ["builder"] }),
       key(
         { permissions: ["event.dev.read"], workspaceIds: ["builder"] },
         { permissions: ["event.dev.create"], workspaceIds: ["elsewhere"] }

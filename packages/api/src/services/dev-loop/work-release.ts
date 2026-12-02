@@ -376,10 +376,10 @@ export async function readWorkRelease(
   const pullRequestFacts = async (): Promise<Awaited<
     ReturnType<typeof readPullRequestStates>
   > | null> => {
-    if (withheld.has("pullRequests") || reach.pullRequestFacts === "none") {
-      return new Map();
-    }
-    const merge = reach.pullRequestFacts === "merge";
+    if (withheld.has("pullRequests")) return new Map();
+    // Anything but "all" reads the merge facts only: a reach whose two fields
+    // ever disagreed would read less, never more, and never a calm empty map.
+    const merge = reach.pullRequestFacts !== "all";
     try {
       const facts = await readPullRequestStates(
         merge
