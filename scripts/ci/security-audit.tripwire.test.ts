@@ -16,7 +16,15 @@
  * NOT COVERED: that the npm registry answers (the step fails, exit 2, when it
  * does not: a failed audit is never green); that GitHub evaluates the
  * AUDIT_BASE_SHA expression to the event's base (read as text here; proven by
- * a CI run); that the issue writes succeed (they run on main's schedule).
+ * a CI run: PR #1510's Preflight logged AUDIT_BASE_SHA = its base); that the
+ * issue writes succeed (they run on main's schedule). The bare-audit scans
+ * read .github/workflows, .github/actions and scripts/{,ci}/*.{mjs,js,sh};
+ * they do NOT see package.json scripts, .husky, a single-quoted ['audit'] or a
+ * command string built at runtime. Every release door is checked through the
+ * `needs` graph, job-level continue-on-error and status functions in `if:`;
+ * workflows other than docker-publish.yml (publish-types.yml publishes npm
+ * types, never audited) and a release cut from a commit older than this check
+ * are out of scope.
  * Named `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it.
  */
 import { spawnSync } from "node:child_process";
@@ -159,6 +167,15 @@ describe("security-audit compare: red only for what the change ADDS", () => {
     const r = await compareAudit({ base: null, headJson: WS_HEAD });
     expect(r.red).toBe(true);
     expect(r.baseNote).toMatch(/no base/);
+  });
+
+  it("a base that cannot be read (or an unsafe ref) fails closed, never green", async () => {
+    for (const base of ["bad ref!", "--output"]) {
+      const r = await compareAudit({ base, headJson: WS_HEAD });
+      expect(r.red, base).toBe(true);
+      expect(keys(r.introduced)).toEqual([WS]);
+      expect(r.baseNote).toMatch(/unreadable.*refusing ref/);
+    }
   });
 
   it("the CLI (the seam ci.yml runs): exit 1 naming the added advisory, 0 for main's", () => {
@@ -307,6 +324,15 @@ describe("security-audit own: one `security` issue per advisory on main", () => 
     expect(plan.close).toEqual([]);
   });
 
+  it("an owner whose title was edited still owns its advisory (never closed by mistake)", () => {
+    const plan = issuePlan(advisories(), [
+      issue(11, `${ISSUE_PREFIX}${WS} (fixing in #1600)`),
+    ]);
+    expect(plan.open).toEqual([]);
+    expect(plan.close).toEqual([]);
+    expect(plan.keep.map((i: { number: number }) => i.number)).toEqual([11]);
+  });
+
   it("the CLI plans offline (--issues-json) and writes nothing", () => {
     const issues = write("issues.json", [
       issue(3, `${ISSUE_PREFIX}GHSA-old0-0000-0000`),
@@ -333,6 +359,15 @@ const WF_DIR = join(REPO, ".github/workflows");
 const workflows = readdirSync(WF_DIR)
   .filter((f) => /\.ya?ml$/.test(f))
   .map((f) => ({ file: f, text: readFileSync(join(WF_DIR, f), "utf8") }));
+// Composite actions run steps too: a bare audit there counts.
+const ACTIONS_DIR = join(REPO, ".github/actions");
+const actions = readdirSync(ACTIONS_DIR, { recursive: true })
+  .map(String)
+  .filter((f) => /(^|\/)action\.ya?ml$/.test(f))
+  .map((f) => ({
+    file: `actions/${f}`,
+    text: readFileSync(join(ACTIONS_DIR, f), "utf8"),
+  }));
 const jobsOf = (file: string, text: string): Job[] =>
   text
     .slice(text.indexOf("\njobs:\n"))
@@ -386,8 +421,11 @@ describe("the audit wiring (derived from .github/workflows)", () => {
   });
 
   it("no workflow runs a bare `pnpm audit` (it would red every PR again)", () => {
+    expect(actions.length).toBeGreaterThanOrEqual(1);
     expect(
-      workflows.filter((w) => BARE.test(w.text)).map((w) => w.file)
+      [...workflows, ...actions]
+        .filter((w) => BARE.test(w.text))
+        .map((w) => w.file)
     ).toEqual([]);
   });
 
@@ -438,7 +476,11 @@ describe("the audit wiring (derived from .github/workflows)", () => {
       ...preflightSteps,
     ];
     expect(preflightSteps.length).toBeGreaterThanOrEqual(1);
-    for (const s of sites) expect(s).toContain(AUDIT_BASE);
+    for (const s of sites) {
+      expect(s).toContain(AUDIT_BASE);
+      // Without it a shallow runner cannot read the base: every PR red again.
+      expect(s).toContain("GH_TOKEN: ${{ github.token }}");
+    }
   });
 
   it("every release door waits on the `full` audit, which nothing skips", () => {
@@ -458,8 +500,17 @@ describe("the audit wiring (derived from .github/workflows)", () => {
       (j) => j.id !== "ci-gate" && j.id !== "release-checks"
     );
     expect(doors.length).toBeGreaterThanOrEqual(4); // the build jobs, publish, notify
-    for (const j of doors)
+    // A job's own `if:` (one line, or a folded block under it).
+    const jobIf = (j: Job) =>
+      /^ {4}if:(.*(?:\n {6,}.*)*)/m.exec(j.block)?.[1] ?? "";
+    expect(jobIf(byId.get("release-checks") as Job)).toMatch(/event_name/);
+    for (const j of doors) {
       expect(reaches(j.id, "release-checks"), j.id).toBe(true);
+      // A status function would run the door after a red audit.
+      expect(jobIf(j), j.id).not.toMatch(/\b(always|cancelled|failure)\(\)/);
+    }
+    for (const j of [...doors, byId.get("release-checks") as Job])
+      expect(j.block, j.id).not.toMatch(/^ {4}continue-on-error:/m);
     const step = calls.find((c) => c.mode === "full")?.step ?? "";
     expect(step).not.toMatch(/^\s*(if|continue-on-error):/m);
     const rc = byId.get("release-checks");

@@ -109,7 +109,8 @@ function sh(
 
 const tail = (s, n = 3) =>
   String(s).trim().split("\n").filter(Boolean).slice(-n).join(" | ");
-const SAFE_REF = /^[A-Za-z0-9._/~^-]+$/;
+// No leading "-" (never read as an option).
+const SAFE_REF = /^(?!-)[A-Za-z0-9._/~^-]+$/;
 const ZERO_SHA = /^0+$/;
 
 // ── the advisory set ─────────────────────────────────────────────────────────
@@ -221,8 +222,10 @@ export async function auditRef(
   try {
     for (const path of TREE_FILES) {
       const text = await fileAt(ref, path, { repo, env, local });
-      if (text === null && path === "pnpm-lock.yaml")
-        throw new Error(`${ref} has no pnpm-lock.yaml`);
+      // Only .npmrc may be absent: a base read without its lockfile, root
+      // manifest or ignore list would not be the base's audit.
+      if (text === null && path !== ".npmrc")
+        throw new Error(`${ref} has no ${path}`);
       if (text !== null) writeFileSync(join(dir, path), text);
     }
     return await auditDir(dir, env);
@@ -320,17 +323,16 @@ export function issuePlan(advisories, openIssues) {
         (l) => (typeof l === "string" ? l : l.name) === ISSUE_LABEL
       )
   );
-  const byKey = new Map(
-    ours.map((i) => [i.title.slice(ISSUE_PREFIX.length).trim(), i])
-  );
+  // The key is the first word after the prefix: a title someone edited
+  // ("… GHSA-x (fixing)") still names its advisory.
+  const keyOf = (i) => /^\S+/.exec(i.title.slice(ISSUE_PREFIX.length))?.[0];
+  const byKey = new Map(ours.map((i) => [keyOf(i), i]));
   return {
     open: [...advisories.values()].filter((a) => !byKey.has(a.key)),
     keep: [...advisories.values()]
       .filter((a) => byKey.has(a.key))
       .map((a) => byKey.get(a.key)),
-    close: ours.filter(
-      (i) => !advisories.has(i.title.slice(ISSUE_PREFIX.length).trim())
-    ),
+    close: ours.filter((i) => !advisories.has(keyOf(i))),
   };
 }
 
@@ -344,6 +346,13 @@ async function gh(argv, env) {
 }
 
 // ── report ───────────────────────────────────────────────────────────────────
+/** A workflow command's text (registry data): one line, its specials escaped. */
+const esc = (s) =>
+  String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+const annotate = (kind, title, text) =>
+  console.log(
+    `::${kind} title=${esc(title).replace(/[:,]/g, " ")}::${esc(text)}`
+  );
 const line = (a) =>
   `${a.severity} ${a.key} ${a.module} ${a.versions.join(",")} (vulnerable ${a.vulnerable}, patched ${a.patched}) ${a.url}`;
 
@@ -372,7 +381,7 @@ async function main() {
     });
     if (r.error) {
       console.error(`security-audit: ${r.error}`);
-      if (CI) console.log(`::error title=Security audit::${r.error}`);
+      if (CI) annotate("error", "Security audit", r.error);
       process.exit(2);
     }
     console.log(
@@ -381,15 +390,19 @@ async function main() {
     for (const a of r.introduced) {
       console.log(`  ADDED  ${line(a)}`);
       if (CI)
-        console.log(
-          `::error title=Security advisory added by this change ${a.key}::${line(a)} — bump it, or (justified) ignore it in pnpm-workspace.yaml auditConfig.ignoreGhsas`
+        annotate(
+          "error",
+          `Security advisory added by this change ${a.key}`,
+          `${line(a)} — bump it, or (justified) ignore it in pnpm-workspace.yaml auditConfig.ignoreGhsas`
         );
     }
     for (const a of r.preexisting) {
       console.log(`  MAIN'S ${line(a)}`);
       if (CI)
-        console.log(
-          `::warning title=Security advisory already on main ${a.key}::${line(a)} — main's red, not this change's: owned by the issue "${issueTitle(a)}"`
+        annotate(
+          "warning",
+          `Security advisory already on main ${a.key}`,
+          `${line(a)} — main's red, not this change's: owned by the issue "${issueTitle(a)}"`
         );
     }
     summary([
@@ -418,7 +431,7 @@ async function main() {
         : await auditDir(ROOT);
     if (h.error) {
       console.error(`security-audit: ${h.error}`);
-      if (CI) console.log(`::error title=Security audit::${h.error}`);
+      if (CI) annotate("error", "Security audit", h.error);
       process.exit(2);
     }
     const all = [...h.advisories.values()];
@@ -428,8 +441,10 @@ async function main() {
     for (const a of all) {
       console.log(`  OPEN   ${line(a)}`);
       if (CI)
-        console.log(
-          `::error title=Release refused: open advisory ${a.key}::${line(a)} — fix it on main first (issue "${issueTitle(a)}")`
+        annotate(
+          "error",
+          `Release refused - open advisory ${a.key}`,
+          `${line(a)} — fix it on main first (issue "${issueTitle(a)}")`
         );
     }
     summary([
@@ -477,7 +492,7 @@ async function main() {
       process.exit(0);
     }
     for (const a of plan.open) {
-      const url = (
+      const out = (
         await gh([
           "api",
           "-X",
@@ -490,21 +505,18 @@ async function main() {
           "-f",
           `labels[]=${ISSUE_LABEL}`,
           "--jq",
-          ".html_url",
+          '[.html_url, ([.labels[].name] | join(","))] | @tsv',
         ])
       ).trim();
+      // Ownership needs the label: one dropped would mean a twin every run.
+      const [url, labels = ""] = out.split("\t");
+      if (!labels.split(",").includes(ISSUE_LABEL))
+        throw new Error(`${url} was opened without the ${ISSUE_LABEL} label`);
       console.log(`  opened ${url} for ${line(a)}`);
     }
     for (const i of plan.keep) console.log(`  owned  #${i.number} ${i.title}`);
     for (const i of plan.close) {
-      await gh([
-        "api",
-        "-X",
-        "POST",
-        `repos/${repo}/issues/${i.number}/comments`,
-        "-f",
-        "body=`pnpm audit --prod --audit-level=high` on main no longer reports this advisory: closing (security-audit.yml).",
-      ]);
+      // Close first: a failed comment never repeats on the next run.
       await gh([
         "api",
         "-X",
@@ -514,6 +526,14 @@ async function main() {
         "state=closed",
         "-f",
         "state_reason=completed",
+      ]);
+      await gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${repo}/issues/${i.number}/comments`,
+        "-f",
+        "body=`pnpm audit --prod --audit-level=high` on main no longer reports this advisory: closing (security-audit.yml).",
       ]);
       console.log(`  closed #${i.number} ${i.title}`);
     }
