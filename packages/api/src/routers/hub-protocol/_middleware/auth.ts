@@ -22,6 +22,8 @@
 import {
   APP_PERSON_WRITE_UNSUPPORTED,
   appPersonWriteAllowed,
+  isDelegationDoorAllowed,
+  isDelegationDoorRefusal,
   GRANT_DOOR_UNSUPPORTED,
   GRANT_OWNER_WIDE_UNSUPPORTED,
   isFencedGrant,
@@ -312,10 +314,33 @@ async function authenticateIsDelegation(
   }
   if (bounded) {
     // The same door fence an API key's grant meets (see the key path above).
+    // Plus the turn's own conversation and the AI service's runtime reads
+    // (`isDelegationDoorAllowed`: this door only, never an API key's).
     const rel = hubRelativePath(c.req.path);
-    if (isFencedGrant(grant) && !restDoorAllowed(c.req.method, rel, grant)) {
+    const askedSpace = c.req.query("workspaceId") ?? null;
+    if (
+      isFencedGrant(grant) &&
+      !restDoorAllowed(c.req.method, rel, grant) &&
+      !isDelegationDoorAllowed(
+        c.req.method,
+        rel,
+        delegation.channelId,
+        grant,
+        askedSpace
+      )
+    ) {
+      const refusal = isDelegationDoorRefusal(
+        c.req.method,
+        rel,
+        grant,
+        askedSpace
+      );
       return c.json(
-        { error: GRANT_DOOR_UNSUPPORTED, code: "GRANT_DOOR_UNSUPPORTED" },
+        {
+          error: refusal.error,
+          code: "GRANT_DOOR_UNSUPPORTED",
+          ...(refusal.missing ? { missing: refusal.missing } : {}),
+        },
         403
       );
     }

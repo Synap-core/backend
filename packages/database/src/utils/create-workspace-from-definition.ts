@@ -24,6 +24,7 @@ import { type ProfileScope } from "../schema/profiles.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { SYSTEM_PROFILE_SLUGS } from "./ensure-system-profiles.js";
 import { resolvePropertyTargetProfiles } from "./resolve-property-target-profiles.js";
+import { resolvePropertyRelationDefs } from "./resolve-property-relation-defs.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
 import {
   declareLifecycle,
@@ -1400,6 +1401,26 @@ export async function createWorkspaceFromDefinition(
     completedSteps.push("relations");
   }
   onProgress?.("relations", 35, "Relationships configured");
+
+  // 5b. Property relations — after the relation defs above. A property's
+  // declared `relation` becomes its `relation_def_id`, so the property sync
+  // links each new value. OUTSIDE `stepDone` like 4b (idempotent, also on
+  // resume). A slug declared only in `relationDefs` is not created by this
+  // door: refused here, resolved by the next reconcile.
+  // See `resolve-property-relation-defs.ts`.
+  const propertyRelations = await resolvePropertyRelationDefs({
+    definition,
+    workspaceId,
+    profileMap,
+    propDefRepo,
+    relDefRepo,
+  });
+  if (propertyRelations.refused.length > 0) {
+    logger.warn(
+      { workspaceId, refused: propertyRelations.refused },
+      "property relations refused — those properties link nothing"
+    );
+  }
 
   // 6. Create display templates
   if (!stepDone("templates")) {

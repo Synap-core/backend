@@ -41,6 +41,7 @@ const CONTEXT: SurfaceContext = {
   },
   locale: "fr",
   theme: "light",
+  workspaceIds: ["33333333-3333-4333-8333-333333333333"],
 };
 
 /**
@@ -231,7 +232,34 @@ describe("parseSurfaceContext", () => {
       brand: null,
       locale: "en",
       theme: "dark",
+      workspaceIds: [],
     });
+  });
+
+  it("names every space a project draws; an older pod's context stands its one space in", () => {
+    const SECOND = "55555555-5555-4555-8555-555555555555";
+    expect(
+      parseSurfaceContext({
+        ...CONTEXT,
+        workspaceIds: [CONTEXT.workspaceId, SECOND, SECOND],
+      })?.workspaceIds
+    ).toEqual([CONTEXT.workspaceId, SECOND]);
+    const { workspaceIds: _omitted, ...older } = CONTEXT;
+    expect(parseSurfaceContext(older)?.workspaceIds).toEqual([
+      CONTEXT.workspaceId,
+    ]);
+    expect(
+      parseSurfaceContext({ ...CONTEXT, workspaceIds: "w" as never })
+    ).toBe(null);
+    expect(
+      parseSurfaceContext({ ...CONTEXT, workspaceIds: [42] as never })
+    ).toBe(null);
+    expect(
+      parseSurfaceContext({
+        ...CONTEXT,
+        workspaceIds: Array.from({ length: 52 }, (_, i) => `w${i}`),
+      })
+    ).toBe(null);
   });
 
   it("refuses a malformed anchor, id or brand", () => {

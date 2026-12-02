@@ -13,7 +13,8 @@ name: Roll siblings
 # (tripwire scripts/ci/roll-workflow.tripwire.test.ts holds this file to that).
 #
 # Sibling heads are read through the GitHub REST API with the Synap Reader App
-# token (contents: read on control-plane-api only), never a clone.
+# token (contents: read on the pinned siblings, control-plane-api and
+# app-bases), never a clone.
 #
 # NOT in environment `ci-bots` yet: that environment keeps the Merge Bot App's
 # WRITE secrets, which a read-only dry run must not hold. The Reader App id and
@@ -35,7 +36,7 @@ on:
         required: false
         default: ""
       ref:
-        description: "Sibling sha or branch to plan against (empty = its default branch head)"
+        description: "Sibling sha or branch to plan against (empty = its default branch head); needs `sibling`"
         required: false
         default: ""
       dry_run:
@@ -82,7 +83,9 @@ jobs:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           private-key: ${{ secrets.SYNAP_READER_APP_KEY }}
           owner: Synap-core
-          repositories: control-plane-api
+          repositories: |
+            control-plane-api
+            app-bases
           permission-contents: read
 
       - name: Plan the roll

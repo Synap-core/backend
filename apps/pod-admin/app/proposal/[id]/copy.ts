@@ -173,9 +173,10 @@ export const en = {
     "Undo this change? What it changed goes back to how it was.",
   "decided.undoKeep": "Keep it",
   // Once it applied, the request is the object it landed on, live; the
-  // change folds under it (founder, 30 Nov 2026, `LiveObject.tsx`).
+  // change folds under it (founder, 30 Nov and 1 Dec 2026, `LiveObject.tsx`).
   "live.title": "As it is now",
-  "live.hidden": "You can’t open this document, so it isn’t shown here.",
+  "live.hidden": "You can’t open this {obj}, so it isn’t shown here.",
+  "live.failed": "It couldn’t be loaded.",
   "live.changed": "What changed",
   "live.previewNote": "The change as it was asked. It reads none of your data.",
   "doc.showLess": "Show less",
@@ -363,7 +364,8 @@ export const fr: Catalog<typeof en> = {
   "decided.undoKeep": "Le garder",
   "live.title": "Tel qu’il est maintenant",
   "live.hidden":
-    "Vous ne pouvez pas ouvrir ce document : il n’est pas affiché ici.",
+    "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
+  "live.failed": "Le chargement a échoué.",
   "live.changed": "Ce qui a changé",
   "live.previewNote":
     "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",

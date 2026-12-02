@@ -7478,6 +7478,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"automationId",
 		"limit"
 	];
+	readonly "capabilities.list": readonly [
+		"limit"
+	];
+	readonly "connections.list": readonly [
+	];
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
@@ -7689,6 +7694,16 @@ export interface SurfaceContext {
 	/** The language the host speaks (`@synap-core/types/i18n` `Locale`). */
 	locale: string;
 	theme: "dark" | "light";
+	/**
+	 * Every space the frame draws (frame contract 7): for a project anchor, the
+	 * project's home space and the spaces it uses that the viewer sees (home
+	 * first, then the spaces it uses, oldest first); for any other anchor its
+	 * one space (`[workspaceId]`), or none. A cell on a project reads across
+	 * them by naming the project as its lens (`CELL_BRIDGE_PROJECT_SPACE_OPS`).
+	 * Optional for hosts that build a context themselves; the pod always sends
+	 * it and `parseSurfaceContext` always fills it.
+	 */
+	workspaceIds?: string[];
 }
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
@@ -13260,6 +13275,42 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+/** Why a declared `relation` was not written to `relation_def_id`. */
+export type PropertyRelationRefusedReason = 
+/** The owning profile never entered `profileMap` (kind conflict → skipped). */
+"owner-profile-unresolved"
+/** No relation_def with this slug resolves in this workspace's lens. */
+ | "relation-def-not-found"
+/** No profile-owned property-def with this slug exists on the owning profile. */
+ | "property-def-not-found"
+/** The live def is not an `entity_id`: no value of it can be linked. */
+ | "property-not-entity-id"
+/** `visible_to` / `belongs_to_project` are exposure relations: they have their own doors. */
+ | "exposure-relation"
+/** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
+ | "shared-property-def"
+/** Another property of this template already declares the same relation. */
+ | "duplicate-relation"
+/** Reading the live defs failed (transient) — retried on the next reconcile. */
+ | "read-failed"
+/** The UPDATE failed — retried on the next reconcile. */
+ | "write-failed";
+export interface PropertyRelationEntry {
+	profile: string;
+	slug: string;
+	relation: string;
+}
+export interface PropertyRelationResolutionReport {
+	/** Defs whose `relation_def_id` this pass wrote; `replaced` = it held another def. */
+	set: Array<PropertyRelationEntry & {
+		replaced?: true;
+	}>;
+	/** Declarations not applied, each with why. Never silent. */
+	refused: Array<PropertyRelationEntry & {
+		message: string;
+		reason: PropertyRelationRefusedReason;
+	}>;
+}
 declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"purpose",
 	"goal",
@@ -13464,6 +13515,14 @@ export interface ReconcileReport {
 				reason: string;
 			}>;
 		};
+		/**
+		 * `entity_id` properties whose declared `relation` (a relation_def slug)
+		 * was written to `property_defs.relation_def_id`, so their values link
+		 * through the property sync; `refused` says why a declaration was not
+		 * applied. Optional so older report fixtures stay valid. See
+		 * `resolve-property-relation-defs.ts`.
+		 */
+		relations?: PropertyRelationResolutionReport;
 		/** Already present (same slug, same type) — left as-is. */
 		skipped: Array<{
 			profile: string;
@@ -59766,6 +59825,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				objectRefs?: Record<string, ProposalObjectRef>;
 				onBehalfOfName?: string;
 				originChannelName?: string;
+				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
 				playbookName?: string;
 				policyReason?: string;
 				principal?: ProposalPrincipal;
@@ -63659,6 +63719,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				op: string;
 				params?: Record<string, unknown> | undefined;
+				projectId?: string | null | undefined;
 				surface: {
 					kind: "cell";
 					typeKey: string;
@@ -67321,6 +67382,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							inputType?: string | undefined;
 							label?: string | undefined;
 							placeholder?: string | undefined;
+							relation?: string | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -67533,6 +67595,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							inputType?: string | undefined;
 							label?: string | undefined;
 							placeholder?: string | undefined;
+							relation?: string | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -68782,6 +68845,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							inputType?: string | undefined;
 							label?: string | undefined;
 							placeholder?: string | undefined;
+							relation?: string | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;

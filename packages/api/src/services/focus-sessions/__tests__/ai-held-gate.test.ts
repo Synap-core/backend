@@ -15,7 +15,15 @@ const h = vi.hoisted(() => {
   return {
     db: null as unknown,
     tx: { name: "tx" },
-    writes: [] as Array<{ executor: unknown; from: string; to: string }>,
+    writes: [] as Array<{
+      executor: unknown;
+      from: string;
+      to: string;
+      rehold?: boolean;
+      until?: unknown;
+    }>,
+    /** The hold the grade calls for (`checkGatePause`). */
+    gateUntil: { date: "2099-01-01T00:00:00.000Z" } as unknown,
   };
 });
 
@@ -44,9 +52,24 @@ vi.mock("@synap/database", async (importOriginal) => {
     db,
     setSessionStatus: async (
       executor: unknown,
-      input: { from: string; to: string }
+      input: {
+        from: string;
+        to: string;
+        rehold?: boolean;
+        hold?: { until?: unknown };
+        set?: Record<string, unknown>;
+      }
     ) => {
-      h.writes.push({ executor, from: input.from, to: input.to });
+      h.writes.push({
+        executor,
+        from: input.from,
+        to: input.to,
+        ...(input.rehold ? { rehold: true, until: input.hold?.until } : {}),
+      });
+      // A re-hold is not activity: it never moves `updatedAt`.
+      if (input.rehold && input.set && "updatedAt" in input.set) {
+        throw new Error("a re-hold moved updatedAt");
+      }
       return { rows: [{ id: "s1" }] };
     },
   };
@@ -70,7 +93,7 @@ vi.mock("../../playbooks/stage-gate.js", async (importOriginal) => ({
     hold: {
       on: "thing",
       ref: "check:review",
-      until: { date: "2099-01-01T00:00:00.000Z" },
+      until: h.gateUntil,
     },
     metadataPatch: {},
   }),
@@ -97,14 +120,36 @@ describe("regradeAiHeldGate replaces a hold in one transaction", () => {
     ]);
   });
 
-  it("the same kind of wait still held writes nothing", async () => {
+  it("a dated wait still unjudged is RE-DATED: one paused → paused re-hold with the new date, never un-paused", async () => {
     h.writes = [];
+    h.gateUntil = { date: "2099-01-01T00:00:00.000Z" };
     const graded = await regradeAiHeldGate({
       sessionId: "s1",
       userId: "u1",
       until: { date: "2026-01-01T00:00:00.000Z" },
     });
     expect(graded).toBe("held");
+    expect(h.writes).toEqual([
+      {
+        executor: h.db,
+        from: "paused",
+        to: "paused",
+        rehold: true,
+        until: { date: "2099-01-01T00:00:00.000Z" },
+      },
+    ]);
+  });
+
+  it("an AI wait still unjudged writes nothing: it has no date to move", async () => {
+    h.writes = [];
+    h.gateUntil = { moves: "ai:available" };
+    const graded = await regradeAiHeldGate({
+      sessionId: "s1",
+      userId: "u1",
+      until: { moves: "ai:available" },
+    });
+    expect(graded).toBe("held");
     expect(h.writes).toEqual([]);
+    h.gateUntil = { date: "2099-01-01T00:00:00.000Z" };
   });
 });

@@ -30,6 +30,18 @@
  *      space only (a page of another space: 403 `FRAME_SPACE_FORBIDDEN`,
  *      whatever the person may read), and a host-named lens is read with the
  *      key's grant (`canRead` with the caller's principal).
+ *   7. A PROJECT lens (frame contract 7, the space map): a cell or a draft
+ *      whose host names `projectId` reads each op of
+ *      `CELL_BRIDGE_PROJECT_SPACE_OPS` in every space of that project
+ *      (`listProjectSpaceIds`: its home space, then the spaces it uses) that
+ *      the CALLER reads (`callerReadsLens`, one check per space: a key bound
+ *      to one space, or granted some, reads those only; a space the person
+ *      is not in is never read). Never wider than the host's single-space
+ *      read could be. The spaces run together; the answer is a
+ *      `CellBridgeProjectAnswer` (one entry per space, a failed space said
+ *      as `unavailable`). A project the caller cannot see: 403
+ *      `FRAME_SPACE_FORBIDDEN`. Every other op reads in `workspaceId` as
+ *      before; a page ignores the project (it reads in its own space).
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -48,9 +60,11 @@ import { db, and, eq, getRequestGrant, isNull, or } from "@synap/database";
 import {
   frameDrafts,
   frameReadLog,
+  projects,
   widgetDefinitions,
 } from "@synap/database/schema";
 import {
+  CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
   isCellBridgeReadOp,
   isReadDeclared,
@@ -60,9 +74,11 @@ import {
 } from "@synap-core/types/cell-bridge";
 import type { Context } from "../../types/context.js";
 import { canRead, type Principal } from "../../access/door.js";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
+import { listProjectSpaceIds } from "../../utils/project-workspace.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import { runFrameReadOp } from "./frame-read-ops.js";
+import { runAcrossProjectSpaces, runFrameReadOp } from "./frame-read-ops.js";
 import { TRPCError } from "@trpc/server";
 import {
   assertUserRateLimit,
@@ -308,6 +324,34 @@ export async function callerReadsLens(
   return canRead(principal, { workspace: workspaceId });
 }
 
+/**
+ * The spaces of the project `projectId` that the caller reads, in the
+ * project's order (its home space, then the spaces it uses), or null when the
+ * caller cannot see the project. Each space is judged as the caller
+ * (`callerReadsLens`: the key's binding and grant, then the person's
+ * membership), so a project never widens what a frame reads.
+ */
+export async function callerProjectSpaces(
+  principal: Principal,
+  projectId: string
+): Promise<string[] | null> {
+  const project = await scopedDb(
+    AccessContext.agent({
+      userId: principal.userId,
+      agentUserId: principal.agentUserId ?? null,
+    })
+  ).findFirst<{ id: string; workspaceId: string | null }>(projects, {
+    where: eq(projects.id, projectId),
+    columns: { id: true, workspaceId: true },
+  });
+  if (!project) return null;
+  const spaces = await listProjectSpaceIds(db, project, principal.userId);
+  const readable = await Promise.all(
+    spaces.map((ws) => callerReadsLens(principal, ws))
+  );
+  return spaces.filter((_, i) => readable[i]);
+}
+
 /** sha256 of the forwarded params, canonical (sorted keys). */
 function frameParamsHash(params: Record<string, unknown>): string {
   return createHash("sha256").update(stableStringify(params)).digest("hex");
@@ -325,6 +369,8 @@ export async function frameRead(
     op: string;
     params?: unknown;
     workspaceId?: string | null;
+    /** The host's project lens (a cell or a draft on a project). */
+    projectId?: string | null;
   }
 ): Promise<unknown> {
   const userId = ctx.userId;
@@ -360,6 +406,8 @@ export async function frameRead(
 
   let surface: LoadedSurface | null;
   let notYours = false;
+  /** The project's spaces the caller reads, for a project-lensed space op. */
+  let projectSpaces: string[] | null = null;
   if (input.surface.kind === "document") {
     surface = await loadPageSurface(userId, input.surface.id);
     // A page reads in its own space: a key bound to another space does not
@@ -381,6 +429,18 @@ export async function frameRead(
         "FRAME_SPACE_FORBIDDEN",
         "You cannot read this space."
       );
+    }
+    // A project lens: the space ops read across the project's spaces the
+    // caller reads. A project the caller cannot see reads nothing.
+    if (input.projectId && CELL_BRIDGE_PROJECT_SPACE_OPS.has(op)) {
+      projectSpaces = await callerProjectSpaces(principal, input.projectId);
+      if (!projectSpaces) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "You cannot read this project."
+        );
+      }
     }
     if (input.surface.kind === "cell") {
       surface = await loadCellSurface(input.surface.typeKey, lens);
@@ -427,6 +487,11 @@ export async function frameRead(
       403,
       FRAME_READ_UNDECLARED,
       `This ${input.surface.kind === "cell" ? "cell" : "page"} does not declare the read "${op}" with these params, so the pod refuses it.`
+    );
+  }
+  if (projectSpaces && input.projectId) {
+    return runAcrossProjectSpaces(input.projectId, projectSpaces, (ws) =>
+      runFrameReadOp(ctx, op, params, ws)
     );
   }
   return runFrameReadOp(ctx, op, params, surface.workspaceId);

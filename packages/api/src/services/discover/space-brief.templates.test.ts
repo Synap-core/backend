@@ -73,6 +73,7 @@ type Tpl = {
   profiles: Array<Record<string, unknown>>;
   playbooks: Array<Record<string, unknown>>;
   rules: Array<{ key: string }>;
+  skills: Array<{ slug: string; mode: string; when?: string }>;
 };
 
 async function templates(): Promise<Tpl[]> {
@@ -89,11 +90,17 @@ async function templates(): Promise<Tpl[]> {
       profiles: ws.profiles ?? [],
       playbooks: pkg.playbooks ?? [],
       rules: pkg.rules ?? [],
+      skills: pkg.skills ?? [],
     };
   });
 }
 
-/** The brief as the pod stores it after install (create path + rule applier). */
+/**
+ * The brief as the pod stores it after install (create path + rule applier +
+ * skill linker, which writes each template `skills[]` entry verbatim as
+ * `{ slug, mode, when }` once it resolves to an approved row: worst case,
+ * every one resolves).
+ */
 function installedBrief(t: Tpl): Record<string, unknown> {
   const o = { ...(t.onboarding ?? {}) };
   if (Array.isArray(o.anchors)) {
@@ -104,6 +111,7 @@ function installedBrief(t: Tpl): Record<string, unknown> {
   if (t.rules.length) {
     o.rules = t.rules.map((r, i) => ({ key: r.key, ruleId: uuid(800 + i) }));
   }
+  if (t.skills.length) o.skills = t.skills;
   return o;
 }
 
@@ -168,6 +176,33 @@ describe("built brief — measured from the real templates", () => {
       const brief = await build(t);
       const bytes = briefBytes(brief);
       report[t.slug] = bytes;
+      if (["content-os", "crm", "brand-library"].includes(t.slug)) {
+        // The budget made visible: bytes of each protected element, the
+        // root anchor and the kind NAMES, as serialized.
+        const kinds = Array.isArray(brief.keyKinds) ? brief.keyKinds : [];
+        const parts = {
+          purpose: brief.purpose,
+          persona: brief.persona,
+          alwaysSkills: (brief.skills ?? []).filter((s) => s.mode === "always"),
+          ruleKeys: brief.rules,
+          rootAnchor: brief.anchors?.root,
+          kindNames: kinds.map((k) => k.slug),
+          skillsAll: brief.skills,
+          trimmed: brief.trimmed,
+        };
+        console.info(
+          `[space-brief parts] ${t.slug} total=${bytes}`,
+          JSON.stringify(
+            Object.fromEntries(
+              Object.entries(parts).map(([k, v]) => [
+                k,
+                v === undefined ? 0 : briefBytes(v),
+              ])
+            )
+          ),
+          JSON.stringify(brief.trimmed ?? [])
+        );
+      }
       expect(bytes, t.slug).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
       expect(brief.purpose, `${t.slug}: purpose`).toBeDefined();
       if (typeof t.onboarding?.framing === "string")
@@ -213,6 +248,24 @@ describe("built brief — measured from the real templates", () => {
       "rules:",
       JSON.stringify(brief.rules ?? null)
     );
+  });
+
+  it("every template's `always` skills and rule keys survive the worst-case fit (the IS prepends them from this brief)", async () => {
+    let declaredAlways = 0;
+    for (const t of all.filter((x) => x.onboarding)) {
+      const always = t.skills.filter((s) => s.mode === "always");
+      declaredAlways += always.length;
+      const brief = await build(t);
+      for (const s of always)
+        expect(brief.skills, `${t.slug}: ${s.slug}`).toContainEqual(
+          expect.objectContaining({ slug: s.slug, mode: "always" })
+        );
+      expect(brief.rules ?? [], `${t.slug}: rules`).toEqual(
+        t.rules.map((r) => r.key)
+      );
+    }
+    // Non-vacuity: Content OS declares creative-director `always`.
+    expect(declaredAlways).toBeGreaterThan(0);
   });
 
   it("CRM fits and keeps its kinds", async () => {

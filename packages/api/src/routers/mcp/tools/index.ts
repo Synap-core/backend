@@ -97,6 +97,8 @@ import {
   BLOCKED_REASONS,
   CRITERION_ABOUT,
   CRITERION_CHECK_MEANINGS,
+  MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
   OUTPUT_REF_KINDS,
   PLAYBOOK_FOR_EACH_MAX_BATCH,
   PLAYBOOK_FOR_EACH_MAX_ITEMS,
@@ -182,11 +184,13 @@ const LONG_FORM_BODY_RULE =
 
 /**
  * The ONE advertised shape of a session criterion (start + update doors).
- * Validated server-side with `sessionCriteriaSchema`; this only teaches it.
+ * Validated server-side with `sessionCriteriaSchema` (a list the caller
+ * declares) or `storedSessionCriteriaSchema` (update's whole list); this only
+ * teaches it.
  */
 const SESSION_CRITERIA_PROPERTY = {
   type: "array",
-  maxItems: 12,
+  maxItems: MAX_SESSION_CRITERIA,
   description:
     "Optional binary acceptance criteria — your definition of done, each one observable (e.g. 'Typecheck passes with 0 errors'). Closing never blocks on them; unmet ones are flagged.",
   items: {
@@ -2957,6 +2961,8 @@ export const tools = {
             outcomes: SESSION_OUTCOMES_PROPERTY,
             criteria: {
               ...SESSION_CRITERIA_PROPERTY,
+              // The whole stored list: the playbook's criteria and the session's own.
+              maxItems: MAX_STORED_SESSION_CRITERIA,
               items: { type: "object" },
               description:
                 "DEPRECATED alias — prefer `outcomes` (kind 'fact'), which upserts by key. Replaces the session's acceptance criteria wholesale — the full list, not a delta.",

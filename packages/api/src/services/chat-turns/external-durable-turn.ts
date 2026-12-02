@@ -103,16 +103,28 @@ export async function safeFinishExternalTurn(input: {
  *
  * Optionally prefixes a first SSE frame (Synap-native doors only — OpenAI
  * wire format must not receive non-OAI events).
+ *
+ * `keepRunningWhenClientGoes` (the Synap-native chat doors): a client that
+ * goes away (a closed page) only stops the delivery; the upstream is read to
+ * its end, so the turn finishes and its answer is kept. Without it (the
+ * OpenAI-compatible doors) the upstream is cancelled with the client.
+ * `onChunk` sees every upstream chunk as it passes; `beforeFinish` runs once
+ * the upstream ended, before the turn is finished (its failure is logged,
+ * never thrown into the stream).
  */
 export function wrapUpstreamStreamWithTurnLifecycle(input: {
   upstream: ReadableStream<Uint8Array>;
   turnId: string;
   /** When set, enqueued once before upstream bytes. */
   leadingSseFrame?: string;
+  keepRunningWhenClientGoes?: boolean;
+  onChunk?: (chunk: Uint8Array) => void;
+  beforeFinish?: (outcome: "completed" | "failed") => Promise<void>;
 }): ReadableStream<Uint8Array> {
   const reader = input.upstream.getReader();
   const encoder = new TextEncoder();
   let finished = false;
+  let clientGone = false;
 
   const finishOnce = (status: "completed" | "failed", error?: string) => {
     if (finished) return;
@@ -124,47 +136,83 @@ export function wrapUpstreamStreamWithTurnLifecycle(input: {
     });
   };
 
+  const settle = async (status: "completed" | "failed", error?: string) => {
+    if (finished) return;
+    try {
+      await input.beforeFinish?.(status);
+    } catch (err) {
+      logger.error(
+        {
+          err: err instanceof Error ? err.message : String(err),
+          turnId: input.turnId,
+        },
+        "Failed to keep the answer of an external chat turn"
+      );
+    }
+    finishOnce(status, error);
+  };
+
+  /** Hand a chunk to the client; false once the client is gone. */
+  const deliver = (
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    chunk: Uint8Array
+  ): boolean => {
+    if (clientGone) return false;
+    try {
+      controller.enqueue(chunk);
+      return true;
+    } catch {
+      clientGone = true;
+      return false;
+    }
+  };
+
   return new ReadableStream<Uint8Array>({
     async start(controller) {
-      if (input.leadingSseFrame) {
+      if (
+        input.leadingSseFrame &&
+        !deliver(controller, encoder.encode(input.leadingSseFrame)) &&
+        !input.keepRunningWhenClientGoes
+      ) {
+        finishOnce("failed", "client disconnected before first frame");
         try {
-          controller.enqueue(encoder.encode(input.leadingSseFrame));
+          await reader.cancel();
         } catch {
-          finishOnce("failed", "client disconnected before first frame");
-          try {
-            await reader.cancel();
-          } catch {
-            /* ignore */
-          }
-          try {
-            controller.close();
-          } catch {
-            /* ignore */
-          }
-          return;
+          /* ignore */
         }
+        return;
       }
 
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          controller.enqueue(value);
+          input.onChunk?.(value);
+          if (!deliver(controller, value) && !input.keepRunningWhenClientGoes) {
+            finishOnce("failed", "client disconnected");
+            await reader.cancel().catch(() => undefined);
+            return;
+          }
         }
-        finishOnce("completed");
-        controller.close();
+        await settle("completed");
+        if (!clientGone) controller.close();
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "upstream stream failed";
-        finishOnce("failed", message);
-        try {
-          controller.error(err);
-        } catch {
-          /* already closed */
+        await settle("failed", message);
+        if (!clientGone) {
+          try {
+            controller.error(err);
+          } catch {
+            /* already closed */
+          }
         }
       }
     },
     cancel() {
+      clientGone = true;
+      // The read loop in `start` carries the turn to its end.
+      if (input.keepRunningWhenClientGoes) return;
       finishOnce("failed", "client disconnected");
       void reader.cancel().catch(() => undefined);
     },

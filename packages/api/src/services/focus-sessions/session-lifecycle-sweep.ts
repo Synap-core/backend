@@ -35,6 +35,8 @@
  *     when its OWN run has ended: the automation run or every playbook run is
  *     terminal, or the intake is idle with nothing left to review (the receipt
  *     rule). The work reaper never stales a run (`runSessionWhere`, below).
+ *     It closes as its run ended: `failed` when its last playbook run or its
+ *     automation run failed, else `closed` (`endedRunCloseStatusSql`).
  *  5. A PLANNED step (`forming`) whose blockers delivered and whose date came
  *     WAKES to active (`planned-wake.ts`, founder P3): the net under the
  *     unblock reactor, and the only waker of a date.
@@ -362,21 +364,58 @@ export function endedRunSessionWhere(): SQL {
 export const ENDED_RUN_CLOSE_SUMMARY =
   "Closed automatically: its run has ended.";
 
+/** What it says when the run it closes for ended `failed` (move 4). */
+export const ENDED_RUN_FAILED_SUMMARY = "Closed automatically: its run failed.";
+
+/**
+ * SQL text, `'failed'` or `'closed'`: how move 4 closes a session whose run
+ * ended. `failed` when its LAST playbook run (by start) ended `failed`, or
+ * when its automation run did; `closed` otherwise. Before (finding fee32117)
+ * every ended run closed `closed`: a run that failed or stopped at its budget
+ * read as finished work (session 0c21c33e: run failed at its budget with 0 of
+ * 6 outcomes met, swept `closed` an hour later). The run's own verdict, never
+ * a second rule: its status is read as written by `setRunStatus`.
+ */
+export function endedRunCloseStatusSql(): SQL<"failed" | "closed"> {
+  // Spelled `focus_sessions.<col>`, never `${focusSessions.id}`: in a SELECT
+  // list drizzle prints a column unqualified (`"id"`), which inside this
+  // subquery resolves to `pr.id` and matched nothing (seen red on PGlite).
+  return drizzleSql<"failed" | "closed">`(CASE
+    WHEN (
+      SELECT pr.status FROM playbook_runs pr
+      WHERE pr.session_id = focus_sessions.id
+      ORDER BY pr.started_at DESC NULLS LAST, pr.id DESC
+      LIMIT 1
+    ) = 'failed' THEN 'failed'
+    WHEN EXISTS (
+      SELECT 1 FROM automation_runs ar
+      WHERE ar.id = ${uuidFromTextSql(drizzleSql`focus_sessions.metadata ->> 'automationRunId'`)}
+        AND ar.status = 'failed'
+    ) THEN 'failed'
+    ELSE 'closed'
+  END)`;
+}
+
 export async function closeEndedRunSessions(): Promise<number> {
   const rows = await db
-    .select({ id: focusSessions.id, userId: focusSessions.userId })
+    .select({
+      id: focusSessions.id,
+      userId: focusSessions.userId,
+      closeAs: endedRunCloseStatusSql(),
+    })
     .from(focusSessions)
     .where(endedRunSessionWhere())
     .orderBy(asc(focusSessions.updatedAt), asc(focusSessions.id))
     .limit(BATCH);
   let closed = 0;
   for (const row of rows) {
+    const failed = row.closeAs === "failed";
     try {
       await completeFocusSession({
         sessionId: row.id,
         userId: row.userId,
-        terminalStatus: "closed",
-        summary: ENDED_RUN_CLOSE_SUMMARY,
+        terminalStatus: failed ? "failed" : "closed",
+        summary: failed ? ENDED_RUN_FAILED_SUMMARY : ENDED_RUN_CLOSE_SUMMARY,
         actor: { kind: "system", userId: row.userId },
       });
       closed++;
