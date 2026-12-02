@@ -45,6 +45,7 @@ export const en = {
   "renderer.failed.step.start":
     "The renderer didn’t start within {seconds} seconds.",
   "renderer.failed.step.stopped": "The renderer stopped.",
+  "renderer.failed.step.context": "Couldn’t read what this shows.",
   "renderer.failed.details": "Details",
   "renderer.failed.detail.code": "Error code",
   "renderer.failed.detail.status": "HTTP status",
@@ -112,6 +113,8 @@ export const fr: Catalog<typeof en> = {
   "renderer.failed.step.start":
     "Le moteur d’affichage n’a pas démarré en {seconds} secondes.",
   "renderer.failed.step.stopped": "Le moteur d’affichage s’est arrêté.",
+  "renderer.failed.step.context":
+    "Impossible de lire ce que cet élément montre.",
   "renderer.failed.details": "Détails",
   "renderer.failed.detail.code": "Code d’erreur",
   "renderer.failed.detail.status": "Statut HTTP",

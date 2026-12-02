@@ -131,8 +131,27 @@ describe("openRedirect", () => {
     ).toBeNull();
   });
 
+  it("sends a pod admin from a project link to the project's console page", () => {
+    expect(openRedirect(parseOpenParams("project", UUID), true)).toBe(
+      `/projects/${UUID}`
+    );
+  });
+
+  it("leaves a member on the bounce card (the project page is pod-admin only)", () => {
+    expect(openRedirect(parseOpenParams("project", UUID), false)).toBeNull();
+  });
+
+  it("keeps the link's map focus (?layer=) on a space's and a project's page", () => {
+    expect(
+      openRedirect(parseOpenParams("workspace", UUID), true, "machinery")
+    ).toBe(`/workspaces/${UUID}?layer=machinery`);
+    expect(openRedirect(parseOpenParams("project", UUID), true, "data")).toBe(
+      `/projects/${UUID}?layer=data`
+    );
+  });
+
   it("draws every other kind", () => {
-    for (const type of ["entity", "project", "cell", "widget", "session"]) {
+    for (const type of ["entity", "cell", "widget", "session"]) {
       expect(openRedirect(parseOpenParams(type, UUID), true)).toBeNull();
     }
   });
