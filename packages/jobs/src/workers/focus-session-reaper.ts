@@ -202,7 +202,8 @@ export const SESSION_IS_STALE = and(
   // not idle.
   drizzleSql`NOT ${focusSessionHoldWaitsWhere()}`,
   // A session held on AI (its run's AI turn was refused: out of credits, the
-  // AI budget paused...) waits for AI to come back, not idle: a payer's wait
+  // AI budget paused...; or a check gate whose AI judge could not run) waits
+  // for AI to come back, not idle: a payer's wait
   // has no end the pod sets (founder decision 3, AI credits wave).
   drizzleSql`NOT ${sessionHeldOnAiWhere(focusSessions.id)}`,
   // An open import waits on the person (curating can take days): its

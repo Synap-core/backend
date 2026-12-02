@@ -58,6 +58,7 @@ const SurfaceContextResponseSchema = z.object({
     .nullable(),
   locale: z.string(),
   theme: z.enum(["light", "dark"]),
+  workspaceIds: z.array(z.string()),
 });
 
 export function registerSurfaceContextRoutes(app: HubHono): void {
@@ -71,8 +72,10 @@ export function registerSurfaceContextRoutes(app: HubHono): void {
       "`window.synap.context()`): the anchor, its space, project and goal, " +
       "and the project's brand as `--synap-*` CSS to write after the host's " +
       "tokens. `brand` is null when the anchor has no project or its project " +
-      "no brand. 404 when the caller cannot read the anchor; a failed read is " +
-      "a 5xx, never an empty context.",
+      "no brand. `workspaceIds` names every space the frame draws: a " +
+      "project's home space and the spaces it uses that the caller sees, " +
+      "else the anchor's one space. 404 when the caller cannot read the " +
+      "anchor; a failed read is a 5xx, never an empty context.",
     request: { query: SurfaceContextQuerySchema },
     responses: {
       200: { description: "The context", schema: SurfaceContextResponseSchema },

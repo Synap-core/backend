@@ -24,6 +24,9 @@ import {
   automationRunsAnswer,
   playbooksListAnswer,
   surfacesOfAnswer,
+  connectionsListAnswer,
+  capabilitiesListAnswer,
+  CELL_BRIDGE_PROJECT_SPACE_OPS,
   wrapHtmlForFrame,
   CELL_BRIDGE_VIEW_OFFSET_MAX,
   CELL_BRIDGE_VIEW_PAGE_MAX,
@@ -370,7 +373,7 @@ describe("the host's tokens in the frame", () => {
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads and what a space runs, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -401,6 +404,8 @@ describe("the read allowlist", () => {
         "automations.runs",
         "playbooks.list",
         "surfaces.of",
+        "connections.list",
+        "capabilities.list",
       ].sort()
     );
   });
@@ -537,13 +542,21 @@ describe("the read allowlist", () => {
   });
 
   it("a page in no space is refused a space's own page, and only that", () => {
-    expect([...CELL_BRIDGE_SPACE_READ_OPS]).toEqual(["lens.page"]);
+    expect([...CELL_BRIDGE_SPACE_READ_OPS]).toEqual([
+      "lens.page",
+      "connections.list",
+    ]);
     expect(cellBridgeReadRefusal("lens.page", { workspaceId: null })).toBe(
       '"lens.page" reads one space, and this page is not in a space'
     );
     expect(cellBridgeReadRefusal("lens.page", { workspaceId: "w" })).toBe(null);
+    expect(
+      cellBridgeReadRefusal("connections.list", { workspaceId: null })
+    ).toBe(
+      '"connections.list" reads one space, and this page is not in a space'
+    );
     for (const op of CELL_BRIDGE_READ_OP_NAMES) {
-      if (op === "lens.page") continue;
+      if (op === "lens.page" || op === "connections.list") continue;
       expect(cellBridgeReadRefusal(op, { workspaceId: null }), op).toBe(null);
     }
   });
@@ -918,5 +931,190 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
     expect(
       pickBridgeParams("surfaces.of", { kind: "workspace", id: "w1", ...spoof })
     ).toEqual({ kind: "workspace", id: "w1" });
+  });
+});
+
+describe("what a space connects to: lean answers (the outside layer)", () => {
+  const fulfilled = (value: unknown): PromiseSettledResult<unknown> => ({
+    status: "fulfilled",
+    value,
+  });
+  const rejected = (message: string): PromiseSettledResult<unknown> => ({
+    status: "rejected",
+    reason: new Error(message),
+  });
+  const WORKSPACE = {
+    id: "w1",
+    name: "Marketing",
+    settings: {
+      sourceRoles: { comms: "consumer", brand: "provider" },
+      defaultSources: {
+        comms: { workspaceId: "w2", label: "Comms", capability: "secret" },
+      },
+      aiGovernance: { mode: "strict" },
+    },
+    usedByProjectIds: ["p1", 42],
+    role: "owner",
+  };
+  const WEBHOOK = {
+    id: "h1",
+    name: "Slack relay",
+    url: "https://hooks.example.test/T000/secret-path",
+    secret: "whsec_abc",
+    eventTypes: ["entities.created", 7],
+    active: true,
+    lastTriggeredAt: new Date("2026-11-30T10:00:00Z"),
+    userId: "u1",
+    retryConfig: { maxRetries: 3 },
+  };
+
+  it("connections.list keeps the space's data edges, its projects and its webhooks without address or secret", () => {
+    const answer = connectionsListAnswer({
+      workspace: fulfilled(WORKSPACE),
+      webhooks: fulfilled([WEBHOOK]),
+    });
+    expect(answer).toEqual({
+      sources: [
+        {
+          domain: "brand",
+          role: "provider",
+          sourceWorkspaceId: null,
+          label: null,
+        },
+        {
+          domain: "comms",
+          role: "consumer",
+          sourceWorkspaceId: "w2",
+          label: "Comms",
+        },
+      ],
+      usedByProjectIds: ["p1"],
+      webhooks: [
+        {
+          id: "h1",
+          name: "Slack relay",
+          eventTypes: ["entities.created"],
+          active: true,
+          lastTriggeredAt: "2026-11-30T10:00:00.000Z",
+        },
+      ],
+      unavailable: [],
+    });
+    const text = JSON.stringify(answer);
+    for (const leak of ["hooks.example.test", "whsec_abc", "strict", "u1"]) {
+      expect(text).not.toContain(leak);
+    }
+  });
+
+  it("a part that failed is named, never an empty list; both failed is an error", () => {
+    const answer = connectionsListAnswer({
+      workspace: fulfilled(WORKSPACE),
+      webhooks: rejected("FORBIDDEN: not a member"),
+    });
+    expect(answer.webhooks).toEqual([]);
+    expect(answer.unavailable).toEqual([
+      { part: "webhooks", error: "FORBIDDEN: not a member" },
+    ]);
+    expect(answer.sources).toHaveLength(2);
+    expect(() =>
+      connectionsListAnswer({
+        workspace: rejected("down"),
+        webhooks: rejected("down"),
+      })
+    ).toThrow(/could not be read/);
+  });
+
+  it("capabilities.list keeps each integration's name and connected state, never its verbs or settings", () => {
+    const answer = capabilitiesListAnswer({
+      integrations: [
+        {
+          id: "t1",
+          name: "google",
+          kind: "tool",
+          description: "Mail and calendar",
+          enabled: true,
+          governance: "auto",
+          containerId: "c1",
+          containerName: "Google pack",
+          connection: { required: true, connected: false, provider: "google" },
+          verbs: [{ id: "gmail_send" }, { id: "calendar_list" }],
+          blocked: { kind: "connect", url: "https://pod/x" },
+        },
+        { id: "t2", name: "http", kind: "tool", enabled: false, verbs: [] },
+      ],
+      skills: [
+        {
+          id: "s1",
+          name: "summarize",
+          description: null,
+          enabled: true,
+          reach: { hosts: ["api.example.test"] },
+        },
+      ],
+      commands: [{ id: "k1" }],
+      builtins: [{ id: "b1" }, { id: "b2" }],
+      excluded: { teachingDocs: 3 },
+      lens: { workspaceId: "w1" },
+    });
+    expect(answer).toEqual({
+      integrations: [
+        {
+          id: "t1",
+          name: "google",
+          kind: "tool",
+          description: "Mail and calendar",
+          enabled: true,
+          connected: false,
+          provider: "google",
+          verbs: 2,
+          containerName: "Google pack",
+        },
+        {
+          id: "t2",
+          name: "http",
+          kind: "tool",
+          description: null,
+          enabled: false,
+          connected: null,
+          provider: null,
+          verbs: 0,
+          containerName: null,
+        },
+      ],
+      skills: [
+        { id: "s1", name: "summarize", description: null, enabled: true },
+      ],
+      builtins: 2,
+      commands: 1,
+    });
+    const text = JSON.stringify(answer);
+    for (const leak of ["gmail_send", "https://pod/x", "api.example.test"]) {
+      expect(text).not.toContain(leak);
+    }
+    expect(() => capabilitiesListAnswer({ integrations: [] })).toThrow();
+  });
+
+  it("the outside reads carry no lens; a project reads its spaces only for what one space holds", () => {
+    expect(
+      pickBridgeParams("connections.list", { workspaceId: "w", projectId: "p" })
+    ).toEqual({});
+    expect(
+      pickBridgeParams("capabilities.list", {
+        limit: 10,
+        workspaceId: "w",
+        projectId: "p",
+      })
+    ).toEqual({ limit: 10 });
+    for (const op of CELL_BRIDGE_PROJECT_SPACE_OPS) {
+      expect(isCellBridgeReadOp(op), op).toBe(true);
+    }
+    for (const op of [
+      "entities.get",
+      "documents.get",
+      "lens.page",
+      "profiles.list",
+    ] as const) {
+      expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has(op), op).toBe(false);
+    }
   });
 });

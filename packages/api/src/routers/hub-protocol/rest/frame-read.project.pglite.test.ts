@@ -1,0 +1,435 @@
+/**
+ * A cell on a PROJECT reads across the project's spaces, and never more
+ * (frame contract 7, the space map's doors).
+ *
+ * Driven through the REAL Hub route `POST /frame/read`, the REAL `frameRead`
+ * (lens checks, project spaces, declaration check, log) and the REAL read
+ * procedures, on PGlite with every @synap/database table. One seam: a space
+ * can be made to fail (`h.failSpace`), wrapping the real `runFrameReadOp`.
+ *
+ * Project P (A's, home space WA) uses WB (B's, A is not a member) and WC
+ * (A's). Rows, each ruling out a wrong outcome:
+ *  - `entities.list` with `projectId: P`: one entry per space A reads, WA
+ *    then WC, each with its own deal; WB is not listed and B's deal is
+ *    nowhere (rules out "a project widens what a cell reads" and "the rows
+ *    are merged and their space is lost");
+ *  - a key bound to WA reads the same project: WA only (rules out "a scoped
+ *    key reads the project's other spaces");
+ *  - a space whose read fails: listed `unavailable` with its reason, the
+ *    other space still answers (rules out "a failed space is an empty one");
+ *  - a project A cannot see: 403 FRAME_SPACE_FORBIDDEN, nothing answered;
+ *  - an op that is not a space op (`entities.get`) with a project: the plain
+ *    one-space answer (rules out "every op is wrapped");
+ *  - `connections.list` (WA): its data edges and its webhook WITHOUT the
+ *    address or the secret; with the project, per space;
+ *  - `capabilities.list` (WA): the lean catalogue lists, nothing more.
+ *
+ * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
+ * same `frameRead`), and a key's grant (`canRead` with the grant: the
+ * binding is the case driven here; the grant goes through the same
+ * `callerReadsLens` per space).
+ */
+import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    /** A space whose reads fail (the one seam). */
+    failSpace: null as string | null,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const eventRepository = new Proxy(
+    {},
+    { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
+  );
+  const db = await h.init();
+  return { ...actual, db, getDb: async () => db, eventRepository };
+});
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(async () => undefined),
+  getBoss: () => ({ send: async () => randomUUID() }),
+}));
+vi.mock("@synap/jobs", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => undefined }),
+}));
+vi.mock("@synap/storage", () => ({ storage: {} }));
+vi.mock("../../../utils/audit-log.js", () => ({
+  auditLog: vi.fn(async () => null),
+}));
+vi.mock("../../../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+// The one seam: the real one-space read, made to fail for `h.failSpace`.
+vi.mock(
+  "../../../services/surfaces/frame-read-ops.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../services/surfaces/frame-read-ops.js")
+      >();
+    return {
+      ...actual,
+      runFrameReadOp: async (
+        ...args: Parameters<typeof actual.runFrameReadOp>
+      ) => {
+        if (h.failSpace && args[3] === h.failSpace) {
+          throw new Error("This space's read timed out.");
+        }
+        return actual.runFrameReadOp(...args);
+      },
+    };
+  }
+);
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import * as schema from "@synap/database/schema";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerFrameReadRoutes } from "./frame-read.js";
+import type { HubHono, HubVariables } from "./_shared.js";
+
+const A = randomUUID(); // the viewer
+const B = randomUUID(); // another person
+const WA = randomUUID(); // A's space, the project's home
+const WB = randomUUID(); // B's space, A is not a member
+const WC = randomUUID(); // A's second space
+const DEAL = randomUUID(); // kind
+const D_A = randomUUID();
+const D_B = randomUUID();
+const D_C = randomUUID();
+const P = randomUUID(); // A's project: WA, uses WB and WC
+const P_B = randomUUID(); // B's project, A cannot see it
+const HOOK = randomUUID(); // WA's outbound webhook
+
+const surface = { kind: "cell", typeKey: "cell:pkg:open" };
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+function read(body: unknown, asUser = A, keyWorkspaceId?: string) {
+  const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+  app.use("*", async (c, next) => {
+    c.set("userId", asUser);
+    c.set("scopes", ["hub-protocol.read"]);
+    if (keyWorkspaceId) c.set("keyWorkspaceId", keyWorkspaceId);
+    await next();
+  });
+  registerFrameReadRoutes(app);
+  return app.request("/frame/read", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+interface ProjectAnswer {
+  projectId: string;
+  spaces: Array<{
+    workspaceId: string;
+    status: "ok" | "unavailable";
+    answer?: unknown;
+    error?: string;
+  }>;
+  omitted: number;
+}
+
+function idsOf(answer: unknown): string[] {
+  const list = Array.isArray(answer)
+    ? answer
+    : ((answer as { items?: unknown[]; entities?: unknown[] }).items ??
+      (answer as { entities?: unknown[] }).entities ??
+      []);
+  return (list as Array<{ id: string }>).map((r) => r.id);
+}
+
+afterEach(() => {
+  h.failSpace = null;
+});
+
+beforeAll(async () => {
+  await h.init();
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
+
+  await q(
+    `insert into users (id, email, user_type) values ($1, $2, 'human'), ($3, $4, 'human')`,
+    [A, `${A}@x.test`, B, `${B}@x.test`]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values
+       ($1,'A space',$2,$6::jsonb), ($3,'B space',$4,'{}'::jsonb), ($5,'A second space',$2,'{}'::jsonb)`,
+    [
+      WA,
+      A,
+      WB,
+      B,
+      WC,
+      JSON.stringify({
+        sourceRoles: { comms: "consumer" },
+        defaultSources: { comms: { workspaceId: WC, label: "Comms" } },
+      }),
+    ]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values
+       (gen_random_uuid(), $1, $2, 'owner'), (gen_random_uuid(), $3, $4, 'owner'),
+       (gen_random_uuid(), $5, $2, 'owner')`,
+    [WA, A, WB, B, WC]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
+     values ($1,'deal','Deal','kind','system','workspace',true,'{}'::jsonb,null)`,
+    [DEAL]
+  );
+  for (const [id, owner, ws] of [
+    [D_A, A, WA],
+    [D_B, B, WB],
+    [D_C, A, WC],
+  ] as const) {
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,$3,$4,'deal','Row','{}'::jsonb,'{}'::jsonb)`,
+      [id, owner, ws, DEAL]
+    );
+  }
+  // A pod-wide cell type that declares nothing.
+  await q(
+    `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
+     values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, null)`
+  );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Space map'), ($4,$5,$6,'B project')`,
+    [P, A, WA, P_B, B, WB]
+  );
+  // P uses WB (oldest) and WC.
+  for (const [ws, age] of [
+    [WB, "2 minutes"],
+    [WC, "1 minute"],
+  ] as const) {
+    await q(
+      `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type, created_at)
+       values ($1,'project',$2,'workspace',$4,'uses', now() - $3::interval)`,
+      [ws, P, age, ws]
+    );
+  }
+  await q(
+    `insert into webhook_subscriptions (id, user_id, workspace_id, name, direction, url, event_types, secret, active)
+     values ($1,$2,$3,'Slack relay','outbound','https://hooks.example.test/T0/secret-path',
+             ARRAY['entities.created'],'whsec_s3cret',true)`,
+    [HOOK, A, WA]
+  );
+}, 120_000);
+
+describe("a cell on a project reads the project's spaces the viewer reads", () => {
+  it("entities.list: one entry per readable space, in the project's order; another person's space is not read", async () => {
+    const res = await read({
+      surface,
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.projectId).toBe(P);
+    expect(answer.omitted).toBe(0);
+    expect(answer.spaces.map((s) => [s.workspaceId, s.status])).toEqual([
+      [WA, "ok"],
+      [WC, "ok"],
+    ]);
+    expect(idsOf(answer.spaces[0]!.answer)).toEqual([D_A]);
+    expect(idsOf(answer.spaces[1]!.answer)).toEqual([D_C]);
+    const wire = JSON.stringify(answer);
+    expect(wire).not.toContain(WB);
+    expect(wire).not.toContain(D_B);
+  });
+
+  it("a key bound to one space reads that space of the project only", async () => {
+    const res = await read(
+      {
+        surface,
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+        workspaceId: WA,
+        projectId: P,
+      },
+      A,
+      WA
+    );
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces.map((s) => s.workspaceId)).toEqual([WA]);
+    expect(JSON.stringify(answer)).not.toContain(D_C);
+  });
+
+  it("a space whose read fails is said, and the other space still answers", async () => {
+    h.failSpace = WC;
+    const res = await read({
+      surface,
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces).toEqual([
+      expect.objectContaining({ workspaceId: WA, status: "ok" }),
+      {
+        workspaceId: WC,
+        status: "unavailable",
+        error: "This space's read timed out.",
+      },
+    ]);
+    expect(idsOf(answer.spaces[0]!.answer)).toEqual([D_A]);
+  });
+
+  it("a project the viewer cannot see: 403, nothing read", async () => {
+    const res = await read({
+      surface,
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+      workspaceId: WA,
+      projectId: P_B,
+    });
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { code?: string };
+    expect(body.code).toBe("FRAME_SPACE_FORBIDDEN");
+    expect(JSON.stringify(body)).not.toContain(D_B);
+  });
+
+  it("an op that reads one object is answered as before, project or not", async () => {
+    const res = await read({
+      surface,
+      op: "entities.get",
+      params: { id: D_A },
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Record<string, unknown>;
+    expect(answer).not.toHaveProperty("spaces");
+    expect(JSON.stringify(answer)).toContain(D_A);
+  });
+});
+
+describe("what a space connects to", () => {
+  it("connections.list: its data edges and its webhook, without address or secret", async () => {
+    const res = await read({
+      surface,
+      op: "connections.list",
+      params: {},
+      workspaceId: WA,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Record<string, unknown>;
+    expect(answer).toMatchObject({
+      sources: [
+        {
+          domain: "comms",
+          role: "consumer",
+          sourceWorkspaceId: WC,
+          label: "Comms",
+        },
+      ],
+      usedByProjectIds: [],
+      webhooks: [
+        {
+          id: HOOK,
+          name: "Slack relay",
+          eventTypes: ["entities.created"],
+          active: true,
+        },
+      ],
+      unavailable: [],
+    });
+    const wire = JSON.stringify(answer);
+    for (const leaked of ["hooks.example.test", "whsec_s3cret", "secret-path"])
+      expect(wire).not.toContain(leaked);
+  });
+
+  it("connections.list on a project: per readable space", async () => {
+    const res = await read({
+      surface,
+      op: "connections.list",
+      params: {},
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces.map((s) => [s.workspaceId, s.status])).toEqual([
+      [WA, "ok"],
+      [WC, "ok"],
+    ]);
+    expect(answer.spaces[0]!.answer).toMatchObject({
+      webhooks: [{ id: HOOK }],
+    });
+    expect(answer.spaces[1]!.answer).toMatchObject({
+      sources: [],
+      webhooks: [],
+    });
+  });
+
+  it("capabilities.list: the lean catalogue lists, nothing more", async () => {
+    const res = await read({
+      surface,
+      op: "capabilities.list",
+      params: {},
+      workspaceId: WA,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Record<string, unknown>;
+    expect(Object.keys(answer).sort()).toEqual([
+      "builtins",
+      "commands",
+      "integrations",
+      "skills",
+    ]);
+    expect(Array.isArray(answer.integrations)).toBe(true);
+    expect(Array.isArray(answer.skills)).toBe(true);
+  });
+});

@@ -430,7 +430,12 @@ describe("a one-turn run ends itself when its turn completes", () => {
     });
     expect(await gate()).toMatchObject({
       status: "expired",
-      data: { expiredBy: "session_ended", sessionEndedAs: "closed" },
+      // The one end stamp the status door writes (`data.ended`), plus how
+      // the session ended (`expirePendingStageGatesOfEndedSessions`).
+      data: {
+        ended: { reason: "session_ended" },
+        sessionEndedAs: "closed",
+      },
     });
   });
 });

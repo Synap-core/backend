@@ -60,8 +60,8 @@ export function stageGatePendingIn(sessionId: AnyPgColumn | SQL): SQL {
  * (any failure class: the run is over, so a retry can only fail again).
  * EXPIRED, never rejected: nobody decided, the moment passed
  * (`ProposalStatus.EXPIRED`, not scored), naming no person
- * (`endedByNoPersonSet`). Each row says why (`expiredBy: "session_ended"`,
- * `sessionEndedAs`). Returns their ids.
+ * (`endedByNoPersonSet`). Each row says why (`data.ended` reason `session_ended`,
+ * and `sessionEndedAs`). Returns their ids.
  */
 export async function expirePendingStageGatesOfEndedSessions(
   executor: ProposalStatusWriter,
@@ -76,7 +76,6 @@ export async function expirePendingStageGatesOfEndedSessions(
       ...endedByNoPersonSet(),
       updatedAt: drizzleSql`now()`,
       data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(
-             'expiredBy', 'session_ended',
              'sessionEndedAs', ${input.endedAs}::text)`,
     },
     where: and(

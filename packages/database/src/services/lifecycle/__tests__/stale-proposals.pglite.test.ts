@@ -92,11 +92,10 @@ describe("expireProposalsStaleAfterMove", () => {
     expect(ids).toEqual([stale]);
     const s = await statusOf(stale);
     expect(s.status).toBe("expired");
-    expect(s.data).toMatchObject({
-      expiredBy: "lifecycle_move",
-      supersededByTransitionId: "00000000-0000-4000-8000-00000000aaaa",
-      ended: { reason: "lifecycle_move" },
-    });
+    expect(s.data).toMatchObject({ ended: { reason: "lifecycle_move" } });
+    // The legacy end keys are no longer written: `data.ended` is the one stamp.
+    for (const key of ["expiredBy", "supersededByTransitionId"])
+      expect(s.data).not.toHaveProperty(key);
     for (const id of [human, facet, sameTo, other])
       expect((await statusOf(id)).status).toBe("pending");
     expect((await statusOf(decided)).status).toBe("rejected");

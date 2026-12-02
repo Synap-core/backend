@@ -104,10 +104,11 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL, is } from "drizzle-orm";
+import { SQL, is, sql as drizzleSql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { readStatusOf, type StatusOf } from "../status-read.js";
+import { lastTransitionAt, movedWithinDaysSql } from "../status-facts.js";
 import { LIFECYCLE_CATEGORY_TONE } from "@synap-core/types/lifecycle";
 import {
   STATUS_HISTORY_EVENT_KINDS,
@@ -1954,5 +1955,52 @@ describe('include: ["work"] — where its work stands', () => {
         ["publish", "pending", false],
       ]);
     });
+  });
+});
+
+describe("a re-hold is not a move: a held thing's since stays true", () => {
+  it("the paused → paused re-hold of a check gate's hold neither resets when it entered its status nor counts as moved", async () => {
+    const id = randomUUID();
+    // Paused 10 days ago; its hold re-dated an hour ago (setSessionStatus
+    // `rehold`, a check gate whose AI judge still cannot run).
+    await transition(
+      "focus_session",
+      id,
+      "focus_session.transition.completed",
+      10,
+      {
+        from: "active",
+        to: "paused",
+      }
+    );
+    await transition(
+      "focus_session",
+      id,
+      "focus_session.transition.completed",
+      0,
+      {
+        from: "paused",
+        to: "paused",
+      }
+    );
+    const at = (await lastTransitionAt([{ type: "focus_session", id }])).get(
+      `focus_session:${id}`
+    );
+    expect(at).toBeDefined();
+    expect(Date.now() - at!.getTime()).toBeGreaterThan(9 * 86_400_000);
+
+    const moved = await movedWithinDaysSql(
+      "focus_session",
+      drizzleSql`${id}`,
+      7
+    );
+    const res = (await (
+      holder.db as {
+        execute: (q: SQL) => Promise<unknown>;
+      }
+    ).execute(drizzleSql`SELECT ${moved} AS moved`)) as
+      Array<{ moved: boolean }> | { rows: Array<{ moved: boolean }> };
+    const rows = Array.isArray(res) ? res : res.rows;
+    expect(rows[0]!.moved).toBe(false);
   });
 });
