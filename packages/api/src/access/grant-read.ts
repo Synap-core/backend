@@ -56,7 +56,10 @@ import {
 } from "@synap/database";
 // Its own subpath: a test that mocks the `@synap/database` barrel must still
 // load the real hook (a module-load call into a mock export broke 6 suites).
-import { registerGrantReadProvider } from "@synap/database/grant-read-hook";
+import {
+  getTurnChannelId,
+  registerGrantReadProvider,
+} from "@synap/database/grant-read-hook";
 import {
   agentConfigs,
   apiKeys,
@@ -614,10 +617,23 @@ export function keyGrantReadClause(
   return clauses.length === 1 ? clauses[0] : or(...clauses);
 }
 
-/** The ambient request's grant clause for `table` (undefined = no grant). */
+/**
+ * The ambient request's grant clause for `table` (undefined = no grant).
+ *
+ * A bounded AI-service turn also reads the ONE channel the pod signed it for
+ * (`getTurnChannelId`, entered only by `authenticateIsDelegation`): its grant
+ * names what the AI may read of the pod, never the conversation it answers
+ * in, so without this the turn's own thread read as "Thread not found" though
+ * the fence admits it (`isDelegationDoorAllowed`). Only that channel's row is
+ * added; every caller ANDs this with the person's own channel floor.
+ */
 export function grantReadPredicate(table: object): SQL | undefined {
   const grant = getRequestGrant();
-  return grant ? keyGrantReadClause(table, grant) : undefined;
+  if (!grant) return undefined;
+  const clause = keyGrantReadClause(table, grant);
+  const turnChannel =
+    table === channels && clause ? getTurnChannelId() : undefined;
+  return turnChannel ? or(clause, eq(channels.id, turnChannel)) : clause;
 }
 
 // Database-level visibility helpers (e.g. ownerPrivateVisibleWhere) cannot

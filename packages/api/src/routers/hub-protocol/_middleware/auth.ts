@@ -42,6 +42,7 @@ import {
   runWithClientKey,
   runWithDelegatedTurnAgent,
   runWithGrant,
+  runWithTurnChannel,
   clientKeyForApiKey,
   requestConversationId,
   CONVERSATION_HEADER,
@@ -326,7 +327,8 @@ async function authenticateIsDelegation(
         rel,
         delegation.channelId,
         grant,
-        askedSpace
+        askedSpace,
+        c.req.query("channelId") ?? null
       )
     ) {
       const refusal = isDelegationDoorRefusal(
@@ -365,7 +367,10 @@ async function authenticateIsDelegation(
             operatorUserId: delegation.operatorUserId,
             agentUserId: delegation.agentUserId,
           },
-          () => next()
+          // The conversation the turn answers in reads beside its grant
+          // (`grantReadPredicate`): the fence admits its thread, the rows
+          // must follow, or it reads as "Thread not found".
+          () => runWithTurnChannel(delegation.channelId, () => next())
         )
       )
   );

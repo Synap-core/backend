@@ -2150,6 +2150,12 @@ export function restDoorAllowed(
  *    records over the person's floor: with every kind readable those counts
  *    are within the grant; a grant pinned to a space or limited to some kinds
  *    stays refused (`READS("entity", "relation_def")` below).
+ *  - `GET /sessions/active` and `GET /compacted-states/latest` when their
+ *    `?channelId=` is the turn's channel: the conversation's own memory (the
+ *    AI service's session rows and their compacted summaries, keyed by that
+ *    channel only). Both routes floor the channel by the person's channel
+ *    visibility, which admits the turn's channel beside the grant
+ *    (`grantReadPredicate`). Any other channel stays refused.
  *
  * The skill catalog (`GET /agent-skills`, LOAD_SKILL) needs nothing here: it
  * declares no subject, so any live grant already passes it. GET only.
@@ -2160,12 +2166,18 @@ const IS_RUNTIME_READS: readonly RegExp[] = [
   /^\/ai-providers\/credentials\/?$/,
   BRIEFS,
 ];
+/** The conversation's own memory, asked by `?channelId=`. */
+const TURN_CHANNEL_MEMORY: readonly RegExp[] = [
+  /^\/sessions\/active\/?$/,
+  /^\/compacted-states\/latest\/?$/,
+];
 export function isDelegationDoorAllowed(
   method: string,
   path: string,
   turnChannelId: string | null | undefined,
   grant: KeyGrant,
-  workspaceId?: string | null
+  workspaceId?: string | null,
+  askedChannelId?: string | null
 ): boolean {
   const m = method.toUpperCase();
   if (m !== "GET" && m !== "HEAD") return false;
@@ -2177,12 +2189,14 @@ export function isDelegationDoorAllowed(
     );
   if (/^\/discover\/?$/.test(path))
     return grantBoundsDoor(READS("entity"), grant);
-  const match = TURN_THREAD_CONTEXT.exec(path);
-  return (
-    match !== null &&
+  const isTurnChannel = (id: string | null | undefined) =>
+    Boolean(id) &&
     Boolean(turnChannelId) &&
-    match[1]!.toLowerCase() === turnChannelId!.toLowerCase()
-  );
+    id!.toLowerCase() === turnChannelId!.toLowerCase();
+  if (TURN_CHANNEL_MEMORY.some((r) => r.test(path)))
+    return isTurnChannel(askedChannelId);
+  const match = TURN_THREAD_CONTEXT.exec(path);
+  return match !== null && isTurnChannel(match[1]);
 }
 
 /**

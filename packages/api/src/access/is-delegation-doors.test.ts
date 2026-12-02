@@ -90,6 +90,36 @@ describe("the AI service's runtime reads: the delegation's, never a scoped key's
       );
   });
 
+  it.each(["/sessions/active", "/compacted-states/latest"])(
+    "GET %s: the turn's own conversation memory, for its channel only",
+    (path) => {
+      expect(restDoorAllowed("GET", path, EVERY_KIND)).toBe(false);
+      expect(
+        isDelegationDoorAllowed("GET", path, TURN, EVERY_KIND, null, TURN)
+      ).toBe(true);
+      expect(
+        isDelegationDoorAllowed(
+          "GET",
+          path,
+          TURN,
+          EVERY_KIND,
+          null,
+          TURN.toUpperCase()
+        )
+      ).toBe(true);
+      for (const asked of [OTHER, null, undefined])
+        expect(
+          isDelegationDoorAllowed("GET", path, TURN, EVERY_KIND, null, asked)
+        ).toBe(false);
+      expect(
+        isDelegationDoorAllowed("GET", path, null, EVERY_KIND, null, TURN)
+      ).toBe(false);
+      expect(
+        isDelegationDoorAllowed("POST", path, TURN, EVERY_KIND, null, TURN)
+      ).toBe(false);
+    }
+  );
+
   it("the kinds catalog needs every kind unbounded (its counts span the floor)", () => {
     expect(isDelegationDoorAllowed("GET", "/discover", TURN, ONE_SPACE)).toBe(
       false
@@ -137,6 +167,17 @@ describe("source: only the delegation door asks isDelegationDoorAllowed", () => 
     expect(calls).toHaveLength(1);
     const start = src.indexOf("async function authenticateIsDelegation(");
     expect(start).toBeGreaterThan(-1);
+    const end = src.indexOf("\n}\n", start);
+    expect(calls[0]!).toBeGreaterThan(start);
+    expect(calls[0]!).toBeLessThan(end);
+  });
+
+  it("the turn's own channel is entered only inside authenticateIsDelegation", () => {
+    const calls = [...src.matchAll(/runWithTurnChannel\(/g)].map(
+      (m) => m.index!
+    );
+    expect(calls).toHaveLength(1);
+    const start = src.indexOf("async function authenticateIsDelegation(");
     const end = src.indexOf("\n}\n", start);
     expect(calls[0]!).toBeGreaterThan(start);
     expect(calls[0]!).toBeLessThan(end);
