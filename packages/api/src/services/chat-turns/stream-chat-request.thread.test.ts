@@ -40,6 +40,10 @@ vi.mock("../../utils/pod-callback.js", () => ({ getPodCallback: () => ({}) }));
 vi.mock("../../utils/personal-agent-user.js", () => ({
   ensurePersonalAgentUser: async () => "synap-ai",
 }));
+// The turn's personality is not under test here (stream-chat-request.model.test.ts).
+vi.mock("../personalities/personalities.js", () => ({
+  resolveTurnPersonalityForDoor: async () => ({ ok: true, personality: null }),
+}));
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   agentOverridesForTurn: async () => null,
