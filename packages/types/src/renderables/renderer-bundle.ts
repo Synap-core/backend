@@ -64,11 +64,18 @@ export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
 /** The most kit layers one bundle carries. */
 export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 4;
 /**
- * A kit layer's working budget: 2 MiB of UTF-8, under the 4 MiB ceiling every
+ * A kit layer's working budget: 3 MiB of UTF-8, under the 4 MiB ceiling every
  * host module has. Like `RENDERER_BUNDLE_KIT_BUDGET_BYTES`, Synap's official
  * build refuses a layer over it; the pod's install check holds the ceiling.
+ *
+ * Raised from 2 MiB on 2 Dec 2026, on the measured build (devbox metafile):
+ * the editor as a self-contained `kit:editor` layer is 2,814,113 bytes
+ * (lucide-react 595 KiB, react-aria 261, highlight.js 187, the markdown
+ * engine 160, ...), the `kit:whiteboard` layer about 1,364 KiB. 3 MiB keeps
+ * about 0.3 MiB of headroom over the editor and 1 MiB under the ceiling.
+ * Raise it on purpose, with the new measure, never to make a build pass.
  */
-export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = 2 * 1024 * 1024;
+export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = 3 * 1024 * 1024;
 
 /** The base kit's specifier, read as `cellModuleNeedsKit` reads it. */
 const IMPORTS_BASE_KIT = /["']@synap\/kit["']/;

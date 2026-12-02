@@ -272,7 +272,11 @@ describe("kit layers, the document default and declared writes (contract v6)", (
   });
 
   it("the layer budget is the official build's: under the 4 MB ceiling, not an install rule", () => {
-    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBe(2 * 1024 * 1024);
+    // 2,814,113 bytes: the editor as a self-contained kit:editor layer, as
+    // measured on 2 Dec 2026 (devbox metafile). A budget under it would
+    // refuse the official build; at the ceiling it would budget nothing.
+    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBe(3 * 1024 * 1024);
+    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBeGreaterThan(2_814_113);
     expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBeLessThan(
       RENDERER_BUNDLE_MAX_MODULE_BYTES
     );
