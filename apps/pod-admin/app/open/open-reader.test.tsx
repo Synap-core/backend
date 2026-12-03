@@ -120,16 +120,25 @@ describe("OpenObject: the card or the reader", () => {
     const doc = renderToStaticMarkup(
       <OpenObject
         reader="fill"
-        header={{ ...header, kind: "document", summary: "You can edit it here." }}
+        header={{
+          ...header,
+          kind: "document",
+          summary: "You can edit it here.",
+        }}
       >
         <p>page</p>
       </OpenObject>
     );
     expect(doc).toContain('data-reader="fill"');
     expect(doc).toContain("You can edit it here.");
-    expect(doc.indexOf("You can edit it here.")).toBeLessThan(doc.indexOf("<p>page</p>"));
+    expect(doc.indexOf("You can edit it here.")).toBeLessThan(
+      doc.indexOf("<p>page</p>")
+    );
     const view = renderToStaticMarkup(
-      <OpenObject reader="fill" header={{ ...header, summary: "A board of 12 records." }}>
+      <OpenObject
+        reader="fill"
+        header={{ ...header, summary: "A board of 12 records." }}
+      >
         <p>the board</p>
       </OpenObject>
     );
