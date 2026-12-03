@@ -154,8 +154,6 @@ async function prop(o: {
   return id;
 }
 
-let DUP_ID = "";
-
 beforeAll(async () => {
   for (const t of h.tables) {
     const cfg = getTableConfig(t as PgTable);
@@ -235,7 +233,7 @@ beforeAll(async () => {
     profileSlug: "finding",
     stages: [],
   });
-  DUP_ID = await prop({ slug: "duplicateOf", profile: FINDING });
+  await prop({ slug: "duplicateOf", profile: FINDING });
   await prop({ slug: "parent", profile: FINDING, relationDefId: REL });
   await prop({ slug: "title2", profile: FINDING, type: "string" });
   await prop({ slug: "elsewhere", profile: FINDING, workspaceId: WS_OTHER });
