@@ -287,6 +287,30 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(paths(d)).toEqual([]);
   });
 
+  it("a layer the kit or a layer imports must be in the bundle (frame contract 8 embeds it with them)", () => {
+    const d = layered();
+    d.hostModules["kit:shared"] = mod("export const Icon = 1;");
+    d.kitLayerExports!.shared = ["Icon"];
+    d.hostModules.kit = mod(
+      `import { Icon } from "@synap/kit/shared";\n${d.hostModules.kit!.source}`
+    );
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+    delete d.hostModules["kit:shared"];
+    delete d.kitLayerExports!.shared;
+    expect(validateRendererBundleDefinition(d)).toEqual([
+      {
+        path: "hostModules.kit",
+        message:
+          "The kit module imports @synap/kit/shared, and the bundle has no kit:shared module.",
+      },
+    ]);
+    const viaLayer = layered();
+    viaLayer.hostModules["kit:editor"] = mod(
+      `import { Doc } from "@synap/kit/shared";\n${viaLayer.hostModules["kit:editor"]!.source}`
+    );
+    expect(paths(viaLayer)).toEqual(["hostModules.kit:editor"]);
+  });
+
   it("at most 4 layers", () => {
     const d = layered();
     for (const l of ["a", "b", "c", "d"]) {

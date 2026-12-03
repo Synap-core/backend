@@ -368,6 +368,19 @@ export function validateRendererBundleDefinition(
         "hostModules",
         `A bundle carries at most ${RENDERER_BUNDLE_MAX_KIT_LAYERS} kit layers.`
       );
+    // The kit and its layers may import a layer (a shared one, frame contract
+    // 8): the frame embeds it with them (`cellModuleFrameKit`), so the bundle
+    // must carry it.
+    for (const name of ["kit", ...[...layers].map((l) => `kit:${l}`)]) {
+      const m = modules[name];
+      if (!isRecord(m) || !text(m.source)) continue;
+      for (const layer of kitLayersImportedBy(m.source))
+        if (!layers.has(layer))
+          add(
+            `hostModules.${name}`,
+            `The ${name} module imports @synap/kit/${layer}, and the bundle has no kit:${layer} module.`
+          );
+    }
   }
 
   /** Each layer's exports, by layer (only the well-formed lists). */
