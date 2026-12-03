@@ -127,6 +127,17 @@ export const en = {
     "{filed} of {total, plural, one {# item} other {# items}} filed",
   "stopped.couldNot": "{n} could not be filed",
   "stopped.notTried": "{n} not tried",
+  "stopped.waiting": "{n, plural, one {# link waits} other {# links wait}}",
+  "stopped.waitingOn": "Waiting for it:",
+  // One fix per item that could not be filed (founder, 3 Dec 2026): a
+  // button, never only a sentence. The approval then files the rest.
+  "fix.shareKind": "Make {kind} usable in {space}",
+  "fix.fileElsewhere": "File it in {space} instead",
+  "fix.createKind": "Create the kind {kind}",
+  "fix.connect": "Connect {service}",
+  "fix.sent":
+    "Sent for approval. Approve this request again once it’s allowed.",
+  "fix.failed": "Couldn’t fix this item",
   "stopped.landed": "Filed",
   "stopped.linked": "already there, linked",
   "stopped.failed": "Could not be filed",
@@ -364,6 +375,16 @@ export const fr: Catalog<typeof en> = {
   "stopped.couldNot":
     "{n, plural, one {# n’a pas pu être classé} other {# n’ont pas pu être classés}}",
   "stopped.notTried": "{n} non tentés",
+  "stopped.waiting":
+    "{n, plural, one {# lien attend} other {# liens attendent}}",
+  "stopped.waitingOn": "En attente de cet élément :",
+  "fix.shareKind": "Rendre {kind} utilisable dans {space}",
+  "fix.fileElsewhere": "Le classer plutôt dans {space}",
+  "fix.createKind": "Créer le type {kind}",
+  "fix.connect": "Connecter {service}",
+  "fix.sent":
+    "Envoyé pour approbation. Approuvez de nouveau cette demande une fois autorisé.",
+  "fix.failed": "Impossible de corriger cet élément",
   "stopped.landed": "Classés",
   "stopped.linked": "déjà là, relié",
   "stopped.failed": "N’a pas pu être classé",

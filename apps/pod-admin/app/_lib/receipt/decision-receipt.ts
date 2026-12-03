@@ -21,6 +21,7 @@
  *     be a lie.
  */
 
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { readableError } from "../../../lib/format";
 import { receiptT } from "./copy";
 
@@ -29,8 +30,27 @@ export const UNDO_WINDOW_MS = 8_000;
 
 export type DecisionVerb = "approve" | "reject";
 
+/**
+ * The fix a capture member that could not be filed offers first, as the pod
+ * answers it (`partial.needsYou[].fix`, `member-fixes.ts`).
+ */
+export interface PartialApplyFix {
+  kind: string;
+  kindName?: string;
+  spaceName?: string;
+  provider?: string;
+}
+
 export type DecisionOutcome =
   | { state: "applied"; verb: DecisionVerb }
+  | {
+      state: "partial_apply";
+      verb: "approve";
+      filed: number;
+      total: number;
+      needsYou: number;
+      fix?: PartialApplyFix;
+    }
   | { state: "partial"; verb: "approve"; left: number; detail?: string }
   | { state: "no_effect"; verb: DecisionVerb; already: boolean }
   | { state: "failed"; verb: DecisionVerb; detail?: string };
@@ -48,10 +68,33 @@ export interface ApproveAnswer {
   refusals?: readonly string[];
   /** Links of a composite that did not land. */
   relationsFailed?: readonly unknown[];
+  /**
+   * A capture that filed PART of itself (`success: false`): how much landed
+   * and what needs the person, each with the fix to offer first.
+   */
+  partial?: {
+    filed: number;
+    total: number;
+    needsYou: ReadonlyArray<{ fix?: PartialApplyFix | null }>;
+  } | null;
 }
 
 /** `proposals.approve`'s answer, as the person should hear it. */
 export function readApproveAnswer(answer: ApproveAnswer): DecisionOutcome {
+  // Part of it landed: say what, and what needs the person. Never "failed,
+  // nothing changed" while records were filed.
+  if (answer.success !== true && answer.partial) {
+    const { filed, total, needsYou } = answer.partial;
+    const fix = needsYou.find((n) => n.fix)?.fix ?? undefined;
+    return {
+      state: "partial_apply",
+      verb: "approve",
+      filed,
+      total,
+      needsYou: needsYou.length,
+      ...(fix ? { fix } : {}),
+    };
+  }
   if (answer.success !== true) return { state: "failed", verb: "approve" };
   if (answer.alreadyApproved) {
     return { state: "no_effect", verb: "approve", already: true };
@@ -152,6 +195,20 @@ export function decisionReceipt(
         tone: "default",
         undo: revertable === true,
       };
+    case "partial_apply": {
+      const fix = fixWords(outcome.fix);
+      return {
+        title: t("approve.partialApply", {
+          filed: outcome.filed,
+          total: outcome.total,
+        }),
+        description: fix
+          ? t("approve.needsYouFix", { n: outcome.needsYou, fix })
+          : t("approve.needsYou", { n: outcome.needsYou }),
+        tone: "default",
+        undo: false,
+      };
+    }
     case "no_effect":
       return {
         title: outcome.already ? t("approve.already") : t("approve.noEffect"),
@@ -166,6 +223,35 @@ export function decisionReceipt(
         tone: "danger",
         undo: false,
       };
+  }
+}
+
+/**
+ * The first fix of a partly filed capture, as a clause of the receipt ("make
+ * Source usable in Content OS"); undefined when it names no fix it can say.
+ */
+export function fixWords(fix: PartialApplyFix | undefined): string | undefined {
+  if (!fix) return undefined;
+  const t = receiptT();
+  switch (fix.kind) {
+    case "share_kind":
+      return fix.kindName && fix.spaceName
+        ? t("fix.shareKind", { kind: fix.kindName, space: fix.spaceName })
+        : undefined;
+    case "file_elsewhere":
+      return fix.spaceName
+        ? t("fix.fileElsewhere", { space: fix.spaceName })
+        : undefined;
+    case "create_kind":
+      return fix.kindName
+        ? t("fix.createKind", { kind: fix.kindName })
+        : undefined;
+    case "connect":
+      return fix.provider
+        ? t("fix.connect", { service: resolveServiceName(fix.provider) })
+        : undefined;
+    default:
+      return undefined;
   }
 }
 

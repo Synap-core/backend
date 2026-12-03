@@ -4368,6 +4368,9 @@ const captureBaseRouter = router({
             logger.warn({ err, type }, "Relation creation failed, skipping"),
           {
             source: "capture",
+            // A capture applies what it can: a member that cannot be filed
+            // is recorded on the receipt, the rest lands (founder, 3 Dec 2026).
+            applyWhatItCan: true,
             // Rule Loop callers — the SAME three canonical doors proposal
             // approval wires. Without them a config op in this batch would
             // materialize when the write was GOVERNED and be silently dropped

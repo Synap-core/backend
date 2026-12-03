@@ -676,7 +676,11 @@ export async function runApprovalJob(payload: {
     if (!result.success) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: "The approval did not apply.",
+        // A capture that applied part of itself says so: what landed stays,
+        // and its request names what needs a fix (`member-fixes.ts`).
+        message: result.partial
+          ? `${result.partial.filed} of ${result.partial.total} items were filed. The rest needs a fix: open the request.`
+          : "The approval did not apply.",
       });
     }
     const finishedAt = new Date();

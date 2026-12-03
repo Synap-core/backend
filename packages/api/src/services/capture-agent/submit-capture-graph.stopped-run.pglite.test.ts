@@ -1,31 +1,37 @@
 /**
- * A capture graph that STOPS part-way records exactly what it filed.
+ * A capture APPLIES WHAT IT CAN, and offers a fix for what it cannot
+ * (founder, 3 Dec 2026).
  *
- * Live 2026-10-22 (proposal e8fc00d6, an auto-apply receipt): a graph's fifth
- * entity named the kind `trend`, which exists only in another space
- * (Ecosystem), not the one it was filed into (Foundation). The four entities
- * before it landed, each carrying the receipt's id, yet the receipt read
- * `approval_failed`, `materialized.entityIds: []` and `errorClass:
- * target_missing`: "it failed, nothing was created, what it points at no
- * longer exists". All three were false.
+ * Live 2026-10-22 (proposal e8fc00d6) a graph stopped at its first member
+ * whose kind was missing in the space: what came after was "not tried". Live
+ * 3 Dec 2026 a capture of five read "1 of 5 items filed · 1 could not be
+ * filed · 3 not tried", then "Couldn't approve this request. Nothing
+ * changed." The founder: apply every member that can be applied, and for
+ * the one that cannot, a button that fixes it.
  *
  * Driven through the REAL `materializeAgentGraphUnderReceipt` (the auto-apply
  * door's own materializer), the REAL `materializeCompositeGraph`, the REAL
- * `entities.create` (profile resolution, the kind-missing lookup) and the
- * REAL `runMaterializationUnderReceipt` writer, on PGlite with every table.
+ * `entities.create` (profile resolution, the kind-missing lookup), the REAL
+ * `runMaterializationUnderReceipt` writer, the REAL `proposals.repairOptions`
+ * / `proposals.repair` procedures (the member fix through the kind's own
+ * door) and the REAL `applyProposalApproval`, on PGlite with every table.
  * Stubbed, as in the other `entities.create` PGlite suites: governance
- * (allow), audit, the read-only guard and side effects.
+ * (allow), audit, the read-only guard, side effects and the presence gate.
  *
  * The graph: p1, p2 (a kind of THIS space), t (a kind only Ecosystem has),
- * p3, then the relation p1→p2. Rows that each rule out a wrong record:
- *  - p1 and p2 are named as filed WITH the ids of rows that exist (rules out
- *    the placeholder `entityIds: []`, and a record that names ids nobody
- *    wrote);
- *  - t is the failed op, class `kind_missing`, naming Ecosystem (rules out
- *    `target_missing`, and a lookup that names no other space);
- *  - p3 and the relation are `notRun` (rules out reporting them as failed or
- *    filed); Hidden, a space holding `trend` that the user cannot read, is
- *    never named.
+ * p3, the relation p1→p2, and the relation p1→t. Rows that each rule out a
+ * wrong outcome:
+ *  - p1, p2, p3 and p1→p2 LAND (rules out stopping at t: p3 and p1→p2 were
+ *    "not tried" before);
+ *  - t is the failed member, class `kind_missing`, naming Ecosystem (rules
+ *    out `target_missing`, and a lookup naming no other space); Hidden, a
+ *    space holding `trend` the user cannot read, is never named;
+ *  - p1→t WAITS (rules out dropping it, and reporting it as failed);
+ *  - the request offers "make Trend usable in Foundation" and "file it in
+ *    Ecosystem";
+ *  - pressing the first grants Foundation through the kind's door, and
+ *    approving the request then files t and p1→t, links p1, p2, p3 without
+ *    creating them twice, and the request ends approved.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -65,12 +71,22 @@ vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", () => ({
+  emitSideEffects: async () => {},
+  getBoss: () => ({ send: async () => null }),
+}));
+vi.mock("../presence/gate.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../presence/gate.js")>()),
+  assertPresenceForApproval: async () => undefined,
+}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { db } from "@synap/database";
 import { materializeAgentGraphUnderReceipt } from "./submit-capture-graph.js";
+import { describeProposalRepair } from "../proposals/repair-options.js";
+import { proposalsRouter } from "../../routers/proposals.js";
+import { applyProposalApproval } from "../../routers/proposals/apply-approval.js";
 
 const USER = randomUUID();
 const OTHER = randomUUID();
@@ -167,6 +183,12 @@ const OPERATIONS = [
     sourceRef: "p1",
     targetRef: "p2",
   },
+  {
+    op: "create_relation",
+    type: "relates_to",
+    sourceRef: "p1",
+    targetRef: "t",
+  },
 ] as const;
 
 beforeAll(async () => {
@@ -208,6 +230,11 @@ beforeAll(async () => {
             (gen_random_uuid(),'trend','Trend','kind','workspace','workspace',$3,true,'{}'::jsonb,'authored')`,
     [FOUNDATION, ECOSYSTEM, HIDDEN]
   );
+  // The edges' type (a pod-wide relation def the user owns).
+  await q(
+    `insert into relation_defs (id, slug, display_name, user_id) values (gen_random_uuid(),'relates_to','Relates to',$1)`,
+    [USER]
+  );
   // The receipt, inserted BEFORE materialization with the honest empty set —
   // exactly as `submitCaptureGraph`'s auto-apply path writes it.
   await q(
@@ -227,102 +254,288 @@ beforeAll(async () => {
   );
 }, 120_000);
 
-describe("a capture graph that stops part-way records what it filed", () => {
-  it("names what landed, the op that failed (kind_missing) and what never ran", async () => {
+const ctx = {
+  db,
+  authenticated: true,
+  userId: USER,
+  workspaceId: FOUNDATION,
+  workspaceRole: "owner",
+  sessionId: null,
+  governanceProposalId: RECEIPT,
+} as const;
+
+async function receiptRow() {
+  const row = await db.query.proposals.findFirst({
+    where: (p, { eq }) => eq(p.id, RECEIPT),
+  });
+  return row as unknown as {
+    status: string;
+    rejectionReason: string;
+    data: Record<string, any>;
+  };
+}
+
+async function entitiesOf(title: string) {
+  return (
+    await q(
+      `select id, workspace_id from entities where title = $1 and deleted_at is null`,
+      [title]
+    )
+  ).rows as Array<{ id: string; workspace_id: string }>;
+}
+
+describe("a capture applies what it can, and offers a fix for what it cannot", () => {
+  it("files every member that does not depend on the failed one; the link to it waits", async () => {
     const receiptData = {
       operations: OPERATIONS,
       graphSource: "capture",
       materialized: { entityIds: [] as string[] },
     };
     await expect(
-      materializeAgentGraphUnderReceipt(
-        {
-          db,
-          authenticated: true,
-          userId: USER,
-          workspaceId: FOUNDATION,
-          workspaceRole: "owner",
-          sessionId: null,
-          governanceProposalId: RECEIPT,
-        },
-        {
-          receipt: { id: RECEIPT, data: receiptData },
-          operations: OPERATIONS as never,
-          agentUserId: null,
-          source: "agent",
-          idempotencyKey: "stopped-run-test",
-        }
-      )
+      materializeAgentGraphUnderReceipt(ctx as never, {
+        receipt: { id: RECEIPT, data: receiptData },
+        operations: OPERATIONS as never,
+        agentUserId: null,
+        source: "agent",
+        idempotencyKey: "stopped-run-test",
+      })
     ).rejects.toThrow("Profile not found: trend");
 
-    const { rows } = await q(
-      `select status, rejection_reason, data from proposals where id = $1`,
-      [RECEIPT]
-    );
-    const row = rows[0] as {
-      status: string;
-      rejection_reason: string;
-      data: Record<string, any>;
-    };
+    const row = await receiptRow();
+    // Still undecided: the failed member stays pending on the same request.
     expect(row.status).toBe("approval_failed");
 
-    // Ops 1-2 landed: real rows, named in the record by op.
+    // p1, p2 AND p3 landed (p3 was "not tried" when the capture stopped).
     const created = (
       await q(`select id, title from entities where source_proposal_id = $1`, [
         RECEIPT,
       ])
     ).rows as Array<{ id: string; title: string }>;
     expect(created.map((e) => e.title).sort()).toEqual(
-      [OPERATIONS[0].title, OPERATIONS[1].title].sort()
+      [OPERATIONS[0].title, OPERATIONS[1].title, OPERATIONS[3].title].sort()
     );
     const idOf = (title: string) => created.find((e) => e.title === title)!.id;
     const m = row.data.materialized;
-    expect(m.opCount).toBe(5);
+    expect(m.opCount).toBe(6);
     expect([...m.entityIds].sort()).toEqual(created.map((e) => e.id).sort());
     expect(m.byOp.p1).toMatchObject({
       op: "create_entity",
       entityId: idOf(OPERATIONS[0].title),
       linked: false,
     });
-    expect(m.byOp.p2).toMatchObject({
+    expect(m.byOp.p3).toMatchObject({
       op: "create_entity",
-      entityId: idOf(OPERATIONS[1].title),
+      entityId: idOf(OPERATIONS[3].title),
     });
-    expect(Object.keys(m.byOp).sort()).toEqual(["p1", "p2"]);
+    // The independent link landed.
+    expect(m.byOp["p1->p2:relates_to"]).toMatchObject({
+      op: "create_relation",
+    });
+    expect(m.byOp["p1->t:relates_to"]).toBeUndefined();
 
-    // Op 3 failed, for the true reason, naming where the kind exists.
-    expect(m.failedOp).toEqual({
+    // t failed, for the true reason, naming where the kind exists.
+    const failedOp = {
       key: "t",
       opIndex: 2,
       op: "create_entity",
       title: OPERATIONS[2].title,
-      reason: row.rejection_reason,
+      reason: row.rejectionReason,
       errorClass: "kind_missing",
-    });
-    expect(row.data.failure.errorClass).toBe("kind_missing");
-    expect(row.data.failure.kindMissing).toEqual({
+    };
+    expect(m.failedOp).toEqual(failedOp);
+    const kindMissing = {
       profileSlug: "trend",
       kindName: "Trend",
       workspaceId: FOUNDATION,
       workspaceName: "Foundation",
       foundIn: [{ workspaceId: ECOSYSTEM, name: "Ecosystem" }],
-    });
-    expect(row.rejection_reason).toBe(
+    };
+    expect(m.failedOps).toEqual([{ ...failedOp, kindMissing }]);
+    expect(row.data.failure.errorClass).toBe("kind_missing");
+    expect(row.data.failure.kindMissing).toEqual(kindMissing);
+    expect(row.rejectionReason).toBe(
       `Couldn't file it — the kind "Trend" isn't available in Foundation. It exists in Ecosystem.`
     );
     // A space the user cannot read is never named.
     expect(JSON.stringify(row.data)).not.toContain("Hidden");
 
-    // The rest never ran.
-    expect(m.notRun.map((r: { key: string }) => r.key)).toEqual([
-      "p3",
-      "p1->p2:relates_to",
+    // The link to t WAITS for it: not tried, not failed, not dropped.
+    expect(m.waiting).toEqual([
+      {
+        key: "p1->t:relates_to",
+        opIndex: 5,
+        op: "create_relation",
+        on: ["t"],
+      },
     ]);
+    expect(m.notRun).toEqual([]);
     expect(m.skipped).toEqual([]);
     // The existing reader's field is kept: its prefix, then where the kind
     // lives and the fix (83d494dd).
     expect(row.data.materializationError).toMatch(
       /^Profile not found: trend\. The kind "Trend" lives in another space .*change_kind_scope.* It exists in "Ecosystem"/
     );
+
+    // The request offers the person a fix for t, and names what waits on it.
+    const repair = await describeProposalRepair(row as never, USER);
+    expect(repair.members).toEqual([
+      expect.objectContaining({
+        key: "t",
+        errorClass: "kind_missing",
+        fixes: [
+          {
+            kind: "share_kind",
+            kindName: "Trend",
+            profileSlug: "trend",
+            spaceId: FOUNDATION,
+            spaceName: "Foundation",
+            fromSpaceId: ECOSYSTEM,
+            fromSpaceName: "Ecosystem",
+          },
+          {
+            kind: "file_elsewhere",
+            kindName: "Trend",
+            profileSlug: "trend",
+            spaceId: ECOSYSTEM,
+            spaceName: "Ecosystem",
+          },
+        ],
+        waiting: [{ key: "p1->t:relates_to" }],
+      }),
+    ]);
+  });
+
+  it("the fix makes the kind usable through its own door; approving files t and its link, creating nothing twice", async () => {
+    const caller = proposalsRouter.createCaller({
+      db,
+      authenticated: true,
+      userId: USER,
+    } as never);
+    const fixed = await caller.repair({
+      proposalId: RECEIPT,
+      expectedRevision: 0,
+      set: {},
+      member: { key: "t", fix: "share_kind" },
+    });
+    expect(fixed).toEqual({
+      revision: 0,
+      member: { key: "t", fixed: "done" },
+    });
+    // The ONE grant: `trend` (home Ecosystem) is shared, Foundation granted.
+    const { rows: grants } = await q(
+      `select sa.workspace_id, p.scope from space_access sa join profiles p on p.id = sa.object_id
+        where sa.object_type = 'profile' and p.slug = 'trend' and p.workspace_id = $1`,
+      [ECOSYSTEM]
+    );
+    expect(grants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ workspace_id: FOUNDATION, scope: "shared" }),
+      ])
+    );
+
+    // The card approves again: the waiting member and its link land.
+    const answer = await applyProposalApproval({
+      proposal: (await receiptRow()) as never,
+      userId: USER,
+      input: { proposalId: RECEIPT },
+      ctx: {
+        db,
+        authenticated: true,
+        userId: USER,
+        workspaceId: FOUNDATION,
+      } as never,
+    });
+    expect(answer.success).toBe(true);
+
+    const t = await entitiesOf(OPERATIONS[2].title);
+    expect(t).toHaveLength(1);
+    expect(t[0]!.workspace_id).toBe(FOUNDATION);
+    // What landed the first time was linked, never created again.
+    for (const i of [0, 1, 3] as const) {
+      expect(await entitiesOf(OPERATIONS[i].title)).toHaveLength(1);
+    }
+    const [p1] = await entitiesOf(OPERATIONS[0].title);
+    const { rows: edges } = await q(
+      `select id from relations where source_entity_id = $1 and target_entity_id = $2`,
+      [p1!.id, t[0]!.id]
+    );
+    expect(edges).toHaveLength(1);
+    const [p2] = await entitiesOf(OPERATIONS[1].title);
+    const { rows: firstEdge } = await q(
+      `select id from relations where source_entity_id = $1 and target_entity_id = $2`,
+      [p1!.id, p2!.id]
+    );
+    expect(firstEdge).toHaveLength(1);
+
+    const row = await receiptRow();
+    expect(row.status).toBe("approved");
+    // The run completed: nothing reads "could not be filed" any more.
+    expect(row.data.materialized.failedOps).toBeUndefined();
+    expect(row.data.materialized.waiting).toBeUndefined();
+    expect(row.data.materialized.opCount).toBeUndefined();
+  });
+
+  it("derives the fix for a kind that exists nowhere, and for a missing connection", async () => {
+    const base = {
+      id: randomUUID(),
+      status: "approval_failed",
+      targetType: "entity",
+      targetId: randomUUID(),
+      proposalType: "capture.graph",
+      workspaceId: FOUNDATION,
+    };
+    const member = (extra: Record<string, unknown>) => ({
+      ...base,
+      data: {
+        materialized: {
+          opCount: 2,
+          byOp: {},
+          failedOps: [
+            {
+              key: "x",
+              opIndex: 0,
+              op: "create_entity",
+              title: "X",
+              reason: "r",
+              ...extra,
+            },
+          ],
+        },
+      },
+    });
+    const nowhere = await describeProposalRepair(
+      member({
+        errorClass: "kind_missing",
+        kindMissing: {
+          profileSlug: "podcast",
+          workspaceId: FOUNDATION,
+          workspaceName: "Foundation",
+          foundIn: [],
+        },
+      }) as never,
+      USER
+    );
+    expect(nowhere.members?.[0]?.fixes).toEqual([
+      {
+        kind: "create_kind",
+        kindName: "podcast",
+        profileSlug: "podcast",
+        spaceId: FOUNDATION,
+        spaceName: "Foundation",
+      },
+    ]);
+    const connect = await describeProposalRepair(
+      member({ errorClass: "not_connected", providerRef: "gmail" }) as never,
+      USER
+    );
+    expect(connect.members?.[0]?.fixes).toEqual([
+      { kind: "connect", provider: "gmail" },
+    ]);
+    // A class no person fixes in one press offers no button.
+    const none = await describeProposalRepair(
+      member({ errorClass: "unknown" }) as never,
+      USER
+    );
+    expect(none.members?.[0]?.fixes).toEqual([]);
   });
 });

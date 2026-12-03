@@ -71,6 +71,7 @@ import {
 import {
   classifyThrownFailure,
   failureRecord,
+  safeFailureSentence,
 } from "./failure-classification.js";
 import { recordProposalFault } from "../../services/server-faults/record.js";
 import { assertFreshAuthentication } from "../../utils/device-session.js";
@@ -114,6 +115,7 @@ import { AI_KIND } from "../../lib/ai-events.js";
 import {
   CompositePlanApplyError,
   materializeCompositeGraph,
+  readPartialMaterialization,
   type MaterializeOptions,
 } from "../../utils/materialize-composite.js";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
@@ -122,8 +124,11 @@ import { handOffBackgroundApproval } from "../../services/proposals/approval-run
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
   buildMaterializedRecord,
+  resumeStoppedOperations,
   stampMaterialized,
+  stoppedRunRecordOf,
 } from "../../services/proposals/stamp-materialized.js";
+import { partialApplyOf } from "../../services/proposals/member-fixes.js";
 import { stampLanded } from "../../services/proposals/stamp-landed.js";
 import {
   attachSourceBlob,
@@ -908,6 +913,62 @@ function approvedOutputTitle(proposal: Proposal): string {
   return named || "Untitled output";
 }
 
+/**
+ * A capture that applied part of itself on approval (`applyWhatItCan`): the
+ * request is recorded as `approval_failed` (the existing "partly applied"
+ * state: undecided, so its failed members stay pending on it) with what
+ * landed, every member that could not be filed (each with its class and the
+ * inputs of its fix) and the links waiting on them, then handed to whoever
+ * fixes it (`handBackFailedApproval`). The approver gets `success: false`
+ * with `partial`, so the receipt says what landed and what needs them,
+ * never "nothing changed".
+ */
+async function recordPartialApply(args: {
+  proposal: { id: string; data: unknown; agentUserId?: string | null };
+  userId: string;
+  err: unknown;
+  older: unknown;
+}): Promise<ProposalExecutorResult> {
+  const { proposal, userId, err } = args;
+  const meta = classifyThrownFailure(err);
+  const sentence = safeFailureSentence(err, meta);
+  const materialized = stoppedRunRecordOf(err, meta, sentence, args.older);
+  const errorId = await recordProposalFault({
+    proposalId: proposal.id,
+    err,
+    meta,
+    userId,
+    agentUserId: proposal.agentUserId,
+  });
+  const data = {
+    ...((proposal.data as Record<string, unknown> | null) ?? {}),
+    ...(materialized ? { materialized } : {}),
+    failure: failureRecord({ ...meta, errorId }),
+  };
+  await transitionProposal(db, {
+    to: ProposalStatus.APPROVAL_FAILED,
+    set: {
+      rejectionReason: sentence,
+      data: data as never,
+      reviewedBy: userId,
+      reviewedAt: new Date(),
+      updatedAt: new Date(),
+    },
+    where: and(
+      eq(proposals.id, proposal.id),
+      ne(proposals.status, ProposalStatus.APPROVED)
+    ),
+  });
+  await (
+    await import("../../services/proposals/hand-back-failure.js")
+  ).handBackFailedApproval(proposal.id);
+  const partial = partialApplyOf(data);
+  return {
+    success: false,
+    ...(partial ? { partial } : {}),
+  };
+}
+
 async function applyProposalApprovalInner(
   args: Omit<Parameters<typeof applyProposalApproval>[0], "background">,
   onProgress?: MaterializeOptions["onProgress"]
@@ -1033,10 +1094,27 @@ async function applyProposalApprovalInner(
           "This proposal is a connected plan: it applies as a whole, so individual steps cannot be rejected or edited at approval. Ask for the plan to be revised (it stays pending and is re-validated), then approve it.",
       });
     }
+    // A capture applies what it can (founder, 3 Dec 2026): a member that
+    // cannot be filed is recorded with its fix, every member that does not
+    // depend on it lands, and a link to it waits. This revises "stop at the
+    // first failure" (decision D2) for captures only; a connected plan stays
+    // all-or-none (above), and other graphs (imports, rebuilds) keep it.
+    const appliesWhatItCan =
+      !isPlanApproval && proposal.proposalType === "capture.graph";
+    // Approved again after part of it landed: what landed is LINKED by the id
+    // its record names, and only what failed or waited is filed now. Keyed by
+    // the record, not by an idempotency key (the auto-apply door keys its rows
+    // differently), so nothing is created twice.
+    const sourceOperations = isPlanApproval
+      ? payload.operations
+      : resumeStoppedOperations(
+          payload.operations,
+          (payload as { materialized?: unknown }).materialized
+        );
     const operationsToMaterialize =
       !isPlanApproval && dispositions && Object.keys(dispositions).length > 0
-        ? applyGraphDispositions(payload.operations, dispositions)
-        : payload.operations;
+        ? applyGraphDispositions(sourceOperations, dispositions)
+        : sourceOperations;
 
     // Per-ENTITY property reconciliation (composite path) — the SAME orchestrator
     // the single-entity entity/create executor uses. For each ACCEPTED
@@ -1172,6 +1250,7 @@ async function applyProposalApprovalInner(
         // `entityCaller` doubles as facetCaller for op.facets after materialize.
         {
           facetCaller: entityCaller,
+          ...(appliesWhatItCan ? { applyWhatItCan: true } : {}),
           // ── Connected-plan callers ──────────────────────────────────────
           // Sessions belong to — and every session edge floors on — the
           // principal the proposal was filed FOR (`subjectUserId`), never an
@@ -1264,6 +1343,20 @@ async function applyProposalApprovalInner(
         }
       );
     } catch (err) {
+      // Part of a capture landed and some members could not be filed: the
+      // request records exactly that and answers it, instead of throwing a
+      // refusal that reads "nothing changed".
+      const partial = appliesWhatItCan
+        ? readPartialMaterialization(err)
+        : undefined;
+      if (partial?.memberFailures?.length) {
+        return await recordPartialApply({
+          proposal,
+          userId,
+          err,
+          older: (payload as { materialized?: unknown }).materialized,
+        });
+      }
       if (!(err instanceof CompositePlanApplyError)) throw err;
       // ALL-OR-NONE failed: every step that had applied was compensated. The
       // proposal is recorded APPROVAL_FAILED (the actionable queue — a retry is

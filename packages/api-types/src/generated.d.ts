@@ -19950,6 +19950,88 @@ export interface AskAiAboutProposalResult {
 	/** Whether the agent turn was actually enqueued (see triggerAutoRespond). */
 	triggered: boolean;
 }
+/** A space the caller can see that holds an active kind with the slug. */
+export interface KindElsewhere {
+	workspaceId: string;
+	/** The space's name. */
+	name: string;
+}
+/** What a person needs to understand a missing kind. */
+export interface KindMissingDetail {
+	/** The slug the write named. */
+	profileSlug: string;
+	/** The kind's display name where it exists (first match), when known. */
+	kindName?: string;
+	/** The space the kind was looked up in (null = no space lens). */
+	workspaceId: string | null;
+	/** That space's name, when known. */
+	workspaceName?: string;
+	/** Other spaces the caller can see where the kind exists. Empty = nowhere. */
+	foundIn: KindElsewhere[];
+}
+declare const MEMBER_FIX_KINDS: readonly [
+	"share_kind",
+	"file_elsewhere",
+	"create_kind",
+	"connect"
+];
+export type MemberFixKind = (typeof MEMBER_FIX_KINDS)[number];
+/** One fix a person can press for one failed member. */
+export interface MemberFix {
+	kind: MemberFixKind;
+	/** The kind the member names (its display name, else its slug). */
+	kindName?: string;
+	profileSlug?: string;
+	/**
+	 * The space the fix acts on: the request's space for `share_kind` and
+	 * `create_kind`, the space where the kind exists for `file_elsewhere`.
+	 */
+	spaceId?: string;
+	spaceName?: string;
+	/** `share_kind`: the space the kind lives in now. */
+	fromSpaceId?: string;
+	fromSpaceName?: string;
+	/** `connect`: the service to connect. */
+	provider?: string;
+}
+/** One member of the request that could not be filed, with its fixes. */
+export interface ProposalMemberRepair {
+	/** The member's key (`byOp` key: its ref, or `$opN`). */
+	key: string;
+	/** Its index in the request's operations. */
+	opIndex: number;
+	title?: string;
+	errorClass: string;
+	/** The safe sentence of why it was not filed. */
+	reason: string;
+	/** What the person can press, first = the one to offer first. */
+	fixes: MemberFix[];
+	/** The links that wait for it. */
+	waiting: Array<{
+		key: string;
+		title?: string;
+	}>;
+}
+/**
+ * What a capture that applied part of itself answers its approver: how much
+ * landed, what needs the person (each failed member with the fix to offer
+ * first) and how many links wait. The receipt says it in the person's words
+ * ("1 of 5 filed · 1 needs you: make Source usable in Content OS").
+ */
+export interface ProposalPartialApply {
+	/** Every item of the request. */
+	total: number;
+	/** Items that landed, now or in an earlier attempt. */
+	filed: number;
+	needsYou: Array<{
+		errorClass: string;
+		fix?: MemberFix;
+		key: string;
+		title?: string;
+	}>;
+	/** Links waiting for one of those items. */
+	waiting: number;
+}
 declare const FAILURE_ERROR_CLASSES: readonly [
 	"auth",
 	"no_connection",
@@ -20051,6 +20133,14 @@ export interface ProposalExecutorResult {
 	 * field exists to stop, so an entry without a reason is worse than none.
 	 */
 	refusals?: string[];
+	/**
+	 * A capture that applied PART of itself (`success: false`): how much
+	 * landed, each member that could not be filed with the fix to offer first,
+	 * and how many links wait on them. The request stays undecided
+	 * (`approval_failed`) with the same on its record, so approving it again
+	 * after a fix files the rest (`member-fixes.ts`).
+	 */
+	partial?: ProposalPartialApply;
 	/**
 	 * Relation ops of an approved composite graph that did NOT land, each with
 	 * the reason the create door gave. Entities are created before edges and each
@@ -20314,6 +20404,14 @@ export interface ProposalRepair {
 	 * Absent for a proposal that takes no input.
 	 */
 	setup?: ProposalRepairSetup;
+	/**
+	 * A capture that applied part of itself: each member that could not be
+	 * filed, with the fixes a person can press (make the kind usable here,
+	 * file it where the kind exists, create the kind, connect a service) and
+	 * the links that wait on it (`member-fixes.ts`). Acted on through
+	 * `proposals.repair` `member`. Absent when no member is waiting on a fix.
+	 */
+	members?: ProposalMemberRepair[];
 }
 /** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
 export type SectionOwner = "ai" | "human";
@@ -20425,6 +20523,16 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	notRun?: MaterializedOpRef[];
 	/** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
 	skipped?: MaterializedSkippedOp[];
+	/**
+	 * A capture that applied what it could (`applyWhatItCan`): EVERY member
+	 * that could not be filed, each with its own reason and class (`failedOp`
+	 * is the first of them). They stay pending on the request: approving it
+	 * again (after a fix) files them, and links what already landed
+	 * ({@link resumeStoppedOperations}).
+	 */
+	failedOps?: MaterializedFailedOp[];
+	/** Ops not tried because they wait on a failed member: `on` = its keys. */
+	waiting?: MaterializedWaitingOp[];
 }
 /** One op of a run, addressed the way `byOp` keys it. */
 export interface MaterializedOpRef {
@@ -20441,6 +20549,14 @@ export interface MaterializedFailedOp extends MaterializedOpRef {
 	reason: string;
 	/** `data.failure.errorClass` of the same failure. */
 	errorClass: string;
+	/** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
+	kindMissing?: KindMissingDetail;
+	/** For a connection class: the provider to connect. */
+	providerRef?: string;
+}
+export interface MaterializedWaitingOp extends MaterializedOpRef {
+	/** The `byOp` keys of the failed members it waits on. */
+	on: string[];
 }
 export interface MaterializedSkippedOp extends MaterializedOpRef {
 	/** Why it was left out — redacted at write. */
@@ -20506,6 +20622,19 @@ export interface MaterializedOpRecord {
 	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
 	revertedAt?: string;
 	revertedBy?: string;
+}
+export interface RepairMemberResult {
+	/** The revision to approve: the one this fix made, or the one the reader saw. */
+	revision: number;
+	/**
+	 * `done`: the fix landed, approve now. `sent_for_approval`: the person may
+	 * not make it alone, so it was filed as a request of its own; this one
+	 * waits.
+	 */
+	member: {
+		fixed: "done" | "sent_for_approval";
+		key: string;
+	};
 }
 declare const SystemEventTypes: {
 	readonly WEBHOOK_DELIVERY: "webhooks.deliver.requested";
@@ -59753,6 +59882,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59777,6 +59907,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59801,6 +59932,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59822,6 +59954,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -60412,6 +60545,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value: string;
 				} | undefined;
 				expectedRevision: number;
+				member?: {
+					fix: "create_kind" | "file_elsewhere" | "share_kind";
+					key: string;
+					spaceId?: string | undefined;
+				} | undefined;
 				proposalId: string;
 				set?: Record<string, unknown> | undefined;
 				setup?: Record<string, {
@@ -60426,7 +60564,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}> | undefined;
 			};
 			meta: object;
-			output: {
+			output: RepairMemberResult | {
 				revision: number;
 				secretsCreated: number;
 			} | {
@@ -60531,6 +60669,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[];
 					facetIds?: string[];
 					failedOp?: MaterializedFailedOp;
+					failedOps?: MaterializedFailedOp[];
 					linkIds?: string[];
 					merge?: {
 						deletedRelationIds?: string[];
@@ -60567,6 +60706,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					stampedAt?: string;
 					trackIds?: string[];
 					viewIds?: string[];
+					waiting?: MaterializedWaitingOp[];
 					workspaceIds?: string[];
 				};
 				revertedAt?: undefined;

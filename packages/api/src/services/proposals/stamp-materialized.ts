@@ -57,6 +57,7 @@ import {
 } from "../../routers/proposals/failure-classification.js";
 import { redactForStorage, redactSecrets } from "../../utils/redact-secrets.js";
 import { recordProposalFault } from "../server-faults/record.js";
+import type { KindMissingDetail } from "../../utils/kind-missing.js";
 import {
   SESSION_UNDO_COLUMNS,
   type SessionUndoColumn,
@@ -130,6 +131,16 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
   notRun?: MaterializedOpRef[];
   /** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
   skipped?: MaterializedSkippedOp[];
+  /**
+   * A capture that applied what it could (`applyWhatItCan`): EVERY member
+   * that could not be filed, each with its own reason and class (`failedOp`
+   * is the first of them). They stay pending on the request: approving it
+   * again (after a fix) files them, and links what already landed
+   * ({@link resumeStoppedOperations}).
+   */
+  failedOps?: MaterializedFailedOp[];
+  /** Ops not tried because they wait on a failed member: `on` = its keys. */
+  waiting?: MaterializedWaitingOp[];
 }
 
 /** One op of a run, addressed the way `byOp` keys it. */
@@ -148,6 +159,15 @@ export interface MaterializedFailedOp extends MaterializedOpRef {
   reason: string;
   /** `data.failure.errorClass` of the same failure. */
   errorClass: string;
+  /** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
+  kindMissing?: KindMissingDetail;
+  /** For a connection class: the provider to connect. */
+  providerRef?: string;
+}
+
+export interface MaterializedWaitingOp extends MaterializedOpRef {
+  /** The `byOp` keys of the failed members it waits on. */
+  on: string[];
 }
 
 export interface MaterializedSkippedOp extends MaterializedOpRef {
@@ -161,6 +181,8 @@ const STOPPED_RUN_FIELDS = [
   "failedOp",
   "notRun",
   "skipped",
+  "failedOps",
+  "waiting",
 ] as const satisfies ReadonlyArray<keyof CompleteMaterializedRecord>;
 
 /**
@@ -813,8 +835,12 @@ export function mergeMaterializedRecords(
   merged.stampedAt = newer.stampedAt ?? older?.stampedAt;
   // How the LATEST run ended is the newer stamp's to say: a retry that
   // completed must not keep reading "1 could not be filed".
-  if (newer.opCount === undefined) {
-    for (const field of STOPPED_RUN_FIELDS) delete merged[field];
+  // A newer stopped run says it whole: a field it does not carry (no member
+  // failed this time) does not keep the older run's.
+  for (const field of STOPPED_RUN_FIELDS) {
+    if (newer.opCount === undefined || newer[field] === undefined) {
+      delete merged[field];
+    }
   }
   return merged;
 }
@@ -862,7 +888,12 @@ function opKeys(operations: readonly LooseOp[]): string[] {
  */
 export function buildStoppedRunRecord(
   partial: PartialMaterialization,
-  failure: { reason: string; errorClass: string }
+  failure: { reason: string; errorClass: string },
+  /**
+   * How one failed member's error reads (sentence, class, fix inputs), for a
+   * capture that applied what it could. Absent: each reads as `failure`.
+   */
+  classifyMember?: (err: unknown) => MemberFailureReading
 ): CompleteMaterializedRecord {
   const operations = partial.operations as unknown as LooseOp[];
   const { result } = partial;
@@ -942,11 +973,46 @@ export function buildStoppedRunRecord(
     !skippedAt.has(partial.failedOpIndex)
       ? partial.failedOpIndex
       : undefined;
+  // A capture that applied what it could: every member that failed, and
+  // every op that waits on one. Neither is "not run".
+  const failedMembers = (partial.memberFailures ?? []).filter(
+    (m) =>
+      m.opIndex >= 0 &&
+      m.opIndex < operations.length &&
+      !landed.has(m.opIndex) &&
+      !skippedAt.has(m.opIndex)
+  );
+  const failedSet = new Set(failedMembers.map((m) => m.opIndex));
+  const waiting: MaterializedWaitingOp[] = (partial.waiting ?? [])
+    .filter((w) => w.opIndex >= 0 && w.opIndex < operations.length)
+    .map((w) => ({ ...ref(w.opIndex), on: w.on.map((at) => keys[at]!) }));
+  const waitingSet = new Set(waiting.map((w) => w.opIndex));
   const notRun: MaterializedOpRef[] = [];
   operations.forEach((_, i) => {
-    if (!landed.has(i) && !skippedAt.has(i) && i !== failedAt) {
+    if (
+      !landed.has(i) &&
+      !skippedAt.has(i) &&
+      i !== failedAt &&
+      !failedSet.has(i) &&
+      !waitingSet.has(i)
+    ) {
       notRun.push(ref(i));
     }
+  });
+  const failedOps: MaterializedFailedOp[] = failedMembers.map((m) => {
+    const own: MemberFailureReading = classifyMember
+      ? classifyMember(m.error)
+      : { ...failure };
+    // The first one IS the request's failure: its sentence and class are the
+    // ones the row stores (`rejectionReason`, `data.failure`).
+    const reading = m.opIndex === failedAt ? { ...own, ...failure } : own;
+    return {
+      ...ref(m.opIndex),
+      reason: reading.reason,
+      errorClass: reading.errorClass,
+      ...(reading.kindMissing ? { kindMissing: reading.kindMissing } : {}),
+      ...(reading.providerRef ? { providerRef: reading.providerRef } : {}),
+    };
   });
 
   return {
@@ -967,7 +1033,50 @@ export function buildStoppedRunRecord(
     skipped: [...skippedAt.entries()]
       .sort(([a], [b]) => a - b)
       .map(([i, reason]) => ({ ...ref(i), reason })),
+    ...(failedOps.length > 0 ? { failedOps } : {}),
+    ...(waiting.length > 0 ? { waiting } : {}),
   };
+}
+
+/** One failed member's error, as its record entry carries it. */
+export interface MemberFailureReading {
+  /** The SAFE, classified sentence. */
+  reason: string;
+  errorClass: string;
+  kindMissing?: KindMissingDetail;
+  providerRef?: string;
+}
+
+/**
+ * The ops to apply when a request whose capture applied part of itself is
+ * approved again: the same ops, in the same order, with every member that
+ * LANDED turned into a link to the record it made (`existingEntityId`). So a
+ * second apply files only what failed and what waited, links the rest by the
+ * id the record names (never by an idempotency key, which differs between the
+ * auto-apply and the approval doors), and creates nothing twice. A member
+ * whose row was undone since (`revertedAt`) is filed again.
+ *
+ * Unchanged when the record names no stopped run (`opCount`).
+ */
+export function resumeStoppedOperations<T extends { op: string }>(
+  operations: readonly T[],
+  record: unknown
+): T[] {
+  const r =
+    record && typeof record === "object"
+      ? (record as CompleteMaterializedRecord)
+      : undefined;
+  if (!r || typeof r.opCount !== "number" || !r.byOp) return [...operations];
+  const keys = opKeys(operations as unknown as LooseOp[]);
+  return operations.map((op, i) => {
+    if (op.op !== "create_entity") return op;
+    if ((op as { existingEntityId?: unknown }).existingEntityId) return op;
+    const entry = r.byOp?.[keys[i]!];
+    if (!entry || entry.revertedAt || typeof entry.entityId !== "string") {
+      return op;
+    }
+    return { ...op, existingEntityId: entry.entityId };
+  });
 }
 
 const SKIPPED_REASON_MAX = 300;
@@ -985,10 +1094,26 @@ export function stoppedRunRecordOf(
 ): CompleteMaterializedRecord | undefined {
   const partial = readPartialMaterialization(err);
   if (!partial) return undefined;
-  const record = buildStoppedRunRecord(partial, {
-    reason: sentence,
-    errorClass: meta.errorClass ?? "unknown",
-  });
+  const record = buildStoppedRunRecord(
+    partial,
+    {
+      reason: sentence,
+      errorClass: meta.errorClass ?? "unknown",
+    },
+    (memberErr) => {
+      const memberMeta = classifyThrownFailure(memberErr);
+      return {
+        reason: safeFailureSentence(memberErr, memberMeta),
+        errorClass: memberMeta.errorClass ?? "unknown",
+        ...(memberMeta.kindMissing
+          ? { kindMissing: memberMeta.kindMissing }
+          : {}),
+        ...(memberMeta.providerRef
+          ? { providerRef: memberMeta.providerRef }
+          : {}),
+      };
+    }
+  );
   return mergeMaterializedRecords(
     older && typeof older === "object"
       ? (older as CompleteMaterializedRecord)
