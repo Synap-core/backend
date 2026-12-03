@@ -5,7 +5,7 @@
  * supplied value cannot do.
  *
  * Negative controls (devbox, listed in the PR): each protection was removed
- * on its own (line-break collapse; the `|`, `[ ]`, `\`, `{ }` escapes; the
+ * on its own (line-break collapse; the trim; the `|`, `[ ]`, `\`, `{ }` escapes; the
  * colon rule, removed and widened back to every colon; the line-start
  * escapes; the marker refusal; the colon-before-placeholder problem; the
  * totals miss; the identifier-shaped reference) and BigInt arithmetic was
@@ -778,12 +778,20 @@ describe("what a value cannot do", () => {
       ["* item", "\\* item"],
       ["1. first", "1\\. first"],
       ["12) twelfth", "12\\) twelfth"],
-      ["  # indented", "  \\# indented"],
+      ["  # indented", "\\# indented"],
+      ["=====", "\\====="],
+      ["___", "\\___"],
     ];
     for (const [v, written] of cases) expect(value(v)).toBe(written);
     // Not a block start: left alone.
     for (const v of ["1.5 days", "2026-12-03", "Acme - Paris"])
       expect(value(v)).toBe(v);
+  });
+
+  it("indent its line into code: a value is trimmed", () => {
+    expect(value("    code")).toBe("code");
+    expect(value("\tcode")).toBe("code");
+    expect(value(" \t x \t ", "A {notes} B")).toBe("A x B");
   });
 
   it("cancel an escape with its own backslash", () => {

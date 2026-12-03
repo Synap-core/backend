@@ -39,26 +39,28 @@ import {
 /**
  * A supplied value made inert before it is written (each escape renders as
  * the literal character, CommonMark):
- * - line breaks become one space: a value never starts a new line;
+ * - line breaks become one space and the value is trimmed: a value never
+ *   starts a new line, and no leading spaces or tab make its line code;
  * - `\ [ ] { } |` are escaped: a value splits no table cell, makes no
  *   `[text](url)` link, gives a directive no label or attributes, and cannot
  *   cancel an escape with its own backslash;
  * - `:` is escaped before a letter, a colon or the value's end: a value opens
  *   no `:::`, `::` or `:name` directive (`10:30` and `https://` stay as is);
  * - a first character that would start a block at the start of a line is
- *   escaped: <, a backtick, ~, #, >, +, *, -, or the `.` / `)` of `1.` / `1)`
- *   before a space or the end.
- * A value that forms `[[` or `]]` is refused instead (`fill`). Autolinks
- * (`www.`, an email) and a bare uuid a reader links as an object are not
- * stopped.
+ *   escaped: <, a backtick, ~, #, >, +, *, -, =, _, or the `.` / `)` of
+ *   `1.` / `1)` before a space or the end.
+ * A value that forms `[[` or `]]` is refused instead (`fill`). Not stopped:
+ * Markdown inside a line (emphasis, a code span, inline HTML, an entity),
+ * autolinks (`www.`, an email), a bare uuid a reader links as an object.
  */
 function neutralizeValue(value: string): string {
   return value
     .replace(/[\r\n\u0085\u2028\u2029\v\f]+/g, " ")
+    .trim()
     .replace(/[\\[\]{}|]/g, "\\$&")
     .replace(/:(?=[A-Za-z:]|$)/g, "\\:")
-    .replace(/^(\s*)([<`~#>+*-])/, "$1\\$2")
-    .replace(/^(\s*\d+)([.)])(?=\s|$)/, "$1\\$2");
+    .replace(/^[<`~#>+*=_-]/, "\\$&")
+    .replace(/^(\d+)([.)])(?=\s|$)/, "$1\\$2");
 }
 
 /** No value: absent, null, or text that is empty or only whitespace. */
