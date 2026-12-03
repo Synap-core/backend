@@ -32,7 +32,7 @@
  *    `not_found` (rules out "a batch widens what a cell reads" and "one key's
  *    failure fails the batch");
  *  - `attention.needsYou` with `profileSlugs` on the project: per space, per
- *    kind;
+ *    kind, a kind the pod does not hold `not_found` beside the one it does;
  *  - the log line of a project read names the project and the spaces read
  *    (2), a one-space read names neither.
  *
@@ -545,7 +545,7 @@ describe("what waits on the person and the playbooks, on a project (frame contra
     expect(JSON.stringify(answer)).not.toContain("B playbook");
   });
 
-  it("attention.needsYou with profileSlugs on the project: per space, per kind", async () => {
+  it("attention.needsYou with profileSlugs on the project: per space, per kind; a kind the pod does not hold is not found, the other still answers", async () => {
     const res = await read({
       surface,
       op: "attention.needsYou",
@@ -561,9 +561,10 @@ describe("what waits on the person and the playbooks, on a project (frame contra
       const batch = space.answer as {
         items: Array<{ key: string; status: string }>;
       };
+      // No `task` kind in this pod: its key is not found, `deal` answers.
       expect(batch.items.map((i) => [i.key, i.status])).toEqual([
         ["deal", "ok"],
-        ["task", "ok"],
+        ["task", "not_found"],
       ]);
     }
   });
