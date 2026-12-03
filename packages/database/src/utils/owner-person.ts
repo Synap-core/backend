@@ -105,7 +105,7 @@ export function registerPersonLookup(
       .from(users)
       .where(eq(users.id, userId))
       .limit(1)) as Array<{ userType: string }>;
-    return row !== undefined && row.userType !== "agent";
+    return row !== undefined;
   };
 }
 
