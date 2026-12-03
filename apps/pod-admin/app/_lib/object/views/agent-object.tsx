@@ -1015,6 +1015,7 @@ export function AgentObject({
             own agent, nor one reached through the Synap account (a duty is
             part of a connected agent's identity, 0395). */}
         {view.ownedByViewer &&
+          !synapAi &&
           view.mark.kind !== "builtIn" &&
           !viaSynapAccount(row) && (
             <AgentJob
@@ -1029,18 +1030,24 @@ export function AgentObject({
             pod's own agent, nor one reached through the Synap account (it
             runs on no computer by design). */}
         {view.mark.kind !== "builtIn" &&
+          !synapAi &&
           !viaSynapAccount(row) &&
           (view.ownedByViewer || viewerIsPodAdmin) && (
             <AgentMove agentUserId={row.id} mayGiveJob={view.ownedByViewer} />
           )}
-        <AgentActions
-          view={view}
-          roster={roster}
-          viewerId={viewerId}
-          viewerIsPodAdmin={viewerIsPodAdmin}
-          ownerName={ownerName}
-          onRemoved={onRemoved}
-        />
+        {/* Synap AI is the pod's own AI, on no computer: it has no duty to
+            give, no computer to move to and nothing to disconnect (its
+            pod-held key only carries what it may do). Pause stops it. */}
+        {!synapAi && (
+          <AgentActions
+            view={view}
+            roster={roster}
+            viewerId={viewerId}
+            viewerIsPodAdmin={viewerIsPodAdmin}
+            ownerName={ownerName}
+            onRemoved={onRemoved}
+          />
+        )}
       </div>
     ),
     advanced: {

@@ -195,6 +195,13 @@ describe("/agents/[id] for Synap AI: what it may do is its key's grant", () => {
     expect(holdersRead()).not.toContainEqual({ kind: "agent", id: h.id });
   });
 
+  it("offers no duty, computer move or disconnect: pause is how it stops", () => {
+    answer();
+    const page = text(renderToStaticMarkup(<AgentPage />));
+    expect(page).not.toMatch(/\bDisconnect\b|\bDuty\b|Move to a computer/);
+    expect(page).toMatch(/\bPause\b/);
+  });
+
   it("any other agent keeps its own access section (agent holder)", () => {
     answer();
     h.id = OTHER;
