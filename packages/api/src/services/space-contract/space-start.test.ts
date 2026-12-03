@@ -397,22 +397,27 @@ describe("the generated skill, as the skills door serves it", () => {
 });
 
 describe("orient's reply fit never cuts `start`", () => {
-  it("cuts every other list first and keeps the start block whole", () => {
-    const start = {
-      path: { steps: Array.from({ length: 12 }, (_, i) => ({ key: `k${i}` })) },
-    };
-    const reply = {
-      start,
-      projects: Array.from({ length: 400 }, (_, i) => ({
-        id: i,
-        name: "p".repeat(80),
-      })),
-    };
-    const out = fitReply(reply, { budget: 4_000, protect: ["start"] });
+  const start = {
+    path: { steps: Array.from({ length: 12 }, (_, i) => ({ key: `k${i}` })) },
+  };
+  const reply = {
+    start,
+    projects: Array.from({ length: 3 }, (_, i) => ({
+      id: i,
+      name: "p".repeat(80),
+    })),
+  };
+
+  it("cuts the other lists and keeps the start block whole, even when that is not enough", () => {
+    // Too small a budget for both: the guarded fit stops at what it may cut.
+    const out = fitReply(reply, { budget: 200, protect: ["start"] });
     expect(out.start).toEqual(start);
-    expect(out.fit?.omitted["projects"]).toBeGreaterThan(0);
-    // Without the guard the same fit would eat the start block's list.
-    const unguarded = fitReply({ start, projects: [] }, { budget: 120 });
-    expect(unguarded.fit?.omitted["start.path.steps"]).toBeGreaterThan(0);
+    expect(out.fit?.omitted["projects"]).toBe(2);
+    expect(out.fit?.omitted["start.path.steps"]).toBeUndefined();
+  });
+
+  it("control: unguarded, the same fit eats the start block's own list", () => {
+    const out = fitReply(reply, { budget: 200 });
+    expect(out.fit?.omitted["start.path.steps"]).toBeGreaterThan(0);
   });
 });
