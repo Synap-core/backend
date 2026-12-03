@@ -984,3 +984,43 @@ describe("resolveSpacePurpose — one rule for orient, the brief and diagnose", 
     ).toBe("The purpose.");
   });
 });
+
+describe("declared requests (`intents`) and the 2 KB budget", () => {
+  const withIntents = {
+    ...brandLibrary,
+    settings: {
+      onboarding: {
+        ...brandLibrary.settings.onboarding,
+        // The most the reader keeps: 8 phrases of 80 accented characters.
+        intents: Array.from({ length: 8 }, (_, i) => ({
+          phrase: `é${String(i).repeat(79)}`,
+          locale: "fr",
+        })),
+      },
+    },
+  };
+
+  it("never reach the built brief: it is byte-identical with or without them", async () => {
+    const plain = await build();
+    const declared = await build(withIntents);
+    expect(JSON.stringify(declared)).toBe(JSON.stringify(plain));
+    expect(JSON.stringify(declared)).not.toMatch(/intents/);
+    expect(declared.trimmed).toEqual(plain.trimmed);
+    expect(briefBytes(declared)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+  });
+
+  it("do not evict purpose, persona or an always skill, even at the cap", async () => {
+    const brief = await build({
+      ...withIntents,
+      settings: {
+        onboarding: {
+          ...withIntents.settings.onboarding,
+          skills: [{ slug: "creative-director", mode: "always" }],
+        },
+      },
+    });
+    expect(brief.purpose).toBeTruthy();
+    expect(brief.persona).toBeTruthy();
+    expect(JSON.stringify(brief.skills)).toMatch(/creative-director/);
+  });
+});

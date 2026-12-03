@@ -45,6 +45,7 @@ export const START_CAPS = {
   rules: 8,
   skills: 6,
   sides: 5,
+  intents: 6,
   /** Chars of the skill body; over it, whole optional lines are shed. */
   skillChars: 3_000,
 } as const;
@@ -92,6 +93,11 @@ export interface SpaceStart {
     items: Array<{ slug: string; when?: string }>;
     total: number;
   }>;
+  /** The requests the space says it takes (the owner's words; `find` routes on them). */
+  intents: ContractField<{
+    items: Array<{ phrase: string; locale?: string }>;
+    total: number;
+  }>;
   sideSpaces: ContractField<{
     items: Array<{ domain: string; role: string | null; why: string | null }>;
     total: number;
@@ -108,7 +114,7 @@ export interface SpaceStart {
  * One line of prompt-safe PROSE (a label, a purpose, a name a person wrote):
  * every control, separator and line-break character (U+2028, U+0085, \v, \f,
  * zero-width and bidi marks) becomes a space, markup that opens a block or a
- * role marker (`<`, `>`, backtick, `#`, `|`, `~`, brackets) is dropped, runs of
+ * role marker (`<`, `>`, backtick, `#`, `|`, `~`, brackets) and the data quotes « » are dropped, runs of
  * spaces collapse, and the clip counts code points (never half a surrogate).
  * It cannot make an INSTRUCTION written inside a label harmless: the skill
  * therefore shows prose quoted and says it is data (`quoted`, `DATA_NOTE`).
@@ -117,7 +123,7 @@ export function oneLine(text: string | null | undefined, max = 160): string {
   if (!text) return "";
   const flat = text
     .replace(/[\p{C}\p{Z}]+/gu, " ")
-    .replace(/[<>`#|~[\]{}]/g, "")
+    .replace(/[<>`#|~[\]{}«»]/g, "")
     .replace(/\s{2,}/g, " ")
     .trim();
   const chars = Array.from(flat);
@@ -300,6 +306,20 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
               });
         })();
 
+  // ── the requests the space takes ──
+  const intents: SpaceStart["intents"] =
+    contract.intents.status !== "derived"
+      ? (contract.intents as ContractField<never>)
+      : derived(["space brief"], {
+          items: contract.intents.value
+            .slice(0, START_CAPS.intents)
+            .map((i) => ({
+              phrase: oneLine(i.phrase, 80),
+              ...(i.locale ? { locale: ident(i.locale, 12) } : {}),
+            })),
+          total: contract.intents.value.length,
+        });
+
   // ── side spaces and why ──
   const sideSpaces: SpaceStart["sideSpaces"] =
     contract.sideSpaces.status !== "derived"
@@ -346,6 +366,7 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
     waitsOnPerson: waits,
     rules,
     skills,
+    intents,
     sideSpaces,
     howWeWork: {
       slug: HOW_WE_WORK_SLUG,
@@ -479,6 +500,20 @@ function skillLines(
         ? state(sk, "**Always-on skills**")
         : null,
     4
+  );
+
+  const it = start.intents;
+  add(
+    it.status === "derived"
+      ? `**Requests this space takes:** ${it.value.items
+          .map((x) => quoted(x.phrase))
+          .join(
+            "; "
+          )}${it.value.total > it.value.items.length ? `; …${it.value.total - it.value.items.length} more` : ""}`
+      : it.status === "unavailable"
+        ? state(it, "**Requests this space takes**")
+        : null,
+    6
   );
 
   const sd = start.sideSpaces;

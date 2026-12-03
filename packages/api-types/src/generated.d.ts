@@ -4840,6 +4840,13 @@ export interface SpaceBriefSkillRef {
 	mode: SpaceSkillMode;
 	when?: string;
 }
+/** One request a space takes, in the owner's words. */
+export interface SpaceBriefIntent {
+	/** The request as a short phrase ("write a LinkedIn post"). */
+	phrase: string;
+	/** The language it is written in (BCP 47: `en`, `fr`, `pt-BR`). Optional. */
+	locale?: string;
+}
 /** The brief, as stored at `settings.onboarding`. */
 export interface SpaceBrief {
 	/** What this space is for, day to day (steady state). */
@@ -4868,6 +4875,14 @@ export interface SpaceBrief {
 	skills?: SpaceBriefSkillRef[];
 	/** Where to look before acting. */
 	fetch?: SpaceBriefFetchHint[];
+	/**
+	 * The requests this space takes, in its owner's words (at most
+	 * `SPACE_INTENT_COUNT_CAP`, each at most `SPACE_INTENT_PHRASE_CAP`
+	 * characters). `find` ranks spaces on them. NOT part of the built brief
+	 * orient serves under the 2 KB budget: the space contract and the start
+	 * block carry them, capped.
+	 */
+	intents?: SpaceBriefIntent[];
 }
 export interface SpaceBriefFieldChange {
 	field: keyof SpaceBrief;
@@ -13330,7 +13345,8 @@ declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"openingQuestions",
 	"doneWhen",
 	"anchors",
-	"fetch"
+	"fetch",
+	"intents"
 ];
 export type SpaceBriefSeededField = (typeof SPACE_BRIEF_SEEDED_FIELDS)[number];
 export type BriefFieldOutcome = "adopted" | "kept" | "removed" | "updated" | "written";
@@ -24961,6 +24977,23 @@ export interface SpaceIntentMatch {
 		hit: number;
 		of: number;
 	};
+	/**
+	 * WHY this space ranked, when it did so on a request it DECLARES
+	 * (`brief.intents`): the phrase its owner wrote, and whether the request
+	 * contained it whole (`phrase`) or shared at least half of its words
+	 * (`words`). Absent when the space ranked on name, kinds or purpose alone.
+	 */
+	intent?: {
+		locale?: string;
+		match: "phrase" | "words";
+		phrase: string;
+		words: string[];
+	};
+}
+/** Spaces that declare the same request equally well: the caller must not pick silently. */
+export interface SpaceTie {
+	workspaceIds: string[];
+	note: string;
 }
 /**
  * The spaces block. `matches` and `error` are mutually exclusive: a failed
@@ -24968,6 +25001,7 @@ export interface SpaceIntentMatch {
  */
 export type FindSpaces = {
 	matches: SpaceIntentMatch[];
+	tie?: SpaceTie;
 } | {
 	error: string;
 };
@@ -69101,6 +69135,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | null | undefined;
 					framing?: string | null | undefined;
 					goal?: string | null | undefined;
+					intents?: {
+						locale?: string | undefined;
+						phrase: string;
+					}[] | null | undefined;
 					openingQuestions?: string[] | null | undefined;
 					purpose?: string | null | undefined;
 				};

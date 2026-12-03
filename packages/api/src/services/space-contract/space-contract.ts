@@ -33,6 +33,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import type { SpaceBriefIntent } from "@synap-core/types/space-brief";
 import type { FlowOf } from "../lifecycle/flow-schema.js";
 
 /** The three things a field can be. Never fold `unavailable` into `missing`. */
@@ -85,6 +86,8 @@ export interface ContractSpaceRow {
   persona: string | null;
   rules: string[];
   skills: Array<{ slug: string; mode: string; when?: string }>;
+  /** The requests the space declares it takes (`brief.intents`, capped by THE reader). */
+  intents: SpaceBriefIntent[];
   primaryOutput: string | null;
   produces: string[];
   helpers: string[];
@@ -223,6 +226,13 @@ export interface SpaceContract {
     readers: Array<{ ref: string; playbooks: string[] }>;
   }>;
   skills: ContractField<Array<{ slug: string; mode: string; when?: string }>>;
+  /**
+   * The requests the space declares it takes, in its owner's words: the ONE
+   * stored part of the contract (`brief.intents`). `missing` = the space
+   * declares none, so `find` can route to it only on its name, kinds and
+   * purpose. At most `SPACE_INTENT_COUNT_CAP` rows: the brief's own cap.
+   */
+  intents: ContractField<SpaceBriefIntent[]>;
   sideSpaces: ContractField<{
     sources: Array<{
       domain: string;
@@ -605,6 +615,14 @@ export async function assembleSpaceContract(
       ? derived(["space brief"], row.skills)
       : missing("The space declares no skill.");
 
+  const intents: SpaceContract["intents"] = !row
+    ? spaceFail(["space brief"])
+    : row.intents.length > 0
+      ? derived(["space brief"], row.intents)
+      : missing(
+          "The space declares no request it takes: a request reaches it only through its name, kinds and purpose."
+        );
+
   // ── side spaces: declared edges + the projects that use this space ──
   let usedByTotal = NONE;
   const sideSpaces: SpaceContract["sideSpaces"] = !row
@@ -678,6 +696,7 @@ export async function assembleSpaceContract(
     otherPlaybooks,
     rules,
     skills,
+    intents,
     sideSpaces,
     surfaces: surfacesField,
     governance,

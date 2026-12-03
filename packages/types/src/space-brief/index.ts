@@ -276,6 +276,30 @@ export interface SpaceBriefSkillRef {
   when?: string;
 }
 
+// ─── Declared requests (`intents`) ───────────────────────────────────────────
+// The requests a space TAKES, as short phrases its owner writes in their own
+// words ("write a LinkedIn post", "rédiger un article"). The ONLY stored field
+// of the space contract (decision 3, plan 97135f3c): `find` ranks the member
+// spaces on them, so a request reaches the right space without the person
+// naming it. Bounded on purpose: a few short phrases, never a list of
+// synonyms (the brief is budgeted, and it is the owner's word that counts).
+
+/** Most declared requests a brief keeps. */
+export const SPACE_INTENT_COUNT_CAP = 8;
+/** Most characters of one declared request. */
+export const SPACE_INTENT_PHRASE_CAP = 80;
+
+/** One request a space takes, in the owner's words. */
+export interface SpaceBriefIntent {
+  /** The request as a short phrase ("write a LinkedIn post"). */
+  phrase: string;
+  /** The language it is written in (BCP 47: `en`, `fr`, `pt-BR`). Optional. */
+  locale?: string;
+}
+
+/** `en`, `fr`, `pt-BR`: a language, optionally a region. Anything else is dropped. */
+const INTENT_LOCALE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/;
+
 /** The brief, as stored at `settings.onboarding`. */
 export interface SpaceBrief {
   /** What this space is for, day to day (steady state). */
@@ -304,6 +328,14 @@ export interface SpaceBrief {
   skills?: SpaceBriefSkillRef[];
   /** Where to look before acting. */
   fetch?: SpaceBriefFetchHint[];
+  /**
+   * The requests this space takes, in its owner's words (at most
+   * `SPACE_INTENT_COUNT_CAP`, each at most `SPACE_INTENT_PHRASE_CAP`
+   * characters). `find` ranks spaces on them. NOT part of the built brief
+   * orient serves under the 2 KB budget: the space contract and the start
+   * block carry them, capped.
+   */
+  intents?: SpaceBriefIntent[];
 }
 
 /**
@@ -321,6 +353,7 @@ export const SPACE_BRIEF_TEMPLATE_FIELDS = [
   "doneWhen",
   "anchors",
   "fetch",
+  "intents",
 ] as const satisfies ReadonlyArray<keyof SpaceBrief>;
 
 /** Fields owned by an applier other than the brief reconcile. */
@@ -499,6 +532,38 @@ function readFetch(v: unknown): SpaceBriefFetchHint[] | undefined {
 }
 
 /**
+ * Declared requests, or nothing. A bare string is a phrase (an owner or an
+ * agent may write it that way); a row with no phrase is absent; a phrase over
+ * the cap is clipped (stored JSONB is DATA, never trusted to be short); a
+ * repeat (same words, any case) is dropped; only the first
+ * `SPACE_INTENT_COUNT_CAP` are kept. An unreadable locale is dropped, the
+ * phrase kept.
+ */
+function readIntents(v: unknown): SpaceBriefIntent[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: SpaceBriefIntent[] = [];
+  const seen = new Set<string>();
+  for (const raw of v) {
+    const phrase = text(isRecord(raw) ? raw.phrase : raw);
+    if (!phrase) continue;
+    const clipped = Array.from(phrase)
+      .slice(0, SPACE_INTENT_PHRASE_CAP)
+      .join("")
+      .trim();
+    const key = clipped.toLowerCase();
+    if (!clipped || seen.has(key)) continue;
+    seen.add(key);
+    const locale = isRecord(raw) ? text(raw.locale) : undefined;
+    out.push({
+      phrase: clipped,
+      ...(locale && INTENT_LOCALE.test(locale) ? { locale } : {}),
+    });
+    if (out.length >= SPACE_INTENT_COUNT_CAP) break;
+  }
+  return out.length ? out : undefined;
+}
+
+/**
  * Normalize a stored brief. Stored JSONB is DATA: a malformed part reads as
  * absent (never half-trusted), a whitespace-only string is absent, and a list
  * with nothing readable is absent. Returns `null` when there is no brief at
@@ -518,6 +583,7 @@ export function normalizeSpaceBrief(raw: unknown): SpaceBrief | null {
   const rules = readRuleRefs(raw.rules);
   const skills = readSkillRefs(raw.skills);
   const fetch = readFetch(raw.fetch);
+  const intents = readIntents(raw.intents);
   return {
     ...(purpose ? { purpose } : {}),
     ...(goal ? { goal } : {}),
@@ -530,6 +596,7 @@ export function normalizeSpaceBrief(raw: unknown): SpaceBrief | null {
     ...(rules ? { rules } : {}),
     ...(skills ? { skills } : {}),
     ...(fetch ? { fetch } : {}),
+    ...(intents ? { intents } : {}),
   };
 }
 

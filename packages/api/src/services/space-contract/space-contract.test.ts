@@ -22,6 +22,10 @@ const SPACE: ContractSpaceRow = {
   persona: "Creative director",
   rules: ["voice"],
   skills: [{ slug: "creative-director", mode: "always" }],
+  intents: [
+    { phrase: "write a LinkedIn post", locale: "en" },
+    { phrase: "rédiger un post LinkedIn", locale: "fr" },
+  ],
   primaryOutput: "post",
   produces: ["post", "campaign"],
   helpers: ["campaign"],
@@ -211,6 +215,32 @@ describe("space contract: a space with no lifecycle", () => {
     expect(c.rules.status).toBe("derived");
   });
 
+  it("declared requests are DERIVED from the brief; none declared is `missing`, a failed read is `unavailable`", async () => {
+    const c = await assembleSpaceContract(WS, sources());
+    expect(c.intents).toEqual({
+      status: "derived",
+      from: ["space brief"],
+      value: [
+        { phrase: "write a LinkedIn post", locale: "en" },
+        { phrase: "rédiger un post LinkedIn", locale: "fr" },
+      ],
+    });
+    const none = await assembleSpaceContract(
+      WS,
+      sources({ space: async () => ({ ...SPACE, intents: [] }) })
+    );
+    expect(none.intents.status).toBe("missing");
+    const failed = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => {
+          throw new Error("settings unreadable");
+        },
+      })
+    );
+    expect(failed.intents.status).toBe("unavailable");
+  });
+
   it("a space with no intent, no purpose and nothing else is all missing", async () => {
     const bare: ContractSpaceRow = {
       ...SPACE,
@@ -218,6 +248,7 @@ describe("space contract: a space with no lifecycle", () => {
       persona: null,
       rules: [],
       skills: [],
+      intents: [],
       primaryOutput: null,
       produces: [],
       helpers: [],
