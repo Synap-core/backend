@@ -124,6 +124,7 @@ import {
   spaceAccess,
   profileProperties,
   propertyDefs,
+  documents,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
 
@@ -245,6 +246,10 @@ beforeAll(async () => {
     // lifecycle links and their property defs).
     profileProperties,
     propertyDefs,
+    // A proposal that targets a document (here, a pending document create) is
+    // put through the proposal read redaction, which first asks which of the
+    // targeted documents exist.
+    documents,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
