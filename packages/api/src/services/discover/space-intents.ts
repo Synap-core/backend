@@ -17,10 +17,12 @@
  * and a word-ORDER-aware match for a whole phrase.
  *
  * Two kinds of match, in this order:
- *   phrase  every meaningful word of the declared phrase appears in the
- *           request, in the same order and next to each other;
- *   words   at least half of the declared phrase's meaningful words appear in
- *           the request, in any order (coverage = the share found).
+ *   phrase  a declared phrase of two or more words appears whole in the
+ *           request, in the same order and next to each other (a one-word
+ *           phrase only when the request IS that word);
+ *   words   at least two words AND half of the declared phrase's meaningful
+ *           words appear in the request, in any order (coverage = the share
+ *           found). One shared word routes nothing.
  * A request that shares nothing with any phrase has no intent match; the
  * caller then ranks as it always did.
  *
@@ -79,7 +81,8 @@ const STOPWORDS: ReadonlySet<string> = new Set([
   "would",
   "you",
   "your",
-  // French (accents already folded)
+  // French (accents already folded). "comment" (how) is NOT here: it is also
+  // the English noun a space may declare ("add a comment").
   "au",
   "aux",
   "avec",
@@ -88,7 +91,6 @@ const STOPWORDS: ReadonlySet<string> = new Set([
   "cet",
   "cette",
   "ci",
-  "comment",
   "dans",
   "de",
   "des",
@@ -100,8 +102,11 @@ const STOPWORDS: ReadonlySet<string> = new Set([
   "et",
   "il",
   "ils",
+  "c",
+  "d",
   "j",
   "je",
+  "m",
   "l",
   "la",
   "le",
@@ -161,56 +166,86 @@ const STOPWORDS: ReadonlySet<string> = new Set([
   "pourriez",
 ]);
 
-/** Longest first: one suffix goes, never two. A stem keeps at least 3 letters. */
+/**
+ * Derivational endings, longest first: at most ONE goes, AFTER the plural. The
+ * plural -s / -x is stripped first (`stem`), so "client" and "clients" meet
+ * ("clients" -> "client" -> "cli"; stripping only one of the two, as a single
+ * longest-suffix pass did, left "client" -> "cli" beside "clients" -> "client").
+ */
 const SUFFIXES = [
   "ations",
   "ation",
   "ements",
   "ement",
-  "ings",
   "ing",
-  "ers",
   "er",
   "ez",
   "ent",
-  "es",
   "ed",
   "e",
-  "s",
-  "x",
 ] as const;
 
-/** A word reduced to a form both "rédiger" and "rédige", "posts" and "post" share. */
+/** A stem keeps at least this many letters. */
+const MIN_STEM = 3;
+
+/** A word reduced to a form both "rédiger" and "rédige", "client" and "clients" share. */
 function stem(word: string): string {
   if (!/^[a-z]+$/.test(word)) return word;
+  let w = word;
+  // The plural first ("process", "class" keep their double s).
+  if (/[sx]$/.test(w) && !w.endsWith("ss") && w.length - 1 >= MIN_STEM) {
+    w = w.slice(0, -1);
+  }
   for (const suffix of SUFFIXES) {
-    if (word.endsWith(suffix) && word.length - suffix.length >= 3) {
-      return word.slice(0, -suffix.length);
+    if (w.endsWith(suffix) && w.length - suffix.length >= MIN_STEM) {
+      return w.slice(0, -suffix.length);
     }
   }
-  return word;
+  return w;
 }
 
 /** Lower case, accents folded, every non-letter/digit a separator. */
-function words(text: string): string[] {
+function folded(text: string): string {
   return text
     .normalize("NFD")
     .replace(/\p{M}+/gu, "")
     .toLowerCase()
     .replace(/œ/g, "oe")
-    .replace(/æ/g, "ae")
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
+    .replace(/æ/g, "ae");
+}
+
+/** The words of a text as written (lower case) with their folded form, in order. */
+function tokens(text: string): Array<{ surface: string; word: string }> {
+  return text
+    .split(/[^\p{L}\p{N}\p{M}]+/u)
+    .filter(Boolean)
+    .map((surface) => ({
+      surface: surface.toLowerCase(),
+      word: folded(surface),
+    }));
+}
+
+interface Meaningful {
+  stems: string[];
+  /** The words as the person wrote them, same order as `stems`. */
+  surface: string[];
+}
+
+function contentOf(text: string): Meaningful {
+  const kept = tokens(text).filter((t) => !STOPWORDS.has(t.word));
+  return {
+    stems: kept.map((t) => stem(t.word)),
+    surface: kept.map((t) => t.surface),
+  };
 }
 
 /**
- * The meaningful, stemmed words of a text, in order. A text made only of
- * stopwords keeps them (it still says something); empty text has none.
+ * The meaningful, stemmed words of a text, in order. A text made only of glue
+ * words ("how do I") has NONE: it must not match a phrase made only of glue
+ * words either.
  */
 export function meaningfulWords(text: string): string[] {
-  const all = words(text);
-  const kept = all.filter((w) => !STOPWORDS.has(w));
-  return (kept.length > 0 ? kept : all).map(stem);
+  return contentOf(text).stems;
 }
 
 export type SpaceIntentMatchKind = "phrase" | "words";
@@ -223,12 +258,16 @@ export interface IntentHit {
   match: SpaceIntentMatchKind;
   /** The share of the phrase's meaningful words the request contains (0..1). */
   coverage: number;
-  /** The request's words (stemmed) the phrase matched on. */
+  /** The request's own words (as written) that the phrase matched on. */
   words: string[];
+  /** How many distinct meaningful words the request has (the `of` of its coverage). */
+  requestWords: number;
 }
 
-/** At least this share of a phrase's words must be in the request. */
+/** At least this share of a phrase's words must be in the request... */
 export const INTENT_MIN_COVERAGE = 0.5;
+/** ...and at least this many words: one shared word routes nothing. */
+export const INTENT_MIN_SHARED = 2;
 
 function containsInOrder(haystack: string[], needle: string[]): boolean {
   if (needle.length === 0 || needle.length > haystack.length) return false;
@@ -239,52 +278,74 @@ function containsInOrder(haystack: string[], needle: string[]): boolean {
 }
 
 /**
- * Does the request land on one of the declared phrases? Returns the BEST one:
- * a phrase match over a words match, then the larger coverage, then the more
- * words shared, then the earlier declared. `null` = none (never an error: a
- * space with no declared request simply has no intent match).
+ * Does the request land on one of the declared phrases? Returns the BEST one.
+ *
+ *   phrase  a phrase of two or more words appears whole, in order, in the
+ *           request; or a ONE-word phrase IS the request (plus glue words): a
+ *           declared "post" never routes "post a bug in the tracker".
+ *   words   at least INTENT_MIN_SHARED words AND half of the phrase's words are
+ *           in the request, in any order: "list my clients" shares one word
+ *           with "add a client" and does not match it.
+ *
+ * Best = a phrase over a words match, then more shared words, then the larger
+ * coverage, then the earlier declared. `null` = none (never an error).
  */
 export function matchIntents(
   query: string,
   intents: readonly SpaceBriefIntent[] | undefined
 ): IntentHit | null {
   if (!intents || intents.length === 0) return null;
-  const q = meaningfulWords(query);
-  if (q.length === 0) return null;
-  const qSet = new Set(q);
-  let best: (IntentHit & { shared: number }) | null = null;
+  const q = contentOf(query);
+  if (q.stems.length === 0) return null;
+  const qSet = new Set(q.stems);
+  let best: IntentHit | null = null;
   for (const intent of intents) {
-    const own = meaningfulWords(intent.phrase);
+    const own = contentOf(intent.phrase).stems;
     if (own.length === 0) continue;
-    const shared = [...new Set(own)].filter((w) => qSet.has(w));
-    const coverage = shared.length / new Set(own).size;
-    const isPhrase = containsInOrder(q, own);
-    if (!isPhrase && coverage < INTENT_MIN_COVERAGE) continue;
-    const hit: IntentHit & { shared: number } = {
+    const ownSet = new Set(own);
+    const sharedStems = [...ownSet].filter((w) => qSet.has(w));
+    const coverage = sharedStems.length / ownSet.size;
+    const isPhrase =
+      own.length === 1
+        ? qSet.size === 1 && sharedStems.length === 1
+        : containsInOrder(q.stems, own);
+    if (
+      !isPhrase &&
+      (sharedStems.length < INTENT_MIN_SHARED || coverage < INTENT_MIN_COVERAGE)
+    ) {
+      continue;
+    }
+    const matched = new Set(isPhrase ? [...ownSet] : sharedStems);
+    // One surface word per matched stem ("client" and "clients" count once).
+    const surfaceOf = new Map<string, string>();
+    q.stems.forEach((st, i) => {
+      if (matched.has(st) && !surfaceOf.has(st))
+        surfaceOf.set(st, q.surface[i]!);
+    });
+    const words = [...surfaceOf.values()];
+    const hit: IntentHit = {
       phrase: intent.phrase,
       ...(intent.locale ? { locale: intent.locale } : {}),
       match: isPhrase ? "phrase" : "words",
       coverage: isPhrase ? 1 : Math.round(coverage * 100) / 100,
-      words: isPhrase ? [...new Set(own)] : shared,
-      shared: shared.length,
+      words,
+      requestWords: qSet.size,
     };
-    if (
-      !best ||
-      (hit.match === "phrase" && best.match !== "phrase") ||
-      (hit.match === best.match &&
-        (hit.coverage > best.coverage ||
-          (hit.coverage === best.coverage && hit.shared > best.shared)))
-    ) {
-      best = hit;
-    }
+    if (!best || stronger(hit, best)) best = hit;
   }
-  if (!best) return null;
-  const { shared: _shared, ...hit } = best;
-  void _shared;
-  return hit;
+  return best;
+}
+
+/** Phrase over words, then more words matched, then the larger coverage. */
+export function stronger(a: IntentHit, b: IntentHit): boolean {
+  if ((a.match === "phrase") !== (b.match === "phrase")) {
+    return a.match === "phrase";
+  }
+  if (a.words.length !== b.words.length) return a.words.length > b.words.length;
+  return a.coverage > b.coverage;
 }
 
 /** Two hits are the same strength when the router cannot tell them apart. */
 export function sameStrength(a: IntentHit, b: IntentHit): boolean {
-  return a.match === b.match && a.coverage === b.coverage;
+  return !stronger(a, b) && !stronger(b, a);
 }

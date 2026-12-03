@@ -107,7 +107,11 @@ import {
   type SessionPlaybookCandidates,
 } from "../focus-sessions/match-session-template.js";
 import type { SpaceCandidate } from "../discover/space-catalog.js";
-import { matchIntents, sameStrength } from "../discover/space-intents.js";
+import {
+  matchIntents,
+  sameStrength,
+  stronger,
+} from "../discover/space-intents.js";
 import type { FindLibraries } from "../libraries/discover.js";
 import {
   OBJECT_CATALOGS,
@@ -570,8 +574,9 @@ async function searchSpaces(
     })
     .sort(
       (a, b) =>
-        Number(b.hit.match === "phrase") - Number(a.hit.match === "phrase") ||
-        b.hit.coverage - a.hit.coverage ||
+        // Phrase over words, then more words matched, then coverage: a space
+        // that declares a longer request wins over one that declares "post".
+        Number(stronger(b.hit, a.hit)) - Number(stronger(a.hit, b.hit)) ||
         (lexical.get(b.c.workspaceId)?.score ?? 0) -
           (lexical.get(a.c.workspaceId)?.score ?? 0)
     );
@@ -584,50 +589,62 @@ async function searchSpaces(
   ];
   const hitOf = new Map(declared.map((d) => [d.c.workspaceId, d.hit]));
 
-  const matches = order.slice(0, limit).map((c): SpaceIntentMatch => {
-    const lex = lexical.get(c.workspaceId);
-    const hit = hitOf.get(c.workspaceId);
-    const kinds = spaceKindHints(query, c.kinds);
-    const match: TermMatch = lex
-      ? lex.match
-      : { terms: hit?.words ?? [], fields: ["intents"] };
-    const score = lex?.score ?? 0;
-    return {
-      workspaceId: c.workspaceId,
-      name: c.name,
-      ...(c.purpose ? { purpose: c.purpose } : {}),
-      ...(kinds.length ? { kinds } : {}),
-      score,
-      confidence: hit
-        ? Math.max(normalise(score, best), hit.coverage)
-        : normalise(score, best),
-      match,
-      termCoverage: coverageOf(match, terms),
-      ...(hit
-        ? {
-            intent: {
-              phrase: hit.phrase,
-              ...(hit.locale ? { locale: hit.locale } : {}),
-              match: hit.match,
-              words: hit.words,
-            },
-          }
-        : {}),
-    };
-  });
-
-  // Two spaces that declare the request equally well: say so, never pick.
+  // Two spaces that declare the request equally well: say so, never pick. The
+  // group is read over EVERY candidate before `limit` applies, and every tied
+  // space is returned even past `limit`, so the tie never names an id the
+  // caller was not shown.
   const first = declared[0];
   const tied = first
     ? declared.filter((d) => sameStrength(d.hit, first.hit))
     : [];
+
+  const matches = order
+    .slice(0, Math.max(limit, tied.length))
+    .map((c): SpaceIntentMatch => {
+      const lex = lexical.get(c.workspaceId);
+      const hit = hitOf.get(c.workspaceId);
+      const kinds = spaceKindHints(query, c.kinds);
+      const match: TermMatch = lex
+        ? lex.match
+        : { terms: hit?.words ?? [], fields: ["intents"] };
+      const score = lex?.score ?? 0;
+      return {
+        workspaceId: c.workspaceId,
+        name: c.name,
+        ...(c.purpose ? { purpose: c.purpose } : {}),
+        ...(kinds.length ? { kinds } : {}),
+        score,
+        confidence: hit
+          ? Math.max(normalise(score, best), hit.coverage)
+          : normalise(score, best),
+        match,
+        // A lexical row counts query terms; a row that ranked on a declared
+        // request only counts that request's own words (never stems against
+        // raw terms).
+        termCoverage:
+          lex || !hit
+            ? coverageOf(match, terms)
+            : { hit: hit.words.length, of: hit.requestWords },
+        ...(hit
+          ? {
+              intent: {
+                phrase: hit.phrase,
+                ...(hit.locale ? { locale: hit.locale } : {}),
+                match: hit.match,
+                words: hit.words,
+              },
+            }
+          : {}),
+      };
+    });
+
   return {
     matches,
     ...(tied.length > 1
       ? {
           tie: {
             workspaceIds: tied.map((d) => d.c.workspaceId),
-            note: `${tied.length} spaces declare this request equally well (see \`intent\` on each). Do not pick one silently: use the space the person's project works in, or ask the person.`,
+            note: `${tied.length} spaces declare this request equally well (see \`intent\` on each; all are listed in matches). Do not pick one silently: use the space the person's project works in, or ask the person.`,
           },
         }
       : {}),
@@ -917,7 +934,8 @@ export async function findByIntent(
     scoring.spaces = {
       ranker:
         "the requests each space DECLARES (brief intents: phrase match first, then word overlap, accents and English/French stopwords folded) rank first, with the matched phrase on `intent`; then rankByTerms over the caller's member spaces (name / kinds / purpose+persona); kinds per space by a separate rankByTerms over that space's own kinds",
-      scale: "confidence = score ÷ the best space score in THIS result",
+      scale:
+        "confidence = score ÷ the best space score in THIS result, except a space that matched a request it declares: its confidence is at least that match's coverage (a whole-phrase match is 1, whatever its lexical score). `intent` says which declared phrase matched; a block with a `tie` names the spaces to choose between.",
       note: "Routing: pin the space (set_workspace_focus) to get its brief, then write one of its `kinds`. Every member space is searched regardless of the workspaceId lens. spaces.error means the read failed — not that no space fits.",
     };
   }

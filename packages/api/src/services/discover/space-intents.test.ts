@@ -4,6 +4,7 @@ import {
   matchIntents,
   meaningfulWords,
   sameStrength,
+  stronger,
 } from "./space-intents.js";
 
 const intent = (phrase: string, locale?: string) => ({
@@ -32,8 +33,37 @@ describe("meaningfulWords: case, accents, stopwords, stems", () => {
     expect(meaningfulWords("dépenses")).toEqual(meaningfulWords("dépense"));
   });
 
-  it("a text of only glue words keeps them; empty text has none", () => {
-    expect(meaningfulWords("to be or not to be").length).toBeGreaterThan(0);
+  it("makes singular and plural meet on the -ent nouns (the plural goes first)", () => {
+    // "client" -> "cli" beside "clients" -> "client" was the defect: one
+    // longest-suffix pass strips -ent from the singular only.
+    for (const [one, many] of [
+      ["client", "clients"],
+      ["content", "contents"],
+      ["document", "documents"],
+      ["comment", "comments"],
+      ["payment", "payments"],
+      ["article", "articles"],
+      ["paiement", "paiements"],
+      ["contenu", "contenus"],
+    ] as const) {
+      expect(meaningfulWords(one), `${one}/${many}`).toEqual(
+        meaningfulWords(many)
+      );
+      expect(meaningfulWords(one).length).toBe(1);
+    }
+    // Non-vacuity: different words stay different.
+    expect(meaningfulWords("client")).not.toEqual(meaningfulWords("content"));
+  });
+
+  it("drops the French elisions d', m', c' with l', j', n', qu', s', t'", () => {
+    expect(meaningfulWords("plan d’action")).toEqual(["plan", "action"]);
+    expect(meaningfulWords("m’envoyer c’est")).toEqual(
+      meaningfulWords("envoyer")
+    );
+  });
+
+  it("a text of only glue words has no meaningful words", () => {
+    expect(meaningfulWords("how do I")).toEqual([]);
     expect(meaningfulWords("   ")).toEqual([]);
   });
 });
@@ -95,6 +125,51 @@ describe("matchIntents", () => {
     ]);
     expect(hit?.phrase).toBe("write a LinkedIn post");
     expect(hit?.match).toBe("phrase");
+  });
+
+  it("one shared word routes nothing: 'list my clients' is not 'add a client'", () => {
+    expect(
+      matchIntents("list my clients", [intent("add a client")])
+    ).toBeNull();
+    // Two-word phrases do not route on one word either.
+    expect(
+      matchIntents("log in to the site", [intent("log expense")])
+    ).toBeNull();
+    // Two shared words of a three-word phrase do.
+    expect(
+      matchIntents("clients to add", [intent("add a client")])?.match
+    ).toBe("words");
+  });
+
+  it("a one-word phrase matches only a request that IS that word", () => {
+    expect(
+      matchIntents("post a bug in the tracker", [intent("post")])
+    ).toBeNull();
+    expect(matchIntents("please post", [intent("post")])).toMatchObject({
+      match: "phrase",
+    });
+  });
+
+  it("a request or a phrase of only glue words matches nothing", () => {
+    expect(matchIntents("how do I", [intent("how to")])).toBeNull();
+    expect(matchIntents("write a post", [intent("how to")])).toBeNull();
+  });
+
+  it("returns the request's words as written, not stems", () => {
+    const hit = matchIntents("Rédige-moi un post LinkedIn", [
+      intent("rédiger un post LinkedIn"),
+    ]);
+    expect(hit?.words).toEqual(["rédige", "post", "linkedin"]);
+    expect(hit?.requestWords).toBe(3);
+  });
+
+  it("stronger: phrase, then more words, then coverage", () => {
+    const three = matchIntents("write our brand story", [
+      intent("write our brand story"),
+    ])!;
+    const two = matchIntents("write our brand story", [intent("brand story")])!;
+    expect(stronger(three, two)).toBe(true);
+    expect(sameStrength(three, two)).toBe(false);
   });
 
   it("nothing shared, nothing declared, nothing asked: null, never an error", () => {

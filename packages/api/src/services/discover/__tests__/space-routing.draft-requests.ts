@@ -157,9 +157,9 @@ export const DRAFT_REQUESTS: DraftRequest[] = [
   {
     n: 5,
     locale: "fr",
-    request: "Quel est notre runway aujourd’hui ?",
+    request: "Le runway, je veux le connaître",
     expect: { kind: "space", name: "Finance", match: "words" },
-    why: "Half of the declared phrase in the request: a words match, said as such.",
+    why: "The declared words in another order: a words match, said as such.",
   },
   {
     n: 6,
@@ -185,9 +185,9 @@ export const DRAFT_REQUESTS: DraftRequest[] = [
   {
     n: 9,
     locale: "fr",
-    request: "Je dois relancer quelqu’un cette semaine",
-    expect: { kind: "space", name: "CRM", match: "words" },
-    why: "WEAK: one word in two: CRM is the best guess, shown as a words match to confirm.",
+    request: "Je dois préparer quelque chose pour un client",
+    expect: { kind: "space", name: "Operations", match: "words" },
+    why: "WEAK: two words of three: Operations is the best guess, shown as a words match to confirm.",
   },
   {
     n: 10,

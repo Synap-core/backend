@@ -227,7 +227,7 @@ describe("synap_find: a request reaches the space that declares it (DRAFT reques
     ).toBe(true);
   });
 
-  it("with NO declared intents anywhere, the order and numbers are today's, byte for byte", async () => {
+  it("with NO declared intents anywhere, no row carries an intent or a tie", async () => {
     h.workspaceRows = rows(false);
     const plain = await find({ intent: "store a brand asset logo" });
     expect(plain.spaces.matches[0].workspaceId).toBe(idOf("Brand"));
@@ -251,5 +251,107 @@ describe("synap_find: a request reaches the space that declares it (DRAFT reques
     h.memberThrows = true;
     const out = await find({ intent: "write a LinkedIn post" });
     expect(out.spaces).toEqual({ error: "workspace_members down" });
+  });
+
+  it("a declared one-word phrase never takes a request that merely contains it", async () => {
+    h.workspaceRows = rows(true).map((w) =>
+      w.id === idOf("Builder")
+        ? {
+            ...w,
+            settings: {
+              onboarding: {
+                ...w.settings.onboarding,
+                intents: [{ phrase: "post" }],
+              },
+            },
+          }
+        : w
+    );
+    const out = await find({ intent: "post a bug in the tracker" });
+    for (const m of out.spaces.matches as Array<Record<string, any>>) {
+      expect(m.intent).toBeUndefined();
+    }
+    // …and does not tie with a longer phrase in another space: that space wins.
+    const win = await find({ intent: "write a LinkedIn post" });
+    expect(win.spaces.matches[0].workspaceId).toBe(idOf("Content OS"));
+    expect(win.spaces.tie).toBeUndefined();
+  });
+
+  it("'list my clients' does not reach a space that declares 'add a client'", async () => {
+    h.workspaceRows = rows(true).map((w) =>
+      w.id === idOf("CRM")
+        ? {
+            ...w,
+            settings: {
+              onboarding: {
+                ...w.settings.onboarding,
+                intents: [{ phrase: "add a client", locale: "en" }],
+              },
+            },
+          }
+        : w
+    );
+    const out = await find({ intent: "list my clients" });
+    for (const m of out.spaces.matches as Array<Record<string, any>>) {
+      expect(m.intent).toBeUndefined();
+    }
+    // The same space DOES take a request with two of its words.
+    const ok = await find({ intent: "I want to add a new client" });
+    expect(ok.spaces.matches[0].workspaceId).toBe(idOf("CRM"));
+    expect(ok.spaces.matches[0].intent.match).toBe("phrase");
+  });
+
+  it("a row that ranked on a declared request only shows the words as written and its own coverage", async () => {
+    h.workspaceRows = rows(true).map((w) =>
+      w.id === idOf("Finance")
+        ? {
+            ...w,
+            settings: {
+              onboarding: {
+                ...w.settings.onboarding,
+                intents: [{ phrase: "rédiger la newsletter hebdomadaire" }],
+              },
+            },
+          }
+        : w
+    );
+    const out = await find({ intent: "Rédige la newsletter hebdomadaire stp" });
+    const top = out.spaces.matches[0];
+    expect(top.workspaceId).toBe(idOf("Finance"));
+    expect(top.match.fields).toEqual(["intents"]);
+    expect(top.match.terms).toEqual(["rédige", "newsletter", "hebdomadaire"]);
+    expect(top.termCoverage).toEqual({ hit: 3, of: 3 });
+    expect(top.confidence).toBe(1);
+    expect(top.intent.words).toEqual(top.match.terms);
+  });
+
+  it("the tie is read over every candidate and names only spaces that are returned", async () => {
+    // Five spaces declare the same request, the caller asks for two rows.
+    h.workspaceRows = rows(true).map((w, i) =>
+      i < 5
+        ? {
+            ...w,
+            settings: {
+              onboarding: {
+                ...w.settings.onboarding,
+                intents: [{ phrase: "write our brand story" }],
+              },
+            },
+          }
+        : w
+    );
+    const out = await find({ intent: "Write our brand story", limit: 2 });
+    expect(out.spaces.tie.workspaceIds).toHaveLength(5);
+    const shown = (out.spaces.matches as Array<{ workspaceId: string }>).map(
+      (m) => m.workspaceId
+    );
+    for (const id of out.spaces.tie.workspaceIds) expect(shown).toContain(id);
+    expect(out.spaces.tie.note).toMatch(/all are listed in matches/);
+  });
+
+  it("the scoring text says a declared match's confidence is at least its coverage", async () => {
+    const out = await find({ intent: "write our brand story", explain: true });
+    expect(out.scoring.spaces.scale).toMatch(/best space score/);
+    expect(out.scoring.spaces.scale).toMatch(/at least that match's coverage/);
   });
 });

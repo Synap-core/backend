@@ -111,11 +111,29 @@ describe("update_brief: intents (the requests a space takes)", () => {
       [{ phrase: "ok", locale: "English" }],
       Array.from({ length: 9 }, (_, i) => ({ phrase: `r${i}` })), // over the count cap
       ["a bare string"], // the door takes objects; only the reader is lenient
+      [{ phrase: "post" }], // one word would route every request containing it
+      [{ phrase: "how to" }], // glue words only: no meaningful word at all
     ]) {
       expect(spaceBriefPatchSchema.safeParse({ intents: bad }).success).toBe(
         false
       );
     }
+  });
+
+  it("refuses a one-word request with a message that says what to write", () => {
+    const r = spaceBriefPatchSchema.safeParse({
+      intents: [{ phrase: "post" }],
+    });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toMatch(
+      /at least two meaningful words/
+    );
+    // A phrase of two words is fine, also in French.
+    expect(
+      spaceBriefPatchSchema.safeParse({
+        intents: [{ phrase: "rédiger un post" }, { phrase: "log a deal" }],
+      }).success
+    ).toBe(true);
   });
 
   it("writes only intents; other fields keep their stored bytes; null removes", () => {

@@ -114,7 +114,7 @@ export interface SpaceStart {
  * One line of prompt-safe PROSE (a label, a purpose, a name a person wrote):
  * every control, separator and line-break character (U+2028, U+0085, \v, \f,
  * zero-width and bidi marks) becomes a space, markup that opens a block or a
- * role marker (`<`, `>`, backtick, `#`, `|`, `~`, brackets) is dropped, runs of
+ * role marker (`<`, `>`, backtick, `#`, `|`, `~`, brackets) and the data quotes « » are dropped, runs of
  * spaces collapse, and the clip counts code points (never half a surrogate).
  * It cannot make an INSTRUCTION written inside a label harmless: the skill
  * therefore shows prose quoted and says it is data (`quoted`, `DATA_NOTE`).
@@ -123,7 +123,7 @@ export function oneLine(text: string | null | undefined, max = 160): string {
   if (!text) return "";
   const flat = text
     .replace(/[\p{C}\p{Z}]+/gu, " ")
-    .replace(/[<>`#|~[\]{}]/g, "")
+    .replace(/[<>`#|~[\]{}«»]/g, "")
     .replace(/\s{2,}/g, " ")
     .trim();
   const chars = Array.from(flat);
