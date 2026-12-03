@@ -80,6 +80,7 @@ import {
   refuseStaleDeviceSession,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { spacesWithinRequestGrant } from "../../../utils/grant-spaces.js";
 import { summarizePackageContents } from "../../../services/package-contents-summary.js";
 import {
   listProjectsUsingWorkspace,
@@ -531,7 +532,11 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       const membershipByWorkspace = new Map(
         memberRows.map((row) => [row.workspaceId, row])
       );
-      const wsIds = await getUserAccessibleWorkspaceIds(userId);
+      // Each row carries a space's description, template state and steps: a
+      // key's grant names which spaces it lists (no grant: all).
+      const wsIds = spacesWithinRequestGrant(
+        await getUserAccessibleWorkspaceIds(userId)
+      );
       // Per-workspace live entity counts + pod-global count, so agent
       // orientation (`synap orient`) reports the truth instead of "empty".
       const [rows, countRows, podCountRows] = await Promise.all([

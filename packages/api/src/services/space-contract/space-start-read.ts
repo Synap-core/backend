@@ -11,6 +11,7 @@
  * what the cache holds.
  */
 import { getRequestGrant } from "@synap/database";
+import { isFencedGrant } from "../../access/grant-door-fence.js";
 import type { SpaceContract } from "./space-contract.js";
 import {
   readSpaceContract,
@@ -61,8 +62,10 @@ export async function readSpaceContractShared(
   const key = keyOf(reader, workspaceId);
   // A key's GRANT narrows every read of the contract (scopedDb) and is not part
   // of (user, agent, space): two keys of one user can hold different grants. A
-  // granted read is never served from, shared with or kept in the cache.
-  const granted = getRequestGrant() !== undefined;
+  // FENCED grant's read is never served from, shared with or kept in the
+  // cache. A full-access grant (`*`, the IS delegation's) narrows nothing, so
+  // it reads as a person does and keeps the shared read.
+  const granted = isFencedGrant(getRequestGrant());
   const within = (p: Promise<SpaceContract>): Promise<SpaceContract> => {
     if (!opts.timeoutMs) return p;
     let timer: ReturnType<typeof setTimeout> | undefined;

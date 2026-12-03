@@ -716,10 +716,10 @@ const MORE =
  * Build the brief for ONE space the caller may already read. Access is the
  * CALLER's job (orient rejects an inaccessible pin; focus resolves among the
  * user's own workspaces), and the caller's includes the key's grant. This
- * never widens it, and as the last line it answers `unavailable` (never the
- * brief) for a space the request's key grant does not name: kinds come from the caller's
- * own listing, counts from the owner-floored aggregate, playbooks from the
- * visibility-floored door.
+ * never widens it: kinds come from the caller's own listing, counts from the
+ * owner-floored aggregate, playbooks from the visibility-floored door. As a
+ * last line it answers `unavailable` (never the brief) for a space the
+ * request's key grant does not name.
  *
  * Returns `{ status: "unavailable" }` when the workspace row itself could not
  * be read — the whole brief rests on it.

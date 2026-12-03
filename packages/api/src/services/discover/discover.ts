@@ -870,13 +870,14 @@ export async function discover(
   // The pin REVEALS the space's own content (brief, contract, start block),
   // read with raw `db` the grant seam never reaches: the key's grant must name
   // the space as well as the person's floor. A refused pin answers as one that
-  // does not exist, and its candidates are the granted spaces only. (The
-  // unpinned map below is a listing, not narrowed here.)
+  // does not exist, and its candidates are the granted spaces only. The
+  // unpinned lens (workspaces[], counts, the team roster) is the granted
+  // spaces too: each row carries a space's purpose, goal or people.
   const pinnable = spacesWithinRequestGrant(wsIds);
   if (workspaceId && !pinnable.includes(workspaceId)) {
     throw await workspaceNotAccessible(workspaceId, pinnable);
   }
-  const lensWsIds = workspaceId ? [workspaceId] : wsIds;
+  const lensWsIds = workspaceId ? [workspaceId] : pinnable;
 
   // The briefing reads below need nothing the workspace and project sections
   // compute, so they START here and run beside them; each is awaited where its
