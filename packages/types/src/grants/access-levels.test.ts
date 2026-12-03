@@ -155,10 +155,18 @@ describe("setFamilyLevel", () => {
     expect(both.permissions).toContain("document.read");
     expect(both.permissions).not.toContain("document.update");
     const off = setFamilyLevel(both, records, "off");
+    // Content's every family, read (the read families of 3 Dec 2026 included).
     expect(off.permissions).toEqual([
       "document.read",
       "view.read",
       "relation.read",
+      "artifact.read",
+      "cell.read",
+      "library.read",
+      "feed.read",
+      "relation_def.read",
+      "renderer.read",
+      "share.read",
     ]);
   });
 
