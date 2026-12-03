@@ -162,7 +162,10 @@ export class ScopedMutation {
     const row = (await entry
       .query()
       .findFirst(
-        withDefaultColumns(entry.table, { where: eq(this.idColumn(), id) })
+        withDefaultColumns<{ where: SQL; columns?: Record<string, boolean> }>(
+          entry.table,
+          { where: eq(this.idColumn(), id) }
+        )
       )) as GateRow | undefined;
     if (!row) {
       throw new TRPCError({
