@@ -4840,6 +4840,13 @@ export interface SpaceBriefSkillRef {
 	mode: SpaceSkillMode;
 	when?: string;
 }
+/** One request a space takes, in the owner's words. */
+export interface SpaceBriefIntent {
+	/** The request as a short phrase ("write a LinkedIn post"). */
+	phrase: string;
+	/** The language it is written in (BCP 47: `en`, `fr`, `pt-BR`). Optional. */
+	locale?: string;
+}
 /** The brief, as stored at `settings.onboarding`. */
 export interface SpaceBrief {
 	/** What this space is for, day to day (steady state). */
@@ -4868,6 +4875,14 @@ export interface SpaceBrief {
 	skills?: SpaceBriefSkillRef[];
 	/** Where to look before acting. */
 	fetch?: SpaceBriefFetchHint[];
+	/**
+	 * The requests this space takes, in its owner's words (at most
+	 * `SPACE_INTENT_COUNT_CAP`, each at most `SPACE_INTENT_PHRASE_CAP`
+	 * characters). `find` ranks spaces on them. NOT part of the built brief
+	 * orient serves under the 2 KB budget: the space contract and the start
+	 * block carry them, capped.
+	 */
+	intents?: SpaceBriefIntent[];
 }
 export interface SpaceBriefFieldChange {
 	field: keyof SpaceBrief;
@@ -13299,7 +13314,7 @@ export type PropertyRelationRefusedReason =
  | "exposure-relation"
 /** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
  | "shared-property-def"
-/** Another property of this template already declares the same relation. */
+/** Another property of the SAME kind already declares the same relation. */
  | "duplicate-relation"
 /** Reading the live defs failed (transient) — retried on the next reconcile. */
  | "read-failed"
@@ -13330,7 +13345,8 @@ declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"openingQuestions",
 	"doneWhen",
 	"anchors",
-	"fetch"
+	"fetch",
+	"intents"
 ];
 export type SpaceBriefSeededField = (typeof SPACE_BRIEF_SEEDED_FIELDS)[number];
 export type BriefFieldOutcome = "adopted" | "kept" | "removed" | "updated" | "written";
@@ -24961,6 +24977,23 @@ export interface SpaceIntentMatch {
 		hit: number;
 		of: number;
 	};
+	/**
+	 * WHY this space ranked, when it did so on a request it DECLARES
+	 * (`brief.intents`): the phrase its owner wrote, and whether the request
+	 * contained it whole (`phrase`) or shared at least half of its words
+	 * (`words`). Absent when the space ranked on name, kinds or purpose alone.
+	 */
+	intent?: {
+		locale?: string;
+		match: "phrase" | "words";
+		phrase: string;
+		words: string[];
+	};
+}
+/** Spaces that declare the same request equally well: the caller must not pick silently. */
+export interface SpaceTie {
+	workspaceIds: string[];
+	note: string;
 }
 /**
  * The spaces block. `matches` and `error` are mutually exclusive: a failed
@@ -24968,6 +25001,7 @@ export interface SpaceIntentMatch {
  */
 export type FindSpaces = {
 	matches: SpaceIntentMatch[];
+	tie?: SpaceTie;
 } | {
 	error: string;
 };
@@ -29313,6 +29347,28 @@ export type SessionInteractionsSection = {
 	reason: string;
 	status: "unavailable";
 };
+declare const SESSION_MACHINE_SOURCES: readonly [
+	"host",
+	"runner",
+	"key"
+];
+export type SessionMachineSource = (typeof SESSION_MACHINE_SOURCES)[number];
+export interface SessionMachine {
+	/** The computer's name ("devbox", "MacBook"). */
+	name: string;
+	source: SessionMachineSource;
+	/** The computer's principal (`machine` agent user); null for a name only (a process host, a key label). */
+	machineUserId: string | null;
+}
+/** The fields `workedBy: true` attaches to each row. */
+export interface SessionWorkedBy {
+	/** Distinct agent types, sorted. `[]` = no agent known (unknown). */
+	agentTypes: string[];
+	/** One per computer name, the strongest source kept, sorted by name. `[]` = unknown. */
+	machines: SessionMachine[];
+	/** Distinct `owner/name`, sorted. `[]` = no work unit recorded. */
+	repos: string[];
+}
 declare function projectSessionRows(sessions: FocusSession[], userId: string | null | undefined): Promise<({
 	agentIds: string[] | null;
 	channelId: string | null;
@@ -44891,15 +44947,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		browse: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				agentId?: string | undefined;
+				agentType?: string | undefined;
 				includeTrackedRuns?: boolean | undefined;
 				kind?: "all" | "receipt" | "run" | "work" | undefined;
 				lens?: "all" | "default" | "triage" | undefined;
 				limit?: number | undefined;
 				liveness?: boolean | undefined;
+				machine?: string | undefined;
 				offset?: number | undefined;
 				parentSessionId?: string | undefined;
 				projectId?: string | string[] | null | undefined;
 				q?: string | undefined;
+				repo?: string | undefined;
 				settledSince?: string | undefined;
 				status?: "active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale" | ("active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale")[] | "all" | undefined;
 				statusSince?: {
@@ -44913,6 +44973,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				trackId?: string | undefined;
 				unfiled?: boolean | undefined;
+				workedBy?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
@@ -44957,7 +45018,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					verdict?: SessionVerdict;
 				} & {
 					live?: SessionActivityLive | null;
-				} & {
+				} & Partial<SessionWorkedBy> & {
 					viewerRole: SessionViewerRole;
 				})[];
 				pagination: {
@@ -46205,6 +46266,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				agentId?: string | undefined;
+				agentType?: string | undefined;
 				automationId?: string | undefined;
 				edges?: boolean | undefined;
 				includeTrackedRuns?: boolean | undefined;
@@ -46212,10 +46275,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kind?: "all" | "receipt" | "run" | "work" | undefined;
 				lens?: "all" | "default" | "triage" | undefined;
 				limit?: number | undefined;
+				machine?: string | undefined;
 				nextMove?: boolean | undefined;
 				order?: "open_first" | "started" | undefined;
 				playbookId?: string | undefined;
 				projectId?: string | string[] | null | undefined;
+				repo?: string | undefined;
 				settledSince?: string | undefined;
 				status?: "active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale" | ("active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale")[] | "all" | undefined;
 				statusSince?: {
@@ -46229,6 +46294,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				trackId?: string | undefined;
 				unfiled?: boolean | undefined;
+				workedBy?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
@@ -46276,7 +46342,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				nextMove?: ContinuationNextMove;
 				unitFacts?: SessionUnitCounts;
 				viewerRole?: SessionViewerRole;
-			})[];
+			} & Partial<SessionWorkedBy>)[];
 		}>;
 		outputs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -69069,6 +69135,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | null | undefined;
 					framing?: string | null | undefined;
 					goal?: string | null | undefined;
+					intents?: {
+						locale?: string | undefined;
+						phrase: string;
+					}[] | null | undefined;
 					openingQuestions?: string[] | null | undefined;
 					purpose?: string | null | undefined;
 				};

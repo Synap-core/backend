@@ -63,6 +63,7 @@ import {
   loadTeamRosterForCapture,
 } from "../team-roster-context.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import {
   resolveProfileDescription,
   resolveProfileIcon,
@@ -866,8 +867,14 @@ export async function discover(
   // collapsed wsIds to [] and every section below then fell out empty *by
   // construction*, reporting an inaccessible workspace as an empty pod.
   const wsIds = await getUserAccessibleWorkspaceIds(userId);
-  if (workspaceId && !wsIds.includes(workspaceId)) {
-    throw await workspaceNotAccessible(workspaceId, wsIds);
+  // The pin REVEALS the space's own content (brief, contract, start block),
+  // read with raw `db` the grant seam never reaches: the key's grant must name
+  // the space as well as the person's floor. A refused pin answers as one that
+  // does not exist, and its candidates are the granted spaces only. (The
+  // unpinned map below is a listing, not narrowed here.)
+  const pinnable = spacesWithinRequestGrant(wsIds);
+  if (workspaceId && !pinnable.includes(workspaceId)) {
+    throw await workspaceNotAccessible(workspaceId, pinnable);
   }
   const lensWsIds = workspaceId ? [workspaceId] : wsIds;
 

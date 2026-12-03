@@ -9,6 +9,9 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
+  "agent.synapAi.title": "Synap AI",
+  "agent.synapAi.summary":
+    "Your own AI: it acts for you in Synap and in your apps, within what you allow below.",
   "agent.trust.change": "What it may do in each space",
   "agent.trust.askAdmin":
     "An admin of your company’s Synap can change what it may do without asking.",
@@ -130,6 +133,9 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "agent.synapAi.title": "Synap AI",
+  "agent.synapAi.summary":
+    "Votre propre IA : elle agit pour vous dans Synap et dans vos apps, dans ce que vous autorisez ci-dessous.",
   "agent.trust.change": "Ce qu’il peut faire dans chaque espace",
   "agent.trust.askAdmin":
     "Un administrateur du Synap de votre entreprise peut changer ce qu’il peut faire sans demander.",

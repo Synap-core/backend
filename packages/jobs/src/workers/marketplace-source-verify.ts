@@ -609,6 +609,12 @@ export function checkOfficialListing(input: {
   slug: string;
   version: string | null;
   definition: Record<string, unknown>;
+  /**
+   * `officialContentHash(kind, definition)` when the caller already computed
+   * it from THIS definition (a 7.8 MB bundle hashes in ~150 ms): skips the
+   * second pass. Never a hash taken from anywhere else.
+   */
+  contentHash?: string;
   listed: OfficialListedDigest | null;
 }): string | null {
   const name = `"${input.slug}"`;
@@ -627,7 +633,7 @@ export function checkOfficialListing(input: {
     return `${name} names itself "${String(metaSlug)}" — not what Synap's signed catalog lists.`;
   }
   if (
-    officialContentHash(input.kind, input.definition) !==
+    (input.contentHash ?? officialContentHash(input.kind, input.definition)) !==
     input.listed.contentHash
   ) {
     return `${name} doesn't match the digest Synap signed — it was changed after publishing.`;

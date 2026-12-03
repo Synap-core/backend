@@ -88,7 +88,47 @@ export const GRANT_SUBJECT_CATALOG: readonly GrantSubjectSpec[] = [
   // A role on a record: `facet.attach` / `facet.detach` are the door's
   // spelling of create / delete (`grantPlainAction`).
   { subject: "facet", actions: GRANT_ACTIONS, noun: "role" },
+  // Every other family the access layer reads (founder, 3 Dec 2026: "the UI
+  // don't show me all those permissions"): a person's Synap AI was refused
+  // `track.read` and no editor had a checkbox for it. Appended, so no subject
+  // above moved in the canonical order. The api tripwire
+  // `grant-catalog-coverage` derives the read subjects from GRANT_READ_SPECS:
+  // each one is offered here or named in GRANT_SUBJECTS_NOT_OFFERED with its
+  // reason. Read only by default: a write column joins only with a governed
+  // door that checks it. A goal's door is `track/create` | `track/update`.
+  { subject: "track", actions: ["read", "create", "update"] },
+  { subject: "artifact", actions: ["read"] },
+  { subject: "cell", actions: ["read"] },
+  { subject: "library", actions: ["read"], noun: "library_group" },
+  { subject: "feed", actions: ["read"] },
+  { subject: "link", actions: ["read"], noun: "config_link" },
+  { subject: "notification", actions: ["read"] },
+  { subject: "inbox", actions: ["read"], noun: "inbox_item" },
+  { subject: "command", actions: ["read"] },
+  { subject: "source", actions: ["read"] },
+  { subject: "messaging", actions: ["read"], noun: "messaging_account" },
+  { subject: "relation_def", actions: ["read"] },
+  { subject: "renderer", actions: ["read"] },
+  // `role` is a stored access role (a key template), never a role on a
+  // record (`facet`, "Roles"): its noun keeps the two rows apart.
+  { subject: "role", actions: ["read"], noun: "access_role" },
+  { subject: "share", actions: ["read"], noun: "resource_share" },
 ];
+
+/**
+ * The read subjects the access layer knows (`api/src/access/grant-read.ts`
+ * GRANT_READ_SPECS) that NO editor offers as a checkbox, each with why. The
+ * api tripwire `grant-catalog-coverage` fails when a read subject is neither
+ * here nor in GRANT_SUBJECT_CATALOG, so a new family is never silently
+ * missing from the grant editors. A pattern naming one is still a valid grant.
+ */
+export const GRANT_SUBJECTS_NOT_OFFERED: Readonly<Record<string, string>> = {
+  vault: "Secrets: granted only by an explicit pattern, never by a checkbox.",
+  api_key:
+    "Keys themselves: granted only by an explicit pattern, never by a checkbox.",
+  widget:
+    "Read through Cells: `cell.read` also reads the cell types (GRANT_READ_SUBJECT_ALIASES).",
+};
 
 /**
  * Is this subject's key qualified (`entity.<kind>.<action>`,

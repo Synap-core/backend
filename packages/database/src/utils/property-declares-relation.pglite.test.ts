@@ -352,6 +352,84 @@ describe("a template property declares the relation it creates", () => {
     expect(await relationOf(tag, "other")).toBeNull();
   });
 
+  it("two kinds may declare the same relation; two properties of one kind may not", async () => {
+    const tag = uniq();
+    const post = `${tag}-post`;
+    const idea = `${tag}-idea`;
+    const campaign = `${tag}-campaign`;
+    const ref = (slug: string, relation?: string) => ({
+      slug,
+      label: slug,
+      valueType: "entity_id",
+      inputType: "entity_select",
+      targetProfileSlug: campaign,
+      ...(relation ? { relation } : {}),
+    });
+    const def = (ideaProps: Array<Record<string, unknown>>) => ({
+      workspaceName: `Space ${tag}`,
+      profiles: [
+        { slug: post, displayName: "Post", properties: [ref("post-campaign")] },
+        { slug: idea, displayName: "Idea", properties: ideaProps },
+        { slug: campaign, displayName: "Campaign", properties: [] },
+      ],
+      entityLinks: [
+        {
+          sourceProfileSlug: post,
+          targetProfileSlug: campaign,
+          type: "part_of_campaign",
+          label: "Campaign",
+        },
+        {
+          sourceProfileSlug: idea,
+          targetProfileSlug: campaign,
+          type: "part_of_campaign",
+          label: "Campaign",
+        },
+      ],
+    });
+    const { workspaceId } = await createWorkspaceFromDefinition({
+      definition: def([ref("idea-campaign")]) as never,
+      userId: USER,
+      packageSlug: `pkg-${tag}`,
+      createdBy: "provisioning",
+    });
+    const relOf = async (profile: string, slug: string) =>
+      (
+        await q<{ rel: string | null }>(
+          `select rd.slug as rel from property_defs pd
+             join profiles p on p.id = pd.profile_id
+             left join relation_defs rd on rd.id = pd.relation_def_id
+            where p.slug = $1 and pd.slug = $2`,
+          [profile, slug]
+        )
+      )[0]?.rel;
+
+    const both = def([ref("idea-campaign", "part_of_campaign")]);
+    both.profiles[0]!.properties = [ref("post-campaign", "part_of_campaign")];
+    const report = await reconcile(workspaceId, both);
+    expect(report.properties.relations?.refused).toEqual([]);
+    expect(
+      (report.properties.relations?.set ?? []).map((e) => e.profile).sort()
+    ).toEqual([idea, post].sort());
+    expect(await relOf(post, "post-campaign")).toBe("part_of_campaign");
+    expect(await relOf(idea, "idea-campaign")).toBe("part_of_campaign");
+
+    // Same kind twice: the second is refused, the first keeps its claim.
+    const twice = def([
+      ref("idea-campaign", "part_of_campaign"),
+      ref("idea-other", "part_of_campaign"),
+    ]);
+    twice.profiles[0]!.properties = [ref("post-campaign", "part_of_campaign")];
+    const again = await reconcile(workspaceId, twice);
+    expect(
+      (again.properties.relations?.refused ?? []).map((r) => [
+        r.profile,
+        r.slug,
+        r.reason,
+      ])
+    ).toEqual([[idea, "idea-other", "duplicate-relation"]]);
+  });
+
   it("leaves the hard-coded seeder's mappings as they are", async () => {
     const assignedTo = randomUUID();
     await q(

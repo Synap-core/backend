@@ -14,7 +14,8 @@
  *  - A computer adds "Agents here can have at most this" (decision 4): its
  *    agents, each with its summary and a door, capped at 3 then "Show all N".
  *    After widening it, the one-time offer to give its agents the same.
- *  - Change (owner or pod admin) opens the dialog; an app's opens its page;
+ *  - Change (owner or pod admin) opens the dialog (or the holder's own
+ *    editor, `onChange`: Synap AI's key rows); an app's opens its page;
  *    anyone else reads why they cannot. Ended: no Change.
  *  - "Refused lately" (P3) sits on top, only when its keys were refused
  *    (`refused-lately.tsx`): its rows' Allow is then the section's primary,
@@ -58,6 +59,7 @@ export function AccessPanel({
   variant = "card",
   appPageHref,
   onByKind,
+  onChange,
   children,
 }: {
   holder: HolderRef;
@@ -67,6 +69,12 @@ export function AccessPanel({
   appPageHref?: string;
   /** "By kind…" in the dialog (a key's exact rows); absent = not offered. */
   onByKind?: () => void;
+  /**
+   * Change opens the holder's own editor instead of the areas dialog: Synap
+   * AI's page opens its key's exact rows (every family, read / create / edit,
+   * and where), since what it may do IS that one grant (decision 9bd40dfc).
+   */
+  onChange?: () => void;
   /** Anything the page adds under the rows (an app's open ask). */
   children?: ReactNode;
 }) {
@@ -86,7 +94,7 @@ export function AccessPanel({
         size={refusalsShown ? "sm" : "md"}
         radius="md"
         variant="flat"
-        onPress={() => setEditing(true)}
+        onPress={() => (onChange ? onChange() : setEditing(true))}
       >
         {t("access.panel.change")}
       </Button>
