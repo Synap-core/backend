@@ -538,8 +538,11 @@ export const documentsRouter = router({
       // `document` carries no `workingState` (a base64 Yjs dump, often larger
       // than the body, that only the realtime room reads): the read never
       // loads it (`scopedDb` leaves it out; scoped-db-documents.test.ts).
+      // Spread: the output type stays the row's plain shape in the generated
+      // API types (the named `DocumentRow` alias would drag the whole drizzle
+      // table type into them).
       return {
-        document,
+        document: { ...document },
         content,
         canEdit,
         editReason,
