@@ -62,6 +62,10 @@ import {
   sessionSubjectWhere,
   type SessionSubject,
 } from "./session-subject-where.js";
+import {
+  sessionWorkedByConditions,
+  type SessionWorkedByFilter,
+} from "./session-worked-by.js";
 
 /** Triage lens: `default` hides undecided agent drafts, `triage` shows only them. */
 export type SessionLens = "default" | "triage" | "all";
@@ -167,6 +171,14 @@ export interface SessionListQuery {
    * the predicate of the partial index 0462, so the read skips those rows.
    */
   withoutAutomationSessions?: boolean;
+  /**
+   * Only sessions worked by this agent / an agent of this type / on this
+   * computer / in this repository (`session-worked-by.ts`, which derives the
+   * row fields the same way). Resolved by the door
+   * (`resolveSessionWorkedByFilter`); the person doors pass it, the agent
+   * doors never do.
+   */
+  workedBy?: SessionWorkedByFilter;
 }
 
 /**
@@ -235,6 +247,7 @@ export function sessionListConditions({
   roster,
   subject,
   withoutAutomationSessions,
+  workedBy,
 }: SessionListQuery): SQL[] {
   const conditions: SQL[] = [
     sessionReadableWhere({ userId: requireUserId(userId), roster }),
@@ -328,6 +341,11 @@ export function sessionListConditions({
   if (flow.automationId) {
     conditions.push(sessionAutomationWhere(flow.automationId));
   }
+
+  // WHO / WHERE / WHICH REPO. Same derivation as the row fields, in SQL.
+  conditions.push(
+    ...sessionWorkedByConditions(workedBy, requireUserId(userId))
+  );
 
   // SEARCH. Searching the rows of an already-limited page would miss every
   // match past the limit.

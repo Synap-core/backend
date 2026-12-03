@@ -170,6 +170,12 @@ import {
 } from "../services/links/links-service.js";
 import { writeSessionGrantApprovalRows } from "../services/capabilities/grant-approval-rows.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
+import {
+  attachSessionWorkedBy,
+  resolveSessionWorkedByFilter,
+  sessionWorkedByInputShape,
+  type SessionWorkedBy,
+} from "../services/focus-sessions/session-worked-by.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { emitSideEffects } from "@synap/events";
 import { ScopeFilterShape, resolveScope } from "../utils/scope-filter.js";
@@ -518,7 +524,7 @@ type SessionListRow = FocusSession & { parentSessionId: string | null } & {
      * optional on the type only because the intermediate projections build it.
      */
     viewerRole?: SessionViewerRole;
-  };
+  } & Partial<SessionWorkedBy>;
 
 /**
  * Merge `metadata.titleSource` into the row — never assign over metadata. A
@@ -659,6 +665,13 @@ export const focusSessionsRouter = router({
          * (`metadata.automationId`). Same pairing note as `playbookId`.
          */
         automationId: z.string().uuid().optional(),
+        /**
+         * Who worked it, on which computer, in which repository
+         * (`session-worked-by.ts`): `workedBy: true` attaches `agentTypes`,
+         * `machines` and `repos` to every row; `agentId`, `agentType`,
+         * `machine` and `repo` narrow in SQL by the same derivation, ANDed.
+         */
+        ...sessionWorkedByInputShape,
       })
     )
     .query(async ({ ctx, input }): Promise<SessionListRow[]> => {
@@ -670,6 +683,7 @@ export const focusSessionsRouter = router({
       // "present when `edges: true`", which is the true contract.
       assertTrackedRunsKind(input);
       const scope = resolveScope(ctx, input);
+      const workedBy = await resolveSessionWorkedByFilter(input);
       const sessions = await queryUserSessions(
         {
           userId: ctx.userId,
@@ -691,11 +705,15 @@ export const focusSessionsRouter = router({
           subject: input.subject
             ? await resolveSessionSubject(input.subject)
             : undefined,
+          workedBy,
         },
         input.limit,
         input.order
       );
-      const withParticipants = await projectSessionRows(sessions, ctx.userId);
+      const projectedRows = await projectSessionRows(sessions, ctx.userId);
+      const withParticipants: SessionListRow[] = input.workedBy
+        ? await attachSessionWorkedBy(projectedRows)
+        : projectedRows;
       const withMove: SessionListRow[] = input.nextMove
         ? await attachSessionHolder(
             await attachSessionLiveness(
@@ -904,6 +922,8 @@ export const focusSessionsRouter = router({
          */
         liveness: z.boolean().optional(),
         limit: z.number().int().min(1).max(100).default(30),
+        /** Same as `list` (`session-worked-by.ts`): the fields and the filters. */
+        ...sessionWorkedByInputShape,
       })
     )
     .query(async ({ ctx, input }) => {
@@ -919,6 +939,7 @@ export const focusSessionsRouter = router({
       const subject = input.subject
         ? await resolveSessionSubject(input.subject)
         : undefined;
+      const workedBy = await resolveSessionWorkedByFilter(input);
       const rows = await db
         .select()
         .from(focusSessions)
@@ -939,6 +960,7 @@ export const focusSessionsRouter = router({
               parentSessionId: input.parentSessionId,
               roster: rosterReadFor(ctx),
               subject,
+              workedBy,
             })
           )
         )
@@ -948,11 +970,12 @@ export const focusSessionsRouter = router({
         .offset(input.offset);
       const { items, pagination } = buildPaginatedResponse(rows, input);
       const viewer = requireUserId(ctx.userId);
+      const rowsOfPage = await projectSessionRows(items, ctx.userId);
       const projected: Array<
         Awaited<ReturnType<typeof projectSessionRows>>[number] & {
           live?: SessionActivityLive | null;
-        }
-      > = await projectSessionRows(items, ctx.userId);
+        } & Partial<SessionWorkedBy>
+      > = input.workedBy ? await attachSessionWorkedBy(rowsOfPage) : rowsOfPage;
       const withLive = input.liveness
         ? await attachSessionLiveness(
             projected,
