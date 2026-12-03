@@ -175,6 +175,8 @@ function boundDiagnoseValue(value: unknown): unknown {
 export interface DiagnoseInput {
   /** The caller's human user floor. */
   userId: string;
+  /** The agent acting for the caller, when a key is an agent's (space health reads under it). */
+  agentUserId?: string | null;
   // ── new grammar ──
   /** Explicit agent-quality scorecard. */
   agentId?: string;
@@ -200,6 +202,13 @@ export interface DiagnoseInput {
   apiKeyId?: string;
   /** Narrow usage to one client (`synap-bridge/0.6.0`). */
   client?: string;
+}
+
+/** `since` as a date; a value that is not one is left out (the default window applies). */
+function parseSince(v: string | undefined): Date | undefined {
+  if (!v) return undefined;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? undefined : d;
 }
 
 export async function diagnoseRouter(
@@ -244,7 +253,10 @@ export async function diagnoseRouter(
     if (resolved.kind === "agent") {
       return agentScorecard({ userId, agentId: resolved.id });
     }
-    return diagnoseObject(userId, resolved.kind, resolved.id);
+    return diagnoseObject(userId, resolved.kind, resolved.id, {
+      agentUserId: input.agentUserId ?? null,
+      since: input.since,
+    });
   }
 
   // 4. A diagnosable class as a surface.
@@ -293,7 +305,8 @@ function readStartedSessionIds(runResult: unknown): string[] {
 async function diagnoseObject(
   userId: string,
   kind: ObjectKind,
-  id: string
+  id: string,
+  reader?: { agentUserId?: string | null; since?: string }
 ): Promise<ObjectReport | CapabilityComposition | { error: string }> {
   switch (kind) {
     // Runs already have the richest "why" — reuse today's getRun verbatim.
@@ -659,7 +672,14 @@ async function diagnoseObject(
     // inlined, so OBJECT and CLASS mode read the SAME landscape loader and can
     // never report two different pictures of the same workspace.
     case "workspace":
-      return diagnoseWorkspaceObject(userId, id);
+      return diagnoseWorkspaceObject(userId, id, {
+        reader: {
+          userId,
+          agentUserId: reader?.agentUserId ?? null,
+          isHubProtocol: true,
+        },
+        since: parseSince(reader?.since),
+      });
 
     // A completed external-dispatch send — resolved by `resolveObjectKind`'s
     // correlationId fallback (no row of its own; `id` here IS the

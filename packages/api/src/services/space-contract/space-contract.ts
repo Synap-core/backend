@@ -51,6 +51,8 @@ type FlowOfFlowT = FlowOf["flows"][number];
 export type ContractFlow = Pick<FlowOf, "profileSlug" | "withheld"> & {
   states: Array<
     Pick<FlowStateOf, "key" | "label" | "category" | "humanOnly" | "count"> & {
+      /** The watcher's count of things past this status's stuck rule (`flow.of`). */
+      stuck?: FlowStateOf["stuck"];
       owners: Array<
         Pick<
           FlowStateOf["owners"][number],
@@ -161,6 +163,8 @@ export interface ContractKindPath {
       /** Only a person moves a thing into this status. */
       humanOnly: boolean;
       count: number;
+      /** Things past the status's stuck rule (the watcher's own fact); null = no rule. */
+      stuck: number | null;
       /** Who owns the status: the stages that enter or reach it. */
       owners: Array<{
         playbook: string;
@@ -359,6 +363,7 @@ function pathOf(
         category: s.category,
         humanOnly: s.humanOnly,
         count: s.count,
+        stuck: s.stuck ?? null,
         owners: s.owners.map((o) => ({
           playbook: o.playbookName,
           stage: o.stageKey,

@@ -49,6 +49,26 @@ const asRecord = (v: unknown): Record<string, unknown> =>
 const PLAYBOOK_READ_CAP = 10 * CONTRACT_LIST_CAP;
 const USES_READ_CAP = 10 * CONTRACT_LIST_CAP;
 
+/**
+ * The space's playbooks: active, session-scoped, usable in the space, under the
+ * reader's floor. ONE predicate for the contract and for the health checks, so
+ * the two never count different playbooks.
+ */
+export function spacePlaybooksWhere(
+  access: ReturnType<typeof AccessContext.from>,
+  workspaceId: string
+) {
+  return and(
+    scopedDb(access).predicate(playbooks),
+    eq(playbooks.status, "active"),
+    drizzleSql`coalesce(${playbooks.scope}, 'session') <> 'project'`,
+    usableInSpaceWhere(playbooks.workspaceId, workspaceId, {
+      type: "playbook",
+      id: playbooks.id,
+    })
+  );
+}
+
 export function spaceContractSources(
   reader: SpaceContractReader,
   workspaceId: string
@@ -147,17 +167,7 @@ export function spaceContractSources(
           guidance: playbooks.guidance,
         })
         .from(playbooks)
-        .where(
-          and(
-            scopedDb(access).predicate(playbooks),
-            eq(playbooks.status, "active"),
-            drizzleSql`coalesce(${playbooks.scope}, 'session') <> 'project'`,
-            usableInSpaceWhere(playbooks.workspaceId, workspaceId, {
-              type: "playbook",
-              id: playbooks.id,
-            })
-          )
-        )
+        .where(spacePlaybooksWhere(access, workspaceId))
         .orderBy(playbooks.name)
         .limit(PLAYBOOK_READ_CAP + 1);
       const truncated = rows.length > PLAYBOOK_READ_CAP;
