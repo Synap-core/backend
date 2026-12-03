@@ -1,4 +1,15 @@
-import { getRequestGrant } from "@synap/database";
+import {
+  getRequestGrant,
+  isFullAccessGrant,
+  type KeyGrant,
+} from "@synap/database";
+import {
+  allowedQualifiers,
+  patternMatches,
+  QUALIFIED_GRANT_SUBJECTS,
+  type GrantScope,
+} from "@synap/governance-policy/grants";
+import { spacesCoveredWhole } from "@synap-core/types/grants";
 import { grantedWorkspaceIdsOf } from "../services/intake/capture-schema-linking.js";
 
 /**
@@ -22,13 +33,68 @@ export function spacesWithinRequestGrant<T extends string>(
 }
 
 /**
- * Does the request's key grant NAME this space (a space-pinned scope holds
- * rows in it)? Stricter than {@link spacesWithinRequestGrant}, which lets
- * every id through for a grant with no space narrowing (a pod-wide read scope,
- * no grant): a door that serves a fenced key ONE space's own picture asks this,
- * so a key limited to pod-wide reads, or pinned only to projects or objects
- * (decision 51ad8d1e F3), is told what an absent space is told.
+ * The scopes of the request's key that cover this space WHOLE (a scope pinned
+ * to spaces only, naming it: `spacesCoveredWhole`). `null` = not narrowed (no
+ * grant, or full access). A scope
+ * pinned to an object or a project, or one that names the space only beside a
+ * pin, covers no space whole, and a scope of another subject (a document or a
+ * capability-run grant on the space) is no entity reach: see
+ * {@link requestGrantNamesSpace}.
+ */
+function scopesCoveringWhole(id: string): readonly GrantScope[] | null {
+  const grant: KeyGrant | undefined = getRequestGrant();
+  // No grant, or full access: not narrowed (no scope is asked to cover a space).
+  if (!grant || isFullAccessGrant(grant)) return null;
+  return grant.scopes.filter((scope) => {
+    const whole = spacesCoveredWhole(scope);
+    return Array.isArray(whole) && whole.includes(id);
+  });
+}
+
+/**
+ * The entity kinds the request's key reads in this space, from the scopes that
+ * cover it whole: `"all"`, a list, or `[]` (none). `null` = no grant (not
+ * narrowed).
+ */
+export function requestGrantEntityKindsIn(
+  id: string
+): "all" | readonly string[] | null {
+  const scopes = scopesCoveringWhole(id);
+  if (scopes === null) return null;
+  const kinds = new Set<string>();
+  for (const scope of scopes) {
+    const allowed = allowedQualifiers(scope, "entity", "read");
+    if (allowed === "all") return "all";
+    for (const k of allowed) kinds.add(k);
+  }
+  return [...kinds];
+}
+
+/**
+ * Does the request's key grant NAME this space FOR A DIAGNOSIS? Only a scope
+ * that reads entities there and covers the space whole names it. Not
+ * {@link spacesWithinRequestGrant} (every id passes for a pod-wide-read grant)
+ * and not `grantedWorkspaceIdsOf` (it names a space from ANY scope, whatever
+ * its permission, and from a pinned one): the door is admitted for a key that
+ * reads entities in SOME scope, so a space named only by a document-read or
+ * capability-run scope, or only inside an entity or project pin, must read as
+ * absent. The workspaces table has no grant spec to bound the row itself, so
+ * this is the whole boundary (decision 51ad8d1e F3: a project pin is no space).
  */
 export function requestGrantNamesSpace(id: string): boolean {
-  return grantedWorkspaceIdsOf(getRequestGrant())?.has(id) ?? false;
+  const kinds = requestGrantEntityKindsIn(id);
+  return kinds !== null && kinds.length > 0;
+}
+
+/** Does the key read `subject` in this space unbounded (every kind, no pin)? */
+export function requestGrantReadsWhole(id: string, subject: string): boolean {
+  const scopes = scopesCoveringWhole(id);
+  if (scopes === null) return true;
+  return scopes.some((scope) =>
+    (QUALIFIED_GRANT_SUBJECTS as readonly string[]).includes(subject)
+      ? allowedQualifiers(scope, subject, "read") === "all"
+      : scope.permissions.some((p) =>
+          patternMatches(p, { subject, action: "read" })
+        )
+  );
 }

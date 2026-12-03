@@ -130,7 +130,7 @@ const FLOW_OF = NARROWED("entity", []);
  * grant (`services/diagnose/fenced.ts`). For a fenced key the only mode that
  * answers is `{id}` of a workspace the grant NAMES (that space's health, from
  * the grant-aware contract read); whole-pod health, a class, an agent, a run
- * and a bare id of any other kind throw `GRANT_DOOR_UNSUPPORTED` or answer as
+ * and a bare id of any other kind throw `DIAGNOSE_MODE_REFUSED` or answer as
  * an absent id, so the door never reads "Pod internals across every subject".
  */
 const DIAGNOSE = NARROWED("entity", []);

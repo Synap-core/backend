@@ -363,10 +363,100 @@ describe("diagnose answers a fenced key the health of the space its grant names"
   });
 });
 
+const scope = (
+  permissions: string[],
+  workspaceIds: string[] | null,
+  extra: { projectIds?: string[]; entityIds?: string[] } = {}
+) => ({
+  permissions,
+  workspaceIds,
+  projectIds: extra.projectIds ?? null,
+  entityIds: extra.entityIds ?? null,
+});
+const grantOf = (...scopes: ReturnType<typeof scope>[]) =>
+  ({ scopes, clientId: null }) as KeyGrant;
+
+describe("a space is named for a diagnosis only by an entity-reading scope that covers it whole", () => {
+  it("entity read on one space plus document read on another: the other answers as a ghost", async () => {
+    const g = grantOf(
+      scope(["entity.finding.read"], [WS_OTHER]),
+      scope(["document.read"], [WS])
+    );
+    expect(await diag(g, WS)).toEqual(ghostOf(WS));
+  });
+  it("an entity-pinned or project-pinned scope on the space covers it whole: not named", async () => {
+    expect(
+      await diag(
+        grantOf(scope(["entity.finding.read"], [WS], { entityIds: [FINDING] })),
+        WS
+      )
+    ).toEqual(ghostOf(WS));
+    expect(
+      await diag(
+        grantOf(scope(["entity.finding.read"], [WS], { projectIds: [P_SEEN] })),
+        WS
+      )
+    ).toEqual(ghostOf(WS));
+  });
+});
+
+type Check = {
+  id: string;
+  status: string;
+  reason?: string;
+  findings: unknown[];
+};
+const checksOf = (r: unknown): Check[] =>
+  (r as { state: { spaceHealth: { checks: Check[] } } }).state.spaceHealth
+    .checks;
+const PLAYBOOK_DERIVED = [
+  "playbook-overlap",
+  "playbook-budget",
+  "rule-without-reader",
+  "status-without-owner",
+  "playbook-undeclared-status",
+];
+
+describe("the health a fenced key gets says what it could not read", () => {
+  it("an entity-only key: every playbook-derived check cannot_tell with the grant reason, never ok", async () => {
+    const checks = checksOf(await diag(grantOn(WS), WS));
+    for (const id of PLAYBOOK_DERIVED) {
+      const c = checks.find((x) => x.id === id)!;
+      expect(c.status, id).toBe("cannot_tell");
+      expect(c.reason, id).toContain("grant");
+      expect(c.findings, id).toEqual([]);
+    }
+  });
+  it("a key that also reads playbooks whole gets them evaluated", async () => {
+    const g = grantOf(scope(["entity.finding.read", "playbook.read"], [WS]));
+    const checks = checksOf(await diag(g, WS));
+    for (const id of PLAYBOOK_DERIVED)
+      expect(checks.find((x) => x.id === id)!.status, id).not.toBe(
+        "cannot_tell"
+      );
+  });
+  it("an unfenced key is unchanged: evaluated", async () => {
+    const checks = checksOf(await diag(star, WS));
+    expect(checks.find((x) => x.id === "playbook-budget")!.status).not.toBe(
+      "cannot_tell"
+    );
+  });
+  it("property definitions are listed only for the kinds the key reads", async () => {
+    const readsOther = grantOf(scope(["entity.other.read"], [WS]));
+    expect(JSON.stringify(await diag(readsOther, WS))).not.toContain(
+      "duplicateOf"
+    );
+    const readsFinding = grantOf(scope(["entity.finding.read"], [WS]));
+    expect(JSON.stringify(await diag(readsFinding, WS))).toContain(
+      "duplicateOf"
+    );
+  });
+});
+
 describe("every other diagnose mode stays refused for a fenced key", () => {
   const refused = (input: Parameters<typeof diagnoseRouter>[0]) =>
     runWithGrant(grantOn(WS), () => diagnoseRouter(input));
-  const MESSAGE = /does not support scoped keys/;
+  const MESSAGE = /reads the whole pod/;
   it.each([
     ["whole-pod health", {}],
     ["a class", { type: "proposal" as const }],

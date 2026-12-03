@@ -44,10 +44,8 @@ import {
   notAnAppAgent,
   getRequestGrant,
 } from "@synap/database";
-import {
-  GRANT_DOOR_UNSUPPORTED,
-  isFencedGrant,
-} from "../../access/grant-door-fence.js";
+import { isFencedGrant } from "../../access/grant-door-fence.js";
+import { DIAGNOSE_MODE_REFUSED } from "./fenced-modes.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "../../connectors/external-dispatch-constants.js";
 import { authoredByUser } from "../agent-identity-service.js";
 import type { ProposalRevision } from "@synap/database";
@@ -239,7 +237,7 @@ export async function diagnoseRouter(
     if (input.agentId || input.runId || !input.id) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: GRANT_DOOR_UNSUPPORTED,
+        message: DIAGNOSE_MODE_REFUSED,
       });
     }
     const report = await diagnoseGrantedSpace(userId, input.id, {
