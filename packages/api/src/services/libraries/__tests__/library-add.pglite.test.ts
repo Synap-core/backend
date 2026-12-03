@@ -128,6 +128,7 @@ const NOTE = randomUUID();
 const SPACE = randomUUID();
 const SPACE_SOUNDS = randomUUID();
 const UNINSTALLED = randomUUID();
+const SOUNDS_SILENT = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -187,9 +188,14 @@ const ADD = {
   ],
   scripts: [{ name: "add.py", sha256: "2".repeat(64), source: "print(1)\n" }],
   gotchas: ["Moves the file out of _incoming/."],
+  // The runner sends what it prints back to the pod (synap-cli #135).
+  answer: "json",
 };
 /** The same recipe declared a read: an add never runs it. */
 const ADD_AS_READ = { ...ADD, name: "library-add-read", effect: "read" };
+/** A write that does not send back what it prints: an add can never be confirmed. */
+const { answer: _answer, ...ADD_SILENT_BASE } = ADD;
+const ADD_SILENT = { ...ADD_SILENT_BASE, name: "library-add-silent" };
 
 const add = BUILTIN_VERBS["library.add"]!;
 const status = BUILTIN_VERBS["library.add_status"]!;
@@ -323,7 +329,12 @@ beforeAll(async () => {
   await q(
     `insert into installations (id, user_id, workspace_id, kind, capability_key, machine_user_id, status, manifest, digests, verified_at, health)
      values ($1, $2, null, 'tool', 'soundlib', $3, 'installed', $4::jsonb, '{}'::jsonb, now(), '{"verify":{"ok":true,"exitCode":0}}'::jsonb)`,
-    [INST, PERSON, MAC, JSON.stringify({ recipes: [ADD, ADD_AS_READ] })]
+    [
+      INST,
+      PERSON,
+      MAC,
+      JSON.stringify({ recipes: [ADD, ADD_AS_READ, ADD_SILENT] }),
+    ]
   );
   const seeded = await ensureLibraryRoleProfile();
   expect(seeded.error, seeded.message).toBeUndefined();
@@ -354,6 +365,13 @@ beforeAll(async () => {
     },
     SPACE
   );
+  await library(SOUNDS_SILENT, "Silent sounds", {
+    itemKind: "content-asset",
+    storage: "computer",
+    location: "MacBook-Pro:/data/sfx-silent",
+    engine: "soundlib",
+    addVerb: "library-add-silent",
+  });
   await library(UNINSTALLED, "Tape sounds", {
     storage: "computer",
     location: "MacBook-Pro:/data/tape",
@@ -406,6 +424,8 @@ describe("library.add on a computer library", () => {
       recipe: "library-add",
       capabilityKey: "soundlib",
       libraryAdd: SOUNDS,
+      // The runner reads it: send the printed JSON back.
+      answer: "json",
     });
     expect(job!.spec.effect).toBeUndefined();
     expect(answer).toMatchObject({
@@ -601,6 +621,21 @@ describe("library.add on a computer library", () => {
     ).rejects.toMatchObject(
       refusal("NOT_A_WRITE", "validation", /declares itself a read/)
     );
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("a write recipe that does not send back what it prints is refused, at the run and at filing, before anything is queued", async () => {
+    await expect(
+      add({ library: SOUNDS_SILENT, path: "doors/a.wav" }, ctx)
+    ).rejects.toMatchObject(
+      refusal("NO_JSON_ANSWER", "target_missing", /answer: "json"/)
+    );
+    expect(
+      await libraryAddRefusalAtFiling(
+        { library: SOUNDS_SILENT, path: "doors/a.wav" },
+        ctx as never
+      )
+    ).toMatchObject({ reasonCode: "NO_JSON_ANSWER" });
     expect(await jobs()).toEqual([]);
   });
 

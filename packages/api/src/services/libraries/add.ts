@@ -86,6 +86,7 @@ export type AddRefusalCode =
   | "NO_ENGINE"
   | "BAD_LOCATION"
   | "NOT_A_WRITE"
+  | "NO_JSON_ANSWER"
   | "RECIPE_FAILED"
   | "ENGINE_REFUSED"
   | "NO_ANSWER"
@@ -265,6 +266,13 @@ const defaultPlanCheck: AddPlanCheck = async (req) => {
     return refuse(
       "NOT_A_WRITE",
       `“${req.recipe}” (${req.capabilityKey}) on ${req.computer} declares itself a read (effect: "read"), and an add runs a write recipe only.`
+    );
+  // The add is confirmed only by the row the engine prints: a recipe that
+  // does not send its printed JSON back could never confirm one.
+  if (plan.plan.recipe.answer !== "json")
+    return refuse(
+      "NO_JSON_ANSWER",
+      `“${req.recipe}” (${req.capabilityKey}) on ${req.computer} does not send back what it prints (answer: "json"), so an add through it could never be confirmed. Update the tool so the recipe declares answer: "json".`
     );
   return { ok: true, fingerprint: recipeFingerprint(plan.plan.recipe) };
 };

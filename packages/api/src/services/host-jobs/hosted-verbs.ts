@@ -432,6 +432,8 @@ export async function queueRecipeRun(
         // What the approved recipe declares, for the runner (which may
         // confine a read) and for the read ceiling (`recipeRunRead`).
         ...(recipeEffect(recipe) === "read" ? { effect: "read" } : {}),
+        // The runner sends the printed JSON back only when the recipe says so.
+        ...(recipe.answer === "json" ? { answer: "json" } : {}),
         ...(input.libraryAdd ? { libraryAdd: input.libraryAdd } : {}),
       },
       parameters: values,

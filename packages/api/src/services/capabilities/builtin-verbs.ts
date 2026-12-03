@@ -5004,6 +5004,7 @@ const LIBRARY_ADD_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
   NO_ENGINE: "target_missing",
   BAD_LOCATION: "validation",
   NOT_A_WRITE: "validation",
+  NO_JSON_ANSWER: "target_missing",
   RECIPE_FAILED: "provider",
   ENGINE_REFUSED: "provider",
   NO_ANSWER: "provider",

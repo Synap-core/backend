@@ -122,6 +122,7 @@ const ADD = {
   },
   steps: [{ program: "screenlib", args: ["{location}", "{path}", "{meta}"] }],
   gotchas: ["Moves the file out of _incoming/."],
+  answer: "json",
 };
 
 const parameters = {
