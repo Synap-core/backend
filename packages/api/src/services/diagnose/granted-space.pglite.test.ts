@@ -77,9 +77,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { clearSpaceContractCache } from "./space-contract/space-start-read.js";
+import { clearSpaceContractCache } from "../space-contract/space-start-read.js";
 import { runWithGrant, type KeyGrant } from "@synap/database";
-import { diagnoseRouter } from "./diagnose/index.js";
+import { diagnoseRouter } from "./index.js";
 
 const ALICE = "user-alice";
 const BOB = "user-bob";
