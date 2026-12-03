@@ -42,6 +42,8 @@ export interface RequestWriteContext {
   readonly actingAgentUserId?: string;
   /** D4 — the agent a pod-signed IS delegation names for its turn (`act.sub`). */
   readonly delegatedTurnAgent?: DelegatedTurnAgent;
+  /** The channel a pod-signed IS delegation was signed for (its turn's conversation). */
+  readonly turnChannelId?: string;
   /** A1 — the session id the MCP door derived (guessed, not named). */
   readonly derivedSessionId?: string;
   /** The session the caller NAMED at the door (MCP `sessionId`, Hub `X-Session-Id`). */
@@ -276,6 +278,30 @@ export function runWithDelegatedTurnAgent<T>(
 /** The agent the pod signed for this AI-service turn, if any. */
 export function getDelegatedTurnAgent(): DelegatedTurnAgent | undefined {
   return storage.getStore()?.delegatedTurnAgent;
+}
+
+// ═══ Concern: TURN CONVERSATION ═══════════════════════════════════════════════
+//
+// The channel a pod-signed AI-service delegation was minted for (`channel_id`,
+// `mintIsDelegationToken`): the conversation the turn answers in. A BOUNDED
+// turn's grant names what the AI may read OF THE POD (`entity.*.read`, …),
+// never the conversation it is answering, so the channel grant clause read
+// that conversation as invisible (`Thread not found`, 2 Dec 2026). The read
+// floor admits this ONE channel beside the grant (`grantReadPredicate`,
+// `access/grant-read.ts`); the person's own channel floor still applies.
+// Entered only by `authenticateIsDelegation`, never by an API key's door.
+
+/** Run `fn` with the turn's own channel recorded; none enters no scope. */
+export function runWithTurnChannel<T>(
+  channelId: string | null | undefined,
+  fn: () => T
+): T {
+  return channelId ? runWithPatch({ turnChannelId: channelId }, fn) : fn();
+}
+
+/** The channel this request's AI-service turn was signed for, if any. */
+export function getTurnChannelId(): string | undefined {
+  return storage.getStore()?.turnChannelId;
 }
 
 // ═══ Concern: KEY GRANT (W1) ══════════════════════════════════════════════════

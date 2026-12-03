@@ -176,7 +176,24 @@ export interface SpaceHealthInputs {
   }>;
   /** `settings.healthIgnores` as stored (any shape: it is parsed here). */
   ignores: Read<unknown>;
+  /**
+   * Why the reader's key may not read this space's playbooks whole (its
+   * grant), or absent/null when it may. The playbook rows, and the contract's
+   * own playbook-derived parts (statuses an owner holds, readers of a rule),
+   * are then a PARTIAL picture: every check that rests on them says
+   * `cannot_tell` with this reason, never `ok` and never a count of 0.
+   */
+  playbooksWithheld?: string | null;
 }
+
+/** The checks that rest on the space's playbooks (rows or the contract's reads of them). */
+const PLAYBOOK_DERIVED: ReadonlySet<HealthCheckId> = new Set([
+  "playbook-overlap",
+  "playbook-budget",
+  "rule-without-reader",
+  "status-without-owner",
+  "playbook-undeclared-status",
+]);
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -725,7 +742,15 @@ export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
   const checks: HealthCheck[] = HEALTH_CHECK_IDS.map((id) => {
     let part: Partial_;
     try {
-      part = RUN[id](i);
+      part =
+        i.playbooksWithheld && PLAYBOOK_DERIVED.has(id)
+          ? {
+              status: "cannot_tell",
+              reason: `${i.playbooksWithheld}: not "ok" and not "none"`,
+              notes: [],
+              findings: [],
+            }
+          : RUN[id](i);
     } catch (e) {
       part = {
         status: "unavailable",

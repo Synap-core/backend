@@ -20154,6 +20154,47 @@ export interface ApprovalRunTwin {
 	/** The record's kind (profile slug). */
 	kind: string;
 }
+/** The thing work would be about: an entity the viewer can read. */
+export interface StartWorkSubject {
+	kind: "entity";
+	id: string;
+	/** Its kind (profile slug). */
+	profileSlug: string;
+	/** Its own name; null when it has none. */
+	name: string | null;
+}
+/** The door an agent calls to take an offer (it adds its own `goal`). */
+export interface StartWorkDoor {
+	tool: "synap_start_session";
+	args: {
+		subjectEntityId: string;
+		templateId?: string;
+	};
+}
+export type StartWorkOffer = {
+	kind: "process";
+	/** The playbook's name, as the viewer may read it. */
+	name: string;
+	playbookId: string;
+	/** Why it is offered (the ranker's one line). */
+	reason: string;
+	start: StartWorkDoor;
+	subject: StartWorkSubject;
+} | {
+	kind: "blank";
+	start: StartWorkDoor;
+	subject: StartWorkSubject;
+};
+export type StartWorkOffers = {
+	offers: StartWorkOffer[];
+	status: "ok";
+} | {
+	reason: "not_applied" | "nothing_landed";
+	status: "none";
+} | {
+	error: string;
+	status: "failed";
+};
 /** What "allow today" raised the agent's daily write ceiling to. */
 export interface AllowedToday {
 	ceilingId: string;
@@ -28816,7 +28857,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "swap";
+export type ReadingKind = "backup" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "search" | "swap";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -59623,7 +59664,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 			};
 			meta: object;
-			output: ProposalExecutorResult | {
+			output: {
+				alreadyApproved?: boolean;
+				approvalRun?: ApprovalRunView;
+				created?: number;
+				effect?: ProposalEffect;
+				entitiesSkipped?: MaterializeSkippedTwin[];
+				identities?: Array<IdentityReceipt & {
+					ref: string;
+				}>;
+				identity?: IdentityReceipt;
+				joined?: boolean;
+				linked?: number;
+				offers: StartWorkOffers;
+				primaryId?: string;
+				primaryKind?: ProposalLandedKind | null;
+				primaryRole?: ProposalLandedRole;
+				queued?: true;
+				refusals?: string[];
+				relationsFailed?: MaterializeRelationFailure[];
+				success: boolean;
+			} | {
 				allowedWithoutReview: {
 					failed: string;
 					verb: string;
@@ -59639,6 +59700,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59662,6 +59724,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59682,6 +59745,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -60225,6 +60289,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				success: boolean;
 			};
+		}>;
+		offers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				proposalId: string;
+			};
+			meta: object;
+			output: StartWorkOffers;
 		}>;
 		reject: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

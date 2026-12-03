@@ -149,6 +149,19 @@ export function percentTest(value: number, t: MetricThreshold): SampleTest {
   };
 }
 
+/**
+ * A yes/no reading (search is not ready): every "down" sample counts toward
+ * both lines, and the first "up" sample clears (no band to hover in).
+ */
+export function downTest(down: boolean): SampleTest {
+  return {
+    overWarn: down,
+    overCritical: down,
+    holdsWarn: down,
+    holdsCritical: down,
+  };
+}
+
 /** A disk: its percentage, plus critical whenever under 5 GB is free. */
 export function diskTest(
   usedPct: number,
@@ -227,6 +240,12 @@ export interface PodOwnReadings {
   /** Event-loop delay p99 over the rolling window (ms), from /health. */
   eventLoopP99Ms: number | null;
   backup: { status: BackupHealth; lastSuccessAt: string | null } | null;
+  /**
+   * The search engine's readiness (Typesense /health, `checkSearchReadiness`).
+   * Null = this pod has no search engine to ask, or the read itself threw:
+   * unavailable, never "ready". A failed /health read is `not_ready`.
+   */
+  search: { status: "ready" | "not_ready"; error?: string } | null;
 }
 
 export type ReadingKind =
@@ -241,7 +260,8 @@ export type ReadingKind =
   | "load"
   | "databaseSize"
   | "eventLoop"
-  | "backup";
+  | "backup"
+  | "search";
 
 export type ReadingUnit = "percent" | "bytes" | "ratio" | "ms" | "none";
 
@@ -415,6 +435,19 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
     nowIso
   );
 
+  // ── Search: down for SAMPLES_TO_RAISE ticks in a row (~6 min) raises a
+  // critical alert; `synap heal` has had time to restart it by then (a
+  // readiness healthcheck, 3 min, then its 2-min tick), so an alert means it
+  // did not, or could not (finding 31554d20: two silent days on 1-3 Dec 2026).
+  const searchDown =
+    pod.search === null ? null : pod.search.status === "not_ready" ? 1 : 0;
+  metrics.search = advanceMetric(
+    metrics.search,
+    searchDown,
+    searchDown === null ? null : downTest(searchDown === 1),
+    nowIso
+  );
+
   // ── The readings, each with its mark. ──
   const fresh = hostState === "fresh" ? res : null;
   const readings: ResourceReading[] = [];
@@ -516,6 +549,12 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
     ),
     neutralReading("databaseSize", pod.databaseSizeBytes, "bytes"),
     neutralReading("eventLoop", pod.eventLoopP99Ms, "ms")
+  );
+  readings.push(
+    alertReading("search", "search", metrics.search, searchDown, "none", {
+      status: pod.search?.status ?? null,
+      ...(pod.search?.error ? { error: pod.search.error } : {}),
+    })
   );
   readings.push({
     key: "backup",

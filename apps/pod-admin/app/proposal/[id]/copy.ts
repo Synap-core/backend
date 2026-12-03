@@ -203,6 +203,11 @@ export const en = {
   "live.failed": "It couldn’t be loaded.",
   "live.changed": "What changed",
   "live.previewNote": "The change as it was asked. It reads none of your data.",
+  // Once it applied, one door to start work from it (plan 1fb5ec9a §3.3, D6):
+  // the matching process, else a job about it, opened where work is done.
+  "start.process": "Start: {name}",
+  "start.blank": "Start a job about it",
+  "start.failed": "What you can start from this couldn’t be read.",
   "doc.showLess": "Show less",
   "doc.readWhole": "Read the whole document",
   "doc.truncated":
@@ -413,6 +418,10 @@ export const fr: Catalog<typeof en> = {
   "live.changed": "Ce qui a changé",
   "live.previewNote":
     "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",
+  "start.process": "Démarrer : {name}",
+  "start.blank": "Lancer un travail à ce sujet",
+  "start.failed":
+    "Ce que vous pouvez lancer à partir d’ici n’a pas pu être lu.",
   "doc.showLess": "Afficher moins",
   "doc.readWhole": "Lire tout le document",
   "doc.truncated":

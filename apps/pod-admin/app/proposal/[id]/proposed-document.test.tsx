@@ -138,6 +138,15 @@ vi.mock("../../../lib/trpc", async () => ({
       },
       revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
       // Nothing is applying in the background (`approval-progress`).
+      // What work can start once it applied (`StartWorkExit`): none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
       approvalProgress: {
         useQuery: () => ({
           data: null,

@@ -30,6 +30,7 @@ export const en = {
     "Database connections are running out since {time}",
   "state.postgresConnections.critical":
     "The database is nearly out of connections since {time}",
+  "state.search.critical": "Search is down since {time}",
   "state.readings.stale": "The host stopped reporting its readings at {time}",
   "state.readings.unreadable": "The host’s readings can’t be read",
   "state.other.warning": "A resource is running high since {time}",
@@ -54,6 +55,7 @@ export const en = {
   "reading.databaseSize": "Database size",
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
+  "reading.search": "Search",
 
   "disk.data": "The data disk",
   "disk.docker": "The Docker disk",
@@ -82,6 +84,9 @@ export const en = {
   "detail.backup.stale": "Last backup {when}, older than a day",
   "detail.backup.failed": "The last backup failed",
   "detail.backup.never": "No backup yet",
+  "detail.search.ready": "Answering",
+  "detail.search.notReady":
+    "Not answering. The host restarts it by itself; if it stays down, run synap doctor on the host",
   "detail.readings.fresh": "Last reading {when}",
   "detail.readings.stale": "Last reading {when}",
   "detail.readings.unreadable": "The readings file can’t be read",
@@ -185,6 +190,7 @@ export const fr: Catalog<typeof en> = {
     "Les connexions à la base de données s’épuisent depuis {time}",
   "state.postgresConnections.critical":
     "La base de données n’a presque plus de connexions depuis {time}",
+  "state.search.critical": "La recherche est en panne depuis {time}",
   "state.readings.stale": "L’hôte a cessé d’envoyer ses mesures à {time}",
   "state.readings.unreadable": "Les mesures de l’hôte sont illisibles",
   "state.other.warning": "Une ressource est élevée depuis {time}",
@@ -212,6 +218,7 @@ export const fr: Catalog<typeof en> = {
   "reading.databaseSize": "Taille de la base de données",
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
+  "reading.search": "Recherche",
 
   "disk.data": "Le disque des données",
   "disk.docker": "Le disque Docker",
@@ -241,6 +248,9 @@ export const fr: Catalog<typeof en> = {
   "detail.backup.stale": "Dernière sauvegarde {when}, il y a plus d’un jour",
   "detail.backup.failed": "La dernière sauvegarde a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
+  "detail.search.ready": "Répond",
+  "detail.search.notReady":
+    "Ne répond pas. L’hôte la redémarre de lui-même ; si elle reste en panne, lancez synap doctor sur l’hôte",
   "detail.readings.fresh": "Dernière mesure {when}",
   "detail.readings.stale": "Dernière mesure {when}",
   "detail.readings.unreadable": "Le fichier des mesures est illisible",

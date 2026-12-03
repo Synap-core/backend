@@ -10,6 +10,9 @@ export {
   testConnection,
 } from "./client.js";
 
+// Readiness: one derivation for /health, the resource alerts and the catch-up
+export * from "./readiness.js";
+
 // Collections
 export * from "./collections/index.js";
 

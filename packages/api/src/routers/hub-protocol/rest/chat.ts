@@ -16,7 +16,6 @@ import {
   handleChatStream,
   streamBodySchema,
 } from "../../../services/chat-turns/stream-chat-request.js";
-import { appGrantClaimOf } from "../../../services/app-grant-claim.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { hasScope, type HubHono } from "./_shared.js";
 
@@ -76,8 +75,10 @@ export function registerChatRoutes(app: HubHono): void {
       userId,
       authorizeTarget: ({ workspaceId }) =>
         chatStreamPermitted(grant, workspaceId),
-      // The turn's IS token carries the grant (no grant = the person, as before).
-      appGrant: grant ? appGrantClaimOf(grant) : null,
+      // An app's turn: the app's grant decides only whether it may start the
+      // chat (`authorizeTarget`); the AI then reads under the person's Synap
+      // AI ceiling, never the app's grant (no grant = the person, as before).
+      appTurn: Boolean(grant),
     });
   });
 }

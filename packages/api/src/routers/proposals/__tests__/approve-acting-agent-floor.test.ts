@@ -136,7 +136,13 @@ describe("approve — an agent behind a human userId is an agent principal", () 
         background: true,
       })
     );
-    expect(approved).toEqual({ success: true });
+    // The apply answer passes through whole, plus the start-work offers read
+    // off the stamped row (backend#1531): the stub row still reads `pending`
+    // (apply is stubbed), so the honest answer is `none / not_applied`.
+    expect(approved).toEqual({
+      success: true,
+      offers: { status: "none", reason: "not_applied" },
+    });
   });
 
   it("REFUSES each batchApprove item when ctx carries agentUserId", async () => {

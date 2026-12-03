@@ -146,7 +146,7 @@ describe("/open/document: a text document and Synap's editor", () => {
     expect(out).not.toContain("Editing here comes with");
   });
 
-  it("a bundle with the document cell: the editor is drawn in the reader, never the static body", () => {
+  it("a bundle with the document cell: the editor's page fills the reader, never the static body", () => {
     renderers = {
       bundle: {
         slug: "synap",
@@ -166,11 +166,40 @@ describe("/open/document: a text document and Synap's editor", () => {
     };
     answer = doc("  ", true);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
-    // Even an empty document opens in the reader: the editor writes it.
-    expect(out).toContain('data-reader="document"');
+    // Even an empty document opens in the reader: the editor writes it. Its
+    // frame draws the browser's document page, which fills the window.
+    expect(out).toContain('data-reader="fill"');
     // The cell's code is loading: its skeleton, not the reader's sentence.
     expect(out).not.toContain(READER);
     expect(out).not.toContain("Editing here comes with");
+  });
+
+  it("a bundle with the document cell: the header says the editor's access, never 'edit it in the app'", () => {
+    renderers = {
+      bundle: {
+        slug: "synap",
+        version: "1",
+        setSha256: "s",
+        reactVersion: "19",
+      },
+      defaults: { document: "document" },
+      installed: [
+        {
+          key: "cell:synap:document",
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+      ],
+    };
+    answer = doc("Just a note.", true);
+    const editor = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(editor).toContain("You can edit it here.");
+    expect(editor).not.toContain("Edit it in the Synap app");
+    answer = doc("Just a note.", false);
+    const reader = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(reader).toContain("You can read it here.");
+    expect(reader).not.toContain("You can edit it here.");
   });
 });
 

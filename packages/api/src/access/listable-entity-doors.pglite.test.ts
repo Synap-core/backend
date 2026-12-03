@@ -779,6 +779,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "the capture duplicate door's record scope, re-run for a revised graph (dedup)",
   "services/retrieval/grant-bounded-search-hits.ts":
     "narrows hits a door already passed through withoutUnlistableEntityHits (search.search applies the rule first)",
+  "services/routing/start-work-offers.ts":
+    "the subject of the work an applied request offers: the entities it landed, by id",
   "services/runs/index.ts": "one run's produced records, by id",
   "services/runs/run-record-for-key.ts":
     "a one-shot run's subject, by id: may the key read the run's record",

@@ -42,7 +42,10 @@ import {
   automations,
   ProposalStatus,
   notAnAppAgent,
+  getRequestGrant,
 } from "@synap/database";
+import { isFencedGrant } from "../../access/grant-door-fence.js";
+import { DIAGNOSE_MODE_REFUSED } from "./fenced-modes.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "../../connectors/external-dispatch-constants.js";
 import { authoredByUser } from "../agent-identity-service.js";
 import type { ProposalRevision } from "@synap/database";
@@ -90,6 +93,7 @@ import { readPlaybookSkillReadiness } from "../playbooks/playbook-skill-prefligh
 import { openLink } from "../../utils/deep-links.js";
 import { isFullUuid, resolveObjectKind } from "./resolve-object-kind.js";
 import {
+  diagnoseGrantedSpace,
   diagnoseWorkspaceClass,
   diagnoseWorkspaceObject,
 } from "./workspace.js";
@@ -211,10 +215,41 @@ function parseSince(v: string | undefined): Date | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
 
+/** What a bare id answers when nothing diagnosable is behind it. */
+function absentIdError(id: string): { error: string } {
+  return {
+    error: isFullUuid(id)
+      ? `No diagnosable object found for id ${id}`
+      : `"${id}" is not a full id — pass the complete UUID (the list tools return it verbatim)`,
+  };
+}
+
 export async function diagnoseRouter(
   input: DiagnoseInput
 ): Promise<DiagnoseResult> {
   const { userId } = input;
+
+  // A key the grant FENCES reads one thing here: the health of a space its
+  // grant names. Everything below reads the whole pod on the person's floor,
+  // which no grant bounds, so it is never reached (the door admits the key,
+  // this is where the mode narrows: `DIAGNOSE` in grant-door-fence.ts).
+  if (isFencedGrant(getRequestGrant())) {
+    if (input.agentId || input.runId || !input.id) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: DIAGNOSE_MODE_REFUSED,
+      });
+    }
+    const report = await diagnoseGrantedSpace(userId, input.id, {
+      reader: {
+        userId,
+        agentUserId: input.agentUserId ?? null,
+        isHubProtocol: true,
+      },
+      since: parseSince(input.since),
+    });
+    return report ?? absentIdError(input.id);
+  }
 
   // 1. Explicit agent-quality intent.
   if (input.agentId) {
@@ -238,13 +273,7 @@ export async function diagnoseRouter(
   // 3. Bare id → auto-detect kind, explain state + why.
   if (input.id) {
     const resolved = await resolveObjectKind(input.id, userId);
-    if (!resolved) {
-      return {
-        error: isFullUuid(input.id)
-          ? `No diagnosable object found for id ${input.id}`
-          : `"${input.id}" is not a full id — pass the complete UUID (the list tools return it verbatim)`,
-      };
-    }
+    if (!resolved) return absentIdError(input.id);
     // An agent-user id is really "OBJECT where kind=agent" → the quality view.
     // Use `resolved.id`, not `input.id`: the correlationId fallback in
     // resolveObjectKind resolves a stamped correlationId to the underlying

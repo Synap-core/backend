@@ -69,6 +69,7 @@ const POD: PodOwnReadings = {
   databaseSizeBytes: 2 * GB,
   eventLoopP99Ms: 4,
   backup: { status: "ok", lastSuccessAt: at(-60).toISOString() },
+  search: { status: "ready" },
 };
 
 /** Runs one evaluation per (minute, host file) and returns the last one. */
@@ -366,6 +367,7 @@ describe("stale, unreadable and missing readings", () => {
         databaseSizeBytes: null,
         eventLoopP99Ms: null,
         backup: null,
+        search: null,
       },
     });
     for (const key of [
@@ -373,9 +375,74 @@ describe("stale, unreadable and missing readings", () => {
       "databaseSize",
       "eventLoop",
       "backup",
+      "search",
     ]) {
       expect(reading(ev, key)?.mark, key).toBe("unavailable");
     }
+  });
+});
+
+describe("search readiness (finding 31554d20: Typesense wedged 1-3 Dec 2026)", () => {
+  // One evaluation per pod sample, the host file fresh at each tick: the
+  // search metric advances on the pod's own reading, not on the host file.
+  function runSearch(
+    seq: Array<PodOwnReadings["search"]>,
+    start: ResourceAlertState = emptyAlertState()
+  ) {
+    let state = start;
+    let last: ReturnType<typeof evaluateResources> | null = null;
+    seq.forEach((search, i) => {
+      last = evaluateResources({
+        now: at(i * 2),
+        host: host(hostFile(i * 2)),
+        pod: { ...POD, search },
+        thresholds: DEFAULT_RESOURCE_ALERT_THRESHOLDS,
+        previous: state,
+      });
+      state = last.state;
+    });
+    return last!;
+  }
+  const DOWN = { status: "not_ready", error: "Search is not ready" } as const;
+  const UP = { status: "ready" } as const;
+
+  it("search down for three ticks raises ONE critical alert, then clears on the first ready tick", () => {
+    const two = runSearch([DOWN, DOWN]);
+    expect(two.state.metrics.search.level).toBe("ok");
+    expect(reading(two, "search")?.mark).toBe("ok");
+
+    const three = runSearch([DOWN, DOWN, DOWN]);
+    expect(three.state.metrics.search.level).toBe("critical");
+    expect(three.level).toBe("critical");
+    expect(reading(three, "search")).toMatchObject({
+      kind: "search",
+      mark: "critical",
+      alerting: true,
+      detail: { status: "not_ready", error: "Search is not ready" },
+    });
+    const plan = planNotifications(three.state);
+    expect(plan.raise.map((r) => [r.metric, r.level])).toEqual([
+      ["search", "critical"],
+    ]);
+    // Notified once: the next down tick raises nothing new.
+    const four = runSearch([DOWN], plan.state);
+    expect(planNotifications(four.state).raise).toEqual([]);
+
+    const back = runSearch([UP], plan.state);
+    expect(back.state.metrics.search.level).toBe("ok");
+    expect(planNotifications(back.state).clear).toEqual(["search"]);
+  });
+
+  it("a ready tick in between restarts the count (a restart that worked is not an outage)", () => {
+    const ev = runSearch([DOWN, DOWN, UP, DOWN, DOWN]);
+    expect(ev.state.metrics.search.level).toBe("ok");
+  });
+
+  it("an unavailable reading keeps an open alert open (unknown is not a recovery)", () => {
+    const open = runSearch([DOWN, DOWN, DOWN]);
+    const ev = runSearch([null], open.state);
+    expect(ev.state.metrics.search.level).toBe("critical");
+    expect(reading(ev, "search")?.mark).toBe("unavailable");
   });
 });
 

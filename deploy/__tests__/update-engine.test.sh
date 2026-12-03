@@ -29,6 +29,7 @@
 #               SYNAP_SOURCE_PULL_FIRST=0 → builds (decision ce5fb987); an untracked
 #               file is named and ignored; an unreachable registry is named as such
 #   sourceslow  a build past SYNAP_BUILD_TIMEOUT_SEC is stopped, the update aborted
+#   sourcedisk  a build that leaves under SYNAP_BUILD_MIN_FREE_MB free is stopped
 #   host*       a release whose commit the running host build holds (git ancestry):
 #               the nightly skips it (noop), --release refuses it (a dirty build
 #               too), also when git calls the checkout another user's; a
@@ -75,6 +76,18 @@ manifest() { # <id> <sha> <digest-char> <last-migration> [bundle-asset bundle-sh
 }
 
 mkdir -p "$TMP/bin" "$TMP/rel"
+# ── fake df: the real one, unless FAKE_DF_AVAIL_KB says how much is free ──────
+REAL_DF="$(command -v df)"
+cat > "$TMP/bin/df" <<D
+#!/usr/bin/env bash
+if [ -n "\${FAKE_DF_AVAIL_KB:-}" ]; then
+  echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+  for a in "\$@"; do case "\$a" in -*) ;; *) echo "fakefs 100000000 1 \$FAKE_DF_AVAIL_KB 99% /" ;; esac; done
+  exit 0
+fi
+exec "$REAL_DF" "\$@"
+D
+chmod +x "$TMP/bin/df"
 # ── fake curl: serves $TMP/rel/<path> for https://rel.test/<path> ──────────────
 # Edge probes (…/health through 127.0.0.1): FAKE_EDGE=down → nothing answers,
 # http-only → only :80 answers (a tunnelled pod); default → https answers.
@@ -340,6 +353,7 @@ publish() { # <id> <last-migration> [bundle|bundle-caddy|bundle-same]
 run_update() { # <args...>
   ( cd "$S"; PATH="$TMP/bin:$PATH" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_RELEASE_BASE_URL=https://rel.test \
     SYNAP_HEALTH_INTERVAL=0 SYNAP_UPDATE_HEALTH_TRIES=2 SYNAP_UPDATE_MIN_FREE_MB=1 SYNAP_UPDATE_MIN_FREE_SOURCE_MB=1 SYNAP_ASSUME_YES=1 \
+    SYNAP_BUILD_MIN_FREE_MB="${SYNAP_BUILD_MIN_FREE_MB:-1}" SYNAP_BUILD_DISK_POLL_SEC="${SYNAP_BUILD_DISK_POLL_SEC:-1}" \
     SYNAP_UPDATE_HEALTHY_WAIT=0 SYNAP_UPDATE_HEALTHY_INTERVAL=0 SYNAP_KRATOS_READY_TRIES=2 SYNAP_KRATOS_READY_INTERVAL=0 \
     SYNAP_UPDATE_EDGE_TRIES=2 SYNAP_UPDATE_EDGE_INTERVAL=0 SYNAP_RELEASE_VERIFY="${SYNAP_RELEASE_VERIFY-warn}" \
     SYNAP_UPDATE_NOTIFY_CMD="touch '$S/hook-ran'" bash "$REPO/synap" update "$@" ) >"$S/out" 2>&1 </dev/null
@@ -1007,6 +1021,23 @@ if command -v timeout >/dev/null 2>&1; then
 else
   ok "sourceslow: skipped (no coreutils timeout on this machine; the engine then builds unbounded)"
 fi
+
+# ── 6f. a host build is bounded in DISK (finding 31554d20) ──────────────────
+# 1 Dec 2026: a build that passed the free-space check before it started filled
+# the pod's disk to 0 bytes; search wedged for two days. The build is stopped
+# when the free space drops under SYNAP_BUILD_MIN_FREE_MB, like a failed build.
+setup sourcedisk r1; source_fixture sourcedisk
+started=$SECONDS
+FAKE_BUILD_SLEEP=60 SYNAP_BUILD_TIMEOUT_SEC=25 SYNAP_BUILD_MIN_FREE_MB=2 FAKE_DF_AVAIL_KB=1024 \
+  SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" != 0 ] && [ $((SECONDS - started)) -lt 20 ] \
+  && grep -q "backend image build was stopped: only 1 MB were left" "$S/out" \
+  && ok "sourcedisk: a build that leaves under SYNAP_BUILD_MIN_FREE_MB is stopped at once, and says why" \
+  || { bad "sourcedisk: rc=$rc after $((SECONDS - started)) s"; show; }
+grep -qE "^builder prune -af" "$FAKE/log" && [ "$(cur_id)" = "$R1" ] && cmp -s "$DEPLOY/.env" "$S/env.orig" \
+  && [ "$(last status)" = aborted ] \
+  && ok "sourcedisk: the cache is reset (the space comes back); the release and .env unchanged; recorded aborted" \
+  || bad "sourcedisk: current=$(cur_id) status=$(last status)"
 
 # ── 7. edge=traefik: caddy never touched, every other service comes up ───────
 setup traefik r1; publish "$R2" 0012_new.sql
