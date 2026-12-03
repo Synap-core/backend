@@ -39,7 +39,7 @@ import {
 /**
  * A text value as it is written: line breaks become one space and the ends
  * are trimmed, so a value never starts a new line and no leading spaces or
- * tab make its line code. Absence and the marker check read THIS string.
+ * tab make its line code. Absence is decided on THIS string.
  */
 const plainText = (value: string): string =>
   value.replace(/[\r\n\u0085\u2028\u2029\v\f]+/g, " ").trim();
@@ -50,21 +50,19 @@ const plainText = (value: string): string =>
  * - `\ [ ] { } |` are escaped: a value splits no table cell, makes no
  *   `[text](url)` link, gives a directive no label or attributes, and cannot
  *   cancel an escape with its own backslash;
- * - `&` is escaped where it begins an entity (`&#91;`, `&#x5B;`, `&lbrack;`),
- *   so no entity is decoded into a bracket; `AT&T` and `A & B` stay as is;
  * - `:` is escaped before a letter, a colon or the value's end: a value opens
  *   no `:::`, `::` or `:name` directive (`10:30` and `https://` stay as is);
  * - a first character that would start a block at the start of a line is
  *   escaped: <, a backtick, ~, #, >, +, *, -, =, _, or the `.` / `)` of
  *   `1.` / `1)` before a space or the end.
- * A value that forms `[[` or `]]` is refused instead (`fill`). Not stopped:
- * Markdown inside a line (emphasis, a code span, inline HTML), autolinks
- * (`www.`, an email), a bare uuid a reader links as an object.
+ * Markers are checked on the written line instead (`markerPairs`). Not
+ * stopped: Markdown inside a line (emphasis, a code span, inline HTML, and
+ * so inline HTML a reader drops between brackets: `[<i></i>[run:x|Pay]<i></i>]`),
+ * autolinks (`www.`, an email), a bare uuid a reader links as an object.
  */
 function escapeValue(plain: string): string {
   return plain
     .replace(/[\\[\]{}|]/g, "\\$&")
-    .replace(/&(?=#\d+;|#[xX][\dA-Fa-f]+;|[A-Za-z][A-Za-z\d]*;)/g, "\\&")
     .replace(/:(?=[A-Za-z:]|$)/g, "\\:")
     .replace(/^[<`~#>+*=_-]/, "\\$&")
     .replace(/^(\d+)([.)])(?=\s|$)/, "$1\\$2");
@@ -75,6 +73,29 @@ const isAbsent = (v: unknown): boolean =>
   v === undefined ||
   v === null ||
   (typeof v === "string" && plainText(v) === "");
+
+/**
+ * How many `[[` and `]]` a Markdown parser leaves in `text`: backslash
+ * escapes of ASCII punctuation are removed and the character references for
+ * a bracket (`&#91;` `&#x5B;` `&#93;` `&#x5D;` `&lbrack;` `&lsqb;` `&rbrack;`
+ * `&rsqb;`, any case, leading zeros) decoded, left to right as a parser
+ * does, so `\&#91;` stays text. Code spans are not special: their brackets
+ * count too, which can only refuse more.
+ */
+function markerPairs(text: string): { open: number; close: number } {
+  const read = text.replace(
+    /\\([!-/:-@[-`{-~])|&(?:#0*(?:91|93)|#x0*5[bd]|lbrack|lsqb|rbrack|rsqb);/gi,
+    (m, escaped: string | undefined) =>
+      escaped ?? (/^&(?:#0*91|#x0*5b|lbrack|lsqb);$/i.test(m) ? "[" : "]")
+  );
+  let open = 0;
+  let close = 0;
+  for (let i = 0; i + 1 < read.length; i++) {
+    if (read[i] === "[" && read[i + 1] === "[") open++;
+    if (read[i] === "]" && read[i + 1] === "]") close++;
+  }
+  return { open, close };
+}
 
 const own = (bag: unknown, key: string): unknown =>
   typeof bag === "object" &&
@@ -229,17 +250,17 @@ export function renderDocumentTemplate(
   const refused: DocumentTemplateInvalidValue[] = [];
 
   const fill = (text: string, line: number, scope: Scope): string => {
-    // `raw` is what a reader that parses the Markdown sees; `text` is written.
-    const segments: { raw: string; text: string; path?: string }[] = [];
+    // A segment with a `path` is a supplied value; the rest is the template's.
+    const segments: { text: string; path?: string }[] = [];
     const literal = (s: string): void => {
-      segments.push({ raw: s, text: s });
+      segments.push({ text: s });
     };
     const value = (path: string, v: unknown, type: DocumentValueType): void => {
-      const plain =
-        type === "money" ? money(BigInt(v as number)) : plainText(String(v));
       segments.push({
-        raw: plain,
-        text: type === "money" ? plain : escapeValue(plain),
+        text:
+          type === "money"
+            ? money(BigInt(v as number))
+            : escapeValue(plainText(String(v))),
         path,
       });
     };
@@ -279,20 +300,31 @@ export function renderDocumentTemplate(
     }
     literal(text.slice(last));
 
-    // Fail closed on markers: some readers match `[[kind:id|label]]` on
-    // PARSED text, where the escapes are gone, so a value that forms `[[` or
-    // `]]` on its own or with the characters beside it is refused.
-    const shown = segments.filter((s) => s.raw !== "");
-    shown.forEach((s, i) => {
-      if (s.path === undefined) return;
-      const around =
-        (shown[i - 1]?.raw.slice(-1) ?? "") +
-        s.raw +
-        (shown[i + 1]?.raw.charAt(0) ?? "");
-      if (/\[\[|\]\]/.test(around) && !refused.some((r) => r.path === s.path))
-        refused.push({ path: s.path, expected: "marker-free" });
-    });
-    return shown.map((s) => s.text).join("");
+    // Fail closed on markers, checked on the OUTPUT: the written line may
+    // hold no more `[[` or `]]` (as a parser reads them) than the template's
+    // own text, each field standing as a neutral character. The first value
+    // without which the count drops is named.
+    const join = (blank?: number): string =>
+      segments
+        .map((s, i) =>
+          i === blank || (blank === -1 && s.path) ? "\u0000" : s.text
+        )
+        .join("");
+    const written = join();
+    const allowed = markerPairs(join(-1));
+    const full = markerPairs(written);
+    if (full.open > allowed.open || full.close > allowed.close) {
+      const index = segments.findIndex((s, i) => {
+        if (s.path === undefined) return false;
+        const n = markerPairs(join(i));
+        return n.open < full.open || n.close < full.close;
+      });
+      const path =
+        segments[index]?.path ?? segments.find((s) => s.path)?.path ?? "";
+      if (!refused.some((r) => r.path === path))
+        refused.push({ path, expected: "marker-free" });
+    }
+    return written;
   };
 
   const holds = (c: DocumentTemplateCondition, line: number): boolean => {

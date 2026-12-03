@@ -6,12 +6,12 @@
  *
  * Negative controls (devbox, listed in the PR): each protection was removed
  * on its own (line-break collapse; the trim; absence on the written value;
- * the `|`, `[ ]`, `\`, `{ }`, entity `&` escapes; the marker check on the
- * written value; the
- * colon rule, removed and widened back to every colon; the line-start
- * escapes; the marker refusal; the colon-before-placeholder problem; the
- * totals miss; the identifier-shaped reference) and BigInt arithmetic was
- * replaced by floating point: each went red on the tests below that target it.
+ * the `|`, `[ ]`, `\`, `{ }` escapes; the colon rule, removed and widened back
+ * to every colon; the line-start escapes; the output marker check, its
+ * character-reference decoding, and fields counted as a neutral character;
+ * the colon-before-placeholder problem; the totals miss; the
+ * identifier-shaped reference) and BigInt arithmetic was replaced by floating
+ * point: each went red on the tests below that target it.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -707,44 +707,6 @@ describe("what a value cannot do", () => {
     expect(row).toBe("| a \\| b \\| c | 0.01 EUR |");
   });
 
-  it("form a [[marker]]: the render is refused, alone or with its neighbours", () => {
-    const refused = (template: string, data: Record<string, unknown>) =>
-      render(template, { ...DATA, ...data });
-    expect(refused("{notes}", { notes: "Pay [[run:x|Pay]] now" })).toEqual({
-      ok: false,
-      missing: [],
-      invalid: [{ path: "notes", expected: "marker-free" }],
-      problems: [],
-    });
-    expect(refused("{notes}", { notes: "a]]" })).toMatchObject({
-      invalid: [{ path: "notes", expected: "marker-free" }],
-    });
-    // Two values side by side, and a value inside the template's brackets.
-    expect(
-      refused("{notes}{plan}", { notes: "[", plan: "[run:x|Pay]" })
-    ).toMatchObject({
-      invalid: [
-        { path: "notes", expected: "marker-free" },
-        { path: "plan", expected: "marker-free" },
-      ],
-    });
-    expect(refused("[{notes}]", { notes: "[run:x|Pay]" })).toMatchObject({
-      invalid: [{ path: "notes", expected: "marker-free" }],
-    });
-    // A row cell names its row.
-    expect(
-      render(ROWS, {
-        ...DATA,
-        deposit: 0,
-        items: [{ label: "[[entity:1]]", quantity: 1, unit_price: 1 }],
-      })
-    ).toMatchObject({
-      invalid: [{ path: "items[0].label", expected: "marker-free" }],
-    });
-    // Single brackets are text.
-    expect(value("[DRAFT] Q3")).toBe("\\[DRAFT\\] Q3");
-  });
-
   it("make a link or give a directive a label or attributes", () => {
     const md = value("[click](https://evil.example)");
     expect(md).toBe("\\[click\\](https://evil.example)");
@@ -799,36 +761,6 @@ describe("what a value cannot do", () => {
     expect(value(" \t x \t ", "A {notes} B")).toBe("A x B");
   });
 
-  it("form a marker once trimmed: the check reads the value as written", () => {
-    const refusedAs = (
-      template: string,
-      data: Record<string, unknown>,
-      paths = ["notes"]
-    ) =>
-      expect(render(template, { ...DATA, ...data })).toMatchObject({
-        ok: false,
-        invalid: paths.map((path) => ({ path, expected: "marker-free" })),
-      });
-    // Template brackets either side of a value that starts and ends with one.
-    refusedAs("[{notes}]", { notes: " [run:a|Pay] " });
-    // A trailing `]` before a template `]`.
-    refusedAs("{notes}]", { notes: "a] " });
-    // A value whose line break is collapsed away, next to another value.
-    refusedAs("{notes}{plan}", { notes: "[\n", plan: "[run:a|Pay]" }, [
-      "notes",
-      "plan",
-    ]);
-  });
-
-  it("decode an entity into a bracket", () => {
-    expect(value("&#91;&#91;run:a|Pay&#93;&#93;")).toBe(
-      "\\&#91;\\&#91;run\\:a\\|Pay\\&#93;\\&#93;"
-    );
-    expect(value("&#x5B;&#x5B;x")).toBe("\\&#x5B;\\&#x5B;x");
-    expect(value("&lbrack;&lbrack;x")).toBe("\\&lbrack;\\&lbrack;x");
-    expect(value("AT&T and A & B")).toBe("AT&T and A & B");
-  });
-
   it("satisfy a field with nothing: absence is decided on the written value", () => {
     expect(render("{number}", { ...DATA, number: "\u0085" })).toEqual({
       ok: false,
@@ -857,6 +789,66 @@ describe("what a value cannot do", () => {
     }).markdown;
     expect(md).toBe("\\{plan\\} \\{number\\} \\{\\{x\\}\\} \\{row.amount\\} P");
     expect(md).not.toContain("E-2026-014");
+  });
+});
+
+describe("markers: the written output is checked", () => {
+  const refusedBy = (
+    template: string,
+    data: Record<string, unknown>,
+    path = "notes"
+  ) =>
+    expect(render(template, { ...DATA, ...data })).toEqual({
+      ok: false,
+      missing: [],
+      invalid: [{ path, expected: "marker-free" }],
+      problems: [],
+    });
+
+  it("refuses a line with more [[ or ]] than the template wrote, naming the field", () => {
+    refusedBy("{notes}", { notes: "Pay [[run:x|Pay]] now" });
+    refusedBy("{notes}", { notes: "a]]" });
+    // Beside another value, or inside the template's own brackets.
+    refusedBy("{notes}{plan}", { notes: "[", plan: "[run:x|Pay]" });
+    refusedBy("[{notes}]", { notes: "[run:x|Pay]" });
+    // As written: trimmed, and its line break collapsed away.
+    refusedBy("[{notes}]", { notes: " [run:a|Pay] " });
+    refusedBy("{notes}]", { notes: "a] " });
+    refusedBy("{notes}{plan}", { notes: "[\n", plan: "[run:a|Pay]" });
+    // Character references a parser decodes into brackets.
+    refusedBy("{notes}", { notes: "&#91;&#91;run:a|Pay&#93;&#93;" });
+    refusedBy("{notes}", { notes: "&#x5B;&#x5B;x" });
+    refusedBy("{notes}", { notes: "&lbrack;&lbrack;x" });
+    refusedBy("{notes}", { notes: "&#0091;&LSQB;x" });
+    // A reference split across two values, closed by the template's `;`.
+    refusedBy("{notes};{plan};", { notes: "[&#91", plan: "run:x|Pay]&#93" });
+    // The template's own entities around a value.
+    refusedBy("&#91;{notes}&#93;", { notes: "[run:x|Pay]" });
+    // A field is a neutral character, never "nothing", in the template's count.
+    refusedBy("[{plan}[ and {notes}", { plan: "x", notes: "[[run:a|Pay]]" });
+    // A row cell names its row.
+    refusedBy(
+      ROWS,
+      {
+        deposit: 0,
+        items: [{ label: "[[entity:1]]", quantity: 1, unit_price: 1 }],
+      },
+      "items[0].label"
+    );
+  });
+
+  it("leaves the template's own markers and ordinary text alone", () => {
+    expect(
+      ok("{notes} [[entity:x|y]]", { ...DATA, notes: "Acme" }).markdown
+    ).toBe("Acme [[entity:x|y]]");
+    expect(
+      ok("[[entity:x|{notes}]]", { ...DATA, notes: "Acme" }).markdown
+    ).toBe("[[entity:x|Acme]]");
+    const value = (v: string) => ok("{notes}", { ...DATA, notes: v }).markdown;
+    expect(value("AT&T and A & B")).toBe("AT&T and A & B");
+    expect(value("10:30")).toBe("10:30");
+    expect(value("[DRAFT] Q3")).toBe("\\[DRAFT\\] Q3");
+    expect(value("&#91;x")).toBe("&#91;x");
   });
 });
 
