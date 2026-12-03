@@ -3,7 +3,9 @@
 /**
  * The Display page's frame (`display/layout.tsx`): ONE header, the "Needs
  * attention" strip (only when something needs it), then the tab strip, each
- * tab its own route (`display-tabs.ts`), then the tab's page. The look is
+ * tab its own route (`display-tabs.ts`; a tab with parts lands on its first),
+ * then the place's page, whose toolbar row ends with the part switch and the
+ * gallery / list switch (`display-toolbar.tsx`). The look is
  * the console's: `PageHeader`, the underlined tabs of `UrlTabs`, a
  * `SectionCard` of `ResourceRow`s.
  */
@@ -22,6 +24,7 @@ import {
   DISPLAY_TABS,
   activeDisplayTab,
   displayTabHref,
+  displayTabLanding,
   type DisplayTabKey,
 } from "./display-tabs";
 import { useDisplayAttention } from "./use-display-attention";
@@ -83,7 +86,7 @@ export function DisplayTabNav({ active }: { active: DisplayTabKey | null }) {
         return (
           <Link
             key={tab.key}
-            href={displayTabHref(tab.key)}
+            href={displayTabLanding(tab.key)}
             aria-current={selected ? "page" : undefined}
             className={[
               "relative flex h-10 shrink-0 items-center px-1 text-[12.5px] font-medium",

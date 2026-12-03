@@ -50,7 +50,11 @@ import {
   ListSearch,
   useDebouncedQuery,
 } from "../../../components/list-search-box";
+import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
+import { StatusPill } from "../../../components/status-pill";
+import { DisplayToolbarEnd } from "../../_lib/display-toolbar";
+import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./copy";
 import { useUndrawnViews } from "./use-views-attention";
 import {
@@ -80,6 +84,7 @@ export function ViewsTab() {
   const [offset, setOffset] = useState(0);
   const [renaming, setRenaming] = useState<AdminViewRow | null>(null);
   const [deleting, setDeleting] = useState<AdminViewRow | null>(null);
+  const { layout } = useDisplayLayout();
 
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
@@ -251,6 +256,7 @@ export function ViewsTab() {
             )}
           </>
         }
+        tabs={<DisplayToolbarEnd />}
       />
 
       <ListCard
@@ -272,20 +278,37 @@ export function ViewsTab() {
           onOffsetChange: setOffset,
         }}
       >
-        <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
-          {rows.map((row) => (
-            <ViewRowView
-              key={row.id}
-              row={row}
-              drawn={parsed ? drawsViewHere(parsed, row) : null}
-              onRename={() => {
-                rename.reset();
-                setRenaming(row);
-              }}
-              onDelete={() => setDeleting(row)}
-            />
-          ))}
-        </div>
+        {layout === "gallery" ? (
+          <div className={GALLERY_GRID}>
+            {rows.map((row) => (
+              <ViewCard
+                key={row.id}
+                row={row}
+                drawn={parsed ? drawsViewHere(parsed, row) : null}
+                onRename={() => {
+                  rename.reset();
+                  setRenaming(row);
+                }}
+                onDelete={() => setDeleting(row)}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+            {rows.map((row) => (
+              <ViewRowView
+                key={row.id}
+                row={row}
+                drawn={parsed ? drawsViewHere(parsed, row) : null}
+                onRename={() => {
+                  rename.reset();
+                  setRenaming(row);
+                }}
+                onDelete={() => setDeleting(row)}
+              />
+            ))}
+          </div>
+        )}
       </ListCard>
 
       {renaming && (
@@ -321,6 +344,102 @@ function viewName(row: AdminViewRow, untitled: string): string {
   return row.name?.trim() || untitled;
 }
 
+function viewWhere(row: AdminViewRow, podWide: string): string | null {
+  return row.workspaceName ?? (row.workspaceId ? null : podWide);
+}
+
+function ViewMark({ drawn }: { drawn: boolean | null }) {
+  const t = useT(CATALOGS);
+  if (drawn === null) return null;
+  return drawn ? (
+    <StatusPill kind="healthy" label={t("mark.drawn")} />
+  ) : (
+    <StatusPill kind="unknown" label={t("mark.app")} />
+  );
+}
+
+/** A view in the gallery: its identity card, one door to its page. */
+function ViewCard({
+  row,
+  drawn,
+  onRename,
+  onDelete,
+}: {
+  row: AdminViewRow;
+  drawn: boolean | null;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const name = viewName(row, t("row.untitled"));
+  return (
+    <div data-row-id={row.id} className="contents">
+      <GalleryCard
+        href={openIn({ kind: "object", objectKind: "view", id: row.id }).href}
+        Icon={ViewIcon}
+        title={name}
+        chip={humanizeToken(row.type)}
+        description={[
+          viewWhere(row, t("row.podWide")),
+          t("row.changed", { when: formatRelative(row.updatedAt) }),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        foot={<ViewMark drawn={drawn} />}
+        actions={
+          <ViewMenu name={name} onRename={onRename} onDelete={onDelete} />
+        }
+      />
+    </div>
+  );
+}
+
+/** Rename and Delete, behind the row's or the card's ⋯. */
+function ViewMenu({
+  name,
+  onRename,
+  onDelete,
+}: {
+  name: string;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <Dropdown>
+      <DropdownTrigger>
+        <Button
+          isIconOnly
+          size="sm"
+          variant="light"
+          radius="full"
+          aria-label={t("action.more", { name })}
+          className="text-foreground/55"
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
+        </Button>
+      </DropdownTrigger>
+      <DropdownMenu aria-label={t("action.more", { name })}>
+        <DropdownItem
+          key="rename"
+          startContent={<Pencil className="h-3.5 w-3.5" />}
+          onPress={onRename}
+        >
+          {t("action.rename")}
+        </DropdownItem>
+        <DropdownItem
+          key="delete"
+          color="danger"
+          startContent={<Trash2 className="h-3.5 w-3.5" />}
+          onPress={onDelete}
+        >
+          {t("action.delete")}
+        </DropdownItem>
+      </DropdownMenu>
+    </Dropdown>
+  );
+}
+
 function ViewRowView({
   row,
   drawn,
@@ -343,7 +462,7 @@ function ViewRowView({
         primary={name}
         secondary={[
           humanizeToken(row.type),
-          row.workspaceName ?? (row.workspaceId ? null : t("row.podWide")),
+          viewWhere(row, t("row.podWide")),
           t("row.changed", { when: formatRelative(row.updatedAt) }),
         ]
           .filter(Boolean)
@@ -369,37 +488,7 @@ function ViewRowView({
             >
               {t("action.open")}
             </Button>
-            <Dropdown>
-              <DropdownTrigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  radius="full"
-                  aria-label={t("action.more", { name })}
-                  className="text-foreground/55"
-                >
-                  <MoreHorizontal className="h-3.5 w-3.5" />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu aria-label={t("action.more", { name })}>
-                <DropdownItem
-                  key="rename"
-                  startContent={<Pencil className="h-3.5 w-3.5" />}
-                  onPress={onRename}
-                >
-                  {t("action.rename")}
-                </DropdownItem>
-                <DropdownItem
-                  key="delete"
-                  color="danger"
-                  startContent={<Trash2 className="h-3.5 w-3.5" />}
-                  onPress={onDelete}
-                >
-                  {t("action.delete")}
-                </DropdownItem>
-              </DropdownMenu>
-            </Dropdown>
+            <ViewMenu name={name} onRename={onRename} onDelete={onDelete} />
           </div>
         }
       />

@@ -44,10 +44,12 @@ export interface PageRowWords {
 export function pageSecondary(
   row: AdminPageRow,
   when: string,
-  words: PageRowWords
+  words: PageRowWords,
+  /** A gallery card names the type in its chip, so its line leaves it out. */
+  { withType = true }: { withType?: boolean } = {}
 ): string {
   return [
-    row.type === "html" ? words.html : words.document,
+    withType ? (row.type === "html" ? words.html : words.document) : null,
     row.workspaceName ?? (row.workspaceId ? null : words.podWide),
     row.attachedCount > 0
       ? words.attachedTo(row.attachedCount)

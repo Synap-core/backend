@@ -39,7 +39,12 @@ import { FilterChip } from "../../../components/filter-chip";
 import { ListCard, ListToolbar } from "../../../components/list-page";
 import { FormModal } from "../../../components/form-modal";
 import { ListSearch } from "../../../components/list-search-box";
+import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
+import { StatusPill, type StatusKind } from "../../../components/status-pill";
+import { objectPage } from "../../../../_lib/object/content/markdown-model";
+import { DisplayToolbarEnd } from "../display-toolbar";
+import { useDisplayLayout } from "../use-display-layout";
 import { SegmentedChoice } from "../../../components/segmented-choice";
 import { kindLooksT } from "./copy";
 import {
@@ -57,6 +62,7 @@ import {
   type LookPart,
   type LookScope,
   type LookSource,
+  type PartLook,
 } from "./kind-looks-model";
 
 /** Rows shown before "Show all". */
@@ -80,6 +86,7 @@ export function KindLooksTab() {
     source: LookSource;
   } | null>(null);
   const [states, setStates] = useState<Record<string, RowState>>({});
+  const { layout } = useDisplayLayout();
   const lens = space === ALL_SPACES ? null : space;
 
   const profiles = trpc.profiles.list.useQuery(undefined, {
@@ -271,6 +278,7 @@ export function KindLooksTab() {
             />
           </>
         }
+        tabs={<DisplayToolbarEnd />}
       />
       <ListCard
         title={t("list.title")}
@@ -318,18 +326,35 @@ export function KindLooksTab() {
           </>
         }
       >
-        <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
-          {shown.map((row) => (
-            <KindLookRowView
-              key={row.slug}
-              row={row}
-              state={states[row.slug]}
-              chosenLabel={row.chosenBy ? chosenLabel(row.chosenBy) : null}
-              onChange={() => setChanging(row)}
-              onReset={(part, source) => setResetting({ row, part, source })}
-            />
-          ))}
-        </div>
+        {layout === "gallery" ? (
+          <div className={GALLERY_GRID}>
+            {shown.map((row) => (
+              <KindLookRowView
+                key={row.slug}
+                as="card"
+                row={row}
+                state={states[row.slug]}
+                chosenLabel={row.chosenBy ? chosenLabel(row.chosenBy) : null}
+                onChange={() => setChanging(row)}
+                onReset={(part, source) => setResetting({ row, part, source })}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+            {shown.map((row) => (
+              <KindLookRowView
+                key={row.slug}
+                as="row"
+                row={row}
+                state={states[row.slug]}
+                chosenLabel={row.chosenBy ? chosenLabel(row.chosenBy) : null}
+                onChange={() => setChanging(row)}
+                onReset={(part, source) => setResetting({ row, part, source })}
+              />
+            ))}
+          </div>
+        )}
       </ListCard>
 
       {changing && (
@@ -385,13 +410,44 @@ export function KindLooksTab() {
   );
 }
 
+/**
+ * A kind's look in words: "Card: … · Detail: …", each part a door to the
+ * cell that draws it (its own page) when a cell does.
+ */
+function LookParts({ look }: { look: { card: PartLook; detail: PartLook } }) {
+  const t = kindLooksT();
+  const part = (key: "row.card" | "row.detail", p: PartLook) => {
+    const words = t(key, { name: p.name });
+    const href = p.cellKey ? objectPage("cell", p.cellKey) : null;
+    return href ? (
+      <Link
+        href={href}
+        prefetch={false}
+        className="relative z-10 rounded-sm underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        {words}
+      </Link>
+    ) : (
+      words
+    );
+  };
+  return (
+    <>
+      {part("row.card", look.card)} · {part("row.detail", look.detail)}
+    </>
+  );
+}
+
 function KindLookRowView({
+  as,
   row,
   state,
   chosenLabel,
   onChange,
   onReset,
 }: {
+  /** A row of the list, or a card of the gallery: the same parts. */
+  as: "row" | "card";
   row: KindLookRow;
   state: RowState | undefined;
   chosenLabel: string | null;
@@ -402,11 +458,13 @@ function KindLookRowView({
   const Icon = kindIcon(row.slug);
   const look = row.look;
   const secondary =
-    look === null
-      ? t("row.loading")
-      : look === "failed"
-        ? t("row.failed")
-        : t("row.parts", { card: look.card.name, detail: look.detail.name });
+    look === null ? (
+      t("row.loading")
+    ) : look === "failed" ? (
+      t("row.failed")
+    ) : (
+      <LookParts look={look} />
+    );
   // Reset is offered only where something was chosen (a scope answered).
   const resets =
     look && look !== "failed"
@@ -416,74 +474,86 @@ function KindLookRowView({
         })
       : [];
   const proposed = state?.kind === "proposed" ? state : null;
+  const status: { kind: StatusKind; label: string } | undefined = proposed
+    ? { kind: "stale", label: t("state.sentForReview") }
+    : look === "failed"
+      ? { kind: "down", label: t("row.failed") }
+      : chosenLabel && row.chosenBy !== "builtIn"
+        ? { kind: "unknown", label: chosenLabel }
+        : undefined;
+  const actions = (
+    <span className="flex items-center gap-1">
+      {proposed ? (
+        <Button
+          as={Link}
+          href={
+            proposed.proposalId
+              ? navHref("review", { focus: proposed.proposalId })
+              : navHref("review")
+          }
+          size="sm"
+          variant="light"
+          radius="md"
+        >
+          {t("action.openRequest")}
+        </Button>
+      ) : (
+        look !== "failed" && (
+          <Button size="sm" variant="flat" radius="md" onPress={onChange}>
+            {t("action.change")}
+          </Button>
+        )
+      )}
+      {resets.length > 0 && !proposed && (
+        <Dropdown placement="bottom-end">
+          <DropdownTrigger>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={t("action.more", { name: row.name })}
+              className="h-6 w-6 min-w-6 text-foreground/55"
+            >
+              <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
+            </Button>
+          </DropdownTrigger>
+          <DropdownMenu aria-label={t("action.more", { name: row.name })}>
+            {resets.map(({ part, source }) => (
+              <DropdownItem key={part} onPress={() => onReset(part, source)}>
+                {part === "card"
+                  ? t("action.resetCard")
+                  : t("action.resetDetail")}
+              </DropdownItem>
+            ))}
+          </DropdownMenu>
+        </Dropdown>
+      )}
+    </span>
+  );
+  if (as === "card") {
+    return (
+      <GalleryCard
+        Icon={Icon}
+        title={row.name}
+        description={secondary}
+        foot={
+          status ? (
+            <StatusPill kind={status.kind} label={status.label} />
+          ) : undefined
+        }
+        actions={actions}
+      />
+    );
+  }
   return (
     <ResourceRow
       Icon={Icon}
       primary={row.name}
       secondary={secondary}
-      status={
-        proposed
-          ? { kind: "stale", label: t("state.sentForReview") }
-          : look === "failed"
-            ? { kind: "down", label: t("row.failed") }
-            : chosenLabel && row.chosenBy !== "builtIn"
-              ? { kind: "unknown", label: chosenLabel }
-              : undefined
-      }
+      status={status}
       wrap
-      actions={
-        <span className="flex items-center gap-1">
-          {proposed ? (
-            <Button
-              as={Link}
-              href={
-                proposed.proposalId
-                  ? navHref("review", { focus: proposed.proposalId })
-                  : navHref("review")
-              }
-              size="sm"
-              variant="light"
-              radius="md"
-            >
-              {t("action.openRequest")}
-            </Button>
-          ) : (
-            look !== "failed" && (
-              <Button size="sm" variant="flat" radius="md" onPress={onChange}>
-                {t("action.change")}
-              </Button>
-            )
-          )}
-          {resets.length > 0 && !proposed && (
-            <Dropdown placement="bottom-end">
-              <DropdownTrigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  radius="full"
-                  aria-label={t("action.more", { name: row.name })}
-                  className="h-6 w-6 min-w-6 text-foreground/55"
-                >
-                  <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu aria-label={t("action.more", { name: row.name })}>
-                {resets.map(({ part, source }) => (
-                  <DropdownItem
-                    key={part}
-                    onPress={() => onReset(part, source)}
-                  >
-                    {part === "card"
-                      ? t("action.resetCard")
-                      : t("action.resetDetail")}
-                  </DropdownItem>
-                ))}
-              </DropdownMenu>
-            </Dropdown>
-          )}
-        </span>
-      }
+      actions={actions}
     />
   );
 }
