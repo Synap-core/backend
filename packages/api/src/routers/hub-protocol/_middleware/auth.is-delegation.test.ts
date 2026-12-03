@@ -444,7 +444,7 @@ describe("IS delegation naming the operator's Synap AI (act.sub)", () => {
     expect(resolveCeiling).toHaveBeenCalledWith(OPERATOR, "synap-ai-agent");
   });
 
-  it("(b) an app's claim narrows the ceiling: a permission the ceiling has but the app does not is refused", async () => {
+  it("(b) an app's claim never narrows the ceiling (founder, 2 Dec 2026): a door the ceiling covers is read even when the app grant lacks it", async () => {
     resolveCeiling.mockResolvedValue(
       ceilingOf(["messaging.read", "entity.read"])
     );
@@ -455,15 +455,23 @@ describe("IS delegation naming the operator's Synap AI (act.sub)", () => {
     const r = await callAt("GET", "/api/hub/messaging/accounts", {
       authorization: `Bearer ${onlyEntities}`,
     });
-    expect(r.status).toBe(403);
-    const both = delegation({
-      agentUserId: "synap-ai-agent",
-      appGrant: appGrantOf(["messaging.read"]),
-    });
-    const ok = await callAt("GET", "/api/hub/messaging/accounts", {
-      authorization: `Bearer ${both}`,
-    });
-    expect(ok.status).not.toBe(403);
+    expect(r.status).not.toBe(403);
+    expect(r.body.fullGrant).not.toBe(true);
+  });
+
+  it("(b2) an app's turn as the person's Synap AI (ceiling_required, no app grant) reads under the ceiling", async () => {
+    resolveCeiling.mockResolvedValue(ceilingOf(["entity.read"]));
+    const headers = {
+      authorization: `Bearer ${delegation({ agentUserId: "synap-ai-agent", ceilingRequired: true })}`,
+    };
+    const inside = await callAt("GET", "/api/hub/entities", headers);
+    expect(inside.status).not.toBe(403);
+    expect(inside.body.fullGrant).not.toBe(true);
+    // A door the ceiling does not cover is refused at the fence (a list door
+    // passes the fence and is narrowed by its floor, so it cannot show this).
+    const outside = await callAt("GET", "/api/hub/messaging/accounts", headers);
+    expect(outside.status).toBe(403);
+    expect(outside.body).toMatchObject({ code: "GRANT_DOOR_UNSUPPORTED" });
   });
 
   it("(c) an app's claim cannot WIDEN the ceiling: an app that holds messaging.read over a ceiling without it gets nothing", async () => {
@@ -502,6 +510,38 @@ describe("IS delegation naming the operator's Synap AI (act.sub)", () => {
       });
       expect(r.status, path).toBe(401);
     }
+  });
+
+  it("(d3) an app's turn that requires the ceiling is refused with none, with no Synap AI, or with no agent: never the full grant", async () => {
+    for (const [status, agentUserId] of [
+      ["none", "synap-ai-agent"],
+      ["not-applicable", "another-agent"],
+      ["not-applicable", null],
+    ] as const) {
+      resolveCeiling.mockResolvedValue({ status });
+      const r = await callAt("GET", "/api/hub/anything-unlisted", {
+        authorization: `Bearer ${delegation({ agentUserId, ceilingRequired: true })}`,
+      });
+      expect(r.status, `${status} ${agentUserId}`).toBe(401);
+      expect(r.body.fullGrant).not.toBe(true);
+    }
+  });
+
+  it("(d4) a refresh keeps the ceiling requirement (a refresh never drops it to the full grant)", async () => {
+    const { refreshIsDelegationToken, verifyIsDelegationToken } =
+      await import("@synap/database");
+    const token = delegation({
+      agentUserId: "synap-ai-agent",
+      ceilingRequired: true,
+    });
+    const { token: next } = await refreshIsDelegationToken(token, {
+      isKnownAudience: (a) => a === IS,
+    });
+    const verified = await verifyIsDelegationToken(next, {
+      isKnownAudience: (a) => a === IS,
+    });
+    expect(verified.ceilingRequired).toBe(true);
+    expect(verified.appGrant).toBeNull();
   });
 
   it("(e) a paused Synap AI is refused (401), not widened to the full grant", async () => {

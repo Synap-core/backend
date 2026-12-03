@@ -15,6 +15,13 @@
 import { sql, type SQL } from "drizzle-orm";
 import { getRequestGrant, isFullAccessGrant } from "./request-write-context.js";
 
+/**
+ * The turn's own channel (`getTurnChannelId`), re-exported here so the API's
+ * grant clause reads it through this subpath, as it does the hook: a test that
+ * mocks the `@synap/database` barrel still gets the real reader.
+ */
+export { getTurnChannelId } from "./request-write-context.js";
+
 type Provider = (table: object) => SQL | undefined;
 let provider: Provider | null = null;
 

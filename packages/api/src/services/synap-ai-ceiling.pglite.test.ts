@@ -3,7 +3,7 @@
  * agent is Synap AI; its ceiling is the live grants on its pod-held key (service / instance "synap-ai"), as the Keys page
  * writes them (no client id); revoked or expired grants, other keys, revoked or expired keys, another principal are not in
  * it; a paused agent is refused; nothing configured is `none`. `ensureSynapAiKey` makes the key once; `synapAiGate` is the
- * door's question. `narrowedByApp` is the exact meet, never wider.
+ * door's question.
  *
  * ENGINE: PGlite; the tables are created from their drizzle definitions (enums as text, constraints dropped).
  */
@@ -62,7 +62,6 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { apiKeys, grants, users } from "@synap/database/schema";
 import {
   ensureSynapAiKey,
-  narrowedByApp,
   resolveSynapAiCeiling,
   SYNAP_AI_CLIENT_ID,
   SYNAP_AI_KEY_INSTANCE,
@@ -99,7 +98,6 @@ const SYNAP_AI = randomUUID(); // OPERATOR's personal agent
 const PERSONA = randomUUID(); // an agent of OPERATOR that is not the personal one
 const STRANGERS_AI = randomUUID(); // a personal agent of someone else
 const WS_A = randomUUID();
-const WS_B = randomUUID();
 
 const q = (sql: string, params: unknown[] = []) =>
   holder.client!.query(sql, params);
@@ -569,82 +567,5 @@ describe("synapAiStatus: where the person's Synap AI stands (synapAi.status)", (
       agentUserId: STRANGERS_AI,
       grants: [],
     });
-  });
-});
-
-describe("narrowedByApp", () => {
-  const ceiling = {
-    scopes: [
-      {
-        permissions: ["entity.read", "document.read"],
-        workspaceIds: [WS_A, WS_B],
-        projectIds: null,
-        entityIds: null,
-      },
-    ],
-    clientId: SYNAP_AI_CLIENT_ID,
-  };
-
-  it("no app: the ceiling itself", () => {
-    expect(narrowedByApp(ceiling, null)).toBe(ceiling);
-  });
-
-  it("an app narrows: the meet, never wider than either, and the app is the client", () => {
-    const app = {
-      scopes: [
-        {
-          permissions: ["entity.read", "playbook.run"],
-          workspaceIds: [WS_A],
-          projectIds: null,
-          entityIds: null,
-        },
-      ],
-      clientId: "app_chat",
-    };
-    const g = narrowedByApp(ceiling, app);
-    expect(g.clientId).toBe("app_chat");
-    expect(g.scopes).toEqual([
-      {
-        permissions: ["entity.read"],
-        workspaceIds: [WS_A],
-        projectIds: null,
-        entityIds: null,
-      },
-    ]);
-  });
-
-  it("no overlap: may touch nothing (a scope with no permission), never the ceiling", () => {
-    const app = {
-      scopes: [
-        {
-          permissions: ["playbook.run"],
-          workspaceIds: [WS_A],
-          projectIds: null,
-          entityIds: null,
-        },
-      ],
-      clientId: "app_chat",
-    };
-    const g = narrowedByApp(ceiling, app);
-    expect(g.scopes.every((s) => s.permissions.length === 0)).toBe(true);
-  });
-
-  it("an app pinned to a space the ceiling does not reach: nothing", () => {
-    const app = {
-      scopes: [
-        {
-          permissions: ["entity.read"],
-          workspaceIds: [randomUUID()],
-          projectIds: null,
-          entityIds: null,
-        },
-      ],
-      clientId: "app_chat",
-    };
-    expect(
-      narrowedByApp(ceiling, app).scopes.every(
-        (s) => s.permissions.length === 0
-      )
-    ).toBe(true);
   });
 });
