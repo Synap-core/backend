@@ -327,6 +327,27 @@ describe("handleCpEntitlementSync — the AI availability", () => {
     expect(h.aiFailures.map(([o]) => o)).toEqual(["invalid"]);
   });
 
+  it("the owner's monthly spending limit is a state the pod keeps (limit_reached, raise_limit)", async () => {
+    doors.ai = () =>
+      answer(200, {
+        ...AI,
+        billing: {
+          ...AI.billing,
+          state: "limit_reached",
+          action: "raise_limit",
+        },
+      });
+    await handleCpEntitlementSync({ force: true });
+    expect(h.aiFailures).toEqual([]);
+    expect(h.aiRecorded[0]).toMatchObject({
+      billing: {
+        readFailed: false,
+        state: "limit_reached",
+        action: "raise_limit",
+      },
+    });
+  });
+
   it("a billing read the CP could not make is stored as such", async () => {
     doors.ai = () =>
       answer(200, {

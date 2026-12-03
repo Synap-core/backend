@@ -79,6 +79,7 @@ export const AI_DID_NOT_ANSWER: ReadonlySet<AiFailureClass> = new Set([
   "account_quota",
   "not_entitled",
   "credits_empty",
+  "spend_limit",
   "access_suspended",
   "account_inactive",
   "budget",

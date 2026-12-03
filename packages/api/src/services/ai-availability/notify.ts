@@ -7,7 +7,8 @@
  *   credits_low                            `ai.credits_low`, the status banner
  *   available, the CP asks to fix payment  `ai.payment_due`, the status banner
  *   (the plan's grace period, decision 4)
- *   credits_empty, suspended, not_entitled `ai.unavailable`, an item, pushed
+ *   credits_empty, limit_reached,          `ai.unavailable`, an item, pushed
+ *   suspended, not_entitled
  *   anything else (available, an operator
  *   state, a read the CP could not make)   no new notice
  *
@@ -60,6 +61,7 @@ const AI_NOTICE_TYPES = [
 const NOTICE_OF: Partial<Record<string, string>> = {
   credits_low: lowNotice.type,
   credits_empty: unavailableNotice.type,
+  limit_reached: unavailableNotice.type,
   suspended: unavailableNotice.type,
   not_entitled: unavailableNotice.type,
 };

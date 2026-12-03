@@ -84,6 +84,22 @@ const CASES = [
     never: /Ask an admin|operator/i,
   },
   {
+    name: "payer, monthly spending limit reached → raise the limit",
+    wire: {
+      code: "spend_limit_reached",
+      actor: "payer",
+      action: "raise_limit",
+    },
+    says: /monthly AI spending limit its owner set.*Captures still save.*Raise the monthly limit, add credits or switch plan/,
+    never: /Ask an admin|operator|try again|Top up credits/i,
+  },
+  {
+    name: "member, monthly spending limit reached → ask admin",
+    wire: { code: "spend_limit_reached", actor: "payer", action: "ask_admin" },
+    says: /monthly AI spending limit.*Ask an admin to raise the monthly AI limit\./,
+    never: /Raise the monthly limit, add credits|operator/i,
+  },
+  {
     name: "member, not entitled → ask admin",
     wire: { code: "not_entitled", actor: "payer", action: "ask_admin" },
     says: /plan does not include.*Ask an admin to renew the plan\./,
