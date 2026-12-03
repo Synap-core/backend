@@ -459,7 +459,7 @@ describe("ignores", () => {
         reason: "one is Monday news, one Tuesday",
       }),
     ]);
-    expect(h.tiers.warn).toBe(0);
+    expect(h.tiers.warn).toBe(run({}).tiers.warn);
   });
   it("a check-wide ignore by check id works", () => {
     const h = run({
