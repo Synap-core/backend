@@ -19,7 +19,16 @@
  * upper bound.
  */
 
-import { db, and, eq, desc, isNotNull, ne, proposals } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  desc,
+  drizzleSql,
+  isNotNull,
+  ne,
+  proposals,
+} from "@synap/database";
 import {
   draftRuleMatchesWrite,
   storedEntityKinds,
@@ -76,6 +85,17 @@ const COLUMNS = {
   agentUserId: proposals.agentUserId,
   governanceReason: proposals.governanceReason,
   data: proposals.data,
+};
+
+/**
+ * The list of waiting requests reads only the gate's profile slug from each
+ * row (`gateProfileSlug`, the pending shape `data.data.profileSlug`), so it
+ * projects that one key instead of the whole payload (read-performance:
+ * never a whole JSONB in a list; read-patterns `proposal-data-whole`).
+ */
+const WAITING_COLUMNS = {
+  ...COLUMNS,
+  data: drizzleSql<unknown>`jsonb_build_object('data', jsonb_build_object('profileSlug', ${proposals.data} -> 'data' -> 'profileSlug'))`,
 };
 
 /**
@@ -166,7 +186,7 @@ export async function readAlwaysFor(params: {
   if (rules.length === 0) return { kind, covered: [] };
 
   const waiting = (await db
-    .select(COLUMNS)
+    .select(WAITING_COLUMNS)
     .from(proposals)
     .where(
       and(
