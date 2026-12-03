@@ -172,6 +172,34 @@ describe("/open/document: a text document and Synap's editor", () => {
     expect(out).not.toContain(READER);
     expect(out).not.toContain("Editing here comes with");
   });
+
+  it("a bundle with the document cell: the header says the editor's access, never 'edit it in the app'", () => {
+    renderers = {
+      bundle: {
+        slug: "synap",
+        version: "1",
+        setSha256: "s",
+        reactVersion: "19",
+      },
+      defaults: { document: "document" },
+      installed: [
+        {
+          key: "cell:synap:document",
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+      ],
+    };
+    answer = doc("Just a note.", true);
+    const editor = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(editor).toContain("You can edit it here.");
+    expect(editor).not.toContain("Edit it in the Synap app");
+    answer = doc("Just a note.", false);
+    const reader = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(reader).toContain("You can read it here.");
+    expect(reader).not.toContain("You can edit it here.");
+  });
 });
 
 describe("/open/document: a body that reads here opens in the reader", () => {

@@ -19,6 +19,7 @@ export const en = {
     "This document is live in the Synap app: its parts update there, and you edit it there. Below is a copy to read.",
   "document.read": "You can read it here.",
   "document.readEditable": "You can read it here. Edit it in the Synap app.",
+  "document.editsHere": "You can edit it here.",
   "document.copy": "A copy to read",
   "channel.belongsTo": "Belongs to",
   "channel.belongsToLabel": "What this conversation belongs to",
@@ -102,6 +103,7 @@ export const fr: Catalog<typeof en> = {
   "document.read": "Vous pouvez le lire ici.",
   "document.readEditable":
     "Vous pouvez le lire ici. Modifiez-le dans l’application Synap.",
+  "document.editsHere": "Vous pouvez le modifier ici.",
   "document.copy": "Une copie à lire",
   "channel.belongsTo": "Rattachée à",
   "channel.belongsToLabel": "Ce à quoi cette conversation est rattachée",

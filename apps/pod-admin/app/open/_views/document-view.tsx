@@ -169,9 +169,23 @@ export function DocumentView({
         status: living
           ? { kind: "healthy", label: t("document.mark.live") }
           : null,
-        summary: living
-          ? t(query.data?.canEdit ? "document.liveEditable" : "document.live")
-          : t(query.data?.canEdit ? "document.readEditable" : "document.read"),
+        // The words follow what the body really lets this person do: under
+        // the bundle's editor a person who may edit edits HERE (the editor
+        // says itself when its room reads only); under the reader, the app.
+        summary:
+          editable && editorDraws
+            ? t(query.data?.canEdit ? "document.editsHere" : "document.read")
+            : living
+              ? t(
+                  query.data?.canEdit
+                    ? "document.liveEditable"
+                    : "document.live"
+                )
+              : t(
+                  query.data?.canEdit
+                    ? "document.readEditable"
+                    : "document.read"
+                ),
         primaryAction: openInApp,
       }}
       facts={[
