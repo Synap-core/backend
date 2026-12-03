@@ -155,6 +155,13 @@ const {
   };
 });
 
+vi.mock("../../presence/use-approve", () => ({
+  useBatchApproveProposals: () => ({
+    mutateAsync: async () => ({ results: [] }),
+    isPending: false,
+  }),
+}));
+
 vi.mock("next/navigation", () => ({
   usePathname: () => `/sessions/${SESSION_ID}`,
   useRouter: () => ({ replace() {}, push() {} }),
