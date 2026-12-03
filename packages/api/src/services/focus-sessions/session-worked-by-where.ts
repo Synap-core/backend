@@ -188,7 +188,7 @@ export function sessionWorkedByConditions(
         // forged `clientKey` naming another person's key reads nothing.
         // The regex admits only a uuid's shape (or nothing: NULL), so the cast
         // never throws and the key's own uuid is compared, never cast to text.
-        drizzleSql`(substring(${focusSessions.metadata}->>'clientKey' from ${CLIENT_KEY_ID_SQL_RE}::text)::uuid, ${focusSessions.userId}) IN (SELECT ${apiKeys.id}, ${apiKeys.userId} FROM ${apiKeys} WHERE btrim(${apiKeys.instanceLabel}, E' \\t\\r\\n') = ${name})`
+        drizzleSql`substring(${focusSessions.metadata}->>'clientKey' from ${CLIENT_KEY_ID_SQL_RE}::text)::uuid IN (SELECT ${apiKeys.id} FROM ${apiKeys} WHERE btrim(${apiKeys.instanceLabel}, E' \\t\\r\\n') = ${name})`
       ) as SQL
     );
   }
