@@ -181,11 +181,18 @@ export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
 /**
  * One space's part of a project read: the op's own one-space answer, or the
  * reason that space could not be read. A failed space is said, never folded
- * into an empty answer.
+ * into an empty answer. `name` is the space's name (frame contract 8), read
+ * once per project read on the viewer's floor; null when it could not be
+ * named.
  */
 export type CellBridgeProjectSpaceAnswer =
-  | { workspaceId: string; status: "ok"; answer: unknown }
-  | { workspaceId: string; status: "unavailable"; error: string };
+  | { workspaceId: string; name: string | null; status: "ok"; answer: unknown }
+  | {
+      workspaceId: string;
+      name: string | null;
+      status: "unavailable";
+      error: string;
+    };
 
 /**
  * The answer to a {@link CELL_BRIDGE_PROJECT_SPACE_OPS} op read on a project:

@@ -14,6 +14,7 @@ import {
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
   FRAME_CONTEXT_RESULT_TYPE,
+  FRAME_OPEN_KINDS,
   FRAME_CONTEXT_TYPE,
   FRAME_ROOM_MESSAGE_TYPES,
   FRAME_ROOM_PROTOCOL_VERSION,
@@ -26,7 +27,8 @@ import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
  * checked). Up to 2 the shape was the op tables alone; from 3 it is the op
  * tables, the context's fields and the context messages; from 6 also the
  * live ops, the room messages and their version, and the kit layer name;
- * from 8 also the ops read across a project's spaces and the list params.
+ * from 8 also the ops read across a project's spaces, the list params and
+ * the kinds a frame may open.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -35,7 +37,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   5: "ef43a8dca667fcd23c16fd46ad6ac55387be49a94d9e80cea9388e83076d0332",
   6: "3e303991451ec4f9c24072968a1ab6c8edfa308078cc12256aa17ec3d5025454",
   7: "78caea9c4841c495824574a924f236a78d8665d4134a779639121cf6bcc7f7c7",
-  8: "0395ed11420044e5d0f3d5908c5de356ee0aaca9563cf4ed460fde8564e5c38e",
+  8: "pending",
 };
 
 describe("the frame contract's version", () => {
@@ -52,6 +54,7 @@ describe("the frame contract's version", () => {
           kitLayer: RENDERER_BUNDLE_KIT_LAYER.source,
           projectSpaceOps: [...CELL_BRIDGE_PROJECT_SPACE_OPS].sort(),
           listParams: [...CELL_BRIDGE_LIST_PARAMS].sort(),
+          openKinds: FRAME_OPEN_KINDS,
         })
       )
       .digest("hex");

@@ -35,7 +35,9 @@
  *      `CELL_BRIDGE_LIST_PARAMS`), answered per key
  *      (`CellBridgeBatchAnswer`); and `attention.needsYou` on a project reads
  *      every space of it (`CELL_BRIDGE_PROJECT_SPACE_OPS`, answered per
- *      space). From 8 the shape also holds the project ops and the list
- *      params: moving an op in or out of them changes its answer.
+ *      space); each space of a project answer carries its `name`; a frame
+ *      may open a `workspace` (`FRAME_OPEN_KINDS`). From 8 the shape also
+ *      holds the project ops, the list params and the open kinds: moving an
+ *      op in or out of them changes its answer.
  */
 export const CELL_BRIDGE_CONTRACT_VERSION = 8;

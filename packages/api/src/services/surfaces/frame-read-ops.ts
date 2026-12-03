@@ -563,12 +563,15 @@ function spaceErrorText(err: unknown): string {
  *
  * At most `CELL_BRIDGE_PROJECT_MAX_SPACES` spaces are read; the rest are
  * counted in `omitted`. `run` reads one space (`runFrameReadOp` in the door);
- * it is a parameter so the fold is tested on its own.
+ * it is a parameter so the fold is tested on its own. `names` names each
+ * space (the door reads them once, `hydrateUsedWorkspaces`); a space it does
+ * not name is `name: null`.
  */
 export async function runAcrossProjectSpaces(
   projectId: string,
   spaces: readonly string[],
-  run: (workspaceId: string) => Promise<unknown>
+  run: (workspaceId: string) => Promise<unknown>,
+  names: ReadonlyMap<string, string> = new Map()
 ): Promise<CellBridgeProjectAnswer> {
   const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
   const settled = await Promise.allSettled(read.map((ws) => run(ws)));
@@ -576,8 +579,9 @@ export async function runAcrossProjectSpaces(
   let notFound = 0;
   settled.forEach((result, i) => {
     const workspaceId = read[i]!;
+    const name = names.get(workspaceId) ?? null;
     if (result.status === "fulfilled") {
-      out.push({ workspaceId, status: "ok", answer: result.value });
+      out.push({ workspaceId, name, status: "ok", answer: result.value });
       return;
     }
     const err: unknown = result.reason;
@@ -588,6 +592,7 @@ export async function runAcrossProjectSpaces(
     }
     out.push({
       workspaceId,
+      name,
       status: "unavailable",
       error: spaceErrorText(err),
     });

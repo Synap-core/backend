@@ -129,6 +129,18 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
     }
   });
 
+  it("a space is a kind a frame may open (a space map's door to one of its spaces)", () => {
+    expect(FRAME_OPEN_KINDS).toContain("workspace");
+    expect(
+      parseFrameOpen(
+        open({ kind: "object", objectKind: "workspace", objectId: ID })
+      )
+    ).toEqual({
+      type: "synap:surface:open",
+      surface: { kind: "object", objectKind: "workspace", objectId: ID },
+    });
+  });
+
   it("a saved view is a kind a frame may open (a dashboard tile's door)", () => {
     expect(FRAME_OPEN_KINDS).toContain("view");
     expect(

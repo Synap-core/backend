@@ -6,8 +6,9 @@
  * `routers/hub-protocol/rest/frame-read.project.pglite.test.ts`.
  *
  * Rows, each ruling out a wrong outcome:
- *  - every space answers: one `ok` entry each, in the order given (rules out
- *    "the rows are merged and the space is lost");
+ *  - every space answers: one `ok` entry each, in the order given, named
+ *    when the door named it and `null` otherwise (rules out "the rows are
+ *    merged and the space is lost", and "a space shows as its id");
  *  - one space fails: it is `unavailable` with its reason and the others
  *    still answer (rules out "a failed space is an empty one" and "one
  *    failure blanks the read");
@@ -31,24 +32,27 @@ import {
 const P = "project-1";
 
 describe("runAcrossProjectSpaces", () => {
-  it("answers once per space, in the project's order", async () => {
+  it("answers once per space, in the project's order, each named when the door could name it", async () => {
     const answer = await runAcrossProjectSpaces(
       P,
       ["w1", "w2"],
       async (ws) => ({
         items: [{ id: `${ws}-row` }],
-      })
+      }),
+      new Map([["w1", "Sales"]])
     );
     expect(answer).toEqual({
       projectId: P,
       spaces: [
         {
           workspaceId: "w1",
+          name: "Sales",
           status: "ok",
           answer: { items: [{ id: "w1-row" }] },
         },
         {
           workspaceId: "w2",
+          name: null,
           status: "ok",
           answer: { items: [{ id: "w2-row" }] },
         },
@@ -63,14 +67,24 @@ describe("runAcrossProjectSpaces", () => {
       return { items: [] };
     });
     expect(answer.spaces).toEqual([
-      { workspaceId: "w1", status: "ok", answer: { items: [] } },
-      { workspaceId: "w2", status: "unavailable", error: "the read timed out" },
+      { workspaceId: "w1", name: null, status: "ok", answer: { items: [] } },
+      {
+        workspaceId: "w2",
+        name: null,
+        status: "unavailable",
+        error: "the read timed out",
+      },
     ]);
     const forbidden = await runAcrossProjectSpaces(P, ["w1"], async () => {
       throw new TRPCError({ code: "FORBIDDEN", message: "Not a member" });
     });
     expect(forbidden.spaces).toEqual([
-      { workspaceId: "w1", status: "unavailable", error: "Not a member" },
+      {
+        workspaceId: "w1",
+        name: null,
+        status: "unavailable",
+        error: "Not a member",
+      },
     ]);
   });
 
@@ -81,7 +95,7 @@ describe("runAcrossProjectSpaces", () => {
       ws === "w1" ? Promise.resolve({ runs: [] }) : notHere()
     );
     expect(answer.spaces).toEqual([
-      { workspaceId: "w1", status: "ok", answer: { runs: [] } },
+      { workspaceId: "w1", name: null, status: "ok", answer: { runs: [] } },
     ]);
     await expect(
       runAcrossProjectSpaces(P, ["w1", "w2"], notHere)

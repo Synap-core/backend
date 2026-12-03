@@ -10,8 +10,8 @@
  * Project P (A's, home space WA) uses WB (B's, A is not a member) and WC
  * (A's). Rows, each ruling out a wrong outcome:
  *  - `entities.list` with `projectId: P`: one entry per space A reads, WA
- *    then WC, each with its own deal; WB is not listed and B's deal is
- *    nowhere (rules out "a project widens what a cell reads" and "the rows
+ *    then WC, each with its name and its own deal; WB is not listed and
+ *    B's deal and name are nowhere (rules out "a project widens what a cell reads" and "the rows
  *    are merged and their space is lost");
  *  - a key bound to WA reads the same project: WA only (rules out "a scoped
  *    key reads the project's other spaces");
@@ -180,6 +180,7 @@ interface ProjectAnswer {
   projectId: string;
   spaces: Array<{
     workspaceId: string;
+    name: string | null;
     status: "ok" | "unavailable";
     answer?: unknown;
     error?: string;
@@ -311,11 +312,17 @@ describe("a cell on a project reads the project's spaces the viewer reads", () =
       [WA, "ok"],
       [WC, "ok"],
     ]);
+    // Each space carries its name (frame contract 8); B's is never read.
+    expect(answer.spaces.map((s) => s.name)).toEqual([
+      "A space",
+      "A second space",
+    ]);
     expect(idsOf(answer.spaces[0]!.answer)).toEqual([D_A]);
     expect(idsOf(answer.spaces[1]!.answer)).toEqual([D_C]);
     const wire = JSON.stringify(answer);
     expect(wire).not.toContain(WB);
     expect(wire).not.toContain(D_B);
+    expect(wire).not.toContain("B space");
   });
 
   it("a key bound to one space reads that space of the project only", async () => {
@@ -351,6 +358,7 @@ describe("a cell on a project reads the project's spaces the viewer reads", () =
       expect.objectContaining({ workspaceId: WA, status: "ok" }),
       {
         workspaceId: WC,
+        name: "A second space",
         status: "unavailable",
         error: "This space's read timed out.",
       },

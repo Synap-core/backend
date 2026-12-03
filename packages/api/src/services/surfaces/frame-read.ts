@@ -85,7 +85,10 @@ import type { Context } from "../../types/context.js";
 import { canRead, type Principal } from "../../access/door.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
-import { listProjectSpaceIds } from "../../utils/project-workspace.js";
+import {
+  hydrateUsedWorkspaces,
+  listProjectSpaceIds,
+} from "../../utils/project-workspace.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import { runAcrossProjectSpaces, runFrameReadOp } from "./frame-read-ops.js";
 import { shortMemo } from "./short-memo.js";
@@ -344,7 +347,14 @@ export async function callerReadsLens(
  * within this window.
  */
 export const PROJECT_SPACES_MEMO_MS = 5_000;
-const projectSpacesMemo = shortMemo<string[] | null>(
+/** A project's spaces the caller reads, in its order, and their names. */
+export interface CallerProjectSpaces {
+  ids: string[];
+  /** Each space's name, read on the person's floor (frame contract 8). */
+  names: ReadonlyMap<string, string>;
+}
+
+const projectSpacesMemo = shortMemo<CallerProjectSpaces | null>(
   PROJECT_SPACES_MEMO_MS,
   1_000
 );
@@ -372,10 +382,19 @@ function callerKey(principal: Principal, projectId: string): string {
 export function callerProjectSpaces(
   principal: Principal,
   projectId: string
-): Promise<string[] | null> {
-  return projectSpacesMemo.get(callerKey(principal, projectId), () =>
-    readCallerProjectSpaces(principal, projectId)
-  );
+): Promise<CallerProjectSpaces | null> {
+  return projectSpacesMemo.get(callerKey(principal, projectId), async () => {
+    const ids = await readCallerProjectSpaces(principal, projectId);
+    if (!ids) return null;
+    // Named once per (caller, project) read: only the spaces read, on the
+    // person's floor (`hydrateUsedWorkspaces`), never a space not listed.
+    const named = await hydrateUsedWorkspaces(
+      db,
+      ids.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES),
+      principal.userId
+    );
+    return { ids, names: new Map(named.map((w) => [w.id, w.name])) };
+  });
 }
 
 /** Forget the kept project spaces (tests). */
@@ -466,7 +485,7 @@ export async function frameRead(
   let surface: LoadedSurface | null;
   let notYours = false;
   /** The project's spaces the caller reads, for a project-lensed space op. */
-  let projectSpaces: string[] | null = null;
+  let projectSpaces: CallerProjectSpaces | null = null;
   if (input.surface.kind === "document") {
     surface = await loadPageSurface(userId, input.surface.id);
     // A page reads in its own space: a key bound to another space does not
@@ -530,7 +549,7 @@ export async function frameRead(
     projectId:
       input.surface.kind === "document" ? null : (input.projectId ?? null),
     spacesRead: projectSpaces
-      ? Math.min(projectSpaces.length, CELL_BRIDGE_PROJECT_MAX_SPACES)
+      ? Math.min(projectSpaces.ids.length, CELL_BRIDGE_PROJECT_MAX_SPACES)
       : null,
     surfaceKind: input.surface.kind,
     surfaceKey: surface.key,
@@ -555,8 +574,11 @@ export async function frameRead(
     );
   }
   if (projectSpaces && input.projectId) {
-    return runAcrossProjectSpaces(input.projectId, projectSpaces, (ws) =>
-      runFrameReadOp(ctx, op, params, ws)
+    return runAcrossProjectSpaces(
+      input.projectId,
+      projectSpaces.ids,
+      (ws) => runFrameReadOp(ctx, op, params, ws),
+      projectSpaces.names
     );
   }
   return runFrameReadOp(ctx, op, params, surface.workspaceId);
