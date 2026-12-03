@@ -190,7 +190,7 @@ export const recipeSchema = z
     gotchas: z.array(z.string().min(1)).min(1),
     effect: z.enum(RECIPE_EFFECTS).optional(),
     /** `json`: the printed JSON is the run's answer, sent to the pod. */
-    answer: z.enum(RECIPE_ANSWERS).optional(),
+    // NEGATIVE CONTROL: the schema does not carry answer
   })
   .strict()
   .superRefine((r, ctx) => {
