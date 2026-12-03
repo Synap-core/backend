@@ -2230,6 +2230,13 @@ export interface HubSpaceBriefSkillRef {
   when?: string;
 }
 
+/** A request a space takes, in its owner's words — mirrors `SpaceBriefIntent`. */
+export interface HubSpaceBriefIntent {
+  phrase: string;
+  /** BCP 47 (`en`, `fr`). */
+  locale?: string;
+}
+
 /** A space's brief as stored at `settings.onboarding` (normalized). */
 export interface HubSpaceBrief {
   purpose?: string;
@@ -2243,6 +2250,7 @@ export interface HubSpaceBrief {
   rules?: HubSpaceBriefRuleRef[];
   skills?: HubSpaceBriefSkillRef[];
   fetch?: HubSpaceBriefFetchHint[];
+  intents?: HubSpaceBriefIntent[];
 }
 
 /**

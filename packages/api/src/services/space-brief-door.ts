@@ -34,6 +34,8 @@ import {
 } from "@synap/database";
 import {
   SPACE_BRIEF_TEMPLATE_FIELDS,
+  SPACE_INTENT_COUNT_CAP,
+  SPACE_INTENT_PHRASE_CAP,
   applySpaceBriefPatch,
   diffSpaceBrief,
   normalizeSpaceBrief,
@@ -41,9 +43,36 @@ import {
   type SpaceBriefPatch,
 } from "@synap-core/types/space-brief";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
+import { meaningfulWords } from "./discover/space-intents.js";
 
 const text = z.string().trim().min(1).max(2000);
 const texts = z.array(text).max(20);
+
+/**
+ * One declared request: a short phrase with an optional BCP 47 locale. The
+ * caps are the leaf's (`@synap-core/types/space-brief`): the door refuses an
+ * over-long phrase instead of clipping it silently, and refuses a one-word one.
+ */
+const intentSchema = z.object({
+  phrase: z
+    .string()
+    .trim()
+    .min(1)
+    // Code points, like the reader (`z.string().max` counts UTF-16 units).
+    .refine((p) => Array.from(p).length <= SPACE_INTENT_PHRASE_CAP, {
+      message: `a request is at most ${SPACE_INTENT_PHRASE_CAP} characters`,
+    })
+    // One word would route every request that contains it ("post" would take
+    // "post a bug in the tracker"): refused, so the owner writes a request.
+    .refine((p) => meaningfulWords(p).length >= 2, {
+      message:
+        'a request is a short phrase of at least two meaningful words (for example "log a deal"), never a single word',
+    }),
+  locale: z
+    .string()
+    .regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/, "a language code: en, fr")
+    .optional(),
+});
 
 /** The wire shape of a brief patch — mirrors `SpaceBriefPatch`. */
 export const spaceBriefPatchSchema = z
@@ -95,6 +124,7 @@ export const spaceBriefPatchSchema = z
       )
       .max(20)
       .nullable(),
+    intents: z.array(intentSchema).max(SPACE_INTENT_COUNT_CAP).nullable(),
   })
   .partial()
   .strict();

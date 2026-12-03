@@ -19,6 +19,7 @@ import type {
   SpaceBriefCollectTarget,
   SpaceBriefExpertise,
   SpaceBriefFetchHint,
+  SpaceBriefIntent,
   SpaceBriefRuleRef,
 } from "../../types/src/space-brief/index.js";
 import type {
@@ -27,6 +28,7 @@ import type {
   HubSpaceBriefCollectTarget,
   HubSpaceBriefExpertise,
   HubSpaceBriefFetchHint,
+  HubSpaceBriefIntent,
   HubSpaceBriefRuleRef,
 } from "../src/types.js";
 
@@ -62,4 +64,9 @@ export const _rule: Same<HubSpaceBriefRuleRef, SpaceBriefRuleRef> = true;
 export const _ruleKeys: Same<
   keyof HubSpaceBriefRuleRef,
   keyof SpaceBriefRuleRef
+> = true;
+export const _intent: Same<HubSpaceBriefIntent, SpaceBriefIntent> = true;
+export const _intentKeys: Same<
+  keyof HubSpaceBriefIntent,
+  keyof SpaceBriefIntent
 > = true;
