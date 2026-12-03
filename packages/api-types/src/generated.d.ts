@@ -24984,9 +24984,9 @@ export interface SpaceIntentMatch {
 	 * (`words`). Absent when the space ranked on name, kinds or purpose alone.
 	 */
 	intent?: {
-		phrase: string;
 		locale?: string;
 		match: "phrase" | "words";
+		phrase: string;
 		words: string[];
 	};
 }
