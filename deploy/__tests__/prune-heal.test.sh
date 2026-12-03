@@ -26,7 +26,8 @@
 #       key id or a secret-looking value) and gives a STUCK backend
 #       SYNAP_HEAL_STUCK_GRACE_TICKS more ticks; a dead one restarts at once
 #   (e3) heal runs the same pruner unasked once a day (disk hygiene), only
-#       with the update lock free, recorded as a pod.clean event; 0 = off
+#       with the update lock free, recorded as a pod.clean event; 0 = off;
+#       under SYNAP_DISK_LOW_MB free it runs early, at most every 30 min
 #   + pre-update dumps (newest 2 + every dump an update record names), the unattended update path
 #     (request contract, policy, window, enforce), units install/status/remove,
 #     `synap clean` scoped to this pod, and a static no-global-prune scan.
@@ -400,6 +401,22 @@ run_synap heal; rc=$?
 rm -rf "$DEPLOY/state/update.lock.d"; run_synap heal
 ! img "sha256:old-backend" && [ -s "$DEPLOY/state/heal/last-disk-hygiene" ] && [ ! -d "$DEPLOY/state/update.lock.d" ] \
   && ok "hygiene: lock free on a later tick: it runs and releases its lock" || { bad "hygiene: did not run once the lock was free"; show; }
+
+# LOW DISK runs it early (finding 31554d20: a full disk wedged search for two
+# days): under SYNAP_DISK_LOW_MB free, at most every SYNAP_DISK_LOW_HYGIENE_SEC.
+setup hygienelow
+mkdir -p "$DEPLOY/state/heal"; echo $(( $(date +%s) - 3600 )) > "$DEPLOY/state/heal/last-disk-hygiene"   # daily run 1 h ago
+echo 4000000 > "$FAKE/free_kb"                                                                            # ~3.8 GB free
+run_synap heal; rc=$?
+[ "$rc" = 0 ] && grep -q "^builder prune -f --max-used-space 2gb" "$FAKE/log" && ! img "sha256:old-backend" \
+  && hyg_ev | jq -e 'select(.detail | test("low disk: [0-9]+ MB free"))' >/dev/null \
+  && ok "hygiene: under SYNAP_DISK_LOW_MB free it runs before the day is out, and the event says low disk" || { bad "hygiene low disk: rc=$rc ev=$(hyg_ev)"; show; }
+: > "$FAKE/log"; echo 4000000 > "$FAKE/free_kb"; run_synap heal
+! grep -qE "^(rmi|builder prune)" "$FAKE/log" && ok "hygiene: low disk again right after: waits SYNAP_DISK_LOW_HYGIENE_SEC (no prune every tick)" || bad "hygiene low disk ran on every tick"
+setup hygienenotlow
+mkdir -p "$DEPLOY/state/heal"; echo $(( $(date +%s) - 3600 )) > "$DEPLOY/state/heal/last-disk-hygiene"
+run_synap heal
+! grep -qE "^(rmi|builder prune)" "$FAKE/log" && img "sha256:old-backend" && ok "hygiene: enough free disk (10 GB): still once a day" || bad "hygiene ran early with enough disk"
 
 # ═══ 4b. heal records WHY, and gives a stuck backend more time (G7a) ═════════
 # The fake answers heal's questions once $FAKE/why exists: the container id
