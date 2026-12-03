@@ -128,7 +128,8 @@ export async function runFrameBatch(
             : {
                 key,
                 status: "unavailable",
-                code: err instanceof TRPCError ? err.code : "INTERNAL_SERVER_ERROR",
+                code:
+                  err instanceof TRPCError ? err.code : "INTERNAL_SERVER_ERROR",
                 error: spaceErrorText(err),
               };
       }
