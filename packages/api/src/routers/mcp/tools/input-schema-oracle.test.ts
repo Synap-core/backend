@@ -79,6 +79,10 @@ const ACCEPTED: Record<string, string> = {
   // backend#1484 (main, after this fixture was frozen): update's criteria
   // replace the WHOLE stored list, the playbook's criteria and the session's
   // own, so its cap is MAX_STORED_SESSION_CRITERIA (24), not 12.
+  // Main (space brief intents, after this fixture was frozen) teaches the new
+  // `intents` field in the brief's description.
+  "synap_update_space_brief.properties.brief.description":
+    "main's space-brief intents: the brief's description names `intents`",
   "synap_update_session.properties.criteria.maxItems":
     "the stored-list cap of backend#1484: playbook criteria plus the session's own (24)",
   "synap_set_track_params.properties.params.additionalProperties": VACUOUS_OPEN,
