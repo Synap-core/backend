@@ -16,7 +16,7 @@ import {
 import {
   clearSpaceContractCache,
   CONTRACT_FRESH_MS,
-  CONTRACT_STALE_MS,
+  CONTRACT_KEEP_MS,
   readHowWeWorkHere,
   readSpaceContractShared,
 } from "./space-start-read.js";
@@ -617,7 +617,7 @@ describe("the contract is read once and shared", () => {
     const read = fake(calls);
     let t = 1_000;
     await readSpaceContractShared(reader, WS, { read, now: () => t });
-    t += CONTRACT_STALE_MS + 1;
+    t += CONTRACT_KEEP_MS + 1;
     await readSpaceContractShared(reader, WS, { read, now: () => t });
     expect(calls.n).toBe(2);
   });

@@ -61,6 +61,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("../../utils/workspace-membership.js", () => ({
+  // Imported by the contract read; orient passes `accessChecked`, so never called.
+  getUserWorkspaceIds: async () => [],
   resolveFacetVisibilityScope: async () => ({
     userId: "u1",
     workspaceId: undefined,

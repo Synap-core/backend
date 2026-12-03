@@ -5,7 +5,7 @@
  * IS skill read) on every turn of a space, and the contract costs reads per
  * output kind. So the result is kept STALE-WHILE-REVALIDATE: fresh for
  * `CONTRACT_FRESH_MS`; after that served at once, as it stands, for up to
- * `CONTRACT_STALE_MS` while ONE background refresh runs (single-flight). Only a
+ * `CONTRACT_KEEP_MS` while ONE background refresh runs (single-flight). Only a
  * SUCCESSFUL read is kept, a failed refresh keeps the last good value (its
  * `derivedAt` says how old it is), and the first read of a cold key keeps the
  * bounded wait and says `unavailable` with the real reason when it is exceeded
@@ -46,7 +46,7 @@ const logger = createLogger({ module: "space-start-read" });
 /** A kept contract is served without a refresh for this long (counts stay near-live). */
 export const CONTRACT_FRESH_MS = 45_000;
 /** After that it is served as it stands, and refreshed behind, until this age. */
-export const CONTRACT_STALE_MS = 300_000;
+export const CONTRACT_KEEP_MS = 300_000;
 const CONTRACT_CACHE_MAX = 200;
 
 interface Hit {
@@ -151,7 +151,7 @@ export async function readSpaceContractShared(
       (contract) => {
         if (cache.size >= CONTRACT_CACHE_MAX) {
           for (const [k, v] of cache)
-            if (now() - v.startedAt > CONTRACT_STALE_MS) cache.delete(k);
+            if (now() - v.startedAt > CONTRACT_KEEP_MS) cache.delete(k);
           if (cache.size >= CONTRACT_CACHE_MAX) {
             const oldest = cache.keys().next().value;
             if (oldest !== undefined) cache.delete(oldest);
@@ -193,7 +193,7 @@ export async function readSpaceContractShared(
           ? wider
           : own
         : (own ?? wider);
-    if (hit && now() - hit.startedAt < CONTRACT_STALE_MS) {
+    if (hit && now() - hit.startedAt < CONTRACT_KEEP_MS) {
       // A kept hit skips the space read that checks the person's floor and the
       // key's grant: check them here, so a person removed from the space (or a
       // key not naming it) is refused at once, never served what was kept.
