@@ -332,7 +332,9 @@ describe("type session and the run feeds", () => {
       [WS, S_WS],
       [WS_OTHER, S_OTHER],
     ] as const) {
-      const r = (await run(grantOf(READS, space), { type: "session" })) as {
+      const r = (await run(grantOf(READS, space), {
+        type: "session",
+      })) as unknown as {
         detail: { running: Array<{ id: string }> };
       };
       expect(idsOf(r.detail.running)).toEqual([id]);
@@ -364,7 +366,7 @@ describe("no arguments: a summary over what the grant reads", () => {
     const r = (await run(
       grantOf(["proposal.read", "session.read"], WS),
       {}
-    )) as {
+    )) as unknown as {
       mode: string;
       detail: {
         proposals: { detail: { pending: number } };
