@@ -115,7 +115,7 @@ export function sessionClientKeyId(metadata: unknown): string | null {
 function sessionHasAgentWhere(agentWhere: SQL, userId: string): SQL {
   return or(
     drizzleSql`${focusSessions.agentIds} && ARRAY(SELECT ${users.id} FROM ${users} WHERE ${agentWhere})`,
-    drizzleSql`${focusSessions.id} IN (SELECT ${proposals.sessionId} FROM ${proposals} WHERE ${proposals.sessionId} IS NOT NULL AND ${proposals.agentUserId} IN (SELECT ${users.id} FROM ${users} WHERE ${agentWhere}) AND ${userVisibleWhere(proposals.workspaceId, userId)})`
+    drizzleSql`false`
   ) as SQL;
 }
 
