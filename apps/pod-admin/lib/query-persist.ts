@@ -9,7 +9,8 @@
  *   - ONE stored cache, stamped with the signed-in identity id. Another
  *     identity never reads it: a mismatch discards it.
  *   - Only queries that succeeded, only tRPC queries, and never a path that
- *     names a secret or a security surface (`mayPersistQueryKey`).
+ *     names a secret or a security surface, or holds code the pod may replace
+ *     (`mayPersistQueryKey`).
  *   - Dropped after 24 h, and when a new build ships (`QUERY_CACHE_BUSTER`).
  *   - Written at most once a second while the cache changes.
  *   - Wiped on sign-out and when a 401 turns out to be a lost session
@@ -69,6 +70,20 @@ const NEVER_PERSIST_PATH_WORDS = [
 ] as const;
 
 /**
+ * tRPC paths kept off disk because a stored copy would RUN OLD CODE, not
+ * because they are secret. `renderers.hostModules` is the pod's renderer
+ * bundle (React, the kit and its layers: megabytes), read once per page life
+ * (`staleTime: Infinity`, `use-host-modules.ts`; the page-life cache answers
+ * `notModified` within it). A copy restored from disk was never asked again,
+ * so after the pod updated its bundle every frame ran the previous code until
+ * a new console build or 24 h (3 Dec 2026: the document editor kept a seed
+ * loop the pod had already fixed). Every query this console reads with
+ * `staleTime: Infinity` belongs here; `query-persist.test.ts` derives them
+ * from the source. Compared whole and case-insensitive.
+ */
+const NEVER_PERSIST_PATHS = ["renderers.hostModules"] as const;
+
+/**
  * The tRPC path of a query key (`[["apiKeys", "list"], { input, type }]` →
  * `"apiKeys.list"`), or null for a key that is not a tRPC one.
  */
@@ -92,6 +107,7 @@ export function trpcPathOf(queryKey: readonly unknown[]): string | null {
 export function mayPersistQueryKey(queryKey: readonly unknown[]): boolean {
   const path = trpcPathOf(queryKey)?.toLowerCase();
   if (!path) return false;
+  if (NEVER_PERSIST_PATHS.some((p) => p.toLowerCase() === path)) return false;
   return !NEVER_PERSIST_PATH_WORDS.some((word) => path.includes(word));
 }
 
