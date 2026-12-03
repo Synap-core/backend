@@ -109,7 +109,9 @@ export function spaceHealthSources(
   return {
     now: () => new Date(),
     playbooksWithheld,
-    contract: () => readSpaceContractShared(reader, workspaceId),
+    // A health check after a fix must show the fix: never a kept read.
+    contract: () =>
+      readSpaceContractShared(reader, workspaceId, { fresh: true }),
 
     playbooks: async () => {
       const rows = await db
