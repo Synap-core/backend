@@ -34,7 +34,7 @@ import { ModuleCell } from "../../_lib/object/content/rendered-object";
 import { HtmlFrame } from "../../_lib/object/content/html-frame";
 import { openT } from "../copy";
 
-type CellRow = { name?: unknown; description?: unknown };
+type CellRow = { name?: unknown; description?: unknown; typeKey?: unknown };
 
 /** The cell's name: its own, else the words of its key, else the noun. */
 export function cellTitle(
@@ -86,8 +86,12 @@ export function CellView({
   }
 
   const row = query.data as CellRow;
-  const title = cellTitle(key, row);
-  const openInApp = <OpenInAppLink type="cell" id={key} />;
+  // Opened by a row id (what an approved proposal landed): the cell's own
+  // type key is what the frame, the key line and the app door address.
+  const typeKey =
+    typeof row.typeKey === "string" && row.typeKey ? row.typeKey : key;
+  const title = cellTitle(typeKey, row);
+  const openInApp = <OpenInAppLink type="cell" id={typeKey} />;
   const source = moduleCellSource(query.data);
   const read = cellEmbedRead({
     isLoading: false,
@@ -115,7 +119,7 @@ export function CellView({
           status: { kind: "unknown", label: t("bounce.noWebPage") },
           primaryAction: openInApp,
         }}
-        advanced={{ ids: [{ label: t("cell.keyLabel"), value: key }] }}
+        advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
       />
     );
   }
@@ -130,12 +134,12 @@ export function CellView({
         summary: description,
         secondaryActions: openInApp,
       }}
-      advanced={{ ids: [{ label: t("cell.keyLabel"), value: key }] }}
+      advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
     >
       {source ? (
         <ModuleCell
           source={source}
-          identity={{ typeKey: key }}
+          identity={{ typeKey }}
           title={title}
           fill
           door={openInApp}
@@ -145,7 +149,7 @@ export function CellView({
           html={page.html}
           workspaceId={page.workspaceId}
           title={title}
-          surface={{ kind: "cell", typeKey: key }}
+          surface={{ kind: "cell", typeKey }}
           refusedAction={openInApp}
         />
       ) : null}
