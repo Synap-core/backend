@@ -1,0 +1,64 @@
+name: Security audit of main
+
+# AN ADVISORY IS MAIN'S RED TO OWN, NEVER EVERY PR'S (founder, 2026-12-02).
+# A pull request is red only for a high/critical advisory it ADDS
+# (ci.yml "Security Audit" and Preflight, scripts/ci/security-audit.mjs
+# compare), so an advisory published against main's lockfile reddens no PR.
+# This job is its owner: on a schedule it audits main and keeps ONE open issue
+# per advisory, titled `main red: security advisory <GHSA>` and labelled
+# `security` (what "one owner per red" in rules/github-ci looks for); the fix
+# PR carries the `security` label, which the merge bot enqueues first. The
+# issue is closed here once main no longer reports the advisory. Every release
+# refuses while one is open (docker-publish.yml, release-checks, `full`).
+# Dependabot alerts and security updates are ON for this repository but have
+# never reported an npm advisory here (0 alerts, 2026-12-02): this job does
+# not wait on them.
+
+on:
+  schedule:
+    # Every 6 hours: an advisory gets its owner within a working half-day.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-audit-main
+  cancel-in-progress: false
+
+jobs:
+  own:
+    name: One issue per open advisory on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/
+            /package.json
+            /pnpm-lock.yaml
+            /pnpm-workspace.yaml
+            /.npmrc
+            /.node-version
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".node-version"
+
+      # `pnpm audit` needs pnpm, not an install.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Open or close the security issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: node scripts/ci/security-audit.mjs own --repo="$REPO"

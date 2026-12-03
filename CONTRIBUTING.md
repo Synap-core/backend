@@ -111,7 +111,7 @@ Postgres, schema coherence, build, a boot smoke test, the Docker build) must be
 green for a commit to be released; its parts run as parallel "Release gate:
 …" jobs, and the check named **Release gate** passes only when every part it
 needs succeeded. **Full suite** (all tests, the test floor, the tripwires,
-`pnpm audit`) reports the rest.
+`pnpm audit` of the advisories the change adds) reports the rest.
 
 CI runs in three tiers. A pull request runs the tests of what it can break:
 the packages it changes, every workspace package that depends on them (read
