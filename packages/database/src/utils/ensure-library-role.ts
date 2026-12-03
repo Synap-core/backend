@@ -17,6 +17,7 @@
  *   location      where the files are (`<computer>:/data/…`), empty for the pod
  *   engine        text (the pod's own vectors) | structured | a recipe key
  *   searchVerb    the verb or recipe that answers for a computer/provider one
+ *   addVerb       the WRITE recipe that adds a file to a computer one
  *   filterFields  the item fields a search may filter on
  *   licence, licensee, restrictions   what the licence allows
  *   itemCount, indexedAt, cardBuiltAt what the engine last measured
@@ -125,6 +126,17 @@ export function libraryRoleFieldDefs() {
       },
     },
     {
+      slug: "addVerb",
+      valueType: PropertyValueType.STRING,
+      constraints: { maxLength: 200 },
+      uiHints: {
+        label: "Add recipe",
+        inputType: "text",
+        helpText:
+          "The recipe that adds a file to the library when its items are on a computer (default library-add).",
+      },
+    },
+    {
       slug: "filterFields",
       valueType: PropertyValueType.ARRAY,
       constraints: {},
@@ -185,6 +197,7 @@ export const LIBRARY_ROLE_FIELDS = [
   "location",
   "engine",
   "searchVerb",
+  "addVerb",
   "filterFields",
   "licence",
   "licensee",

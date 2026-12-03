@@ -238,6 +238,10 @@ describe("W6 read/resolve verbs — registry", () => {
       // a refresher's grounding read; writes nothing, so it must auto-run in
       // the refresher flow.
       "lens.page",
+      // library.add_status reads the caller's own add job and the library
+      // through the caller's floor; the count was taken when the job closed.
+      // library.add itself is a write and stays gated.
+      "library.add_status",
       // library.search reads a pod library through the caller's floor, or a
       // computer library's read recipe through computer.run_recipe's gate
       // (suppressProposal); it mutates nothing in the pod.

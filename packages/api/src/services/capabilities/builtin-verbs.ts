@@ -4967,6 +4967,67 @@ const librarySearchHandler: BuiltinVerbHandler = async (params, ctx) => {
   return reply;
 };
 
+// ── Add to a library ("library.add", "library.add_status") ─────────────────────
+//
+// The write door of a library (`services/libraries/add.ts`). A WRITE: not in
+// READ_ONLY_BUILTIN_VERBS, so the capability gate decided this run before it
+// got here (a person's own key runs, an agent's call was the proposal the
+// person approved). The handler queues a computer library's WRITE recipe
+// itself (`queueRecipeRun`), never through `computer.run_recipe`'s gate,
+// which would gate the same add twice. `library.add_status` reads an add
+// still running when the add answered: reads only (the count is taken when
+// the job closes), the caller's own job.
+
+const libraryAddParams = z
+  .object({
+    library: z.string().uuid(),
+    /** Computer storage: the file, relative to `_incoming/` under its location. */
+    path: z.string().min(1).max(1000).optional(),
+    /** Computer storage: what the engine records with the file. */
+    meta: z.record(z.string(), z.unknown()).optional(),
+    /** Pod storage: the entity that becomes an item of the library. */
+    itemId: z.string().uuid().optional(),
+  })
+  .strict();
+
+/** A library door's refusal: a definite not-done with what to do instead. */
+function libraryRefusal(result: { ok: false; error: string }): never {
+  throw new VerbRefusal(result.error, "validation");
+}
+
+const libraryAddHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = libraryAddParams.parse(params);
+  const { addToLibrary } = await import("../libraries/add.js");
+  const result = await addToLibrary({
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    sessionId: ctx.automationRun?.sessionId ?? ctx.sessionId ?? null,
+    workspaceId: ctx.workspaceId,
+    proposalId: ctx.proposalId ?? null,
+    skillId: ctx.verbId ?? null,
+    ...input,
+  });
+  if (!result.ok) libraryRefusal(result);
+  const { ok: _ok, ...reply } = result;
+  return reply;
+};
+
+const libraryAddStatusParams = z
+  .object({
+    library: z.string().uuid(),
+    hostJobId: z.string().uuid(),
+  })
+  .strict();
+
+const libraryAddStatusHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = libraryAddStatusParams.parse(params);
+  const { readLibraryAdd } = await import("../libraries/add.js");
+  const result = await readLibraryAdd({ userId: ctx.userId, ...input });
+  if (!result.ok) libraryRefusal(result);
+  const { ok: _ok, ...reply } = result;
+  return reply;
+};
+
 /**
  * snippet.render: render a stored snippet (text with variables) once and
  * return `{ text, misses }`. READ-ONLY: it mutates nothing, so it is in
@@ -5504,6 +5565,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   // Search the web through a named installed provider (its own gate + meter).
   "web.search": webSearchHandler,
   "library.search": librarySearchHandler,
+  "library.add": libraryAddHandler,
+  "library.add_status": libraryAddStatusHandler,
   // Render a stored snippet (text with variables) once: { text, misses }.
   "snippet.render": snippetRenderHandler,
   // PDF tools (W1): pod PDFs in, a new governed pod file out (+ derived_from).
@@ -5601,6 +5664,8 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "http.allow_host": httpAllowHostParams,
   "web.search": webSearchParams,
   "library.search": librarySearchParams,
+  "library.add": libraryAddParams,
+  "library.add_status": libraryAddStatusParams,
   "snippet.render": snippetRenderParams,
   "pdf.ocr": pdfOcrParams,
   "pdf.compress": pdfCompressParams,
@@ -5721,6 +5786,11 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // own gate with suppressProposal (a recipe that is not a trusted read is
   // refused, never filed). Mutates nothing in the pod.
   "library.search",
+  // library.add_status — reads the caller's own add job (still running when
+  // library.add answered) and the library through the caller's floor. The
+  // count was taken when the job closed: it writes nothing. library.add
+  // itself is a write and stays gated.
+  "library.add_status",
   // http.get_json — a GET to a host on the pod's allow-list, parsed JSON
   // back. Mutates nothing in the pod. Adding a host (http.allow_host) is a
   // write and stays gated.
