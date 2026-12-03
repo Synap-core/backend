@@ -151,6 +151,65 @@ describe("mayPersistQueryKey: never a secret or a security read", () => {
     expect(kept.length).toBeGreaterThan(paths.size / 2);
   });
 
+  it("keeps the renderer bundle's code off disk, whatever its input", () => {
+    // 3 Dec 2026: a restored copy ran the previous editor after the pod
+    // updated its bundle (it is read once per page life, never asked again).
+    expect(mayPersistQueryKey(key("renderers.hostModules", {}))).toBe(false);
+    expect(
+      mayPersistQueryKey(key("renderers.hostModules", { modules: ["kit:editor"] }))
+    ).toBe(false);
+    expect(
+      mayPersistQueryKey(key("renderers.hostModules", { knownSetSha256: "a" }))
+    ).toBe(false);
+    // The bundle's status is small and asked again on every mount: kept.
+    expect(mayPersistQueryKey(key("renderers.status"))).toBe(true);
+  });
+
+  it("refuses every query this app reads once per page life (staleTime: Infinity)", () => {
+    // Derived from the source: a query read with `staleTime: Infinity` is never
+    // asked again, so a copy restored from disk would stand for good. A new
+    // such read joins the check by existing.
+    const root = fileURLToPath(new URL("../app", import.meta.url));
+    const once = new Set<string>();
+    let scanned = 0;
+    const callOf = (src: string, open: number): string => {
+      let depth = 0;
+      for (let i = open; i < src.length; i++) {
+        if (src[i] === "(") depth++;
+        else if (src[i] === ")" && --depth === 0) return src.slice(open, i + 1);
+      }
+      return src.slice(open);
+    };
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) {
+          const src = readFileSync(full, "utf8");
+          for (const m of src.matchAll(
+            /trpc\.([A-Za-z]+(?:\.[A-Za-z]+)+)\.use(?:Suspense)?(?:Infinite)?Query\(/g
+          )) {
+            scanned++;
+            const call = callOf(src, m.index! + m[0].length - 1);
+            if (/staleTime:\s*Infinity\b/.test(call)) once.add(m[1]!);
+          }
+        }
+      }
+    };
+    walk(root);
+    // Non-vacuous: the scan reads the app's query calls, and still finds the
+    // bundle's code read (twice in use-host-modules.ts: the set and its layers).
+    expect(scanned).toBeGreaterThan(100);
+    expect(once).toContain("renderers.hostModules");
+    // Self-check of the call reader on a literal sample.
+    expect(
+      /staleTime:\s*Infinity\b/.test(
+        callOf("x.useQuery({}, { enabled, staleTime: Infinity }); y", 10)
+      )
+    ).toBe(true);
+    expect([...once].filter((p) => mayPersistQueryKey(key(p)))).toEqual([]);
+  });
+
   it("reads the path out of a tRPC key only", () => {
     expect(trpcPathOf(key("presence.totp.get"))).toBe("presence.totp.get");
     expect(trpcPathOf(["pod-updates"])).toBeNull();
@@ -252,6 +311,31 @@ describe("whose cache it is, and for how long", () => {
       Date.now() - PERSIST_MAX_AGE_MS + 60_000
     );
     expect(await restoreQueryCache(client(), young, SCOPE)).toBe("restored");
+  });
+
+  it("never restores the renderer bundle's code a cache already holds", async () => {
+    const source = client();
+    source.setQueryData(key("renderers.hostModules", { modules: ["kit:editor"] }), {
+      setSha256: "old-set",
+      modules: { "kit:editor": "/* the previous editor */" },
+    });
+    source.setQueryData(key("renderers.status"), { bundle: { version: "h-old" } });
+    // Written by the predicate before 3 Dec 2026, which kept it.
+    const { dehydrate } = await import("@tanstack/react-query");
+    const SuperJSON = (await import("superjson")).default;
+    const store = memoryStore({
+      ...SCOPE,
+      persistedAt: Date.now(),
+      state: SuperJSON.stringify(dehydrate(source)),
+    });
+    const target = client();
+    expect(await restoreQueryCache(target, store, SCOPE)).toBe("restored");
+    expect(
+      target.getQueryState(key("renderers.hostModules", { modules: ["kit:editor"] }))
+    ).toBeUndefined();
+    expect(target.getQueryData(key("renderers.status"))).toEqual({
+      bundle: { version: "h-old" },
+    });
   });
 
   it("filters a denied query that is already on disk", async () => {
