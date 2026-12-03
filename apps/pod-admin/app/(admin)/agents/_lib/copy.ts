@@ -17,6 +17,10 @@ export const en = {
   "connected.failed": "Couldn't load agents.",
   "own.title": "The pod's own agents",
   "own.hint": "The twin, capture agents and Intelligence personas",
+  "synapAi.title": "Your Synap AI",
+  "synapAi.hint": "The AI you talk to: it acts for you, within what you allow",
+  "synapAi.name": "Synap AI",
+  "synapAi.failed": "Couldn't read your Synap AI.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -30,4 +34,9 @@ export const fr: Catalog<typeof en> = {
   "connected.failed": "Impossible de charger les agents.",
   "own.title": "Les agents du pod",
   "own.hint": "Le jumeau, les agents de capture et les personas d’Intelligence",
+  "synapAi.title": "Votre Synap AI",
+  "synapAi.hint":
+    "L’IA à qui vous parlez : elle agit pour vous, dans ce que vous autorisez",
+  "synapAi.name": "Synap AI",
+  "synapAi.failed": "Impossible de lire votre Synap AI.",
 };

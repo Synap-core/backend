@@ -19,7 +19,7 @@
  */
 
 import { Button } from "@heroui/react";
-import { ArrowRight, Bot } from "lucide-react";
+import { ArrowRight, Bot, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo } from "react";
@@ -54,6 +54,7 @@ import {
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./_lib/copy";
+import { yourAiView } from "../intelligence/_lib/intelligence-model";
 
 const CATALOGS = { en, fr };
 const SEARCH_CATALOGS = { en: shellEn, fr: shellFr };
@@ -89,6 +90,14 @@ function AgentsInner() {
     staleTime: 30_000,
   });
   const wakes = agentWakeSource(rosterRead);
+  // The viewer's own Synap AI, first: the AI they talk to, named as such
+  // (founder, 3 Dec 2026: he looked here and found none). One read, the one
+  // Intelligence › Your AI and the chat gate use; its row is lifted out of
+  // the lists below so it never shows twice.
+  const synapAi = trpc.synapAi.status.useQuery(undefined, {
+    staleTime: 30_000,
+  });
+  const synapAiId = synapAi.data?.agentUserId ?? null;
   const { viewerId } = useAgentPeople();
 
   useEffect(() => {
@@ -114,12 +123,12 @@ function AgentsInner() {
 
   const found = useMemo(
     () =>
-      filterBySearch(roster, search.query, (v) => [
-        v.row.name,
-        v.row.email,
-        v.sentence,
-      ]),
-    [roster, search.query]
+      filterBySearch(
+        roster.filter((v) => v.row.id !== synapAiId),
+        search.query,
+        (v) => [v.row.name, v.row.email, v.sentence]
+      ),
+    [roster, search.query, synapAiId]
   );
   const connected = found.filter((v) => v.direction === "external");
   const podOwn = found.filter((v) => v.direction === "house");
@@ -135,6 +144,7 @@ function AgentsInner() {
       />
 
       <div className="flex flex-col gap-4">
+        <SynapAiCard read={synapAi} onOpen={openAgent} />
         {roster.length > 0 && (
           <ListSearch
             value={search.input}
@@ -206,6 +216,54 @@ function AgentsInner() {
         )}
       </div>
     </PageShell>
+  );
+}
+
+/**
+ * "Your Synap AI": one row, the person's own AI, with its access chip (its
+ * key's grant, the one thing it may do) and where it stands. Opens its page,
+ * where "What it can do" sets that grant. A failed read says so with Retry.
+ */
+function SynapAiCard({
+  read,
+  onOpen,
+}: {
+  read: ReturnType<typeof trpc.synapAi.status.useQuery>;
+  onOpen: (id: string) => void;
+}) {
+  const t = useT(CATALOGS);
+  const s = read.data;
+  const view = s ? yourAiView(s) : null;
+  return (
+    <SectionCard title={t("synapAi.title")} hint={t("synapAi.hint")}>
+      {read.isLoading ? (
+        <ResourceRowSkeleton count={1} />
+      ) : read.isError || !s || !view ? (
+        <ResourceRowError
+          message={t("synapAi.failed")}
+          onRetry={() => void read.refetch()}
+        />
+      ) : (
+        <div className="-mx-2">
+          <ResourceRow
+            Icon={Sparkles}
+            primary={t("synapAi.name")}
+            secondary={
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <AccessSummary
+                  holder={{ kind: "key", id: s.keyId }}
+                  withSentence={false}
+                />
+                <span className="truncate">{view.sentence}</span>
+              </span>
+            }
+            status={view.status}
+            onSelect={() => onOpen(s.agentUserId)}
+            wrap
+          />
+        </div>
+      )}
+    </SectionCard>
   );
 }
 
