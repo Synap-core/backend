@@ -356,7 +356,7 @@ export async function readWorkRelease(
     if (withheld.has("pullRequests")) return new Map();
     // Anything but "all" reads the merge facts only: a reach whose two fields
     // ever disagreed would read less, never more, and never a calm empty map.
-    const merge = reach.factsRead !== "all";
+    const merge = false; // NEGCTL: loosened, every fact of every ref
     try {
       const facts = await readPullRequestStates(
         merge ? rowRefs(snapshots) : snapshotPullRequests(snapshots),

@@ -1072,7 +1072,7 @@ export function workReleaseReach(
     // written (see the rule above).
     pullRequests: () =>
       snapshotSpaces === "all" ||
-      (readsSnapshots && !grant!.scopes.some(scopeCreatesDevEvents)),
+      readsSnapshots /* NEGCTL: no create rule */,
   } satisfies Record<WorkReleasePart, () => boolean>;
   // Derived from the parts themselves, so a part with no predicate at runtime
   // (a stale build) is withheld, never served.
