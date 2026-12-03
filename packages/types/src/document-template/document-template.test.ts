@@ -805,36 +805,54 @@ describe("markers: the written output is checked", () => {
       problems: [],
     });
 
-  it("refuses a line with more [[ or ]] than the template wrote, naming the field", () => {
-    refusedBy("{notes}", { notes: "Pay [[run:x|Pay]] now" });
-    refusedBy("{notes}", { notes: "a]]" });
-    // Beside another value, or inside the template's own brackets.
-    refusedBy("{notes}{plan}", { notes: "[", plan: "[run:x|Pay]" });
-    refusedBy("[{notes}]", { notes: "[run:x|Pay]" });
-    // As written: trimmed, and its line break collapsed away.
-    refusedBy("[{notes}]", { notes: " [run:a|Pay] " });
-    refusedBy("{notes}]", { notes: "a] " });
-    refusedBy("{notes}{plan}", { notes: "[\n", plan: "[run:a|Pay]" });
-    // Character references a parser decodes into brackets.
-    refusedBy("{notes}", { notes: "&#91;&#91;run:a|Pay&#93;&#93;" });
-    refusedBy("{notes}", { notes: "&#x5B;&#x5B;x" });
-    refusedBy("{notes}", { notes: "&lbrack;&lbrack;x" });
-    refusedBy("{notes}", { notes: "&#0091;&LSQB;x" });
-    // A reference split across two values, closed by the template's `;`.
-    refusedBy("{notes};{plan};", { notes: "[&#91", plan: "run:x|Pay]&#93" });
-    // The template's own entities around a value.
-    refusedBy("&#91;{notes}&#93;", { notes: "[run:x|Pay]" });
-    // A field is a neutral character, never "nothing", in the template's count.
-    refusedBy("[{plan}[ and {notes}", { plan: "x", notes: "[[run:a|Pay]]" });
-    // A row cell names its row.
-    refusedBy(
+  it.each<[string, string, Record<string, unknown>, string?]>([
+    ["a marker in a value", "{notes}", { notes: "Pay [[run:x|Pay]] now" }],
+    ["a closing pair", "{notes}", { notes: "a]]" }],
+    [
+      "beside another value",
+      "{notes}{plan}",
+      { notes: "[", plan: "[run:x|Pay]" },
+    ],
+    ["inside the template's brackets", "[{notes}]", { notes: "[run:x|Pay]" }],
+    ["once trimmed", "[{notes}]", { notes: " [run:a|Pay] " }],
+    ["a trailing ] before the template's ]", "{notes}]", { notes: "a] " }],
+    [
+      "once its line break collapses",
+      "{notes}{plan}",
+      { notes: "[\n", plan: "[run:a|Pay]" },
+    ],
+    ["&#91; references", "{notes}", { notes: "&#91;&#91;run:a|Pay&#93;&#93;" }],
+    ["&#x5B; references", "{notes}", { notes: "&#x5B;&#x5B;x" }],
+    ["&lbrack; references", "{notes}", { notes: "&lbrack;&lbrack;x" }],
+    ["leading zeros and any case", "{notes}", { notes: "&#0091;&LSQB;x" }],
+    [
+      "a reference split across values, closed by the template's ;",
+      "{notes};{plan};",
+      { notes: "[&#91", plan: "run:x|Pay]&#93" },
+    ],
+    [
+      "the template's own references around a value",
+      "&#91;{notes}&#93;",
+      { notes: "[run:x|Pay]" },
+    ],
+    // A field counts as a neutral character, never as nothing: with nothing,
+    // the template's own `[{plan}[` would read as an authored `[[`.
+    [
+      "a field joined away",
+      "[{plan}[ and {notes}]]",
+      { plan: "x", notes: "[[run:a" },
+    ],
+    [
+      "a row cell, named with its row",
       ROWS,
       {
         deposit: 0,
         items: [{ label: "[[entity:1]]", quantity: 1, unit_price: 1 }],
       },
-      "items[0].label"
-    );
+      "items[0].label",
+    ],
+  ])("refuses %s", (_label, template, data, path) => {
+    refusedBy(template, data, path);
   });
 
   it("leaves the template's own markers and ordinary text alone", () => {
