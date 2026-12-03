@@ -26,7 +26,8 @@ type Row = {
   createdAt: Date;
 };
 const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n));
-const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const uuid = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ROWS: Row[] = [
   { name: "code-a", kind: "code", workspaceId: A },
   { name: "rule-a", kind: "instruction", workspaceId: A },

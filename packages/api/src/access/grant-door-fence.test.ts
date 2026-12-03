@@ -271,12 +271,12 @@ describe("GET /agent-skills/executable: an AI turn reads the skills its skill.re
     const inW1 = key({ permissions: ["skill.read"], workspaceIds: ["w1"] });
     expect(skillReadableByGrant(null, "w2")).toBe(true); // a person
     expect(skillReadableByGrant(key({ permissions: ["*"] }), null)).toBe(true);
-    expect(skillReadableByGrant(key({ permissions: ["skill.read"] }), "w2")).toBe(
-      true
-    );
-    expect(skillReadableByGrant(key({ permissions: ["skill.read"] }), null)).toBe(
-      true
-    );
+    expect(
+      skillReadableByGrant(key({ permissions: ["skill.read"] }), "w2")
+    ).toBe(true);
+    expect(
+      skillReadableByGrant(key({ permissions: ["skill.read"] }), null)
+    ).toBe(true);
     expect(skillReadableByGrant(inW1, "w1")).toBe(true);
     expect(skillReadableByGrant(inW1, "w2")).toBe(false);
     // A pod-wide or personal skill is in no space: a space pin never reads it.
@@ -1419,14 +1419,27 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
       expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
     }
   );
-  it("the skill doors open no code skill and no deeper path", () => {
+  it("the skill doors open no deeper path; code skills only on skill.read (EXECUTABLE_SKILLS)", () => {
     for (const path of [
-      "/agent-skills/executable",
-      `/agent-skills/executable/${U}`,
       "/agent-skills/by-slug/rules/start-here",
       "/agent-skills/not-a-uuid",
     ])
       expect(restDoorAllowed("GET", path, COMPUTER), path).toBe(false);
+    // LOAD_SKILL (any live key) never opens the code skills: the same key
+    // without skill.read is refused them (decision 88c51839 #1).
+    const withoutSkill = aiDefaultCapabilities().filter(
+      (p) => !p.startsWith("skill.")
+    );
+    // Non-vacuity: the AI preset does hold a skill permission to take away.
+    expect(withoutSkill.length).toBeLessThan(aiDefaultCapabilities().length);
+    const noSkillRead = key({ permissions: withoutSkill });
+    for (const path of [
+      "/agent-skills/executable",
+      `/agent-skills/executable/${U}`,
+    ]) {
+      expect(restDoorAllowed("GET", path, COMPUTER), path).toBe(true);
+      expect(restDoorAllowed("GET", path, noSkillRead), path).toBe(false);
+    }
   });
   it("GET /import/units-job/:id: polled by a key that can start an import", () => {
     const path = `/import/units-job/${U}`;
