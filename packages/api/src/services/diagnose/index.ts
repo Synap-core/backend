@@ -43,9 +43,22 @@ import {
   ProposalStatus,
   notAnAppAgent,
   getRequestGrant,
+  type KeyGrant,
 } from "@synap/database";
-import { isFencedGrant } from "../../access/grant-door-fence.js";
-import { DIAGNOSE_MODE_REFUSED } from "./fenced-modes.js";
+import {
+  REFUSAL_AGENT_ID,
+  REFUSAL_FEED_WITHOUT_FLOW_TYPE,
+  REFUSAL_RUN_ID,
+  refusalForClass,
+  refusalForFlowType,
+  FENCED_CLASS_MODES,
+  FENCED_FLOW_TYPES,
+} from "./fenced-modes.js";
+import {
+  grantHoldsAction,
+  isFencedGrant,
+} from "../../access/grant-door-fence.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "../../connectors/external-dispatch-constants.js";
 import { authoredByUser } from "../agent-identity-service.js";
 import type { ProposalRevision } from "@synap/database";
@@ -229,27 +242,13 @@ export async function diagnoseRouter(
 ): Promise<DiagnoseResult> {
   const { userId } = input;
 
-  // A key the grant FENCES reads one thing here: the health of a space its
-  // grant names. Everything below reads the whole pod on the person's floor,
-  // which no grant bounds, so it is never reached (the door admits the key,
-  // this is where the mode narrows: `DIAGNOSE` in grant-door-fence.ts).
-  if (isFencedGrant(getRequestGrant())) {
-    if (input.agentId || input.runId || !input.id) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: DIAGNOSE_MODE_REFUSED,
-      });
-    }
-    const report = await diagnoseGrantedSpace(userId, input.id, {
-      reader: {
-        userId,
-        agentUserId: input.agentUserId ?? null,
-        isHubProtocol: true,
-      },
-      since: parseSince(input.since),
-    });
-    return report ?? absentIdError(input.id);
-  }
+  // A key the grant FENCES is answered per mode (`fenced-modes.ts`): the
+  // health of a space its grant names, and the modes whose every query goes
+  // through the grant. Everything below reads the whole pod on the person's
+  // floor, which no grant bounds, so it is never reached (the door admits the
+  // key, this is where the mode narrows: `DIAGNOSE` in grant-door-fence.ts).
+  const grant = getRequestGrant();
+  if (grant && isFencedGrant(grant)) return diagnoseFenced(input, grant);
 
   // 1. Explicit agent-quality intent.
   if (input.agentId) {
@@ -317,6 +316,103 @@ export async function diagnoseRouter(
     workspaceId: input.workspaceId ?? null,
     stuckThresholdHours: input.stuckThresholdHours,
   });
+}
+
+const refuse = (message: string): never => {
+  throw new TRPCError({ code: "FORBIDDEN", message });
+};
+
+/** `<subject>.read` is not held by any scope: the answer is withheld, not 0. */
+const withheldClass = (type: DiagnoseClass, subject: string): ClassReport => ({
+  mode: "class",
+  type,
+  summary: `Withheld: this key's grant does not read ${subject}s, so they cannot be counted here (this is not "none").`,
+  detail: { withheld: true, needs: `${subject}.read` },
+});
+
+async function fencedClass(
+  userId: string,
+  grant: KeyGrant,
+  type: DiagnoseClass,
+  workspaceId: string | undefined
+): Promise<ClassReport | { error: string }> {
+  const mode = FENCED_CLASS_MODES[type];
+  if (
+    mode.allowed &&
+    mode.subject &&
+    !grantHoldsAction(grant, mode.subject, "read")
+  )
+    return withheldClass(type, mode.subject);
+  return diagnoseClass(userId, type, workspaceId);
+}
+
+async function diagnoseFenced(
+  input: DiagnoseInput,
+  grant: KeyGrant
+): Promise<DiagnoseResult> {
+  const { userId } = input;
+  if (input.agentId) return refuse(REFUSAL_AGENT_ID);
+  if (input.runId) return refuse(REFUSAL_RUN_ID);
+  if (input.id) {
+    const report = await diagnoseGrantedSpace(userId, input.id, {
+      reader: {
+        userId,
+        agentUserId: input.agentUserId ?? null,
+        isHubProtocol: true,
+      },
+      since: parseSince(input.since),
+    });
+    return report ?? absentIdError(input.id);
+  }
+  if (input.type) {
+    if (!CLASS_VALUES.includes(input.type))
+      return {
+        error: `Unknown type "${input.type}". Expected one of: ${CLASS_VALUES.join(", ")}`,
+      };
+    const refused = refusalForClass(input.type);
+    if (refused) return refuse(refused);
+    return fencedClass(
+      userId,
+      grant,
+      input.type,
+      input.workspaceId ?? undefined
+    );
+  }
+  if (input.flowType || input.flowId) {
+    if (!input.flowType) return refuse(REFUSAL_FEED_WITHOUT_FLOW_TYPE);
+    const refused = refusalForFlowType(input.flowType);
+    if (refused) return refuse(refused);
+    const mode = FENCED_FLOW_TYPES[input.flowType];
+    if (
+      mode.allowed &&
+      mode.subject &&
+      !grantHoldsAction(grant, mode.subject, "read")
+    )
+      return {
+        error: `Withheld: this key's grant does not read ${mode.subject}s, so this run feed cannot be listed (this is not "none").`,
+      };
+    const runs = await listRuns({
+      userId,
+      flowType: input.flowType,
+      flowId: input.flowId,
+      limit: input.limit,
+    });
+    return { mode: "run-feed", runs };
+  }
+  // No arguments: a summary over what the grant reads. Not the whole-pod
+  // health, whose reads (capabilities, agents, the review queue on the
+  // person's floor) no grant bounds.
+  const [proposals, sessions] = await Promise.all([
+    fencedClass(userId, grant, "proposal", input.workspaceId ?? undefined),
+    fencedClass(userId, grant, "session", input.workspaceId ?? undefined),
+  ]);
+  if (!("mode" in proposals) || !("mode" in sessions))
+    return { error: "The summary could not be read." };
+  return {
+    mode: "granted-summary",
+    summary: `${proposals.summary} ${sessions.summary}`,
+    detail: { proposals, sessions },
+  };
 }
 
 /** The session ids a run approval's receipt (`data.runResult.started[]`) names. */
@@ -1004,10 +1100,15 @@ async function diagnoseClass(
     // The review queue as a product: backlog + duplicate clusters (real twins:
     // the same change proposed twice, `findProposalTwins`).
     case "proposal": {
+      // The key's grant (`grantReadPredicate`, absent for an unfenced caller)
+      // narrows every proposal read here: a fenced key counts only the
+      // proposals its grant reads.
+      const grantWhere = grantReadPredicate(proposals);
       const lensWhere = and(
         userVisibleWhere(proposals.workspaceId, userId),
         eq(proposals.status, ProposalStatus.PENDING),
-        workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined
+        workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined,
+        grantWhere
       );
       // EXACT count + oldest: the scan below is capped and feeds only the
       // duplicate clusters, so its length is never the number reported.
@@ -1048,7 +1149,8 @@ async function diagnoseClass(
           and(
             authoredByUser(userId),
             eq(proposals.status, ProposalStatus.PENDING),
-            workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined
+            workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined,
+            grantWhere
           )
         );
       // Twins, not the review fingerprint's groups: seven runs of one delete

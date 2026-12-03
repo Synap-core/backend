@@ -356,7 +356,19 @@ export interface DiagnoseError {
   error: string;
 }
 
+/**
+ * What a key the grant fences gets for `diagnose({})`: a summary over what its
+ * grant reads (the review queue and the running sessions), each part either
+ * counted or WITHHELD, never 0 for a part the key cannot read.
+ */
+export interface GrantedSummaryReport {
+  mode: "granted-summary";
+  summary: string;
+  detail: { proposals: ClassReport; sessions: ClassReport };
+}
+
 export type DiagnoseResult =
+  | GrantedSummaryReport
   | GlobalHealthReport
   | AgentScorecard
   | ClassReport

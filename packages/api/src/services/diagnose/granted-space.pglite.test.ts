@@ -458,15 +458,13 @@ describe("the health a fenced key gets says what it could not read", () => {
 describe("every other diagnose mode stays refused for a fenced key", () => {
   const refused = (input: Parameters<typeof diagnoseRouter>[0]) =>
     runWithGrant(grantOn(WS), () => diagnoseRouter(input));
-  const MESSAGE = /reads the whole pod/;
+  const MESSAGE = /Your key can diagnose:/;
   it.each([
-    ["whole-pod health", {}],
-    ["a class", { type: "proposal" as const }],
     ["the workspace landscape", { type: "workspace" as const }],
     ["usage", { type: "usage" as const }],
     ["an agent", { agentId: "agent-1" }],
     ["a run", { runId: "r1", flowType: "playbook" as const }],
-    ["a run feed", { flowType: "playbook" as const }],
+    ["a run feed of an unbounded ledger", { flowType: "automation" as const }],
     ["an agent beside a granted id", { id: WS, agentId: "agent-1" }],
     [
       "a run beside a granted id",
