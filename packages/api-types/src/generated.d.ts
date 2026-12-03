@@ -1193,7 +1193,15 @@ declare enum AgentType {
  */
 export type AgentTypeString = `${AgentType}` | (string & {});
 export type IsFailureActor = "operator" | "payer";
-export type IsFailureAction = "ask_admin" | "fix_payment" | "none" | "raise_limit" | "top_up" | "upgrade";
+declare const IS_FAILURE_ACTIONS: readonly [
+	"top_up",
+	"upgrade",
+	"ask_admin",
+	"fix_payment",
+	"raise_limit",
+	"none"
+];
+export type IsFailureAction = (typeof IS_FAILURE_ACTIONS)[number];
 declare enum AIStepType {
 	THINKING = "thinking",
 	TOOL_CALL = "tool_call",
