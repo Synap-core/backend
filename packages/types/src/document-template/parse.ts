@@ -21,14 +21,13 @@ export const PATH_SOURCE = "[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*";
 const PATH = new RegExp(`^${PATH_SOURCE}$`);
 
 /**
- * An inline reference `{path}`. Group 1 = path. `{{…}}` is not ours (the
- * lookarounds leave it alone), and braces holding anything but a path are
- * plain text.
+ * An identifier-shaped brace `{name}` or `{a.b}`, any case. Group 1 = name.
+ * Only a declared field path is filled; any other one (`{clientName}`) stays
+ * as written and is recorded. `{{…}}` is not ours (the lookarounds), and
+ * braces holding anything else (`{see below}`) are plain text.
  */
-export const REFERENCE = new RegExp(
-  `(?<!\\{)\\{(${PATH_SOURCE})\\}(?!\\})`,
-  "g"
-);
+const REFERENCE =
+  /(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}(?!\})/g;
 
 const BLOCK_LINE = /^:::/;
 const CLOSE = /^:::\s*$/;
@@ -248,7 +247,7 @@ export function parseDocumentTemplate(
   return { nodes: root.nodes, problems };
 }
 
-/** Every `{path}` reference on one line, in order. */
+/** Every identifier-shaped `{name}` on one line, in order. */
 export function lineReferences(
   text: string
 ): { path: string; index: number; raw: string }[] {

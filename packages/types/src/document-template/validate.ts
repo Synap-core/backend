@@ -1,8 +1,8 @@
 /**
- * THE validator of a document template against its schema: run at author
- * time, at save time, in CI, and by `renderDocumentTemplate` before it writes
- * a line (a render refuses on any "error"). It reads `parseDocumentTemplate`'s
- * parse, never the text a second way.
+ * THE validator of a document template against its schema. Today
+ * `renderDocumentTemplate` runs it before writing a line (a render refuses on
+ * any "error"); the authoring tool, the save door and CI will run the same
+ * one. It reads `parseDocumentTemplate`'s parse, never the text a second way.
  */
 import { PATH_SOURCE, lineReferences, parseDocumentTemplate } from "./parse.js";
 import {
@@ -25,14 +25,14 @@ const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const NUMBER_LITERAL = /^-?\d+(?:\.\d+)?$/;
 
 /** Roots the grammar owns: no field may be named under them. */
-export const RESERVED_ROOTS = ["row", "totals"] as const;
+const RESERVED_ROOTS = ["row", "totals"] as const;
 /** What `{totals.<name>}` may read inside a totals block. */
-export const TOTAL_NAMES = ["subtotal", "vat", "total"] as const;
+const TOTAL_NAMES = ["subtotal", "vat", "total"] as const;
 /** The computed column of a rows block: quantity x unit_price. */
 export const AMOUNT_COLUMN = "amount";
 
 /** A calendar date written `YYYY-MM-DD` that exists. */
-export function isIsoDate(value: string): boolean {
+function isIsoDate(value: string): boolean {
   const m = ISO_DATE.exec(value);
   if (!m) return false;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
@@ -183,7 +183,13 @@ export function checkParsedTemplate(
 
   const checkLine = (l: DocumentTemplateLine, scope: LineScope): void => {
     const problem = at(l.line);
-    for (const { path } of lineReferences(l.text)) {
+    for (const { path, index } of lineReferences(l.text)) {
+      // `Ref:{code}` (or `Ref:{a}{code}`, `{a}` empty): a value led by a
+      // letter would start a text directive after the template's colon.
+      const before = l.text
+        .slice(0, index)
+        .replace(/(?:\{[A-Za-z_][\w.]*\})+$/, "");
+      if (before.endsWith(":")) problem("reference-after-colon", path);
       const [root, ...rest] = path.split(".");
       if (root === "row") {
         if (!scope.row) problem("row-reference-outside-rows", path);

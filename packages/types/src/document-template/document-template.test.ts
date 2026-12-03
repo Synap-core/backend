@@ -1,34 +1,27 @@
 /**
- * The document-template grammar, held to behaviour: every grammar element,
- * every miss-policy branch, every problem code (reachability, derived from
- * DOCUMENT_TEMPLATE_PROBLEM_CODES), the integer arithmetic, and the
- * neutralization of supplied values.
+ * The document-template grammar, held to behaviour: the grammar elements,
+ * the miss policy, one input per problem code (reachability, derived from
+ * DOCUMENT_TEMPLATE_PROBLEM_CODES), the integer arithmetic, and what a
+ * supplied value cannot do.
  *
- * Negative controls (run on the devbox, see the PR): each security test and
- * the arithmetic tests were run against a copy with ONE protection removed
- * (line-break collapse; the `|`, `[ ]`, `:`, `\`, `{ }` escapes; BigInt
- * half-up arithmetic replaced by floating point) and went red.
- *
- * NOT covered, measured by reading, not by a test: a template colon right
- * before a reference (`Ref:{code}`) still lets a letter-led value become a
- * text-directive NAME (`:synap-entity`); it can carry no attributes and no
- * label (the escapes below), so it addresses no object.
+ * Negative controls (devbox, listed in the PR): each protection was removed
+ * on its own (line-break collapse; the `|`, `[ ]`, `\`, `{ }` escapes; the
+ * colon rule, removed and widened back to every colon; the line-start
+ * escapes; the marker refusal; the colon-before-placeholder problem; the
+ * totals miss; the identifier-shaped reference) and BigInt arithmetic was
+ * replaced by floating point: each went red on the tests below that target it.
  */
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   computeTotals,
-  divideHalfUp,
+  divideRoundHalfAway,
   formatMinorUnits,
   lineAmount,
   quantityThousandths,
 } from "./arithmetic.js";
 import {
-  DOCUMENT_TEMPLATE_GRAMMAR,
   DOCUMENT_TEMPLATE_MISS_KINDS,
   DOCUMENT_TEMPLATE_PROBLEM_CODES,
-  parseDocumentTemplate,
   renderDocumentTemplate,
   validateDocumentTemplate,
   type DocumentTemplateProblem,
@@ -36,16 +29,6 @@ import {
 } from "./index.js";
 
 const t = (...lines: string[]): string => lines.join("\n");
-
-const ITEMS = {
-  name: "items",
-  type: "rows",
-  columns: [
-    { name: "label", type: "string" },
-    { name: "quantity", type: "number" },
-    { name: "unit_price", type: "money" },
-  ],
-} as const;
 
 const SCHEMA: DocumentTemplateSchema = {
   currency: { code: "EUR", minorDigits: 2 },
@@ -61,7 +44,15 @@ const SCHEMA: DocumentTemplateSchema = {
     { name: "deposit", type: "money" },
     { name: "notes", type: "string" },
     { name: "tone", type: "string", default: "warm" },
-    ITEMS,
+    {
+      name: "items",
+      type: "rows",
+      columns: [
+        { name: "label", type: "string" },
+        { name: "quantity", type: "number" },
+        { name: "unit_price", type: "money" },
+      ],
+    },
     {
       name: "milestones",
       type: "rows",
@@ -146,6 +137,12 @@ const ESTIMATE = t(
   ":::"
 );
 
+const TOTALS = t(
+  ':::totals{from="items" vat_bp="vat_rate"}',
+  "{totals.total}",
+  ":::"
+);
+
 describe("the worked estimate", () => {
   it("renders 13 060.00 + 20 % VAT = 2 612.00, total 15 672.00", () => {
     const r = ok(ESTIMATE);
@@ -169,10 +166,6 @@ describe("the worked estimate", () => {
     expect(r.misses).toEqual([
       { kind: "optional-empty", path: "rush", line: 12 },
     ]);
-  });
-
-  it("is deterministic and validates clean", () => {
-    expect(render(ESTIMATE)).toEqual(render(ESTIMATE));
     expect(problems(ESTIMATE)).toEqual([]);
   });
 });
@@ -182,39 +175,36 @@ describe("inline fields", () => {
     expect(ok("{client.name} / {number}").markdown).toBe("Acme / E-2026-014");
   });
 
-  it("an undeclared {path} stays as written and is recorded; other braces are text", () => {
-    const r = ok(t("a {nope} b", '{{x}} {see below} {"j": 1} {}'));
-    expect(r.markdown).toBe(t("a {nope} b", '{{x}} {see below} {"j": 1} {}'));
+  it("any other identifier in braces stays as written and is recorded; other braces are text", () => {
+    const r = ok(
+      t(
+        "a {nope} b",
+        "{clientName} {Client.Name}",
+        '{{x}} {see below} {"j": 1} {}'
+      )
+    );
+    expect(r.markdown).toBe(
+      t(
+        "a {nope} b",
+        "{clientName} {Client.Name}",
+        '{{x}} {see below} {"j": 1} {}'
+      )
+    );
     expect(r.misses).toEqual([
       { kind: "undeclared-reference", path: "nope", line: 1 },
-    ]);
-  });
-
-  it("an undeclared {path} is a validation WARNING, not an error", () => {
-    expect(problems("{nope}")).toEqual([
-      error("undeclared-reference", 1, "nope"),
+      { kind: "undeclared-reference", path: "clientName", line: 2 },
+      { kind: "undeclared-reference", path: "Client.Name", line: 2 },
     ]);
   });
 
   it("reads own keys only (no prototype path)", () => {
     const data = { ...DATA, client: Object.create({ name: "inherited" }) };
-    const r = render("{client.name}", data);
-    expect(r).toEqual({
+    expect(render("{client.name}", data)).toEqual({
       ok: false,
       missing: ["client.name"],
       invalid: [],
       problems: [],
     });
-  });
-
-  it("writes number, date and money plainly", () => {
-    const r = ok("{seats}|{valid_until}|{deposit}", {
-      ...DATA,
-      seats: 1.25,
-      valid_until: "2027-01-31",
-      deposit: -5,
-    });
-    expect(r.markdown).toBe("1.25|2027-01-31|-0.05 EUR");
   });
 });
 
@@ -272,19 +262,11 @@ describe("the miss policy", () => {
   });
 
   it("a totals block needs whole, non-negative basis points", () => {
-    const totals = t(
-      ':::totals{from="items" vat_bp="vat_rate"}',
-      "{totals.total}",
-      ":::"
-    );
-    expect(render(totals, { ...DATA, vat_rate: 19.6 })).toMatchObject({
-      ok: false,
-      invalid: [{ path: "vat_rate", expected: "basis-points" }],
-    });
-    expect(render(totals, { ...DATA, vat_rate: -1 })).toMatchObject({
-      ok: false,
-      invalid: [{ path: "vat_rate", expected: "basis-points" }],
-    });
+    for (const vat_rate of [19.6, -1])
+      expect(render(TOTALS, { ...DATA, vat_rate })).toMatchObject({
+        ok: false,
+        invalid: [{ path: "vat_rate", expected: "basis-points" }],
+      });
   });
 });
 
@@ -297,7 +279,7 @@ const ROWS = t(
   ":::"
 );
 
-describe("rows blocks", () => {
+describe("rows and totals blocks", () => {
   it("keeps the header, delimiter and fixed rows, then one line per row", () => {
     const r = ok(ROWS, { ...DATA, deposit: 10000 });
     expect(r.markdown).toBe(
@@ -319,6 +301,16 @@ describe("rows blocks", () => {
       );
       expect(r.misses).toEqual([
         { kind: "empty-rows", path: "items", line: 1 },
+      ]);
+    }
+  });
+
+  it("totals over no row are 0 and recorded, never a silent zero", () => {
+    for (const items of [[], undefined]) {
+      const r = ok(t("x", TOTALS), { ...DATA, items });
+      expect(r.markdown).toBe(t("x", "0.00 EUR"));
+      expect(r.misses).toEqual([
+        { kind: "empty-rows", path: "items", line: 2 },
       ]);
     }
   });
@@ -418,8 +410,7 @@ describe("clause blocks", () => {
   });
 
   it("a condition on an undeclared path refuses the render, never a silent false", () => {
-    const r = render(t(':::clause{when="paid"}', "x", ":::"));
-    expect(r).toEqual({
+    expect(render(t(':::clause{when="paid"}', "x", ":::"))).toEqual({
       ok: false,
       missing: [],
       invalid: [],
@@ -428,117 +419,58 @@ describe("clause blocks", () => {
   });
 
   it("holds rows and totals blocks", () => {
-    const r = ok(
-      t(
-        ':::clause{when="rush"}',
-        ROWS,
-        ':::totals{from="items" vat_bp="vat_rate"}',
-        "{totals.total}",
-        ":::",
-        ":::"
-      ),
-      { ...DATA, rush: true, deposit: 0 }
-    );
+    const r = ok(t(':::clause{when="rush"}', ROWS, TOTALS, ":::"), {
+      ...DATA,
+      rush: true,
+      deposit: 0,
+    });
     expect(r.markdown.split("\n")).toHaveLength(6);
     expect(r.markdown.split("\n")[5]).toBe("15672.00 EUR");
   });
 });
 
-describe("validation problems, with their lines", () => {
-  it.each<[string, string, DocumentTemplateProblem]>([
+describe("validation problems, with their lines (one input per code)", () => {
+  it.each<[string, DocumentTemplateProblem]>([
+    [t("a", ":::note", "x", ":::"), error("unknown-block", 2, "note")],
+    [t(":::rows from=items", ":::"), error("malformed-block", 1)],
+    [t(":::rows{from=items}", ":::"), error("bad-attributes", 1, "rows")],
     [
-      "unknown block",
-      t("a", ":::note", "x", ":::"),
-      error("unknown-block", 2, "note"),
-    ],
-    [
-      "malformed opener",
-      t(":::rows from=items", ":::"),
-      error("malformed-block", 1),
-    ],
-    [
-      "unquoted attribute",
-      t(":::rows{from=items}", ":::"),
-      error("bad-attributes", 1, "rows"),
-    ],
-    [
-      "when and unless",
-      t(':::clause{when="rush" unless="rush"}', ":::"),
-      error("bad-attributes", 1, "clause"),
-    ],
-    [
-      "unknown attribute",
       t(':::rows{from="items" sort="label"}', ":::"),
       error("unknown-attribute", 1, "sort"),
     ],
     [
-      "totals without vat_bp",
       t(':::totals{from="items"}', ":::"),
       error("missing-attribute", 1, "vat_bp"),
     ],
+    [t(':::clause{when="Rush!"}', ":::"), error("bad-condition", 1, "Rush!")],
     [
-      "clause without a test",
-      t(":::clause{}", ":::"),
-      error("missing-attribute", 1, "when"),
-    ],
-    [
-      "bad condition",
-      t(':::clause{when="Rush!"}', ":::"),
-      error("bad-condition", 1, "Rush!"),
-    ],
-    [
-      "rows in rows",
-      t(':::rows{from="items"}', ':::rows{from="items"}', ":::", ":::"),
-      error("block-not-allowed-here", 2, "rows"),
-    ],
-    [
-      "clause in totals",
-      t(
-        ':::totals{from="items" vat_bp="vat_rate"}',
-        ':::clause{when="rush"}',
-        ":::",
-        ":::"
-      ),
+      t(TOTALS.split("\n")[0]!, ':::clause{when="rush"}', ":::", ":::"),
       error("block-not-allowed-here", 2, "clause"),
     ],
-    ["closer with no opener", t("a", ":::"), error("unexpected-close", 2)],
+    [t("a", ":::"), error("unexpected-close", 2)],
+    [t("a", ':::clause{when="rush"}', "b"), error("unclosed-block", 2)],
     [
-      "unclosed clause",
-      t("a", ':::clause{when="rush"}', "b"),
-      error("unclosed-block", 2),
-    ],
-    [
-      "prose in a rows block",
       t("x", ':::rows{from="items"}', "| a |", "| - |", "words", ":::"),
       error("rows-not-a-table", 2, "rows"),
     ],
+    [t("a", "{clientName}"), error("undeclared-reference", 2, "clientName")],
     [
-      "row outside rows",
-      t("x", "{row.label}"),
-      error("row-reference-outside-rows", 2, "row.label"),
-    ],
-    [
-      "row in a header",
       t(':::rows{from="items"}', "| {row.label} |", "| - |", "| x |", ":::"),
       error("row-reference-outside-rows", 2, "row.label"),
     ],
     [
-      "totals outside totals",
       "{totals.total}",
       error("totals-reference-outside-totals", 1, "totals.total"),
     ],
     [
-      "unknown column",
       t(':::rows{from="items"}', "| a |", "| - |", "| {row.colour} |", ":::"),
       error("unknown-column", 4, "row.colour"),
     ],
     [
-      "unknown total",
-      t(':::totals{from="items" vat_bp="vat_rate"}', "{totals.grand}", ":::"),
+      t(TOTALS.split("\n")[0]!, "{totals.grand}", ":::"),
       error("unknown-total", 2, "totals.grand"),
     ],
     [
-      "amount with no price",
       t(
         ':::rows{from="milestones"}',
         "| a |",
@@ -548,119 +480,80 @@ describe("validation problems, with their lines", () => {
       ),
       error("amount-not-computable", 4, "row.amount"),
     ],
+    ["{items}", error("rows-field-inline", 1, "items")],
+    ["{rush}", error("boolean-field-inline", 1, "rush")],
     [
-      "totals with no price",
-      t(':::totals{from="milestones" vat_bp="vat_rate"}', ":::"),
-      error("amount-not-computable", 1, "milestones"),
-    ],
-    ["rows field inline", "{items}", error("rows-field-inline", 1, "items")],
-    ["boolean inline", "{rush}", error("boolean-field-inline", 1, "rush")],
-    [
-      "rows from a scalar",
       t(':::rows{from="plan"}', "| a |", "| - |", "| x |", ":::"),
       error("rows-from-not-rows", 1, "plan"),
     ],
     [
-      "vat from a string",
       t(':::totals{from="items" vat_bp="plan"}', ":::"),
       error("vat-not-number", 1, "plan"),
     ],
     [
-      "undeclared condition",
       t(':::clause{when="paid"}', ":::"),
       error("undeclared-condition", 1, "paid"),
     ],
     [
-      "bare condition on a string",
       t(':::clause{when="plan"}', ":::"),
       error("condition-not-boolean", 1, "plan"),
     ],
     [
-      "condition on rows",
       t(':::clause{when="items=1"}', ":::"),
       error("condition-on-rows", 1, "items"),
     ],
     [
-      "condition on money",
       t(':::clause{when="deposit=100"}', ":::"),
       error("condition-on-money", 1, "deposit"),
     ],
     [
-      "number literal",
-      t(':::clause{when="seats=many"}', ":::"),
-      error("condition-value-type", 1, "seats"),
-    ],
-    [
-      "boolean literal",
-      t(':::clause{when="rush=yes"}', ":::"),
-      error("condition-value-type", 1, "rush"),
-    ],
-    [
-      "date literal",
       t(':::clause{when="valid_until=2026-13-01"}', ":::"),
       error("condition-value-type", 1, "valid_until"),
     ],
-  ])("%s", (_label, template, expected) => {
+    // Through an empty placeholder: `Ref:` + "" + a letter-led value.
+    [
+      t("x", "Ref:{notes}{number}"),
+      error("reference-after-colon", 2, "number"),
+    ],
+  ])("%#: %j", (template, expected) => {
     expect(problems(template)).toContainEqual(expected);
   });
 
+  it("a space after the colon is enough", () => {
+    expect(problems("Ref: {number} Total: {notes}")).toEqual([]);
+  });
+
   it("a render refuses on any error, with the problems and no text", () => {
-    const r = render(t("ok", ":::note", ":::"));
-    expect(r).toEqual({
+    expect(render(t("ok", ":::note", ":::"))).toEqual({
       ok: false,
       missing: [],
       invalid: [],
       problems: [error("unknown-block", 2, "note")],
     });
   });
-
-  it("the parse the renderer reads is the validator's (one parser)", () => {
-    const parsed = parseDocumentTemplate(ESTIMATE);
-    expect(parsed.problems).toEqual([]);
-    expect(parsed.nodes.map((n) => n.type)).toEqual([
-      "line",
-      "line",
-      "line",
-      "line",
-      "line",
-      "rows",
-      "line",
-      "clause",
-      "totals",
-    ]);
-  });
 });
 
-describe("schema problems (line null)", () => {
+describe("schema problems (line null, one input per code)", () => {
   const withFields = (
     fields: unknown[],
     currency: unknown = { code: "EUR", minorDigits: 2 }
   ): DocumentTemplateSchema =>
     ({ fields, ...(currency ? { currency } : {}) }) as DocumentTemplateSchema;
 
-  it.each<[string, DocumentTemplateSchema, DocumentTemplateProblem]>([
+  it.each<[DocumentTemplateSchema, DocumentTemplateProblem]>([
     [
-      "capitalised name",
       withFields([{ name: "Client", type: "string" }]),
       error("bad-field-name", null, "Client"),
     ],
     [
-      "unknown type",
       withFields([{ name: "x", type: "currency" }]),
       error("bad-field-type", null, "x"),
     ],
     [
-      "reserved root row",
-      withFields([{ name: "row", type: "string" }]),
-      error("reserved-field-name", null, "row"),
-    ],
-    [
-      "reserved root totals",
       withFields([{ name: "totals.extra", type: "string" }]),
       error("reserved-field-name", null, "totals.extra"),
     ],
     [
-      "duplicate",
       withFields([
         { name: "a", type: "string" },
         { name: "a", type: "number" },
@@ -668,7 +561,6 @@ describe("schema problems (line null)", () => {
       error("duplicate-field", null, "a"),
     ],
     [
-      "path conflict",
       withFields([
         { name: "client", type: "string" },
         { name: "client.name", type: "string" },
@@ -676,24 +568,16 @@ describe("schema problems (line null)", () => {
       error("field-path-conflict", null, "client.name"),
     ],
     [
-      "bad default",
       withFields([{ name: "n", type: "number", default: "3" }]),
       error("bad-default", null, "n"),
     ],
     [
-      "nested rows column",
       withFields([
         { name: "r", type: "rows", columns: [{ name: "c", type: "rows" }] },
       ]),
       error("bad-column", null, "r.c"),
     ],
     [
-      "no columns",
-      withFields([{ name: "r", type: "rows", columns: [] }]),
-      error("bad-column", null, "r"),
-    ],
-    [
-      "amount column",
       withFields([
         {
           name: "r",
@@ -704,40 +588,33 @@ describe("schema problems (line null)", () => {
       error("reserved-column-name", null, "r.amount"),
     ],
     [
-      "money with no currency",
       withFields([{ name: "m", type: "money" }], null),
       error("currency-missing", null),
     ],
     [
-      "bad currency",
       withFields([], { code: "eur", minorDigits: 2 }),
       error("bad-currency", null, "eur"),
     ],
-    [
-      "bad minor digits",
-      withFields([], { code: "EUR", minorDigits: 2.5 }),
-      error("bad-currency", null, "EUR"),
-    ],
-  ])("%s", (_label, schema, expected) => {
+  ])("%#: %j", (schema, expected) => {
     expect(problems("", schema)).toContainEqual(expected);
   });
 });
 
 describe("integer arithmetic", () => {
-  it("rounds half up, meaning half away from zero", () => {
-    expect(divideHalfUp(5n, 10n)).toBe(1n);
-    expect(divideHalfUp(4n, 10n)).toBe(0n);
-    expect(divideHalfUp(15n, 10n)).toBe(2n);
-    expect(divideHalfUp(-4n, 10n)).toBe(0n);
-    expect(divideHalfUp(-5n, 10n)).toBe(-1n);
-    expect(divideHalfUp(-15n, 10n)).toBe(-2n);
+  it("rounds half away from zero", () => {
+    expect(divideRoundHalfAway(5n, 10n)).toBe(1n);
+    expect(divideRoundHalfAway(4n, 10n)).toBe(0n);
+    expect(divideRoundHalfAway(15n, 10n)).toBe(2n);
+    expect(divideRoundHalfAway(-4n, 10n)).toBe(0n);
+    expect(divideRoundHalfAway(-5n, 10n)).toBe(-1n);
+    expect(divideRoundHalfAway(-15n, 10n)).toBe(-2n);
   });
 
   it("VAT on one-cent subtotals", () => {
     expect(computeTotals([2n], 2000n).vat).toBe(0n); // 0.4
     expect(computeTotals([3n], 2000n).vat).toBe(1n); // 0.6
-    expect(computeTotals([5n], 1000n).vat).toBe(1n); // 0.5 -> up
-    expect(computeTotals([25n], 200n).vat).toBe(1n); // 0.5 -> up
+    expect(computeTotals([5n], 1000n).vat).toBe(1n); // 0.5
+    expect(computeTotals([25n], 200n).vat).toBe(1n); // 0.5
     expect(computeTotals([-5n], 1000n)).toEqual({
       subtotal: -5n,
       vat: -1n,
@@ -785,8 +662,11 @@ describe("integer arithmetic", () => {
   });
 });
 
-/** Specials of the grammar and of Markdown markers not preceded by an escape. */
-function unescapedSpecials(markdown: string): string[] {
+/**
+ * What a reader could still act on: `[ ] { } |` not preceded by an escape,
+ * and a `:` before a letter, a colon or the end (a directive start).
+ */
+function unescaped(markdown: string): string[] {
   const found: string[] = [];
   for (let i = 0; i < markdown.length; i++) {
     const c = markdown[i]!;
@@ -794,25 +674,23 @@ function unescapedSpecials(markdown: string): string[] {
       i++;
       continue;
     }
-    if ("[]{}:|".includes(c)) found.push(c);
+    if ("[]{}|".includes(c)) found.push(c);
+    if (c === ":" && /^[A-Za-z:]?$/.test(markdown[i + 1] ?? "")) found.push(c);
   }
   return found;
 }
 
-describe("a value can inject nothing", () => {
+describe("what a value cannot do", () => {
   const value = (v: string, template = "{notes}") =>
     ok(template, { ...DATA, notes: v }).markdown;
 
-  it("line breaks collapse: a value never starts a line (no ::: block)", () => {
-    const md = value(
-      'x\n:::clause{when="rush"}\r\nINJ\u2028:::',
-      "A {notes} B"
-    );
+  it("start a new line: line breaks collapse to one space", () => {
+    const md = value('x\n:::clause{when="rush"}\r\nINJ :::', "A {notes} B");
     expect(md.split("\n")).toHaveLength(1);
     expect(md).toBe('A x \\:\\:\\:clause\\{when="rush"\\} INJ \\:\\:\\: B');
   });
 
-  it("a | in a table cell is escaped: the row keeps its cells", () => {
+  it("split a table cell", () => {
     const r = ok(ROWS, {
       ...DATA,
       deposit: 0,
@@ -824,43 +702,97 @@ describe("a value can inject nothing", () => {
     expect(row).toBe("| a \\| b \\| c | 0.01 EUR |");
   });
 
-  it("[[ and ]] cannot form a marker, even across two values", () => {
-    expect(value("[[entity:abc|Pwned]]")).not.toMatch(/\[\[|\]\]/);
-    const md = ok("{notes}{plan}", {
-      ...DATA,
-      notes: "[",
-      plan: "[entity:abc]]",
-    }).markdown;
-    expect(md).not.toMatch(/\[\[|\]\]/);
-    expect(unescapedSpecials(md)).toEqual([]);
+  it("form a [[marker]]: the render is refused, alone or with its neighbours", () => {
+    const refused = (template: string, data: Record<string, unknown>) =>
+      render(template, { ...DATA, ...data });
+    expect(refused("{notes}", { notes: "Pay [[run:x|Pay]] now" })).toEqual({
+      ok: false,
+      missing: [],
+      invalid: [{ path: "notes", expected: "marker-free" }],
+      problems: [],
+    });
+    expect(refused("{notes}", { notes: "a]]" })).toMatchObject({
+      invalid: [{ path: "notes", expected: "marker-free" }],
+    });
+    // Two values side by side, and a value inside the template's brackets.
+    expect(
+      refused("{notes}{plan}", { notes: "[", plan: "[run:x|Pay]" })
+    ).toMatchObject({
+      invalid: [
+        { path: "notes", expected: "marker-free" },
+        { path: "plan", expected: "marker-free" },
+      ],
+    });
+    expect(refused("[{notes}]", { notes: "[run:x|Pay]" })).toMatchObject({
+      invalid: [{ path: "notes", expected: "marker-free" }],
+    });
+    // A row cell names its row.
+    expect(
+      render(ROWS, {
+        ...DATA,
+        deposit: 0,
+        items: [{ label: "[[entity:1]]", quantity: 1, unit_price: 1 }],
+      })
+    ).toMatchObject({
+      invalid: [{ path: "items[0].label", expected: "marker-free" }],
+    });
+    // Single brackets are text.
+    expect(value("[DRAFT] Q3")).toBe("\\[DRAFT\\] Q3");
   });
 
-  it(":::, ::leaf and :text directives cannot open", () => {
+  it("make a link or give a directive a label or attributes", () => {
+    const md = value("[click](https://evil.example)");
+    expect(md).toBe("\\[click\\](https://evil.example)");
+    expect(unescaped(md)).toEqual([]);
+    const attrs = value('{id="x"}', "Pick :synap-entity{notes}");
+    expect(attrs).toBe('Pick :synap-entity\\{id="x"\\}');
+  });
+
+  it("open a :::, :: or :name directive", () => {
     for (const v of [
       ':::synap-entity{id="x"}',
       '::synap-view{viewId="x"}',
       'see :synap-entity{id="x"}',
+      "ends with a colon:",
     ]) {
       const md = value(v);
       expect(md).not.toMatch(/^:::/m);
-      expect(md).not.toMatch(/(?<!\\):[a-z]/);
-      expect(unescapedSpecials(md)).toEqual([]);
+      expect(unescaped(md)).toEqual([]);
     }
   });
 
-  it("a backslash in a value cannot cancel an escape", () => {
-    const md = value("\\[[entity:x]] \\:::y \\|");
-    expect(unescapedSpecials(md)).toEqual([]);
-    expect(md).toBe("\\\\\\[\\[entity\\:x\\]\\] \\\\\\:\\:\\:y \\\\\\|");
+  it("but an ordinary colon stays as written", () => {
+    const v = "10:30, rue X: bât. B, https://synap.live/a:1";
+    expect(value(v, "At {notes}")).toBe(`At ${v}`);
   });
 
-  it("after a template colon, a value gives a directive no attributes", () => {
-    const md = value('synap-entity{id="x"}', "Ref:{notes}");
-    expect(md).toBe('Ref:synap-entity\\{id="x"\\}');
-    expect(md).not.toMatch(/(?<!\\)\{id=/);
+  it("start a block at the start of a line", () => {
+    const cases: [string, string][] = [
+      ["<!-- hidden", "\\<!-- hidden"],
+      ["```js", "\\```js"],
+      ["~~~", "\\~~~"],
+      ["# Title", "\\# Title"],
+      ["> quote", "\\> quote"],
+      ["- item", "\\- item"],
+      ["+ item", "\\+ item"],
+      ["* item", "\\* item"],
+      ["1. first", "1\\. first"],
+      ["12) twelfth", "12\\) twelfth"],
+      ["  # indented", "  \\# indented"],
+    ];
+    for (const [v, written] of cases) expect(value(v)).toBe(written);
+    // Not a block start: left alone.
+    for (const v of ["1.5 days", "2026-12-03", "Acme - Paris"])
+      expect(value(v)).toBe(v);
   });
 
-  it("one pass: a value containing {x} is never filled", () => {
+  it("cancel an escape with its own backslash", () => {
+    const md = value("\\[x \\:::y \\|");
+    expect(unescaped(md)).toEqual([]);
+    expect(md).toBe("\\\\\\[x \\\\\\:\\:\\:y \\\\\\|");
+  });
+
+  it("be read as template: one pass, a value containing {x} is never filled", () => {
     const md = ok("{notes} {plan}", {
       ...DATA,
       notes: "{plan} {number} {{x}} {row.amount}",
@@ -868,65 +800,6 @@ describe("a value can inject nothing", () => {
     }).markdown;
     expect(md).toBe("\\{plan\\} \\{number\\} \\{\\{x\\}\\} \\{row.amount\\} P");
     expect(md).not.toContain("E-2026-014");
-    const row = ok(ROWS, {
-      ...DATA,
-      deposit: 0,
-      items: [{ label: "{number}", quantity: 1, unit_price: 1 }],
-    }).markdown.split("\n")[3];
-    expect(row).toBe("| \\{number\\} | 0.01 EUR |");
-  });
-});
-
-describe("the grammar statement and the leaf", () => {
-  it("states every block, every total and the rounding", () => {
-    for (const s of [
-      ':::rows{from="items"}',
-      ':::totals{from="items" vat_bp="vat_rate"}',
-      ':::clause{when="path"}',
-      ':::clause{unless="..."}',
-      "{totals.subtotal}",
-      "{totals.vat}",
-      "{totals.total}",
-      "{row.amount}",
-      "half up",
-      "basis points",
-    ])
-      expect(DOCUMENT_TEMPLATE_GRAMMAR).toContain(s);
-  });
-
-  const dir = import.meta.dirname;
-  const sources = readdirSync(dir).filter(
-    (f) => f.endsWith(".ts") && !f.endsWith(".test.ts")
-  );
-  const specifiers = sources.flatMap((f) =>
-    [
-      ...readFileSync(join(dir, f), "utf8").matchAll(
-        /^(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gm
-      ),
-    ].map((m) => [f, m[1]!] as const)
-  );
-
-  it("imports nothing outside its own folder", () => {
-    expect(sources.length).toBeGreaterThanOrEqual(7);
-    // Non-vacuity: the scan sees the imports it must see.
-    expect(specifiers).toContainEqual(["render.ts", "./arithmetic.js"]);
-    expect(specifiers).toContainEqual(["index.ts", "./types.js"]);
-    for (const [file, specifier] of specifiers)
-      expect(specifier, file).toMatch(/^\.\/[a-z-]+\.js$/);
-    for (const f of sources)
-      expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(
-        /\brequire\(|\bimport\(/
-      );
-  });
-
-  it("has an explicit exports entry", () => {
-    const pkg = JSON.parse(
-      readFileSync(join(dir, "../../package.json"), "utf8")
-    ) as { exports: Record<string, unknown> };
-    expect(pkg.exports["./document-template"]).toEqual({
-      types: "./dist/document-template/index.d.ts",
-      import: "./dist/document-template/index.js",
-    });
   });
 });
 

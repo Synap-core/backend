@@ -7,12 +7,12 @@
  *   vat      = subtotal x vat_bp / 10000   (2000 basis points = 20 %)
  *   total    = subtotal + vat
  *
- * Each division rounds HALF UP, meaning half AWAY FROM ZERO (commercial
- * rounding): 0.5 minor unit -> 1, -0.5 -> -1. Only `amount` and `vat` divide.
+ * Each division rounds half AWAY FROM ZERO: 0.5 minor unit -> 1, -0.5 -> -1
+ * (a credit line rounds like its debit). Only `amount` and `vat` divide.
  */
 
 /** A quantity carries at most 3 decimals (1.5 days, 0.125 kg). */
-export const QUANTITY_SCALE = 1000;
+const QUANTITY_SCALE = 1000;
 
 /**
  * A quantity as integer thousandths, or null when it carries more than three
@@ -27,7 +27,10 @@ export function quantityThousandths(quantity: number): bigint | null {
 }
 
 /** `numerator / denominator` (denominator > 0), rounded half away from zero. */
-export function divideHalfUp(numerator: bigint, denominator: bigint): bigint {
+export function divideRoundHalfAway(
+  numerator: bigint,
+  denominator: bigint
+): bigint {
   const quotient = numerator / denominator; // truncates toward zero
   const remainder = numerator % denominator;
   const twice = (remainder < 0n ? -remainder : remainder) * 2n;
@@ -37,7 +40,7 @@ export function divideHalfUp(numerator: bigint, denominator: bigint): bigint {
 
 /** quantity (thousandths) x unit price (minor units), in minor units. */
 export function lineAmount(thousandths: bigint, unitPrice: bigint): bigint {
-  return divideHalfUp(thousandths * unitPrice, BigInt(QUANTITY_SCALE));
+  return divideRoundHalfAway(thousandths * unitPrice, BigInt(QUANTITY_SCALE));
 }
 
 export interface DocumentTotals {
@@ -51,7 +54,7 @@ export function computeTotals(
   vatBasisPoints: bigint
 ): DocumentTotals {
   const subtotal = amounts.reduce((sum, a) => sum + a, 0n);
-  const vat = divideHalfUp(subtotal * vatBasisPoints, 10000n);
+  const vat = divideRoundHalfAway(subtotal * vatBasisPoints, 10000n);
   return { subtotal, vat, total: subtotal + vat };
 }
 

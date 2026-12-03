@@ -4,7 +4,6 @@
  * answer. The grammar itself is stated once, in `./grammar.ts`.
  */
 
-/** The value types a field (or a rows column) may declare. */
 export const DOCUMENT_VALUE_TYPES = [
   "string",
   "number",
@@ -24,7 +23,6 @@ export interface DocumentScalarField {
   default?: string | number | boolean;
 }
 
-/** One typed column of a rows field. */
 export interface DocumentRowsColumn {
   name: string;
   type: DocumentValueType;
@@ -55,9 +53,6 @@ export interface DocumentTemplateSchema {
   currency?: DocumentCurrency;
 }
 
-// ── The parse ───────────────────────────────────────────────────────────────
-
-/** One template line kept as text (1-based `line`). */
 export interface DocumentTemplateLine {
   type: "line";
   line: number;
@@ -107,8 +102,6 @@ export interface ParsedDocumentTemplate {
   problems: DocumentTemplateProblem[];
 }
 
-// ── Problems, misses, results ──────────────────────────────────────────────
-
 /**
  * Every problem the one validator reports. Codes, never sentences: this
  * module writes no words (a surface words a code through its catalog).
@@ -141,6 +134,7 @@ export const DOCUMENT_TEMPLATE_PROBLEM_CODES = [
   "condition-on-rows",
   "condition-on-money",
   "condition-value-type",
+  "reference-after-colon",
   // the schema
   "bad-field-name",
   "bad-field-type",
@@ -188,14 +182,23 @@ export interface DocumentTemplateMiss {
   kind: DocumentTemplateMissKind;
   /** The field path; a cell is `items[2].label`. */
   path: string;
-  /** 1-based template line. */
   line: number;
 }
 
-/** A supplied value of the wrong shape: it blocks the render, never coerced. */
+/**
+ * A supplied value the render refuses (nothing is coerced): the wrong shape,
+ * or `marker-free` for text that would form `[[` or `]]` (with its
+ * neighbours), which some readers turn into an object chip or a command.
+ */
 export interface DocumentTemplateInvalidValue {
   path: string;
-  expected: DocumentValueType | "rows" | "row" | "quantity" | "basis-points";
+  expected:
+    | DocumentValueType
+    | "rows"
+    | "row"
+    | "quantity"
+    | "basis-points"
+    | "marker-free";
 }
 
 export type RenderDocumentTemplateResult =
@@ -205,6 +208,5 @@ export type RenderDocumentTemplateResult =
       /** Required values with no value and no default: every one of them. */
       missing: string[];
       invalid: DocumentTemplateInvalidValue[];
-      /** The template's (or schema's) blocking problems. */
       problems: DocumentTemplateProblem[];
     };

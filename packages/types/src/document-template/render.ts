@@ -37,18 +37,28 @@ import {
 } from "./validate.js";
 
 /**
- * A supplied value made inert before it is written:
- * - every line break becomes one space, so a value never starts a line (no
- *   `:::` block, no table row, no new paragraph);
- * - `\ [ ] { } : |` are backslash-escaped, so a value can open no `[[marker]]`,
- *   no `:::directive` or `:text-directive`, gives a directive no attributes or
- *   label, splits no table cell, and cannot cancel an escape with its own
- *   backslash. Each renders as the literal character (CommonMark escapes).
+ * A supplied value made inert before it is written (each escape renders as
+ * the literal character, CommonMark):
+ * - line breaks become one space: a value never starts a new line;
+ * - `\ [ ] { } |` are escaped: a value splits no table cell, makes no
+ *   `[text](url)` link, gives a directive no label or attributes, and cannot
+ *   cancel an escape with its own backslash;
+ * - `:` is escaped before a letter, a colon or the value's end: a value opens
+ *   no `:::`, `::` or `:name` directive (`10:30` and `https://` stay as is);
+ * - a first character that would start a block at the start of a line is
+ *   escaped: <, a backtick, ~, #, >, +, *, -, or the `.` / `)` of `1.` / `1)`
+ *   before a space or the end.
+ * A value that forms `[[` or `]]` is refused instead (`fill`). Autolinks
+ * (`www.`, an email) and a bare uuid a reader links as an object are not
+ * stopped.
  */
-export function neutralizeValue(value: string): string {
+function neutralizeValue(value: string): string {
   return value
     .replace(/[\r\n\u0085\u2028\u2029\v\f]+/g, " ")
-    .replace(/[\\[\]{}:|]/g, "\\$&");
+    .replace(/[\\[\]{}|]/g, "\\$&")
+    .replace(/:(?=[A-Za-z:]|$)/g, "\\:")
+    .replace(/^(\s*)([<`~#>+*-])/, "$1\\$2")
+    .replace(/^(\s*\d+)([.)])(?=\s|$)/, "$1\\$2");
 }
 
 /** No value: absent, null, or text that is empty or only whitespace. */
@@ -199,50 +209,78 @@ export function renderDocumentTemplate(
   const money = (minor: bigint): string =>
     `${formatMinorUnits(minor, currency!.minorDigits)} ${currency!.code}`;
 
-  const format = (v: unknown, type: DocumentValueType): string =>
-    type === "money" ? money(BigInt(v as number)) : neutralizeValue(String(v));
-
   interface Scope {
     row?: { field: DocumentRowsField; index: number; row: Row };
     totals?: DocumentTotals;
   }
 
+  /** Values that would form a marker: the render is refused. */
+  const refused: DocumentTemplateInvalidValue[] = [];
+
   const fill = (text: string, line: number, scope: Scope): string => {
-    let out = "";
+    // `raw` is what a reader that parses the Markdown sees; `text` is written.
+    const segments: { raw: string; text: string; path?: string }[] = [];
+    const literal = (s: string): void => {
+      segments.push({ raw: s, text: s });
+    };
+    const value = (path: string, v: unknown, type: DocumentValueType): void => {
+      const raw = type === "money" ? money(BigInt(v as number)) : String(v);
+      segments.push({
+        raw,
+        text: type === "money" ? raw : neutralizeValue(raw),
+        path,
+      });
+    };
+
     let last = 0;
     for (const ref of lineReferences(text)) {
-      out += text.slice(last, ref.index);
+      literal(text.slice(last, ref.index));
       last = ref.index + ref.raw.length;
       const [root, name] = ref.path.split(".");
       if (root === "row" && scope.row) {
         const { field, index, row } = scope.row;
+        const path = `${field.name}[${index}].${name}`;
         if (name === AMOUNT_COLUMN) {
-          out += row.amount === undefined ? "" : money(row.amount);
+          if (row.amount !== undefined) literal(money(row.amount));
           continue;
         }
         const cell = row.cells.get(name!);
         const type = field.columns.find((c) => c.name === name)!.type;
-        if (cell === undefined)
-          miss("empty-cell", `${field.name}[${index}].${name}`, line);
-        else out += format(cell, type);
+        if (cell === undefined) miss("empty-cell", path, line);
+        else value(path, cell, type);
         continue;
       }
       if (root === "totals" && scope.totals) {
-        out += money(scope.totals[name as keyof DocumentTotals]);
+        literal(money(scope.totals[name as keyof DocumentTotals]));
         continue;
       }
       const f = fields.get(ref.path) as
         Exclude<DocumentField, DocumentRowsField> | undefined;
       if (!f) {
         miss("undeclared-reference", ref.path, line);
-        out += ref.raw;
+        literal(ref.raw);
         continue;
       }
       const v = values.get(ref.path);
       if (v === undefined) miss("optional-empty", ref.path, line);
-      else out += format(v, f.type);
+      else value(ref.path, v, f.type);
     }
-    return out + text.slice(last);
+    literal(text.slice(last));
+
+    // Fail closed on markers: some readers match `[[kind:id|label]]` on
+    // PARSED text, where the escapes are gone, so a value that forms `[[` or
+    // `]]` on its own or with the characters beside it is refused.
+    const shown = segments.filter((s) => s.raw !== "");
+    shown.forEach((s, i) => {
+      if (s.path === undefined) return;
+      const around =
+        (shown[i - 1]?.raw.slice(-1) ?? "") +
+        s.raw +
+        (shown[i + 1]?.raw.charAt(0) ?? "");
+      if (/\[\[|\]\]/.test(around) && !refused.some((r) => r.path === s.path))
+        refused.push({ path: s.path, expected: "marker-free" });
+    });
+    return shown.map((s) => s.text).join("");
   };
 
   const holds = (c: DocumentTemplateCondition, line: number): boolean => {
@@ -288,7 +326,9 @@ export function renderDocumentTemplate(
           break;
         }
         case "totals": {
-          const amounts = (rows.get(node.from) ?? []).map((r) => r.amount!);
+          const list = rows.get(node.from) ?? [];
+          if (list.length === 0) miss("empty-rows", node.from, node.line);
+          const amounts = list.map((r) => r.amount!);
           const totals = computeTotals(
             amounts,
             BigInt(values.get(node.vatBp) as number)
@@ -301,6 +341,8 @@ export function renderDocumentTemplate(
     }
   };
   write(parsed.nodes);
+  if (refused.length > 0)
+    return { ok: false, missing: [], invalid: refused, problems: [] };
 
   return { ok: true, markdown: lines.join("\n"), misses: [...misses.values()] };
 }
