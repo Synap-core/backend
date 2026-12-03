@@ -5,7 +5,11 @@
  * executor → the verb's handler → `queueRecipeRun`), on PGlite:
  *
  *   - an agent's add files exactly ONE proposal and queues nothing;
- *   - approving it queues exactly ONE host job, for that library.
+ *   - approving it queues exactly ONE host job, for that library;
+ *   - the person's "Always" on that proposal (the tool's run mode: one
+ *     `governance_rules` row, every AI, pod-wide, target `library.add`, what
+ *     `governanceRules.setActionMode` writes) lets the next add from the
+ *     computer's own key run with no proposal.
  *
  * Stand-ins: the proposal writer (it records what would be filed; the row is
  * then inserted from what it recorded, as the real writer would), the
@@ -13,7 +17,7 @@
  * (read once: no runner here, so the approved add answers its handle).
  */
 
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -184,20 +188,31 @@ beforeAll(async () => {
   );
 }, 60_000);
 
+beforeEach(async () => {
+  h.proposals.length = 0;
+  await q(`DELETE FROM host_jobs`);
+  await q(`DELETE FROM governance_rules`);
+});
+
+/** `synap_run_capability({verbId: "library.add"})` from an AI's key. */
+async function runAs(agentUserId: string): Promise<Record<string, unknown>> {
+  const res = await capabilityHandlers.synap_run_capability!({
+    toolName: "synap_run_capability",
+    args: { verbId: "library.add", parameters },
+    userId: PERSON,
+    apiKeyScopes: ["mcp.read", "mcp.write"],
+    agentUserId,
+    requestedWorkspaceId: SPACE,
+    sessionId: null,
+  } as never);
+  return JSON.parse(
+    (res as { content: Array<{ text: string }> }).content[0]!.text
+  ) as Record<string, unknown>;
+}
+
 describe("an agent's library.add is a governed write", () => {
   it("files exactly one proposal and queues nothing; approving it queues exactly one add", async () => {
-    const res = await capabilityHandlers.synap_run_capability!({
-      toolName: "synap_run_capability",
-      args: { verbId: "library.add", parameters },
-      userId: PERSON,
-      apiKeyScopes: ["mcp.read", "mcp.write"],
-      agentUserId: AGENT,
-      requestedWorkspaceId: SPACE,
-      sessionId: null,
-    } as never);
-    const out = JSON.parse(
-      (res as { content: Array<{ text: string }> }).content[0]!.text
-    ) as Record<string, unknown>;
+    const out = await runAs(AGENT);
     expect(out, JSON.stringify(out)).toMatchObject({ kind: "proposed" });
     expect(h.proposals).toEqual([
       expect.objectContaining({
@@ -245,5 +260,24 @@ describe("an agent's library.add is a governed write", () => {
     });
     // Still one proposal: the approved run did not file a second one.
     expect(h.proposals).toHaveLength(1);
+  });
+
+  it("the person's Always on it (the tool's run mode) lets the computer's own key add with no proposal", async () => {
+    // Before: the computer's key (an AI principal) asks.
+    expect(await runAs(MAC)).toMatchObject({ kind: "proposed" });
+    expect(h.proposals).toHaveLength(1);
+    expect(await jobs()).toEqual([]);
+    // "Always let your AIs use library.add": the row setActionMode writes.
+    await q(
+      `INSERT INTO governance_rules (principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
+       VALUES ('any', 'pod', 'capability', 'library.add', 'auto', $1)`,
+      [`user:${PERSON}`]
+    );
+    const out = await runAs(MAC);
+    expect(out, JSON.stringify(out)).toMatchObject({ kind: "run" });
+    expect(h.proposals).toHaveLength(1);
+    const queued = await jobs();
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.spec).toMatchObject({ libraryAdd: LIBRARY });
   });
 });

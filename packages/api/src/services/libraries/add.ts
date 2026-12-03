@@ -106,7 +106,10 @@ export type AddToLibraryResult =
       row?: LibraryResultRow;
       /** A pod add: the item that is now part of the library. */
       itemId?: string;
-      /** A pod add of an item already in the library: nothing new was linked. */
+      /**
+       * Already in the library: a pod item already linked, or the same bytes
+       * the engine already holds (its existing `row`). Nothing was counted.
+       */
       already?: true;
       hostJobId?: string;
       timing?: { pickupMs: number | null; runMs: number | null };
@@ -185,7 +188,7 @@ export function readEngineAdd(
   output: unknown
 ):
   | { added: true; row: unknown; itemCount: number | null }
-  | { added: false; reason: string }
+  | { added: false; reason: string; row: unknown | null }
   | { refused: AddRefusal } {
   if (!output || typeof output !== "object" || Array.isArray(output)) {
     return {
@@ -205,8 +208,11 @@ export function readEngineAdd(
         `Its engine refused: ${o.error.trim()}`
       ),
     };
-  // The engine says it added nothing (screenlib prints `added: false`, e.g.
-  // a file it already holds): not an add, and nothing is counted.
+  const row =
+    o.row && typeof o.row === "object" && !Array.isArray(o.row) ? o.row : o;
+  // The engine says it added nothing: screenlib prints `added: false` WITH
+  // the row it already holds for the same bytes (sha256). Nothing is
+  // counted; the caller gets that row as an existing item (`already`).
   if (o.added === false)
     return {
       added: false,
@@ -214,9 +220,11 @@ export function readEngineAdd(
         typeof o.note === "string" && o.note.trim() !== ""
           ? `Its engine added nothing: ${o.note.trim()}`
           : "Its engine added nothing (added: false).",
+      row:
+        o.row && typeof o.row === "object" && !Array.isArray(o.row)
+          ? o.row
+          : null,
     };
-  const row =
-    o.row && typeof o.row === "object" && !Array.isArray(o.row) ? o.row : o;
   const n = Number(o.itemCount);
   const itemCount =
     typeof o.itemCount === "number" && Number.isFinite(n) && n >= 0
@@ -628,13 +636,28 @@ async function answerOf(
       : answer.result.output
   );
   if ("refused" in read) return read.refused;
-  if (!read.added)
+  if (!read.added) {
+    // The same bytes again: the engine's existing row, a success.
+    const held = read.row
+      ? rowsFromEngine(lib, [read.row], 1, "computer")[0]
+      : undefined;
+    if (held)
+      return {
+        ok: true,
+        added: true,
+        already: true,
+        library: libraryOf(lib),
+        row: held,
+        hostJobId,
+        timing: answer.result.timing,
+      };
     return {
       ok: true,
       added: false,
       library: libraryOf(lib),
       reason: read.reason,
     };
+  }
   // The finish counted it before the wait woke (`recordLibraryAdd`).
   const now = (await readOneLibrary(userId, lib.id)) ?? lib;
   const row = rowsFromEngine(lib, [read.row], 1, "computer")[0];

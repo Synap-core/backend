@@ -553,7 +553,7 @@ describe("library.add on a computer library", () => {
     expect((await facetOf(SOUNDS)).itemCount).toBe(before + 2);
   });
 
-  it("the engine's added:false is an answer, a done job with no answer a refusal; neither counts", async () => {
+  it("re-adding the same bytes answers the existing row as a success; a done job with no answer is a refusal; neither counts", async () => {
     const before = (await facetOf(SOUNDS)).itemCount;
     const [dup] = await Promise.all([
       add({ library: SOUNDS, path: "doors/door-creak-02.wav" }, ctx),
@@ -564,9 +564,23 @@ describe("library.add on a computer library", () => {
         },
       }),
     ]);
+    // The same bytes again: the engine's existing row, as a success.
     expect(dup).toMatchObject({
+      added: true,
+      already: true,
+      row: { key: ROW.key, location: { path: ROW.location.path } },
+    });
+    // added:false with no row: an answer (not a refusal), never a success.
+    const [bare] = await Promise.all([
+      add({ library: SOUNDS, path: "doors/door-creak-05.wav" }, ctx),
+      runnerTakes({
+        status: "done",
+        output: { stdout: JSON.stringify({ added: false, note: "skipped" }) },
+      }),
+    ]);
+    expect(bare).toMatchObject({
       added: false,
-      reason: expect.stringMatching(/added nothing/),
+      reason: "Its engine added nothing: skipped",
     });
     // A runner that sends no output for a write recipe (synap-cli before L1):
     // never a success.
