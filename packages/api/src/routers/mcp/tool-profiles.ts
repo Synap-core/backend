@@ -31,10 +31,12 @@ import {
   MCP_TOOL_GROUP_NAMES,
   type McpToolGroupName,
 } from "@synap-core/types/agents";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   entryToolNames,
   toolGroupMembers,
   unlistedToolNames,
+  wireForGroups,
 } from "./define-tool.js";
 
 /**
@@ -93,7 +95,9 @@ const SKILL_STEM_GROUPS: Readonly<Record<string, readonly ToolGroup[]>> = {
   diagnostics: ["read"],
   governance: ["governance"],
   "governance-rules": ["governance"],
-  "from-intent": ["schema", "spaces"],
+  // A plan or a domain in one capture: its lanes are capture inputs listed
+  // under `tracks` and `build` (`groupedInput`).
+  "from-intent": ["schema", "spaces", "tracks", "build"],
   "workspace-design": ["schema", "spaces"],
   "workspace-edges": ["spaces"],
   lenses: ["spaces"],
@@ -231,16 +235,22 @@ export function visibleToolNames(access: KeyToolAccess): Set<string> | null {
 }
 
 /**
- * Filter an advertised tool list down to what the key lists. An old name and
- * a hidden door are never listed (they still answer a call).
+ * Filter an advertised tool list down to what the key lists, each entry as
+ * the key sees it: an entry key's entry tools show only the grouped inputs
+ * (`groupedInput`) of the groups it unlocked (`wireForGroups`). An old name
+ * and a hidden door are never listed (they still answer a call).
  */
-export function filterToolsForAccess<T extends { name: string }>(
-  toolDefs: T[],
-  access: KeyToolAccess
-): T[] {
+export function filterToolsForAccess<
+  T extends {
+    name: string;
+    description?: string;
+    inputSchema?: Tool["inputSchema"];
+  },
+>(toolDefs: T[], access: KeyToolAccess): T[] {
   const visible = visibleToolNames(access);
   const unlisted = unlistedToolNames();
-  return toolDefs.filter(
-    (t) => !unlisted.has(t.name) && (!visible || visible.has(t.name))
-  );
+  const unlocked = access.profile === "entry" ? new Set(access.groups) : null;
+  return toolDefs
+    .filter((t) => !unlisted.has(t.name) && (!visible || visible.has(t.name)))
+    .map((t) => wireForGroups(t, unlocked));
 }

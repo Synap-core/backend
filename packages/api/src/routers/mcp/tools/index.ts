@@ -148,11 +148,13 @@ import {
   parseToolArgs,
   toolDefinition,
   toolGroupMembers,
+  toolInputGroups,
   wireTools,
 } from "../define-tool.js";
 import * as fence from "../../../access/grant-door-fence.js";
 import {
   clampedLimit,
+  groupedInput,
   jsonObjectInput,
   launchInput,
   withoutAdvertisedBounds,
@@ -791,7 +793,9 @@ async function unlockToolGroupsForSkill(
   const names = new Set<string>(
     added.flatMap((g) => toolGroupMembers()[g] ?? [])
   );
-  const defs = (await tools.list()).filter((t) => names.has(t.name));
+  const all = await tools.list();
+  const defs = all.filter((t) => names.has(t.name));
+  const inputs = groupedInputsUnlocked(all, added);
   // The note opens with these words: the claude.ai connector strips it by
   // them (`POD_UNLOCK_NOTE_RE`, control plane `routes/mcp.ts`).
   const head = `Unlocked tool group${added.length > 1 ? "s" : ""}: ${added.join(", ")}`;
@@ -803,8 +807,12 @@ async function unlockToolGroupsForSkill(
       return sentence.length > 140 ? `${sentence.slice(0, 139)}…` : sentence;
     };
     const lines = defs.map((t) => `- ${t.name}: ${brief(t)}`).join("\n");
+    // One line, not a "- <tool>:" line: those list the unlocked tools.
+    const more = inputs
+      .map((t) => `${t.name} (${Object.keys(t.inputs).join(", ")})`)
+      .join("; ");
     return {
-      text: `${head}. ${callToolNote(CALL_TOOL_NAME)} For a tool's input schema, call ${CALL_TOOL_NAME} with the tool name and no arguments.\n\n${lines}`,
+      text: `${head}. ${callToolNote(CALL_TOOL_NAME)} For a tool's input schema, call ${CALL_TOOL_NAME} with the tool name and no arguments.\n\n${lines}${more ? `\n\nTools you already have take more inputs from now on: ${more}.` : ""}`,
     };
   }
   const schemas = defs.map((t) => ({
@@ -812,9 +820,36 @@ async function unlockToolGroupsForSkill(
     description: oneLine(t),
     inputSchema: t.inputSchema,
   }));
+  const more =
+    inputs.length > 0
+      ? `\n\nThese tools you already have take more inputs from now on:\n\n\`\`\`json\n${JSON.stringify(inputs)}\n\`\`\``
+      : "";
   return {
-    text: `${head} (${defs.map((t) => t.name).join(", ")}). ${callToolNote(CALL_TOOL_NAME)} Their schemas:\n\n\`\`\`json\n${JSON.stringify(schemas)}\n\`\`\``,
+    text: `${head} (${defs.map((t) => t.name).join(", ")}). ${callToolNote(CALL_TOOL_NAME)} Their schemas:\n\n\`\`\`json\n${JSON.stringify(schemas)}\n\`\`\`${more}`,
   };
+}
+
+/**
+ * The entry tools' inputs listed under `groups` (`groupedInput`), each with
+ * its advertised schema: what an unlock adds to tools the key already lists.
+ */
+function groupedInputsUnlocked(
+  all: Tool[],
+  groups: readonly string[]
+): Array<{ name: string; inputs: Record<string, unknown> }> {
+  return all.flatMap((t) => {
+    const keys = Object.entries(toolInputGroups(t.name))
+      .filter(([, g]) => groups.includes(g))
+      .map(([key]) => key);
+    if (keys.length === 0) return [];
+    const props = (t.inputSchema.properties ?? {}) as Record<string, unknown>;
+    return [
+      {
+        name: t.name,
+        inputs: Object.fromEntries(keys.map((k) => [k, props[k]])),
+      },
+    ];
+  });
 }
 
 /**
@@ -2634,19 +2669,25 @@ export function toolDefinitions() {
       description:
         'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent session, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED, `adopted: true`); another conversation\'s session is joined only by passing its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates (suggestions); follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` (suggestions) lists open goals, close sessions to continue, or homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes` for what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only the playbook inputs count, its goal and criteria are the playbook\'s. Outcomes, none to retry: "draft" (the person\'s draft until they accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session` is the live run; startAnother only if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
       input: z.object({
-        launch: launchInput(
-          "launch",
+        launch: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z
+              .boolean()
+              .optional()
+              .describe("true: RUN the playbook (see the description).")
+          )
+        ),
+        forceCreate: groupedInput(
+          "sessions",
           z
             .boolean()
             .optional()
-            .describe("true: RUN the playbook (see the description).")
+            .describe(
+              "Create a new session even if an open one with the same goal already exists in this scope. Default false."
+            )
         ),
-        forceCreate: z
-          .boolean()
-          .optional()
-          .describe(
-            "Create a new session even if an open one with the same goal already exists in this scope. Default false."
-          ),
         title: z
           .string()
           .max(200)
@@ -2687,14 +2728,17 @@ export function toolDefinitions() {
               "Optional track UUID (synap_list_tracks) — the lasting goal, inside a project, this session works toward. Implies its project; a different projectId is refused."
             )
         ),
-        trackStage: launchInput(
-          "launch",
-          z
-            .string()
-            .optional()
-            .describe(
-              "Legacy — only for a track with stages: the stage KEY the session is filed at. Omit it (a track with no stages has none; a staged track files at its current stage). A key the track does not declare is refused. Needs trackId."
-            )
+        trackStage: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z
+              .string()
+              .optional()
+              .describe(
+                "Legacy — only for a track with stages: the stage KEY the session is filed at. Omit it (a track with no stages has none; a staged track files at its current stage). A key the track does not declare is refused. Needs trackId."
+              )
+          )
         ),
         subjectEntityId: launchInput(
           "launch",
@@ -2705,33 +2749,42 @@ export function toolDefinitions() {
               "Optional UUID of the entity this session is ABOUT — the issue, feature or task this work is about (or a person, company, deal). The session's work type is that entity's kind, and it surfaces in the entity's neighborhood. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: same-name entities to confirm by passing one here."
             )
         ),
-        subjectRef: z
-          .strictObject({
-            url: z.string().optional(),
-            externalId: z.string().optional(),
-          })
-          .optional()
-          .describe(
-            "Optional: name the subject by an identity you hold instead of its id — `url` (a page the entity is known by) or `externalId` (provider-scoped, e.g. `github:<owner>/<repo>#<n>`). Resolved by the pod's identity door: a match you can see becomes the subject; otherwise the session starts with no subject and the reply says `subjectRef: {status: 'unresolved'}`. Never together with subjectEntityId."
-          ),
-        correlationId: z
-          .string()
-          .optional()
-          .describe("Optional idempotency key."),
-        channelId: z
-          .string()
-          .optional()
-          .describe(
-            "Optional channel UUID to BORROW as its room. Omit it and the session mints its own (`channelId`): ask the person there."
-          ),
-        agentIds: launchInput(
-          "launch",
+        subjectRef: groupedInput(
+          "sessions",
           z
-            .array(z.string())
+            .strictObject({
+              url: z.string().optional(),
+              externalId: z.string().optional(),
+            })
             .optional()
             .describe(
-              "Optional agent ids to hand this session to (find them, and the computer each runs on, with synap_list_agents). Naming another agent is a hand-off: it is refused when that agent cannot take the person's work (paused, not theirs), and may wait on the person's approval."
+              "Optional: name the subject by an identity you hold instead of its id — `url` (a page the entity is known by) or `externalId` (provider-scoped, e.g. `github:<owner>/<repo>#<n>`). Resolved by the pod's identity door: a match you can see becomes the subject; otherwise the session starts with no subject and the reply says `subjectRef: {status: 'unresolved'}`. Never together with subjectEntityId."
             )
+        ),
+        correlationId: groupedInput(
+          "sessions",
+          z.string().optional().describe("Optional idempotency key.")
+        ),
+        channelId: groupedInput(
+          "sessions",
+          z
+            .string()
+            .optional()
+            .describe(
+              "Optional channel UUID to BORROW as its room. Omit it and the session mints its own (`channelId`): ask the person there."
+            )
+        ),
+        agentIds: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z
+              .array(z.string())
+              .optional()
+              .describe(
+                "Optional agent ids to hand this session to (find them, and the computer each runs on, with synap_list_agents). Naming another agent is a hand-off: it is refused when that agent cannot take the person's work (paused, not theirs), and may wait on the person's approval."
+              )
+          )
         ),
         templateId: launchInput(
           "launch",
@@ -2743,51 +2796,69 @@ export function toolDefinitions() {
               "Optional playbook UUID it follows from the start (omitted: bound on facts, see the description; null skips the suggestions). With launch: the playbook to run."
             )
         ),
-        playbookName: launchInput(
-          "launch-only",
-          z
-            .string()
-            .optional()
-            .describe(
-              "With launch, instead of templateId: the playbook's unique name."
-            )
+        playbookName: groupedInput(
+          "sessions",
+          launchInput(
+            "launch-only",
+            z
+              .string()
+              .optional()
+              .describe(
+                "With launch, instead of templateId: the playbook's unique name."
+              )
+          )
         ),
-        handToAgentId: launchInput(
-          "launch-only",
-          z
-            .string()
-            .optional()
-            .describe(
-              "With launch: the agent (synap_list_agents) that runs it; an agent may name only itself."
-            )
+        handToAgentId: groupedInput(
+          "sessions",
+          launchInput(
+            "launch-only",
+            z
+              .string()
+              .optional()
+              .describe(
+                "With launch: the agent (synap_list_agents) that runs it; an agent may name only itself."
+              )
+          )
         ),
-        runner: launchInput(
-          "launch-only",
-          z
-            .unknown()
-            .optional()
-            .describe("With launch: who runs it (system/synap/processes).")
+        runner: groupedInput(
+          "sessions",
+          launchInput(
+            "launch-only",
+            z
+              .unknown()
+              .optional()
+              .describe("With launch: who runs it (system/synap/processes).")
+          )
         ),
-        stageRunners: launchInput(
-          "launch-only",
-          z
-            .unknown()
-            .optional()
-            .describe("With launch: who works each stage, by key.")
+        stageRunners: groupedInput(
+          "sessions",
+          launchInput(
+            "launch-only",
+            z
+              .unknown()
+              .optional()
+              .describe("With launch: who works each stage, by key.")
+          )
         ),
-        startAnother: launchInput(
-          "launch-only",
-          z
-            .boolean()
-            .optional()
-            .describe("With launch: a second run beside a live one.")
+        startAnother: groupedInput(
+          "sessions",
+          launchInput(
+            "launch-only",
+            z
+              .boolean()
+              .optional()
+              .describe("With launch: a second run beside a live one.")
+          )
         ),
-        reasoning: launchInput(
-          "launch-only",
-          z
-            .string()
-            .optional()
-            .describe("With launch: why, shown on the review.")
+        reasoning: groupedInput(
+          "sessions",
+          launchInput(
+            "launch-only",
+            z
+              .string()
+              .optional()
+              .describe("With launch: why, shown on the review.")
+          )
         ),
         params: launchInput(
           "launch",
@@ -2798,13 +2869,16 @@ export function toolDefinitions() {
             )
         ),
         outcomes: SESSION_OUTCOMES_INPUT.optional(),
-        criteria: z
-          .array(z.record(z.string(), z.unknown()))
-          .max(MAX_SESSION_CRITERIA)
-          .optional()
-          .describe(
-            "DEPRECATED alias — prefer `outcomes` with kind 'fact'. Binary acceptance criteria, each observable; written to the same storage."
-          ),
+        criteria: groupedInput(
+          "sessions",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .max(MAX_SESSION_CRITERIA)
+            .optional()
+            .describe(
+              "DEPRECATED alias — prefer `outcomes` with kind 'fact'. Binary acceptance criteria, each observable; written to the same storage."
+            )
+        ),
         parentSessionId: launchInput(
           "launch",
           z
@@ -2815,51 +2889,69 @@ export function toolDefinitions() {
               "Optional UUID of its PARENT (yours): this session is a detour or a planned sub-session (`spawned_from`). The parent stays open, lists its children and never auto-closes; a failed link is said on `parentLink`. No governance is inherited."
             )
         ),
-        targets: z
-          .array(z.string().meta({ format: "uuid" }))
-          .max(100)
-          .optional()
-          .describe(
-            "Optional entity UUIDs it works on as a BATCH (one thing: subjectEntityId). Moved by this session = done, by anyone else or still open at the end = skipped. Reported on `targets`."
-          ),
+        targets: groupedInput(
+          "sessions",
+          z
+            .array(z.string().meta({ format: "uuid" }))
+            .max(100)
+            .optional()
+            .describe(
+              "Optional entity UUIDs it works on as a BATCH (one thing: subjectEntityId). Moved by this session = done, by anyone else or still open at the end = skipped. Reported on `targets`."
+            )
+        ),
         blockedBySessionIds: z
           .array(z.string())
           .optional()
           .describe(
             "Sessions (yours) it waits on: closed done clears; closed not done, cancelled or failed holds until you re-plan."
           ),
-        blockedByEntityIds: z
-          .array(z.string())
-          .optional()
-          .describe(
-            "e.g. a decision: accepted clears, rejected holds. <id>:<option> waits on that arm; other arms are skipped."
-          ),
-        blockedByTrackIds: z.array(z.string()).optional(),
-        startNow: START_NOW_INPUT.optional(),
-        ...STEP_TIME_INPUT,
-        suspendedIntent: launchInput(
-          "launch",
+        blockedByEntityIds: groupedInput(
+          "sessions",
           z
-            .string()
-            .max(400)
+            .array(z.string())
             .optional()
             .describe(
-              "With parentSessionId, this session BLOCKS the parent: one line naming what the parent was about to do. The parent stays open and waits until this session closes; then this line is what you resume. Omit it for a slice that does not block the parent."
+              "e.g. a decision: accepted clears, rejected holds. <id>:<option> waits on that arm; other arms are skipped."
             )
         ),
-        forOutput: z
-          .string()
-          .max(120)
-          .optional()
-          .describe(
-            "With parentSessionId: the parent's outcome key you deliver; met when you close done with your same-key outcome delivered."
-          ),
-        expectedOutputs: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe(
-            "DEPRECATED alias — prefer `outcomes`. The concrete deliverables the session should produce, so the goal can stay one line."
-          ),
+        blockedByTrackIds: groupedInput(
+          "sessions",
+          z.array(z.string()).optional()
+        ),
+        startNow: START_NOW_INPUT.optional(),
+        ...STEP_TIME_INPUT,
+        suspendedIntent: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z
+              .string()
+              .max(400)
+              .optional()
+              .describe(
+                "With parentSessionId, this session BLOCKS the parent: one line naming what the parent was about to do. The parent stays open and waits until this session closes; then this line is what you resume. Omit it for a slice that does not block the parent."
+              )
+          )
+        ),
+        forOutput: groupedInput(
+          "sessions",
+          z
+            .string()
+            .max(120)
+            .optional()
+            .describe(
+              "With parentSessionId: the parent's outcome key you deliver; met when you close done with your same-key outcome delivered."
+            )
+        ),
+        expectedOutputs: groupedInput(
+          "sessions",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe(
+              "DEPRECATED alias — prefer `outcomes`. The concrete deliverables the session should produce, so the goal can stay one line."
+            )
+        ),
       }),
     }),
     defineTool({
@@ -2921,33 +3013,42 @@ export function toolDefinitions() {
           .optional()
           .describe("0-100 integer progress (optional)."),
         outcomes: SESSION_OUTCOMES_INPUT.optional(),
-        criteria: z
-          .array(z.record(z.string(), z.unknown()))
-          // The whole stored list: the playbook's criteria and the session's own.
-          .max(MAX_STORED_SESSION_CRITERIA)
-          .optional()
-          .describe(
-            "DEPRECATED alias — prefer `outcomes` (kind 'fact'), which upserts by key. Replaces the session's acceptance criteria wholesale — the full list, not a delta."
-          ),
+        criteria: groupedInput(
+          "sessions",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            // The whole stored list: the playbook's criteria and the session's own.
+            .max(MAX_STORED_SESSION_CRITERIA)
+            .optional()
+            .describe(
+              "DEPRECATED alias — prefer `outcomes` (kind 'fact'), which upserts by key. Replaces the session's acceptance criteria wholesale — the full list, not a delta."
+            )
+        ),
         currentStage: z
           .string()
           .optional()
           .describe(
             "Advance the session to this playbook stage by its stage `key`. With a subject, the step IS the subject's status: prefer moving the subject (synap_update_entity + expectedStatus); a stage with a subjectStatus moves it through the same door, and the reply's `subjectMove` says what happened."
           ),
-        expectedStage: z
-          .string()
-          .nullable()
-          .optional()
-          .describe(
-            "With `currentStage`: the stage you read; required to move back. If it moved: status='conflict' and nothing is written."
-          ),
-        stageRunner: z
-          .unknown()
-          .optional()
-          .describe(
-            "With currentStage: who works it (system/synap/processes)."
-          ),
+        expectedStage: groupedInput(
+          "sessions",
+          z
+            .string()
+            .nullable()
+            .optional()
+            .describe(
+              "With `currentStage`: the stage you read; required to move back. If it moved: status='conflict' and nothing is written."
+            )
+        ),
+        stageRunner: groupedInput(
+          "sessions",
+          z
+            .unknown()
+            .optional()
+            .describe(
+              "With currentStage: who works it (system/synap/processes)."
+            )
+        ),
         subjectEntityId: z
           .string()
           .nullable()
@@ -2962,13 +3063,16 @@ export function toolDefinitions() {
           .describe(
             "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo (the pod's 'tidy its own new work' default, which the person can switch off). Unfiling is always a proposal. REFUSED if the project is not one you can see."
           ),
-        moveToWorkspaceId: z
-          .string()
-          .nullable()
-          .optional()
-          .describe(
-            "Move this session (with its room and outputs list) into another Space, or null to make it personal. The records it produced stay where they are (use synap_move_entities). Always a proposal for an agent; refused when someone in the session room is not a member of that space."
-          ),
+        moveToWorkspaceId: groupedInput(
+          "sessions",
+          z
+            .string()
+            .nullable()
+            .optional()
+            .describe(
+              "Move this session (with its room and outputs list) into another Space, or null to make it personal. The records it produced stay where they are (use synap_move_entities). Always a proposal for an agent; refused when someone in the session room is not a member of that space."
+            )
+        ),
         trackId: z
           .string()
           .nullable()
@@ -2976,25 +3080,34 @@ export function toolDefinitions() {
           .describe(
             "ADOPT this existing session into a TRACK (its UUID from synap_list_tracks), or pass null to UNFILE it from its track; omit to leave it alone. Always a PROPOSAL the person approves. The session must be in the track's project; a session with no project is filed into it. The session is never moved to another space."
           ),
-        trackStage: z
-          .string()
-          .nullable()
-          .optional()
-          .describe(
-            "LEGACY (staged tracks only) — the track STEP to file it at, a stage key the track pinned (synap_list_tracks). Omit it; a new track has no stages. REFUSED if the track does not declare it."
-          ),
-        expectedOutputs: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe(
-            "DEPRECATED alias — prefer `outcomes` (upserts by key). Adds or updates the listed deliverables (matched by key, then label); a deliverable you leave out is KEPT, never deleted. To drop one, use `retireOutput`."
-          ),
-        addOutput: z
-          .record(z.string(), z.unknown())
-          .optional()
-          .describe(
-            "DEPRECATED alias — prefer `outcomes` (one entry upserts one deliverable)."
-          ),
+        trackStage: groupedInput(
+          "sessions",
+          z
+            .string()
+            .nullable()
+            .optional()
+            .describe(
+              "LEGACY (staged tracks only) — the track STEP to file it at, a stage key the track pinned (synap_list_tracks). Omit it; a new track has no stages. REFUSED if the track does not declare it."
+            )
+        ),
+        expectedOutputs: groupedInput(
+          "sessions",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe(
+              "DEPRECATED alias — prefer `outcomes` (upserts by key). Adds or updates the listed deliverables (matched by key, then label); a deliverable you leave out is KEPT, never deleted. To drop one, use `retireOutput`."
+            )
+        ),
+        addOutput: groupedInput(
+          "sessions",
+          z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe(
+              "DEPRECATED alias — prefer `outcomes` (one entry upserts one deliverable)."
+            )
+        ),
         retireOutput: z
           .string()
           .optional()
@@ -3007,39 +3120,54 @@ export function toolDefinitions() {
           .describe(
             "CLAIM the deliverable with this key (or exact label) as done — your claim, not the verdict. With evidence attached (an object produced in this session, or the slot's `ref`) the pod verifies at once; otherwise it waits for review. Refused for an owner='human' slot. Read `completeOutput.result`: completed (verified) | claimed (no evidence yet: attach it, do not report it delivered) | refused (nothing changed) | no_match (nothing changed)."
           ),
-        addAgentId: z
-          .string()
-          .optional()
-          .describe(
-            "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs)."
-          ),
-        followPlaybookId: z
-          .string()
-          .nullable()
-          .optional()
-          .describe(
-            "FOLLOW a playbook with this live session (optional) — the session appears in that playbook's runs and stays in the work list. Its acceptance criteria and deliverables MERGE in (nothing you already have is overwritten or deleted); its title, goal and origin are left alone. Pass null to RELEASE the playbook — the merged criteria and deliverables STAY, and a release is refused while a stage gate is waiting. Find a playbook with synap_list_playbooks / synap_match_playbooks. The reply carries `follow` with what happened."
-          ),
-        params: z
-          .record(z.string(), z.unknown())
-          .optional()
-          .describe(
-            "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. A required one you leave out lands as a deliverable OWED BY THE PERSON, never a silent blank; a value of the wrong type is refused."
-          ),
-        followStageKey: z
-          .string()
-          .nullable()
-          .optional()
-          .describe(
-            "Only with followPlaybookId: which stage this work is ALREADY in, by the stage `key` (optional). OMIT IT unless you know — the session then sits in no stage, which is honest; it is never guessed and never set to the first stage. A key the playbook does not declare is refused, with the valid keys listed."
-          ),
-        targets: z
-          .array(z.string().meta({ format: "uuid" }))
-          .max(100)
-          .optional()
-          .describe(
-            "ADD entity UUIDs this session works on as a batch (as start's `targets`; add-only, idempotent: a target ends with a result, never removed). Each must be an entity you can see; the session must be active, paused or forming. Reported on `targets` (added | already)."
-          ),
+        addAgentId: groupedInput(
+          "sessions",
+          z
+            .string()
+            .optional()
+            .describe(
+              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs)."
+            )
+        ),
+        followPlaybookId: groupedInput(
+          "sessions",
+          z
+            .string()
+            .nullable()
+            .optional()
+            .describe(
+              "FOLLOW a playbook with this live session (optional) — the session appears in that playbook's runs and stays in the work list. Its acceptance criteria and deliverables MERGE in (nothing you already have is overwritten or deleted); its title, goal and origin are left alone. Pass null to RELEASE the playbook — the merged criteria and deliverables STAY, and a release is refused while a stage gate is waiting. Find a playbook with synap_list_playbooks / synap_match_playbooks. The reply carries `follow` with what happened."
+            )
+        ),
+        params: groupedInput(
+          "sessions",
+          z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe(
+              "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. A required one you leave out lands as a deliverable OWED BY THE PERSON, never a silent blank; a value of the wrong type is refused."
+            )
+        ),
+        followStageKey: groupedInput(
+          "sessions",
+          z
+            .string()
+            .nullable()
+            .optional()
+            .describe(
+              "Only with followPlaybookId: which stage this work is ALREADY in, by the stage `key` (optional). OMIT IT unless you know — the session then sits in no stage, which is honest; it is never guessed and never set to the first stage. A key the playbook does not declare is refused, with the valid keys listed."
+            )
+        ),
+        targets: groupedInput(
+          "sessions",
+          z
+            .array(z.string().meta({ format: "uuid" }))
+            .max(100)
+            .optional()
+            .describe(
+              "ADD entity UUIDs this session works on as a batch (as start's `targets`; add-only, idempotent: a target ends with a result, never removed). Each must be an entity you can see; the session must be active, paused or forming. Reported on `targets` (added | already)."
+            )
+        ),
         addBlockedBySessionIds: z
           .array(z.string())
           .optional()
@@ -3048,20 +3176,35 @@ export function toolDefinitions() {
           .array(z.string())
           .optional()
           .describe("Re-plan: stop waiting; add the retry in the same call."),
-        addBlockedByEntityIds: z
-          .array(z.string())
-          .optional()
-          .describe("<id>:<option> = one arm of a decision."),
-        removeBlockedByEntityIds: z.array(z.string()).optional(),
-        addBlockedByTrackIds: z.array(z.string()).optional(),
-        removeBlockedByTrackIds: z.array(z.string()).optional(),
-        alsoServesTrackIds: z
-          .array(z.string().meta({ format: "uuid" }))
-          .max(5)
-          .optional()
-          .describe(
-            "Goals this session ALSO serves, beside `trackId` (a `serves` link each). Reported per id on `servesLinks`."
-          ),
+        addBlockedByEntityIds: groupedInput(
+          "sessions",
+          z
+            .array(z.string())
+            .optional()
+            .describe("<id>:<option> = one arm of a decision.")
+        ),
+        removeBlockedByEntityIds: groupedInput(
+          "sessions",
+          z.array(z.string()).optional()
+        ),
+        addBlockedByTrackIds: groupedInput(
+          "sessions",
+          z.array(z.string()).optional()
+        ),
+        removeBlockedByTrackIds: groupedInput(
+          "sessions",
+          z.array(z.string()).optional()
+        ),
+        alsoServesTrackIds: groupedInput(
+          "sessions",
+          z
+            .array(z.string().meta({ format: "uuid" }))
+            .max(5)
+            .optional()
+            .describe(
+              "Goals this session ALSO serves, beside `trackId` (a `serves` link each). Reported per id on `servesLinks`."
+            )
+        ),
       }),
     }),
     defineTool({
@@ -4689,9 +4832,7 @@ export function toolDefinitions() {
         "• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n" +
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
         "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
-        "• + `workspaces[]` / `kinds[]` / `lifecycles[]` / `playbooks[]` / `views[]` / `cells[]` / `renderers[]` → a whole DOMAIN in the same plan, approved once.\n" +
-        "• + `projects[]` / `tracks[]` / `sessions[]` / `documents[]` / `links[]` → a CONNECTED PLAN: build a project, its sessions (parent = `parentRef`, dependencies = `blockedByRefs`, or edges in `links[]`), a spec document and the entities they are about — ONE proposal, refs across all of it, applied ALL-OR-NONE on approval. Reference plan items by REF; ids exist only after approval (the receipt lists each step with `id: null`; once applied, `synap_list_proposals` shows `materializedIds` ref → id). To change the plan, revise it (full updated operations, re-validated by the pod) — never file a second proposal that points at pending items.\n" +
-        "COUNT BEFORE YOU FILE: if you are about to make a SECOND `synap_create_*` call for objects that reference each other (a kind and the playbook using it, a project and its sessions, a skill and the automation calling it), they belong in ONE call here. N proposals for connected objects exhaust your pending cap; re-sending a capped write elsewhere lands the playbook twice. Give each `sessions[]` step its `expectedOutputs`: the definition of done, so the person sees what is owed.\n" +
+        '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
         "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. `global:true` stores a pod-wide runbook (text only).\n" +
         "DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n" +
         "\n" +
@@ -4791,247 +4932,303 @@ export function toolDefinitions() {
           .describe(
             "The graph's edges (needs `entities[]`). Both refs MUST name entities in this same call."
           ),
-        table: z
-          .looseObject({
-            profileSlug: z.string(),
-            columns: z.array(z.string()),
-            rows: z.array(z.array(z.unknown())),
-            linkBy: z
-              .array(
-                z.looseObject({
-                  column: z.string(),
-                  profileSlug: z.string(),
-                  property: z.string(),
-                  type: z.string(),
-                })
-              )
-              .optional(),
-          })
-          .optional()
-          .describe(
-            `Rows of ONE kind (max ${CAPTURE_TABLE_MAX_ROWS}, one proposal). Column \`title\` is the title, \`description\`/\`content\` those fields, others properties. \`linkBy\`: link each row by relation \`type\` to the \`profileSlug\` entity whose \`property\` equals its \`column\` cell exactly; misses come back in the reply's \`table\`.`
-          ),
-        projects: z
-          .array(
-            z.looseObject({
-              ref: z.string(),
-              name: z.string(),
-              description: z.string().optional(),
-              subjectRef: z
-                .string()
-                .optional()
-                .describe(
-                  "Ref of the entity in this call the project is about."
+        table: groupedInput(
+          "data",
+          z
+            .looseObject({
+              profileSlug: z.string(),
+              columns: z.array(z.string()),
+              rows: z.array(z.array(z.unknown())),
+              linkBy: z
+                .array(
+                  z.looseObject({
+                    column: z.string(),
+                    profileSlug: z.string(),
+                    property: z.string(),
+                    type: z.string(),
+                  })
+                )
+                .optional(),
+            })
+            .optional()
+            .describe(
+              `Rows of ONE kind (max ${CAPTURE_TABLE_MAX_ROWS}, one proposal). Column \`title\` is the title, \`description\`/\`content\` those fields, others properties. \`linkBy\`: link each row by relation \`type\` to the \`profileSlug\` entity whose \`property\` equals its \`column\` cell exactly; misses come back in the reply's \`table\`.`
+            )
+        ),
+        projects: groupedInput(
+          "tracks",
+          z
+            .array(
+              z.looseObject({
+                ref: z.string(),
+                name: z.string(),
+                description: z.string().optional(),
+                subjectRef: z
+                  .string()
+                  .optional()
+                  .describe(
+                    "Ref of the entity in this call the project is about."
+                  ),
+                subjectEntityId: z.string().optional(),
+                evidenceRefs: z.array(z.string()).optional(),
+                evidenceEntityIds: z.array(z.string()).optional(),
+              })
+            )
+            .optional()
+            .describe(
+              "PLAN: projects (`projectRef`). An agent's project needs ≥5 evidence entities (`evidenceRefs` in this call + `evidenceEntityIds` you can see); below that it is filed MARKED for the reviewer and never auto-applies."
+            )
+        ),
+        sessions: groupedInput(
+          "tracks",
+          z
+            .array(
+              z.looseObject({
+                ref: z.string(),
+                title: z
+                  .string()
+                  .optional()
+                  .describe("Short one-line name (≤200 chars)."),
+                goal: z
+                  .string()
+                  .describe("The outcome (≤2000 chars). REQUIRED."),
+                parentRef: z.string().optional(),
+                parentSessionId: z.string().optional(),
+                blockedByRefs: z.array(z.string()).optional(),
+                blockedBySessionIds: z.array(z.string()).optional(),
+                startNow: START_NOW_INPUT.optional(),
+                ...STEP_TIME_INPUT,
+                subjectRef: z.string().optional(),
+                subjectEntityId: z.string().optional(),
+                projectRef: z.string().optional(),
+                projectId: z.string().optional(),
+                expectedOutputs: z
+                  .array(z.record(z.string(), z.unknown()))
+                  .optional()
+                  .describe(
+                    "What it will PRODUCE: `{ kind, label }` each (`owner: 'human'` for one you cannot take). The definition of done."
+                  ),
+                criteria: SESSION_CRITERIA_INPUT.optional().describe(
+                  "Two to five binary, observable statements (as synap_start_session's), landed on approval."
                 ),
-              subjectEntityId: z.string().optional(),
-              evidenceRefs: z.array(z.string()).optional(),
-              evidenceEntityIds: z.array(z.string()).optional(),
-            })
-          )
-          .optional()
-          .describe(
-            "PLAN: projects (`projectRef`). An agent's project needs ≥5 evidence entities (`evidenceRefs` in this call + `evidenceEntityIds` you can see); below that it is filed MARKED for the reviewer and never auto-applies."
-          ),
-        sessions: z
-          .array(
-            z.looseObject({
-              ref: z.string(),
-              title: z
-                .string()
-                .optional()
-                .describe("Short one-line name (≤200 chars)."),
-              goal: z.string().describe("The outcome (≤2000 chars). REQUIRED."),
-              parentRef: z.string().optional(),
-              parentSessionId: z.string().optional(),
-              blockedByRefs: z.array(z.string()).optional(),
-              blockedBySessionIds: z.array(z.string()).optional(),
-              startNow: START_NOW_INPUT.optional(),
-              ...STEP_TIME_INPUT,
-              subjectRef: z.string().optional(),
-              subjectEntityId: z.string().optional(),
-              projectRef: z.string().optional(),
-              projectId: z.string().optional(),
-              expectedOutputs: z
-                .array(z.record(z.string(), z.unknown()))
-                .optional()
-                .describe(
-                  "What it will PRODUCE: `{ kind, label }` each (`owner: 'human'` for one you cannot take). The definition of done."
-                ),
-              criteria: SESSION_CRITERIA_INPUT.optional().describe(
-                "Two to five binary, observable statements (as synap_start_session's), landed on approval."
-              ),
-            })
-          )
-          .optional()
-          .describe(
-            "PLAN: focus sessions to open. Each `…Ref` names a step in this call; its `…Id` twin names something that already exists (never both). Parent = the spawned_from edge (a parent never auto-closes)."
-          ),
-        documents: z
-          .array(
-            z.looseObject({
-              ref: z.string(),
-              title: z.string(),
-              content: z.string(),
-              entityRef: z.string().optional(),
-              entityId: z.string().optional(),
-              sessionRef: z.string().optional(),
-              sessionId: z.string().optional(),
-              expectedLabel: z
-                .string()
-                .optional()
-                .describe(
-                  "The declared output slot of that session this document fulfils (as synap_create_document)."
-                ),
-            })
-          )
-          .optional()
-          .describe(
-            "PLAN: documents to create (markdown). Attach one as an entity's ONE body (`entityRef`/`entityId`) and/or record it as a session's output (`sessionRef`/`sessionId`)."
-          ),
-        tracks: z
-          .array(
-            z.looseObject({
-              ref: z.string(),
-              name: z.string(),
-            })
-          )
-          .optional()
-          .describe(
-            "PLAN: goals (start_track fields; `projectRef`, `parentRef`, `blockedByRefs`, `…Id` twins). A session joins one by `trackRef`/`trackId`."
-          ),
-        links: z
-          .array(
-            z.looseObject({
-              type: z.enum(["blocked_by", "spawned_from"]),
-              fromRef: z.string().optional(),
-              fromSessionId: z.string().optional(),
-              toRef: z.string().optional(),
-              toSessionId: z.string().optional(),
-              toEntityRef: z.string().optional(),
-              toEntityId: z.string().optional(),
-              toTrackRef: z.string().optional(),
-              toTrackId: z.string().optional(),
-              option: z.string().optional(),
-            } satisfies Record<
-              Exclude<keyof CompositeCreateLinkOp, "op">,
-              unknown
-            >)
-          )
-          .optional()
-          .describe(
-            "PLAN: edges. `blocked_by`: from waits on to (`toEntity…`: a decision, + `option` for one arm; `toTrack…`: a goal). `spawned_from`: to is from's parent (from: a session here). Cycles refused."
-          ),
-        edits: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe(
-            "RE-PLAN existing steps: `update_session` / `remove_link` ops (from-intent §2d)."
-          ),
-        skills: z
-          .array(
-            z.looseObject({
-              ref: z.string(),
-              name: z.string(),
-              slug: z
-                .string()
-                .describe(
-                  "REQUIRED. The ref synap_load_skill resolves, lowercase path segments (e.g. 'team/where-the-work-is'); without it the skill could not be loaded, so it is refused. Pod-wide unique; 'system/' is reserved."
-                ),
-              body: z
-                .string()
-                .describe("The instruction itself, markdown. REQUIRED."),
-              // The capture plan's own skill-scope vocabulary (it refuses
-              // any other), not a renderer scope that happens to match.
-              scope: z.enum(SKILL_SCOPES),
-              agentTypes: z
-                .array(z.string())
-                .optional()
-                .describe("Omit or null to apply to every agent type."),
-            })
-          )
-          .optional()
-          .describe(
-            "RULE LOOP: instruction skills to create — the FACT half, what an agent should KNOW while reasoning. `ref` is how a `rules[]` step points at it (`factRef`). This is an instruction, NOT a capability/verb: it does not install a tool."
-          ),
-        automations: z
-          .array(
-            z.looseObject({
-              ref: z.string(),
-              name: z.string(),
-              description: z.string().optional(),
-              triggerType: z.enum(["event", "cron", "webhook", "manual"]),
-              flowDefinition: z
-                .record(z.string(), z.unknown())
-                .describe(
-                  "`{ nodes: [], edges: [] }` — validated in full (node contracts, unknown verbs, dangling edges, cycles) by the automation door. Put the trigger config on `flowDefinition.triggerConfig`; an event automation without one cannot match."
-                ),
-            })
-          )
-          .optional()
-          .describe(
-            "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves."
-          ),
-        rules: z
-          .array(
-            z.looseObject({
-              ref: z.string(),
-              intent: z
-                .string()
-                .describe("The rule in the user's own words. REQUIRED."),
-              scope: z.looseObject({
-                kind: z.enum(["pod", "workspace", "user"]),
-                workspaceId: z.string().optional(),
-              }),
-              factRef: z.string().optional(),
-              behaviourRefs: z.array(z.string()).optional(),
-            })
-          )
-          .optional()
-          .describe(
-            "RULE LOOP: the memory that joins a FACT to a BEHAVIOUR. Needs `factRef` and/or `behaviourRefs` — each names a `skills[]` / `automations[]` step in this call, or a real UUID that already exists. A rule joined to nothing is refused."
-          ),
-        workspaces: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe("DOMAIN: {ref, name}."),
-        kinds: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe(
-            "{ref, slug, displayName, fields?, entityScope?, workspaceRef?}."
-          ),
-        lifecycles: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe(
-            "{ref, kindRef | profileId, options: [{key, category}], initialStatus?}."
-          ),
-        playbooks: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe(
-            "{ref, name, goalTemplate, subjectProfileRef | subjectProfile, workspaceRef?, status?}; flows run it by playbookName."
-          ),
-        views: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe(
-            "{ref, name, viewType, scopeProfileSlugs | entityRefs, config?, workspaceRef?}."
-          ),
-        cells: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe("{ref, name, rendererSource, workspaceRef?}."),
-        renderers: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe(
-            '{ref, target: {kind, ref | id}, slot: "detail", scope, cellRef | cellKey}.'
-          ),
-        updates: z
-          .array(z.record(z.string(), z.unknown()))
-          .optional()
-          .describe('Rewrites {op: "update_<kind>", ref, <kind>Id, patch}.'),
+              })
+            )
+            .optional()
+            .describe(
+              "PLAN: focus sessions to open. Each `…Ref` names a step in this call; its `…Id` twin names something that already exists (never both). Parent = the spawned_from edge (a parent never auto-closes)."
+            )
+        ),
+        documents: groupedInput(
+          "tracks",
+          z
+            .array(
+              z.looseObject({
+                ref: z.string(),
+                title: z.string(),
+                content: z.string(),
+                entityRef: z.string().optional(),
+                entityId: z.string().optional(),
+                sessionRef: z.string().optional(),
+                sessionId: z.string().optional(),
+                expectedLabel: z
+                  .string()
+                  .optional()
+                  .describe(
+                    "The declared output slot of that session this document fulfils (as synap_create_document)."
+                  ),
+              })
+            )
+            .optional()
+            .describe(
+              "PLAN: documents to create (markdown). Attach one as an entity's ONE body (`entityRef`/`entityId`) and/or record it as a session's output (`sessionRef`/`sessionId`)."
+            )
+        ),
+        tracks: groupedInput(
+          "tracks",
+          z
+            .array(
+              z.looseObject({
+                ref: z.string(),
+                name: z.string(),
+              })
+            )
+            .optional()
+            .describe(
+              "PLAN: goals (start_track fields; `projectRef`, `parentRef`, `blockedByRefs`, `…Id` twins). A session joins one by `trackRef`/`trackId`."
+            )
+        ),
+        links: groupedInput(
+          "tracks",
+          z
+            .array(
+              z.looseObject({
+                type: z.enum(["blocked_by", "spawned_from"]),
+                fromRef: z.string().optional(),
+                fromSessionId: z.string().optional(),
+                toRef: z.string().optional(),
+                toSessionId: z.string().optional(),
+                toEntityRef: z.string().optional(),
+                toEntityId: z.string().optional(),
+                toTrackRef: z.string().optional(),
+                toTrackId: z.string().optional(),
+                option: z.string().optional(),
+              } satisfies Record<
+                Exclude<keyof CompositeCreateLinkOp, "op">,
+                unknown
+              >)
+            )
+            .optional()
+            .describe(
+              "PLAN: edges. `blocked_by`: from waits on to (`toEntity…`: a decision, + `option` for one arm; `toTrack…`: a goal). `spawned_from`: to is from's parent (from: a session here). Cycles refused."
+            )
+        ),
+        edits: groupedInput(
+          "tracks",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe(
+              "RE-PLAN existing steps: `update_session` / `remove_link` ops (from-intent §2d)."
+            )
+        ),
+        skills: groupedInput(
+          "build",
+          z
+            .array(
+              z.looseObject({
+                ref: z.string(),
+                name: z.string(),
+                slug: z
+                  .string()
+                  .describe(
+                    "REQUIRED. The ref synap_load_skill resolves, lowercase path segments (e.g. 'team/where-the-work-is'); without it the skill could not be loaded, so it is refused. Pod-wide unique; 'system/' is reserved."
+                  ),
+                body: z
+                  .string()
+                  .describe("The instruction itself, markdown. REQUIRED."),
+                // The capture plan's own skill-scope vocabulary (it refuses
+                // any other), not a renderer scope that happens to match.
+                scope: z.enum(SKILL_SCOPES),
+                agentTypes: z
+                  .array(z.string())
+                  .optional()
+                  .describe("Omit or null to apply to every agent type."),
+              })
+            )
+            .optional()
+            .describe(
+              "RULE LOOP: instruction skills to create — the FACT half, what an agent should KNOW while reasoning. `ref` is how a `rules[]` step points at it (`factRef`). This is an instruction, NOT a capability/verb: it does not install a tool."
+            )
+        ),
+        automations: groupedInput(
+          "build",
+          z
+            .array(
+              z.looseObject({
+                ref: z.string(),
+                name: z.string(),
+                description: z.string().optional(),
+                triggerType: z.enum(["event", "cron", "webhook", "manual"]),
+                flowDefinition: z
+                  .record(z.string(), z.unknown())
+                  .describe(
+                    "`{ nodes: [], edges: [] }` — validated in full (node contracts, unknown verbs, dangling edges, cycles) by the automation door. Put the trigger config on `flowDefinition.triggerConfig`; an event automation without one cannot match."
+                  ),
+              })
+            )
+            .optional()
+            .describe(
+              "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves."
+            )
+        ),
+        rules: groupedInput(
+          "build",
+          z
+            .array(
+              z.looseObject({
+                ref: z.string(),
+                intent: z
+                  .string()
+                  .describe("The rule in the user's own words. REQUIRED."),
+                scope: z.looseObject({
+                  kind: z.enum(["pod", "workspace", "user"]),
+                  workspaceId: z.string().optional(),
+                }),
+                factRef: z.string().optional(),
+                behaviourRefs: z.array(z.string()).optional(),
+              })
+            )
+            .optional()
+            .describe(
+              "RULE LOOP: the memory that joins a FACT to a BEHAVIOUR. Needs `factRef` and/or `behaviourRefs` — each names a `skills[]` / `automations[]` step in this call, or a real UUID that already exists. A rule joined to nothing is refused."
+            )
+        ),
+        workspaces: groupedInput(
+          "build",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe("DOMAIN: {ref, name}.")
+        ),
+        kinds: groupedInput(
+          "build",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe(
+              "{ref, slug, displayName, fields?, entityScope?, workspaceRef?}."
+            )
+        ),
+        lifecycles: groupedInput(
+          "build",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe(
+              "{ref, kindRef | profileId, options: [{key, category}], initialStatus?}."
+            )
+        ),
+        playbooks: groupedInput(
+          "build",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe(
+              "{ref, name, goalTemplate, subjectProfileRef | subjectProfile, workspaceRef?, status?}; flows run it by playbookName."
+            )
+        ),
+        views: groupedInput(
+          "build",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe(
+              "{ref, name, viewType, scopeProfileSlugs | entityRefs, config?, workspaceRef?}."
+            )
+        ),
+        cells: groupedInput(
+          "build",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe("{ref, name, rendererSource, workspaceRef?}.")
+        ),
+        renderers: groupedInput(
+          "build",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe(
+              '{ref, target: {kind, ref | id}, slot: "detail", scope, cellRef | cellKey}.'
+            )
+        ),
+        updates: groupedInput(
+          "tracks",
+          z
+            .array(z.record(z.string(), z.unknown()))
+            .optional()
+            .describe('Rewrites {op: "update_<kind>", ref, <kind>Id, patch}.')
+        ),
         summary: z
           .string()
           .optional()

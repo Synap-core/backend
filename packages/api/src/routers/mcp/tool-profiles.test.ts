@@ -110,6 +110,8 @@ describe("tool profiles", () => {
     expect(groupsForLoadSkillRef("system/synap/from-intent")).toEqual([
       "schema",
       "spaces",
+      "tracks",
+      "build",
     ]);
     expect(groupsForLoadSkillRef("writes.md")).toEqual(["data"]);
     expect(groupsForLoadSkillRef("catalog")).toEqual([]);
