@@ -191,14 +191,20 @@ export function cachedDataHealth(
 }
 
 /**
- * Liveness stays "ok" unless the DATA is gone or sign-in (Kratos) is not ready;
- * HTTP stays 200 either way. An `unknown` auth (no Kratos to ask) is not degraded.
+ * Liveness stays "ok" unless the DATA is gone, sign-in (Kratos) is not ready or
+ * search (Typesense) is not ready; HTTP stays 200 either way. An `unknown` auth
+ * or search (no Kratos, no Typesense to ask) is not degraded. Search joined on
+ * 3 Dec 2026: a wedged Typesense failed every search for two days while /health
+ * said "ok" (finding 31554d20).
  */
 export function healthStatusFor(
   data: DataHealth,
-  auth?: Pick<AuthHealth, "status">
+  auth?: Pick<AuthHealth, "status">,
+  search?: { status: "ready" | "not_ready" | "unknown" }
 ): "ok" | "degraded" {
-  return data.status === "empty" || auth?.status === "not_ready"
+  return data.status === "empty" ||
+    auth?.status === "not_ready" ||
+    search?.status === "not_ready"
     ? "degraded"
     : "ok";
 }

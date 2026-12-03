@@ -385,6 +385,13 @@ export interface PodSettingsBlob {
    * (`@synap/search` `SEARCH_INDEX_VERSIONS`). Behind ⇒ the jobs boot reindexes.
    */
   searchIndexVersions?: Record<string, number>;
+  /**
+   * Search collection → when a write of it last missed the index (Typesense
+   * could not take it; `@synap/search` index-missed.ts). Cleared by a full
+   * reindex that started after it; the catch-up cron queues that reindex once
+   * search is ready.
+   */
+  searchIndexMissed?: Record<string, string>;
   federationOidcClient?: FederationOidcClient;
   governanceRulesBackfill?: GovernanceBackfillMarker;
   marketplaceSources?: MarketplaceSourceSetting[];
