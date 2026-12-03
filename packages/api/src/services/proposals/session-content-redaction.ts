@@ -236,16 +236,18 @@ async function withheldDocumentTargetRows<R extends RedactableRow>(
   );
   if (candidates.length === 0) return new Set();
   const ids = [...new Set(candidates.map((r) => r.targetId!))];
+  // Existence first: a proposal to CREATE a document (or to delete one that is
+  // gone) names nothing readable, so only the documents that exist are put to
+  // the read floor. A page of creates costs one read, not two.
+  const existing = await db
+    .select({ id: documents.id })
+    .from(documents)
+    .where(inArray(documents.id, ids));
+  if (existing.length === 0) return new Set();
+  const exists = new Set(existing.map((r) => r.id));
   const { loadReadableDocumentTitles } =
     await import("../../utils/document-edit-access.js");
-  const [existing, readable] = await Promise.all([
-    db
-      .select({ id: documents.id })
-      .from(documents)
-      .where(inArray(documents.id, ids)),
-    loadReadableDocumentTitles(userId, ids),
-  ]);
-  const exists = new Set(existing.map((r) => r.id));
+  const readable = await loadReadableDocumentTitles(userId, [...exists]);
   const unreadable = candidates.filter(
     (r) => exists.has(r.targetId!) && !readable.has(r.targetId!)
   );

@@ -77,8 +77,26 @@ vi.mock("@synap/database", async (importOriginal) => {
     {},
     { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
   );
+  // `enrichProposalsForDisplay` builds its own `new EventRepository(sql)` and
+  // reads the proposal's correlated events through the raw postgres client
+  // (`.unsafe`), which PGlite does not have. The text under test never comes
+  // from those events, so the class answers "no events".
+  class NoEventsRepository {
+    async getCorrelatedEventsBatch() {
+      return [];
+    }
+    async getCorrelatedEvents() {
+      return [];
+    }
+  }
   const db = await h.init();
-  return { ...actual, db, getDb: async () => db, eventRepository };
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository,
+    EventRepository: NoEventsRepository,
+  };
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
