@@ -66,6 +66,8 @@ export type ContractFlow = Pick<FlowOf, "profileSlug" | "withheld"> & {
       FlowOfFlowT,
       "id" | "name" | "version" | "executor" | "startsAfter"
     > & {
+      /** Stage statuses the lifecycle does not declare (`flow.of`'s own derivation). */
+      undeclaredStatuses?: FlowOfFlowT["undeclaredStatuses"];
       stages: Array<
         Pick<
           FlowOfFlowT["stages"][number],
@@ -185,6 +187,8 @@ export interface ContractKindPath {
         gate: string | null;
       }>;
       startsAfter: number;
+      /** Stage statuses the kind's lifecycle does not declare (`flow.of`). */
+      undeclaredStatuses: string[];
     }>;
     /** What a reader must not take as the whole picture. */
     withheld: string[];
@@ -383,6 +387,7 @@ function pathOf(
           gate: s.gate,
         })),
         startsAfter: f.startsAfter.length,
+        undeclaredStatuses: f.undeclaredStatuses ?? [],
       })),
       withheld: flow.withheld,
     }),

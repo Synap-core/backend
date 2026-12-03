@@ -213,12 +213,12 @@ beforeAll(async () => {
     profileSlug: "finding",
     guidance: [{ ref: "skill:triage" }],
     stages: [
-      { key: "fix", name: "Fix", subjectStatus: "fixing" },
+      { key: "fix", name: "Fix", subjectStatus: " fixing " },
       {
         key: "v",
         name: "Verify",
         subjectStatus: "fixed",
-        onApproved: "verified",
+        onApproved: " verified ",
       },
     ],
   });
@@ -244,7 +244,8 @@ describe("readSpaceHealth on a seeded space", () => {
     clearSpaceContractCache();
     const hl = await readSpaceHealth(reader, WS);
     const by = (id: string) => hl.checks.find((c) => c.id === id)!;
-    // "shipped" is not in the finding lifecycle; "fixing", "fixed", "verified" are.
+    // "shipped" is not in the finding lifecycle. " fixing " and " verified "
+    // are PADDED in the stored stages: flow.of trims them, so they are declared.
     const bad = by("playbook-undeclared-status").findings;
     expect(bad.map((f) => [f.tier, f.what.includes('"shipped"')])).toEqual([
       ["error", true],

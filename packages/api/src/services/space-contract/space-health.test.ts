@@ -98,12 +98,52 @@ function contract(over: Partial<SpaceContract> = {}): SpaceContract {
   };
 }
 
+/** The contract with these flows on the main kind (what `flow.of` carries). */
+function withFlows(
+  flows: Array<{
+    id: string;
+    name: string;
+    statuses: string[];
+    undeclared?: string[];
+  }>,
+  states = [
+    state("draft"),
+    state("review", { owners: 1 }),
+    state("approved", { owners: 1 }),
+  ]
+): SpaceContract {
+  const c = contract();
+  if (c.objects.status !== "derived") throw new Error("x");
+  c.objects.value[0]!.lifecycle = {
+    status: "derived",
+    from: [],
+    value: {
+      states,
+      flows: flows.map((f) => ({
+        id: f.id,
+        name: f.name,
+        version: 1,
+        executor: "is-agent",
+        startsAfter: 0,
+        undeclaredStatuses: f.undeclared ?? [],
+        stages: f.statuses.map((st, n) => ({
+          key: `s${n}`,
+          name: `S${n}`,
+          status: st,
+          gate: null,
+        })),
+      })),
+      withheld: [],
+    },
+  };
+  return c;
+}
+
 const pb = (o: Partial<HealthPlaybook> & { id: string }): HealthPlaybook => ({
   name: o.id,
   updatedAt: OLD,
   subjectProfile: "post",
   cron: null,
-  statuses: [],
   podWide: false,
   ...o,
 });
@@ -141,7 +181,9 @@ describe("cadenceOf", () => {
     expect(cadenceOf("0 9 * * 1")).toBe("weekly");
     expect(cadenceOf("0 9 * * *")).toBe("daily");
     expect(cadenceOf("0 9 1 * *")).toBe("monthly");
-    expect(cadenceOf("*/15 * * * *")).toBe("hourly");
+    expect(cadenceOf("0 * * * *")).toBe("hourly");
+    expect(cadenceOf("*/15 * * * *")).toBe("sub-hourly");
+    expect(cadenceOf("0 */6 * * *")).toBe("by-hour:*/6");
     expect(cadenceOf("nonsense")).toBe("custom");
   });
 });
@@ -164,16 +206,27 @@ describe("1 overlapping playbooks", () => {
     expect(f[0]!.evidence.map((e) => e.id)).toEqual(["a", "b"]);
   });
   it("two playbooks entering one status is info (it may be a hand-off)", () => {
-    const h = run({
-      playbooks: pbs([
-        pb({ id: "a", statuses: ["review"] }),
-        pb({ id: "b", statuses: ["review"] }),
-      ]),
-    });
-    expect(check(h, "playbook-overlap").findings[0]).toMatchObject({
+    const c = withFlows([
+      { id: "a", name: "A", statuses: ["review"] },
+      { id: "b", name: "B", statuses: ["review"] },
+    ]);
+    expect(check(run({ c }), "playbook-overlap").findings[0]).toMatchObject({
       key: "playbook-overlap:post:status:review",
       tier: "info",
     });
+  });
+  it("a capped playbook read with no finding is cannot_tell, not ok", () => {
+    const h = run({
+      playbooks: {
+        ok: true,
+        value: {
+          rows: [pb({ id: "a" })],
+          truncated: true,
+          schedulesUnread: null,
+        },
+      },
+    });
+    expect(check(h, "playbook-overlap").status).toBe("cannot_tell");
   });
   it("schedules the reader could not read are cannot_tell, never 'no overlap'", () => {
     const h = run({
@@ -200,33 +253,51 @@ describe("1 overlapping playbooks", () => {
 });
 
 describe("2 playbook budget", () => {
-  const many = (n: number) =>
+  const many = (n: number, podWide = 0) =>
     pbs(
-      Array.from({ length: n }, (_, i) => pb({ id: `p${i}`, podWide: i === 0 }))
+      Array.from({ length: n }, (_, i) =>
+        pb({ id: `p${i}`, podWide: i < podWide })
+      )
     );
-  it(`is quiet at ${PLAYBOOK_BUDGET} and warns above (a soft lint)`, () => {
+  it(`is quiet at ${PLAYBOOK_BUDGET} of the space's own and warns above (a soft lint)`, () => {
     expect(
       check(run({ playbooks: many(PLAYBOOK_BUDGET) }), "playbook-budget").status
     ).toBe("ok");
     const f = check(run({ playbooks: many(20) }), "playbook-budget").findings;
     expect(f[0]).toMatchObject({ key: "playbook-budget", tier: "warn" });
-    expect(f[0]!.what).toContain("20 playbooks");
+    expect(f[0]!.what).toContain("20 playbooks belong to this space");
     expect(f[0]!.evidenceTotal).toBe(20);
   });
-  it("a capped read says 'at least', never an exact count", () => {
-    const h = run({
-      playbooks: {
-        ok: true,
-        value: {
-          rows: [pb({ id: "a" })],
-          truncated: true,
-          schedulesUnread: null,
+  it("pod-wide playbooks the owner cannot fix are shown, not counted", () => {
+    // 12 usable, 5 pod-wide: 7 are the space's own, within budget.
+    expect(
+      check(run({ playbooks: many(12, 5) }), "playbook-budget").status
+    ).toBe("ok");
+    // 20 usable, 5 pod-wide: 15 own, and both counts are said.
+    const f = check(
+      run({ playbooks: many(20, 5) }),
+      "playbook-budget"
+    ).findings;
+    expect(f[0]!.what).toContain("15 playbooks belong");
+    expect(f[0]!.what).toContain("5 pod-wide");
+    expect(f[0]!.evidenceTotal).toBe(15);
+  });
+  it("a capped read says 'at least' above budget, and cannot_tell below it", () => {
+    const capped = (n: number) =>
+      run({
+        playbooks: {
+          ok: true,
+          value: {
+            rows: Array.from({ length: n }, (_, i) => pb({ id: `p${i}` })),
+            truncated: true,
+            schedulesUnread: null,
+          },
         },
-      },
-    });
-    expect(check(h, "playbook-budget").findings[0]!.what).toContain(
-      "1+ playbooks"
+      });
+    expect(check(capped(9), "playbook-budget").findings[0]!.what).toContain(
+      "9+ playbooks"
     );
+    expect(check(capped(3), "playbook-budget").status).toBe("cannot_tell");
   });
 });
 
@@ -262,6 +333,14 @@ describe("3 a rule with no reader", () => {
     });
     const f = check(h, "rule-without-reader").findings;
     expect(f.map((x) => x.key)).toEqual(["rule-without-reader:citations"]);
+  });
+  it("an entity ref may be the rule read by id: the finding drops to info", () => {
+    const h = run({
+      c: rules(["tone"], ["entity:11111111-1111-4111-8111-111111111111"], 1, 1),
+    });
+    expect(check(h, "rule-without-reader").findings[0]).toMatchObject({
+      tier: "info",
+    });
   });
   it("says cannot tell, not none, when the contract capped the readers", () => {
     const h = run({ c: rules(["tone"], [], 0, 25, true) });
@@ -309,11 +388,31 @@ describe("4 a relation stored as a property", () => {
 });
 
 describe("5 a status with no owner", () => {
-  it("flags the unowned status of the MAIN kind (warn), skips the entry state and human-only", () => {
-    const f = check(run({}), "status-without-owner").findings;
-    expect(f.map((x) => x.key)).toEqual(["status-without-owner:post:approved"]);
-    expect(f[0]).toMatchObject({ tier: "warn" });
+  const states = (...owned: Array<[string, Parameters<typeof state>[1]]>) =>
+    owned.map(([k, o]) => state(k, o));
+  it("one finding per kind, flagging the unowned statuses of the MAIN kind (warn); entry, human-only and terminal are exempt", () => {
+    const c = withFlows(
+      [],
+      [
+        { ...state("draft") },
+        { ...state("review", { owners: 1 }) },
+        { ...state("approved") },
+        { ...state("published", { humanOnly: true }) },
+        { ...state("done"), category: "done" },
+        { ...state("dropped"), category: "lost" },
+      ]
+    );
+    const f = check(run({ c }), "status-without-owner").findings;
+    expect(f.map((x) => x.key)).toEqual(["status-without-owner:post"]);
+    expect(f[0]).toMatchObject({ tier: "warn", evidenceTotal: 1 });
+    expect(f[0]!.evidence[0]!.name).toBe("post:approved");
     expect(f[0]!.evidence[0]!.note).toContain("movedBy: nobody declared");
+  });
+  it("a kind no playbook owns a status of is moved by hand: a note, never a finding per column", () => {
+    const c = withFlows([], states(["a", {}], ["b", {}], ["c", {}], ["d", {}]));
+    const r = check(run({ c }), "status-without-owner");
+    expect(r.findings).toEqual([]);
+    expect(r.notes.join()).toContain("moved by hand");
   });
   it("a helper kind's is only info", () => {
     const c = contract();
@@ -363,13 +462,12 @@ describe("5 a status with no owner", () => {
 });
 
 describe("6 a playbook naming a status no lifecycle declares", () => {
-  it("is an error, and names the status", () => {
-    const h = run({
-      playbooks: pbs([
-        pb({ id: "a", statuses: ["review", "shipped"] }),
-        pb({ id: "b", statuses: ["review"] }),
-      ]),
-    });
+  it("is an error, copied from flow.of's own undeclaredStatuses", () => {
+    const c = withFlows([
+      { id: "a", name: "A", statuses: ["review"], undeclared: ["shipped"] },
+      { id: "b", name: "B", statuses: ["review"] },
+    ]);
+    const h = run({ c });
     const f = check(h, "playbook-undeclared-status").findings;
     expect(f).toHaveLength(1);
     expect(f[0]).toMatchObject({
@@ -379,7 +477,15 @@ describe("6 a playbook naming a status no lifecycle declares", () => {
     expect(f[0]!.evidence[0]!.note).toBe("shipped");
     expect(h.tiers.error).toBe(1);
   });
-  it("a kind with no lifecycle makes every status undeclared", () => {
+  it("a padded or object-valued status raises nothing here: flow.of trims and reads through stageOnApproved, and the contract carries its answer", () => {
+    // The flow read answered `undeclaredStatuses: []` for a stage whose
+    // subjectStatus is " review " and whose onApproved is { status: "approved" }.
+    const c = withFlows([
+      { id: "a", name: "A", statuses: ["review", "approved"], undeclared: [] },
+    ]);
+    expect(check(run({ c }), "playbook-undeclared-status").status).toBe("ok");
+  });
+  it("a kind with no declared lifecycle is not judged: missing, no error", () => {
     const c = contract({
       objects: {
         status: "derived",
@@ -393,18 +499,14 @@ describe("6 a playbook naming a status no lifecycle declares", () => {
         ],
       },
     });
-    const h = run({ c, playbooks: pbs([pb({ id: "a", statuses: ["x"] })]) });
-    expect(check(h, "playbook-undeclared-status").findings[0]!.what).toContain(
-      "declares no lifecycle"
-    );
+    const h = run({ c, playbooks: pbs([pb({ id: "a" })]) });
+    const r = check(h, "playbook-undeclared-status");
+    expect(r).toMatchObject({ status: "missing", findings: [] });
+    expect(h.tiers.error).toBe(0);
   });
-  it("a kind the space does not make is counted as not checked, not ok-by-silence", () => {
-    const h = run({
-      playbooks: pbs([pb({ id: "a", subjectProfile: "zzz", statuses: ["x"] })]),
-    });
-    const c = check(h, "playbook-undeclared-status");
-    expect(c.findings).toEqual([]);
-    expect(c.notes.join()).toContain("not checked");
+  it("a kind the space does not make is not read at all: the check says nothing about it", () => {
+    const h = run({ playbooks: pbs([pb({ id: "a", subjectProfile: "zzz" })]) });
+    expect(check(h, "playbook-undeclared-status").findings).toEqual([]);
   });
 });
 
@@ -476,12 +578,45 @@ describe("ignores", () => {
     ]);
     expect(h.tiers.warn).toBe(run({}).tiers.warn);
   });
-  it("a check-wide ignore by check id works", () => {
+  it("a check-wide ignore by check id works for a warn, and carries its tier", () => {
     const h = run({
       playbooks: two,
       ignores: { "playbook-overlap": { reason: "r" } },
     });
     expect(h.ignoredTotal).toBe(1);
+    expect(h.ignored[0]!.tier).toBe("warn");
+    expect(h.ignoredTiers.warn).toBe(1);
+  });
+  it("an ignore by check id never hides an error; an ignore by its own key does, and the tier stays visible", () => {
+    const c = withFlows([
+      { id: "a", name: "A", statuses: [], undeclared: ["shipped"] },
+    ]);
+    const byCheck = run({
+      c,
+      ignores: { "playbook-undeclared-status": { reason: "r" } },
+    });
+    expect(byCheck.tiers.error).toBe(1);
+    expect(byCheck.ignoreProblems.join()).toContain(
+      "does not cover its errors"
+    );
+    const byKey = run({
+      c,
+      ignores: { "playbook-undeclared-status:a": { reason: "known, fixing" } },
+    });
+    expect(byKey.tiers.error).toBe(0);
+    expect(byKey.ignoredTiers.error).toBe(1);
+    expect(byKey.ignored[0]).toMatchObject({
+      tier: "error",
+      reason: "known, fixing",
+    });
+  });
+  it("an ignore on a check that was not evaluated says so, never 'matches nothing'", () => {
+    const h = run({
+      playbooks: { ok: false, error: "boom" },
+      ignores: { "playbook-budget": { reason: "r" } },
+    });
+    expect(h.ignoreProblems.join()).toContain("were not evaluated");
+    expect(h.ignoreProblems.join()).not.toContain("match no current finding");
   });
   it("an ignore with no reason is refused and said so; a stale one is counted", () => {
     const h = run({
@@ -537,6 +672,71 @@ describe("recent and bounded", () => {
     expect(b.findings[0]!.evidence.length).toBeLessThan(60);
     expect(fitted.shed!.evidence).toBeGreaterThan(0);
     expect(fitted.tiers).toEqual(full.tiers);
+  });
+  it("many kinds with no lifecycle make ONE note, and the report stays under the cap", () => {
+    const c = contract({
+      objects: {
+        status: "derived",
+        from: [],
+        value: Array.from({ length: 40 }, (_, i) => ({
+          profileSlug: `kind-number-${i}`,
+          role: "output" as const,
+          lifecycle: { status: "missing" as const, reason: "none" },
+        })),
+      },
+    });
+    const h = fitSpaceHealth(run({ c }));
+    expect(check(h, "items-stuck").reason ?? "").toContain("40 kind(s)");
+    expect(JSON.stringify(h).length).toBeLessThan(6000);
+    expect(h.shed?.overflow).toBeUndefined();
+  });
+  it("sheds notes and ignore problems too, and marks it", () => {
+    const bad = Object.fromEntries(
+      Array.from({ length: 200 }, (_, i) => [`bad-ignore-number-${i}`, {}])
+    );
+    const full = run({ ignores: bad });
+    expect(JSON.stringify(full).length).toBeGreaterThan(6000);
+    const h = fitSpaceHealth(full);
+    expect(JSON.stringify(h).length).toBeLessThanOrEqual(6000);
+    expect(h.shed!.problems).toBeGreaterThan(0);
+    expect(h.shed!.overflow).toBeUndefined();
+  });
+  it("always marks overflow when nothing more can go", () => {
+    const h = fitSpaceHealth(run({}), 100);
+    expect(JSON.stringify(h).length).toBeGreaterThan(100);
+    expect(h.shed?.overflow).toBe(true);
+  });
+  it("keeps ignored errors before ignored warns when the ignored list is shed", () => {
+    const flows = Array.from({ length: 12 }, (_, i) => ({
+      id: `f${i}`,
+      name: `Flow ${i}`,
+      statuses: [] as string[],
+      undeclared: ["x"],
+    }));
+    const c = withFlows(flows);
+    c.skills = {
+      status: "derived",
+      from: [],
+      value: [
+        { slug: "a", mode: "always" },
+        { slug: "b", mode: "always" },
+      ],
+    };
+    const ignores = Object.fromEntries(
+      flows.map((f) => [
+        `playbook-undeclared-status:${f.id}`,
+        { reason: "known" },
+      ])
+    );
+    const full = run({
+      c,
+      ignores: { ...ignores, "always-on-skills": { reason: "r" } },
+    });
+    expect(full.ignoredTiers).toMatchObject({ error: 12, warn: 1 });
+    const h = fitSpaceHealth(full, 2500);
+    expect(h.shed!.ignored).toBeGreaterThan(0);
+    expect(h.ignoredTiers.error).toBe(12);
+    expect(h.ignored.every((x) => x.tier === "error")).toBe(true);
   });
   it("the real default fits 20 playbooks well under the reply cap", () => {
     const rows = Array.from({ length: 20 }, (_, i) => pb({ id: `p${i}` }));

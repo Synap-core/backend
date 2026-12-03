@@ -4,8 +4,11 @@
  *
  * It lives INSIDE `synap_diagnose` (workspace object mode), not in a new tool.
  * The checks read the space CONTRACT (`readSpaceContract`, L1) and add only
- * what the contract does not carry: each playbook's schedule and the statuses
- * its stages name, the entity-id properties of the space's kinds, the ignores.
+ * what the contract does not carry: each playbook's schedule, the entity-id
+ * properties of the space's kinds, the ignores. The statuses a stage names that
+ * its lifecycle does not declare are `flow.of`'s own `undeclaredStatuses` (one
+ * derivation: trimmed, `onApproved` read through `stageOnApproved`), carried on
+ * the contract.
  * "Stuck" is the watcher's own fact (`flow.of` `states[].stuck`, carried on the
  * contract): this file never states a second stuck rule.
  *
@@ -18,8 +21,9 @@
  *   unavailable  the read FAILED. The other checks still ran.
  *
  * Tiers (errors only for what makes the machinery wrong, never style):
- *   error  a playbook stage names a status its kind's lifecycle does not
- *          declare (the stage cannot move its subject);
+ *   error  a playbook stage names a status its kind's DECLARED lifecycle does
+ *          not declare (the stage cannot move its subject). A kind with no
+ *          lifecycle is not judged: `flow.of` derives nothing there;
  *   warn   the design drifts from the contract (overlap on one cadence, an
  *          unread rule, a relation that creates no link, a status nobody
  *          moves on the MAIN kind, more than 8 playbooks, two always-on
@@ -30,15 +34,20 @@
  * An IGNORE is `settings.healthIgnores[<finding key | check id>] =
  * { reason }` on the space (an existing store: the space's own settings; no
  * table). An ignored finding is listed under `ignored` with its reason, never
- * dropped; an ignore with no reason is refused and said so; an ignore that
- * matches nothing is counted as stale.
+ * dropped, with its tier, and `ignoredTiers` counts them (a reader sees
+ * "error: 0 (1 ignored)"). An ignore by check id never covers an `error`
+ * (say so, ignore the error by its own key); an ignore with no reason is
+ * refused; an ignore on a check that was not evaluated says "not evaluated".
  *
  * CHANGES: a read door stores nothing, so there is no last-run diff. `changes`
  * says which findings rest on a definition touched since `since` (default 7
  * days): derived from the evidence's own `updatedAt`.
  */
 
+import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
 import type { ContractKindPath, SpaceContract } from "./space-contract.js";
+
+const TERMINAL: readonly string[] = TERMINAL_LIFECYCLE_CATEGORIES;
 
 export type HealthTier = "info" | "warn" | "error";
 
@@ -98,6 +107,7 @@ export interface HealthCheck {
 export interface HealthIgnored {
   key: string;
   check: HealthCheckId;
+  tier: HealthTier;
   what: string;
   reason: string;
 }
@@ -109,13 +119,23 @@ export interface SpaceHealth {
   /** The contract's own freshness stamp: this rests on that picture. */
   contractDerivedAt: string;
   tiers: { error: number; warn: number; info: number };
+  /** Findings an ignore hides, by tier: an ignored error is never invisible. */
+  ignoredTiers: { error: number; warn: number; info: number };
   checks: HealthCheck[];
   ignored: HealthIgnored[];
   ignoredTotal: number;
   /** Ignores refused (no reason, bad shape) and ignores matching nothing. */
   ignoreProblems: string[];
   changes: { since: string; recentFindings: number; note: string };
-  shed?: { evidence: number; findings: number; ignored: number };
+  /** Whole entries dropped to fit; `overflow`: still over the cap after every step. */
+  shed?: {
+    evidence: number;
+    findings: number;
+    ignored: number;
+    notes: number;
+    problems: number;
+    overflow?: true;
+  };
 }
 
 // ── inputs ──────────────────────────────────────────────────────────────────
@@ -130,8 +150,6 @@ export interface HealthPlaybook {
   subjectProfile: string | null;
   /** Cron of its schedule while it FIRES (`playbookScheduleOf`); null = none or not firing. */
   cron: string | null;
-  /** Statuses its stages enter / reach (`subjectStatus`, `onApproved`). */
-  statuses: string[];
   podWide: boolean;
 }
 
@@ -164,11 +182,6 @@ export interface SpaceHealthInputs {
 
 const TIER_RANK: Record<HealthTier, number> = { error: 0, warn: 1, info: 2 };
 
-/** Whole-line cap: the first `n` entries and how many exist. */
-function pick<T>(items: T[], n: number): { shown: T[]; total: number } {
-  return { shown: items.slice(0, n), total: items.length };
-}
-
 function finding(
   f: Omit<HealthFinding, "evidenceTotal" | "evidence"> & {
     evidence: HealthEvidence[];
@@ -191,10 +204,12 @@ function finding(
 export function cadenceOf(cron: string): string {
   const f = cron.trim().split(/\s+/);
   if (f.length < 5) return "custom";
-  const [, h, dom, , dow] = f as [string, string, string, string, string];
+  const [m, h, dom, , dow] = f as [string, string, string, string, string];
   if (dom !== "*" && dom !== "?") return "monthly";
   if (dow !== "*" && dow !== "?") return "weekly";
-  return h === "*" || h.includes("/") ? "hourly" : "daily";
+  if (h === "*") return /[*/,-]/.test(m) ? "sub-hourly" : "hourly";
+  // `0 */6 * * *` runs 4 times a day: it is its own cadence, not "daily".
+  return /[/,-]/.test(h) ? `by-hour:${h}` : "daily";
 }
 
 function kindPaths(contract: SpaceContract): ContractKindPath[] | null {
@@ -233,28 +248,28 @@ function overlap(i: SpaceHealthInputs): Partial_ {
       findings: [],
     };
   const notes: string[] = [];
-  if (i.playbooks.value.truncated)
+  const doubts: string[] = [];
+  if (i.playbooks.value.truncated) {
     notes.push("playbook read stopped at its cap: overlaps may be missed");
+    doubts.push("the playbook read stopped at its cap");
+  }
   const unread = i.playbooks.value.schedulesUnread;
-  if (unread)
+  if (unread) {
     notes.push(
       `schedules not read (${unread}): same-cadence overlaps not checked`
     );
+    doubts.push(`schedules not read (${unread})`);
+  }
+  const rows = i.playbooks.value.rows;
+  const updatedOf = new Map(rows.map((p) => [p.id, p.updatedAt]));
   const byKind = new Map<string, HealthPlaybook[]>();
-  for (const p of i.playbooks.value.rows)
+  for (const p of rows)
     if (p.subjectProfile)
       byKind.set(p.subjectProfile, [
         ...(byKind.get(p.subjectProfile) ?? []),
         p,
       ]);
   const out: HealthFinding[] = [];
-  const ev = (p: HealthPlaybook, note?: string): HealthEvidence => ({
-    kind: "playbook",
-    id: p.id,
-    name: p.name,
-    ...(note ? { note } : {}),
-    updatedAt: p.updatedAt,
-  });
   for (const [kind, pbs] of [...byKind].sort((a, b) =>
     a[0].localeCompare(b[0])
   )) {
@@ -272,27 +287,47 @@ function overlap(i: SpaceHealthInputs): Partial_ {
           {
             key: `playbook-overlap:${kind}:${cad}`,
             tier: "warn",
-            what: `${group.length} ${cad} playbooks work "${kind}" on the same cadence.`,
-            evidence: group.map((p) => ev(p, p.cron ?? undefined)),
-            fix: `Fold them into one ${cad} playbook (a parameter for the difference) and archive the others.`,
+            what: `${group.length} playbooks work "${kind}" on the same cadence (${cad}).`,
+            evidence: group.map((p) => ({
+              kind: "playbook" as const,
+              id: p.id,
+              name: p.name,
+              ...(p.cron ? { note: p.cron } : {}),
+              updatedAt: p.updatedAt,
+            })),
+            fix: `If they do one job, fold them into one playbook (a parameter for the difference) and archive the others; else ignore this with the reason.`,
           },
           i.since
         )
       );
     }
-    const byStatus = new Map<string, HealthPlaybook[]>();
-    for (const p of pbs)
-      for (const s of new Set(p.statuses))
-        byStatus.set(s, [...(byStatus.get(s) ?? []), p]);
+  }
+  // The statuses each flow ENTERS are the contract's own (`flow.of` stages).
+  for (const k of kindPaths(i.contract) ?? []) {
+    if (k.lifecycle.status !== "derived") continue;
+    const byStatus = new Map<string, Array<{ id: string; name: string }>>();
+    for (const f of k.lifecycle.value.flows)
+      for (const st of new Set(
+        f.stages.flatMap((x) => (x.status ? [x.status] : []))
+      ))
+        byStatus.set(st, [
+          ...(byStatus.get(st) ?? []),
+          { id: f.id, name: f.name },
+        ]);
     for (const [status, group] of [...byStatus].sort()) {
       if (group.length < 2) continue;
       out.push(
         finding(
           {
-            key: `playbook-overlap:${kind}:status:${status}`,
+            key: `playbook-overlap:${k.profileSlug}:status:${status}`,
             tier: "info",
-            what: `${group.length} playbooks name the "${status}" status of "${kind}": a hand-off, or two paths to one state.`,
-            evidence: group.map((p) => ev(p)),
+            what: `${group.length} playbooks enter the "${status}" status of "${k.profileSlug}": a hand-off, or two paths to one state.`,
+            evidence: group.map((g) => ({
+              kind: "playbook" as const,
+              id: g.id,
+              name: g.name,
+              updatedAt: updatedOf.get(g.id) ?? null,
+            })),
             fix: "If it is not a hand-off, keep one playbook for that status and archive the other.",
           },
           i.since
@@ -300,10 +335,10 @@ function overlap(i: SpaceHealthInputs): Partial_ {
       );
     }
   }
-  if (out.length === 0 && unread)
+  if (out.length === 0 && doubts.length > 0)
     return {
       status: "cannot_tell",
-      reason: `schedules not read (${unread}): not "no overlap"`,
+      reason: `${doubts.join("; ")}: not "no overlap"`,
       notes,
       findings: [],
     };
@@ -319,8 +354,20 @@ function budget(i: SpaceHealthInputs): Partial_ {
       findings: [],
     };
   const { rows, truncated } = i.playbooks.value;
-  if (rows.length <= PLAYBOOK_BUDGET && !truncated) return done([], []);
-  const count = `${rows.length}${truncated ? "+" : ""}`;
+  // The space's own playbooks: its owner can fix those. Pod-wide ones usable
+  // in the space are shown beside, never counted against it.
+  const owned = rows.filter((p) => !p.podWide);
+  const podWide = rows.length - owned.length;
+  if (owned.length <= PLAYBOOK_BUDGET) {
+    return truncated
+      ? {
+          status: "cannot_tell",
+          reason: `the playbook read stopped at its cap after ${owned.length} of this space's own: not "within budget"`,
+          notes: [],
+          findings: [],
+        }
+      : done([], []);
+  }
   return done(
     [],
     [
@@ -328,12 +375,11 @@ function budget(i: SpaceHealthInputs): Partial_ {
         {
           key: "playbook-budget",
           tier: "warn",
-          what: `${count} playbooks are usable in this space; the guideline is 5 to 8.`,
-          evidence: rows.map((p) => ({
+          what: `${owned.length}${truncated ? "+" : ""} playbooks belong to this space${podWide > 0 ? ` (${podWide} pod-wide ones are also usable in it, not counted)` : ""}; the guideline is 5 to 8.`,
+          evidence: owned.map((p) => ({
             kind: "playbook" as const,
             id: p.id,
             name: p.name,
-            ...(p.podWide ? { note: "pod-wide" } : {}),
             updatedAt: p.updatedAt,
           })),
           fix: "Merge playbooks that work one kind, archive the unused; or ignore this with a reason (a soft lint, never a refusal).",
@@ -362,6 +408,10 @@ function ruleReaders(i: SpaceHealthInputs): Partial_ {
     (key) => !r.value.readers.some((x) => refReadsRule(x.ref, key))
   );
   if (unread.length === 0) return done([], []);
+  // `entity:<id>` refs name a rule row by id, and the contract carries rule
+  // KEYS only: one of them may be this rule. `space-start` matches on the raw
+  // `skill:<key>` alone; here the doubt lowers the tier instead.
+  const viaEntity = r.value.readers.some((x) => x.ref.startsWith("entity:"));
   if (!complete)
     return {
       status: "cannot_tell",
@@ -375,8 +425,8 @@ function ruleReaders(i: SpaceHealthInputs): Partial_ {
       finding(
         {
           key: `rule-without-reader:${key}`,
-          tier: "warn",
-          what: `The space declares the rule "${key}" but no playbook reads it (no guidance ref).`,
+          tier: viaEntity ? ("info" as const) : ("warn" as const),
+          what: `The space declares the rule "${key}" but no playbook names it in a guidance ref${viaEntity ? " (some read an entity ref, which may be it)" : ""}.`,
           evidence: [{ kind: "rule", name: key }],
           fix: `Add a guidance ref (skill:<slug of ${key}>) to the playbook that must follow it, or drop the rule.`,
         },
@@ -425,124 +475,138 @@ function relationProps(i: SpaceHealthInputs): Partial_ {
   );
 }
 
+/** One note for the kinds with no usable lifecycle: it never grows with the kind count. */
+function lifecycleNotes(kinds: ContractKindPath[], what: string): string[] {
+  const missing = kinds
+    .filter((k) => k.lifecycle.status === "missing")
+    .map((k) => k.profileSlug);
+  const failed = kinds
+    .filter((k) => k.lifecycle.status === "unavailable")
+    .map((k) => k.profileSlug);
+  const names = (xs: string[]) =>
+    `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? `, +${xs.length - 3}` : ""}`;
+  return [
+    ...(missing.length > 0
+      ? [
+          `${missing.length} kind(s) declare no lifecycle (${names(missing)}): ${what}`,
+        ]
+      : []),
+    ...(failed.length > 0
+      ? [`${failed.length} kind(s) could not be read (${names(failed)})`]
+      : []),
+  ];
+}
+
+/** No derived lifecycle at all: `unavailable` if any read failed, else `missing`. */
+function nothingRead(kinds: ContractKindPath[], what: string): Partial_ {
+  return {
+    status: kinds.some((k) => k.lifecycle.status === "unavailable")
+      ? "unavailable"
+      : "missing",
+    reason:
+      lifecycleNotes(kinds, what).join("; ") || "No kind declares a lifecycle.",
+    notes: [],
+    findings: [],
+  };
+}
+
 function ownerless(i: SpaceHealthInputs): Partial_ {
   const kinds = kindPaths(i.contract);
   if (!kinds) return { ...NO_KINDS(i.contract), notes: [], findings: [] };
-  const notes: string[] = [];
+  const notes = lifecycleNotes(kinds, "reported, not invented");
+  const out: HealthFinding[] = [];
+  const byHand: string[] = [];
+  let read = 0;
+  for (const k of kinds) {
+    if (k.lifecycle.status !== "derived") continue;
+    read++;
+    const states = k.lifecycle.value.states;
+    // No playbook owns any status: the kind is moved by hand (a plain board).
+    // That is a way of working, not a deviation: one note, no finding.
+    if (!states.some((s) => s.owners.length > 0)) {
+      byHand.push(k.profileSlug);
+      continue;
+    }
+    // The contract carries no `initialStatus`: the first state stands for it.
+    // A terminal status (done, lost) is closed by a person, so it is exempt.
+    const unowned = states
+      .slice(1)
+      .filter(
+        (s) =>
+          s.owners.length === 0 &&
+          !s.humanOnly &&
+          !TERMINAL.includes(s.category)
+      );
+    if (unowned.length === 0) continue;
+    out.push(
+      finding(
+        {
+          key: `status-without-owner:${k.profileSlug}`,
+          tier: k.role === "main" ? "warn" : "info",
+          what: `${unowned.length} status(es) of "${k.profileSlug}" are moved by nobody declared (no stage enters or reaches them, and they are not human-only): ${unowned.map((s) => s.key).join(", ")}.`,
+          evidence: unowned.map((s) => ({
+            kind: "status" as const,
+            name: `${k.profileSlug}:${s.key}`,
+            note: `${s.count} thing(s), movedBy: nobody declared`,
+          })),
+          fix: `Give a playbook stage each status (subjectStatus or onApproved), mark it human-only, or remove it from the lifecycle.`,
+        },
+        i.since
+      )
+    );
+  }
+  if (byHand.length > 0)
+    notes.push(
+      `${byHand.length} kind(s) have no playbook owning any status, so they are moved by hand (${byHand.slice(0, 3).join(", ")}${byHand.length > 3 ? `, +${byHand.length - 3}` : ""}): not judged`
+    );
+  if (read === 0) return nothingRead(kinds, "reported, not invented");
+  return done(notes, out);
+}
+
+/**
+ * A stage naming a status its lifecycle does not declare: `flow.of`'s own
+ * `undeclaredStatuses` (trimmed, `onApproved` through `stageOnApproved`),
+ * copied from the contract, never re-derived from the stages. A kind with no
+ * declared lifecycle is not judged (`flow.of` derives nothing there).
+ */
+function undeclaredStatus(i: SpaceHealthInputs): Partial_ {
+  const kinds = kindPaths(i.contract);
+  if (!kinds) return { ...NO_KINDS(i.contract), notes: [], findings: [] };
+  const updatedOf = new Map(
+    i.playbooks.ok ? i.playbooks.value.rows.map((p) => [p.id, p.updatedAt]) : []
+  );
+  const notes = lifecycleNotes(kinds, "its stages' statuses are not judged");
   const out: HealthFinding[] = [];
   let read = 0;
   for (const k of kinds) {
-    const lc = k.lifecycle;
-    if (lc.status === "missing") {
-      notes.push(
-        `"${k.profileSlug}" declares no lifecycle (reported, not invented)`
-      );
-      continue;
-    }
-    if (lc.status === "unavailable") {
-      notes.push(`"${k.profileSlug}" lifecycle could not be read: ${lc.error}`);
-      continue;
-    }
+    if (k.lifecycle.status !== "derived") continue;
     read++;
-    // The first state is where things start: nobody "moves" a thing into it.
-    for (const s of lc.value.states.slice(1)) {
-      if (s.owners.length > 0 || s.humanOnly) continue;
+    for (const f of k.lifecycle.value.flows) {
+      if (f.undeclaredStatuses.length === 0) continue;
       out.push(
         finding(
           {
-            key: `status-without-owner:${k.profileSlug}:${s.key}`,
-            tier: k.role === "main" ? "warn" : "info",
-            what: `"${k.profileSlug}" status "${s.key}" is moved by nobody declared (no stage enters or reaches it, and it is not human-only).`,
+            key: `playbook-undeclared-status:${f.id}`,
+            tier: "error",
+            what: `"${f.name}" names status ${f.undeclaredStatuses.map((x) => `"${x}"`).join(", ")} that the "${k.profileSlug}" lifecycle does not declare: its stages cannot move the subject.`,
             evidence: [
               {
-                kind: "status",
-                name: `${k.profileSlug}:${s.key}`,
-                note: `${s.count} thing(s), movedBy: nobody declared`,
+                kind: "playbook",
+                id: f.id,
+                name: f.name,
+                note: f.undeclaredStatuses.join(", "),
+                updatedAt: updatedOf.get(f.id) ?? null,
               },
             ],
-            fix: `Give a playbook stage this status (subjectStatus or onApproved), mark it human-only, or remove it from the lifecycle.`,
+            fix: `Rename the stage's status to a declared one, or declare the status on the "${k.profileSlug}" lifecycle.`,
           },
           i.since
         )
       );
     }
   }
-  if (read === 0 && out.length === 0)
-    return {
-      status: kinds.some((k) => k.lifecycle.status === "unavailable")
-        ? "unavailable"
-        : "missing",
-      reason: notes.join("; ") || "No kind declares a lifecycle.",
-      notes: [],
-      findings: [],
-    };
-  return done(notes, out);
-}
-
-function undeclaredStatus(i: SpaceHealthInputs): Partial_ {
-  if (!i.playbooks.ok)
-    return {
-      status: "unavailable",
-      reason: i.playbooks.error,
-      notes: [],
-      findings: [],
-    };
-  const kinds = kindPaths(i.contract);
-  if (!kinds) return { ...NO_KINDS(i.contract), notes: [], findings: [] };
-  const byKind = new Map(kinds.map((k) => [k.profileSlug, k]));
-  const out: HealthFinding[] = [];
-  let unchecked = 0;
-  let cannot = 0;
-  for (const p of i.playbooks.value.rows) {
-    if (!p.subjectProfile || p.statuses.length === 0) continue;
-    const k = byKind.get(p.subjectProfile);
-    if (!k) {
-      unchecked++;
-      continue;
-    }
-    if (k.lifecycle.status === "unavailable") {
-      cannot++;
-      continue;
-    }
-    const declared =
-      k.lifecycle.status === "derived"
-        ? new Set(k.lifecycle.value.states.map((s) => s.key))
-        : new Set<string>();
-    const bad = [...new Set(p.statuses)].filter((s) => !declared.has(s));
-    if (bad.length === 0) continue;
-    out.push(
-      finding(
-        {
-          key: `playbook-undeclared-status:${p.id}`,
-          tier: "error",
-          what:
-            k.lifecycle.status === "missing"
-              ? `"${p.name}" names status ${bad.map((s) => `"${s}"`).join(", ")} but "${p.subjectProfile}" declares no lifecycle: its stages cannot move the subject.`
-              : `"${p.name}" names status ${bad.map((s) => `"${s}"`).join(", ")} that the "${p.subjectProfile}" lifecycle does not declare: its stages cannot move the subject.`,
-          evidence: [
-            {
-              kind: "playbook",
-              id: p.id,
-              name: p.name,
-              note: bad.join(", "),
-              updatedAt: p.updatedAt,
-            },
-          ],
-          fix: `Rename the stage's status to a declared one, or declare the status on the "${p.subjectProfile}" lifecycle.`,
-        },
-        i.since
-      )
-    );
-  }
-  const notes: string[] = [];
-  if (unchecked > 0)
-    notes.push(
-      `${unchecked} playbook(s) work a kind the space does not make: not checked`
-    );
-  if (cannot > 0)
-    notes.push(`${cannot} playbook(s) on a lifecycle that could not be read`);
-  if (i.playbooks.value.truncated)
-    notes.push("playbook read stopped at its cap");
+  if (read === 0)
+    return nothingRead(kinds, "its stages' statuses are not judged");
   return done(notes, out);
 }
 
@@ -575,19 +639,12 @@ function alwaysSkills(i: SpaceHealthInputs): Partial_ {
 function stuck(i: SpaceHealthInputs): Partial_ {
   const kinds = kindPaths(i.contract);
   if (!kinds) return { ...NO_KINDS(i.contract), notes: [], findings: [] };
-  const notes: string[] = [];
+  const notes = lifecycleNotes(kinds, "no stuck rule");
   const out: HealthFinding[] = [];
   let read = 0;
   for (const k of kinds) {
     const lc = k.lifecycle;
-    if (lc.status !== "derived") {
-      notes.push(
-        lc.status === "missing"
-          ? `"${k.profileSlug}" declares no lifecycle: no stuck rule`
-          : `"${k.profileSlug}" lifecycle could not be read`
-      );
-      continue;
-    }
+    if (lc.status !== "derived") continue;
     read++;
     for (const s of lc.value.states) {
       if (!s.stuck) continue;
@@ -611,15 +668,7 @@ function stuck(i: SpaceHealthInputs): Partial_ {
       );
     }
   }
-  if (read === 0)
-    return {
-      status: kinds.some((k) => k.lifecycle.status === "unavailable")
-        ? "unavailable"
-        : "missing",
-      reason: notes.join("; ") || "No kind declares a lifecycle.",
-      notes: [],
-      findings: [],
-    };
+  if (read === 0) return nothingRead(kinds, "no stuck rule");
   return done(notes, out);
 }
 
@@ -665,11 +714,14 @@ const RUN: Record<HealthCheckId, (i: SpaceHealthInputs) => Partial_> = {
   "items-stuck": stuck,
 };
 
+const NO_TIERS = () => ({ error: 0, warn: 0, info: 0 });
+
 /** Run the eight checks. A check that throws is `unavailable`; the rest still run. */
 export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
   const { map: ignores, problems } = parseIgnores(i.ignores);
   const matched = new Set<string>();
   const ignored: HealthIgnored[] = [];
+  const checkIdErrors = new Set<string>();
   const checks: HealthCheck[] = HEALTH_CHECK_IDS.map((id) => {
     let part: Partial_;
     try {
@@ -684,12 +736,18 @@ export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
     }
     const live: HealthFinding[] = [];
     for (const f of part.findings) {
-      const hit = ignores.has(f.key) ? f.key : ignores.has(id) ? id : null;
+      // An ignore by check id never covers an error: only its own key does.
+      const byKey = ignores.has(f.key) ? f.key : null;
+      const byCheck = ignores.has(id) && f.tier !== "error" ? id : null;
+      if (ignores.has(id) && f.tier === "error" && !byKey)
+        checkIdErrors.add(id);
+      const hit = byKey ?? byCheck;
       if (hit) {
         matched.add(hit);
         ignored.push({
           key: f.key,
           check: id,
+          tier: f.tier,
           what: f.what,
           reason: ignores.get(hit)!,
         });
@@ -710,31 +768,56 @@ export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
       total: live.length,
     };
   });
-  const stale = [...ignores.keys()].filter((k) => !matched.has(k));
+  for (const id of checkIdErrors)
+    problems.push(
+      `ignore "${id}" does not cover its errors: ignore each error by its own key`
+    );
+  const stale: string[] = [];
+  const notEvaluated: string[] = [];
+  for (const k of ignores.keys()) {
+    if (matched.has(k)) continue;
+    const check = checks.find((c) => k === c.id || k.startsWith(`${c.id}:`));
+    if (
+      check &&
+      (check.status === "unavailable" || check.status === "cannot_tell")
+    )
+      notEvaluated.push(k);
+    else stale.push(k);
+  }
+  const list = (xs: string[]) =>
+    `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? ", ..." : ""}`;
+  if (notEvaluated.length > 0)
+    problems.push(
+      `${notEvaluated.length} ignore(s) were not evaluated (their check is unavailable or cannot tell): ${list(notEvaluated)}`
+    );
   if (stale.length > 0)
     problems.push(
-      `${stale.length} ignore(s) match no current finding: ${pick(stale, 3).shown.join(", ")}${stale.length > 3 ? ", ..." : ""}`
+      `${stale.length} ignore(s) match no current finding: ${list(stale)}`
     );
+  ignored.sort(
+    (a, b) =>
+      TIER_RANK[a.tier] - TIER_RANK[b.tier] || a.key.localeCompare(b.key)
+  );
   const all = checks.flatMap((c) => c.findings);
-  const tiers = {
-    error: all.filter((f) => f.tier === "error").length,
-    warn: all.filter((f) => f.tier === "warn").length,
-    info: all.filter((f) => f.tier === "info").length,
+  const count = (xs: Array<{ tier: HealthTier }>) => {
+    const t = NO_TIERS();
+    for (const x of xs) t[x.tier]++;
+    return t;
   };
-  const recent = all.filter((f) => f.recent).length;
   return {
     workspaceId: i.contract.workspaceId,
     name: i.contract.name,
     derivedAt: i.now.toISOString(),
     contractDerivedAt: i.contract.derivedAt,
-    tiers,
+    tiers: count(all),
+    ignoredTiers: count(ignored),
     checks,
     ignored,
     ignoredTotal: ignored.length,
     ignoreProblems: problems,
     changes: {
       since: i.since.toISOString(),
-      recentFindings: recent,
+      recentFindings: all.filter((f) => f.recent).length,
       note: "Findings resting on a definition touched since this date. A last-run diff needs a stored baseline: a read door stores none.",
     },
   };
@@ -744,67 +827,80 @@ export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
 
 /**
  * Fit the report to `maxChars` of JSON by shedding WHOLE entries, never
- * clipping text: evidence beyond a few per finding, then findings beyond a few
- * per check (lowest tier last: they are sorted error, warn, info), then the
- * ignored list. Totals and tier counts always stay; `shed` says what went.
+ * clipping text, step by step: evidence beyond a few per finding, findings
+ * beyond a few per check (sorted error, warn, info, so errors stay), the
+ * ignored list (errors first), notes and ignore problems, then harder caps.
+ * Totals, tier counts and ignored tier counts always stay. `shed` says what
+ * went, and `shed.overflow` is ALWAYS set when the report is still over the
+ * cap after every step (a long `reason` is the one string that cannot go).
  */
 export function fitSpaceHealth(
   h: SpaceHealth,
   maxChars = HEALTH_MAX_CHARS
 ): SpaceHealth {
   const size = (x: SpaceHealth) => JSON.stringify(x).length;
-  const shed = { evidence: 0, findings: 0, ignored: 0 };
-  let out: SpaceHealth = h;
-  const steps: Array<(x: SpaceHealth) => SpaceHealth> = [
-    (x) => ({
-      ...x,
-      checks: x.checks.map((c) => ({
-        ...c,
-        findings: c.findings.map((f) => {
-          const kept = f.evidence.slice(0, EVIDENCE_PER_FINDING);
-          shed.evidence += f.evidence.length - kept.length;
-          return { ...f, evidence: kept };
-        }),
-      })),
-    }),
-    (x) => ({
-      ...x,
-      checks: x.checks.map((c) => {
-        const kept = c.findings.slice(0, FINDINGS_PER_CHECK);
-        shed.findings += c.findings.length - kept.length;
-        return { ...c, findings: kept };
+  const shed = { evidence: 0, findings: 0, ignored: 0, notes: 0, problems: 0 };
+  const evidenceTo = (n: number) => (x: SpaceHealth) => ({
+    ...x,
+    checks: x.checks.map((c) => ({
+      ...c,
+      findings: c.findings.map((f) => {
+        const kept = f.evidence.slice(0, n);
+        shed.evidence += f.evidence.length - kept.length;
+        return { ...f, evidence: kept };
       }),
+    })),
+  });
+  const findingsTo = (n: number) => (x: SpaceHealth) => ({
+    ...x,
+    checks: x.checks.map((c) => {
+      const kept = c.findings.slice(0, n);
+      shed.findings += c.findings.length - kept.length;
+      return { ...c, findings: kept };
     }),
-    (x) => {
-      const kept = x.ignored.slice(0, IGNORED_SHOWN);
-      shed.ignored += x.ignored.length - kept.length;
-      return { ...x, ignored: kept };
-    },
-    (x) => ({
+  });
+  const ignoredTo = (n: number) => (x: SpaceHealth) => {
+    const kept = x.ignored.slice(0, n);
+    shed.ignored += x.ignored.length - kept.length;
+    return { ...x, ignored: kept };
+  };
+  const notesTo = (notes: number, problems: number) => (x: SpaceHealth) => {
+    const kept = x.ignoreProblems.slice(0, problems);
+    shed.problems += x.ignoreProblems.length - kept.length;
+    return {
       ...x,
-      checks: x.checks.map((c) => ({
-        ...c,
-        findings: c.findings.map((f) => {
-          const kept = f.evidence.slice(0, 1);
-          shed.evidence += f.evidence.length - kept.length;
-          return { ...f, evidence: kept };
-        }),
-      })),
-    }),
-    (x) => ({
-      ...x,
+      ignoreProblems: kept,
       checks: x.checks.map((c) => {
-        const kept = c.findings.slice(0, 2);
-        shed.findings += c.findings.length - kept.length;
-        return { ...c, findings: kept };
+        const keptNotes = c.notes.slice(0, notes);
+        shed.notes += c.notes.length - keptNotes.length;
+        return { ...c, notes: keptNotes };
       }),
-    }),
+    };
+  };
+  const steps = [
+    evidenceTo(EVIDENCE_PER_FINDING),
+    findingsTo(FINDINGS_PER_CHECK),
+    ignoredTo(IGNORED_SHOWN),
+    notesTo(2, 3),
+    evidenceTo(1),
+    findingsTo(2),
+    ignoredTo(3),
+    notesTo(0, 1),
+    findingsTo(0),
+    ignoredTo(0),
+    notesTo(0, 0),
   ];
+  let out: SpaceHealth = h;
   for (const step of steps) {
     if (size(out) <= maxChars) break;
     out = step(out);
   }
-  return shed.evidence + shed.findings + shed.ignored > 0
-    ? { ...out, shed }
+  const overflow = size(out) > maxChars;
+  const dropped = Object.values(shed).some((n) => n > 0);
+  return dropped || overflow
+    ? {
+        ...out,
+        shed: { ...shed, ...(overflow ? { overflow: true as const } : {}) },
+      }
     : out;
 }

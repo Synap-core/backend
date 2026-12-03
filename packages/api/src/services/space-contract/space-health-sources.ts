@@ -7,7 +7,7 @@
  *
  *   playbooks   `spacePlaybooksWhere` (the contract's own predicate: active,
  *               usable in the space, under the reader's access context), plus
- *               the two status keys the checks read from `stages`, and its schedule worker
+ *               its schedule worker
  *               (`listEnabledWorkers` + `playbookScheduleOf`; the `schedule`
  *               column is retired and never read; a grant-bounded key is told
  *               the schedules are withheld)
@@ -75,9 +75,6 @@ function settle<T>(read: () => Promise<T>): Promise<Read<T>> {
     );
 }
 
-const strings = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-
 export interface SpaceHealthSources {
   now: () => Date;
   contract: () => Promise<SpaceContract>;
@@ -111,8 +108,6 @@ export function spaceHealthSources(
           subjectProfile: drizzleSql<
             string | null
           >`${playbooks.subjectProfile}->>'profileSlug'`,
-          entered: drizzleSql<unknown>`jsonb_path_query_array(${playbooks.stages}, '$[*].subjectStatus')`,
-          reached: drizzleSql<unknown>`jsonb_path_query_array(${playbooks.stages}, '$[*].onApproved')`,
         })
         .from(playbooks)
         .where(spacePlaybooksWhere(access, workspaceId))
@@ -149,7 +144,6 @@ export function spaceHealthSources(
         updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : null,
         subjectProfile: r.subjectProfile,
         cron: cronOf.get(r.id) ?? null,
-        statuses: [...strings(r.entered), ...strings(r.reached)],
         podWide: r.workspaceId == null,
       }));
       return { rows: mapped, truncated, schedulesUnread };
