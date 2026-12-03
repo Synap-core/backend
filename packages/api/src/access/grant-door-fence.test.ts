@@ -977,7 +977,7 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
       full: false,
       snapshotSpaces: ["builder"],
       withheld: ["holders"],
-      pullRequestFacts: "merge",
+      factsRead: "merge",
     });
     // A CI-only event read reaches no snapshot (they are `dev`), so no PR it
     // already sees: no fact either.
@@ -985,7 +985,7 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
       full: false,
       snapshotSpaces: [],
       withheld: ["snapshots", "holders", "pullRequests"],
-      pullRequestFacts: "none",
+      factsRead: "none",
     });
     expect(workReleaseReach(app("event.dev.read")).withheld).toEqual([
       "sessions",
@@ -1019,7 +1019,7 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
       full: false,
       snapshotSpaces: "all",
       withheld: ["holders"],
-      pullRequestFacts: "all",
+      factsRead: "all",
     });
   });
 
@@ -1028,7 +1028,7 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
     expect(workReleaseReach(app("session.read", "channel.read"))).toMatchObject(
       {
         withheld: ["snapshots", "holders", "pullRequests"],
-        pullRequestFacts: "none",
+        factsRead: "none",
       }
     );
     // A key that may record a dev event could post a snapshot naming any PR:
@@ -1050,14 +1050,14 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
       const reach = workReleaseReach(create);
       expect(reach.snapshotSpaces).toEqual(["builder"]);
       expect(reach.withheld).toContain("pullRequests");
-      expect(reach.pullRequestFacts).toBe("none");
+      expect(reach.factsRead).toBe("none");
     }
     // A create of another family proves nothing about dev snapshots.
     expect(
       workReleaseReach(app("event.dev.read", "event.ci.create"))
     ).toMatchObject({
       withheld: ["sessions", "holders"],
-      pullRequestFacts: "merge",
+      factsRead: "merge",
     });
     // Holders are never shared with a narrowed key, whatever it reads.
     for (const g of [
@@ -1089,7 +1089,7 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
       full: true,
       snapshotSpaces: "all",
       withheld: [],
-      pullRequestFacts: "all",
+      factsRead: "all",
     };
     expect(workReleaseReach(null)).toEqual(whole);
     expect(workReleaseReach(key({ permissions: ["*"] }))).toEqual(whole);

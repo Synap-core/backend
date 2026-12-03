@@ -989,7 +989,7 @@ export interface WorkReleaseReach {
    *    (`prs`, `mergedToday`): PRs it already sees, number, title and url;
    *  - `"none"`: `pullRequests` is withheld.
    */
-  pullRequestFacts: "all" | "merge" | "none";
+  factsRead: "all" | "merge" | "none";
 }
 
 /**
@@ -1051,7 +1051,7 @@ export function workReleaseReach(
       full: true,
       snapshotSpaces: "all",
       withheld: [],
-      pullRequestFacts: "all",
+      factsRead: "all",
     };
   }
   const snapshotScopes = grant!.scopes.filter(scopeReadsDevEvents);
@@ -1080,12 +1080,12 @@ export function workReleaseReach(
   const withheld = (
     Object.keys(WORK_RELEASE_SOURCE_STATES) as WorkReleasePart[]
   ).filter((part) => !readable[part]?.());
-  const pullRequestFacts = withheld.includes("pullRequests")
+  const factsRead = withheld.includes("pullRequests")
     ? "none"
     : snapshotSpaces === "all"
       ? "all"
       : "merge";
-  return { full: false, snapshotSpaces, withheld, pullRequestFacts };
+  return { full: false, snapshotSpaces, withheld, factsRead };
 }
 
 /**

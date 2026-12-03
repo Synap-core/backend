@@ -59,11 +59,7 @@ import {
   users,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import {
-  parsePullRequestRef,
-  type PullRequestRef,
-  type PullRequestStateFacts,
-} from "@synap-core/types";
+import { parsePullRequestRef, type PullRequestRef } from "@synap-core/types";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
   REPO_SNAPSHOT_EVENT_TYPE,
@@ -262,37 +258,19 @@ function snapshotPullRequests(
  * reads (open, merged today), whose number, title and url it holds. Not a
  * `dependsOn` or `fixedBy` ref: those read as the snapshot says.
  */
-function snapshotRowPullRequests(
-  snapshots: readonly RepoSnapshotFact[]
-): PullRequestRef[] {
+function rowRefs(
+  snapshots: readonly {
+    repo: string;
+    prs: readonly { number: number }[];
+    mergedToday: readonly { number: number }[];
+  }[]
+) {
   return snapshots.flatMap((s) =>
     [...s.prs, ...s.mergedToday].map((p) => ({
       repo: s.repo,
       number: p.number,
     }))
   );
-}
-
-type PullRequestFacts = Map<string, PullRequestStateFacts>;
-
-/**
- * The MERGE facts of each PR, by an ALLOW-LIST (a field added to the facts
- * later is never handed to a pinned key): merged or closed, when, into the
- * default branch, and whether this pod runs it. Never its checks: the
- * verdict stays the snapshot's.
- */
-function mergeFactsOnly(facts: PullRequestFacts): PullRequestFacts {
-  const out: PullRequestFacts = new Map();
-  for (const [key, f] of facts) {
-    out.set(key, {
-      state: f.state,
-      at: f.at,
-      ...(f.intoDefault !== undefined ? { intoDefault: f.intoDefault } : {}),
-      ...(f.liveOnPod !== undefined ? { liveOnPod: f.liveOnPod } : {}),
-      ...(f.liveOnPodUnknown ? { liveOnPodUnknown: f.liveOnPodUnknown } : {}),
-    });
-  }
-  return out;
 }
 
 /** What a narrowed read covered, in the pod's words. */
@@ -320,13 +298,12 @@ function narrowingOf(reach: WorkReleaseReach): WorkReleaseNarrowing {
         ? " Each pull request reads as its repo snapshot says: the facts the " +
           "pod recorded about it come from spaces this key cannot all read" +
           (spaces.length > 0
-            ? ", and this key may record dev events itself."
+            ? ", and this key may record such facts itself."
             : ".")
-        : reach.pullRequestFacts === "merge"
-          ? " Of the facts the pod recorded about each pull request listed, " +
-            "only whether it merged or closed, when, and whether this pod " +
-            "runs the merge are read; its checks read as its repo snapshot " +
-            "says."
+        : reach.factsRead === "merge"
+          ? " Of the facts the pod recorded about each one listed, only " +
+            "whether it merged or closed, when, and whether this pod runs " +
+            "the merge are read; its checks read as its snapshot says."
           : ""),
   };
 }
@@ -379,17 +356,34 @@ export async function readWorkRelease(
     if (withheld.has("pullRequests")) return new Map();
     // Anything but "all" reads the merge facts only: a reach whose two fields
     // ever disagreed would read less, never more, and never a calm empty map.
-    const merge = reach.pullRequestFacts !== "all";
+    const merge = reach.factsRead !== "all";
     try {
       const facts = await readPullRequestStates(
-        merge
-          ? snapshotRowPullRequests(snapshots)
-          : snapshotPullRequests(snapshots),
+        merge ? rowRefs(snapshots) : snapshotPullRequests(snapshots),
         reader,
         database,
         { now }
       );
-      return merge ? mergeFactsOnly(facts) : facts;
+      if (!merge) return facts;
+      // The MERGE facts only, by an ALLOW-LIST (a field added to the facts
+      // later is never handed to a pinned key): merged or closed, when, into
+      // the default branch, and whether this pod runs it. Never its checks:
+      // the verdict stays the snapshot's.
+      const mergeFactsOnly: typeof facts = new Map();
+      for (const [key, f] of facts) {
+        mergeFactsOnly.set(key, {
+          state: f.state,
+          at: f.at,
+          ...(f.intoDefault !== undefined
+            ? { intoDefault: f.intoDefault }
+            : {}),
+          ...(f.liveOnPod !== undefined ? { liveOnPod: f.liveOnPod } : {}),
+          ...(f.liveOnPodUnknown
+            ? { liveOnPodUnknown: f.liveOnPodUnknown }
+            : {}),
+        });
+      }
+      return mergeFactsOnly;
     } catch (err) {
       logger.error({ err }, "work-release: the PR facts read failed");
       return null;
