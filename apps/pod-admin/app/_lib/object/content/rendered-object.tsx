@@ -35,7 +35,6 @@
 
 import { useMemo, type ReactNode } from "react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
-import { cellModuleKitLayers } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
@@ -154,9 +153,9 @@ export function ModuleCell({
   /** The page's live room, when the cell declares one (`roomTargetFor`). */
   room?: FrameRoomTarget | null;
 }) {
-  // The kit layers the cell imports (`@synap/kit/editor`), read on demand.
-  const layers = useMemo(() => cellModuleKitLayers(source.code), [source.code]);
-  const modules = useHostModules(true, layers);
+  // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
+  // kit and layers import: frame contract 8), read on demand.
+  const modules = useHostModules(true, source.code);
   switch (modules.state) {
     case "loading":
       return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;

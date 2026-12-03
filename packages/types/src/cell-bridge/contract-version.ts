@@ -28,5 +28,11 @@
  *      cell on a project reads `CELL_BRIDGE_PROJECT_SPACE_OPS` across them
  *      (`CellBridgeProjectAnswer`), and what a space connects to:
  *      `connections.list`, `capabilities.list` (lean answers)
+ *   8  kit layers embed TRANSITIVELY (`FRAME_KIT_LAYER_EMBEDDING`,
+ *      `cellModuleFrameKit`): a frame carries the layers its kit and its
+ *      layers import, not only the ones its code names, so a bundle can
+ *      hold the libraries its kit and layers share in ONE layer
+ *      (`kit:shared`). A bundle built for 8 imports such a layer from its
+ *      kit; a pod on 7 would not embed it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 7;
+export const CELL_BRIDGE_CONTRACT_VERSION = 8;

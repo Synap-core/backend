@@ -25,8 +25,11 @@
  * refusal is the same on every try, so it shows at once.
  */
 
-import { useMemo, useState } from "react";
-import type { CellFrameHostModules } from "@synap-core/types/cell-bridge";
+import { useEffect, useMemo, useState } from "react";
+import {
+  cellModuleFrameKit,
+  type CellFrameHostModules,
+} from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
 import { looksTransient, readFailure, type DrawFailure } from "./draw-failure";
 
@@ -226,15 +229,44 @@ export function withKitLayers(
 }
 
 /**
- * The installed set's host modules, with the kit layers `layers` names.
- * `enabled: false` reads nothing (a cell that needs no frame). The sha sent
- * is the one cached when this frame mounted, so the query's key stays the
- * same for its life.
+ * The kit layers to read for a cell (frame contract 8): the ones its code
+ * names, and every one the base kit or a layer already read imports, by the
+ * frame's own rule (`cellModuleFrameKit`). A layer that imports another is
+ * known only once it is read: the caller reads again with the longer list.
  */
-export function useHostModules(
-  enabled = true,
-  layers: readonly string[] = []
-): HostModulesState {
+export function kitLayersToRead(
+  code: string,
+  kit: string | undefined,
+  kitLayers: Readonly<Record<string, string>> = {}
+): string[] {
+  return cellModuleFrameKit(code, { kit, kitLayers }).layers;
+}
+
+/** The layer sources a layer read answered, by layer name. */
+function layerSourcesOf(
+  data: unknown,
+  layers: readonly string[]
+): Record<string, string> {
+  const wire = (data as { modules?: unknown } | null | undefined)?.modules;
+  const out: Record<string, string> = {};
+  if (!wire || typeof wire !== "object") return out;
+  for (const layer of layers) {
+    const source = sourceOf(
+      (wire as Record<string, unknown>)[kitLayerModule(layer)]
+    );
+    if (source) out[layer] = source;
+  }
+  return out;
+}
+
+/**
+ * The installed set's host modules, with the kit layers the cell's `code`
+ * reaches: the ones it names and, from frame contract 8, the ones its kit
+ * and those layers import (`kitLayersToRead`). `enabled: false` reads nothing
+ * (a cell that needs no frame). The sha sent is the one cached when this
+ * frame mounted, so the query's key stays the same for its life.
+ */
+export function useHostModules(enabled = true, code = ""): HostModulesState {
   const [known] = useState(() => cached?.setSha256);
   const query = trpc.renderers.hostModules.useQuery(
     known ? { knownSetSha256: known } : {},
@@ -248,7 +280,16 @@ export function useHostModules(
         retry: () => void query.refetch(),
       })
     : { state: "loading" };
-  const layersKey = layers.join(" ");
+  const baseKit = base.state === "ready" ? base.modules.kit : undefined;
+  // Layers a read layer imports, learned after reading it (only grows).
+  const [learned, setLearned] = useState<readonly string[]>([]);
+  const layersKey = useMemo(
+    () =>
+      [...new Set([...kitLayersToRead(code, baseKit), ...learned])]
+        .sort()
+        .join(" "),
+    [code, baseKit, learned]
+  );
   const wanted = useMemo(
     () => (layersKey ? layersKey.split(" ").map(kitLayerModule) : []),
     [layersKey]
@@ -261,6 +302,17 @@ export function useHostModules(
       staleTime: Infinity,
     }
   );
+  useEffect(() => {
+    if (!layersKey) return;
+    const read = layersKey.split(" ");
+    const reached = kitLayersToRead(
+      code,
+      baseKit,
+      layerSourcesOf(layerQuery.data, read)
+    );
+    if (reached.some((layer) => !read.includes(layer)))
+      setLearned((prev) => [...new Set([...prev, ...reached])].sort());
+  }, [code, baseKit, layersKey, layerQuery.data]);
   const baseSet = base.state === "ready" ? base : null;
   // One object per answer: the frame's srcdoc is built from it once.
   const combined = useMemo(

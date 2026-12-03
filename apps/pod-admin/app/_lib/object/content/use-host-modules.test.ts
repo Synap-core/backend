@@ -14,6 +14,7 @@ import {
   HOST_MODULES_READ_RETRIES,
   hostModulesFromWire,
   hostModulesState,
+  kitLayersToRead,
   retryHostModulesRead,
   withKitLayers,
 } from "./use-host-modules";
@@ -251,5 +252,32 @@ describe("withKitLayers — a cell's kit layers, read on demand", () => {
       ok({ setSha256: "s1", modules: {} })
     );
     expect(state).toMatchObject({ state: "ready", modules: { kitLayers: {} } });
+  });
+});
+
+describe("kitLayersToRead — the layers a cell reaches (frame contract 8)", () => {
+  const KIT =
+    'import { Icon } from "@synap/kit/shared";\nexport const Card = Icon;';
+  const BOARD = 'import { Card } from "@synap/kit";\nexport default Card;';
+  const DOCUMENT =
+    'import { Editor } from "@synap/kit/editor";\nexport default Editor;';
+
+  it("a cell naming only the kit reads the layer the kit imports, once the kit is known", () => {
+    expect(kitLayersToRead(BOARD, undefined)).toEqual([]);
+    expect(kitLayersToRead(BOARD, KIT)).toEqual(["shared"]);
+  });
+
+  it("a layer's own imports are read once that layer is", () => {
+    expect(kitLayersToRead(DOCUMENT, KIT)).toEqual(["editor"]);
+    expect(
+      kitLayersToRead(DOCUMENT, KIT, {
+        editor:
+          'import { Doc } from "@synap/kit/shared";\nexport const Editor = Doc;',
+      })
+    ).toEqual(["editor", "shared"]);
+  });
+
+  it("a cell that imports nothing of the kit reads no layer", () => {
+    expect(kitLayersToRead("export default () => null;", KIT)).toEqual([]);
   });
 });
