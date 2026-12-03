@@ -87,6 +87,8 @@ export const en = {
   "detail.search.ready": "Answering",
   "detail.search.notReady":
     "Not answering. The host restarts it by itself; if it stays down, run synap doctor on the host",
+  "detail.search.degraded":
+    "Answering, but its index refuses some records ({collections}). The next update reindexes them",
   "detail.readings.fresh": "Last reading {when}",
   "detail.readings.stale": "Last reading {when}",
   "detail.readings.unreadable": "The readings file can’t be read",
@@ -251,6 +253,8 @@ export const fr: Catalog<typeof en> = {
   "detail.search.ready": "Répond",
   "detail.search.notReady":
     "Ne répond pas. L’hôte la redémarre de lui-même ; si elle reste en panne, lancez synap doctor sur l’hôte",
+  "detail.search.degraded":
+    "Répond, mais son index refuse certains éléments ({collections}). La prochaine mise à jour les réindexe",
   "detail.readings.fresh": "Dernière mesure {when}",
   "detail.readings.stale": "Dernière mesure {when}",
   "detail.readings.unreadable": "Le fichier des mesures est illisible",

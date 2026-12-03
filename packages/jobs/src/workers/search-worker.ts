@@ -17,6 +17,10 @@ import {
   markSearchIndexMissed,
   clearSearchIndexMissed,
   isSearchMissTracked,
+  readSearchIndexRejected,
+  recordSearchIndexRejected,
+  clearSearchIndexRejected,
+  isRejectionCapped,
 } from "@synap/search";
 import { createLogger } from "@synap-core/core";
 
@@ -118,7 +122,20 @@ export async function handleBulkIndex(
 export async function enqueueMissedSearchReindex(
   boss: Pick<PgBoss, "send">
 ): Promise<string[]> {
-  const missed = Object.keys(await readSearchIndexMissed());
+  const marked = Object.keys(await readSearchIndexMissed());
+  if (marked.length === 0) return [];
+  // A collection whose documents the index REFUSED is not retried forever:
+  // after REJECTED_RETRY_CAP reindexes it waits for the next boot (a deploy
+  // is what can fix a schema/document mismatch, index-rejected.ts).
+  const rejected = await readSearchIndexRejected();
+  const capped = marked.filter((c) => isRejectionCapped(rejected[c]));
+  const missed = marked.filter((c) => !capped.includes(c));
+  if (capped.length > 0) {
+    logger.warn(
+      { collections: capped, rejected },
+      "Search index refuses documents of these collections; the catch-up stopped retrying them until the next deploy"
+    );
+  }
   if (missed.length === 0) return [];
   const readiness = await checkSearchReadiness();
   if (readiness.status !== "ready") {
@@ -151,7 +168,10 @@ export async function enqueueMissedSearchReindex(
  * boot by `enqueueSearchReindexIfBehind`, or by the catch-up after missed
  * writes, `enqueueMissedSearchReindex`). A collection that reindexed with no
  * error is stamped at its current index version, and its miss mark is cleared
- * when the mark predates this run.
+ * when the mark predates this run. A collection whose documents the index
+ * REFUSED is recorded (`searchIndexRejected`: the pod-health search reading
+ * shows it degraded, the catch-up retries it a capped number of times); a
+ * clean run clears that record.
  */
 export async function handleFullReindex(
   job: PgBoss.Job<{ collections?: string[] }>
@@ -164,7 +184,27 @@ export async function handleFullReindex(
   logger.info({ results }, "Full search reindex complete");
 
   for (const [collection, result] of Object.entries(results)) {
+    if (result.rejected) {
+      try {
+        await recordSearchIndexRejected(collection, {
+          rejected: result.rejected,
+          error: result.rejection ?? result.error ?? "",
+        });
+      } catch (err) {
+        logger.warn(
+          { err, collection },
+          "Could not record the documents the search index refused"
+        );
+      }
+      continue;
+    }
     if (result.error) continue;
+    try {
+      await clearSearchIndexRejected(collection);
+    } catch (err) {
+      // Still recorded ⇒ search reads degraded until the next clean run.
+      logger.warn({ err, collection }, "Could not clear the search refusal");
+    }
     try {
       await clearSearchIndexMissed(collection, startedAt);
     } catch (err) {
@@ -188,12 +228,20 @@ export const SEARCH_INDEX_VERSION_SINGLETON = "search-index-version";
  * At boot: when this pod's search index predates the indexer (a collection's
  * stamped version is below `SEARCH_INDEX_VERSIONS`), enqueue ONE full reindex
  * of the collections behind. Without it, an indexer change reaches only the
- * rows written after the deploy. Returns the collections it queued.
+ * rows written after the deploy. A collection whose documents the index
+ * refused (`searchIndexRejected`) is retried once per boot too: a deploy is
+ * what can fix it, and the catch-up stopped retrying it. Returns the
+ * collections it queued.
  */
 export async function enqueueSearchReindexIfBehind(
   boss: Pick<PgBoss, "send">
 ): Promise<string[]> {
-  const behind = collectionsBehind(await readSearchIndexVersions());
+  const behind = [
+    ...new Set([
+      ...collectionsBehind(await readSearchIndexVersions()),
+      ...Object.keys(await readSearchIndexRejected()),
+    ]),
+  ];
   if (behind.length === 0) return [];
   await boss.send(
     "search-reindex",

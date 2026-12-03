@@ -11,8 +11,20 @@ const h = vi.hoisted(() => ({
   stampCalls: [] as string[],
   reindexResult: {} as Record<
     string,
-    { upserted: number; deleted: number; error?: string }
+    {
+      upserted: number;
+      deleted: number;
+      error?: string;
+      rejected?: number;
+      rejection?: string;
+    }
   >,
+  rejectedRecord: {} as Record<
+    string,
+    { at: string; rejected: number; error: string; attempts: number }
+  >,
+  recorded: [] as Array<{ collection: string; rejected: number; error: string }>,
+  rejectionCleared: [] as string[],
   missed: {} as Record<string, string>,
   marked: [] as string[],
   cleared: [] as Array<{ collection: string; startedAt: Date }>,
@@ -54,6 +66,17 @@ vi.mock("@synap/search", () => {
     clearSearchIndexMissed: async (collection: string, startedAt: Date) => {
       h.cleared.push({ collection, startedAt });
     },
+    readSearchIndexRejected: async () => h.rejectedRecord,
+    recordSearchIndexRejected: async (
+      collection: string,
+      input: { rejected: number; error: string }
+    ) => {
+      h.recorded.push({ collection, ...input });
+    },
+    clearSearchIndexRejected: async (collection: string) => {
+      h.rejectionCleared.push(collection);
+    },
+    isRejectionCapped: (r?: { attempts: number }) => (r?.attempts ?? 0) >= 3,
     checkSearchReadiness: async () => ({
       status: h.ready,
       checkedAt: new Date().toISOString(),
@@ -83,6 +106,9 @@ beforeEach(() => {
   h.ready = "ready";
   h.indexNowError = null;
   h.tracked = true;
+  h.rejectedRecord = {};
+  h.recorded = [];
+  h.rejectionCleared = [];
 });
 
 describe("search index version at boot", () => {
@@ -211,5 +237,84 @@ describe("missed search writes survive a restart", () => {
   it("a pod that already tracks misses marks nothing at boot", async () => {
     expect(await seedSearchMissTracking()).toEqual([]);
     expect(h.marked).toEqual([]);
+  });
+});
+
+/**
+ * Finding 2d40acc3: the 3 Dec 2026 reindex imported 0 of 36 agents ("Field
+ * `workspaceId` has been declared in the schema, but is not found in the
+ * document.") and still read as a success; its miss mark would have re-run it
+ * every 15 min forever. A refusal is now recorded (pod health reads it as
+ * degraded), retried a capped number of times, then once per boot.
+ */
+describe("documents the search index refuses", () => {
+  const refusal = "Field `workspaceId` has been declared in the schema, but is not found in the document.";
+
+  it("a reindex with refused documents records them, and neither clears nor stamps the collection", async () => {
+    h.reindexResult = {
+      entities: {
+        upserted: 0,
+        deleted: 0,
+        error: "36 docs failed to import",
+        rejected: 36,
+        rejection: refusal,
+      },
+    };
+    await handleFullReindex({ data: { collections: ["entities"] } } as never);
+    expect(h.recorded).toEqual([
+      { collection: "entities", rejected: 36, error: refusal },
+    ]);
+    expect(h.cleared).toEqual([]);
+    expect(h.stampCalls).toEqual([]);
+    expect(h.rejectionCleared).toEqual([]);
+  });
+
+  it("a clean reindex clears the refusal record; an engine failure leaves it", async () => {
+    h.reindexResult = {
+      entities: { upserted: 36, deleted: 0 },
+      views: { upserted: 0, deleted: 0, error: "Typesense down" },
+    };
+    await handleFullReindex({
+      data: { collections: ["entities", "views"] },
+    } as never);
+    expect(h.rejectionCleared).toEqual(["entities"]);
+    expect(h.recorded).toEqual([]);
+  });
+
+  it("the catch-up stops retrying a collection refused REJECTED_RETRY_CAP times, keeps the others", async () => {
+    h.missed = { agents: "2026-12-03T15:17:00.000Z", views: "2026-12-03T15:17:00.000Z" };
+    h.rejectedRecord = {
+      agents: { at: "2026-12-03T15:17:00.000Z", rejected: 36, error: refusal, attempts: 3 },
+    };
+    const send = vi.fn(async () => "job-5");
+    expect(await enqueueMissedSearchReindex({ send } as never)).toEqual(["views"]);
+    expect(send).toHaveBeenCalledWith(
+      "search-reindex",
+      { collections: ["views"] },
+      expect.anything()
+    );
+  });
+
+  it("a refused collection under the cap is still retried by the catch-up", async () => {
+    h.missed = { agents: "2026-12-03T15:17:00.000Z" };
+    h.rejectedRecord = {
+      agents: { at: "2026-12-03T15:17:00.000Z", rejected: 36, error: refusal, attempts: 1 },
+    };
+    const send = vi.fn(async () => "job-6");
+    expect(await enqueueMissedSearchReindex({ send } as never)).toEqual(["agents"]);
+  });
+
+  it("each boot retries a refused collection once, even when its version is current", async () => {
+    h.stamped = { entities: 2 };
+    h.rejectedRecord = {
+      agents: { at: "2026-12-03T15:17:00.000Z", rejected: 36, error: refusal, attempts: 7 },
+    };
+    const send = vi.fn(async () => "job-7");
+    expect(await enqueueSearchReindexIfBehind({ send } as never)).toEqual(["agents"]);
+    expect(send).toHaveBeenCalledWith(
+      "search-reindex",
+      { collections: ["agents"] },
+      { singletonKey: SEARCH_INDEX_VERSION_SINGLETON }
+    );
   });
 });

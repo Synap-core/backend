@@ -507,6 +507,13 @@ function readingDetail(
     case "search": {
       const status = str(d.status);
       if (status === "ready") return t("detail.search.ready");
+      if (status === "degraded") {
+        const rejected =
+          d.rejected && typeof d.rejected === "object" ? d.rejected : {};
+        return t("detail.search.degraded", {
+          collections: Object.keys(rejected).join(", "),
+        });
+      }
       return status === "not_ready" ? t("detail.search.notReady") : null;
     }
     case "backup": {

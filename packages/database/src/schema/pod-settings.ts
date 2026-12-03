@@ -392,6 +392,17 @@ export interface PodSettingsBlob {
    * search is ready.
    */
   searchIndexMissed?: Record<string, string>;
+  /**
+   * Search collection → its last full reindex in which Typesense REJECTED
+   * documents (a document the collection's schema refuses: permanent until a
+   * deploy changes the schema or the indexer; `@synap/search`
+   * index-rejected.ts). Cleared by a reindex that imports every row; read by
+   * the pod-health `searchIndex` reading.
+   */
+  searchIndexRejected?: Record<
+    string,
+    { at: string; rejected: number; error: string; attempts: number }
+  >;
   federationOidcClient?: FederationOidcClient;
   governanceRulesBackfill?: GovernanceBackfillMarker;
   marketplaceSources?: MarketplaceSourceSetting[];
