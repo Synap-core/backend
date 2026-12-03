@@ -29,6 +29,11 @@
 #               SYNAP_SOURCE_PULL_FIRST=0 → builds (decision ce5fb987); an untracked
 #               file is named and ignored; an unreachable registry is named as such
 #   sourceslow  a build past SYNAP_BUILD_TIMEOUT_SEC is stopped, the update aborted
+#   host*       a release whose commit the running host build holds (git ancestry):
+#               the nightly skips it (noop), --release refuses it (a dirty build
+#               too), also when git calls the checkout another user's; a
+#               descendant, an unknown commit, or --from-source's own released
+#               checkout installs; --allow-older-or-same-commit overrides
 #   traefik     SYNAP_EDGE=traefik               → caddy never touched, every service up
 #   eve-unpinned / port80 / skip-edge             → edge refusals + eve pin
 #   kprefer/kgood  rollback kratos.yml: valid .before wins; a broken one → kratos.yml.good (W6-HEAL N5)
@@ -313,6 +318,13 @@ publish() { # <id> <last-migration> [bundle|bundle-caddy|bundle-same]
     if [ -n "${PUBLISH_MARK_ENGINE:-}" ]; then
       awk '{print} /^_ue_install_bundle\(\) \{$/{print "    echo \"engine=$0 handoff=${SYNAP_UE_HANDOFF:-} pid=$$\" >> \"$FAKE/engine_marks\""}' "$HERE/synap" > "$b/synap"
       grep -q 'engine_marks' "$b/synap" || { echo "FAIL - could not mark the release engine"; exit 1; }
+    fi
+    # PUBLISH_PRE_FLAG_ENGINE=1: the release's engine predates
+    # --allow-older-or-same-commit (it would read the flag as the release id).
+    if [ -n "${PUBLISH_PRE_FLAG_ENGINE:-}" ]; then
+      awk '/^ *--allow-older-or-same-commit\)$/{skip=2} skip{skip--; next} {print}' "$HERE/synap" > "$b/synap"
+      ! grep -q -- '--allow-older-or-same-commit)$' "$b/synap" && bash -n "$b/synap" \
+        || { echo "FAIL - could not build a release engine without the flag"; exit 1; }
     fi
     [ "$3" = bundle ] && echo "# release-marker $1" >> "$b/deploy/docker-compose.yml"
     [ "$3" != bundle-same ] && echo "# caddy-marker $1" >> "$b/deploy/Caddyfile"
@@ -1107,6 +1119,89 @@ run_update --release "$R2"; rc=$?
 setup backport r1; asrel v1.2.5; ascreated "$DEPLOY/state/current-release.json" 2026-10-09T00:00:00Z; publish v1.3.0 0012_new.sql
 run_update --release v1.3.0; rc=$?
 [ "$rc" = 0 ] && [ "$(cur_id)" = v1.3.0 ] && ok "downgrade: v1.2.5 (built later) → v1.3.0 is an upgrade" || { bad "backport: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# ── 9e. a release whose commit the running HOST build already holds ──────────
+# 3 Dec 2026: the nightly fast channel installed main-12ecce9 over a host build
+# of 710332f, its descendant, both at migration 0472 (a host build's createdAt
+# is never compared). The engine reads ancestry from the checkout's own objects.
+host_fixture() { # <scenario> <C1|C2> — checkout C1 → C2; the pod runs a host build of C1 or C2
+  ( cd "$REPO" && git init -q && echo deploy/state/ >> .git/info/exclude && git add -A && git -c user.email=t@t -c user.name=t commit -qm "c1 $1" \
+      && echo "$1" > c2.txt && git add c2.txt && git -c user.email=t@t -c user.name=t commit -qm "c2 $1" ) || bad "$1: git fixture"
+  C1="$(git -C "$REPO" rev-parse HEAD~1)"; C2="$(git -C "$REPO" rev-parse HEAD)"
+  local run="$C2"; [ "$2" = C1 ] && run="$C1"
+  HOST_ID="local-${run:0:12}"
+  jq --arg id "$HOST_ID" --arg sha "$run" '.id = $id | .gitSha = $sha | .source = true | .channel = "local" | .migrations.last = "0012_new.sql"' \
+    "$DEPLOY/state/current-release.json" > "$TMP/x" && mv "$TMP/x" "$DEPLOY/state/current-release.json"
+}
+fast_policy() { # <id> — the nightly: policy auto on channel fast, which points at release <id> (signed)
+  mkdir -p "$TMP/rel/channel-fast"; cp "$TMP/rel/$1/release.json" "$TMP/rel/channel-fast/release.json"
+  echo '{"bundle":"fake"}' > "$TMP/rel/channel-fast/release.json.sigstore.json"
+  echo '{"auto": true, "channel": "fast", "window": "00:00-00:00"}' > "$DEPLOY/state/update-policy.json"
+}
+unchanged() { [ "$(cur_id)" = "$HOST_ID" ] && ! grep -qE "^pull |pg_dump" "$FAKE/log" && cmp -s "$DEPLOY/.env" "$S/env.orig"; }
+setup hostnightly r1; host_fixture hostnightly C2; NEW_SHA="$C1" publish "$R2" 0012_new.sql; fast_policy "$R2"
+PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+[ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(last to)" = "$HOST_ID" ] \
+  && [ "$(last reason)" = "channel fast offers $R2, older than the running host build $HOST_ID: skipped" ] && unchanged \
+  && grep -q -- "synap update --release $R2 --allow-older-or-same-commit" "$S/out" \
+  && ok "hostbuild: the nightly skips a channel release older than the host build (noop, exit 0, nothing pulled)" || { bad "hostnightly: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+setup hostexplicit r1; host_fixture hostexplicit C2; NEW_SHA="$C1" publish "$R2" 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "older than the running host build $HOST_ID" ] && unchanged \
+  && grep -q -- "synap update --release $R2 --allow-older-or-same-commit" "$S/out" \
+  && ok "hostbuild: --release of an ancestor of the host build is refused, naming the override" || { bad "hostexplicit: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+run_update --release "$R2" --force; rc=$?
+[ "$rc" != 0 ] && [ "$(last reason)" = "older than the running host build $HOST_ID" ] && unchanged \
+  && ok "hostbuild: --force alone does not override it" || { bad "hostexplicit --force: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+setup hostsame r1; host_fixture hostsame C2; NEW_SHA="$C2" publish "$R2" 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(last to)" = "$HOST_ID" ] && unchanged \
+  && ok "hostbuild: a release of the very commit the host build runs is a noop" || { bad "hostsame: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+# A dirty host build (its commit plus local changes) holds more than the release of that commit.
+setup hostdirty r1; host_fixture hostdirty C2; NEW_SHA="$C2" publish "$R2" 0012_new.sql
+HOST_ID="${HOST_ID}-dirty"; jq --arg id "$HOST_ID" '.id = $id' "$DEPLOY/state/current-release.json" > "$TMP/x" && mv "$TMP/x" "$DEPLOY/state/current-release.json"
+run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "older than the running host build $HOST_ID" ] && unchanged \
+  && ok "hostbuild: the release of a dirty host build's commit is refused (it would drop the local changes)" || { bad "hostdirty: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+# The timer runs as root and the checkout may be another user's: git then
+# refuses it ("dubious ownership") unless the engine trusts it. Git's own test
+# switch plays that owner; the precondition is checked, so the case cannot pass
+# on a git that ignores the switch.
+setup hostroot r1; host_fixture hostroot C2; NEW_SHA="$C1" publish "$R2" 0012_new.sql; fast_policy "$R2"
+if GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git -C "$REPO" rev-parse HEAD >/dev/null 2>&1; then
+  ok "hostroot: skipped ($(git --version) does not honour GIT_TEST_ASSUME_DIFFERENT_OWNER)"
+else
+  GIT_TEST_ASSUME_DIFFERENT_OWNER=1 PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+  [ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(last to)" = "$HOST_ID" ] && unchanged \
+    && ok "hostbuild: a checkout git calls another user's still decides (the nightly skips the older release)" || { bad "hostroot: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+fi
+# --from-source whose checkout CI released installs the commit the person
+# checked out, even one the running host build holds (a rollback by checkout).
+setup hostpullfirst r1; host_fixture hostpullfirst C2
+git -C "$REPO" checkout -q --detach "$C1"
+PULL_ID="main-${C1:0:7}"; NEW_SHA="$C1" publish "$PULL_ID" 0012_new.sql bundle
+NEW_SHA="$C1" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$PULL_ID" ] && ! grep -q '^build ' "$FAKE/log" \
+  && ok "hostbuild: --from-source of a released ancestor applies it (the checkout decides)" || { bad "hostpullfirst: rc=$rc current=$(cur_id)"; show; }
+setup hostnewer r1; host_fixture hostnewer C1; NEW_SHA="$C2" publish "$R2" 0012_new.sql; fast_policy "$R2"
+NEW_SHA="$C2" PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+[ "$rc" = 0 ] && [ "$(last status)" = succeeded ] && [ "$(cur_id)" = "$R2" ] \
+  && ok "hostbuild: the nightly installs a channel release that descends from the host build" || { bad "hostnewer: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+UNKNOWN_SHA="$(printf 'c%.0s' $(seq 1 40))"
+setup hostunknown r1; host_fixture hostunknown C2; NEW_SHA="$UNKNOWN_SHA" publish "$R2" 0012_new.sql
+NEW_SHA="$UNKNOWN_SHA" run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && grep -q "cannot be compared with the running host build's" "$S/out" \
+  && ok "hostbuild: a commit the checkout does not have is not decided: the usual order applies (installed)" || { bad "hostunknown: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+# The deliberate rollback: the override installs it, through the release's own
+# engine (handoff), which predates the flag and gets --force instead. The
+# release is also behind the running migrations, so an engine that read the
+# flag as a release id (no --force) would refuse it.
+setup hostrollback r1; host_fixture hostrollback C2
+jq '.migrations.last = "0013_later.sql"' "$DEPLOY/state/current-release.json" > "$TMP/x" && mv "$TMP/x" "$DEPLOY/state/current-release.json"
+NEW_SHA="$C1" PUBLISH_PRE_FLAG_ENGINE=1 publish "$R2" 0012_new.sql bundle
+NEW_SHA="$C1" run_update --release "$R2" --allow-older-or-same-commit; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last status)" = succeeded ] && grep -q "Handing the rest of the update to release $R2" "$S/out" \
+  && ok "hostbuild: --allow-older-or-same-commit installs it, through a release engine that predates the flag" || { bad "hostrollback: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 
 # ── 9d. pg_dump's stderr: TimescaleDB's catalog warnings are not the operator's ─
 # A FULL dump of a TimescaleDB database always warns about the circular foreign
