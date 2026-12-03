@@ -231,7 +231,7 @@ export function approvalStillHolds(
   },
   approval: RecordedApproval | null,
   now: Date = new Date()
-): approval is RecordedApproval {
+): boolean {
   if (!approval) return false;
   if (row.status !== ProposalStatus.APPROVAL_FAILED) return false;
   if (approval.approvedBy !== row.reviewedBy) return false;
@@ -492,7 +492,7 @@ export async function runAutoApplyJob(
     }
   }
   const approval = readRecordedApproval(row);
-  if (!approvalStillHolds(row, approval)) {
+  if (!approval || !approvalStillHolds(row, approval)) {
     if (trigger === "retry") {
       await handRetryToPerson(
         row.id,
