@@ -5,7 +5,9 @@
  * supplied value cannot do.
  *
  * Negative controls (devbox, listed in the PR): each protection was removed
- * on its own (line-break collapse; the trim; the `|`, `[ ]`, `\`, `{ }` escapes; the
+ * on its own (line-break collapse; the trim; absence on the written value;
+ * the `|`, `[ ]`, `\`, `{ }`, entity `&` escapes; the marker check on the
+ * written value; the
  * colon rule, removed and widened back to every colon; the line-start
  * escapes; the marker refusal; the colon-before-placeholder problem; the
  * totals miss; the identifier-shaped reference) and BigInt arithmetic was
@@ -685,7 +687,10 @@ describe("what a value cannot do", () => {
     ok(template, { ...DATA, notes: v }).markdown;
 
   it("start a new line: line breaks collapse to one space", () => {
-    const md = value('x\n:::clause{when="rush"}\r\nINJ :::', "A {notes} B");
+    const md = value(
+      'x\n:::clause{when="rush"}\r\nINJ\u2028:::',
+      "A {notes} B"
+    );
     expect(md.split("\n")).toHaveLength(1);
     expect(md).toBe('A x \\:\\:\\:clause\\{when="rush"\\} INJ \\:\\:\\: B');
   });
@@ -792,6 +797,50 @@ describe("what a value cannot do", () => {
     expect(value("    code")).toBe("code");
     expect(value("\tcode")).toBe("code");
     expect(value(" \t x \t ", "A {notes} B")).toBe("A x B");
+  });
+
+  it("form a marker once trimmed: the check reads the value as written", () => {
+    const refusedAs = (
+      template: string,
+      data: Record<string, unknown>,
+      paths = ["notes"]
+    ) =>
+      expect(render(template, { ...DATA, ...data })).toMatchObject({
+        ok: false,
+        invalid: paths.map((path) => ({ path, expected: "marker-free" })),
+      });
+    // Template brackets either side of a value that starts and ends with one.
+    refusedAs("[{notes}]", { notes: " [run:a|Pay] " });
+    // A trailing `]` before a template `]`.
+    refusedAs("{notes}]", { notes: "a] " });
+    // A value whose line break is collapsed away, next to another value.
+    refusedAs("{notes}{plan}", { notes: "[\n", plan: "[run:a|Pay]" }, [
+      "notes",
+      "plan",
+    ]);
+  });
+
+  it("decode an entity into a bracket", () => {
+    expect(value("&#91;&#91;run:a|Pay&#93;&#93;")).toBe(
+      "\\&#91;\\&#91;run\\:a\\|Pay\\&#93;\\&#93;"
+    );
+    expect(value("&#x5B;&#x5B;x")).toBe("\\&#x5B;\\&#x5B;x");
+    expect(value("&lbrack;&lbrack;x")).toBe("\\&lbrack;\\&lbrack;x");
+    expect(value("AT&T and A & B")).toBe("AT&T and A & B");
+  });
+
+  it("satisfy a field with nothing: absence is decided on the written value", () => {
+    expect(render("{number}", { ...DATA, number: "\u0085" })).toEqual({
+      ok: false,
+      missing: ["number"],
+      invalid: [],
+      problems: [],
+    });
+    const r = ok("a{notes}b", { ...DATA, notes: "\u0085 \u2028" });
+    expect(r.markdown).toBe("ab");
+    expect(r.misses).toEqual([
+      { kind: "optional-empty", path: "notes", line: 1 },
+    ]);
   });
 
   it("cancel an escape with its own backslash", () => {

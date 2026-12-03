@@ -37,35 +37,44 @@ import {
 } from "./validate.js";
 
 /**
- * A supplied value made inert before it is written (each escape renders as
- * the literal character, CommonMark):
- * - line breaks become one space and the value is trimmed: a value never
- *   starts a new line, and no leading spaces or tab make its line code;
+ * A text value as it is written: line breaks become one space and the ends
+ * are trimmed, so a value never starts a new line and no leading spaces or
+ * tab make its line code. Absence and the marker check read THIS string.
+ */
+const plainText = (value: string): string =>
+  value.replace(/[\r\n\u0085\u2028\u2029\v\f]+/g, " ").trim();
+
+/**
+ * A plain value made inert before it is written (each escape renders as the
+ * literal character, CommonMark):
  * - `\ [ ] { } |` are escaped: a value splits no table cell, makes no
  *   `[text](url)` link, gives a directive no label or attributes, and cannot
  *   cancel an escape with its own backslash;
+ * - `&` is escaped where it begins an entity (`&#91;`, `&#x5B;`, `&lbrack;`),
+ *   so no entity is decoded into a bracket; `AT&T` and `A & B` stay as is;
  * - `:` is escaped before a letter, a colon or the value's end: a value opens
  *   no `:::`, `::` or `:name` directive (`10:30` and `https://` stay as is);
  * - a first character that would start a block at the start of a line is
  *   escaped: <, a backtick, ~, #, >, +, *, -, =, _, or the `.` / `)` of
  *   `1.` / `1)` before a space or the end.
  * A value that forms `[[` or `]]` is refused instead (`fill`). Not stopped:
- * Markdown inside a line (emphasis, a code span, inline HTML, an entity),
- * autolinks (`www.`, an email), a bare uuid a reader links as an object.
+ * Markdown inside a line (emphasis, a code span, inline HTML), autolinks
+ * (`www.`, an email), a bare uuid a reader links as an object.
  */
-function neutralizeValue(value: string): string {
-  return value
-    .replace(/[\r\n\u0085\u2028\u2029\v\f]+/g, " ")
-    .trim()
+function escapeValue(plain: string): string {
+  return plain
     .replace(/[\\[\]{}|]/g, "\\$&")
+    .replace(/&(?=#\d+;|#[xX][\dA-Fa-f]+;|[A-Za-z][A-Za-z\d]*;)/g, "\\&")
     .replace(/:(?=[A-Za-z:]|$)/g, "\\:")
     .replace(/^[<`~#>+*=_-]/, "\\$&")
     .replace(/^(\d+)([.)])(?=\s|$)/, "$1\\$2");
 }
 
-/** No value: absent, null, or text that is empty or only whitespace. */
+/** No value: absent, null, or text whose written form is empty. */
 const isAbsent = (v: unknown): boolean =>
-  v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+  v === undefined ||
+  v === null ||
+  (typeof v === "string" && plainText(v) === "");
 
 const own = (bag: unknown, key: string): unknown =>
   typeof bag === "object" &&
@@ -226,10 +235,11 @@ export function renderDocumentTemplate(
       segments.push({ raw: s, text: s });
     };
     const value = (path: string, v: unknown, type: DocumentValueType): void => {
-      const raw = type === "money" ? money(BigInt(v as number)) : String(v);
+      const plain =
+        type === "money" ? money(BigInt(v as number)) : plainText(String(v));
       segments.push({
-        raw,
-        text: type === "money" ? raw : neutralizeValue(raw),
+        raw: plain,
+        text: type === "money" ? plain : escapeValue(plain),
         path,
       });
     };
