@@ -453,6 +453,61 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
     expect((await sessionOf(sessionId)).status).toBe("failed");
   });
 
+  /**
+   * Finding fee32117 (CRM follow-up run 0c21c33e, 27 Nov 2026): an automation's
+   * run that spent its continuations at its token budget ended `failed`
+   * (`budget`), but nothing closed its session; the hourly sweep closed it an
+   * hour later as `closed`, so a run with 0 of 6 outcomes met read finished.
+   */
+  it("an unattended run that spends its continuations at its budget ends failed(budget) and its session closes failed, never closed", async () => {
+    const { sessionId, runId, channelId } = await seedRun({
+      origin: "automation",
+      metadata: (id) => ({
+        [RUN_TURNS_META_KEY]: {
+          runId: id,
+          stops: MAX_AUTO_CONTINUATIONS,
+          autoContinues: MAX_AUTO_CONTINUATIONS,
+          turns: [],
+        },
+      }),
+    });
+    // Its step is being worked (the stage runner's row): the run's end ends it.
+    const stepId = randomUUID();
+    await q(
+      `insert into session_stage_runs (id, session_id, playbook_run_id, stage_key, runner_via, status)
+       values ($1, $2, $3, 'draft', 'self', 'running')`,
+      [stepId, sessionId, runId]
+    );
+    const r = await completeRun(sessionId, {
+      ...STOPPED,
+      turnKey: randomUUID(),
+    });
+    expect(r.json).toEqual({ status: "stopped" });
+    const run = await runOf(runId);
+    expect(run.status).toBe("failed");
+    expect(run.stop_reason).toBe("budget");
+    expect(run.error).toContain("Stopped at its token budget");
+    const s = await sessionOf(sessionId);
+    expect(s.status).toBe("failed");
+    expect(s.closed_at).not.toBeNull();
+    expect(await transitionsOf(sessionId)).toEqual([
+      expect.objectContaining({ to: "failed", actorKind: "system" }),
+    ]);
+    // The one notice says why; the close adds none.
+    const room = await roomOf(channelId);
+    expect(room).toHaveLength(1);
+    expect(room[0]!.content).toContain("nobody was asked to keep it going");
+    // Last, so a regression of the session close above is named first.
+    const step = (
+      await q<{ status: string; ended_at: string | null }>(
+        `select status, ended_at from session_stage_runs where id = $1`,
+        [stepId]
+      )
+    ).rows[0]!;
+    expect(step.status).toBe("failed");
+    expect(step.ended_at).not.toBeNull();
+  });
+
   it("an attended run whose continuations are spent and whose ask cannot land ends could_not_continue", async () => {
     h.askOk = false;
     const { sessionId, runId } = await seedRun({

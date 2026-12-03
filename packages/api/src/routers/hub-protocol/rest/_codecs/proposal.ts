@@ -13,6 +13,10 @@ import {
   capabilityRunVerbId,
   proposalClassFields,
 } from "../../../../services/proposals/proposal-class.js";
+import {
+  REVIEW_PACKAGES,
+  reviewPackageOfRow,
+} from "../../../../services/proposals/review-package-of-row.js";
 import { projectProposalRowForViewer } from "../../../proposals/failure-projection.js";
 import { proposalFateFields } from "../../../../services/proposals/proposal-fate.js";
 import { PROPOSAL_WAIT_REASONS } from "@synap-core/types/proposals/fate";
@@ -404,6 +408,13 @@ export const ProposalBasicSchema = z
           "Omitted entirely when the proposal carries none — never generated."
       ),
     ...proposalClassShape,
+    package: z
+      .enum(REVIEW_PACKAGES)
+      .optional()
+      .describe(
+        "Review package this row files under: the one derivation the " +
+          "`package` list filter reads (`reviewPackageOfRow`)."
+      ),
     // On the BASIC row too, and for the same reason `class` is: "this one needs
     // an API key before it can be approved" is a TRIAGE fact. A caller that can
     // only learn it after fetching the full payload cannot triage a queue — and
@@ -539,6 +550,13 @@ export function toProposalBasic(row: Record<string, unknown>): ProposalBasic {
       row.targetType as string,
       capabilityRunVerbId(row.data)
     ),
+    // The SAME derivation the `package` filter and `proposals.list` read.
+    package: reviewPackageOfRow({
+      proposalType: row.proposalType as string,
+      targetType: row.targetType as string,
+      data: row.data,
+      agentUserId: (row.agentUserId ?? null) as string | null,
+    }),
     // FORWARDED, not derived. `setup` needs the template cache, the vault and
     // Nango — this projection is pure and cannot reach any of them. Its
     // PRODUCER is `resolveProposalSetups`, stamped by the list procedure that

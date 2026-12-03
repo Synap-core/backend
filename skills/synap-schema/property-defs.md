@@ -26,4 +26,4 @@ For linking properties, always use `entity_id` with `targetProfileSlug` in const
 }
 ```
 
-This enables auto-sync (see `../synap/linking.md`) — the property becomes a typed link that shows up in graph traversals automatically.
+This stores the id and enables the link UX, but it creates NO edge by itself: the edge exists only when the property is mapped to a relation def. In a space `definition` or a template, declare it with `relation: <relation-def slug>` beside `targetProfileSlug` (`system/synap/workspace-design`, "declares the relation it creates"). On a field added with `synap_define_kind`, create the edge with `synap_link_entities`.

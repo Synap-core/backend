@@ -22,10 +22,13 @@ describe("RENDERER_RESOLUTION_CASES", () => {
   it("covers every slot and every way a renderer is chosen", () => {
     const subjects = new Set(
       RENDERER_RESOLUTION_CASES.map((c) =>
-        c.input.subject.kind === "view" ? "view" : c.input.subject.slot
+        c.input.subject.kind === "entity"
+          ? c.input.subject.slot
+          : c.input.subject.kind
       )
     );
     expect([...subjects].sort()).toEqual([
+      "document",
       "entity-card",
       "entity-detail",
       "view",

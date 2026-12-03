@@ -2115,6 +2115,10 @@ export const sessionHandlers: McpHandlerMap = {
           reviewUrl: result.reviewUrl,
           // The filing was proposed on its own beside this proposal.
           ...(result.filing ? { filing: result.filing } : {}),
+          // The criteria change, filed on its own beside this proposal.
+          ...(result.criteriaChange
+            ? { criteriaChange: result.criteriaChange }
+            : {}),
           ...(outcomeWarnings.length > 0 ? { warnings: outcomeWarnings } : {}),
           session: null,
         });
@@ -2140,6 +2144,11 @@ export const sessionHandlers: McpHandlerMap = {
           // The echo, never the whole row (`session-write-echo.ts`): what
           // changed reads off it, what is still owed rides `nudges`.
           session: sessionWriteEcho(result.session),
+          // The rest applied; the criteria change was filed on its own
+          // (`updateSplittingCriteria`): what applied and what waits, said.
+          ...(result.criteriaChange
+            ? { criteriaChange: result.criteriaChange }
+            : {}),
           ...(result.retireOutput ? { retireOutput: result.retireOutput } : {}),
           // ONE CARD PER QUESTION: the card the person already has, named.
           ...(result.deduped ? { deduped: result.deduped } : {}),

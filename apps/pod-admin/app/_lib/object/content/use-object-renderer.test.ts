@@ -280,3 +280,84 @@ describe("objectRendererState — the reads, end to end", () => {
     });
   });
 });
+
+describe("a document: the bundle's document cell, for text only", () => {
+  const DOC_CELL = "cell:synap-renderers:document";
+  const withDocument = readRenderersStatus({
+    ...WIRE,
+    defaults: { ...WIRE.defaults, document: "document" },
+    installed: [
+      ...WIRE.installed,
+      {
+        key: DOC_CELL,
+        runtime: "frame",
+        contentKind: "document",
+        viewTypes: [],
+      },
+    ],
+  })!;
+  const docOf = (documentType: string): RendererSubject => ({
+    kind: "document",
+    documentId: ENTITY,
+    documentType,
+  });
+
+  it("reads the bundle's `defaults.document`", () => {
+    expect(withDocument.defaults.document).toBe("document");
+  });
+
+  it("a markdown or text document → the document cell", () => {
+    for (const type of ["markdown", "text"]) {
+      expect(bundleFallback(withDocument, docOf(type))).toEqual({
+        kind: "cell",
+        cellKey: DOC_CELL,
+        props: {},
+      });
+      expect(couldDrawHere(withDocument, docOf(type))).toBe(true);
+    }
+  });
+
+  it("an html page, a pdf or a Word file keeps its own reader", () => {
+    for (const type of ["html", "pdf", "docx"]) {
+      expect(bundleFallback(withDocument, docOf(type))).toBeNull();
+      expect(couldDrawHere(withDocument, docOf(type))).toBe(false);
+    }
+  });
+
+  it("a bundle without the document cell (an older one) draws nothing", () => {
+    const older = readRenderersStatus(WIRE)!;
+    expect(couldDrawHere(older, docOf("markdown"))).toBe(false);
+    expect(
+      objectRendererState({ subject: docOf("markdown"), status: ok(WIRE) })
+    ).toMatchObject({
+      state: "resolved",
+      resolution: { kind: "none", readFailed: false },
+    });
+  });
+
+  it("resolves through the one resolution to the host fallback", () => {
+    const wire = {
+      ...WIRE,
+      defaults: { ...WIRE.defaults, document: "document" },
+      installed: [
+        ...WIRE.installed,
+        {
+          key: DOC_CELL,
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+      ],
+    };
+    expect(
+      objectRendererState({ subject: docOf("markdown"), status: ok(wire) })
+    ).toMatchObject({
+      state: "resolved",
+      resolution: {
+        kind: "cell",
+        ref: { kind: "cell", cellKey: DOC_CELL, props: {} },
+        via: "host-fallback",
+      },
+    });
+  });
+});

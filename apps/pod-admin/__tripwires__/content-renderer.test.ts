@@ -247,9 +247,13 @@ describe("content is drawn, never injected", () => {
     // source + the bundle's host modules), and that file's components are
     // used only by a cell embed, a cell's page, a view's page, an entity's
     // detail (`entity-body.tsx`: its own page, and an approved request's live
-    // entity, which draws the same body) and Home's "Made for you" card (its first record only, capped
-    // by `MAX_FRAMED_ENTITY_CARDS`: `member-home.test.tsx`). A new site
-    // would run a cell where no test looks.
+    // entity, which draws the same body), a text document's page (the
+    // bundle's live editor, frame contract v6), Home's "Made for you" card
+    // (its first record only, capped
+    // by `MAX_FRAMED_ENTITY_CARDS`: `member-home.test.tsx`) and the space map
+    // of a space's and a project's page (one frame per page:
+    // `space-map.test.tsx`, `scope-frame.test.tsx`). A new site would run a
+    // cell where no test looks.
     const content = ["app", "_lib", "object", "content"];
     const moduleDoor = join(...content, "module-frame.tsx");
     const renderedDoor = join(...content, "rendered-object.tsx");
@@ -272,7 +276,9 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "cell-view.tsx"),
         join("app", "open", "_views", "view-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
+        join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
+        join("app", "_lib", "space-map", "space-map.tsx"),
       ].sort()
     );
     // Non-vacuity: the door mounts the frame by its name.

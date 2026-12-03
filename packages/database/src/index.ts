@@ -346,6 +346,12 @@ export {
   type SeedMappingsResult,
 } from "./utils/seed-property-relation-mappings.js";
 
+// A template property's declared relation → its relation_def_id (both doors)
+export {
+  resolvePropertyRelationDefs,
+  type PropertyRelationResolutionReport,
+} from "./utils/resolve-property-relation-defs.js";
+
 // Export default relation defs constants
 export {
   DEFAULT_RELATION_DEFS,

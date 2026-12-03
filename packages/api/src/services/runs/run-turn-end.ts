@@ -57,7 +57,8 @@
  * started (its schedule included) has nobody watching it, so step 2 never
  * happens there: once its continuations are spent it ENDS, `failed` with the
  * reason and `stop_reason = 'budget'` (so its automation's breakers skip it,
- * founder F3), and a pod notice in the room says why. Asking would put "Keep
+ * founder F3), a pod notice in the room says why, and its session closes
+ * `failed` (never `closed`: the run did not finish its work). Asking would put "Keep
  * the run going" in a person's Needs you for a run they never started.
  *
  * WHAT IS RECORDED (`focus_sessions.metadata.runTurns`, server-owned): each
@@ -870,6 +871,11 @@ async function endUnattendedRun(p: {
       );
     }
   }
+  // Its session closes `failed` NOW, like any run that cannot go on (finding
+  // fee32117). Before, nothing closed it here: the hourly sweep closed it an
+  // hour later as `closed`, so a run that stopped at its budget with 0 of its
+  // 6 outcomes met (session 0c21c33e, 674k tokens) read as a finished one.
+  await closeFailedRunSession({ run: p.run, session: p.session, why });
   return "stopped";
 }
 
@@ -952,6 +958,23 @@ async function endFailedRun(p: {
       );
     }
   }
+  await closeFailedRunSession({ run: p.run, session: p.session, why });
+  return "failed";
+}
+
+/**
+ * Close the session of a run that ended `failed`, `failed`, through the ONE
+ * close door, with the run's reason as its summary. Like every automatic
+ * close it never closes a session that still owes the person a slot (W2
+ * calm): the ask stays live where they will answer it, and the hourly
+ * ended-run sweep closes it later, `failed` too (`endedRunCloseStatusSql`).
+ * Never throws: the run's verdict is already recorded.
+ */
+async function closeFailedRunSession(p: {
+  run: RunRow;
+  session: SessionRoom;
+  why: string;
+}): Promise<void> {
   try {
     const [owes] = await db
       .select({ id: focusSessions.id })
@@ -963,7 +986,7 @@ async function endFailedRun(p: {
         sessionId: p.session.id,
         userId: p.session.userId,
         terminalStatus: "failed",
-        summary: why,
+        summary: p.why,
         actor: { kind: "system", userId: p.session.userId },
       });
     }
@@ -973,7 +996,6 @@ async function endFailedRun(p: {
       "run-turn-end: closing the failed run's session failed (the hourly sweep closes it)"
     );
   }
-  return "failed";
 }
 
 /**

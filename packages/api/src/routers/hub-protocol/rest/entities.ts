@@ -23,10 +23,15 @@ import {
   and,
   isNull,
   getEffectiveFacets,
+  loadFacetRowsBatch,
   listableEntityWhere,
   getRequestGrant,
 } from "@synap/database";
-import { isFencedGrant } from "../../../access/grant-door-fence.js";
+import {
+  entityListOutsideGrant,
+  entityListOutsideMessage,
+  isFencedGrant,
+} from "../../../access/grant-door-fence.js";
 import { inArray } from "drizzle-orm";
 import { storage } from "@synap/storage";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
@@ -101,7 +106,7 @@ import {
   UpdateEntityRequestSchema,
   UpdateEntityResponseSchema,
   LifecycleConflictResponseSchema,
-  WireEntitySchema,
+  WireEntityDetailSchema,
   WireListedEntitySchema,
   type WireListedEntity,
   entityToWire,
@@ -241,6 +246,30 @@ function resolveWorkspacePin(
     return { error: "workspaceId and targetWorkspaceId disagree" };
   }
   return { workspaceId: target, pinWorkspace: true };
+}
+
+/**
+ * A fenced key's list that its grant cannot reach at all (another space, a
+ * kind it does not read) is REFUSED, never answered `200 []`: an empty list
+ * is a fact about the data, a refusal is a fact about the key (finding
+ * 88167026). `null` when the list may go on to the floor, which narrows it.
+ */
+function refuseListOutsideGrant(
+  c: Context<{ Variables: HubVariables }>,
+  query: { profileSlug?: string; workspaceId?: string | null }
+) {
+  const grant = getRequestGrant();
+  if (!grant || !isFencedGrant(grant)) return null;
+  const refusal = entityListOutsideGrant(grant, query);
+  if (!refusal) return null;
+  return c.json(
+    {
+      error: entityListOutsideMessage(refusal),
+      code: "GRANT_LIST_OUTSIDE",
+      missing: [refusal.missing],
+    },
+    403
+  );
 }
 
 /** The `/files` doors' governed answer — one shape for buffered + presigned. */
@@ -461,6 +490,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json({ error: parsedUserFilters.error }, 400);
     }
     const userFilters = parsedUserFilters.filters;
+    const outside = refuseListOutsideGrant(c, { profileSlug, workspaceId });
+    if (outside) return outside;
     try {
       // Listed under a ROLE, a lean row's status is that role's facet status:
       // the list loads the facet rows for it (`projectLeanEntityList`).
@@ -1022,6 +1053,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json({ error: parsedSort.error }, 400);
     }
     const orderBy = parsedSort?.orderBy;
+    const outside = refuseListOutsideGrant(c, {
+      profileSlug,
+      workspaceId: workspaceIdParam,
+    });
+    if (outside) return outside;
     const scope = query.scope;
     // Default TRUE: a workspace lens should include pod-wide globals (the caller's
     // own pod-personal entities with workspaceId IS NULL) so a CRM or agent view
@@ -1594,7 +1630,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     tags: ["Entities"],
     summary: "Fetch a single entity",
     description:
-      "Returns the entity row by ID. Verifies workspace access on shared pods.",
+      "Returns the entity row by ID, with the role facets it wears and their overlay values (`facets`). Verifies workspace access on shared pods.",
     request: {
       params: z.object({ id: uuidPathParam }),
       // No workspaceId: a single-entity fetch resolves visibility from the user
@@ -1608,8 +1644,9 @@ export function registerEntitiesRoutes(app: HubHono): void {
     responses: {
       ...trpcErrorResponses,
       200: {
-        description: "Canonical entity wire record",
-        content: { "application/json": { schema: WireEntitySchema } },
+        description:
+          "Canonical entity wire record, with its role facets (`facets`)",
+        content: { "application/json": { schema: WireEntityDetailSchema } },
       },
       403: {
         description: "Forbidden",
@@ -1670,7 +1707,20 @@ export function registerEntitiesRoutes(app: HubHono): void {
           return c.json({ error: "Access denied to entity's workspace" }, 403);
         }
       }
-      return c.json(entityToWire(result), 200);
+      // The roles it wears, with their values, under the same lens as the
+      // facets door (`resolveFacetVisibilityScope` + `facetVisibilityConditions`):
+      // one batched read, the projection list rows already use with
+      // `includeFacets` (finding fee32117: an agent could not read a lead's
+      // `leadStage` from its read of the lead).
+      const facets =
+        (
+          await loadFacetRowsBatch(
+            db,
+            [entityId],
+            await resolveFacetVisibilityScope(userId)
+          )
+        ).get(entityId) ?? [];
+      return c.json({ ...entityToWire(result), facets }, 200);
     } catch (err) {
       logger.error({ err, entityId }, "entities.get failed");
       return c.json(

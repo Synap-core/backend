@@ -443,7 +443,7 @@ describe("buildSpaceBrief", () => {
     expect(BRIEF_BUDGET_BYTES).toBe(2048);
   });
 
-  it("a space's SKILLS outlive the trim that sheds its rules", async () => {
+  it("a space's SKILLS and rule keys outlive the ladder that once shed rules", async () => {
     // Both readers of this brief — the CLI's `orient` and the IS turn, which
     // PREPENDS the `always` ones — read THIS object. So shedding `skills` does
     // not drop a reminder (as shedding `rules` does: the pod applies those
@@ -486,9 +486,13 @@ describe("buildSpaceBrief", () => {
     });
 
     expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
-    // Non-vacuity: the ladder really did run this far…
-    expect(brief.trimmed).toContain("rules");
-    // …and the space's declared skills survived it.
+    // Non-vacuity: the ladder really did run past where `rules` used to be
+    // shed (the rung right before `playbooks.items`)…
+    expect(brief.trimmed).toContain("playbooks.items");
+    // …and the rule keys (protected since 2026-12-01) and the space's
+    // declared skills survived it.
+    expect(brief.trimmed).not.toContain("rules");
+    expect(brief.rules).toHaveLength(6);
     expect(brief.trimmed).not.toContain("skills");
     expect(brief.skills).toEqual([
       {
@@ -540,11 +544,13 @@ describe("buildSpaceBrief", () => {
 
   it("the playbook LIST is shed before purpose, persona, the root anchor and the kinds", async () => {
     const prose = (n: number) => "z".repeat(n);
+    // Kind prose 80 (was 90): the rule keys below are protected since
+    // 2026-12-01, so they now stay where the ladder used to shed them.
     h.ranked = Array.from({ length: 8 }, (_, i) =>
       row(`kind-${i}`, {
         workspaceId: WS,
         entityCount: 1,
-        description: prose(90),
+        description: prose(80),
       })
     );
     h.playbooks = Array.from({ length: 8 }, (_, i) => ({
@@ -580,7 +586,9 @@ describe("buildSpaceBrief", () => {
     const kinds = brief.keyKinds as Array<{ description?: string }>;
     expect(kinds).toHaveLength(8);
     // Kind prose was not touched: the list went first.
-    expect(kinds.every((k) => k.description?.length === 90)).toBe(true);
+    expect(kinds.every((k) => k.description?.length === 80)).toBe(true);
+    // The rule keys are protected: never shed.
+    expect(brief.rules).toEqual(["rule-a", "rule-b"]);
   });
 
   it("W3 steady-state fields arrive: anchors, rule keys; the authored description outranks brief.purpose", async () => {
@@ -617,6 +625,343 @@ describe("buildSpaceBrief", () => {
       "name"
     );
     expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+  });
+});
+
+describe("the PROTECTED block — purpose, persona, always skill refs, rule keys", () => {
+  // The defect (audit 56cda355, 2026-12-01): the IS prepends a space's
+  // `always` skills from THIS fitted brief, and `fitBrief`'s tail deleted the
+  // whole `skills` list before any kind name — so Content OS's
+  // creative-director never reached an agent turn; `rules` went in the ladder.
+  const prose = (n: number, c = "p") => c.repeat(n);
+  const ALWAYS = { slug: "creative-director", mode: "always" as const };
+  const onDemand = (i: number) => ({
+    slug: `on-demand-skill-${i}`,
+    mode: "on-demand" as const,
+    when: `When the ask is about topic number ${i} ${prose(60, "w")}`,
+  });
+  const contentOsShaped = (over: Record<string, unknown> = {}) => ({
+    ...brandLibrary,
+    description: null,
+    settings: {
+      onboarding: {
+        ...brandLibrary.settings.onboarding,
+        purpose: prose(240),
+        framing: prose(372, "f"),
+        rules: Array.from({ length: 3 }, (_, i) => ({ key: `rule-key-${i}` })),
+        skills: [
+          { ...ALWAYS, when: "Every content ask in this space" },
+          ...Array.from({ length: 11 }, (_, i) => onDemand(i)),
+        ],
+        ...over,
+      },
+    },
+  });
+  const manyKinds = (n: number, slugLen: number) => {
+    h.ranked = Array.from({ length: n }, (_, i) =>
+      row(`k${String(i).padStart(2, "0")}-${prose(slugLen, "s")}`, {
+        workspaceId: WS,
+        entityCount: 2,
+        description: prose(118, "d"),
+      })
+    );
+  };
+
+  it("(a) an oversized brief keeps the protected block and sheds the rest in the documented order", async () => {
+    manyKinds(12, 20);
+    const brief = await build(contentOsShaped());
+    expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+    // The protected block, value for value (persona clipped at 240 + "…").
+    expect(brief.purpose).toBe(prose(240));
+    expect(brief.persona).toBe(`${prose(239, "f")}…`);
+    expect(brief.rules).toEqual(["rule-key-0", "rule-key-1", "rule-key-2"]);
+    expect(brief.skills).toContainEqual(ALWAYS);
+    // The documented order: ladder rungs, then kind prose, then the skills'
+    // shed-able half (`when`, then the on-demand refs).
+    const t = brief.trimmed ?? [];
+    const at = (name: string) => {
+      expect(t, name).toContain(name);
+      return t.indexOf(name);
+    };
+    expect(at("playbooks.items")).toBeLessThan(at("keyKinds.description:60"));
+    expect(at("keyKinds.description:60")).toBeLessThan(
+      at("keyKinds.description")
+    );
+    expect(at("keyKinds.description")).toBeLessThan(at("skills.when"));
+    for (const kept of ["rules", "persona", "skills", "purpose"])
+      expect(t).not.toContain(kept);
+  });
+
+  it("(b) an always and an on-demand skill: only the always ref is protected", async () => {
+    // Small brief: both arrive, `when` included.
+    const small = await build(
+      contentOsShaped({ framing: "short", skills: [ALWAYS, onDemand(0)] })
+    );
+    expect(small.trimmed ?? []).not.toContain("skills.onDemand");
+    expect(small.skills).toEqual([ALWAYS, onDemand(0)]);
+    // Over budget down to the skills: the on-demand ref goes, the always
+    // ref stays as `{ slug, mode }` — the exact shape the IS filters on.
+    // The on-demand refs carry no `when` here, so only the on-demand step
+    // can shed them; the kinds are long enough that the tail reaches it.
+    manyKinds(12, 60);
+    const brief = await build(
+      contentOsShaped({
+        skills: [
+          { ...ALWAYS, when: prose(200, "w") },
+          ...Array.from({ length: 11 }, (_, i) => ({
+            slug: `on-demand-skill-${i}`,
+            mode: "on-demand" as const,
+          })),
+        ],
+      })
+    );
+    expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+    expect(brief.skills).toEqual([ALWAYS]);
+    expect(brief.trimmed).toContain("skills.onDemand");
+  });
+
+  it("(c) the tail-loop trap: even when the tail reaches kind NAMES, the protected block is still there", async () => {
+    // A ladder rung named "last" is not last when a tail runs after it (pod
+    // lesson a4cbd3ea). So drive the tail past the skills to the kind NAMES —
+    // the last step it has — and assert the block outlived every step.
+    manyKinds(12, 60);
+    const brief = await build(
+      contentOsShaped({
+        rules: Array.from({ length: 6 }, (_, i) => ({
+          key: `rule-key-${i}-${prose(30, "r")}`,
+        })),
+      })
+    );
+    expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+    expect(brief.purpose).toBe(prose(240));
+    expect(brief.persona).toBe(`${prose(239, "f")}…`);
+    expect(brief.rules).toHaveLength(6);
+    expect(brief.skills).toEqual([ALWAYS]);
+    // Non-vacuity: the tail ran to its final step (only it pushes this).
+    expect(brief.trimmed).toContain("keyKinds.items");
+    expect(brief.keyKindsTotal).toBe(12);
+  });
+
+  // Literal inputs (never derived from the constants asserted on): a ref of
+  // 49 bytes is one over the 48-byte bound; `a(i)` is 47 bytes, `r(i)` 48.
+  const longRef = "l".repeat(49);
+  const a = (i: number) => `a${i}-${"a".repeat(44)}`;
+  const r = (i: number) => `r${String(i).padStart(2, "0")}-${"r".repeat(44)}`;
+  const lone =
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it("(d) over budget, the block shrinks only to its floor: refs beyond it go last first, then the persona is clipped by bytes", async () => {
+    manyKinds(12, 60);
+    const brief = await build(
+      contentOsShaped({
+        purpose: "é".repeat(240),
+        framing: "é".repeat(240),
+        skills: [
+          { slug: longRef, mode: "always" },
+          ...Array.from({ length: 7 }, (_, i) => ({
+            slug: a(i),
+            mode: "always" as const,
+          })),
+          onDemand(0),
+        ],
+        rules: [
+          { key: longRef },
+          ...Array.from({ length: 10 }, (_, i) => ({ key: r(i) })),
+        ],
+      })
+    );
+    expect(briefBytes(brief)).toBeLessThanOrEqual(2048);
+    // The floor: the first four always refs within 48 bytes, the first six
+    // rule keys within 48 bytes; the 49-byte refs and the rest are shed.
+    expect(brief.skills).toEqual(
+      [0, 1, 2, 3].map((i) => ({ slug: a(i), mode: "always" }))
+    );
+    expect(brief.rules).toEqual([0, 1, 2, 3, 4, 5].map(r));
+    // The "+k more": every declared key is counted.
+    expect(brief.rulesTotal).toBe(11);
+    // Never silent, and in the documented order: kind names, then refs
+    // beyond the floor, then the persona clipped by bytes.
+    const t = brief.trimmed ?? [];
+    const at = (name: string) => {
+      expect(t, name).toContain(name);
+      return t.indexOf(name);
+    };
+    expect(at("keyKinds.items")).toBeLessThan(at("rules.bounded"));
+    expect(at("rules.bounded")).toBeLessThan(at("skills.always.bounded"));
+    expect(at("skills.always.bounded")).toBeLessThan(at("persona:bytes"));
+    expect(brief.persona?.endsWith("…")).toBe(true);
+    expect(brief.purpose?.startsWith("é".repeat(60))).toBe(true);
+  });
+
+  it("(e) 'é' prose: 400 two-byte characters each, 4 always refs and 6 keys in the floor — the brief still fits, by bytes", async () => {
+    manyKinds(12, 20);
+    const brief = await build(
+      contentOsShaped({
+        purpose: "é".repeat(400),
+        framing: "é".repeat(400),
+        skills: Array.from({ length: 4 }, (_, i) => ({
+          slug: `always-skill-${i}-${"x".repeat(30)}`,
+          mode: "always" as const,
+        })),
+        rules: Array.from({ length: 6 }, (_, i) => ({
+          key: `rule-key-${i}-${"y".repeat(35)}`,
+        })),
+      })
+    );
+    expect(briefBytes(brief)).toBeLessThanOrEqual(2048);
+    expect(brief.trimmed).toContain("persona:bytes");
+    // Inside the floor: nothing protected was dropped to make room.
+    expect(brief.skills).toHaveLength(4);
+    expect(brief.rules).toHaveLength(6);
+    expect(brief.rulesTotal).toBeUndefined();
+    expect(brief.persona?.endsWith("…")).toBe(true);
+    expect(brief.purpose).toBeDefined();
+  });
+
+  it("(f) emoji at the cut: no lone surrogate reaches the wire, and the clip is by whole code points", async () => {
+    manyKinds(12, 20);
+    const brief = await build(
+      contentOsShaped({
+        // 239 UTF-16 units would end on a high surrogate.
+        purpose: "😀".repeat(200),
+        framing: "😀".repeat(200),
+        skills: Array.from({ length: 4 }, (_, i) => ({
+          slug: `always-skill-${i}-${"x".repeat(30)}`,
+          mode: "always" as const,
+        })),
+        rules: Array.from({ length: 6 }, (_, i) => ({
+          key: `rule-key-${i}-${"y".repeat(35)}`,
+        })),
+      })
+    );
+    expect(briefBytes(brief)).toBeLessThanOrEqual(2048);
+    expect(brief.trimmed).toContain("persona:bytes");
+    expect(lone.test(brief.purpose ?? "")).toBe(false);
+    expect(lone.test(brief.persona ?? "")).toBe(false);
+    expect(JSON.stringify(brief)).not.toMatch(/\\ud[89ab]/i);
+  });
+
+  it("(g) CJK prose (3 bytes a character) with one always skill and three rules fits", async () => {
+    manyKinds(12, 20);
+    const brief = await build(
+      contentOsShaped({
+        purpose: "漢".repeat(400),
+        framing: "語".repeat(400),
+        skills: [ALWAYS],
+      })
+    );
+    expect(briefBytes(brief)).toBeLessThanOrEqual(2048);
+    expect(brief.trimmed).toContain("persona:bytes");
+    expect(brief.skills).toEqual([ALWAYS]);
+    expect(brief.rules).toEqual(["rule-key-0", "rule-key-1", "rule-key-2"]);
+    expect(brief.persona?.endsWith("…")).toBe(true);
+  });
+
+  it("(h) quotes and backslashes (escaped to 2 bytes each) fit, and the clip never splits an escape", async () => {
+    manyKinds(12, 20);
+    const brief = await build(
+      contentOsShaped({
+        purpose: '"'.repeat(400),
+        framing: "\\".repeat(400),
+        skills: Array.from({ length: 4 }, (_, i) => ({
+          slug: `always-skill-${i}-${"x".repeat(30)}`,
+          mode: "always" as const,
+        })),
+        rules: Array.from({ length: 6 }, (_, i) => ({
+          key: `rule-key-${i}-${"y".repeat(35)}`,
+        })),
+      })
+    );
+    expect(briefBytes(brief)).toBeLessThanOrEqual(2048);
+    expect(brief.trimmed).toContain("persona:bytes");
+    expect(brief.persona).toMatch(/^\\+…$/);
+    expect(JSON.parse(JSON.stringify(brief))).toEqual(brief);
+  });
+
+  it("(i) a brief that FITS keeps every always ref and every rule key, beyond the floor too", async () => {
+    // The IS reads only this brief: an always skill dropped from a brief that
+    // had room would never load (review of L0, S1).
+    const skills = Array.from({ length: 6 }, (_, i) => ({
+      slug: `always-${i}`,
+      mode: "always" as const,
+    }));
+    const brief = await build(
+      contentOsShaped({
+        framing: "short",
+        skills,
+        rules: Array.from({ length: 8 }, (_, i) => ({ key: `rule-${i}` })),
+      })
+    );
+    expect(briefBytes(brief)).toBeLessThanOrEqual(2048);
+    expect(brief.skills).toEqual(skills);
+    expect(brief.rules).toHaveLength(8);
+    expect(brief.rulesTotal).toBeUndefined();
+    for (const name of ["skills.always.bounded", "rules.bounded"])
+      expect(brief.trimmed ?? []).not.toContain(name);
+  });
+
+  it("(j) the floor: every field at its worst still fits, and the protected floor is all there", async () => {
+    // The arithmetic of FINAL_STEPS, run: the longest name, prose, anchor,
+    // refs, kinds and playbooks the doors can hand the builder.
+    h.ranked = Array.from({ length: 12 }, (_, i) => {
+      const r0 = row(`${String(i).padStart(2, "0")}-${"q".repeat(125)}`, {
+        workspaceId: WS,
+        entityCount: Number.MAX_SAFE_INTEGER,
+        description: "D".repeat(500),
+      });
+      r0.profile.displayName = "名".repeat(500);
+      return r0;
+    });
+    h.playbooks = Array.from({ length: 30 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      name: "P".repeat(300),
+      description: "p".repeat(300),
+      workspaceId: WS,
+    }));
+    const brief = await build({
+      ...contentOsShaped({
+        purpose: "😀".repeat(400),
+        framing: '"'.repeat(400),
+        anchors: [
+          {
+            profileSlug: "k".repeat(600),
+            role: "root",
+            entityId: "e".repeat(600),
+          },
+          { profileSlug: "c".repeat(300), role: "context" },
+        ],
+        skills: [
+          ...Array.from({ length: 30 }, (_, i) => ({
+            slug: `s${String(i).padStart(2, "0")}-${"s".repeat(44)}`,
+            mode: "always" as const,
+            when: "w".repeat(300),
+          })),
+          ...Array.from({ length: 10 }, (_, i) => onDemand(i)),
+        ],
+        rules: Array.from({ length: 30 }, (_, i) => ({
+          key: `k${String(i).padStart(2, "0")}-${"é".repeat(22)}`,
+        })),
+      }),
+      name: "名".repeat(5000),
+    });
+    expect(briefBytes(brief)).toBeLessThanOrEqual(2048);
+    // The protected floor survived: 4 always refs, 6 keys, purpose, persona.
+    expect(brief.skills).toHaveLength(4);
+    expect(brief.rules).toHaveLength(6);
+    expect(brief.rulesTotal).toBe(30);
+    expect(brief.purpose).toBeDefined();
+    expect(brief.persona).toBeDefined();
+    // Identity strings were bounded, not the protected block wiped for them.
+    expect(Buffer.byteLength(brief.name, "utf8")).toBeLessThanOrEqual(120);
+    expect(brief.trimmed).toEqual(
+      expect.arrayContaining([
+        "rules.bounded",
+        "skills.always.bounded",
+        "identity.oversized",
+        "persona:bytes",
+      ])
+    );
+    console.info("[space-brief floor]", briefBytes(brief), "B");
   });
 });
 

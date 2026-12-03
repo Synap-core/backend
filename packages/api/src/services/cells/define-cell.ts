@@ -454,6 +454,14 @@ export interface DefineCellInput {
   /** The writes it declares (`CellBridgeDeclaredWrites`); same rules as `reads`. */
   writes?: CellBridgeDeclaredWrites | null;
   /**
+   * `true`: `writes` may hold a LIVE op (`document.room`, the frame joins its
+   * anchor's live room: a direct edit, not a proposal). Only
+   * `installRendererBundle` sets it, for a bundle from source `synap`
+   * (`FRAME_ROOM_SOURCE`, design 03ceae14 §2); every other door refuses a
+   * live op. Never taken from a request body.
+   */
+  liveRoomAllowed?: true;
+  /**
    * `"installed"`: a PERSON approved installing this content (the install
    * doors: `installMarketplaceCell` for Hub `POST /cells/install` and its
    * `cell/install` approval, `installCellFromDefinition` for tRPC
@@ -651,7 +659,9 @@ async function writeCell(
   // Declared reads / writes: refused here when outside the ceiling, whichever
   // door came in. Omit-is-silence on update, like `viewTypes`.
   const reads = declaredOrRefuse(input.reads, parseDeclaredReads);
-  const writes = declaredOrRefuse(input.writes, parseDeclaredWrites);
+  const writes = declaredOrRefuse(input.writes, (raw) =>
+    parseDeclaredWrites(raw, { liveOps: input.liveRoomAllowed === true })
+  );
   const declaredUpdate = {
     ...(reads === undefined ? {} : { reads }),
     ...(writes === undefined ? {} : { writes }),

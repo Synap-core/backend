@@ -40,6 +40,10 @@
  *   - view: the view's bound cell (`render.rendererRef`, kind "cell") wins
  *     only when it is installed, runs in a frame and declares this view
  *     type; otherwise the host's fallback (its built-in adapter).
+ *   - document (frame contract v6, design 03ceae14 §3): a document has no
+ *     kind binding and no own look, so the host's fallback answers alone:
+ *     pod admin's is the bundle's `defaults.document` cell for a text
+ *     document (the live editor), the desktop's its built-in editor.
  */
 
 /** A stored renderer reference (a `RendererTarget` of synap-app headless): a cell, or another kind the host dispatches. */
@@ -68,6 +72,12 @@ export type RendererSubject =
       viewType: string;
       /** The view's `config.render`, read for its `rendererRef` only. */
       render?: unknown;
+    }
+  | {
+      kind: "document";
+      documentId: string;
+      /** The document's stored type (`markdown`, `text`, `html`, `pdf`, …). */
+      documentType: string;
     };
 
 /**
@@ -394,6 +404,11 @@ export function resolveObjectRenderer(
     return fromFallback(host.localFallback(subject), false);
   }
 
+  // A document is bound to nothing: the host's own fallback draws it.
+  if (subject.kind === "document") {
+    return fromFallback(host.localFallback(subject), false);
+  }
+
   const failed = input.effective?.state === "failed";
   const result =
     input.effective?.state === "ok" ? input.effective.result : undefined;
@@ -565,6 +580,12 @@ const boardCell: InstalledRenderer = {
   contentKind: "collection",
   viewTypes: ["board", "kanban"],
 };
+const documentCell: InstalledRenderer = {
+  key: "cell:synap:document",
+  runtime: "frame",
+  contentKind: "document",
+  viewTypes: [],
+};
 const directBoard: InstalledRenderer = {
   ...boardCell,
   key: "cell:acme:direct-board",
@@ -590,6 +611,12 @@ const view = (render?: unknown, viewType = "board"): RendererSubject => ({
   viewId: VIEW,
   viewType,
   ...(render !== undefined ? { render } : {}),
+});
+const DOCUMENT = "44444444-4444-4444-8444-444444444444";
+const documentSubject = (documentType = "markdown"): RendererSubject => ({
+  kind: "document",
+  documentId: DOCUMENT,
+  documentType,
 });
 const overrideTo = (cellKey: string) => ({
   renderer: { kind: "cell", cellKey, props: { tone: "warm" } },
@@ -1094,6 +1121,39 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
   {
     name: "view: unbound and nothing local: none",
     input: { subject: view(), installed: [], localFallback: null },
+    expected: { kind: "none", readFailed: false },
+  },
+  // ── document ──
+  {
+    name: "document: the host's document cell draws it",
+    input: {
+      subject: documentSubject(),
+      installed: [documentCell],
+      localFallback: cellRef(documentCell.key),
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(documentCell.key),
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "document: a host with a built-in editor draws its own",
+    input: {
+      subject: documentSubject(),
+      installed: [documentCell],
+      localFallback: "builtin",
+    },
+    expected: { kind: "builtin", readFailed: false },
+  },
+  {
+    name: "document: nothing local: none (the host's own reader)",
+    input: {
+      subject: documentSubject("pdf"),
+      installed: [documentCell],
+      localFallback: null,
+    },
     expected: { kind: "none", readFailed: false },
   },
 ];

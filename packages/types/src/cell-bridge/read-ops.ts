@@ -96,6 +96,15 @@ export const CELL_BRIDGE_READ_OPS = {
   "automations.runs": ["automationId", "limit"],
   "playbooks.list": ["status", "limit", "cursor"],
   "surfaces.of": ["kind", "id"],
+  // What a space CONNECTS to, for the outside layer of a space map (plan
+  // d6587451): its declared data sources (the spaces it reads a domain
+  // from, `settings.defaultSources` / `sourceRoles`), the projects that run
+  // through it, and its outbound webhooks without their address
+  // (`connectionsListAnswer`); and the capabilities usable in it, the
+  // integrations with their connected state and the standalone skills
+  // (`capabilities.registry.sections`, through `capabilitiesListAnswer`).
+  "connections.list": [],
+  "capabilities.list": ["limit"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -119,7 +128,60 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * for every space, drawn in a frame that claims to be one space's.
  */
 export const CELL_BRIDGE_SPACE_READ_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["lens.page"]);
+  new Set<CellBridgeReadOp>(["lens.page", "connections.list"]);
+
+/**
+ * Ops a cell on a PROJECT reads once per space of the project (the host names
+ * the project as its lens, `projectId` beside `workspaceId`): what one space
+ * holds, runs or connects to. The pod runs each in every space the project
+ * uses that the caller can read (never more: a scoped key stays in its grant)
+ * and answers a {@link CellBridgeProjectAnswer}. Every other op reads in the
+ * host's `workspaceId` lens, project or not.
+ *
+ * Not here: `profiles.list` (kinds are pod-wide or a space's own, read once),
+ * `lens.page` (one space's page by definition), and the reads of one object
+ * by its id (`entities.get`, `views.get`...), which the pod floors as is.
+ * `automations.runs` and `surfaces.of` are here because their procedures
+ * narrow to the space: a space where the object is not answers nothing for
+ * it (left out of `spaces`, never "unavailable").
+ */
+export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>([
+    "entities.list",
+    "views.list",
+    "flow.of",
+    "automations.list",
+    "automations.runs",
+    "playbooks.list",
+    "surfaces.of",
+    "connections.list",
+    "capabilities.list",
+  ]);
+
+/** The most spaces one project read runs in; the rest are counted in `omitted`. */
+export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
+
+/**
+ * One space's part of a project read: the op's own one-space answer, or the
+ * reason that space could not be read. A failed space is said, never folded
+ * into an empty answer.
+ */
+export type CellBridgeProjectSpaceAnswer =
+  | { workspaceId: string; status: "ok"; answer: unknown }
+  | { workspaceId: string; status: "unavailable"; error: string };
+
+/**
+ * The answer to a {@link CELL_BRIDGE_PROJECT_SPACE_OPS} op read on a project:
+ * one entry per space the caller can read, in the project's order (its home
+ * space first, then the spaces it uses, oldest first). A space the caller
+ * cannot read is not listed. `omitted` counts readable spaces past
+ * {@link CELL_BRIDGE_PROJECT_MAX_SPACES}, not read.
+ */
+export interface CellBridgeProjectAnswer {
+  projectId: string;
+  spaces: CellBridgeProjectSpaceAnswer[];
+  omitted: number;
+}
 
 /** Why a host refuses `op` under this lens, or null when it may answer. */
 export function cellBridgeReadRefusal(
@@ -406,6 +468,202 @@ export function surfacesOfAnswer(answer: unknown): {
           error: textOrNull(u.error, 280) ?? "",
         }))
       : [],
+  };
+}
+
+// ── What a space connects to: lean answers (the outside layer) ──────────────
+
+/** One part of `connections.list` that could not be read. */
+export interface ConnectionsListUnavailable {
+  part: "sources" | "webhooks";
+  error: string;
+}
+
+/** What `connections.list` reads, each part as it settled. */
+export interface ConnectionsListParts {
+  /** `workspaces.get` of the space (its settings and `usedByProjectIds`). */
+  workspace: PromiseSettledResult<unknown>;
+  /** `webhooks.listForWorkspace`: the space's active outbound webhooks. */
+  webhooks: PromiseSettledResult<unknown>;
+}
+
+export interface ConnectionsListAnswer {
+  /**
+   * The space's declared data edges, one per domain (`settings.sourceRoles`
+   * and `settings.defaultSources`): the role it plays for that domain and
+   * the space it reads the domain from. Empty when it declares none.
+   */
+  sources: Array<{
+    domain: string;
+    role: string | null;
+    sourceWorkspaceId: string | null;
+    label: string | null;
+  }>;
+  /** The projects that run through the space (that the viewer sees). */
+  usedByProjectIds: string[];
+  /**
+   * Its active outbound webhooks: where its events go, WITHOUT the address
+   * (a frame knows no URL) or the secret.
+   */
+  webhooks: Array<{
+    id: string;
+    name: string;
+    eventTypes: string[];
+    active: boolean;
+    lastTriggeredAt: string | null;
+  }>;
+  /** A part that could not be read: listed, never an empty list. */
+  unavailable: ConnectionsListUnavailable[];
+}
+
+const errorText = (reason: unknown): string =>
+  (reason instanceof Error ? reason.message : String(reason)).slice(0, 280) ||
+  "Could not be read.";
+
+/**
+ * The `connections.list` answer, an ALLOWLIST over its two reads. A part that
+ * failed is named in `unavailable` and its lists stay empty; when every part
+ * failed the read throws (the frame gets an error, never an empty space).
+ */
+export function connectionsListAnswer(
+  parts: ConnectionsListParts
+): ConnectionsListAnswer {
+  const unavailable: ConnectionsListUnavailable[] = [];
+  let sources: ConnectionsListAnswer["sources"] = [];
+  let usedByProjectIds: string[] = [];
+  let webhooks: ConnectionsListAnswer["webhooks"] = [];
+
+  if (parts.workspace.status === "fulfilled") {
+    const ws = recordOf(parts.workspace.value);
+    const settings = recordOf(ws.settings);
+    const roles = recordOf(settings.sourceRoles);
+    const defaults = recordOf(settings.defaultSources);
+    const domains = [
+      ...new Set([...Object.keys(roles), ...Object.keys(defaults)]),
+    ]
+      .sort()
+      .slice(0, 100);
+    sources = domains.map((domain) => {
+      const source = recordOf(defaults[domain]);
+      return {
+        domain: domain.slice(0, 120),
+        role: textOrNull(roles[domain], 32),
+        sourceWorkspaceId: textOrNull(source.workspaceId, 64),
+        label: textOrNull(source.label, 200),
+      };
+    });
+    usedByProjectIds = Array.isArray(ws.usedByProjectIds)
+      ? ws.usedByProjectIds
+          .filter((id): id is string => typeof id === "string")
+          .slice(0, 100)
+      : [];
+  } else {
+    unavailable.push({
+      part: "sources",
+      error: errorText(parts.workspace.reason),
+    });
+  }
+
+  if (parts.webhooks.status === "fulfilled") {
+    const rows = parts.webhooks.value;
+    if (Array.isArray(rows)) {
+      webhooks = rows.map(recordOf).map((w) => ({
+        id: String(w.id),
+        name: textOrNull(w.name, 200) ?? "",
+        eventTypes: Array.isArray(w.eventTypes)
+          ? w.eventTypes
+              .filter((t): t is string => typeof t === "string")
+              .slice(0, 50)
+              .map((t) => t.slice(0, 120))
+          : [],
+        active: w.active === true,
+        lastTriggeredAt: isoOrNull(w.lastTriggeredAt),
+      }));
+    } else {
+      unavailable.push({
+        part: "webhooks",
+        error: "The space's webhooks could not be read.",
+      });
+    }
+  } else {
+    unavailable.push({
+      part: "webhooks",
+      error: errorText(parts.webhooks.reason),
+    });
+  }
+
+  if (unavailable.length === 2) {
+    throw new Error(
+      `What the space connects to could not be read: ${unavailable
+        .map((u) => u.error)
+        .join("; ")}`
+    );
+  }
+  return { sources, usedByProjectIds, webhooks, unavailable };
+}
+
+export interface CapabilitiesListAnswer {
+  /** Connected services and API/MCP tools, one per name, verbs counted. */
+  integrations: Array<{
+    id: string;
+    name: string;
+    kind: string | null;
+    description: string | null;
+    /** Switched on by the person (any copy). */
+    enabled: boolean;
+    /** null: the integration needs no account. */
+    connected: boolean | null;
+    provider: string | null;
+    verbs: number;
+    containerName: string | null;
+  }>;
+  /** Standalone runnable skills. */
+  skills: Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    enabled: boolean;
+  }>;
+  /** Built-in bricks every space has: counted, not listed. */
+  builtins: number;
+  commands: number;
+}
+
+/**
+ * The `capabilities.list` answer: an ALLOWLIST over the sectioned registry
+ * read (`capabilities.registry.sections`), with no verb ids, settings,
+ * reach or links. An answer without its lists was not that read: it throws.
+ */
+export function capabilitiesListAnswer(
+  answer: unknown
+): CapabilitiesListAnswer {
+  const integrations = listOf(answer, "integrations", "The capabilities");
+  const skills = listOf(answer, "skills", "The capabilities");
+  const read = recordOf(answer);
+  return {
+    integrations: integrations.map(recordOf).map((i) => {
+      const connection = recordOf(i.connection);
+      const hasConnection = typeof connection.connected === "boolean";
+      return {
+        id: String(i.id),
+        name: textOrNull(i.name, 200) ?? "",
+        kind: textOrNull(i.kind, 32),
+        description: textOrNull(i.description, 280),
+        enabled: i.enabled === true,
+        connected: hasConnection ? connection.connected === true : null,
+        provider: textOrNull(connection.provider, 120),
+        verbs: Array.isArray(i.verbs) ? i.verbs.length : 0,
+        containerName: textOrNull(i.containerName, 200),
+      };
+    }),
+    skills: skills.map(recordOf).map((s) => ({
+      id: String(s.id),
+      name: textOrNull(s.name, 200) ?? "",
+      description: textOrNull(s.description, 280),
+      enabled: s.enabled === true,
+    })),
+    builtins: Array.isArray(read.builtins) ? read.builtins.length : 0,
+    commands: Array.isArray(read.commands) ? read.commands.length : 0,
   };
 }
 

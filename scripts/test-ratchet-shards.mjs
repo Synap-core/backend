@@ -217,8 +217,9 @@ export function mergeShardReports(reports) {
 export const SELECTION_BUDGET_SECONDS = 360;
 /**
  * The most shards a PR selection may use. A small selection uses 1 (fewer jobs
- * on the org's concurrency, faster queue); a large one up to this. Main and the
- * merge queue keep the committed 4-shard plan.
+ * on the org's concurrency, faster queue); a large one up to this. A merge-queue
+ * entry's full tier uses up to QUEUE_MAX_SHARDS (scripts/ci-changes.mjs); main
+ * keeps the committed 4-shard plan.
  */
 export const SELECTION_MAX_SHARDS = 8;
 /** A package whose selected files cost less than this runs as one item. */

@@ -71,6 +71,7 @@ Load this skill via `load_skill` as `system/agent-os/skill`.
    when a project lens is in play).
 4. **Else create.** Freehand `create_workspace` is last resort and always
    proposed (see `system/synap/workspace-design` — four-test + template-first).
+   Declare the space core in the same plan (purpose, main object with lifecycle and owners, supporting objects, rules with their reader, one always-on skill, 5 to 8 playbooks) and a `relation:` on every property that links to another kind: `system/synap/workspace-design`.
    Or start a **session** whose goal is to design/find the domain.
 
 After the first domain lands, **offer** related ones (Brand before Marketing,

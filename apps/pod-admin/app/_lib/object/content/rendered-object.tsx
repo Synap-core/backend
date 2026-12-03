@@ -35,6 +35,7 @@
 
 import { useMemo, type ReactNode } from "react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
+import { cellModuleKitLayers } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
@@ -53,6 +54,7 @@ import {
 } from "./module-frame";
 import { useHostModules } from "./use-host-modules";
 import { useObjectRenderer, type RenderersStatus } from "./use-object-renderer";
+import { roomTargetFor, type FrameRoomTarget } from "./use-frame-room";
 
 export { RendererSkeleton };
 
@@ -87,7 +89,7 @@ function PartlyRead() {
  * A failed draw with its step and cause and Retry, the door beside it; focus
  * returns to it after Retry. `content` (the page's own) sits under it.
  */
-function FailedWithDoor({
+export function FailedWithDoor({
   subject,
   failure,
   retry,
@@ -132,6 +134,7 @@ export function ModuleCell({
   cover,
   notDrawn,
   failedContent,
+  room,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -148,8 +151,12 @@ export function ModuleCell({
   notDrawn?: ReactNode;
   /** Under a failed draw: the page's own content, so its door stays. */
   failedContent?: ReactNode;
+  /** The page's live room, when the cell declares one (`roomTargetFor`). */
+  room?: FrameRoomTarget | null;
 }) {
-  const modules = useHostModules();
+  // The kit layers the cell imports (`@synap/kit/editor`), read on demand.
+  const layers = useMemo(() => cellModuleKitLayers(source.code), [source.code]);
+  const modules = useHostModules(true, layers);
   switch (modules.state) {
     case "loading":
       return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
@@ -183,6 +190,7 @@ export function ModuleCell({
           cover={cover}
           notDrawn={notDrawn}
           failedContent={failedContent}
+          room={room}
         />
       );
   }
@@ -204,6 +212,7 @@ export function CellByKey({
   footer,
   subject = "cell",
   cover,
+  roomDocumentId,
 }: {
   cellKey: string;
   identity: Omit<ModuleFrameIdentity, "typeKey">;
@@ -216,12 +225,21 @@ export function CellByKey({
   subject?: RendererWordSubject;
   /** Drawn while it loads and starts (default: the skeleton). */
   cover?: ReactNode;
+  /**
+   * The document the PAGE shows (its route): the live room the cell joins
+   * when it declares `document.room`. Never taken from the frame.
+   */
+  roomDocumentId?: string | null;
 }) {
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
     { retry: false }
   );
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
+  const room = useMemo(
+    () => roomTargetFor(query.data, cellKey, roomDocumentId),
+    [query.data, cellKey, roomDocumentId]
+  );
   if (query.error) {
     const code = query.error.data?.code;
     if (code && HIDDEN_CODES.has(code)) return <>{fallback}</>;
@@ -251,6 +269,7 @@ export function CellByKey({
         cover={cover}
         notDrawn={fallback}
         failedContent={fallback}
+        room={room}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}
@@ -308,6 +327,7 @@ export function RenderedObject({
   fill,
   fallback,
   drawnFooter,
+  roomDocumentId,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -316,10 +336,20 @@ export function RenderedObject({
   fallback: ReactNode | ((context: FallbackContext) => ReactNode);
   /** Under a drawn cell (the object's own door). */
   drawnFooter?: ReactNode;
+  /**
+   * The document whose live room a drawing cell may join (it must declare
+   * `document.room`): the page's own (a document's route, a canvas view's
+   * document). Absent: no room.
+   */
+  roomDocumentId?: string | null;
 }) {
   const state = useObjectRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
-    subject.kind === "view" ? "view" : "entity";
+    subject.kind === "view"
+      ? "view"
+      : subject.kind === "entity"
+        ? "entity"
+        : "cell";
   const own = (notInstalled: boolean): ReactNode =>
     typeof fallback === "function" ? fallback({ notInstalled }) : fallback;
   // A record's own content is complete without a renderer: it is drawn
@@ -358,7 +388,9 @@ export function RenderedObject({
     const identity: Omit<ModuleFrameIdentity, "typeKey"> =
       subject.kind === "view"
         ? { viewId: subject.viewId }
-        : { entityId: subject.entityId, profileSlug: subject.profileSlug };
+        : subject.kind === "document"
+          ? { documentId: subject.documentId }
+          : { entityId: subject.entityId, profileSlug: subject.profileSlug };
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">
@@ -372,6 +404,7 @@ export function RenderedObject({
           fallback={fallbackNode}
           footer={drawnFooter}
           subject={words}
+          roomDocumentId={roomDocumentId}
           {...(record ? { cover: fallbackNode } : {})}
         />
       </div>

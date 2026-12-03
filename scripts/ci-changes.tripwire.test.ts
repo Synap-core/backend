@@ -42,9 +42,12 @@ import { isTripwire } from "./tripwire-discovery.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { TEST_FILE as GRAPH_TEST_FILE } from "./ci/import-graph.mjs";
 import {
+  QUEUE_MAX_SHARDS,
   QUEUE_REUSE_CHECKS,
+  TESTED_SCOPE_STEP,
   TESTED_STEP,
   decide,
+  queueFull,
   isDocsOnly,
   isImageInput,
   queuePrNumber,
@@ -60,6 +63,8 @@ import {
   suitesPassed,
   summary,
   withSiblingPinReaders,
+  movedPins,
+  namesSibling,
   // @ts-expect-error — plain ESM script, no declarations
 } from "./ci-changes.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -82,14 +87,18 @@ const shardPlan = loadShardPlan();
 const everyTest = (graph.imports.files as string[]).filter((f) =>
   TEST_FILE.test(f)
 );
-// The production wrapper (ci-changes.mjs withPlan), not a copy of it.
-const tier = (files: string[]) =>
-  withPlan(selectTier(files, graph), {
+// The production wrappers (ci-changes.mjs queueFull and withPlan), not a
+// copy of them; a queue entry asks with `{ queue: true }` (tierOfCheckout).
+const tier = (files: string[], { queue = false } = {}) => {
+  const t = selectTier(files, graph);
+  return withPlan(queue ? queueFull(t) : t, {
     everyTest,
     suiteDirs: SUITES,
     plan: shardPlan,
     countByDir,
+    ...(queue ? { maxShards: QUEUE_MAX_SHARDS } : {}),
   });
+};
 const pr = (files: string[] | null, extra = {}) =>
   decide({
     event: "pull_request",
@@ -208,7 +217,7 @@ describe("ci-changes: every check runs unless a narrow match says otherwise", ()
       ).toBe(true);
   });
 
-  it("a merge-queue entry follows the same rule, in the light run and in the tier", () => {
+  it("a merge-queue entry follows the same rule, whether or not its PR's suites passed", () => {
     const q = (files: string[] | null, suitesPassed: boolean) =>
       decide({
         event: "merge_group",
@@ -907,8 +916,116 @@ describe("ci-changes: a sibling pin bump runs the tests that read the sibling", 
     const src = readFileSync(join(REPO, "scripts/ci-changes.mjs"), "utf8");
     const body = src.slice(src.indexOf("function tierOfCheckout("));
     expect(body.slice(0, body.indexOf("\n}\n"))).toMatch(
-      /selectTier\(\s*withSiblingPinReaders\(files, \{ root, codeFiles: g\.imports\.files \}\)/
+      /selectTier\(\s*withSiblingPinReaders\(files, \{\s*root,\s*codeFiles: g\.imports\.files,\s*sides,\s*\}\)/
     );
+  });
+
+  // The pins file before and after a bump of ONE sibling (the real file is
+  // the after side; the before side has that sibling's ref moved).
+  const realPins = readFileSync(join(REPO, "sibling-pins.json"), "utf8");
+  const bumped = (dir: string) => {
+    const m = JSON.parse(realPins);
+    for (const r of m.repos) if (r.dir === dir) r.ref = "f".repeat(40);
+    return JSON.stringify(m);
+  };
+  const bumpOf = (dir: string) =>
+    withSiblingPinReaders(["sibling-pins.json"], {
+      root: REPO,
+      codeFiles: graph.imports.files,
+      sides: (f: string) =>
+        f === "sibling-pins.json" ? [bumped(dir), realPins] : [null, null],
+    });
+  // An app-bases reader that names the sibling only as a path segment
+  // ("../../../../../synap-app/packages/…"): the quoted-name match of
+  // 12 Nov did not see it.
+  const APP_PATH_READER =
+    "packages/api/src/services/discover/space-brief.templates.test.ts";
+
+  it("a bump of ONE sibling selects its readers and not the other sibling's", () => {
+    const app = pr(bumpOf("synap-app"));
+    expect(app.scope).toBe("selected");
+    expect(tests(app)).toContain(APP_PATH_READER);
+    expect(tests(app)).not.toContain(CP_READERS[0]);
+    const cp = pr(bumpOf("synap-control-plane-api"));
+    expect(cp.scope).toBe("selected");
+    expect(tests(cp)).toEqual(expect.arrayContaining(CP_READERS));
+    expect(tests(cp)).not.toContain(APP_PATH_READER);
+  });
+
+  it("movedPins: changed, added and removed rows move; a side it cannot read stands for every pin", () => {
+    const pins = (rows: Array<[string, string, string]>) =>
+      JSON.stringify({
+        repos: rows.map(([dir, repo, ref]) => ({ dir, repo, ref })),
+      });
+    const CP: [string, string] = [
+      "synap-control-plane-api",
+      "Synap-core/control-plane-api",
+    ];
+    const APP: [string, string] = ["synap-app", "Synap-core/app-bases"];
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    expect(
+      movedPins(
+        [
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+          pins([
+            [...CP, a],
+            [...APP, b],
+          ]),
+        ],
+        REPO
+      )
+    ).toEqual(["synap-app"]);
+    expect(
+      movedPins(
+        [
+          pins([[...CP, a]]),
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+        ],
+        REPO
+      )
+    ).toEqual(["synap-app"]);
+    expect(
+      movedPins(
+        [
+          pins([
+            [...CP, a],
+            [...APP, a],
+          ]),
+          pins([[...CP, a]]),
+        ],
+        REPO
+      )
+    ).toEqual(["synap-app"]);
+    expect(movedPins([null, pins([[...APP, a]])], REPO)).toEqual(["synap-app"]);
+    const every = [
+      ...new Map(
+        JSON.parse(realPins).repos.map((r: { dir: string }) => [r.dir, 1])
+      ).keys(),
+    ];
+    expect(movedPins([null, null], REPO).sort()).toEqual(every.sort());
+    expect(movedPins(["{", pins([[...APP, a]])], REPO).sort()).toEqual(
+      every.sort()
+    );
+  });
+
+  it("namesSibling sees a quoted name and a path segment, not a longer name or a bare word", () => {
+    for (const t of [
+      'siblingCheckout("synap-app")',
+      'join(ROOT, "synap-app")',
+      '"../../../../../synap-app/packages/x.ts"',
+      "`${root}/synap-app/x`",
+      "'synap-app'",
+    ])
+      expect(namesSibling(t, "synap-app"), t).toBe(true);
+    for (const t of ['"synap-app-ids-reserved"', "synap-app", '"my-synap-app"'])
+      expect(namesSibling(t, "synap-app"), t).toBe(false);
   });
 
   it("without the pins file in the change, nothing is added", () => {
@@ -1077,17 +1194,16 @@ describe("ci-changes: the merge queue", () => {
       queue: { pr: 471, headSha: "bc328a622", suitesPassed, reuse },
     });
 
-  // The light queue run (#428; every tripwire since 2026-11-12, plan
-  // b5820982 §1): the PR's own Full suite and API e2e passed, so the entry
-  // re-checks the Release gate AND every tripwire on the combined tree; API
-  // e2e passes out loud ("Not affected", this reason).
-  it("the PR's own suites passed, main moved: the Release gate and EVERY tripwire, API e2e taken", () => {
-    // A change that reaches files beyond the tripwires: the entry still
-    // runs only the tripwires (the PR's run judged the rest).
+  // THE MERGE QUEUE (founder 2026-12-02, option A; header of ci-changes.mjs):
+  // every entry runs the Release gate and the FULL suite on the combined
+  // tree, planned by cost in up to QUEUE_MAX_SHARDS shards; API e2e is taken
+  // from the PR's run only when its Full suite and API e2e both passed.
+  it("the PR's own suites passed, main moved: the Release gate and the FULL suite, API e2e taken", () => {
+    // A change whose own tier is a selection: the entry still runs every
+    // test file (#1466 + #1460 broke main together on a file neither
+    // selection's run could see on the combined tree).
     const files = ["packages/types/src/x.ts"];
-    expect(
-      tier(files).tests.filter((f: string) => !isTripwire(f)).length
-    ).toBeGreaterThan(0);
+    expect(tier(files).scope).toBe("selected");
     const d = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
       files,
@@ -1096,32 +1212,61 @@ describe("ci-changes: the merge queue", () => {
     expect([d.gate, d.suites, d.scope, d.e2e, d.reuse, d.dependents]).toEqual([
       true,
       true,
-      "selected",
+      "full",
       false,
       undefined,
       false,
     ]);
-    // Exactly every tripwire of this checkout, planned like a PR selection.
-    expect(graph.tripwires.length).toBeGreaterThan(300);
-    expect(d.selection.tests).toEqual([...graph.tripwires].sort());
+    // Every test file of this checkout, planned like a PR's full tier.
+    expect(d.selection.full).toBe(true);
+    expect(d.selection.tests.length).toBeGreaterThan(2000);
+    expect(d.selection.tests).toEqual(expect.arrayContaining(allSuiteTests));
     expect(selectionProblems(d.selection, graph.tripwires)).toEqual([]);
+    // Wider than a PR's plan may go, never wider than the queue's cap.
+    expect(QUEUE_MAX_SHARDS).toBeGreaterThan(SELECTION_MAX_SHARDS);
+    expect(d.selection.shards).toBeGreaterThan(SELECTION_MAX_SHARDS);
+    expect(d.selection.shards).toBeLessThanOrEqual(QUEUE_MAX_SHARDS);
     expect(shardMatrix(d)).toEqual(
       Array.from({ length: d.selection.shards }, (_, i) => i + 1)
     );
-    expect(d.reason).toContain("#471's own Full suite and API e2e passed");
-    expect(d.reason).toContain(
-      `every tripwire (${graph.tripwires.length} test file(s)`
-    );
-    expect(d.reason).toContain("takes API e2e from that run");
+    expect(d.reason).toContain("the Release gate, and the full suite (");
+    expect(d.reason).toContain("on the combined tree it will land");
+    expect(d.reason).toContain("API e2e taken from #471's own run");
     const s = summary(d, files);
-    expect(s).toContain(
-      `| Full suite | runs: ${graph.tripwires.length} selected test file(s)`
-    );
+    expect(s).toContain("| Full suite | runs: everything (");
     expect(s).toContain("| API e2e | not affected |");
     expect(s).toContain("| Release gate | runs |");
   });
 
-  it("a light entry that changes only docs runs no suite; an unreadable graph runs the full suite", () => {
+  it("a queue entry's tier is the full suite whatever its change selected (queueFull)", () => {
+    const sel = selectTier(["packages/types/src/x.ts"], graph);
+    expect(sel.scope).toBe("selected");
+    const q = queueFull(sel);
+    expect([q.scope, q.committedPlan, q.tests]).toEqual(["full", false, []]);
+    expect(q.why.join()).toContain("merge-queue entry runs every test file");
+    // A tier already full keeps its own why and committed plan.
+    const root = selectTier(["pnpm-lock.yaml"], graph);
+    expect(root.scope).toBe("full");
+    expect(queueFull(root)).toBe(root);
+  });
+
+  it("a tier that answers a selection for a queue entry is not trusted: the committed full suite", () => {
+    const d = decide({
+      event: "merge_group",
+      headRef: "",
+      draft: false,
+      files: ["packages/types/src/x.ts"],
+      siblingTests: none,
+      // An old tier function that ignores `{ queue: true }`.
+      tier: (files: string[]) => tier(files),
+      queue: { pr: 471, headSha: "bc328a622", suitesPassed: true, reuse: null },
+    });
+    expect([d.suites, d.scope, d.selection]).toEqual([true, "full", null]);
+    expect(shardMatrix(d)).toEqual([1, 2, 3, 4]);
+    expect(d.reason).toContain('the tier answered "selected"');
+  });
+
+  it("a queue entry that changes only docs runs no suite; an unreadable graph runs the full suite", () => {
     const docs = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
       ["docs/DEVELOPER.md"],
@@ -1151,11 +1296,17 @@ describe("ci-changes: the merge queue", () => {
     expect(blind.reason).toContain("the dependency graph could not be read");
   });
 
-  it("same tree beats the light run: nothing re-runs, the tripwires included", () => {
-    // The PR's run judged every tripwire on this very tree: re-running them
+  it("same tree as a FULL-tier all-green PR run: nothing re-runs", () => {
+    // The PR's run judged every test file on this very tree: re-running them
     // re-asks the question it answered.
     const d = queued(
-      { runId: 1, testedCommit: "c", testedTree: T, queueTree: T },
+      {
+        runId: 1,
+        testedCommit: "c",
+        testedScope: "full",
+        testedTree: T,
+        queueTree: T,
+      },
       ["packages/types/src/x.ts"],
       true
     );
@@ -1167,11 +1318,48 @@ describe("ci-changes: the merge queue", () => {
       true,
       null,
     ]);
-    expect(d.reason).toContain("the tripwires included; nothing re-runs");
+    expect(d.reason).toContain("the full suite), where all 5 required checks");
+    // A docs-only PR's all-green run (no suite) vouches for its own tree too.
+    expect(
+      queued(
+        {
+          runId: 1,
+          testedCommit: "c",
+          testedScope: "none",
+          testedTree: T,
+          queueTree: T,
+        },
+        ["docs/DEVELOPER.md"],
+        true
+      ).reuse
+    ).toBe(true);
+  });
+
+  it("same tree as a SELECTED-tier run, or a run naming no tier: the full suite runs", () => {
+    // A selection never ran most test files on that tree (option A).
+    for (const testedScope of ["selected", undefined, "", "full "]) {
+      const d = queued(
+        {
+          runId: 1,
+          testedCommit: "c",
+          testedScope,
+          testedTree: T,
+          queueTree: T,
+        },
+        ["packages/types/src/x.ts"],
+        true
+      );
+      expect(d.reuse, String(testedScope)).not.toBe(true);
+      expect([d.gate, d.suites, d.scope], String(testedScope)).toEqual([
+        true,
+        true,
+        "full",
+      ]);
+    }
   });
 
   // RED AT BASE: what main's latest FINISHED push run named as new failures
-  // (the light entry's selection carries it; test-ratchet.mjs judges it).
+  // (every queue entry's selection carries it; test-ratchet.mjs judges it).
   describe("red at base: main's latest finished push run", () => {
     const FULL_SUITE_LOG = readFileSync(
       join(REPO, "scripts/ci/__fixtures__/red-main-40797830929/full-suite.txt"),
@@ -1367,6 +1555,7 @@ describe("ci-changes: the merge queue", () => {
     const d = queued({
       runId: 40776509345,
       testedCommit: "0a42579a9" + "0".repeat(31),
+      testedScope: "full",
       testedTree: T,
       queueTree: T,
     });
@@ -1381,23 +1570,26 @@ describe("ci-changes: the merge queue", () => {
     expect(d.reason).toContain("#471");
   });
 
-  it("main moved and the PR's own suites did not both pass: the Release gate and the FULL suite, on the combined tree", () => {
+  it("main moved and the PR's own suites did not both pass: the Release gate, the FULL suite and API e2e, on the combined tree", () => {
     const d = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
       ["apps/pod-admin/app/x.tsx"]
     );
     expect(d.reuse).not.toBe(true);
-    // Never a selection here: nothing vouches for one (review of #522).
     expect([d.gate, d.suites, d.scope, d.e2e]).toEqual([
       true,
       true,
       "full",
       true,
     ]);
-    expect(d.selection).toBeNull();
-    // ... on the merge queue's 4-shard plan, never a cost-sized one.
-    expect(shardMatrix(d)).toEqual([1, 2, 3, 4]);
-    expect(d.reason).toContain("on the tree it will land");
+    // Every test file, planned like any queue entry (no subset: #522's
+    // review ruled out a selection here, and this is none).
+    expect(d.selection.full).toBe(true);
+    expect(d.selection.tests).toEqual(expect.arrayContaining(allSuiteTests));
+    expect(d.reason).toContain("on the combined tree it will land");
+    expect(d.reason).toContain(
+      "API e2e runs: the PR's own Full suite and API e2e did not both pass"
+    );
   });
 
   it("a queue entry touching root config runs everything", () => {
@@ -1489,6 +1681,16 @@ describe("ci-changes: the merge queue", () => {
       ci.indexOf("\n  preflight:\n")
     );
     expect(changes).toContain("- name: Tested commit ${{ github.sha }}");
+    // ... and the tier it ran, which decides whether a queue entry reuses it.
+    expect(changes).toContain(
+      "- name: Tested scope ${{ steps.decide.outputs.scope }}"
+    );
+    expect(changes.indexOf("- name: Tested scope")).toBeGreaterThan(
+      changes.indexOf("id: decide")
+    );
+    for (const scope of ["full", "selected", "none"])
+      expect(TESTED_SCOPE_STEP.exec(`Tested scope ${scope}`)?.[1]).toBe(scope);
+    expect(TESTED_SCOPE_STEP.exec("Tested scope ")).toBeNull();
     expect(changes).toContain("reuse: ${{ steps.decide.outputs.reuse }}");
     expect(changes).toContain(
       "QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}"
@@ -1669,6 +1871,33 @@ describe("ci-changes: holds never read as passed", () => {
     ).toBe(true);
   });
 
+  it("control-plane-api parity looks at every pull request with code, nothing else", () => {
+    // Which files its tests read is derived in the job (scripts/ci/cp-parity.mjs).
+    expect(pr(["packages/api/src/x.ts"]).cpParity, "api source").toBe(true);
+    expect(
+      pr(["packages/api/src/x.ts"], { draft: true }).cpParity,
+      "a draft"
+    ).toBe(true);
+    expect(pr(null).cpParity, "unknown files").toBe(true);
+    expect(pr(["docs/DEVELOPER.md"]).cpParity, "docs only").toBe(false);
+    expect(
+      pr(["packages/api/src/x.ts"], { headRef: "negctl/x" }).cpParity,
+      "negctl"
+    ).toBe(false);
+    for (const event of ["push", "merge_group", "workflow_dispatch"])
+      expect(
+        decide({
+          event,
+          headRef: "",
+          draft: false,
+          files: ["packages/api/src/x.ts"],
+          siblingTests: none,
+          tier,
+        }).cpParity,
+        event
+      ).toBe(false);
+  });
+
   it("the decision reaches the job outputs and the run's summary (the script's own files)", () => {
     const run = (draft: string) => {
       const dir = mkdtempSync(join(tmpdir(), "ci-changes-"));
@@ -1812,10 +2041,18 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     // Every step after the pass does work: each one is gated.
     const after = j!.steps.slice(i + 1);
     expect(after.length, name).toBeGreaterThan(0);
-    for (const s of after)
-      expect(s, `${name}: ${s.split("\n")[0]}`).toMatch(
-        /\n\s+if: \$\{\{ .*env\.RUN_WORK == 'true'.* \}\}\n/
+    // "Dependent repos typecheck" has two halves: RUN_WORK (the typecheck)
+    // and CP_WORK (control-plane-api parity, scripts/ci/cp-parity.mjs); a
+    // step gated on CP_WORK alone must be one of the parity steps.
+    for (const s of after) {
+      const head = s.split("\n")[0];
+      const cpStep = /Control plane parity|control-plane-api/.test(head);
+      expect(s, `${name}: ${head}`).toMatch(
+        cpStep
+          ? /\n\s+if: \$\{\{ .*env\.CP_WORK == 'true'.* \}\}\n/
+          : /\n\s+if: \$\{\{ .*env\.RUN_WORK == 'true'.* \}\}\n/
       );
+    }
   });
 
   it("the shards and the judge read the same selection and shard count", () => {
@@ -1933,6 +2170,58 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(changes?.block).toContain(
       "dependents: ${{ steps.decide.outputs.dependents }}"
     );
+    expect(changes?.block).toContain(
+      "cp_parity: ${{ steps.decide.outputs.cp_parity }}"
+    );
+  });
+
+  it("the Dependent repos job runs control-plane-api's parity tests on a PR, head vs base", () => {
+    const job = jobs.find((j) => j.name === "Dependent repos typecheck")!;
+    expect(job.env).toContain(
+      "CP_WORK: ${{ github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.cp_parity != 'false') }}"
+    );
+    const step = (name: string) => {
+      const s = job.steps.find(
+        (x) => x.startsWith(`name: ${name}`) || x.startsWith(`name: "${name}`)
+      );
+      expect(s, name).toBeDefined();
+      return s!;
+    };
+    // The Companion parser hands a control-plane-api branch to its checkout.
+    expect(step("Companion refs")).toContain(
+      'synap-control-plane-api) echo "cp=$r"'
+    );
+    expect(step("Mint control-plane-api read token")).toMatch(
+      /repositories: control-plane-api\n\s+permission-contents: read/
+    );
+    expect(step("Checkout control-plane-api")).toContain(
+      "ref: ${{ steps.companions.outputs.cp }}"
+    );
+    expect(step("Control plane parity: which")).toContain(
+      "cp-parity.mjs affected --cp .cp-parity-checkout"
+    );
+    const runs = step("Control plane parity: run the tests");
+    expect(runs).toContain('--backend "$ROOT/backend-head"');
+    expect(runs).toContain('--backend "$ROOT/backend-base"');
+    // Nothing installs or runs unless a test reads what the PR changed.
+    for (const name of [
+      "Control plane parity: Node 20",
+      "Control plane parity: pnpm store path",
+      "Control plane parity: pnpm store cache",
+      "Control plane parity: run the tests",
+      "Control plane parity: Verdict",
+    ])
+      expect(step(name), name).toContain(
+        "steps.cp-affected.outputs.affected == 'true'"
+      );
+    const v = step("Control plane parity: Verdict");
+    expect(v).toContain("cp-parity.mjs verdict");
+    expect(v).not.toContain("continue-on-error");
+    // A red typecheck never hides it.
+    for (const s of job.steps.filter((x) =>
+      /Control plane parity|control-plane-api/.test(x.split("\n")[0])
+    ))
+      expect(s, s.split("\n")[0]).toContain("!cancelled()");
   });
 
   it("the Dependent repos job fails on what the change breaks, at a companion when named", () => {

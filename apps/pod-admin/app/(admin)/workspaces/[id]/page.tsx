@@ -3,16 +3,19 @@
 /**
  * Space detail page — /workspaces/[id]
  *
- * 4 tabs: Overview · Members · API Keys · Connections
- * Tab state encoded in ?tab=... URL param (see UrlTabs).
+ * Opens on the space's map (plan d6587451, wave 3: the `space-map` cell of
+ * the pod's renderer bundle, `SpaceMap`); `?layer=` focuses one layer.
+ * Then Overview · Members · API Keys · Connections · Governance.
+ * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
+ * the default (`SPACE_TABS`).
  */
 
 import { ArrowLeft } from "lucide-react";
 import { Suspense, type ReactNode } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../components/status-pill";
-import { UrlTabs } from "../../components/url-tabs";
+import { UrlTabs, type UrlTab } from "../../components/url-tabs";
 import { formatRelative } from "../../../../lib/format";
 import { navLabel } from "../../../../lib/console-nav";
 import { openIn } from "../../../../lib/open-in";
@@ -23,6 +26,11 @@ import { ApiKeysTab } from "./_lib/api-keys-tab";
 import { ConnectionsTab } from "./_lib/connections-tab";
 import { GovernanceTab } from "./_lib/governance-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { SpaceMap } from "../../../_lib/space-map/space-map";
+import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
+import { parseMapLayer } from "../../../_lib/space-map/layer";
+import { SPACE_TABS } from "./_lib/space-tabs";
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -104,6 +112,8 @@ export default function WorkspaceDetailPage() {
 function WorkspaceDetailInner() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const layer = parseMapLayer(useSearchParams().get("layer"));
+  const t = useT(SPACE_MAP_CATALOGS);
 
   const wsQuery = trpc.workspaces.adminGet.useQuery(
     { id },
@@ -114,6 +124,49 @@ function WorkspaceDetailInner() {
   const status = ws ? deriveStatus(ws) : null;
   const body = (loaded: ReactNode) =>
     loaded || (wsQuery.isLoading ? <TabSkeleton /> : null);
+  // Every tab, by key; `SPACE_TABS` orders them (the map first).
+  const tabsByKey: Record<(typeof SPACE_TABS)[number], UrlTab> = {
+    map: {
+      key: "map",
+      label: t("map.tab"),
+      content: body(
+        ws && (
+          <SpaceMap
+            anchor={{ kind: "workspace", id: ws.id }}
+            workspaceId={ws.id}
+            name={ws.name}
+            layer={layer}
+            door={<DesktopExit workspaceId={ws.id} />}
+          />
+        )
+      ),
+    },
+    overview: {
+      key: "overview",
+      label: "Overview",
+      content: body(ws && <OverviewTab ws={ws} />),
+    },
+    members: {
+      key: "members",
+      label: "Members",
+      content: body(ws && <MembersTab workspaceId={ws.id} />),
+    },
+    "api-keys": {
+      key: "api-keys",
+      label: "API keys",
+      content: body(ws && <ApiKeysTab workspaceId={ws.id} />),
+    },
+    connections: {
+      key: "connections",
+      label: "Connections",
+      content: body(ws && <ConnectionsTab workspaceId={ws.id} />),
+    },
+    governance: {
+      key: "governance",
+      label: "Governance",
+      content: body(ws && <GovernanceTab ws={ws} />),
+    },
+  };
 
   return (
     <PageShell>
@@ -190,33 +243,7 @@ function WorkspaceDetailInner() {
         <UrlTabs
           param="tab"
           ariaLabel="Space sections"
-          tabs={[
-            {
-              key: "overview",
-              label: "Overview",
-              content: body(ws && <OverviewTab ws={ws} />),
-            },
-            {
-              key: "members",
-              label: "Members",
-              content: body(ws && <MembersTab workspaceId={ws.id} />),
-            },
-            {
-              key: "api-keys",
-              label: "API keys",
-              content: body(ws && <ApiKeysTab workspaceId={ws.id} />),
-            },
-            {
-              key: "connections",
-              label: "Connections",
-              content: body(ws && <ConnectionsTab workspaceId={ws.id} />),
-            },
-            {
-              key: "governance",
-              label: "Governance",
-              content: body(ws && <GovernanceTab ws={ws} />),
-            },
-          ]}
+          tabs={SPACE_TABS.map((key) => tabsByKey[key])}
         />
       )}
     </PageShell>

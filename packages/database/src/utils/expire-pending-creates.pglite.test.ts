@@ -113,10 +113,15 @@ describe("expirePendingCreatesOfLandedRecord", () => {
     const c = await row(copy);
     expect(c.status).toBe("expired");
     expect(c.data).toMatchObject({
-      expiredBy: "record_landed",
-      supersededByEntityId: "entity-landed",
       ended: { reason: "record_landed", landedEntityId: "entity-landed" },
     });
+    // The legacy end keys are no longer written: `data.ended` is the one stamp.
+    for (const key of [
+      "expiredBy",
+      "supersededByEntityId",
+      "supersededByProposalId",
+    ])
+      expect(c.data).not.toHaveProperty(key);
     // The record itself is kept: approving it later is still traceable.
     expect((c.data.data as { title: string }).title).toBe(
       "Synap messaging: the data layer"
@@ -155,9 +160,9 @@ describe("expirePendingCreatesOfLandedRecord", () => {
     const f = await row(failed);
     expect(f.status).toBe("expired");
     expect(f.data).toMatchObject({
-      expiredBy: "record_landed",
-      supersededByEntityId: "entity-3",
+      ended: { reason: "record_landed", landedEntityId: "entity-3" },
     });
+    expect(f.data).not.toHaveProperty("expiredBy");
     expect((await row(withdrawn)).status).toBe("withdrawn");
     expect((await row(approved)).status).toBe("approved");
   });
@@ -177,8 +182,8 @@ describe("expirePendingCreatesOfLandedRecord", () => {
     );
     expect(expired).toEqual([sibling]);
     expect((await row(approved)).status).toBe("pending");
-    expect((await row(sibling)).data).toMatchObject({
-      supersededByProposalId: approved,
-    });
+    expect((await row(sibling)).data).not.toHaveProperty(
+      "supersededByProposalId"
+    );
   });
 });

@@ -157,6 +157,7 @@ export async function classifyPendingProposals(
         snoozedUntil: snoozedUntilOf.get(row.id) ?? null,
         blocksOpenPr: sessionId !== null && blocking.has(sessionId),
         held: cannotApplyYet({ status: row.status, data: row.data }, now)?.held,
+        proposalType: row.proposalType,
       },
       now
     );

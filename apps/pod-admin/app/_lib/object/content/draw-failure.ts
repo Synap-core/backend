@@ -10,9 +10,12 @@
  *   modules   `renderers.hostModules` failed or answered no usable set
  *   start     the frame never said it mounted, after its one retry
  *   stopped   the frame said it failed (`synap:error`), with its message
+ *   context   what a frame that draws a space or a project is about
+ *             (`surfaces.context`) could not be read, so it was not run
  */
 
-export type DrawStep = "resolve" | "cell" | "modules" | "start" | "stopped";
+export type DrawStep =
+  "resolve" | "cell" | "modules" | "start" | "stopped" | "context";
 
 export interface DrawFailure {
   step: DrawStep;
