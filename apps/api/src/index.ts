@@ -111,6 +111,12 @@ import { cachedAuthHealth } from "./status/pod-auth-status.js";
 import { summarizeMigrationLedger } from "./status/migration-ledger.js";
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { db as podDb, registerPersonLookup } from "@synap/database";
+
+// Lets every access floor name a person's membership holder as a literal once
+// read, instead of a subquery Postgres plans on every statement
+// (`membershipHolderIds`, owner-person.ts).
+registerPersonLookup(podDb);
 
 // Which part of the backend this process runs (SYNAP_PROCESS_ROLE: all · api
 // · worker, plan P6; @synap/events process-role.ts). Read once, here: an
