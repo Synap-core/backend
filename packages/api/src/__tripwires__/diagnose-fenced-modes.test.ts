@@ -69,9 +69,10 @@ describe("diagnose fenced modes", () => {
   });
   it("both doors call only diagnoseRouter of the diagnose service", () => {
     const rest = stripComments(
-      read("../routers/hub-protocol/rest/diagnose.ts")
+      read("../routers/hub-protocol/rest/diagnose.ts"),
+      "ts"
     );
-    const mcp = stripComments(read("../routers/mcp/handlers/read.ts"));
+    const mcp = stripComments(read("../routers/mcp/handlers/read.ts"), "ts");
     const importsOf = (src: string) =>
       [...src.matchAll(/services\/diagnose\/([\w./-]+)/g)].map((m) => m[1]);
     expect(importsOf(rest)).toEqual(["index.js"]);
