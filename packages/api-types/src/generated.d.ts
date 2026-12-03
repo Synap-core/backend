@@ -7491,6 +7491,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "attention.needsYou": readonly [
 		"profileSlug",
+		"profileSlugs",
 		"trackId",
 		"limit"
 	];
@@ -7524,6 +7525,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "flow.of": readonly [
 		"profileSlug",
+		"profileSlugs",
 		"trackId",
 		"windowDays",
 		"firstN",
@@ -7564,7 +7566,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"count"
 	];
 	readonly "playbook.process": readonly [
-		"playbookId"
+		"playbookId",
+		"playbookIds"
 	];
 	readonly "playbook.scorecard": readonly [
 		"playbookId"

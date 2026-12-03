@@ -1,6 +1,8 @@
 /**
- * The words around the space map on pod admin's space and project pages
- * (`@synap-core/types/i18n` catalogs): English is the source and the type.
+ * The words around the space map on pod admin's space and project pages,
+ * the space page's own chrome (`space.*`), and a member's map on `/open`
+ * (`open.map.*`) (`@synap-core/types/i18n` catalogs): English is the source
+ * and the type.
  * DRAFT French ("vous"), awaiting the founder's review. The map's own words
  * are the cell's (`cell:synap-renderers:space-map`), never these.
  */
@@ -20,6 +22,28 @@ export const en = {
   "project.notFoundHint": "It may have been deleted, or the link is stale.",
   "project.loadFailed": "This project couldn’t be loaded.",
   "project.openInApp": "Open in app",
+  // The space page (/workspaces/<id>). `space.back` names the console's
+  // Spaces page (`navLabel("spaces")`, English until the nav has a catalog).
+  "space.back": "Spaces",
+  "space.tabs.label": "Space sections",
+  "space.tab.overview": "Overview",
+  "space.tab.members": "Members",
+  "space.tab.apiKeys": "API keys",
+  "space.tab.connections": "Connections",
+  "space.tab.governance": "Governance",
+  // The page's own mark (archived, or updated in the last 7 days, or not):
+  // not the pod's space status, so not the status vocabulary's words.
+  "space.mark.archived": "Archived",
+  "space.mark.active": "Active",
+  "space.mark.idle": "Idle",
+  "space.updated": "updated {when}",
+  "space.openInApp": "Open in app",
+  "space.notFound": "This space couldn’t be found.",
+  "space.notFoundHint": "It may have been deleted, or the link is stale.",
+  "space.loadFailed": "This space couldn’t be loaded.",
+  // A member's map on /open (decision 2fc8b713): the name read failed.
+  "open.map.loadFailed":
+    "{kind, select, project {This project couldn’t be loaded.} other {This space couldn’t be loaded.}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -35,6 +59,24 @@ export const fr: Catalog<typeof en> = {
     "Il a peut-être été supprimé, ou le lien n’est plus valable.",
   "project.loadFailed": "Ce projet n’a pas pu être chargé.",
   "project.openInApp": "Ouvrir dans l’app",
+  "space.back": "Espaces",
+  "space.tabs.label": "Sections de l’espace",
+  "space.tab.overview": "Vue d’ensemble",
+  "space.tab.members": "Membres",
+  "space.tab.apiKeys": "Clés d’API",
+  "space.tab.connections": "Connexions",
+  "space.tab.governance": "Gouvernance",
+  "space.mark.archived": "Archivé",
+  "space.mark.active": "Actif",
+  "space.mark.idle": "Inactif",
+  "space.updated": "mis à jour {when}",
+  "space.openInApp": "Ouvrir dans l’app",
+  "space.notFound": "Cet espace est introuvable.",
+  "space.notFoundHint":
+    "Il a peut-être été supprimé, ou le lien n’est plus valable.",
+  "space.loadFailed": "Cet espace n’a pas pu être chargé.",
+  "open.map.loadFailed":
+    "{kind, select, project {Ce projet n’a pas pu être chargé.} other {Cet espace n’a pas pu être chargé.}}",
 };
 
 export const SPACE_MAP_CATALOGS = { en, fr };

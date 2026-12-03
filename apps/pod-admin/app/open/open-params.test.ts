@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   openDocumentTitle,
@@ -107,7 +109,7 @@ describe("openRedirect", () => {
     );
   });
 
-  it("leaves a member on the bounce card (the space page is pod-admin only)", () => {
+  it("leaves a member on /open, where the space's map is drawn (the space page is pod-admin only)", () => {
     expect(openRedirect(parseOpenParams("workspace", UUID), false)).toBeNull();
   });
 
@@ -137,7 +139,7 @@ describe("openRedirect", () => {
     );
   });
 
-  it("leaves a member on the bounce card (the project page is pod-admin only)", () => {
+  it("leaves a member on /open, where the project's map is drawn (the project page is pod-admin only)", () => {
     expect(openRedirect(parseOpenParams("project", UUID), false)).toBeNull();
   });
 
@@ -154,6 +156,37 @@ describe("openRedirect", () => {
     for (const type of ["entity", "cell", "widget", "session"]) {
       expect(openRedirect(parseOpenParams(type, UUID), true)).toBeNull();
     }
+  });
+});
+
+describe("a member's space or project link draws the map on /open (decision 2fc8b713)", () => {
+  const source = (path: string) =>
+    readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+
+  it("the bounce case tries the map before the card", () => {
+    const surface = source("./[type]/[id]/OpenSurface.tsx");
+    const bounce = surface.slice(surface.indexOf('case "bounce":'));
+    expect(bounce.indexOf("if (opensOnMap(parsed))")).toBeGreaterThan(-1);
+    expect(bounce.indexOf("<MapView")).toBeGreaterThan(-1);
+    expect(bounce.indexOf("<MapView")).toBeLessThan(
+      bounce.indexOf("<BounceView")
+    );
+  });
+
+  it("the link's ?layer= reaches the map", () => {
+    expect(source("./[type]/[id]/page.tsx")).toContain("layer={focus}");
+    expect(source("./[type]/[id]/OpenSurface.tsx")).toMatch(
+      /<MapView[^>]*layer=\{layer\}/
+    );
+    expect(source("./_views/map-view.tsx")).toContain("layer={layer}");
+  });
+
+  it("the map view draws the space map from mapOpenTarget, else the card", () => {
+    const view = source("./_views/map-view.tsx");
+    expect(view).toContain("mapOpenTarget(type, id, resolved.data)");
+    expect(view).toMatch(/<SpaceMap\s+anchor=\{target\.anchor\}/);
+    expect(view).toContain("workspaceId={target.workspaceId}");
+    expect(view).toContain("<BounceView");
   });
 });
 

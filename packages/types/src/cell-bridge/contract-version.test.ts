@@ -8,10 +8,13 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   CELL_BRIDGE_CONTRACT_VERSION,
+  CELL_BRIDGE_LIST_PARAMS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
   FRAME_CONTEXT_RESULT_TYPE,
+  FRAME_OPEN_KINDS,
   FRAME_CONTEXT_TYPE,
   FRAME_ROOM_MESSAGE_TYPES,
   FRAME_ROOM_PROTOCOL_VERSION,
@@ -23,7 +26,9 @@ import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
  * sha256 of the contract's shape at each version (only the current one is
  * checked). Up to 2 the shape was the op tables alone; from 3 it is the op
  * tables, the context's fields and the context messages; from 6 also the
- * live ops, the room messages and their version, and the kit layer name.
+ * live ops, the room messages and their version, and the kit layer name;
+ * from 8 also the ops read across a project's spaces, the list params and
+ * the kinds a frame may open.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -32,6 +37,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   5: "ef43a8dca667fcd23c16fd46ad6ac55387be49a94d9e80cea9388e83076d0332",
   6: "3e303991451ec4f9c24072968a1ab6c8edfa308078cc12256aa17ec3d5025454",
   7: "78caea9c4841c495824574a924f236a78d8665d4134a779639121cf6bcc7f7c7",
+  8: "fadd33b7210fbd1d313a9a37b533caf4444da02bc22ada460ace89c8258129ff",
 };
 
 describe("the frame contract's version", () => {
@@ -46,6 +52,9 @@ describe("the frame contract's version", () => {
           live: CELL_BRIDGE_LIVE_OPS,
           room: [FRAME_ROOM_PROTOCOL_VERSION, ...FRAME_ROOM_MESSAGE_TYPES],
           kitLayer: RENDERER_BUNDLE_KIT_LAYER.source,
+          projectSpaceOps: [...CELL_BRIDGE_PROJECT_SPACE_OPS].sort(),
+          listParams: [...CELL_BRIDGE_LIST_PARAMS].sort(),
+          openKinds: FRAME_OPEN_KINDS,
         })
       )
       .digest("hex");

@@ -149,11 +149,11 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
 /**
  * Where `/open/:type/:id` goes instead of drawing a card, or `null` to draw
  * it. A proposal has its review page; a space, a project and an agent have
- * their console page, which only a pod admin may open (a member keeps the
- * card `/open` draws: the bounce card for a space or a project, the agent's
- * receiver page). A space's and a project's page open on their map (plan
- * d6587451): the link's `?layer=` focus goes along (`layer`, already
- * checked by `parseMapLayer`).
+ * their console page, which only a pod admin may open (a member stays on
+ * `/open`: a space's or a project's map drawn there, decision 2fc8b713,
+ * `opensOnMap`; the agent's receiver page). A space's and a project's page
+ * open on their map (plan d6587451): the link's `?layer=` focus goes along
+ * (`layer`, already checked by `parseMapLayer`).
  */
 export function openRedirect(
   parsed: ParsedOpen,
