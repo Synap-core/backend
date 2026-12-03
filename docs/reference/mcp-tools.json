@@ -11536,7 +11536,7 @@
           "name": "brief",
           "type": "object",
           "required": true,
-          "description": "Fields to change: purpose, framing (persona), goal, doneWhen (strings); openingQuestions (string[]); expertise {starters,blindSpots,bar}; collect [{profileSlug,what,cardinality?,keyFields?,min?}]; anchors [{profileSlug,role:root|context,entityId?,limit?}]; fetch [{profileSlug?,query?,note?}]. null removes a field."
+          "description": "Fields to change: purpose, framing (persona), goal, doneWhen (strings); openingQuestions (string[]); expertise {starters,blindSpots,bar}; collect [{profileSlug,what,cardinality?,keyFields?,min?}]; anchors [{profileSlug,role:root|context,entityId?,limit?}]; fetch [{profileSlug?,query?,note?}]; intents [{phrase,locale?}] (the requests this space takes, at most 8 of 80 chars: find routes on them). null removes a field."
         },
         {
           "name": "reasoning",
@@ -11557,7 +11557,7 @@
           "workspaceId": { "type": "string", "description": "Workspace UUID" },
           "brief": {
             "type": "object",
-            "description": "Fields to change: purpose, framing (persona), goal, doneWhen (strings); openingQuestions (string[]); expertise {starters,blindSpots,bar}; collect [{profileSlug,what,cardinality?,keyFields?,min?}]; anchors [{profileSlug,role:root|context,entityId?,limit?}]; fetch [{profileSlug?,query?,note?}]. null removes a field."
+            "description": "Fields to change: purpose, framing (persona), goal, doneWhen (strings); openingQuestions (string[]); expertise {starters,blindSpots,bar}; collect [{profileSlug,what,cardinality?,keyFields?,min?}]; anchors [{profileSlug,role:root|context,entityId?,limit?}]; fetch [{profileSlug?,query?,note?}]; intents [{phrase,locale?}] (the requests this space takes, at most 8 of 80 chars: find routes on them). null removes a field."
           },
           "reasoning": {
             "type": "string",

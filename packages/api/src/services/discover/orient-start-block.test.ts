@@ -123,6 +123,7 @@ const contractWithStatus = (status: string) =>
       persona: null,
       rules: [],
       skills: [],
+      intents: [],
       primaryOutput: "post",
       produces: ["post"],
       helpers: [],

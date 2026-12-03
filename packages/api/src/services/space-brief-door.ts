@@ -34,6 +34,8 @@ import {
 } from "@synap/database";
 import {
   SPACE_BRIEF_TEMPLATE_FIELDS,
+  SPACE_INTENT_COUNT_CAP,
+  SPACE_INTENT_PHRASE_CAP,
   applySpaceBriefPatch,
   diffSpaceBrief,
   normalizeSpaceBrief,
@@ -44,6 +46,19 @@ import { checkPermissionOrPropose } from "../utils/permission-check.js";
 
 const text = z.string().trim().min(1).max(2000);
 const texts = z.array(text).max(20);
+
+/**
+ * One declared request: a short phrase with an optional BCP 47 locale. The
+ * caps are the leaf's (`@synap-core/types/space-brief`): the door refuses an
+ * over-long phrase instead of clipping it silently.
+ */
+const intentSchema = z.object({
+  phrase: z.string().trim().min(1).max(SPACE_INTENT_PHRASE_CAP),
+  locale: z
+    .string()
+    .regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/, "a language code: en, fr")
+    .optional(),
+});
 
 /** The wire shape of a brief patch — mirrors `SpaceBriefPatch`. */
 export const spaceBriefPatchSchema = z
@@ -95,6 +110,7 @@ export const spaceBriefPatchSchema = z
       )
       .max(20)
       .nullable(),
+    intents: z.array(intentSchema).max(SPACE_INTENT_COUNT_CAP).nullable(),
   })
   .partial()
   .strict();

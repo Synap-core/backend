@@ -4082,6 +4082,7 @@ export const SPACE_BRIEF_FIELD_LABELS: Readonly<
   rules: "Rules",
   skills: "Skills",
   fetch: "Where to look",
+  intents: "Requests it takes",
 };
 
 /** The label for a brief field; an unknown key humanizes rather than leaks. */

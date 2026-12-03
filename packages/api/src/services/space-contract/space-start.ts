@@ -45,6 +45,7 @@ export const START_CAPS = {
   rules: 8,
   skills: 6,
   sides: 5,
+  intents: 6,
   /** Chars of the skill body; over it, whole optional lines are shed. */
   skillChars: 3_000,
 } as const;
@@ -90,6 +91,11 @@ export interface SpaceStart {
   /** Skills the space declares always on (the generated one is separate). */
   skills: ContractField<{
     items: Array<{ slug: string; when?: string }>;
+    total: number;
+  }>;
+  /** The requests the space says it takes (the owner's words; `find` routes on them). */
+  intents: ContractField<{
+    items: Array<{ phrase: string; locale?: string }>;
     total: number;
   }>;
   sideSpaces: ContractField<{
@@ -300,6 +306,20 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
               });
         })();
 
+  // ── the requests the space takes ──
+  const intents: SpaceStart["intents"] =
+    contract.intents.status !== "derived"
+      ? (contract.intents as ContractField<never>)
+      : derived(["space brief"], {
+          items: contract.intents.value
+            .slice(0, START_CAPS.intents)
+            .map((i) => ({
+              phrase: oneLine(i.phrase, 80),
+              ...(i.locale ? { locale: ident(i.locale, 12) } : {}),
+            })),
+          total: contract.intents.value.length,
+        });
+
   // ── side spaces and why ──
   const sideSpaces: SpaceStart["sideSpaces"] =
     contract.sideSpaces.status !== "derived"
@@ -346,6 +366,7 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
     waitsOnPerson: waits,
     rules,
     skills,
+    intents,
     sideSpaces,
     howWeWork: {
       slug: HOW_WE_WORK_SLUG,
@@ -479,6 +500,20 @@ function skillLines(
         ? state(sk, "**Always-on skills**")
         : null,
     4
+  );
+
+  const it = start.intents;
+  add(
+    it.status === "derived"
+      ? `**Requests this space takes:** ${it.value.items
+          .map((x) => quoted(x.phrase))
+          .join(
+            "; "
+          )}${it.value.total > it.value.items.length ? `; …${it.value.total - it.value.items.length} more` : ""}`
+      : it.status === "unavailable"
+        ? state(it, "**Requests this space takes**")
+        : null,
+    6
   );
 
   const sd = start.sideSpaces;

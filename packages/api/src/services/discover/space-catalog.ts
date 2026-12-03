@@ -30,7 +30,10 @@ import {
   isNull,
 } from "@synap/database";
 import { getUserMemberWorkspaceIds } from "../../routers/hub-protocol/rest/_shared.js";
-import { readSpaceBrief } from "@synap-core/types/space-brief";
+import {
+  readSpaceBrief,
+  type SpaceBriefIntent,
+} from "@synap-core/types/space-brief";
 import { spacePurposeLine } from "./space-brief.js";
 import { loadEntityUsage } from "./usage-aggregate.js";
 
@@ -42,6 +45,11 @@ export interface SpaceCandidate {
   name: string;
   purpose?: string;
   persona?: string;
+  /**
+   * The requests the space DECLARES it takes (`brief.intents`, already capped
+   * by THE reader). `find` ranks on them (`space-intents.ts`). Absent = none.
+   */
+  intents?: SpaceBriefIntent[];
   /** Collect slugs (template order) then owned kind slugs, deduped. */
   kinds: string[];
 }
@@ -73,6 +81,7 @@ export function toSpaceCandidate(
     name: row.name,
     ...(purpose ? { purpose } : {}),
     ...(persona ? { persona } : {}),
+    ...(brief?.intents ? { intents: brief.intents } : {}),
     kinds: [...new Set([...collect, ...ownedKinds])],
   };
 }

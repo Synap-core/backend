@@ -103,6 +103,7 @@ export function spaceContractSources(
           mode: s.mode,
           ...(s.when ? { when: s.when } : {}),
         })),
+        intents: brief.intents ?? [],
         primaryOutput: intent?.primary ?? null,
         produces: intent?.produces ?? [],
         helpers: intent?.helpers ?? [],
