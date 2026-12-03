@@ -66,7 +66,7 @@ export async function readSpaceContractShared(
           () =>
             reject(
               new Error(
-                `the space contract took longer than ${opts.timeoutMs} ms to derive`
+                `the space contract could not be read yet (it took longer than ${opts.timeoutMs} ms): retry`
               )
             ),
           opts.timeoutMs

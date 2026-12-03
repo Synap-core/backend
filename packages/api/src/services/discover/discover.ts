@@ -100,7 +100,7 @@ import { clip } from "../../utils/section-excerpt.js";
 const logger = createLogger({ module: "discover" });
 
 /** Orient waits this long for the contract; then `start` says it took too long. */
-const CONTRACT_ORIENT_TIMEOUT_MS = 4_000;
+const CONTRACT_ORIENT_TIMEOUT_MS = 2_500;
 
 export type DiscoverDetail = "light" | "full";
 

@@ -183,7 +183,10 @@ describe("orient: the start block", () => {
     // `contract` is the full orient's; `start` first after startHere.
     expect(out.contract).toBeUndefined();
     expect(Object.keys(out).slice(0, 2)).toEqual(["startHere", "start"]);
-    expect(shared.read.mock.calls[0]![2]).toMatchObject({ fresh: false });
+    expect(shared.read.mock.calls[0]![2]).toMatchObject({
+      fresh: false,
+      timeoutMs: 2_500,
+    });
   });
 
   it("a full orient carries both, from ONE fresh read", async () => {
