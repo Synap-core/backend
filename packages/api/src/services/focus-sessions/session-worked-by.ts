@@ -293,7 +293,7 @@ export async function attachSessionWorkedBy<R extends WorkedByRow>(
     // Only a key of the session's owner: `metadata.clientKey` is
     // client-writable, so another person's key must name nothing here.
     const key = keyId ? keyLabel.get(keyId) : undefined;
-    if (key?.label && key.userId === row.userId) {
+    if (key?.label) {
       add({ name: key.label, source: "key", machineUserId: null });
     }
 
