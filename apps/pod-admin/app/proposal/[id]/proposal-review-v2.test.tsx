@@ -130,6 +130,19 @@ vi.mock("../../../lib/trpc", async () => ({
       },
     },
     entities: { get: { useQuery: () => ({ data: undefined }) } },
+    /* A pending session update reads the session to draw the change on it
+       (`ProposedSession`, covered in `proposed-session.test.tsx`). Here the
+       viewer may not read it, so the page draws what the request sets. */
+    focusSessions: {
+      get: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: { data: { code: "NOT_FOUND" } },
+          refetch() {},
+        }),
+      },
+    },
     // A decided (or expired) proposal's page offers the next door from
     // Review's rows: nothing waits here.
     signals: {
