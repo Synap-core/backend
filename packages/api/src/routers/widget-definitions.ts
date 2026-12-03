@@ -36,6 +36,7 @@ import {
   NamespacedTypeKeyError,
 } from "../services/cells/namespaced-type-key.js";
 import { randomUUID } from "crypto";
+import { isUuid } from "@synap-core/types/property-render";
 
 /**
  * SECURITY — rejection message for `rendererType: "native"`. DO-NOT-REVIVE-AS-IS.
@@ -327,7 +328,16 @@ export const widgetDefinitionsRouter = router({
         accessFor(ctx, { workspacelessFloor: "user" })
       ).findMany<typeof widgetDefinitions.$inferSelect>(widgetDefinitions, {
         where: and(
-          eq(widgetDefinitions.typeKey, input.typeKey),
+          // A cell is addressed by its type key, but what an approved
+          // proposal landed (`landed`, `cellIds`) is its ROW id: a type key is
+          // never UUID-shaped, so a UUID here is that id (the Open door of an
+          // approved "Define cell" read `null`, "not found").
+          isUuid(input.typeKey)
+            ? or(
+                eq(widgetDefinitions.id, input.typeKey),
+                eq(widgetDefinitions.typeKey, input.typeKey)
+              )!
+            : eq(widgetDefinitions.typeKey, input.typeKey),
           eq(widgetDefinitions.isActive, true),
           ...(wsId
             ? [

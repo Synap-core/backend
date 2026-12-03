@@ -26,6 +26,7 @@ import {
 } from "./session-update.js";
 import { captureView, type CaptureView } from "./capture.js";
 import { dutyRequestView, type DutyRequestView } from "./duty.js";
+import { outboundFlowView, type OutboundFlow } from "./outbound.js";
 import { PROPOSAL_READINGS, readingKeyOf } from "./registry.js";
 
 export {
@@ -58,6 +59,25 @@ export {
 } from "./session-update.js";
 export { dutyRequestView, type DutyRequestView } from "./duty.js";
 export {
+  OUTBOUND_TYPES,
+  outboundFlowView,
+  outboundTypeOf,
+  reviewOutbound,
+  type OutboundFlow,
+  type OutboundRef,
+  type OutboundRow,
+  type OutboundType,
+  type ProposalOutbound,
+} from "./outbound.js";
+export {
+  FAILURE_HANDLING_ACTIONS,
+  failureHandlingAction,
+  failureHandlingView,
+  type FailureHandlingAction,
+  type FailureHandlingRow,
+  type FailureHandlingView,
+} from "./failure.js";
+export {
   CAPTURE_GRAPH_SOURCE,
   captureTitle,
   captureView,
@@ -72,6 +92,7 @@ export type ProposalReadingBody =
   | { kind: "sessionUpdate"; update: SessionUpdateView }
   | { kind: "capture"; capture: CaptureView }
   | { kind: "duty"; duty: DutyRequestView }
+  | { kind: "outbound"; flow: OutboundFlow }
   | { kind: "generic" };
 
 export interface ProposalReading {
@@ -142,6 +163,10 @@ function bodyOf(
     case "duty": {
       const duty = dutyRequestView(payload);
       return duty ? { kind: "duty", duty } : { kind: "generic" };
+    }
+    case "outbound": {
+      const flow = outboundFlowView(row, payload);
+      return flow ? { kind: "outbound", flow } : { kind: "generic" };
     }
     default:
       return { kind: "generic" };

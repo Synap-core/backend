@@ -18,8 +18,10 @@
  *     reader meets each grade once.
  *   • Proposed changes — the pending proposals filed in this session
  *     (`proposals.list({ sessionId, status: "pending" })`), each a door to its
- *     review at `/proposal/<id>`. Never approved from the row: the review page
- *     is where a twin or a removal is shown before anyone decides.
+ *     review at `/proposal/<id>`. Never approved from a row: the review page
+ *     is where a twin or a removal is shown before anyone decides. The one
+ *     exception is the section's "Approve all N" (founder, 3 Dec 2026), which
+ *     asks to confirm first.
  *
  * Both are OMITTED when nothing waits; a read that failed says so, with a
  * retry, and is never drawn as "nothing waits". A poll that fails after a
@@ -28,6 +30,7 @@
  */
 
 import { useState } from "react";
+import { PROPOSAL_BATCH_MAX } from "@synap-core/types/proposals";
 import { Button, Input, addToast } from "@heroui/react";
 import { Check, X } from "lucide-react";
 import { ASK_COPY, classifyAskRefusal } from "@synap-core/types/ask";
@@ -71,6 +74,12 @@ import { objectPage } from "../content/markdown-model";
 import { kindIcon, kindLabel } from "../kind-icon";
 import { OpenInAppLink } from "../open-in-app-link";
 import { useReauthOnUnauthorized } from "../use-reauth";
+import { useBatchApproveProposals } from "../../presence/use-approve";
+import {
+  batchApproveReceipt,
+  batchFailureReceipt,
+} from "../../receipt/decision-receipt";
+import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { RequestRowLines } from "../../request/request-row-lines";
 import { reviewRowView } from "../../../(admin)/review/_lib/review-row-view";
 
@@ -428,6 +437,7 @@ export function ProposedChangesSection({
     { sessionId, status: "pending", limit: PROPOSALS_LIMIT },
     { staleTime: 15_000, retry: false }
   );
+  const utils = trpc.useUtils();
   const [all, setAll] = useState(false);
   useReauthOnUnauthorized(list.error);
 
@@ -455,6 +465,16 @@ export function ProposedChangesSection({
       variant="flat"
       title="Proposed changes"
       hint={`${items.length}${more} waiting for review`}
+      actions={
+        <ApproveAllButton
+          ids={items.map((p) => p.id)}
+          onDone={() => {
+            void list.refetch();
+            void utils.proposals.invalidate();
+            void utils.signals.invalidate();
+          }}
+        />
+      }
     >
       {failure}
       <ul className="flex flex-col">
@@ -514,5 +534,89 @@ export function ProposedChangesSection({
         </button>
       )}
     </SectionCard>
+  );
+}
+
+/**
+ * Approve every change listed in one go, through the SAME door Review's batch
+ * approve uses (`useBatchApproveProposals`: proof of presence per sensitive
+ * item, items the pod refuses fail alone). A mass decision with no Undo, so
+ * the first press only asks "Approve N?"; the second sends it. The receipt
+ * counts what the pod answered, never the click.
+ */
+function ApproveAllButton({
+  ids,
+  onDone,
+}: {
+  ids: readonly string[];
+  onDone: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const batch = useBatchApproveProposals({
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      showReceipt(batchFailureReceipt("approve", err));
+    },
+  });
+
+  async function approveAll() {
+    let approved = 0;
+    let failed = 0;
+    // The pod takes at most PROPOSAL_BATCH_MAX per call.
+    for (let i = 0; i < ids.length; i += PROPOSAL_BATCH_MAX) {
+      const chunk = ids.slice(i, i + PROPOSAL_BATCH_MAX);
+      try {
+        const res = await batch.mutateAsync({ proposalIds: chunk });
+        const ok = new Set(
+          res.results.filter((r) => r.success).map((r) => r.proposalId)
+        );
+        approved += chunk.filter((id) => ok.has(id)).length;
+        failed += chunk.filter((id) => !ok.has(id)).length;
+      } catch {
+        failed += chunk.length; // `onError` said why.
+      }
+    }
+    setConfirming(false);
+    if (approved > 0 || failed === 0) {
+      showReceipt(batchApproveReceipt({ approved, failed }));
+    }
+    onDone();
+  }
+
+  if (!confirming) {
+    return (
+      <Button
+        size="sm"
+        radius="md"
+        variant="flat"
+        startContent={<Check className="h-4 w-4" />}
+        isDisabled={batch.isPending}
+        onPress={() => setConfirming(true)}
+      >
+        Approve all {ids.length}
+      </Button>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        size="sm"
+        radius="md"
+        color="primary"
+        isLoading={batch.isPending}
+        onPress={() => void approveAll()}
+      >
+        Approve {ids.length} changes
+      </Button>
+      <Button
+        size="sm"
+        radius="md"
+        variant="light"
+        isDisabled={batch.isPending}
+        onPress={() => setConfirming(false)}
+      >
+        Cancel
+      </Button>
+    </div>
   );
 }

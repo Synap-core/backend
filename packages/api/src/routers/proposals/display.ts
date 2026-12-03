@@ -82,6 +82,7 @@ import {
 } from "../../services/proposals/part-reach.js";
 import { readEnableTurnsOn } from "../../services/proposals/enable-turns-on.js";
 import { readToolRuns } from "../../services/proposals/tool-run.js";
+import { readOutbound } from "../../services/proposals/outbound.js";
 import {
   redactRevisionHistory,
   redactToolRunData,
@@ -1334,7 +1335,13 @@ export async function enrichProposalsForDisplay(
   );
   // What a tool run will call: its action, its tool, every argument's value.
   // Every status: a decided run still reads as the call it was.
-  const toolRunById = await readToolRuns(rows, userId);
+  // Where a message sent outside or a tool run lands: the service, the
+  // account it acts as, the recipient, within the viewer's floor. Read
+  // beside the call (independent reads run together).
+  const [toolRunById, outboundById] = await Promise.all([
+    readToolRuns(rows, userId),
+    readOutbound(rows, userId),
+  ]);
   // NEW: Populate batch-joined lookup maps
   const playbookById = new Map<
     string,
@@ -2056,6 +2063,7 @@ export async function enrichProposalsForDisplay(
         : {}),
       turnsOn: turnsOnById.get(row.id),
       toolRun: toolRunById.get(row.id),
+      outbound: outboundById.get(row.id),
       events: request.correlationId
         ? (traceByCorrelationId.get(request.correlationId) ?? [])
         : [],
@@ -2403,6 +2411,8 @@ function buildProposalReviewModel(params: {
   turnsOn?: ProposalReviewModel["turnsOn"];
   /** A `capability.run` only: the call it makes. */
   toolRun?: ProposalReviewModel["toolRun"];
+  /** A message sent outside or a tool run: where it lands. */
+  outbound?: ProposalReviewModel["outbound"];
   events: Awaited<ReturnType<EventRepository["getCorrelatedEvents"]>>;
 }): ProposalReviewModel {
   const {
@@ -2419,6 +2429,7 @@ function buildProposalReviewModel(params: {
     stepSkills,
     turnsOn,
     toolRun,
+    outbound,
     events,
   } = params;
   const requestData =
@@ -2496,6 +2507,7 @@ function buildProposalReviewModel(params: {
     ...(removal ? { removal } : {}),
     ...(turnsOn ? { turnsOn } : {}),
     ...(toolRun ? { toolRun } : {}),
+    ...(outbound ? { outbound } : {}),
     events: reviewEvents,
   };
 }
@@ -3785,6 +3797,12 @@ export interface ProposalGovernanceRule {
   targetPattern: string;
   /** The agent the rule trusts — its NAME only; absent when it has none. */
   agentName?: string;
+  /** Who, what and which answer, so a surface names the rule in the words
+   *  its "Always" said (`alwaysRuleName`, `@synap-core/types/trust-ladder`). */
+  principalKind?: string;
+  targetKind?: string;
+  targetProfile?: string;
+  verdict?: string;
 }
 
 /** The rung-2.8 rule id the auto-approve path stamped on a receipt, if any. */
@@ -3804,7 +3822,13 @@ export function autoApproveRuleId(data: unknown): string | undefined {
 
 type ReceiptRuleRow = Pick<
   typeof governanceRules.$inferSelect,
-  "id" | "targetPattern" | "principalKind" | "agentUserId"
+  | "id"
+  | "targetPattern"
+  | "principalKind"
+  | "agentUserId"
+  | "targetKind"
+  | "targetProfile"
+  | "verdict"
 >;
 
 /**
@@ -3834,6 +3858,9 @@ async function readReceiptRules(
       targetPattern: governanceRules.targetPattern,
       principalKind: governanceRules.principalKind,
       agentUserId: governanceRules.agentUserId,
+      targetKind: governanceRules.targetKind,
+      targetProfile: governanceRules.targetProfile,
+      verdict: governanceRules.verdict,
     })
     .from(governanceRules)
     .where(
@@ -3873,6 +3900,10 @@ function toReceiptRules(
       id: rule.id,
       targetPattern: rule.targetPattern,
       ...(agentName ? { agentName } : {}),
+      principalKind: rule.principalKind,
+      targetKind: rule.targetKind,
+      ...(rule.targetProfile ? { targetProfile: rule.targetProfile } : {}),
+      verdict: rule.verdict,
     });
   }
   return out;
