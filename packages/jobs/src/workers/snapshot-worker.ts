@@ -262,6 +262,7 @@ export async function handleWhiteboardSnapshot(
   const base64State = Buffer.from(buffer).toString("base64");
 
   const document = await db.query.documents.findFirst({
+    columns: { workingState: false },
     where: eq(documents.id, documentId),
   });
   if (!document) throw new Error(`Document ${documentId} not found`);

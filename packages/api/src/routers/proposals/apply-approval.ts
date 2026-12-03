@@ -1598,6 +1598,7 @@ async function applyProposalApprovalInner(
     const { documents } = await import("@synap/database/schema");
 
     const document = await db.query.documents.findFirst({
+      columns: { workingState: false },
       where: eq(documents.id, proposal.targetId),
     });
 

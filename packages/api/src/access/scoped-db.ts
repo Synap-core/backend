@@ -18,7 +18,7 @@
  */
 
 import { db } from "@synap/database";
-import { eq, type SQL } from "drizzle-orm";
+import { eq, getTableName, type SQL, type Table } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { TRPCError } from "@trpc/server";
 import type { AccessContext } from "./context.js";
@@ -41,6 +41,20 @@ export interface ScopedFindOptions {
   extras?: Record<string, unknown>;
 }
 
+/**
+ * Columns a read of `table` leaves out unless the caller names its own
+ * `columns`: a `documents` row never carries `workingState`, the live room's
+ * base64 Y.Doc (megabytes, rewritten every 10 s). Only the realtime server
+ * reads it, straight from the database. One door for every scoped documents
+ * read, so none of them drags it through the API's event loop.
+ */
+export function withDefaultColumns<
+  T extends { columns?: Record<string, boolean> },
+>(table: object, opts: T): T {
+  if (opts.columns || getTableName(table as Table) !== "documents") return opts;
+  return { ...opts, columns: { workingState: false } };
+}
+
 export class ScopedDb {
   constructor(private readonly access: AccessContext) {}
 
@@ -49,7 +63,7 @@ export class ScopedDb {
     opts: ScopedFindOptions = {}
   ): Promise<T[]> {
     const entry = getVisibilityEntry(table);
-    const { where, ...rest } = opts;
+    const { where, ...rest } = withDefaultColumns(entry.table, opts);
     const scoped = withVisibility(
       withVisibility(
         visibilityPredicate(entry.rule, this.access),
@@ -65,7 +79,7 @@ export class ScopedDb {
     opts: ScopedFindOptions = {}
   ): Promise<T | undefined> {
     const entry = getVisibilityEntry(table);
-    const { where, ...rest } = opts;
+    const { where, ...rest } = withDefaultColumns(entry.table, opts);
     const scoped = withVisibility(
       withVisibility(
         visibilityPredicate(entry.rule, this.access),
@@ -145,9 +159,11 @@ export class ScopedMutation {
 
   private async loadRow(id: string): Promise<GateRow> {
     const entry = getVisibilityEntry(this.table);
-    const row = (await entry.query().findFirst({
-      where: eq(this.idColumn(), id),
-    })) as GateRow | undefined;
+    const row = (await entry
+      .query()
+      .findFirst(
+        withDefaultColumns(entry.table, { where: eq(this.idColumn(), id) })
+      )) as GateRow | undefined;
     if (!row) {
       throw new TRPCError({
         code: "NOT_FOUND",
