@@ -87,7 +87,7 @@ import { ExitLink } from "../../../lib/exit-link";
    non-uuid workspace ref would fire a request that can only fail. */
 import { isUuid } from "../../../lib/format";
 import { trpc } from "../../../lib/trpc";
-import { computerHref } from "../../../lib/console-nav";
+import { computerHref, navHref } from "../../../lib/console-nav";
 import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
@@ -111,8 +111,14 @@ import {
 import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
 import { AlwaysApproveMenu, RejectNeverMenu } from "./AlwaysApproveMenu";
+import { alwaysRefused } from "./always-sheet-model";
+import {
+  alwaysRuleName,
+  ruleCanReachReason,
+} from "@synap-core/types/trust-ladder";
+import type { Locale } from "@synap-core/types/i18n";
 import { ApproveConfirm, approvePressAct } from "./ApproveConfirm";
-import { proposalPageT, type OutcomeKey } from "./copy";
+import { alwaysApproveT, proposalPageT, type OutcomeKey } from "./copy";
 import { verbDisplayName } from "../../../lib/governance-rules/tool-approvals-model";
 import { DeferredWritesList } from "./DeferredWritesList";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
@@ -326,9 +332,12 @@ export type ProposalSourceExit = ReturnType<
 function DisclosedMark({
   mark,
   icon: Icon,
+  door,
 }: {
   mark: ReviewMark;
   icon: LucideIcon;
+  /** The rule or setting behind it, where one can be opened. */
+  door?: { label: string; href: string } | null;
 }) {
   return (
     <Popover placement="bottom-start">
@@ -343,13 +352,76 @@ function DisclosedMark({
           {mark.label}
         </button>
       </PopoverTrigger>
-      <PopoverContent className="max-w-[300px] px-3 py-2">
+      <PopoverContent className="max-w-[300px] items-start px-3 py-2">
         <p className="text-[12.5px] leading-relaxed text-foreground/80">
           {mark.sentence}
         </p>
+        {door ? (
+          <Link
+            data-reason-door={door.href}
+            href={door.href}
+            className="mt-1 self-start text-[12.5px] font-medium rq-ink underline underline-offset-2"
+          >
+            {door.label}
+          </Link>
+        ) : null}
       </PopoverContent>
     </Popover>
   );
+}
+
+/**
+ * The door behind a request's reason mark (design c38564eb §4): the `propose`
+ * rule that made it ask, opened in Approvals (a pod admin's page), else, for
+ * a floor, the approval settings that list the floors. Null when nothing
+ * behind it can be opened.
+ */
+function reasonDoor(
+  code: string | null | undefined,
+  ruleId: string | null,
+  admin: boolean,
+  pt: ReturnType<typeof proposalPageT>
+): { label: string; href: string } | null {
+  if (ruleId && admin)
+    return {
+      label: pt("reason.openRule"),
+      href: navHref("approvals", { focus: ruleId }),
+    };
+  if (code && !ruleCanReachReason(code))
+    return { label: pt("reason.openDefaults"), href: navHref("settings") };
+  return null;
+}
+
+/** The person's rule that let a receipt run, named in its "Always" words. */
+function decidingRule(
+  rule:
+    | {
+        id: string;
+        targetPattern: string;
+        agentName?: string;
+        principalKind?: string;
+        targetKind?: string;
+        targetProfile?: string;
+        verdict?: string;
+      }
+    | null
+    | undefined,
+  locale: Locale
+): { id: string; name: string | null } | null {
+  if (!rule?.principalKind || !rule.targetKind || !rule.verdict) return null;
+  return {
+    id: rule.id,
+    name: alwaysRuleName(
+      {
+        principalKind: rule.principalKind,
+        targetKind: rule.targetKind,
+        targetPattern: rule.targetPattern,
+        targetProfile: rule.targetProfile ?? null,
+        verdict: rule.verdict,
+      },
+      { agentName: rule.agentName ?? null, locale }
+    ),
+  };
 }
 
 function Section({ label, children }: { label: string; children: ReactNode }) {
@@ -810,9 +882,13 @@ function DecisionButtons({
   }
   /* Never widen autonomy beside the approval of something that acts on its
      own: that moment is for reading it, not for "always". */
+  // A floor routed it: no rule can skip it, so "Always approve" is not
+  // offered; its sentence says why (design c38564eb §3).
+  const refused = mayRule && mode.kind === "plain" ? alwaysRefused(p) : null;
   const mayAlways =
     mayRule &&
     mode.kind === "plain" &&
+    !refused &&
     !pageOnlyReasonActs(proposalPageOnlyReason(p));
   // "Never" narrows, so it stays beside a change that acts on its own.
   const mayNever = mayRule && mode.kind === "plain";
@@ -830,6 +906,7 @@ function DecisionButtons({
      width, not the window's). Without a menu the verb is a plain button. */
   const ruleProps = {
     proposal: p,
+    agentName: p.agentActorName ?? null,
     disabled: busy,
     onRunningChange: setRuleRunning,
     onDone: onDecided,
@@ -925,6 +1002,14 @@ function DecisionButtons({
             </span>
           </span>
         </Checkbox>
+      ) : null}
+      {refused?.sentence ? (
+        <span
+          data-always-refused={refused.code}
+          className="text-[12px] text-foreground/70"
+        >
+          {alwaysApproveT()("sheet.refused", { sentence: refused.sentence })}
+        </span>
       ) : null}
       {waiting && (
         <span className="text-[12px] text-foreground/70">
@@ -1279,6 +1364,7 @@ export function ProposalReviewBody({
   const rt = useT(REQUEST_CATALOGS);
   const pt = proposalPageT();
   const locale = useConsoleLocale();
+  const role = useConsoleRole();
   const agentSource = sourceExits.find((s) => s.target.kind === "agent");
   // ONE name for the requesting agent everywhere on the page (head,
   // timeline, its note, what refusing does): the agent as the story names it
@@ -1312,14 +1398,23 @@ export function ProposalReviewBody({
           door:
             parts.actor.role === "agent" && agentSource
               ? { kind: "agent", id: agentSource.target.id }
-              : null,
+              : parts.actor.role === "automation" && p.automationId
+                ? { kind: "automation", id: p.automationId }
+                : null,
         }
       : null,
-    forWhom: parts.forWhom
-      ? forReader
-        ? { name: null, text: rt("head.forYou"), you: true }
-        : { name: parts.forWhom.name, text: parts.forWhom.text, you: false }
-      : null,
+    // A person's automation an AI set off: the AI is named as its cause.
+    forWhom: parts.setOffBy
+      ? {
+          name: null,
+          text: rt("head.setOffBy", { agent: parts.setOffBy }),
+          you: false,
+        }
+      : parts.forWhom
+        ? forReader
+          ? { name: null, text: rt("head.forYou"), you: true }
+          : { name: parts.forWhom.name, text: parts.forWhom.text, you: false }
+        : null,
     session: session
       ? {
           title: session.target.label,
@@ -1404,6 +1499,7 @@ export function ProposalReviewBody({
           revertable: p.revertable,
           viewerCanReview: (p as { viewerCanReview?: boolean | null })
             .viewerCanReview,
+          rule: decidingRule(p.governanceRule, locale),
         })
       : null;
   const decidedAt =
@@ -1949,6 +2045,12 @@ export function ProposalReviewBody({
                   <DisclosedMark
                     mark={reason}
                     icon={reason.tone === "warning" ? ShieldAlert : ShieldCheck}
+                    door={reasonDoor(
+                      p.governanceReason,
+                      p.askedBy?.governanceRule?.id ?? null,
+                      role === "admin",
+                      pt
+                    )}
                   />
                 )}
                 {reason && !toolRun && reasonComputer && (

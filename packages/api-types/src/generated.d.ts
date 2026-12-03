@@ -11758,10 +11758,11 @@ export interface ProposalOutbound {
  * offerable and the exact `governanceRules.create` payload each one writes.
  *
  * Pure, no UI/runtime dependencies — safe to import from any frontend
- * (browser, Electron, Next.js) or server context. This is the SINGLE SOURCE
- * for the derivation: `synap-app`'s `GovernanceMenu` (end-user "Always
- * approve for…") and `pod-admin`'s `AlwaysApproveMenu` ("Approve & always…")
- * both call it — see those files for the two `GovernanceGrantMode`s they use.
+ * (browser, Electron, Next.js) or server context. `synap-app`'s
+ * `GovernanceMenu` (end-user "Always approve for…") calls it. Pod admin's
+ * "Always" sheet no longer does: it reads the ONE always derivation,
+ * `deriveAlwaysRuleOptions` (`../trust-ladder/always-rules.ts`, design
+ * c38564eb), which the desktop app and Relay adopt next.
  */
 /** The exact `governanceRules.create` input shape (see
  * `packages/api/src/routers/governance-rules.ts`'s `CreateInputSchema`). */
@@ -13781,6 +13782,8 @@ declare const SESSION_KINDS: readonly [
 	"receipt"
 ];
 export type SessionKind = (typeof SESSION_KINDS)[number];
+/** Who a standing answer covers: this AI, or every AI on the pod. */
+export type AlwaysRuleLevel = "agent" | "pod";
 declare const TRUST_RUNGS: readonly [
 	"ask",
 	"propose",
@@ -19697,6 +19700,12 @@ export interface ProposalGovernanceRule {
 	targetPattern: string;
 	/** The agent the rule trusts — its NAME only; absent when it has none. */
 	agentName?: string;
+	/** Who, what and which answer, so a surface names the rule in the words
+	 *  its "Always" said (`alwaysRuleName`, `@synap-core/types/trust-ladder`). */
+	principalKind?: string;
+	targetKind?: string;
+	targetProfile?: string;
+	verdict?: string;
 }
 /** One distinct origin behind a cluster's proposals. */
 export interface ProposalClusterSource {
@@ -28223,6 +28232,18 @@ export type RuleGrantResult = {
 	outcome: "needs_admin";
 	proposalId: string;
 };
+/** The waiting requests one level's rule would decide. */
+export interface AlwaysCovered {
+	level: AlwaysRuleLevel;
+	/** The ids, newest first, never the request the sheet was opened on. */
+	proposalIds: string[];
+}
+export interface AlwaysFor {
+	/** The kind the rule names, or null when the write names none. */
+	kind: string | null;
+	/** Per approve level the derivation offers; empty on a floored request. */
+	covered: AlwaysCovered[];
+}
 export interface ActionModeRow {
 	/** The action's name (the verb id). */
 	action: string;
@@ -48095,6 +48116,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kinds: NextRungProjection[];
 				readable: boolean;
 			};
+		}>;
+		alwaysFor: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				proposalId: string;
+			};
+			meta: object;
+			output: AlwaysFor;
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

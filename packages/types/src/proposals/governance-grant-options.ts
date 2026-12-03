@@ -10,10 +10,11 @@
  * offerable and the exact `governanceRules.create` payload each one writes.
  *
  * Pure, no UI/runtime dependencies — safe to import from any frontend
- * (browser, Electron, Next.js) or server context. This is the SINGLE SOURCE
- * for the derivation: `synap-app`'s `GovernanceMenu` (end-user "Always
- * approve for…") and `pod-admin`'s `AlwaysApproveMenu` ("Approve & always…")
- * both call it — see those files for the two `GovernanceGrantMode`s they use.
+ * (browser, Electron, Next.js) or server context. `synap-app`'s
+ * `GovernanceMenu` (end-user "Always approve for…") calls it. Pod admin's
+ * "Always" sheet no longer does: it reads the ONE always derivation,
+ * `deriveAlwaysRuleOptions` (`../trust-ladder/always-rules.ts`, design
+ * c38564eb), which the desktop app and Relay adopt next.
  */
 
 /** The exact `governanceRules.create` input shape (see

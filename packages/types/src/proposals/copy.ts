@@ -19,6 +19,9 @@ export const en = {
   "proposals.requester.actorOwnerUnknown": "{actor}, owner unknown",
   "proposals.requester.actorForAnother": "{actor}, for another user",
   "proposals.requester.guestThrough": "{guest}, through {form}",
+  // A person's automation an AI's change set off (`AGENT_SET_OFF_AUTOMATION`):
+  // the automation writes, the AI is only the cause.
+  "proposals.requester.setOffBy": "{automation}, set off by {agent}",
   // HOW IT ENDED (`proposalEndLine`, `./ended.ts`): the line under a withdrawn
   // or expired request's status chip, one per end reason. It never repeats the
   // chip ("Withdrawn"); the doors it names (the newer version, the record, the
@@ -116,6 +119,24 @@ export const en = {
   "proposals.failure.action.try_again": "Try again",
   "proposals.failure.action.connect": "Connect",
   "proposals.failure.action.dismiss": "Dismiss",
+  // ALWAYS (`deriveAlwaysRuleOptions`, `../trust-ladder/always-rules.ts`):
+  // the two levels of a standing answer to a request, and the rule's name.
+  "proposals.always.change": "{verb} {things}",
+  "proposals.always.approve.agent": "Always let {agent} {verb} {things}",
+  "proposals.always.approve.pod": "Always let your AIs {verb} {things}",
+  "proposals.always.reject.agent": "Never let {agent} {verb} {things}",
+  "proposals.always.reject.pod": "Never let your AIs {verb} {things}",
+  "proposals.always.tool.approve": "Always let your AIs use “{name}”",
+  "proposals.always.tool.reject": "Never let {agent} use “{name}”",
+  "proposals.always.stillAsks": "Sending, publishing and deleting still ask.",
+  "proposals.always.yourAIs": "Your AIs",
+  "proposals.always.thisAI": "this AI",
+  "proposals.rule.auto.agent": "{agent} may {verb} {things}",
+  "proposals.rule.auto.pod": "Your AIs may {verb} {things}",
+  "proposals.rule.deny.agent": "{agent} may not {verb} {things}",
+  "proposals.rule.deny.pod": "Your AIs may not {verb} {things}",
+  "proposals.rule.tool.auto": "{who} may use “{name}”",
+  "proposals.rule.tool.deny": "{who} may not use “{name}”",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -128,6 +149,7 @@ export const fr: Catalog<typeof en> = {
   "proposals.requester.actorOwnerUnknown": "{actor}, propriétaire inconnu",
   "proposals.requester.actorForAnother": "{actor}, pour un autre utilisateur",
   "proposals.requester.guestThrough": "{guest}, via {form}",
+  "proposals.requester.setOffBy": "{automation}, déclenchée par {agent}",
   // A participle agrees with the status chip beside it, which is masculine
   // ("Retiré", "Expiré": vocabulary D4).
   "proposals.ended.superseded": "Remplacé par une version plus récente",
@@ -211,6 +233,27 @@ export const fr: Catalog<typeof en> = {
   "proposals.failure.action.try_again": "Réessayer",
   "proposals.failure.action.connect": "Connecter",
   "proposals.failure.action.dismiss": "Écarter",
+  "proposals.always.change": "{verb} les {things}",
+  "proposals.always.approve.agent":
+    "Toujours laisser {agent} {verb} les {things}",
+  "proposals.always.approve.pod": "Toujours laisser vos IA {verb} les {things}",
+  "proposals.always.reject.agent":
+    "Ne jamais laisser {agent} {verb} les {things}",
+  "proposals.always.reject.pod": "Ne jamais laisser vos IA {verb} les {things}",
+  "proposals.always.tool.approve":
+    "Toujours laisser vos IA utiliser «\u00a0{name}\u00a0»",
+  "proposals.always.tool.reject":
+    "Ne jamais laisser {agent} utiliser «\u00a0{name}\u00a0»",
+  "proposals.always.stillAsks":
+    "Envoyer, publier et supprimer vous sont toujours demandés.",
+  "proposals.always.yourAIs": "Vos IA",
+  "proposals.always.thisAI": "cette IA",
+  "proposals.rule.auto.agent": "{agent} peut {verb} les {things}",
+  "proposals.rule.auto.pod": "Vos IA peuvent {verb} les {things}",
+  "proposals.rule.deny.agent": "{agent} ne peut pas {verb} les {things}",
+  "proposals.rule.deny.pod": "Vos IA ne peuvent pas {verb} les {things}",
+  "proposals.rule.tool.auto": "{who} peut utiliser «\u00a0{name}\u00a0»",
+  "proposals.rule.tool.deny": "{who} ne peut pas utiliser «\u00a0{name}\u00a0»",
 };
 
 export const proposalsCopy = { en, fr } as const;

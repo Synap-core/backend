@@ -3797,6 +3797,12 @@ export interface ProposalGovernanceRule {
   targetPattern: string;
   /** The agent the rule trusts — its NAME only; absent when it has none. */
   agentName?: string;
+  /** Who, what and which answer, so a surface names the rule in the words
+   *  its "Always" said (`alwaysRuleName`, `@synap-core/types/trust-ladder`). */
+  principalKind?: string;
+  targetKind?: string;
+  targetProfile?: string;
+  verdict?: string;
 }
 
 /** The rung-2.8 rule id the auto-approve path stamped on a receipt, if any. */
@@ -3816,7 +3822,13 @@ export function autoApproveRuleId(data: unknown): string | undefined {
 
 type ReceiptRuleRow = Pick<
   typeof governanceRules.$inferSelect,
-  "id" | "targetPattern" | "principalKind" | "agentUserId"
+  | "id"
+  | "targetPattern"
+  | "principalKind"
+  | "agentUserId"
+  | "targetKind"
+  | "targetProfile"
+  | "verdict"
 >;
 
 /**
@@ -3846,6 +3858,9 @@ async function readReceiptRules(
       targetPattern: governanceRules.targetPattern,
       principalKind: governanceRules.principalKind,
       agentUserId: governanceRules.agentUserId,
+      targetKind: governanceRules.targetKind,
+      targetProfile: governanceRules.targetProfile,
+      verdict: governanceRules.verdict,
     })
     .from(governanceRules)
     .where(
@@ -3885,6 +3900,10 @@ function toReceiptRules(
       id: rule.id,
       targetPattern: rule.targetPattern,
       ...(agentName ? { agentName } : {}),
+      principalKind: rule.principalKind,
+      targetKind: rule.targetKind,
+      ...(rule.targetProfile ? { targetProfile: rule.targetProfile } : {}),
+      verdict: rule.verdict,
     });
   }
   return out;

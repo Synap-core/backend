@@ -1603,6 +1603,16 @@ export interface AgentPolicyInput {
    */
   forcedForMemberReason?: string;
   /**
+   * The force is the CONFUSED-DEPUTY GUARD's (`checkAutomationWriteOrPropose`,
+   * `@synap/jobs`): a person's automation is about to write because an AI's
+   * change fired its trigger, and the write is judged against that AI with
+   * `forcePropose`. Rung 2.1 then names `AGENT_SET_OFF_AUTOMATION` instead of
+   * the generic scope/identity reason, which is not true of a plain field
+   * patch (the "Changes its kind" mislabel, finding 1ea9774b). Words only:
+   * read with `forcePropose` alone, it never forces or widens anything.
+   */
+  setOffAutomation?: boolean;
+  /**
    * An agent is CHANGING a focus session's acceptance criteria — the standard
    * its own work is graded against. Same floor as `forcePropose` (rung 2.1:
    * after CBAC and ADMIN, before every execute path), but its OWN reason,
@@ -1955,6 +1965,15 @@ function memberReasonOf(
     : undefined;
 }
 
+/** The confused-deputy guard's force: a person's automation an AI set off. */
+function setOffAutomationReason(
+  input: AgentPolicyInput
+): "AGENT_SET_OFF_AUTOMATION" | undefined {
+  return input.forcePropose === true && input.setOffAutomation === true
+    ? "AGENT_SET_OFF_AUTOMATION"
+    : undefined;
+}
+
 /** The write creates or attaches a row born in a done/lost status. */
 function bornFinal(input: AgentPolicyInput): boolean {
   return (
@@ -2173,6 +2192,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     // write itself (never from the caller), so the review says the real why.
     const ownReason =
       FORCED_WRITE_REASON[`${input.subjectType}.${input.action}`] ??
+      setOffAutomationReason(input) ??
       memberReasonOf(input);
     if (ownReason) {
       return {
