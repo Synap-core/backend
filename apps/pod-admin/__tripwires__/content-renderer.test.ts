@@ -188,8 +188,8 @@ describe("content is drawn, never injected", () => {
         )
     ).map((f) => f.path);
     // The preview (`html-preview.tsx`, no pod bridge) is the third door, used
-    // by a proposal's record card, a proposed document's body and a document
-    // update's pages (Result, Before | After) only.
+    // by a proposed object's value readers, a proposed document's body and a
+    // document update's pages (Result, Before | After) only.
     const previewDoor = join(
       "app",
       "_lib",
@@ -199,7 +199,7 @@ describe("content is drawn, never injected", () => {
     );
     const proposalDir = join("app", "proposal", "[id]");
     const proposalSites = [
-      join(proposalDir, "ProposedRecordCard.tsx"),
+      join(proposalDir, "ProposedValue.tsx"),
       join(proposalDir, "ProposedDocumentBody.tsx"),
       join(proposalDir, "DocumentUpdateChanges.tsx"),
     ];

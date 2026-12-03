@@ -19,7 +19,7 @@ import { useState, type ReactNode } from "react";
 import { Button, Chip } from "@heroui/react";
 import { Lock, Pencil } from "lucide-react";
 import type { ProposalToolRun } from "@synap-core/types/proposals/capability-run";
-import { CodeValue, RECORD_GRID_CLASS } from "./ProposedRecordCard";
+import { CodeValue, RECORD_GRID_CLASS } from "./ProposedValue";
 import { proposalPageT } from "./copy";
 import {
   runResultSplit,
