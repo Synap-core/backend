@@ -843,7 +843,12 @@ describe("ci-changes: the PR tier on the real graph", () => {
   });
 
   it("a selection comes with its shard plan: 1 shard when small, more when large, never above the cap", () => {
-    const small = pr(["apps/pod-admin/app/(admin)/review/_lib/review-rows.ts"]);
+    // "Small" = a leaf whose selection is the tripwires plus its own test, so
+    // it stays one shard as the graph grows. A review-page file was the seed
+    // until backend#1532 added one more request-page test and its selection
+    // (514 files) crossed into 2 shards; a leaf near the tripwire floor
+    // (495 files on 3 Dec 2026) does not move when a feature adds tests.
+    const small = pr(["apps/pod-admin/lib/member-console-words.ts"]);
     expect(small.selection?.shards).toBe(1);
     const large = pr(["packages/governance-policy/src/index.ts"]);
     expect(large.selection?.shards).toBeGreaterThan(1);
@@ -942,7 +947,8 @@ describe("ci-changes: a sibling pin bump runs the tests that read the sibling", 
     const app = pr(bumpOf("synap-app"));
     expect(app.scope).toBe("selected");
     expect(tests(app)).toContain(APP_PATH_READER);
-    expect(tests(app)).not.toContain(CP_READERS[0]);
+    // Every CP reader is a tripwire (every PR runs it), so only the app side
+    // can show what a bump of the OTHER sibling leaves out (below).
     const cp = pr(bumpOf("synap-control-plane-api"));
     expect(cp.scope).toBe("selected");
     expect(tests(cp)).toEqual(expect.arrayContaining(CP_READERS));

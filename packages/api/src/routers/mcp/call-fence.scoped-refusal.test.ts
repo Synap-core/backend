@@ -94,7 +94,7 @@ describe("synap_list_installations for a scoped key", () => {
   it("a door no grant can open keeps the unsupported text", () => {
     // A tool whose declared access is REFUSED: no permission would open it.
     expect(
-      toolCallRefusal("synap_diagnose", toolDefs, agent(AI_PERMISSIONS))
+      toolCallRefusal("synap_call_tool", toolDefs, agent(AI_PERMISSIONS))
     ).toBe(GRANT_DOOR_UNSUPPORTED);
   });
 });
