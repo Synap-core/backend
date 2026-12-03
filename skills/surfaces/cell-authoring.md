@@ -140,7 +140,9 @@ echo '[{"key":"generated:my-chart","x":0,"y":0,"w":8,"h":6}]' | synap view arran
 #### Queries (read-only, always approved)
 
 ```js
-SynapWidget.onInit(async ({ config, context }) => {
+SynapWidget.onInit(async (config, context) => {
+  // Two arguments: the cell's config, then its context. (An older cell's one
+  // object, ({ config, context }) => or init.context, gets the same values.)
   // context: { workspaceId, viewId?, entityId?, sdkVersion }
 
   // List entities
@@ -338,7 +340,8 @@ A charting, map or 3D library is not provided. Draw with plain SVG or canvas in 
   <body>
     <p id="root"></p>
     <script>
-      SynapWidget.onInit(async ({ context }) => {
+      // (config, context); an older page's ({ context }) => works too.
+      SynapWidget.onInit(async (config, context) => {
         const root = document.getElementById("root");
         try {
           const items = await SynapWidget.query("entities.list", {
