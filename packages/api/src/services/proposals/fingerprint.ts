@@ -323,6 +323,8 @@ const ATTENTION_FLOOR_KEYS = [
   "SCOPE_IDENTITY_CHANGE",
   // Filing records into a project: exposes them to its members.
   "PROJECT_FILING",
+  // A person's automation an AI's change set off: each one is looked at.
+  "AGENT_SET_OFF_AUTOMATION",
   // An agent rewriting the criteria its own work is graded against.
   "CRITERIA_CHANGE",
   // A possible twin of a record or a pending proposal: a person decides.

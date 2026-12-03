@@ -42,6 +42,33 @@ describe("proposalRequester — who is asking, in one line", () => {
     ).toBe("Scout, for another user");
   });
 
+  // Finding 1ea9774b: the request read "Claude Code asks to update the PR";
+  // Claude Code asked for nothing, the person's automation did.
+  it("a person's automation an AI set off is the one asking, the AI its cause", () => {
+    const facts = {
+      agentActorName: "Claude Code",
+      principal: { kind: "delegated" as const, name: "Antoine" },
+      automationName: "Name session",
+      governanceReason: "AGENT_SET_OFF_AUTOMATION",
+    };
+    expect(proposalRequesterParts(facts)).toEqual({
+      actor: { role: "automation", name: "Name session" },
+      forWhom: null,
+      setOffBy: "Claude Code",
+    });
+    expect(proposalRequester(facts)).toBe(
+      "Name session, set off by Claude Code"
+    );
+    // Another reason keeps the AI as the one asking.
+    expect(
+      proposalRequester({ ...facts, governanceReason: "SCOPE_IDENTITY_CHANGE" })
+    ).toBe("Claude Code, for Antoine");
+    // An automation the reader may not see is not invented.
+    expect(proposalRequester({ ...facts, automationName: null })).toBe(
+      "Claude Code, for Antoine"
+    );
+  });
+
   it("an Application is named first, with the person it acts for", () => {
     expect(proposalRequester({ appName: "Acme", authorName: "Ana" })).toBe(
       "Acme, for Ana"

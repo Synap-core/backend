@@ -75,6 +75,7 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
       mark: "approved",
       words: "Approved by you",
       undo: true,
+      rule: null,
     });
   });
 
@@ -94,6 +95,41 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
         revertable: true,
       })?.words
     ).toBe("Approved by a standing rule");
+  });
+
+  // Design c38564eb §4: a request a rule decided names the rule, with its doors.
+  it("a request your rule decided names that rule", () => {
+    const line = decidedLineOf({
+      status: "auto_approved",
+      who: { kind: "rule", name: null, text: "" },
+      revertable: true,
+      rule: { id: "rule-1", name: "Claude Code may update changes" },
+    });
+    expect(line?.words).toBe(
+      "Approved by your rule “Claude Code may update changes”"
+    );
+    expect(line?.rule).toEqual({
+      id: "rule-1",
+      name: "Claude Code may update changes",
+    });
+    // A rule with no name of ours (the pod default) keeps the generic words.
+    expect(
+      decidedLineOf({
+        status: "auto_approved",
+        who: { kind: "rule", name: null, text: "" },
+        revertable: true,
+        rule: { id: "rule-2", name: null },
+      })
+    ).toMatchObject({ words: "Approved by a standing rule", rule: null });
+    // A person's own approval is theirs, whatever rule exists.
+    expect(
+      decidedLineOf({
+        status: "approved",
+        who: decidedBy("Ada"),
+        revertable: true,
+        rule: { id: "rule-1", name: "Claude Code may update changes" },
+      })?.rule
+    ).toBeNull();
   });
 
   it("no Undo when the pod cannot take it back, or the viewer may not decide it", () => {
@@ -117,7 +153,12 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
         identity: "Grace Hopper",
         revertable: true,
       })
-    ).toEqual({ mark: "rejected", words: "Rejected by you", undo: false });
+    ).toEqual({
+      mark: "rejected",
+      words: "Rejected by you",
+      undo: false,
+      rule: null,
+    });
     for (const status of ["pending", "withdrawn", "expired", "reverted"]) {
       expect(decidedLineOf({ status, who: null, revertable: true })).toBeNull();
     }
