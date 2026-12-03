@@ -481,18 +481,28 @@ export async function assembleSpaceContract(
     const why = withheldReason(main[2].value, ["flows"]);
     if (why) governance = unavailable(["flow.of"], why);
     else {
-      const governed = main[2].value.states
-        .map((s) => ({
-          status: s.key,
-          humanOnly: s.humanOnly,
-          gates: [
-            ...new Set(
-              s.owners.map((o) => o.gate).filter((g): g is string => g !== null)
-            ),
-          ],
-          executors: [...new Set(s.owners.map((o) => o.executor))],
-        }))
-        .filter((g) => g.humanOnly || g.gates.length > 0);
+      // A typed loop: `gate` is a narrow union, the contract's rows say string.
+      const governed: Array<{
+        status: string;
+        humanOnly: boolean;
+        gates: string[];
+        executors: string[];
+      }> = [];
+      for (const s of main[2].value.states) {
+        const gates: string[] = [];
+        const executors: string[] = [];
+        for (const o of s.owners) {
+          if (o.gate !== null && !gates.includes(o.gate)) gates.push(o.gate);
+          if (!executors.includes(o.executor)) executors.push(o.executor);
+        }
+        if (s.humanOnly || gates.length > 0)
+          governed.push({
+            status: s.key,
+            humanOnly: s.humanOnly,
+            gates,
+            executors,
+          });
+      }
       const c = capped(governed);
       governanceTotal = c.total;
       governance =
