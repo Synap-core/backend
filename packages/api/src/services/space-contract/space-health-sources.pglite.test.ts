@@ -104,11 +104,10 @@ async function playbook(o: {
   profileSlug: string | null;
   stages: unknown[];
   guidance?: unknown[];
-  schedule?: unknown;
 }) {
   await q(
-    `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version, executor, status, subject_profile, guidance, schedule, metadata, created_at, updated_at)
-     values (gen_random_uuid(),$1,$2,$3,'g','[]','{"kind":"none"}','{}','[]',$4::jsonb,'[]','[]',3,'is-agent','active',$5::jsonb,$6::jsonb,$7::jsonb,'{}',now(),now())`,
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version, executor, status, subject_profile, guidance, metadata, created_at, updated_at)
+     values (gen_random_uuid(),$1,$2,$3,'g','[]','{"kind":"none"}','{}','[]',$4::jsonb,'[]','[]',3,'is-agent','active',$5::jsonb,$6::jsonb,'{}',now(),now())`,
     [
       WS,
       ALICE,
@@ -116,7 +115,6 @@ async function playbook(o: {
       JSON.stringify(o.stages),
       JSON.stringify(o.profileSlug ? { profileSlug: o.profileSlug } : {}),
       JSON.stringify(o.guidance ?? []),
-      o.schedule ? JSON.stringify(o.schedule) : null,
     ]
   );
 }
@@ -190,8 +188,8 @@ beforeAll(async () => {
           rules: [{ key: "triage-voice" }],
         },
         healthIgnores: {
-          "playbook-overlap:finding:weekly": {
-            reason: "Monday news and Tuesday analysis are two jobs",
+          "always-on-skills": {
+            reason: "voice is the brand's second always-on skill, on purpose",
           },
           "no-such:finding": { reason: "stale" },
         },
@@ -210,11 +208,9 @@ beforeAll(async () => {
       [id, owner]
     );
   }
-  const weekly = { cron: "0 9 * * 1", enabled: true };
   await playbook({
     name: "Fix a finding",
     profileSlug: "finding",
-    schedule: weekly,
     guidance: [{ ref: "skill:triage" }],
     stages: [
       { key: "fix", name: "Fix", subjectStatus: "fixing" },
@@ -229,13 +225,11 @@ beforeAll(async () => {
   await playbook({
     name: "Weekly triage",
     profileSlug: "finding",
-    schedule: { cron: "0 18 * * 5", enabled: true },
     stages: [{ key: "t", name: "Triage", subjectStatus: "shipped" }],
   });
   await playbook({
     name: "Paused daily",
     profileSlug: "finding",
-    schedule: { cron: "0 8 * * *", enabled: false },
     stages: [],
   });
   DUP_ID = await prop({ slug: "duplicateOf", profile: FINDING });
@@ -246,23 +240,18 @@ beforeAll(async () => {
 });
 
 describe("readSpaceHealth on a seeded space", () => {
-  it("reads schedules and stage statuses off the real rows", async () => {
+  it("reads stage statuses off the real rows and says whether schedules were read", async () => {
     clearSpaceContractCache();
     const hl = await readSpaceHealth(reader, WS);
     const by = (id: string) => hl.checks.find((c) => c.id === id)!;
-    // Both enabled schedules are weekly; the disabled daily one is not read as a schedule.
-    expect(hl.ignored.map((i) => i.key)).toEqual([
-      "playbook-overlap:finding:weekly",
-    ]);
-    expect(hl.ignored[0]!.reason).toBe(
-      "Monday news and Tuesday analysis are two jobs"
-    );
-    expect(by("playbook-overlap").findings).toEqual([]);
     // "shipped" is not in the finding lifecycle; "fixing", "fixed", "verified" are.
     const bad = by("playbook-undeclared-status").findings;
     expect(bad.map((f) => [f.tier, f.what.includes('"shipped"')])).toEqual([
       ["error", true],
     ]);
+    // No schedule worker is seeded: overlap is "ok" only because schedules WERE read.
+    expect(by("playbook-overlap").status).not.toBe("unavailable");
+    expect(by("playbook-overlap").notes.join()).not.toContain("not read");
   });
 
   it("lists exactly the entity-id properties that hold no relation, of the contract's kinds, in this space", async () => {
@@ -274,12 +263,16 @@ describe("readSpaceHealth on a seeded space", () => {
     expect(f[0]!.evidence[0]!.id).toBe(DUP_ID);
   });
 
-  it("reads the ignore store, flags two always-on skills, and says the stale ignore", async () => {
+  it("reads the ignore store: the ignored finding is listed with its reason, the stale one is said", async () => {
     const hl = await readSpaceHealth(reader, WS);
-    expect(
-      hl.checks.find((c) => c.id === "always-on-skills")!.findings[0]!
-        .evidenceTotal
-    ).toBe(2);
+    const skills = hl.checks.find((c) => c.id === "always-on-skills")!;
+    expect(skills.findings).toEqual([]);
+    expect(hl.ignored).toEqual([
+      expect.objectContaining({
+        key: "always-on-skills",
+        reason: "voice is the brand's second always-on skill, on purpose",
+      }),
+    ]);
     expect(hl.ignoreProblems.join("|")).toContain("match no current finding");
     expect(hl.contractDerivedAt).toBeTruthy();
   });

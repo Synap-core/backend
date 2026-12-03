@@ -16,7 +16,6 @@ import {
   fitSpaceHealth,
   refReadsRule,
   type HealthPlaybook,
-  type Read,
   type SpaceHealthInputs,
 } from "./space-health.js";
 
@@ -111,7 +110,7 @@ const pb = (o: Partial<HealthPlaybook> & { id: string }): HealthPlaybook => ({
 
 function run(o: {
   c?: SpaceContract;
-  playbooks?: Read<{ rows: HealthPlaybook[]; truncated: boolean }>;
+  playbooks?: SpaceHealthInputs["playbooks"];
   props?: SpaceHealthInputs["relationProperties"];
   ignores?: unknown;
 }) {
@@ -132,9 +131,12 @@ function run(o: {
 }
 const check = (h: ReturnType<typeof run>, id: string) =>
   h.checks.find((c) => c.id === id)!;
-const pbs = (rows: HealthPlaybook[]) => ({
+const pbs = (
+  rows: HealthPlaybook[],
+  schedulesUnread: string | null = null
+) => ({
   ok: true as const,
-  value: { rows, truncated: false },
+  value: { rows, truncated: false, schedulesUnread },
 });
 
 describe("cadenceOf", () => {
@@ -174,6 +176,18 @@ describe("1 overlapping playbooks", () => {
     expect(check(h, "playbook-overlap").findings[0]).toMatchObject({
       key: "playbook-overlap:post:status:review",
       tier: "info",
+    });
+  });
+  it("schedules the reader could not read are cannot_tell, never 'no overlap'", () => {
+    const h = run({
+      playbooks: pbs(
+        [pb({ id: "a" }), pb({ id: "b" })],
+        "withheld by this key's grant"
+      ),
+    });
+    expect(check(h, "playbook-overlap")).toMatchObject({
+      status: "cannot_tell",
+      findings: [],
     });
   });
   it("a failed playbook read is unavailable, and the other checks still run", () => {

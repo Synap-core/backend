@@ -7,7 +7,10 @@
  *
  *   playbooks   `spacePlaybooksWhere` (the contract's own predicate: active,
  *               usable in the space, under the reader's access context), plus
- *               the two keys the checks read from `schedule` and `stages`
+ *               the two status keys the checks read from `stages`, and its schedule worker
+ *               (`listEnabledWorkers` + `playbookScheduleOf`; the `schedule`
+ *               column is retired and never read; a grant-bounded key is told
+ *               the schedules are withheld)
  *               (projected, never the whole JSONB);
  *   properties  the entity-id properties with no relation def, of the kinds the
  *               CONTRACT names (a kind's definition is pod schema, not a
@@ -26,6 +29,7 @@ import {
   db,
   drizzleSql,
   eq,
+  getRequestGrant,
   inArray,
   isNull,
   or,
@@ -38,6 +42,8 @@ import {
 } from "@synap/database";
 import { AccessContext } from "../../access/context.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
+import { playbookScheduleOf } from "@synap-core/types/workers";
+import { listEnabledWorkers } from "../playbooks/workers.js";
 import { readSpaceContractShared } from "./space-start-read.js";
 import { CONTRACT_LIST_CAP, type SpaceContract } from "./space-contract.js";
 import {
@@ -75,7 +81,11 @@ const strings = (v: unknown): string[] =>
 export interface SpaceHealthSources {
   now: () => Date;
   contract: () => Promise<SpaceContract>;
-  playbooks: () => Promise<{ rows: HealthPlaybook[]; truncated: boolean }>;
+  playbooks: () => Promise<{
+    rows: HealthPlaybook[];
+    truncated: boolean;
+    schedulesUnread: string | null;
+  }>;
   relationProperties: (
     kinds: string[]
   ) => Promise<{ rows: HealthRelationProperty[]; truncated: boolean }>;
@@ -101,9 +111,6 @@ export function spaceHealthSources(
           subjectProfile: drizzleSql<
             string | null
           >`${playbooks.subjectProfile}->>'profileSlug'`,
-          cron: drizzleSql<
-            string | null
-          >`case when coalesce(${playbooks.schedule}->>'enabled', 'true') <> 'false' then ${playbooks.schedule}->>'cron' else null end`,
           entered: drizzleSql<unknown>`jsonb_path_query_array(${playbooks.stages}, '$[*].subjectStatus')`,
           reached: drizzleSql<unknown>`jsonb_path_query_array(${playbooks.stages}, '$[*].onApproved')`,
         })
@@ -112,18 +119,40 @@ export function spaceHealthSources(
         .orderBy(playbooks.name)
         .limit(PLAYBOOK_READ_CAP + 1);
       const truncated = rows.length > PLAYBOOK_READ_CAP;
-      const mapped: HealthPlaybook[] = rows
-        .slice(0, PLAYBOOK_READ_CAP)
-        .map((r) => ({
-          id: r.id,
-          name: r.name,
-          updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : null,
-          subjectProfile: r.subjectProfile,
-          cron: r.cron,
-          statuses: [...strings(r.entered), ...strings(r.reached)],
-          podWide: r.workspaceId == null,
-        }));
-      return { rows: mapped, truncated };
+      const kept = rows.slice(0, PLAYBOOK_READ_CAP);
+      // A playbook's schedule is its schedule worker (`playbookScheduleOf`),
+      // never a column. Workers are bounded by no access seam: a key's grant
+      // is told they are withheld (as `flow.of` does), never "no schedule".
+      let schedulesUnread: string | null = null;
+      const cronOf = new Map<string, string>();
+      if (getRequestGrant() !== undefined) {
+        schedulesUnread = "withheld by this key's grant";
+      } else if (kept.length > 0) {
+        try {
+          const workers = await listEnabledWorkers({
+            userId: reader.userId,
+            playbookIds: kept.map((r) => r.id),
+          });
+          for (const r of kept) {
+            const sched = playbookScheduleOf({
+              workers: workers.filter((w) => w.playbookId === r.id),
+            });
+            if (sched?.on) cronOf.set(r.id, sched.cron);
+          }
+        } catch (e) {
+          schedulesUnread = `could not be read: ${errorText(e)}`;
+        }
+      }
+      const mapped: HealthPlaybook[] = kept.map((r) => ({
+        id: r.id,
+        name: r.name,
+        updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : null,
+        subjectProfile: r.subjectProfile,
+        cron: cronOf.get(r.id) ?? null,
+        statuses: [...strings(r.entered), ...strings(r.reached)],
+        podWide: r.workspaceId == null,
+      }));
+      return { rows: mapped, truncated, schedulesUnread };
     },
 
     relationProperties: async (kinds) => {

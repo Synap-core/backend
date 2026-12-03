@@ -128,7 +128,7 @@ export interface HealthPlaybook {
   updatedAt: string | null;
   /** The kind it works; null = none. */
   subjectProfile: string | null;
-  /** Cron of an ENABLED schedule; null = unscheduled or disabled. */
+  /** Cron of its schedule while it FIRES (`playbookScheduleOf`); null = none or not firing. */
   cron: string | null;
   /** Statuses its stages enter / reach (`subjectStatus`, `onApproved`). */
   statuses: string[];
@@ -146,7 +146,12 @@ export interface SpaceHealthInputs {
   now: Date;
   since: Date;
   contract: SpaceContract;
-  playbooks: Read<{ rows: HealthPlaybook[]; truncated: boolean }>;
+  playbooks: Read<{
+    rows: HealthPlaybook[];
+    truncated: boolean;
+    /** Why schedules were not read (a key's grant, a failed read); null = read. */
+    schedulesUnread: string | null;
+  }>;
   relationProperties: Read<{
     rows: HealthRelationProperty[];
     truncated: boolean;
@@ -230,6 +235,11 @@ function overlap(i: SpaceHealthInputs): Partial_ {
   const notes: string[] = [];
   if (i.playbooks.value.truncated)
     notes.push("playbook read stopped at its cap: overlaps may be missed");
+  const unread = i.playbooks.value.schedulesUnread;
+  if (unread)
+    notes.push(
+      `schedules not read (${unread}): same-cadence overlaps not checked`
+    );
   const byKind = new Map<string, HealthPlaybook[]>();
   for (const p of i.playbooks.value.rows)
     if (p.subjectProfile)
@@ -290,6 +300,13 @@ function overlap(i: SpaceHealthInputs): Partial_ {
       );
     }
   }
+  if (out.length === 0 && unread)
+    return {
+      status: "cannot_tell",
+      reason: `schedules not read (${unread}): not "no overlap"`,
+      notes,
+      findings: [],
+    };
   return done(notes, out);
 }
 
