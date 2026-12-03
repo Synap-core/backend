@@ -138,6 +138,9 @@ function answer() {
       isPersonalAgent: true,
       createdByUserId: ME,
       hostComputer: null,
+      // As `agentUsers.list` sends it: never paused, its owner may pause it.
+      pausedAt: null,
+      viewerCanDisconnect: true,
     },
     {
       id: OTHER,
