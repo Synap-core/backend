@@ -387,19 +387,22 @@ describe("start block: identifiers verbatim, prose quoted as data, worst case ca
 
   it("WORST case: 12 steps of 60-char labels, 80-char keys and 3 long playbooks fit the cap", async () => {
     const long = (n: number, c: string) => c.repeat(n);
-    const states = Array.from({ length: 14 }, (_, i) => ({
-      key: `${long(70, "k")}${i}`,
-      label: long(80, "L"),
-      category: "active",
-      humanOnly: false,
-      count: 999,
-      owners: [0, 1, 2].map((j) => ({
-        playbookName: long(80, String.fromCharCode(65 + j)),
-        stageKey: "s",
-        gate: long(40, "g"),
-        executor: "ai",
-      })),
-    }));
+    const states: ContractFlow["states"] = Array.from(
+      { length: 14 },
+      (_, i) => ({
+        key: `${long(70, "k")}${i}`,
+        label: long(80, "L"),
+        category: "active",
+        humanOnly: false,
+        count: 999,
+        owners: [0, 1, 2].map((j) => ({
+          playbookName: long(80, String.fromCharCode(65 + j)),
+          stageKey: "s",
+          gate: "awaits" as const,
+          executor: "ai",
+        })),
+      })
+    );
     const start = buildSpaceStart(
       await contractOf({
         flow: async () => ({ ...FLOW, states }),
