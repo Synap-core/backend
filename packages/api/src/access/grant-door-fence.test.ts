@@ -577,7 +577,10 @@ describe("mcpToolAllowed", () => {
         key({ permissions: ai, workspaceIds: ["w1"] }, { permissions: ai })
       )
     ).toBe(true);
-    expect(mcpToolAllowed("synap_diagnose", true, AI)).toBe(false);
+    // The diagnose door is NARROWED (the service narrows itself): admitted for
+    // a key that reads entities, refused for one that does not.
+    expect(mcpToolAllowed("synap_diagnose", true, AI)).toBe(true);
+    expect(mcpToolAllowed("synap_diagnose", true, DOC_ONLY)).toBe(false);
   });
   it("a deny-all key passes no declared door, even one that reads no subject", () => {
     const denyAll = key({ permissions: [] });
@@ -590,7 +593,8 @@ describe("mcpToolAllowed", () => {
   it("hub POST reads follow the same declaration", () => {
     expect(restDoorAllowed("POST", "/knowledge/ask", AI)).toBe(true);
     expect(restDoorAllowed("POST", "/knowledge/ask", DOC_ONLY)).toBe(false);
-    expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(false);
+    expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(true);
+    expect(restDoorAllowed("POST", "/diagnose", DOC_ONLY)).toBe(false);
     expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(false);
   });
 });

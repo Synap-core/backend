@@ -123,6 +123,19 @@ const REFUSED = (reason: string): FencedReadDoor => ({
 const FLOW_OF = NARROWED("entity", []);
 
 /**
+ * THE DIAGNOSE DOOR (Hub `POST /diagnose`, MCP `synap_diagnose`): a MIXED door,
+ * refused for some arguments and answered for others, so the fence cannot
+ * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
+ * fence admits a key that reads entities, and the service narrows ITSELF to the
+ * grant (`services/diagnose/fenced.ts`). For a fenced key the only mode that
+ * answers is `{id}` of a workspace the grant NAMES (that space's health, from
+ * the grant-aware contract read); whole-pod health, a class, an agent, a run
+ * and a bare id of any other kind throw `GRANT_DOOR_UNSUPPORTED` or answer as
+ * an absent id, so the door never reads "Pod internals across every subject".
+ */
+const DIAGNOSE = NARROWED("entity", []);
+
+/**
  * THE HOMES READS (`services/lifecycle/homes.ts`): Hub `GET /lifecycle/home`
  * and `GET /lifecycle/moving`, and MCP `synap_get_home` (`view` home or
  * moving), all over the SAME `readHome` / `readMoving`, so they share this one
@@ -1613,7 +1626,10 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
     route("/skills/:id/dry-run"),
     REFUSED("Runs the skill as you: what it reads is not bounded by a grant."),
   ],
-  [/^\/diagnose\/?$/, REFUSED("Pod internals across every subject.")],
+  // Admitted for a key that reads entities; the SERVICE (`diagnoseRouter`)
+  // answers a fenced key ONE thing, the health of a space its grant names
+  // (`diagnoseFenced`), and refuses every other mode ({@link DIAGNOSE}).
+  [/^\/diagnose\/?$/, DIAGNOSE],
   // Writes no person's row and returns none: it re-reads the public official
   // catalog into the pod's mirror (`cp_catalog_cache`), the run the 10-min
   // schedule makes anyway, single-flight with a 20 s floor. Pod admins only
@@ -1750,7 +1766,7 @@ export const MCP_READ_TOOL_DOORS: Readonly<Record<string, FencedReadDoor>> = {
   // Skills have no read subject in the read hook (system + the person's own
   // runbooks): any key that holds a live permission may load one (LOAD_SKILL).
   synap_load_skill: LOAD_SKILL,
-  synap_diagnose: REFUSED("Pod internals across every subject."),
+  synap_diagnose: DIAGNOSE,
 };
 
 /** How a non-read-only MCP tool is bounded for a fenced key. */

@@ -227,9 +227,6 @@ describe("the fence judges the tool the dispatcher names", () => {
     await expect(
       pinned.dispatch({ tool: "synap_ask", arguments: { query: "q" } })
     ).rejects.toThrow(GRANT_DOOR_UNSUPPORTED);
-    await expect(
-      pinned.dispatch({ tool: "synap_diagnose", arguments: {} })
-    ).rejects.toThrow(GRANT_DOOR_UNSUPPORTED);
     expect(execute).not.toHaveBeenCalled();
 
     await door({ ...AGENT, grant: UNPINNED }).dispatch({

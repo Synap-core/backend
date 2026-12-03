@@ -20,3 +20,15 @@ export function spacesWithinRequestGrant<T extends string>(
   const granted = grantedWorkspaceIdsOf(getRequestGrant());
   return granted ? ids.filter((id) => granted.has(id)) : [...ids];
 }
+
+/**
+ * Does the request's key grant NAME this space (a space-pinned scope holds
+ * rows in it)? Stricter than {@link spacesWithinRequestGrant}, which lets
+ * every id through for a grant with no space narrowing (a pod-wide read scope,
+ * no grant): a door that serves a fenced key ONE space's own picture asks this,
+ * so a key limited to pod-wide reads, or pinned only to projects or objects
+ * (decision 51ad8d1e F3), is told what an absent space is told.
+ */
+export function requestGrantNamesSpace(id: string): boolean {
+  return grantedWorkspaceIdsOf(getRequestGrant())?.has(id) ?? false;
+}
