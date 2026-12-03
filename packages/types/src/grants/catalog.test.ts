@@ -221,7 +221,9 @@ describe("every family a person's AI reads has a checkbox (3 Dec 2026)", () => {
   });
 
   it("gives every row its own words: no two subjects read the same", () => {
-    const labels = GRANT_SUBJECT_CATALOG.map((s) => grantSubjectLabel(s.subject));
+    const labels = GRANT_SUBJECT_CATALOG.map((s) =>
+      grantSubjectLabel(s.subject)
+    );
     const twins = labels.filter((l, i) => labels.indexOf(l) !== i);
     expect(twins).toEqual([]);
     for (const s of GRANT_SUBJECT_CATALOG) {

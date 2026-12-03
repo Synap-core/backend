@@ -253,8 +253,20 @@ describe("the editor offers every family, and the space limit", () => {
   });
 
   it("includes the families a Synap AI turn was refused (track: Goals)", () => {
-    for (const label of ["Goals", "Projects", "Proposals", "Preferences"])
-      expect(html).toContain(`aria-label="Read ${label}"`);
+    const refused = [
+      "project",
+      "session",
+      "track",
+      "proposal",
+      "document",
+      "relation",
+      "preference",
+    ];
+    for (const subject of refused)
+      expect(html, subject).toContain(
+        `aria-label="Read ${grantSubjectLabel(subject)}"`
+      );
+    expect(grantSubjectLabel("track")).toBe("Goals");
     expect(html).toContain(`aria-label="Create Goals"`);
   });
 

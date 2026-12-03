@@ -170,13 +170,22 @@ describe("buildGrantSections", () => {
       ["agent", "Agents", ["read", "update"]],
       ["skill", "Skills", ["read", "create", "update", "delete"]],
       ["tool", "Tools", ["read", "create", "update", "delete"]],
+      // Every read family (3 Dec 2026): read only until a door checks a write.
+      ["command", "Commands", ["read"]],
       ["installation", "Installations", ["read"]],
+      ["source", "Sources", ["read"]],
+      ["messaging", "Messaging accounts", ["read"]],
+      ["role", "Access roles", ["read"]],
       ["preference", "Preferences", ["read", "update"]],
     ]);
     expect(agents?.rows.map((r) => r.granted)).toEqual([
       ["read"],
       [],
       ["read"],
+      [],
+      [],
+      [],
+      [],
       [],
       [],
     ]);

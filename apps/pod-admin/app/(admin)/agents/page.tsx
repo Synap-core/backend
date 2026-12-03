@@ -54,7 +54,10 @@ import {
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./_lib/copy";
-import { yourAiView } from "../intelligence/_lib/intelligence-model";
+import {
+  yourAiView,
+  type SynapAiStatusLike,
+} from "../intelligence/_lib/intelligence-model";
 
 const CATALOGS = { en, fr };
 const SEARCH_CATALOGS = { en: shellEn, fr: shellFr };
@@ -228,7 +231,12 @@ function SynapAiCard({
   read,
   onOpen,
 }: {
-  read: ReturnType<typeof trpc.synapAi.status.useQuery>;
+  read: {
+    data?: SynapAiStatusLike & { keyId: string; agentUserId: string };
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => unknown;
+  };
   onOpen: (id: string) => void;
 }) {
   const t = useT(CATALOGS);
