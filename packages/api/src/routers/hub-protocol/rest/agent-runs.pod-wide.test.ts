@@ -26,6 +26,8 @@ const appended: any[] = [];
 
 // PARTIAL mock via importOriginal — a whole-module factory nulls every sibling
 // export and this graph pulls in far more of @synap/database than we stub.
+const limitQueue = vi.hoisted(() => [] as unknown[][]);
+
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -40,7 +42,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     // the notification is never suppressed by the storm guard.
     db: {
       select: () => ({
-        from: () => ({ where: () => ({ limit: async () => [] }) }),
+        from: () => ({
+          where: () => ({ limit: async () => limitQueue.shift() ?? [] }),
+        }),
       }),
     },
   };
@@ -89,6 +93,7 @@ const baseRun = {
 
 beforeEach(() => {
   appended.length = 0;
+  limitQueue.length = 0;
   createForWorkspace.mockClear();
   create.mockClear();
 });
@@ -135,6 +140,30 @@ describe("POST /agent-runs — failed-run notification routing", () => {
     // Collapse scope is the RECIPIENT — keying on `pod:` alone would let one
     // user's cooldown suppress another user's alert for the same agent id.
     expect(arg.groupKey).toBe(`pod:${USER}:agent.task_failed:agent-1`);
+  });
+
+  it("the notification names the agent, never its type token", async () => {
+    // 1st read: the cooldown probe (no recent row); 2nd: the agent's users row.
+    limitQueue.push([], [{ name: "Brand reviewer", agentType: "meta" }]);
+    await post({
+      ...baseRun,
+      workspaceId: null,
+      runStatus: "failed",
+      errorMessage: "boom",
+    });
+    expect((create.mock.calls[0][0] as any).data.agentName).toBe(
+      "Brand reviewer"
+    );
+  });
+
+  it("an unnamed agent is named from its type, written as a name", async () => {
+    await post({
+      ...baseRun,
+      workspaceId: null,
+      runStatus: "failed",
+      errorMessage: "boom",
+    });
+    expect((create.mock.calls[0][0] as any).data.agentName).not.toBe("meta");
   });
 
   it("a failed WORKSPACE run still fans out to members", async () => {
