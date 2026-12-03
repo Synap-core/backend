@@ -11713,6 +11713,39 @@ export interface ProposalToolRun {
 	 */
 	parameters: ProposalToolRunParameter[];
 }
+/** A pod object a flow names, to open. */
+export interface OutboundRef {
+	kind: "channel" | "entity";
+	id: string;
+}
+/**
+ * The pod's projection of where a message or a tool run goes
+ * (`review.outbound`, built by the pod's request read): the joins a client
+ * cannot make. Within the viewer's read floor: an account that is not theirs
+ * and a recipient they cannot read are `null`. Never a secret, a token or an
+ * external id.
+ */
+export interface ProposalOutbound {
+	/** The service it lands on (`resolveServiceIdFor`), or null when none is known. */
+	serviceId: string | null;
+	/** The destination's own name when no known service names it (a tool's name). */
+	name: string | null;
+	/** The web address it calls, when the tool declares one. */
+	host: string | null;
+	/**
+	 * The account it acts as: `{label}` (a messaging account's name), `{label:
+	 * null}` (the viewer's own connection, which carries no name), or null (no
+	 * account, or not one the viewer holds).
+	 */
+	account: {
+		label: string | null;
+	} | null;
+	/** Who receives it, when the viewer can read them. */
+	recipient: {
+		name: string;
+		ref: OutboundRef | null;
+	} | null;
+}
 /**
  * Governance grant-option derivation — "always approve for…" menu.
  *
@@ -12508,6 +12541,13 @@ export interface ProposalReviewModel {
 	 * leave the pod) — see {@link ProposalToolRun}.
 	 */
 	toolRun?: ProposalToolRun;
+	/**
+	 * Present ONLY for a message sent outside or a tool run: where it lands, as
+	 * the pod joins it (the service, the account's label, the recipient), within
+	 * the viewer's read floor. Never a secret, a token or an external id — see
+	 * {@link ProposalOutbound}.
+	 */
+	outbound?: ProposalOutbound;
 	events: ProposalReviewEvent[];
 }
 /**

@@ -78,6 +78,25 @@ export const en = {
   "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# item} other {# items}}",
+  // AN ACTION ON THE OUTSIDE WORLD (`./readings/outbound.ts`), drawn as a
+  // flow: what leaves, where it lands, what comes back.
+  "proposals.reading.outbound.message.sends": "Message",
+  "proposals.reading.outbound.message.sentenceTo":
+    "Sends this message to {who} on {service}.",
+  "proposals.reading.outbound.message.sentence":
+    "Sends this message on {service}.",
+  "proposals.reading.outbound.message.returns": "Returns the sent message",
+  "proposals.reading.outbound.toolRun.sends": "What it sends",
+  "proposals.reading.outbound.toolRun.sentence": "{action} on {service}.",
+  "proposals.reading.outbound.toolRun.returns":
+    "Returns what {service} answers",
+  "proposals.reading.outbound.webhook.sends": "An address and a secret",
+  "proposals.reading.outbound.webhook.sentence":
+    "Gives {service} the address of “{source}” and its secret, so {service} can send its events there.",
+  "proposals.reading.outbound.webhook.returns":
+    "Events from {service} arrive in “{source}”",
+  "proposals.reading.outbound.deploy.sends": "The code it ships",
+  "proposals.reading.outbound.deploy.sentence": "{what}.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -137,6 +156,23 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
+  "proposals.reading.outbound.message.sends": "Message",
+  "proposals.reading.outbound.message.sentenceTo":
+    "Envoie ce message à {who} sur {service}.",
+  "proposals.reading.outbound.message.sentence":
+    "Envoie ce message sur {service}.",
+  "proposals.reading.outbound.message.returns": "Renvoie le message envoyé",
+  "proposals.reading.outbound.toolRun.sends": "Ce qui est envoyé",
+  "proposals.reading.outbound.toolRun.sentence": "{action} sur {service}.",
+  "proposals.reading.outbound.toolRun.returns":
+    "Renvoie la réponse de {service}",
+  "proposals.reading.outbound.webhook.sends": "Une adresse et un secret",
+  "proposals.reading.outbound.webhook.sentence":
+    "Donne à {service} l’adresse de «\u00a0{source}\u00a0» et son secret, pour que {service} y envoie ses événements.",
+  "proposals.reading.outbound.webhook.returns":
+    "Les événements de {service} arrivent dans «\u00a0{source}\u00a0»",
+  "proposals.reading.outbound.deploy.sends": "Le code livré",
+  "proposals.reading.outbound.deploy.sentence": "{what}.",
 };
 
 export const proposalsCopy = { en, fr } as const;
