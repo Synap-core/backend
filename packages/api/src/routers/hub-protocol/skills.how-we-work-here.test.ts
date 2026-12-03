@@ -57,7 +57,7 @@ vi.mock("../../middleware/api-key-auth.js", async () => {
   };
 });
 
-const { skillsRouter } = await import("./skills.js");
+const { skillsRouter, GENERATED_SKILL_WAIT_MS } = await import("./skills.js");
 type Out = Array<Record<string, unknown>>;
 const get = (input: Record<string, unknown>) =>
   skillsRouter
@@ -80,6 +80,14 @@ describe("hub skills.getSkills serves the generated always-on skill", () => {
       metadata: { autoLoad: true, generated: true, skillType: "instruction" },
     });
     expect(String(row!.body)).toMatch(/How we work here/);
+    // The reader is the person (the IS key names no agent), the space is the
+    // pinned one, and the wait is bounded under the IS's 5 s for the WHOLE read.
+    expect(readHow).toHaveBeenCalledWith(
+      { userId: "user-1", agentUserId: null, isHubProtocol: true },
+      WS,
+      { timeoutMs: GENERATED_SKILL_WAIT_MS }
+    );
+    expect(GENERATED_SKILL_WAIT_MS).toBeLessThanOrEqual(2_000);
     // The stored skills are all still there.
     expect(out.map((r) => r.id)).toContain("own-1");
   });

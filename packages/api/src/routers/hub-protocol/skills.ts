@@ -13,6 +13,9 @@ import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
 import { readHowWeWorkHere } from "../../services/space-contract/space-start-read.js";
 
+/** Contract wait of the skills read; the IS gives the whole read 5 s. */
+export const GENERATED_SKILL_WAIT_MS = 1_500;
+
 export const skillsRouter = router({
   /**
    * Get skills for user
@@ -108,9 +111,11 @@ export const skillsRouter = router({
             isHubProtocol: true,
           },
           input.workspaceId,
-          // The IS waits 5 s for this whole read: the skill then says it could
-          // not be read, and the derivation goes on for the next turn.
-          { timeoutMs: 3_000 }
+          // The IS races the WHOLE skills read (this door's two paged queries
+          // and this wait) against 5 s (`SKILL_FETCH_TIMEOUT_MS`,
+          // dynamic-skill-loader.ts): a slow derivation must cost only this
+          // skill ("could not be read"), never every skill of the turn.
+          { timeoutMs: GENERATED_SKILL_WAIT_MS }
         );
         if (how) {
           const at = new Date().toISOString();

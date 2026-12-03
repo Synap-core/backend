@@ -10,6 +10,7 @@
  * cache is bounded. A full orient asks for a fresh read (`fresh`) and refreshes
  * what the cache holds.
  */
+import { getRequestGrant } from "@synap/database";
 import type { SpaceContract } from "./space-contract.js";
 import {
   readSpaceContract,
@@ -22,10 +23,12 @@ import {
   type SpaceStart,
 } from "./space-start.js";
 
-export const CONTRACT_TTL_MS = 30_000;
+/** Long enough to dedupe the orient + skills pair of one turn; counts stay near-live. */
+export const CONTRACT_TTL_MS = 5_000;
 const CONTRACT_CACHE_MAX = 200;
 
 interface Hit {
+  startedAt: number;
   expiresAt: number;
   contract: SpaceContract;
 }
@@ -56,6 +59,10 @@ export async function readSpaceContractShared(
   const now = opts.now ?? Date.now;
   const read = opts.read ?? readSpaceContract;
   const key = keyOf(reader, workspaceId);
+  // A key's GRANT narrows every read of the contract (scopedDb) and is not part
+  // of (user, agent, space): two keys of one user can hold different grants. A
+  // granted read is never served from, shared with or kept in the cache.
+  const granted = getRequestGrant() !== undefined;
   const within = (p: Promise<SpaceContract>): Promise<SpaceContract> => {
     if (!opts.timeoutMs) return p;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -74,12 +81,14 @@ export async function readSpaceContractShared(
       }),
     ]).finally(() => clearTimeout(timer));
   };
+  if (granted) return within(read(reader, workspaceId));
   if (!opts.fresh) {
     const hit = cache.get(key);
     if (hit && hit.expiresAt > now()) return hit.contract;
     const pending = inflight.get(key);
     if (pending) return within(pending);
   }
+  const startedAt = now();
   const run = read(reader, workspaceId).then((contract) => {
     if (cache.size >= CONTRACT_CACHE_MAX) {
       for (const [k, v] of cache) if (v.expiresAt <= now()) cache.delete(k);
@@ -88,7 +97,14 @@ export async function readSpaceContractShared(
         if (oldest !== undefined) cache.delete(oldest);
       }
     }
-    cache.set(key, { expiresAt: now() + CONTRACT_TTL_MS, contract });
+    // An older read that finishes late never replaces a fresher one.
+    const prev = cache.get(key);
+    if (!prev || prev.startedAt <= startedAt)
+      cache.set(key, {
+        startedAt,
+        expiresAt: now() + CONTRACT_TTL_MS,
+        contract,
+      });
     return contract;
   });
   inflight.set(key, run);
