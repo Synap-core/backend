@@ -430,7 +430,9 @@ describe("the health a fenced key gets says what it could not read", () => {
   it("a key that also reads playbooks whole gets them evaluated", async () => {
     const g = grantOf(scope(["entity.finding.read", "playbook.read"], [WS]));
     const checks = checksOf(await diag(g, WS));
-    for (const id of PLAYBOOK_DERIVED)
+    // Overlap stays cannot_tell for ANY fenced key: schedules (workers) are
+    // read by no grant seam, so they are said withheld.
+    for (const id of PLAYBOOK_DERIVED.filter((x) => x !== "playbook-overlap"))
       expect(checks.find((x) => x.id === id)!.status, id).not.toBe(
         "cannot_tell"
       );
