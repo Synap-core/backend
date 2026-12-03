@@ -439,11 +439,13 @@ describe("a scope that holds the permission but reaches nothing says so, never a
   it.each([
     [
       "entity-pinned",
-      pinned(["proposal.read", "session.read"], { entityIds: [S_WS] }),
+      pinned(["proposal.read", "session.read", "playbook.read"], {
+        entityIds: [S_WS],
+      }),
     ],
     [
       "project-pinned",
-      pinned(["proposal.read", "session.read"], {
+      pinned(["proposal.read", "session.read", "playbook.read"], {
         projectIds: ["88888888-8888-4888-8888-888888888888"],
       }),
     ],
