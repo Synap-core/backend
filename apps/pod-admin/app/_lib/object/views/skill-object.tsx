@@ -37,7 +37,8 @@ import { ExitLink } from "../../../../lib/exit-link";
 import { openIn } from "../../../../lib/open-in";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
-import { ProposedRecordCard } from "../../../proposal/[id]/ProposedRecordCard";
+import { ProposedObject } from "../../../proposal/[id]/ProposedObject";
+import { objectLayerOf } from "../../../proposal/[id]/proposed-object-model";
 import { TOOLS_CATALOGS } from "../../../(admin)/tools/_lib/copy";
 import { skillRow } from "../../../(admin)/tools/_lib/skills-model";
 import { approvedStatus } from "../../../(admin)/tools/_lib/tool-status";
@@ -220,7 +221,11 @@ export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         isPending={setApproved.isPending}
       >
         <div className="max-h-[50vh] overflow-y-auto">
-          {row.record && <ProposedRecordCard record={row.record} />}
+          {row.record && (
+            <ProposedObject
+              view={objectLayerOf({ record: row.record, entity: false })}
+            />
+          )}
         </div>
         {refusal && <p className="text-[12.5px] text-status-down">{refusal}</p>}
       </ConfirmModal>

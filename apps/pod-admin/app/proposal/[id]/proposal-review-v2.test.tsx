@@ -99,6 +99,9 @@ vi.mock("../../../lib/trpc", async () => ({
         }),
       },
       reject: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      // A capture's items may be left out (`ProposedItem`).
+      rejectItem: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      restoreItem: { useMutation: () => ({ mutate() {}, isPending: false }) },
       revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
       // Nothing is applying in the background (`approval-progress`).
       approvalProgress: {
@@ -1223,7 +1226,18 @@ describe("a lifecycle move reads as the move", () => {
     expect(move).toContain("data-status-final");
     const page = text(html);
     expect(page).not.toMatch(/changeStatus|Expected from|Closes it/);
-    expect(html).not.toContain("data-proposed-record");
+    // The move is drawn on the entity, in its status slot, inside the
+    // proposed frame (W7 slice 2): never a card of its own beside it.
+    const frame = html.indexOf('data-proposed-frame="proposed"');
+    const record = html.indexOf('data-proposed-op="move"');
+    const slot = html.indexOf("data-status-slot");
+    expect(frame).toBeGreaterThan(-1);
+    expect(frame).toBeLessThan(record);
+    expect(record).toBeLessThan(slot);
+    expect(slot).toBeLessThan(html.indexOf("data-status-move"));
+    // Read: the move stands alone (no fields to mark), and an unanswered
+    // read is never said as a failed one.
+    expect(html).not.toContain("data-layer-unread");
   });
 
   /* Approved, its object's one door is the decided line's Open, never a

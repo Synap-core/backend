@@ -125,9 +125,15 @@ import {
 } from "./DuplicateChoice";
 import {
   PartEdgeList,
-  ProposedRecordCard,
+  ProposedItem,
+  ProposedObject,
   RecordGroupList,
-} from "./ProposedRecordCard";
+} from "./ProposedObject";
+import {
+  leaveOutRefs,
+  leftOutRefs,
+  objectLayerOf,
+} from "./proposed-object-model";
 import type { RequestStory } from "@synap-core/types/needs-you";
 import {
   RequestStoryView,
@@ -1442,13 +1448,72 @@ export function ProposalReviewBody({
     ),
     ...(turnsOn ? records.map((r) => r.ref) : []),
   ]);
+  // The items a person left out of a capture (`rejectItem`).
+  const leftOut = leftOutRefs(p.data);
   const groups = recordGroups(
     records,
-    (record) => actingRefs.has(record.ref) || itemByRef.has(record.ref)
+    (record) =>
+      actingRefs.has(record.ref) ||
+      itemByRef.has(record.ref) ||
+      leftOut.has(record.ref)
   );
   const orphanItems = (duplicate?.items ?? []).filter(
     (item) => !records.some((r) => r.ref === item.forRef)
   );
+
+  /* A request about an ENTITY draws the entity, its change on it, inside
+     the frame (wave 7 slice 2, design fe9803a4 §2.4): its fields as its own
+     page plans them, each change marked in place, a move in its status
+     slot, a removal struck. While it is to decide, the entity as it is now
+     is read on the reader's floor: a reader it refuses sees only what the
+     request sets. A capture draws one frame per item, each with Leave out. */
+  const entityTarget = !graph && p.targetType === "entity";
+  const target = actionable ? defs.target : null;
+  const sourceByRef = new Map(
+    graphItems.flatMap((item) =>
+      item.shape === "record" ? [[item.record.ref, item.source] as const] : []
+    )
+  );
+  const entityFramed =
+    !docLayer &&
+    entityTarget &&
+    ((singleObject && records.length === 1) || (!!move && !records.length));
+  const itemsFramed = !docLayer && graph;
+  const removable = leaveOutRefs({
+    pending: actionable && status === "pending",
+    operations: (payload as { operations?: unknown } | null)?.operations,
+    items: graph
+      ? records.map((r) => ({
+          ref: r.ref,
+          op: r.op,
+          ...(reviewGraph ? { source: sourceByRef.get(r.ref) ?? "" } : {}),
+        }))
+      : [],
+  });
+  const layerOf = (record: ProposedRecord) => {
+    const isEntity = graph
+      ? !reviewGraph || sourceByRef.get(record.ref) === "entities"
+      : entityTarget;
+    return objectLayerOf({
+      record,
+      entity: isEntity,
+      definitions: !isEntity
+        ? undefined
+        : graph
+          ? record.kind
+            ? defs.definitionsFor(record.kind)
+            : undefined
+          : defs.definitions,
+      target: entityTarget ? target : null,
+    });
+  };
+  /* The object's door sits on its frame while it is to decide. */
+  const aboutDoor = about ? (
+    <UpdatedDoor
+      updated={about}
+      kind={about.kind === "entity" ? defs.targetKind : null}
+    />
+  ) : undefined;
 
   /* A review of a document, or one that shows text (code, prose), reads at
      a document's width; the receiver card widens on this mark. */
@@ -1587,7 +1652,7 @@ export function ProposalReviewBody({
           !(live && (p.landed ?? []).every((o) => o.id === live.id)) && (
             <MadeSection landed={p.landed} />
           )}
-        {about && !docLayer && (
+        {about && !docLayer && !entityFramed && (
           <UpdatedDoor
             updated={about}
             kind={about.kind === "entity" ? defs.targetKind : null}
@@ -1664,6 +1729,28 @@ export function ProposalReviewBody({
                 fallback={<DocumentChanges changes={docChanges} />}
               />
             )
+          ) : move && entityFramed ? (
+            <ProposedFrame
+              state={frame}
+              layer={{ op: "move" }}
+              aside={aboutDoor}
+            >
+              <ProposedObject
+                view={objectLayerOf({
+                  record: null,
+                  move,
+                  name: p.targetName ? String(p.targetName) : null,
+                  kind: defs.targetKind,
+                  entity: true,
+                  definitions: defs.definitions,
+                  target,
+                })}
+                inline
+                framed
+                why={moveSays?.sentence ?? null}
+                onRetry={defs.retryTarget}
+              />
+            </ProposedFrame>
           ) : move ? (
             <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
           ) : toolRun ? (
@@ -1704,13 +1791,17 @@ export function ProposalReviewBody({
                     group={group}
                     render={(record) => {
                       const item = itemByRef.get(record.ref);
-                      return (
-                        <ProposedRecordCard
+                      const view = layerOf(record);
+                      const object = (itemLeftOut: boolean) => (
+                        <ProposedObject
                           key={record.ref}
-                          record={record}
+                          view={view}
                           media={recordMedia}
                           mediaAlt={recordMediaAlt}
                           inline={singleObject}
+                          framed={entityFramed || itemsFramed}
+                          leftOut={itemLeftOut}
+                          onRetry={defs.retryTarget}
                         >
                           {twinsUnderCard && (
                             <div className="border-t border-foreground/[0.06] pt-3">
@@ -1741,8 +1832,35 @@ export function ProposalReviewBody({
                                 />
                               </div>
                             ))}
-                        </ProposedRecordCard>
+                        </ProposedObject>
                       );
+                      if (itemsFramed) {
+                        return (
+                          <ProposedItem
+                            key={record.ref}
+                            proposalId={p.id}
+                            view={view}
+                            frame={frame}
+                            removable={removable.has(record.ref)}
+                            leftOut={leftOut.has(record.ref)}
+                          >
+                            {object}
+                          </ProposedItem>
+                        );
+                      }
+                      if (entityFramed) {
+                        return (
+                          <ProposedFrame
+                            key={record.ref}
+                            state={frame}
+                            layer={view.corner}
+                            aside={aboutDoor}
+                          >
+                            {object(false)}
+                          </ProposedFrame>
+                        );
+                      }
+                      return object(false);
                     }}
                   />
                 ))}
@@ -1759,15 +1877,18 @@ export function ProposalReviewBody({
         {/* A graph item whose card is not drawn still owes its choice: it is
           never sent on a default nobody saw. */}
         {orphanItems.map((item) => (
-          <ProposedRecordCard
+          <ProposedObject
             key={item.forRef}
-            record={{
-              ref: item.forRef,
-              title: item.forTitle,
-              kind: item.resolvable[0]?.kind ?? null,
-              op: "create",
-              fields: [],
-            }}
+            view={objectLayerOf({
+              record: {
+                ref: item.forRef,
+                title: item.forTitle,
+                kind: item.resolvable[0]?.kind ?? null,
+                op: "create",
+                fields: [],
+              },
+              entity: false,
+            })}
           >
             {actionable ? (
               <ItemTwinChoice
@@ -1781,7 +1902,7 @@ export function ProposalReviewBody({
             ) : (
               <TwinDoors candidates={item.resolvable} withFor={false} />
             )}
-          </ProposedRecordCard>
+          </ProposedObject>
         ))}
         {flatTwins.length > 0 && !twinsUnderCard && (
           <TwinDoors

@@ -153,6 +153,30 @@ export const en = {
   "frame.replace": "Proposed · New version",
   "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
   "frame.drift": "Changed since asked",
+  // An entity drawn with its proposed change on it (wave 7 slice 2, design
+  // fe9803a4 §2.4): its move, its removal, a capture's items, the read floor.
+  "frame.move": "Proposed · Status",
+  "frame.delete": "Proposed · Will be removed",
+  "frame.leftOut": "Left out",
+  "item.leaveOut": "Leave out",
+  "item.putBack": "Put back",
+  "item.failed": "That didn’t go through. Try again.",
+  "object.hidden":
+    "You can’t open this {obj}, so only what this request would set is shown.",
+  "object.hiddenAny":
+    "You can’t open what this changes, so only what this request would set is shown.",
+  "object.failed":
+    "The rest of this {obj} couldn’t be read, so only what this request changes is shown.",
+  "object.failedAny":
+    "What this changes couldn’t be read, so only what this request changes is shown.",
+  "object.retry": "Try again",
+  "object.now": "Now",
+  "object.markAdd": "Added:",
+  "object.markChange": "Changed:",
+  "object.markRemove": "Removed:",
+  "object.markBefore": "Before:",
+  "object.markAfter": "After:",
+  "record.showAllFields": "Show all {n} fields",
   "doc.loading": "Reading the document…",
   "doc.hidden":
     "You can’t open this document, so only the parts this request changes are shown.",
@@ -189,8 +213,6 @@ export const en = {
   "record.after": "After",
   "record.empty": "empty",
   "record.removed": "removed",
-  "record.stale":
-    "Edited since this was proposed — the value before is out of date.",
   /** An agent's ask to add a duty (`agentDuty/create`), its fields. */
   "duty.sentence": "What it does",
   "duty.skills": "Skills it loads",
@@ -344,6 +366,28 @@ export const fr: Catalog<typeof en> = {
   "frame.update":
     "Proposé · {n, plural, one {# changement} other {# changements}}",
   "frame.drift": "Modifié depuis la demande",
+  "frame.move": "Proposé · Statut",
+  "frame.delete": "Proposé · Sera supprimé",
+  "frame.leftOut": "Laissé de côté",
+  "item.leaveOut": "Laisser de côté",
+  "item.putBack": "Remettre",
+  "item.failed": "Cela n’a pas abouti. Réessayez.",
+  "object.hidden":
+    "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : seul ce que cette demande définirait est affiché.",
+  "object.failed":
+    "Le reste {objG, select, f {de cette {obj}} m {{objV, select, yes {de cet {obj}} other {de ce {obj}}}} other {de cet élément}} n’a pas pu être lu : seul ce que cette demande modifie est affiché.",
+  "object.hiddenAny":
+    "Vous ne pouvez pas ouvrir ce que cette demande modifie : seul ce qu’elle définirait est affiché.",
+  "object.failedAny":
+    "Ce que cette demande modifie n’a pas pu être lu : seul ce qu’elle change est affiché.",
+  "object.retry": "Réessayer",
+  "object.now": "Maintenant",
+  "object.markAdd": "Ajouté :",
+  "object.markChange": "Modifié :",
+  "object.markRemove": "Supprimé :",
+  "object.markBefore": "Avant :",
+  "object.markAfter": "Après :",
+  "record.showAllFields": "Afficher les {n} champs",
   "doc.loading": "Lecture du document…",
   "doc.hidden":
     "Vous ne pouvez pas ouvrir ce document : seules les parties que cette demande modifie sont affichées.",
@@ -379,8 +423,6 @@ export const fr: Catalog<typeof en> = {
   "record.after": "Après",
   "record.empty": "vide",
   "record.removed": "supprimé",
-  "record.stale":
-    "Modifié depuis la demande — la valeur d’avant n’est plus à jour.",
   "duty.sentence": "Ce qu’elle fait",
   "duty.skills": "Compétences chargées",
   "duty.writeMode": "Comment ses changements arrivent, suggéré à l’approbation",
