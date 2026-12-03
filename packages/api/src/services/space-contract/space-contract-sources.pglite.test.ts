@@ -571,15 +571,20 @@ describe("orient under a key's grant", () => {
     expect(ids(await orient(projectOnlyGrant))).toEqual([]);
   });
 
-  it("a pin on a granted space SUCCEEDS with its brief; an unfenced pin and a `*` key too", async () => {
-    for (const grant of [grantOn(WS), null, unfencedGrant]) {
-      const r = await orient(grant, WS);
+  it.each([
+    ["a grant naming the space", () => grantOn(WS)],
+    ["an unfenced key (no grant)", () => null],
+    ["a `*` key", () => unfencedGrant],
+  ])(
+    "a pin on a granted space SUCCEEDS with its brief: %s",
+    async (_n, grant) => {
+      const r = await orient(grant(), WS);
       expect(ids(r)).toEqual([WS]);
       expect(JSON.stringify(r.brief)).toContain(
         "Keep findings moving to verified"
       );
     }
-  });
+  );
 });
 
 describe("the space catalog and the listing doors under a key's grant", () => {
@@ -644,5 +649,67 @@ describe("Hub GET /workspaces under a key's grant", () => {
     expect(await list(null)).toEqual([WS, WS_SRC].sort());
     expect(await list(grantOn(WS_SRC))).toEqual([WS_SRC]);
     expect(await list(projectOnlyGrant)).toEqual([]);
+  });
+});
+
+describe("suggestSpacesForKinds (find and ask hints) under a key's grant", () => {
+  const E1 = "aaaaaaaa-0000-4000-8000-000000000001";
+  const E2 = "aaaaaaaa-0000-4000-8000-000000000002";
+  const E3 = "aaaaaaaa-0000-4000-8000-000000000003";
+  beforeAll(async () => {
+    // Builder holds two findings, Brand one: both spaces are Alice's.
+    for (const [id, ws] of [
+      [E1, WS],
+      [E2, WS],
+      [E3, WS_SRC],
+    ] as const)
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, created_at, updated_at)
+         values ($1,$2,$3,$4,'finding','f','{}'::jsonb,now(),now())`,
+        [id, ALICE, ws, FINDING]
+      );
+  });
+  const hint = async (grant: KeyGrant | null) => {
+    const { suggestSpacesForKinds } =
+      await import("../discover/space-catalog.js");
+    const run = () => suggestSpacesForKinds(ALICE, ["finding"]);
+    const r = await (grant ? runWithGrant(grant, run) : run());
+    if (!r || !("matches" in r)) throw new Error(JSON.stringify(r));
+    return r.matches.map((m) => m.workspaceId);
+  };
+  it("names the spaces holding the kind: every space for an unfenced key, the granted one only for a grant", async () => {
+    expect(await hint(null)).toEqual([WS, WS_SRC]);
+    expect(await hint(grantOn(WS_SRC))).toEqual([WS_SRC]);
+    expect(await hint(projectOnlyGrant)).toEqual([]);
+  });
+});
+
+describe("MCP synap_list_workspaces under a key's grant", () => {
+  const list = async (grant: KeyGrant | null) => {
+    const { workspaceHandlers } =
+      await import("../../routers/mcp/handlers/workspace.js");
+    const run = () =>
+      workspaceHandlers.synap_list_workspaces!({
+        toolName: "synap_list_workspaces",
+        args: {},
+        userId: ALICE,
+        apiKeyScopes: ["mcp.read"],
+      } as never);
+    const res = await (grant ? runWithGrant(grant, run) : run());
+    const body = JSON.parse((res.content?.[0] as { text: string }).text) as {
+      error?: string;
+      count: number;
+      workspaces: Array<{ id: string }>;
+    };
+    if (body.error) throw new Error(body.error);
+    return body;
+  };
+  it("lists the granted spaces only, and counts only them", async () => {
+    const all = await list(null);
+    expect(all.workspaces.map((w) => w.id).sort()).toEqual([WS, WS_SRC].sort());
+    const some = await list(grantOn(WS_SRC));
+    expect(some.workspaces.map((w) => w.id)).toEqual([WS_SRC]);
+    expect(some.count).toBe(1);
+    expect((await list(projectOnlyGrant)).workspaces).toEqual([]);
   });
 });
