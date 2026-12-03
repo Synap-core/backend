@@ -15,6 +15,8 @@ import {
 } from "./space-start.js";
 import {
   clearSpaceContractCache,
+  CONTRACT_FRESH_MS,
+  CONTRACT_STALE_MS,
   readHowWeWorkHere,
   readSpaceContractShared,
 } from "./space-start-read.js";
@@ -532,7 +534,7 @@ describe("the contract is read once and shared", () => {
     expect(calls.n).toBe(2);
   });
 
-  it("a read made under a key's grant is never cached or shared (same user, two grants)", async () => {
+  it("a read made under a key's grant is kept under THAT grant only (same user, two grants)", async () => {
     const calls = { n: 0 };
     const read = fake(calls);
     const grantA = { scopes: [], clientId: "app-a" } as never;
@@ -549,6 +551,14 @@ describe("the contract is read once and shared", () => {
     expect(calls.n).toBe(3);
     // The ungranted one IS kept for the next ungranted call.
     await readSpaceContractShared(reader, WS, { read });
+    expect(calls.n).toBe(3);
+    // A fenced key's read is kept for that same grant (no longer always cold).
+    await runWithGrant(grantA, () =>
+      readSpaceContractShared(reader, WS, { read })
+    );
+    await runWithGrant(grantB, () =>
+      readSpaceContractShared(reader, WS, { read })
+    );
     expect(calls.n).toBe(3);
   });
 
@@ -592,9 +602,75 @@ describe("the contract is read once and shared", () => {
     const read = fake(calls);
     let t = 1_000;
     await readSpaceContractShared(reader, WS, { read, now: () => t });
-    t += 31_000;
+    t += CONTRACT_STALE_MS + 1;
     await readSpaceContractShared(reader, WS, { read, now: () => t });
     expect(calls.n).toBe(2);
+  });
+
+  it("a stale entry is served at once while ONE refresh runs behind", async () => {
+    const calls = { n: 0 };
+    let release: () => void = () => undefined;
+    const read = (async () => {
+      calls.n++;
+      if (calls.n > 1) await new Promise<void>((r) => (release = r));
+      return contractOf();
+    }) as never;
+    let t = 1_000;
+    await readSpaceContractShared(reader, WS, { read, now: () => t });
+    t += CONTRACT_FRESH_MS + 1;
+    // Stale: answered without waiting for the (blocked) refresh, three times.
+    for (let i = 0; i < 3; i++)
+      await readSpaceContractShared(reader, WS, {
+        read,
+        now: () => t,
+        timeoutMs: 20,
+      });
+    expect(calls.n).toBe(2); // the first read + ONE refresh (single flight)
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    // The refresh landed: fresh again, no further read.
+    await readSpaceContractShared(reader, WS, { read, now: () => t });
+    expect(calls.n).toBe(2);
+  });
+
+  it("a failed background refresh keeps the last good value and is never thrown", async () => {
+    const good = await contractOf();
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(good)
+      .mockRejectedValueOnce(new Error("db slow"))
+      .mockResolvedValueOnce(good);
+    let t = 1_000;
+    await readSpaceContractShared(reader, WS, {
+      read: read as never,
+      now: () => t,
+    });
+    t += CONTRACT_FRESH_MS + 1;
+    await expect(
+      readSpaceContractShared(reader, WS, { read: read as never, now: () => t })
+    ).resolves.toBe(good);
+    await new Promise((r) => setTimeout(r, 0));
+    // Still the last good value, and the failed refresh did not become a fact.
+    await expect(
+      readSpaceContractShared(reader, WS, { read: read as never, now: () => t })
+    ).resolves.toBe(good);
+  });
+
+  it("a start-scope entry is never served to a full reader; a full one serves a start reader", async () => {
+    const scopes: string[] = [];
+    const read = (async (_r: unknown, _w: unknown, o?: { scope?: string }) => {
+      scopes.push(o?.scope ?? "full");
+      return contractOf();
+    }) as never;
+    await readSpaceContractShared(reader, WS, { read, scope: "start" });
+    await readSpaceContractShared(reader, WS, { read });
+    expect(scopes).toEqual(["start", "full"]);
+    await readSpaceContractShared(reader, WS, { read, scope: "start" });
+    expect(scopes).toEqual(["start", "full"]);
+    clearSpaceContractCache();
+    await readSpaceContractShared(reader, WS, { read });
+    await readSpaceContractShared(reader, WS, { read, scope: "start" });
+    expect(scopes).toEqual(["start", "full", "full"]);
   });
 });
 

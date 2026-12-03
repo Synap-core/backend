@@ -186,6 +186,7 @@ describe("orient: the start block", () => {
     expect(Object.keys(out).slice(0, 2)).toEqual(["startHere", "start"]);
     expect(shared.read.mock.calls[0]![2]).toMatchObject({
       fresh: false,
+      scope: "start",
       timeoutMs: 2_500,
     });
   });
@@ -196,7 +197,10 @@ describe("orient: the start block", () => {
     expect(out.start).toMatchObject({ name: "A" });
     expect(out.contract).toMatchObject({ workspaceId: "ws-a" });
     expect(shared.read).toHaveBeenCalledTimes(1);
-    expect(shared.read.mock.calls[0]![2]).toMatchObject({ fresh: true });
+    expect(shared.read.mock.calls[0]![2]).toMatchObject({
+      fresh: true,
+      scope: "full",
+    });
   });
 
   it("an unpinned orient reads no contract and has no start", async () => {

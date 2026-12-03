@@ -1211,7 +1211,13 @@ export async function discover(
           },
           workspaceId,
           // A full orient reads the definitions again; light reuses a recent read.
-          { fresh: detail === "full", timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS }
+          // A full orient reads the whole contract; the start block alone reads
+          // only what it renders (the main kind's flow), warm when it can.
+          {
+            fresh: detail === "full",
+            scope: detail === "full" ? "full" : "start",
+            timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS,
+          }
         ).then(
           (c) => ({ ok: true as const, c }),
           (err: unknown) => {

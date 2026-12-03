@@ -1,18 +1,29 @@
 /**
  * The reads behind the start block and the generated always-on skill.
  *
- * `readSpaceContract` costs one `readFlowOf` per output kind, and an agent turn
- * asks for the start block (orient) AND the generated skill (the IS skill read)
- * on every turn of a space. So the contract is read ONCE per reader and space
- * and shared for a short while: the same call serves both, and a burst of turns
- * is one derivation. Only a SUCCESSFUL read is kept (a failure is never
- * replayed as a fact), concurrent callers share the read in flight, and the
- * cache is bounded. A full orient asks for a fresh read (`fresh`) and refreshes
- * what the cache holds.
+ * An agent turn asks for the start block (orient) AND the generated skill (the
+ * IS skill read) on every turn of a space, and the contract costs reads per
+ * output kind. So the result is kept STALE-WHILE-REVALIDATE: fresh for
+ * `CONTRACT_FRESH_MS`; after that served at once, as it stands, for up to
+ * `CONTRACT_STALE_MS` while ONE background refresh runs (single-flight). Only a
+ * SUCCESSFUL read is kept, a failed refresh keeps the last good value (its
+ * `derivedAt` says how old it is), and the first read of a cold key keeps the
+ * bounded wait and says `unavailable` with the real reason when it is exceeded
+ * (the read goes on and is kept, so the next call is warm).
+ *
+ * Who a result is served to: the key is reader + agent + space + scope + the
+ * key's GRANT. An unfenced `*` grant (or none: a person) shares as one; a
+ * fenced grant keys by its fingerprint (`grantFingerprint`), so a narrower key
+ * never gets what a wider one read, and two keys with the same grant share.
+ * A `start` scope result is never served to a `full` reader; a `full` result
+ * serves a `start` reader (it holds everything the start block renders). A full
+ * orient asks for a fresh read (`fresh`) and refreshes what the cache holds.
  */
 import { getRequestGrant } from "@synap/database";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
-import type { SpaceContract } from "./space-contract.js";
+import { grantFingerprint } from "../../access/grant-fingerprint.js";
+import { createLogger } from "@synap-core/core";
+import type { ContractScope, SpaceContract } from "./space-contract.js";
 import {
   readSpaceContract,
   type SpaceContractReader,
@@ -24,21 +35,29 @@ import {
   type SpaceStart,
 } from "./space-start.js";
 
-/** Long enough to dedupe the orient + skills pair of one turn; counts stay near-live. */
-export const CONTRACT_TTL_MS = 5_000;
+const logger = createLogger({ module: "space-start-read" });
+
+/** A kept contract is served without a refresh for this long (counts stay near-live). */
+export const CONTRACT_FRESH_MS = 45_000;
+/** After that it is served as it stands, and refreshed behind, until this age. */
+export const CONTRACT_STALE_MS = 10 * 60_000;
 const CONTRACT_CACHE_MAX = 200;
 
 interface Hit {
   startedAt: number;
-  expiresAt: number;
   contract: SpaceContract;
 }
 
 const cache = new Map<string, Hit>();
 const inflight = new Map<string, Promise<SpaceContract>>();
 
-const keyOf = (reader: SpaceContractReader, workspaceId: string): string =>
-  `${reader.userId}|${reader.agentUserId ?? ""}|${workspaceId}`;
+const keyOf = (
+  reader: SpaceContractReader,
+  workspaceId: string,
+  grant: string,
+  scope: ContractScope
+): string =>
+  `${reader.userId}|${reader.agentUserId ?? ""}|${workspaceId}|${grant}|${scope}`;
 
 /** Test seam: forget every kept contract. */
 export function clearSpaceContractCache(): void {
@@ -51,6 +70,8 @@ export async function readSpaceContractShared(
   workspaceId: string,
   opts: {
     fresh?: boolean;
+    /** What to derive: the whole contract (default) or only the start block's part. */
+    scope?: ContractScope;
     /** Answer "took too long" after this long; the read goes on and is kept. */
     timeoutMs?: number;
     now?: () => number;
@@ -59,13 +80,18 @@ export async function readSpaceContractShared(
 ): Promise<SpaceContract> {
   const now = opts.now ?? Date.now;
   const read = opts.read ?? readSpaceContract;
-  const key = keyOf(reader, workspaceId);
+  const scope: ContractScope = opts.scope ?? "full";
   // A key's GRANT narrows every read of the contract (scopedDb) and is not part
-  // of (user, agent, space): two keys of one user can hold different grants. A
-  // FENCED grant's read is never served from, shared with or kept in the
-  // cache. A full-access grant (`*`, the IS delegation's) narrows nothing, so
-  // it reads as a person does and keeps the shared read.
-  const granted = isFencedGrant(getRequestGrant());
+  // of (user, agent, space): two keys of one user can hold different grants.
+  // The grant is part of the key: `*` (full access, or no grant) shares as one;
+  // a fenced grant is its own fingerprint.
+  const grant = getRequestGrant();
+  const grantKey =
+    grant && isFencedGrant(grant) ? `g:${grantFingerprint(grant)}` : "*";
+  const key = keyOf(reader, workspaceId, grantKey, scope);
+  // A `full` contract holds everything a `start` reader renders.
+  const fullKey =
+    scope === "start" ? keyOf(reader, workspaceId, grantKey, "full") : null;
   const within = (p: Promise<SpaceContract>): Promise<SpaceContract> => {
     if (!opts.timeoutMs) return p;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -84,39 +110,62 @@ export async function readSpaceContractShared(
       }),
     ]).finally(() => clearTimeout(timer));
   };
-  if (granted) return within(read(reader, workspaceId));
-  if (!opts.fresh) {
-    const hit = cache.get(key);
-    if (hit && hit.expiresAt > now()) return hit.contract;
-    const pending = inflight.get(key);
-    if (pending) return within(pending);
-  }
-  const startedAt = now();
-  const run = read(reader, workspaceId).then((contract) => {
-    if (cache.size >= CONTRACT_CACHE_MAX) {
-      for (const [k, v] of cache) if (v.expiresAt <= now()) cache.delete(k);
+
+  /** ONE read in flight per key; a success is kept, a failure leaves nothing. */
+  const refresh = (): Promise<SpaceContract> => {
+    // A `fresh` read never joins one already running (it asked for a new one).
+    const pending = opts.fresh ? undefined : inflight.get(key);
+    if (pending) return pending;
+    const startedAt = now();
+    const run = read(reader, workspaceId, { scope }).then((contract) => {
       if (cache.size >= CONTRACT_CACHE_MAX) {
-        const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
+        for (const [k, v] of cache)
+          if (now() - v.startedAt > CONTRACT_STALE_MS) cache.delete(k);
+        if (cache.size >= CONTRACT_CACHE_MAX) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) cache.delete(oldest);
+        }
+      }
+      // An older read that finishes late never replaces a fresher one.
+      const prev = cache.get(key);
+      if (!prev || prev.startedAt <= startedAt)
+        cache.set(key, { startedAt, contract });
+      return contract;
+    });
+    inflight.set(key, run);
+    const done = () => {
+      if (inflight.get(key) === run) inflight.delete(key);
+    };
+    run.then(done, done);
+    return run;
+  };
+
+  if (!opts.fresh) {
+    const own = cache.get(key);
+    const wider = fullKey ? cache.get(fullKey) : undefined;
+    const hit =
+      own && wider
+        ? wider.startedAt > own.startedAt
+          ? wider
+          : own
+        : (own ?? wider);
+    if (hit) {
+      const age = now() - hit.startedAt;
+      if (age < CONTRACT_FRESH_MS) return hit.contract;
+      if (age < CONTRACT_STALE_MS) {
+        // Served as it stands (its `derivedAt` says how old); ONE refresh runs
+        // behind. A failed refresh keeps this value and is logged, never thrown.
+        refresh().catch((err: unknown) =>
+          logger.warn(
+            { err, workspaceId },
+            "space contract refresh failed: the last good read is kept"
+          )
+        );
+        return hit.contract;
       }
     }
-    // An older read that finishes late never replaces a fresher one.
-    const prev = cache.get(key);
-    if (!prev || prev.startedAt <= startedAt)
-      cache.set(key, {
-        startedAt,
-        expiresAt: now() + CONTRACT_TTL_MS,
-        contract,
-      });
-    return contract;
-  });
-  inflight.set(key, run);
-  // A failure leaves nothing behind: the next call reads again.
-  const done = () => {
-    if (inflight.get(key) === run) inflight.delete(key);
-  };
-  run.then(done, done);
-  return within(run);
+  }
+  return within(refresh());
 }
 
 /** The start block of a space; rejects as the contract does (no such space). */
@@ -125,8 +174,12 @@ export async function readSpaceStart(
   workspaceId: string,
   opts: Parameters<typeof readSpaceContractShared>[2] = {}
 ): Promise<SpaceStart> {
+  // The start block renders only the start scope's part of the contract.
   return buildSpaceStart(
-    await readSpaceContractShared(reader, workspaceId, opts)
+    await readSpaceContractShared(reader, workspaceId, {
+      scope: "start",
+      ...opts,
+    })
   );
 }
 

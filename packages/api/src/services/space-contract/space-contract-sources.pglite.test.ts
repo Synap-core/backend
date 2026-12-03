@@ -99,6 +99,7 @@ const WS_SRC = "66666666-6666-4666-8666-666666666666"; // Alice's: visible
 const WS_HID = "77777777-7777-4777-8777-777777777777"; // Bob's: Alice cannot see it
 const P_SEEN = "88888888-8888-4888-8888-888888888888";
 const P_HIDDEN = "99999999-9999-4999-8999-999999999999";
+const P_ELSEWHERE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; // Alice's, homed in WS_SRC
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -216,12 +217,13 @@ beforeAll(async () => {
     stages: [{ key: "look", name: "Look" }],
   });
   await q(
-    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Launch'), ($4,$5,null,'Bob private')`,
-    [P_SEEN, ALICE, WS, P_HIDDEN, BOB]
+    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Launch'), ($4,$5,null,'Bob private'), ($6,$2,$7,'Brand refresh')`,
+    [P_SEEN, ALICE, WS, P_HIDDEN, BOB, P_ELSEWHERE, WS_SRC]
   );
   for (const [p, purpose] of [
     [P_SEEN, "Findings for the launch"],
     [P_HIDDEN, "secret"],
+    [P_ELSEWHERE, "Brand work needs findings"],
   ] as const)
     await q(
       `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at)
@@ -294,7 +296,20 @@ describe("readSpaceContract on a seeded space", () => {
         projectName: "Launch",
         why: "Findings for the launch",
       },
+      // Homed in ANOTHER space than the one it uses: the workspace lens must
+      // not hide it (finding 088f525e), and listProjectsUsingWorkspace agrees.
+      {
+        projectId: P_ELSEWHERE,
+        projectName: "Brand refresh",
+        why: "Brand work needs findings",
+      },
     ]);
+    const { listProjectsUsingWorkspace } =
+      await import("../../utils/project-workspace.js");
+    const { db } = await import("@synap/database");
+    expect((await listProjectsUsingWorkspace(db, WS, ALICE)).sort()).toEqual(
+      [P_SEEN, P_ELSEWHERE].sort()
+    );
     expect(c.sideSpaces.value.sources).toEqual([
       {
         domain: "brand",
@@ -464,23 +479,28 @@ describe("the key's grant bounds which space's contract it may read", () => {
     await expect(
       runWithGrant(grantOn(WS_SRC), () => readSpaceContractShared(reader, WS))
     ).rejects.toThrow(/No space .* that you can see/);
-    // A granted read neither reads from nor writes the cache.
+    // A fenced read is kept under ITS grant only: the same grant again is
+    // served, a different grant and an unfenced reader each read once.
     clearSpaceContractCache();
-    await runWithGrant(grantOn(WS), () => readSpaceContractShared(reader, WS));
     let reads = 0;
     const counting = (async (...a: Parameters<typeof readSpaceContract>) => {
       reads++;
       return readSpaceContract(...a);
     }) as typeof readSpaceContract;
-    await runWithGrant(grantOn(WS), () =>
-      readSpaceContractShared(reader, WS, { read: counting })
-    );
-    await runWithGrant(grantOn(WS), () =>
-      readSpaceContractShared(reader, WS, { read: counting })
-    );
+    const asGrant = (g: KeyGrant) =>
+      runWithGrant(g, () =>
+        readSpaceContractShared(reader, WS, { read: counting })
+      );
+    await asGrant(grantOn(WS));
+    await asGrant(grantOn(WS));
+    expect(reads).toBe(1);
+    // Same user, a WIDER fenced grant: never served the narrower key's read.
+    await asGrant(grantOn(WS, WS_SRC));
     expect(reads).toBe(2);
-    // ... so the next unfenced read is a fresh one, not the granted read's.
+    // The unfenced reader never gets a fenced key's read, and the reverse.
     await readSpaceContractShared(reader, WS, { read: counting });
+    expect(reads).toBe(3);
+    await asGrant(grantOn(WS));
     expect(reads).toBe(3);
   });
 
@@ -605,8 +625,8 @@ describe("the space catalog and the listing doors under a key's grant", () => {
   });
 });
 
-describe("the shared contract read is cached only for a fenced grant", () => {
-  it("a `*` key keeps the shared read (one read for two calls); a fenced key reads each time", async () => {
+describe("the shared contract read is kept per grant", () => {
+  it("a `*` key keeps the shared read (one read for two calls); a fenced key keeps its own, by grant fingerprint", async () => {
     let reads = 0;
     const counting = (async (...a: Parameters<typeof readSpaceContract>) => {
       reads++;
@@ -624,7 +644,7 @@ describe("the shared contract read is cached only for a fenced grant", () => {
       await runWithGrant(grantOn(WS), () =>
         readSpaceContractShared(reader, WS, { read: counting })
       );
-    expect(reads).toBe(2);
+    expect(reads).toBe(1);
   });
 });
 
