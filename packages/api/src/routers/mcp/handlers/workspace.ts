@@ -26,6 +26,7 @@ import { summarizePackageContents } from "../../../services/package-contents-sum
 import { updateSpaceBriefGoverned } from "../../../services/space-brief-door.js";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
 import { getUserMemberWorkspaceIds } from "../../hub-protocol/rest/_shared.js";
+import { spacesWithinRequestGrant } from "../../../utils/grant-spaces.js";
 import {
   setAgentFocusWorkspace,
   setAgentFocusProject,
@@ -144,7 +145,11 @@ export const workspaceHandlers: McpHandlerMap = {
 
     // The user's own workspaces are the only valid targets (mirrors the
     // membership-only fallback the rest of the MCP adapter uses).
-    const memberIds = await getUserMemberWorkspaceIds(userId);
+    // A key's grant is a fence: a space it does not name is not its own to
+    // focus (its brief is read below), and is answered as one that is absent.
+    const memberIds = spacesWithinRequestGrant(
+      await getUserMemberWorkspaceIds(userId)
+    );
     if (memberIds.length === 0) {
       return ok({ error: "You have no workspaces to focus on yet." });
     }

@@ -12,7 +12,10 @@
  *    playbook's `guidance` ref not joined to the rule it reads;
  *  - a project the reader CANNOT see appearing in `usedBy`, or a declared
  *    source space the reader cannot see being named;
- *  - a key bounded by a grant told "no workers" instead of "withheld".
+ *  - a key bounded by a grant told "no workers" instead of "withheld";
+ *  - a space the KEY's grant does not name (while the person may read it)
+ *    revealed by the contract, the start block's skill, or an orient pin, or
+ *    a target space outside the grant named in `defaultSources`.
  *
  * Cannot see: a real pod's data, the Hub and MCP doors.
  */
@@ -78,6 +81,12 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { runWithGrant, type KeyGrant } from "@synap/database";
 import { readSpaceContract } from "./space-contract-sources.js";
+import {
+  clearSpaceContractCache,
+  readHowWeWorkHere,
+  readSpaceContractShared,
+} from "./space-start-read.js";
+import { discover, WorkspaceNotAccessibleError } from "../discover/discover.js";
 
 const ALICE = "user-alice";
 const BOB = "user-bob";
@@ -320,5 +329,184 @@ describe("readSpaceContract on a seeded space", () => {
     if (c.objects.status !== "derived")
       throw new Error(JSON.stringify(c.objects));
     expect(c.objects.value[0]!.lifecycle.status).toBe("unavailable");
+  });
+});
+
+// ── A key's grant is a fence on the space itself ─────────────────────────────
+// The person (Alice) may read WS and WS_SRC; the KEY's grant decides which of
+// them the key may see. `space()` reads the row with raw `db`, so only the
+// grant-vs-space check keeps a key off a space its grant does not name.
+const grantOn = (...spaces: string[]) =>
+  ({
+    scopes: [
+      {
+        permissions: ["entity.finding.read"],
+        workspaceIds: spaces,
+        projectIds: null,
+        entityIds: null,
+      },
+    ],
+    clientId: null,
+  }) as KeyGrant;
+const projectOnlyGrant = {
+  scopes: [
+    {
+      permissions: ["entity.finding.read"],
+      workspaceIds: null,
+      projectIds: [P_SEEN],
+      entityIds: null,
+    },
+  ],
+  clientId: null,
+} as KeyGrant;
+const unfencedGrant = {
+  scopes: [
+    {
+      permissions: ["*"],
+      workspaceIds: null,
+      projectIds: null,
+      entityIds: null,
+    },
+  ],
+  clientId: null,
+} as KeyGrant;
+
+describe("the key's grant bounds which space's contract it may read", () => {
+  it("a grant naming the space reads it; target spaces outside the grant are counted, never named", async () => {
+    const c = await runWithGrant(grantOn(WS), () =>
+      readSpaceContract(reader, WS)
+    );
+    expect(c.name).toBe("Builder");
+    if (c.sideSpaces.status !== "derived")
+      throw new Error(JSON.stringify(c.sideSpaces));
+    // Alice may read WS_SRC, the key's grant does not name it.
+    expect(c.sideSpaces.value.sources).toEqual([]);
+    expect(c.sideSpaces.value.hiddenSources).toBe(2);
+    expect(JSON.stringify(c)).not.toContain(WS_SRC);
+    expect(JSON.stringify(c)).not.toContain("Brand voice");
+  });
+
+  it("a grant naming both spaces names the target it names", async () => {
+    const c = await runWithGrant(grantOn(WS, WS_SRC), () =>
+      readSpaceContract(reader, WS)
+    );
+    if (c.sideSpaces.status !== "derived")
+      throw new Error(JSON.stringify(c.sideSpaces));
+    expect(c.sideSpaces.value.sources.map((x) => x.workspaceId)).toEqual([
+      WS_SRC,
+    ]);
+    expect(c.sideSpaces.value.hiddenSources).toBe(1);
+  });
+
+  it("a grant naming only ANOTHER space gets not-found, as a space that does not exist", async () => {
+    const refused = await runWithGrant(grantOn(WS_SRC), () =>
+      readSpaceContract(reader, WS).catch((e: Error) => e)
+    );
+    const absent = await readSpaceContract(
+      reader,
+      "12121212-1212-4212-8212-121212121212"
+    ).catch((e: Error) => e);
+    expect(refused).toBeInstanceOf(Error);
+    expect((refused as Error).name).toBe("SpaceContractNotFound");
+    expect((absent as Error).name).toBe("SpaceContractNotFound");
+    expect((refused as Error).message.replace(WS, "<id>")).toBe(
+      (absent as Error).message.replace(
+        "12121212-1212-4212-8212-121212121212",
+        "<id>"
+      )
+    );
+  });
+
+  it("a grant naming only a project (no space) names no space: not-found", async () => {
+    const e = await runWithGrant(projectOnlyGrant, () =>
+      readSpaceContract(reader, WS).catch((x: Error) => x)
+    );
+    expect((e as Error).name).toBe("SpaceContractNotFound");
+  });
+
+  it("an unfenced key, and the agent's own key with its person's membership, read as before", async () => {
+    const viaStar = await runWithGrant(unfencedGrant, () =>
+      readSpaceContract(reader, WS)
+    );
+    expect(viaStar.name).toBe("Builder");
+    const agent = await readSpaceContract(
+      { userId: ALICE, agentUserId: "agent-of-alice", isHubProtocol: true },
+      WS
+    );
+    expect(agent.name).toBe("Builder");
+    if (agent.sideSpaces.status !== "derived")
+      throw new Error(JSON.stringify(agent.sideSpaces));
+    expect(agent.sideSpaces.value.hiddenSources).toBe(1);
+  });
+
+  it("the skills door's reader appends nothing for a space the key's grant does not name", async () => {
+    clearSpaceContractCache();
+    expect(await readHowWeWorkHere(reader, WS)).not.toBeNull();
+    const refused = await runWithGrant(grantOn(WS_SRC), () =>
+      readHowWeWorkHere(reader, WS)
+    );
+    expect(refused).toBeNull();
+    const allowed = await runWithGrant(grantOn(WS), () =>
+      readHowWeWorkHere(reader, WS)
+    );
+    expect(allowed).not.toBeNull();
+  });
+
+  it("nothing is cached across grants: an unfenced read never serves a fenced key, nor the reverse", async () => {
+    clearSpaceContractCache();
+    // An unfenced read fills the cache for (Alice, WS) ...
+    await readSpaceContractShared(reader, WS);
+    // ... a key whose grant excludes WS must still be refused, not served it.
+    await expect(
+      runWithGrant(grantOn(WS_SRC), () => readSpaceContractShared(reader, WS))
+    ).rejects.toThrow(/No space .* that you can see/);
+    // A granted read neither reads from nor writes the cache.
+    clearSpaceContractCache();
+    await runWithGrant(grantOn(WS), () => readSpaceContractShared(reader, WS));
+    let reads = 0;
+    const counting = (async (...a: Parameters<typeof readSpaceContract>) => {
+      reads++;
+      return readSpaceContract(...a);
+    }) as typeof readSpaceContract;
+    await runWithGrant(grantOn(WS), () =>
+      readSpaceContractShared(reader, WS, { read: counting })
+    );
+    await runWithGrant(grantOn(WS), () =>
+      readSpaceContractShared(reader, WS, { read: counting })
+    );
+    expect(reads).toBe(2);
+    // ... so the next unfenced read is a fresh one, not the granted read's.
+    await readSpaceContractShared(reader, WS, { read: counting });
+    expect(reads).toBe(3);
+  });
+
+  it("orient pinned on a space: refused as not-accessible when the grant does not name it, its candidates only the granted spaces", async () => {
+    const pin = (ws: string, grant: KeyGrant) =>
+      runWithGrant(grant, () =>
+        discover({
+          caller: {} as never,
+          userId: ALICE,
+          authScopes: [],
+          scope: ["workspaces"],
+          workspaceId: ws,
+        }).catch((e: Error) => e)
+      );
+    const refused = await pin(WS, grantOn(WS_SRC));
+    expect(refused).toBeInstanceOf(WorkspaceNotAccessibleError);
+    const msg = (refused as Error).message;
+    // Alice may read both spaces; the key's grant names only Brand.
+    expect(msg).toContain("Brand");
+    expect(msg).not.toContain("Builder");
+    // Same answer as a space that does not exist.
+    const ghost = "13131313-1313-4313-8313-131313131313";
+    const absent = await pin(ghost, grantOn(WS_SRC));
+    expect(absent).toBeInstanceOf(WorkspaceNotAccessibleError);
+    expect((absent as Error).message.replace(ghost, "<id>")).toBe(
+      msg.replace(WS, "<id>")
+    );
+    // A project-only grant names no space.
+    expect(await pin(WS, projectOnlyGrant)).toBeInstanceOf(
+      WorkspaceNotAccessibleError
+    );
   });
 });
