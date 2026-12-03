@@ -2,14 +2,11 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stripComments } from "../../../../scripts/strip-comments.mjs";
-import {
-  FENCED_CLASS_MODES,
-  FENCED_FLOW_TYPES,
-} from "../services/diagnose/fenced-modes.js";
+import { stripComments } from "../../../../../scripts/strip-comments.mjs";
+import { FENCED_CLASS_MODES, FENCED_FLOW_TYPES } from "./fenced-modes.js";
 
 /**
- * TRIPWIRE: every diagnose mode has a decision for a key the grant fences.
+ * Every diagnose mode has a decision for a key the grant fences.
  *
  * `services/diagnose/fenced-modes.ts` is the ONE table of which modes a fenced
  * key may use. A class (`DiagnoseClass`, `CLASS_VALUES`) or a flow type
@@ -36,15 +33,12 @@ function unionMembers(src: string, name: string): string[] {
 
 describe("diagnose fenced modes", () => {
   it("every DiagnoseClass has a row", () => {
-    const classes = unionMembers(
-      read("../services/diagnose/types.ts"),
-      "DiagnoseClass"
-    );
+    const classes = unionMembers(read("./types.ts"), "DiagnoseClass");
     expect(classes.length).toBeGreaterThan(5);
     expect(Object.keys(FENCED_CLASS_MODES).sort()).toEqual(classes);
   });
   it("CLASS_VALUES (the accepted types) equals the table", () => {
-    const src = read("../services/diagnose/index.ts");
+    const src = read("./index.ts");
     const m = src.match(
       /const CLASS_VALUES: DiagnoseClass\[\] = \[([\s\S]*?)\];/
     );
@@ -55,7 +49,7 @@ describe("diagnose fenced modes", () => {
     expect(Object.keys(FENCED_CLASS_MODES).sort()).toEqual(values);
   });
   it("every FlowType has a row", () => {
-    const flows = unionMembers(read("../services/runs/types.ts"), "FlowType");
+    const flows = unionMembers(read("../runs/types.ts"), "FlowType");
     expect(flows.length).toBeGreaterThan(5);
     expect(Object.keys(FENCED_FLOW_TYPES).sort()).toEqual(flows);
   });
@@ -69,10 +63,10 @@ describe("diagnose fenced modes", () => {
   });
   it("both doors call only diagnoseRouter of the diagnose service", () => {
     const rest = stripComments(
-      read("../routers/hub-protocol/rest/diagnose.ts"),
+      read("../../routers/hub-protocol/rest/diagnose.ts"),
       "ts"
     );
-    const mcp = stripComments(read("../routers/mcp/handlers/read.ts"), "ts");
+    const mcp = stripComments(read("../../routers/mcp/handlers/read.ts"), "ts");
     const importsOf = (src: string) =>
       [...src.matchAll(/services\/diagnose\/([\w./-]+)/g)].map((m) => m[1]);
     expect(importsOf(rest)).toEqual(["index.js"]);

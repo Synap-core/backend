@@ -1,8 +1,8 @@
 /**
  * Which diagnose modes a key the grant FENCES may use, and what it is told
  * when it asks one it may not. ONE table, derived from the two grammars the
- * service answers (`CLASS_VALUES`, `FlowType`); the tripwire
- * (`__tripwires__/diagnose-fenced-modes.test.ts`) fails when a class or flow
+ * service answers (`CLASS_VALUES`, `FlowType`); the test
+ * (`fenced-modes.test.ts`) fails when a class or flow
  * type is missing from it, so a new mode forces a decision here.
  *
  * A mode is `allowed` only when EVERY query in it goes through the key's
