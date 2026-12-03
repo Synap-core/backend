@@ -35,14 +35,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Hono } from "hono";
-import {
-  afterAll,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
