@@ -244,8 +244,15 @@ export interface PodOwnReadings {
    * The search engine's readiness (Typesense /health, `checkSearchReadiness`).
    * Null = this pod has no search engine to ask, or the read itself threw:
    * unavailable, never "ready". A failed /health read is `not_ready`.
+   * `degraded` = the engine answers but REFUSED documents of the collections
+   * in `rejected` at their last full reindex (`searchIndexRejected`, finding
+   * 2d40acc3): search runs, and cannot hold those records.
    */
-  search: { status: "ready" | "not_ready"; error?: string } | null;
+  search: {
+    status: "ready" | "not_ready" | "degraded";
+    error?: string;
+    rejected?: Record<string, { rejected: number; error: string; at: string }>;
+  } | null;
 }
 
 export type ReadingKind =
@@ -354,6 +361,19 @@ function neutralReading(
     alerting: false,
     detail,
   };
+}
+
+/**
+ * The search reading's mark: a DEGRADED index (the engine answers, refused
+ * documents) is at least a warning, never "ok", whatever the engine-down
+ * alert says. It raises no alert of its own: the reindex retries it.
+ */
+function searchReading(
+  r: ResourceReading,
+  search: PodOwnReadings["search"]
+): ResourceReading {
+  if (search?.status !== "degraded" || r.mark !== "ok") return r;
+  return { ...r, mark: "warning" };
 }
 
 /** One evaluation. Pure: the caller persists `state` (the cron) or not (a read). */
@@ -551,10 +571,14 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
     neutralReading("eventLoop", pod.eventLoopP99Ms, "ms")
   );
   readings.push(
-    alertReading("search", "search", metrics.search, searchDown, "none", {
-      status: pod.search?.status ?? null,
-      ...(pod.search?.error ? { error: pod.search.error } : {}),
-    })
+    searchReading(
+      alertReading("search", "search", metrics.search, searchDown, "none", {
+        status: pod.search?.status ?? null,
+        ...(pod.search?.error ? { error: pod.search.error } : {}),
+        ...(pod.search?.rejected ? { rejected: pod.search.rejected } : {}),
+      }),
+      pod.search
+    )
   );
   readings.push({
     key: "backup",

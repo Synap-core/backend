@@ -16,14 +16,25 @@ describe("collectionsBehind", () => {
 
   it("entities are behind until stamped at the version that indexes the summary", () => {
     expect(SEARCH_INDEX_VERSIONS.entities).toBeGreaterThanOrEqual(2);
-    expect(collectionsBehind({ entities: 1, documents: 1 })).toEqual([
-      "entities",
-    ]);
+    expect(
+      collectionsBehind({ ...SEARCH_INDEX_VERSIONS, entities: 1 })
+    ).toEqual(["entities"]);
   });
 
   it("documents are versioned: a pod that only reindexed entities still holds owned bodies", () => {
     expect(SEARCH_INDEX_VERSIONS.documents).toBeGreaterThanOrEqual(1);
-    expect(collectionsBehind({ entities: 2 })).toEqual(["documents"]);
+    expect(
+      collectionsBehind({ ...SEARCH_INDEX_VERSIONS, documents: 0 })
+    ).toEqual(["documents"]);
+  });
+
+  it("agents are versioned: a pod whose reindex refused every agent reindexes them (finding 2d40acc3)", () => {
+    expect(SEARCH_INDEX_VERSIONS.agents).toBeGreaterThanOrEqual(1);
+    expect(SEARCH_INDEX_VERSIONS.entities).toBeGreaterThanOrEqual(3);
+    expect(collectionsBehind({ entities: 2, documents: 1 }).sort()).toEqual([
+      "agents",
+      "entities",
+    ]);
   });
 
   it("a pod stamped at the current versions has nothing to reindex", () => {

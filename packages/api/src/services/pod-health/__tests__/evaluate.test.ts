@@ -444,6 +444,29 @@ describe("search readiness (finding 31554d20: Typesense wedged 1-3 Dec 2026)", (
     expect(ev.state.metrics.search.level).toBe("critical");
     expect(reading(ev, "search")?.mark).toBe("unavailable");
   });
+
+  it("an index that refused documents reads as a degraded warning, never ok, and raises no engine-down alert (finding 2d40acc3)", () => {
+    const DEGRADED = {
+      status: "degraded",
+      rejected: {
+        agents: {
+          rejected: 36,
+          error:
+            "Field `workspaceId` has been declared in the schema, but is not found in the document.",
+          at: "2026-12-03T15:17:00.000Z",
+        },
+      },
+    } as const;
+    const ev = runSearch([DEGRADED, DEGRADED, DEGRADED]);
+    expect(ev.state.metrics.search.level).toBe("ok");
+    expect(reading(ev, "search")).toMatchObject({
+      kind: "search",
+      mark: "warning",
+      detail: { status: "degraded", rejected: DEGRADED.rejected },
+    });
+    // Back to a clean index: back to ok.
+    expect(reading(runSearch([UP]), "search")?.mark).toBe("ok");
+  });
 });
 
 describe("the host file parser never throws and never invents a number", () => {
