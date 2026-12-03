@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripComments } from "../../../../scripts/strip-comments.mjs";
 import {
   FENCED_CLASS_MODES,
   FENCED_FLOW_TYPES,
@@ -67,8 +68,10 @@ describe("diagnose fenced modes", () => {
         expect(m.subject, k).toEqual(expect.any(String));
   });
   it("both doors call only diagnoseRouter of the diagnose service", () => {
-    const rest = read("../routers/hub-protocol/rest/diagnose.ts");
-    const mcp = read("../routers/mcp/handlers/read.ts");
+    const rest = stripComments(
+      read("../routers/hub-protocol/rest/diagnose.ts")
+    );
+    const mcp = stripComments(read("../routers/mcp/handlers/read.ts"));
     const importsOf = (src: string) =>
       [...src.matchAll(/services\/diagnose\/([\w./-]+)/g)].map((m) => m[1]);
     expect(importsOf(rest)).toEqual(["index.js"]);
