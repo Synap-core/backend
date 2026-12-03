@@ -80,13 +80,14 @@ import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { StartWorkExit } from "./StartWorkExit";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
+import { decidedLineOf } from "./document-layer-model";
 import {
-  decidedLineOf,
   frameStateOf,
   landedDocumentOf,
   recordTextLayer,
-  type DocumentLayerOp,
-} from "./document-layer-model";
+  updatedSessionId,
+  type ObjectLayerOp,
+} from "@synap-core/types/proposals/readings";
 import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
 import {
@@ -178,7 +179,6 @@ import { StatusMoveRow } from "./StatusMoveRow";
 import { SessionUpdateView } from "./SessionUpdateView";
 import { ProposedSession } from "./ProposedSession";
 import { ProposedStages } from "./ProposedStages";
-import { updatedSessionId } from "./session-layer-model";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
@@ -1096,7 +1096,7 @@ export function ProposalReviewBody({
           (r) => r.body !== undefined || r.bodyChange !== undefined
         ) ?? null)
       : null;
-  const docLayer: DocumentLayerOp | null = docChanges
+  const docLayer: ObjectLayerOp | null = docChanges
     ? htmlReplaceCandidate(payload)
       ? { op: "replace" }
       : { op: "update", changes: docChanges.length }

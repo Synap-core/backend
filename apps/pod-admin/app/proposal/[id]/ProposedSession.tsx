@@ -7,7 +7,8 @@
  * changes marked in place by key (added underlined, rewritten before → after,
  * dropped or withdrawn struck, a gutter glyph and words for a screen reader:
  * never colour alone), the parts it leaves as they are folded where they sit.
- * The rules are in `session-layer-model.ts`; this only draws them.
+ * The rules are the shared `sessionLayer`
+ * (`@synap-core/types/proposals/readings`); this only draws them.
  *
  * Read: the viewer's own read of the session (`focusSessions.get`, the read
  * its page makes). A viewer who may not read it (NOT_FOUND / FORBIDDEN) sees
@@ -42,9 +43,8 @@ import { ProposedFrame } from "./ProposedFrame";
 import { DEL_CLASS, INS_CLASS } from "./ProposedObject";
 import { SessionUpdateView } from "./SessionUpdateView";
 import { proposalPageT } from "./copy";
-import type { FrameState } from "./document-layer-model";
 import {
-  foldUnchanged,
+  foldUnchangedRows,
   isUnchanged,
   sessionLayer,
   sessionUpdateChanges,
@@ -53,7 +53,8 @@ import {
   type SessionOutputLayerRow,
   type SessionRowMark,
   type SessionLike,
-} from "./session-layer-model";
+  type FrameState,
+} from "@synap-core/types/proposals/readings";
 
 /** The session page's verdict marks (`SessionBody`'s criteria rail). */
 const VERDICT_ICON: Record<
@@ -311,8 +312,8 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
 /** The session as it will read, the request's changes on it. */
 export function SessionLayer({ layer }: { layer: SessionLayerView }) {
   const t = proposalPageT();
-  const criteria = foldUnchanged(layer.criteria, isUnchanged);
-  const outputs = foldUnchanged(layer.outputs, isUnchanged);
+  const criteria = foldUnchangedRows(layer.criteria, isUnchanged);
+  const outputs = foldUnchangedRows(layer.outputs, isUnchanged);
   return (
     <div data-session-layer="" className="flex flex-col gap-4">
       {layer.step && (

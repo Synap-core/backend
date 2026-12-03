@@ -1,29 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-  carriesObjectText,
   changeRuns,
+  fenceFrontMatter,
+} from "@synap-core/types/proposals/readings";
+import {
+  carriesObjectText,
   cornerMarkWords,
   decidedLineOf,
-  documentLayerTitle,
-  fenceFrontMatter,
-  frameStateOf,
-  objectTextPath,
-  landedDocumentOf,
-  recordTextLayer,
   textPairOf,
-  undoNeedsConfirm,
 } from "./document-layer-model";
-
-describe("frameStateOf: the frame follows the request's state", () => {
-  it("your call: proposed; applied: no outline; anything else: set aside", () => {
-    expect(frameStateOf("pending", true)).toBe("proposed");
-    expect(frameStateOf("approval_failed", true)).toBe("proposed");
-    expect(frameStateOf("approved", false)).toBe("applied");
-    expect(frameStateOf("auto_approved", false)).toBe("applied");
-    expect(frameStateOf("rejected", false)).toBe("set-aside");
-    expect(frameStateOf("expired", false)).toBe("set-aside");
-  });
-});
 
 describe("cornerMarkWords: what the request does, in words", () => {
   it("names a create, a new version and the number of changes", () => {
@@ -35,25 +20,6 @@ describe("cornerMarkWords: what the request does, in words", () => {
     expect(cornerMarkWords({ op: "update", changes: 3 })).toBe(
       "Proposed · 3 changes"
     );
-  });
-});
-
-describe("documentLayerTitle: once applied, the document's own name", () => {
-  it("pending keeps what approving will do; applied names the document", () => {
-    const requestTitle = 'Create "Q1 memo"';
-    expect(
-      documentLayerTitle({ status: "pending", requestTitle, name: "Q1 memo" })
-    ).toBe(requestTitle);
-    expect(
-      documentLayerTitle({ status: "approved", requestTitle, name: "Q1 memo" })
-    ).toBe("Q1 memo");
-    expect(
-      documentLayerTitle({ status: "rejected", requestTitle, name: "Q1 memo" })
-    ).toBe(requestTitle);
-    // No name: the request's title stays, never an empty heading.
-    expect(
-      documentLayerTitle({ status: "approved", requestTitle, name: "  " })
-    ).toBe(requestTitle);
   });
 });
 
@@ -165,44 +131,6 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
   });
 });
 
-describe("undoNeedsConfirm: past the receipt's window, Undo asks once", () => {
-  const now = Date.parse("2026-11-30T12:00:00Z");
-  it("inside the window it runs; past it, or with no time, it asks", () => {
-    expect(undoNeedsConfirm(new Date(now - 2_000), now, 8_000)).toBe(false);
-    expect(undoNeedsConfirm(new Date(now - 60_000), now, 8_000)).toBe(true);
-    expect(undoNeedsConfirm(null, now, 8_000)).toBe(true);
-  });
-});
-
-describe("landedDocumentOf: what an applied request made or changed", () => {
-  it("the landed document, else the target document; nothing before it applied", () => {
-    expect(
-      landedDocumentOf({
-        status: "approved",
-        landed: [{ id: "d1", kind: "document" }],
-        targetType: "surface",
-        targetId: "s1",
-      })
-    ).toBe("d1");
-    expect(
-      landedDocumentOf({
-        status: "approved",
-        landed: [],
-        targetType: "document",
-        targetId: "d2",
-      })
-    ).toBe("d2");
-    expect(
-      landedDocumentOf({
-        status: "pending",
-        landed: [],
-        targetType: "document",
-        targetId: "d2",
-      })
-    ).toBeNull();
-  });
-});
-
 /* ── Slice 1b: a rule's or a skill's text, both sides on the row ──────────── */
 const RULE_BEFORE = [
   "---",
@@ -276,57 +204,7 @@ describe("textPairOf: one text with both sides, as the document layer reads it",
   });
 });
 
-describe("changeRuns: each stretch of changed blocks is one change", () => {
-  it("counts runs, not blocks", () => {
-    expect(
-      changeRuns([
-        { op: "same", text: "a" },
-        { op: "del", text: "b" },
-        { op: "add", text: "c" },
-        { op: "same", text: "d" },
-        { op: "add", text: "e" },
-      ])
-    ).toBe(2);
-    expect(changeRuns([{ op: "same", text: "a" }])).toBe(0);
-  });
-});
-
-describe("recordTextLayer: the corner mark of a record carrying its text", () => {
-  it("its changes, a new text, a new version; nothing without a text", () => {
-    const pair = textPairOf({
-      op: "update",
-      before: RULE_BEFORE,
-      after: RULE_AFTER,
-    });
-    const change = pair && "change" in pair ? pair.change : undefined;
-    expect(recordTextLayer({ op: "update", bodyChange: change })).toEqual({
-      op: "update",
-      changes: 1,
-    });
-    expect(recordTextLayer({ op: "create", body: "# A" })).toEqual({
-      op: "create",
-    });
-    expect(recordTextLayer({ op: "update", body: "# A" })).toEqual({
-      op: "replace",
-    });
-    expect(recordTextLayer({ op: "update" })).toBeNull();
-  });
-});
-
-describe("objectTextPath / carriesObjectText: whose text is the object", () => {
-  it("an instruction skill's body; never another kind's, never beside code", () => {
-    const body = [{ path: "body" }, { path: "description" }];
-    expect(objectTextPath("skill", body)).toBe("body");
-    expect(objectTextPath("skill", undefined)).toBe("body");
-    expect(objectTextPath("note", body)).toBeNull();
-    expect(objectTextPath(null, body)).toBeNull();
-    // A code skill is its code: the body stays a field beside it.
-    expect(objectTextPath("skill", [...body, { path: "code" }])).toBeNull();
-    expect(
-      objectTextPath("skill", [...body, { path: "rendererSource" }])
-    ).toBeNull();
-  });
-
+describe("carriesObjectText: the request carries the object's own text", () => {
   it("carries the text only when there is one to draw", () => {
     const body = (before: unknown, after: unknown) => [
       { path: "body", before, after },

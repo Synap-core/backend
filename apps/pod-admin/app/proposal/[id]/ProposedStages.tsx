@@ -5,8 +5,9 @@
  * fe9803a4 §2.6): the steps in order, as the process's own page numbers
  * them; each step the request adds, rewrites or removes in its own proposed
  * frame, its changed fields marked (before struck, after underlined); the
- * steps it leaves as they are folded to their names. The rules are in
- * `stage-layer-model.ts`; this only draws them.
+ * steps it leaves as they are folded to their names. The rules are the
+ * shared `stageLayer` (`@synap-core/types/proposals/readings`); this only
+ * draws them.
  *
  * Read: the viewer's own read of the process (`playbooks.get`, floored like
  * its page). A viewer who may not read it sees only the steps the request
@@ -25,13 +26,14 @@ import { ProposedFrame } from "./ProposedFrame";
 import { DEL_CLASS, INS_CLASS } from "./ProposedObject";
 import { UnchangedFold, UnreadLine, isHiddenRead } from "./ProposedSession";
 import { proposalPageT } from "./copy";
-import type { DocumentLayerOp, FrameState } from "./document-layer-model";
-import { foldUnchanged } from "./session-layer-model";
 import {
+  foldUnchangedRows,
   stageLayer,
+  type FrameState,
+  type ObjectLayerOp,
   type StageFieldChange,
   type StageLayerRow,
-} from "./stage-layer-model";
+} from "@synap-core/types/proposals/readings";
 
 function FieldChange({ field }: { field: StageFieldChange }) {
   const t = proposalPageT();
@@ -42,7 +44,7 @@ function FieldChange({ field }: { field: StageFieldChange }) {
       className="contents"
     >
       <dt className="text-[12px] font-medium text-foreground/70 sm:pt-0.5">
-        {field.label}
+        {t(`stage.${field.key}`)}
       </dt>
       <dd className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 whitespace-pre-line text-[13px]">
         {field.before !== null && (
@@ -78,7 +80,7 @@ function FieldChange({ field }: { field: StageFieldChange }) {
   );
 }
 
-function cornerOf(row: StageLayerRow): DocumentLayerOp {
+function cornerOf(row: StageLayerRow): ObjectLayerOp {
   if (row.mark === "add") return { op: "create" };
   if (row.mark === "remove") return { op: "delete" };
   return { op: "update", changes: row.fields.length };
@@ -128,7 +130,7 @@ export function ProposedStages({
   for (const row of view.rows) {
     if (row.mark !== "remove") numbers.set(row.key, numbers.size + 1);
   }
-  const parts = foldUnchanged(view.rows, (r) => r.mark === "same");
+  const parts = foldUnchangedRows(view.rows, (r) => r.mark === "same");
 
   return (
     <section
