@@ -80,10 +80,7 @@ import { readSpaceHealth } from "./space-health-sources.js";
 const ALICE = "user-alice";
 const BOB = "user-bob";
 const WS = "55555555-5555-4555-8555-555555555555";
-const WS_SRC = "66666666-6666-4666-8666-666666666666"; // Alice's: visible
 const WS_HID = "77777777-7777-4777-8777-777777777777"; // Bob's: Alice cannot see it
-const P_SEEN = "88888888-8888-4888-8888-888888888888";
-const P_HIDDEN = "99999999-9999-4999-8999-999999999999";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;

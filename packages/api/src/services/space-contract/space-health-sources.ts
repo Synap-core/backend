@@ -32,6 +32,7 @@ import {
   playbooks,
   profileProperties,
   profiles,
+  PropertyValueType,
   propertyDefs,
   workspaces,
 } from "@synap/database";
@@ -151,7 +152,7 @@ export function spaceHealthSources(
               isNull(propertyDefs.workspaceId),
               eq(propertyDefs.workspaceId, workspaceId)
             ),
-            eq(propertyDefs.valueType, "entity_id"),
+            eq(propertyDefs.valueType, PropertyValueType.ENTITY_ID),
             isNull(propertyDefs.relationDefId)
           )
         )
