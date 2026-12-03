@@ -24,6 +24,9 @@ export const en = {
   "link.external.body":
     "This page asks to open another site in a new tab. Only this address opens: anything the page added after it is left out.",
   "link.external.open": "Open in a new tab",
+  // An object a frame opens, drawn in the drawer beside it
+  // (`frame-open-beside.ts`): the door to its own page.
+  "beside.fullPage": "Open its page",
   viewSource: "View source",
   "toggle.aria": "Show this page as",
   "toggle.page": "Page",
@@ -92,6 +95,7 @@ export const fr: Catalog<typeof en> = {
   "link.external.body":
     "Cette page demande à ouvrir un autre site dans un nouvel onglet. Seule cette adresse s’ouvre : ce que la page y avait ajouté est retiré.",
   "link.external.open": "Ouvrir dans un nouvel onglet",
+  "beside.fullPage": "Ouvrir sa page",
   viewSource: "Voir la source",
   "toggle.aria": "Afficher cette page en tant que",
   "toggle.page": "Page",

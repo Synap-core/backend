@@ -25,6 +25,7 @@ import { AgentView } from "../../_views/agent-view";
 import { AutomationView } from "../../_views/automation-view";
 import { BounceView } from "../../_views/bounce-view";
 import { MapView } from "../../_views/map-view";
+import { ObjectBesideProvider } from "../../_views/object-beside";
 import { opensOnMap } from "../../open-model";
 import type { SpaceMapLayer } from "../../../_lib/space-map/layer";
 import { CapabilityView } from "../../_views/capability-view";
@@ -80,7 +81,10 @@ export function OpenSurface({
       canGoHome={canGoHome}
     >
       <ConsoleRoleProvider role={props.viewerIsPodAdmin ? "admin" : "member"}>
-        <OpenSurfaceBody {...props} />
+        {/* An object a frame on this page opens draws beside it. */}
+        <ObjectBesideProvider>
+          <OpenSurfaceBody {...props} />
+        </ObjectBesideProvider>
       </ConsoleRoleProvider>
     </ReceiverIdentityProvider>
   );

@@ -255,3 +255,64 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     expect(calls).toEqual([]);
   });
 });
+
+describe("handleFrameOpen with the drawer beside the frame (open beside)", () => {
+  const ID = "55555555-5555-4555-8555-555555555555";
+  const open = (objectKind: string) => ({
+    type: "synap:surface:open",
+    surface: { kind: "object", objectKind, objectId: ID },
+  });
+  let calls: string[] = [];
+  const besideEnv = (over: Partial<FrameLinkEnv> = {}) =>
+    env({ beside: (t) => calls.push(`beside ${t.kind} ${t.id}`), ...over });
+
+  it("an entity, a session, a playbook or a goal opens in the drawer and the page does not navigate", () => {
+    for (const kind of ["entity", "session", "playbook", "track"]) {
+      calls = [];
+      const { e, calls: nav } = besideEnv();
+      const done = handleFrameOpen(
+        { source: FRAME, data: open(kind) },
+        FRAME,
+        e
+      );
+      expect(done, kind).toEqual({ action: "beside", kind, id: ID });
+      expect(calls, kind).toEqual([`beside ${kind} ${ID}`]);
+      // Nothing moved the reader's tab.
+      expect(nav, kind).toEqual([]);
+    }
+  });
+
+  it("a document, a view, a proposal or a space still opens its own page", () => {
+    for (const kind of ["document", "view", "proposal", "workspace"]) {
+      calls = [];
+      const { e, calls: nav } = besideEnv();
+      const done = handleFrameOpen(
+        { source: FRAME, data: open(kind) },
+        FRAME,
+        e
+      );
+      expect(done?.action, kind).toBe("here");
+      expect(calls, kind).toEqual([]);
+      expect(nav, kind).toHaveLength(1);
+    }
+  });
+
+  it("no recent activation: no drawer opens on the page's own word", () => {
+    calls = [];
+    const { e, calls: nav } = besideEnv({ activated: () => false });
+    expect(
+      handleFrameOpen({ source: FRAME, data: open("entity") }, FRAME, e)
+    ).toEqual({ action: "ignore", reason: "not-activated" });
+    expect(calls).toEqual([]);
+    expect(nav).toEqual([]);
+  });
+
+  it("only THIS frame may open the drawer", () => {
+    calls = [];
+    const { e } = besideEnv();
+    expect(
+      handleFrameOpen({ source: OTHER, data: open("entity") }, FRAME, e)
+    ).toBe(null);
+    expect(calls).toEqual([]);
+  });
+});

@@ -28,6 +28,7 @@ import {
   surfacesOfAnswer,
   connectionsListAnswer,
   capabilitiesListAnswer,
+  spaceHealthAnswer,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   wrapHtmlForFrame,
   CELL_BRIDGE_VIEW_OFFSET_MAX,
@@ -408,6 +409,7 @@ describe("the read allowlist", () => {
         "surfaces.of",
         "connections.list",
         "capabilities.list",
+        "space.health",
       ].sort()
     );
   });
@@ -584,6 +586,7 @@ describe("the read allowlist", () => {
     expect([...CELL_BRIDGE_SPACE_READ_OPS]).toEqual([
       "lens.page",
       "connections.list",
+      "space.health",
     ]);
     expect(cellBridgeReadRefusal("lens.page", { workspaceId: null })).toBe(
       '"lens.page" reads one space, and this page is not in a space'
@@ -595,7 +598,7 @@ describe("the read allowlist", () => {
       '"connections.list" reads one space, and this page is not in a space'
     );
     for (const op of CELL_BRIDGE_READ_OP_NAMES) {
-      if (op === "lens.page" || op === "connections.list") continue;
+      if (CELL_BRIDGE_SPACE_READ_OPS.has(op)) continue;
       expect(cellBridgeReadRefusal(op, { workspaceId: null }), op).toBe(null);
     }
   });
@@ -1162,5 +1165,129 @@ describe("what a space connects to: lean answers (the outside layer)", () => {
     for (const op of ["flow.of", "attention.needsYou"] as const) {
       expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has(op), op).toBe(true);
     }
+    // A map of a project judges each space the server's way (frame contract
+    // 10): its health is read per space, never the host's space alone.
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("space.health")).toBe(true);
+    expect(
+      pickBridgeParams("space.health", { workspaceId: "w", projectId: "p" })
+    ).toEqual({});
+  });
+
+  it("space.health keeps each finding's key, tier, sentence, evidence and fix, and nothing of the ignore store's problems", () => {
+    const answer = spaceHealthAnswer({
+      workspaceId: "w1",
+      name: "Builder",
+      derivedAt: "2026-12-03T10:00:00.000Z",
+      contractDerivedAt: "2026-12-03T09:59:00.000Z",
+      tiers: { error: 1, warn: 0, info: 0 },
+      ignoredTiers: { error: 0, warn: 1, info: 0 },
+      checks: [
+        {
+          id: "playbook-undeclared-status",
+          status: "findings",
+          notes: [],
+          total: 1,
+          findings: [
+            {
+              key: "playbook-undeclared-status:p1:t",
+              tier: "error",
+              what: 'Stage "Triage" moves a finding to "shipped".',
+              evidence: [
+                {
+                  kind: "playbook",
+                  id: "p1",
+                  name: "Weekly triage",
+                  updatedAt: "2026-12-01T00:00:00.000Z",
+                },
+              ],
+              evidenceTotal: 1,
+              fix: "Declare shipped, or name a declared status.",
+              recent: true,
+            },
+          ],
+        },
+        {
+          id: "items-stuck",
+          status: "unavailable",
+          reason: "the flow read failed",
+          notes: [],
+          findings: [],
+          total: 0,
+        },
+      ],
+      ignored: [
+        {
+          key: "always-on-skills",
+          check: "always-on-skills",
+          tier: "warn",
+          what: "Two skills are always on.",
+          reason: "on purpose",
+        },
+      ],
+      ignoredTotal: 1,
+      ignoreProblems: [
+        "an ignore on no-such:finding matches no current finding",
+      ],
+      changes: { since: "x", recentFindings: 1, note: "y" },
+    });
+    expect(answer).toEqual({
+      workspaceId: "w1",
+      name: "Builder",
+      derivedAt: "2026-12-03T10:00:00.000Z",
+      tiers: { error: 1, warn: 0, info: 0 },
+      ignoredTiers: { error: 0, warn: 1, info: 0 },
+      checks: [
+        {
+          id: "playbook-undeclared-status",
+          status: "findings",
+          reason: null,
+          notes: [],
+          total: 1,
+          findings: [
+            {
+              key: "playbook-undeclared-status:p1:t",
+              tier: "error",
+              what: 'Stage "Triage" moves a finding to "shipped".',
+              evidence: [
+                {
+                  kind: "playbook",
+                  id: "p1",
+                  name: "Weekly triage",
+                  note: null,
+                },
+              ],
+              evidenceTotal: 1,
+              fix: "Declare shipped, or name a declared status.",
+              recent: true,
+            },
+          ],
+        },
+        {
+          id: "items-stuck",
+          status: "unavailable",
+          reason: "the flow read failed",
+          notes: [],
+          findings: [],
+          total: 0,
+        },
+      ],
+      ignored: [
+        {
+          key: "always-on-skills",
+          check: "always-on-skills",
+          tier: "warn",
+          what: "Two skills are always on.",
+          reason: "on purpose",
+        },
+      ],
+      ignoredTotal: 1,
+      shed: false,
+    });
+    expect(JSON.stringify(answer)).not.toContain("no-such:finding");
+    // Not a health read: an error, never "no issues".
+    expect(() => spaceHealthAnswer({ tiers: { error: 0 } })).toThrow(
+      /could not be read/
+    );
+    expect(() => spaceHealthAnswer(null)).toThrow(/could not be read/);
   });
 });
