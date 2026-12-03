@@ -12,10 +12,17 @@
  *    never sent by any backend source (packages/*\/src, apps/*\/src), except
  *    cron.ts's single boot-time `sendSafe`.
  *
+ * Comments are not sends: a block comment or a `//` line that STARTS a line
+ * is dropped before the scan (five scanners document a manual
+ * `boss.send(...)` trigger in their JSDoc; an operator's manual run waiting
+ * up to 10 s is fine).
+ *
  * What it cannot see: a send whose queue name is computed at run time (a
  * variable that is neither a string literal nor an UPPER_CASE constant). Two
  * exist today (`light-read-queue.ts`, `backfill-media-copy.ts`), both for
- * on-demand queues that are not scheduled-only.
+ * on-demand queues that are not scheduled-only. A trailing `// boss.send(...)`
+ * after code on the same line is still read as a send (a false alarm, never a
+ * miss).
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -60,9 +67,16 @@ function backendSources(): string[] {
   return files;
 }
 
+/** Drop block comments and `//` lines that start a line (not trailing ones). */
+function stripComments(src: string): string {
+  return src
+    .replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "")
+    .replace(/^[ \t]*\/\/.*$/gm, "");
+}
+
 const FILES = backendSources().map((p) => ({
   path: relative(ROOT, p),
-  src: readFileSync(p, "utf8"),
+  src: stripComments(readFileSync(p, "utf8")),
 }));
 
 /** `const FOO = "foo"` anywhere → FOO → every value it is given. */
@@ -153,6 +167,13 @@ describe("work policy", () => {
     expect(sent.get("hold-resume")?.length ?? 0).toBeGreaterThan(0);
     expect(scheduled.has("hold-resume")).toBe(true);
     expect(SCHEDULED_ONLY_QUEUES.has("hold-resume")).toBe(false);
+    // The comment strip drops a documented manual trigger, keeps real code.
+    const sample = stripComments(
+      '/**\n * `await boss.send("x", {})`\n */\n  // boss.send("y")\n  await boss.send("z", {});'
+    );
+    expect(sample).not.toContain('"x"');
+    expect(sample).not.toContain('"y"');
+    expect(sample).toContain('boss.send("z"');
 
     const notScheduled = [...SCHEDULED_ONLY_QUEUES].filter(
       (q) => !scheduled.has(q)
