@@ -32,6 +32,7 @@ import {
 import { getUserMemberWorkspaceIds } from "../../routers/hub-protocol/rest/_shared.js";
 import { readSpaceBrief } from "@synap-core/types/space-brief";
 import { spacePurposeLine } from "./space-brief.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { loadEntityUsage } from "./usage-aggregate.js";
 
 /** One-line cap for a space's persona in a search row. */
@@ -84,7 +85,7 @@ export function toSpaceCandidate(
 export async function listSpaceCandidates(
   userId: string
 ): Promise<SpaceCandidate[]> {
-  const ids = await getUserMemberWorkspaceIds(userId);
+  const ids = spacesWithinRequestGrant(await getUserMemberWorkspaceIds(userId));
   if (ids.length === 0) return [];
   const [rows, owned] = await Promise.all([
     db
@@ -154,7 +155,9 @@ export async function suggestSpacesForKinds(
   const wanted = new Set(slugs.filter(Boolean));
   if (wanted.size === 0) return undefined;
   try {
-    const ids = await getUserMemberWorkspaceIds(userId);
+    const ids = spacesWithinRequestGrant(
+      await getUserMemberWorkspaceIds(userId)
+    );
     const usage = await loadEntityUsage({ userId, workspaceIds: ids });
     const byWs = new Map<string, Map<string, number>>();
     for (const row of usage) {

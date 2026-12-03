@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { runWithGrant, type KeyGrant } from "@synap/database";
 
 const h = vi.hoisted(() => ({
   ranked: [] as unknown[],
@@ -982,5 +983,32 @@ describe("resolveSpacePurpose — one rule for orient, the brief and diagnose", 
         onboarding: { purpose: " The purpose. ", goal: "g" },
       })
     ).toBe("The purpose.");
+  });
+});
+
+describe("buildSpaceBrief under a key's grant (the last-line guard)", () => {
+  const grantOn = (...spaces: string[]) =>
+    ({
+      scopes: [
+        {
+          permissions: ["entity.read"],
+          workspaceIds: spaces,
+          projectIds: null,
+          entityIds: null,
+        },
+      ],
+      clientId: null,
+    }) as unknown as KeyGrant;
+
+  it("a space the grant does not name is `unavailable`, never its brief", async () => {
+    const brief = await runWithGrant(grantOn(OTHER), () => build());
+    expect(brief).toEqual({ status: "unavailable" });
+    expect(JSON.stringify(brief)).not.toContain("Brand strategist");
+  });
+
+  it("a space the grant names gets its brief, as an unfenced key does", async () => {
+    const named = await runWithGrant(grantOn(WS), () => build());
+    expect(named.persona).toBeDefined();
+    expect(named.persona).toEqual((await build()).persona);
   });
 });

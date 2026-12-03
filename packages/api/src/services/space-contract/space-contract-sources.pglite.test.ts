@@ -510,3 +510,137 @@ describe("the key's grant bounds which space's contract it may read", () => {
     );
   });
 });
+
+// ── The whole orient lens is the granted spaces, not only the pin ────────────
+describe("orient under a key's grant", () => {
+  const CAROL = "user-carol";
+  const anyCaller = new Proxy(
+    {},
+    { get: () => new Proxy({}, { get: () => async () => [] }) }
+  ) as never;
+  const orient = (grant: KeyGrant | null, workspaceId?: string) => {
+    const run = () =>
+      discover({
+        caller: anyCaller,
+        userId: ALICE,
+        authScopes: [],
+        scope: ["workspaces"],
+        ...(workspaceId ? { workspaceId } : {}),
+      });
+    return grant ? runWithGrant(grant, run) : run();
+  };
+  const ids = (r: Awaited<ReturnType<typeof discover>>) =>
+    (r.workspaces ?? []).map((w) => w.id).sort();
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, name, email, user_type) values ($1,'Carol','carol@x.io','human')`,
+      [CAROL]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, joined_at) values (gen_random_uuid(),$1,$2,'editor',now())`,
+      [WS, CAROL]
+    );
+  });
+
+  it("an unfenced key lists every space the person reads", async () => {
+    expect(ids(await orient(null))).toEqual([WS, WS_SRC].sort());
+  });
+
+  it("a grant naming one space lists that space only: no other space's name, purpose or people", async () => {
+    const r = await orient(grantOn(WS_SRC));
+    expect(ids(r)).toEqual([WS_SRC]);
+    const text = JSON.stringify(r);
+    expect(text).not.toContain("Builder");
+    expect(text).not.toContain(WS);
+    expect(text).not.toContain("Keep findings moving to verified");
+    // The roster is read from a granted space (Brand: Alice only), never
+    // from the space the grant excludes (Builder holds Carol).
+    expect(JSON.stringify(r.teamRoster ?? {})).not.toContain("Carol");
+  });
+
+  it("a grant naming a space whose people include Carol lists her: the roster is read from the granted space", async () => {
+    const r = await orient(grantOn(WS));
+    expect(ids(r)).toEqual([WS]);
+    expect(JSON.stringify(r.teamRoster ?? {})).toContain("Carol");
+  });
+
+  it("a project-only grant lists no space", async () => {
+    expect(ids(await orient(projectOnlyGrant))).toEqual([]);
+  });
+
+  it("a pin on a granted space SUCCEEDS with its brief; an unfenced pin and a `*` key too", async () => {
+    for (const grant of [grantOn(WS), null, unfencedGrant]) {
+      const r = await orient(grant, WS);
+      expect(ids(r)).toEqual([WS]);
+      expect(JSON.stringify(r.brief)).toContain(
+        "Keep findings moving to verified"
+      );
+    }
+  });
+});
+
+describe("the space catalog and the listing doors under a key's grant", () => {
+  it("listSpaceCandidates reads the granted spaces only", async () => {
+    const { listSpaceCandidates } =
+      await import("../discover/space-catalog.js");
+    const all = await listSpaceCandidates(ALICE);
+    expect(all.map((c) => c.workspaceId).sort()).toEqual([WS, WS_SRC].sort());
+    const some = await runWithGrant(grantOn(WS_SRC), () =>
+      listSpaceCandidates(ALICE)
+    );
+    expect(some.map((c) => c.workspaceId)).toEqual([WS_SRC]);
+    expect(JSON.stringify(some)).not.toContain("Builder");
+  });
+});
+
+describe("the shared contract read is cached only for a fenced grant", () => {
+  it("a `*` key keeps the shared read (one read for two calls); a fenced key reads each time", async () => {
+    let reads = 0;
+    const counting = (async (...a: Parameters<typeof readSpaceContract>) => {
+      reads++;
+      return readSpaceContract(...a);
+    }) as typeof readSpaceContract;
+    clearSpaceContractCache();
+    for (let i = 0; i < 2; i++)
+      await runWithGrant(unfencedGrant, () =>
+        readSpaceContractShared(reader, WS, { read: counting })
+      );
+    expect(reads).toBe(1);
+    clearSpaceContractCache();
+    reads = 0;
+    for (let i = 0; i < 2; i++)
+      await runWithGrant(grantOn(WS), () =>
+        readSpaceContractShared(reader, WS, { read: counting })
+      );
+    expect(reads).toBe(2);
+  });
+});
+
+describe("Hub GET /workspaces under a key's grant", () => {
+  const list = async (grant: KeyGrant | null) => {
+    const { OpenAPIHono } = await import("@hono/zod-openapi");
+    const { registerWorkspacesRoutes } =
+      await import("../../routers/hub-protocol/rest/workspaces.js");
+    const app = new OpenAPIHono();
+    app.use("*", async (c, next) => {
+      c.set("userId" as never, ALICE as never);
+      c.set("scopes" as never, ["hub-protocol.read"] as never);
+      await next();
+    });
+    registerWorkspacesRoutes(app as never);
+    const call = () => app.request("/workspaces");
+    const res = await (grant ? runWithGrant(grant, call) : call());
+    expect(res.status).toBe(200);
+    return (
+      (await res.json()) as { workspaces: Array<{ id: string }> }
+    ).workspaces
+      .map((w) => w.id)
+      .sort();
+  };
+  it("lists the granted spaces only; an unfenced key lists every space the person reads", async () => {
+    expect(await list(null)).toEqual([WS, WS_SRC].sort());
+    expect(await list(grantOn(WS_SRC))).toEqual([WS_SRC]);
+    expect(await list(projectOnlyGrant)).toEqual([]);
+  });
+});
