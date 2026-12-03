@@ -1152,7 +1152,7 @@ export const readHandlers: McpHandlerMap = {
     });
   },
   synap_diagnose: async (ctx: McpToolContext): Promise<CallToolResult> => {
-    const { toolName, args, userId, apiKeyScopes } = ctx;
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     // The THIRD door: mode derived from payload shape (like capture), not a
     // caller-chosen tool. {} → whole-pod health · {type} → a class surface ·
@@ -1163,6 +1163,7 @@ export const readHandlers: McpHandlerMap = {
       await import("../../../services/diagnose/index.js");
     const result = await diagnoseRouter({
       userId,
+      agentUserId: agentUserId ?? null,
       agentId: args.agentId as string | undefined,
       id: args.id as string | undefined,
       type: args.type as

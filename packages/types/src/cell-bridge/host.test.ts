@@ -337,6 +337,97 @@ describe("the page bridge host — what it answers", () => {
   });
 });
 
+/**
+ * The page SDK asks an unanswered read again with the SAME message (`sdk.ts`:
+ * `RETRY_AFTER_MS`, `__synapOnChannelReady`). The Work board page (document
+ * 01593925, 3 Dec 2026) sent 3 reads and was told "Too many reads at once":
+ * each copy of a slow read was read again and counted again.
+ */
+describe("the page bridge host — a read the page asks again", () => {
+  function slowReads() {
+    const waiting: Array<{
+      resolve: (v: unknown) => void;
+      reject: (e: unknown) => void;
+    }> = [];
+    const read: Read = () =>
+      new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+    return { waiting, read };
+  }
+
+  it("a copy sent while its read runs starts no second read; the page gets one answer", async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", { limit: 50 }, "synap-1-abc");
+    const runs = [send(ask), send(ask), send(ask)];
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(posted).toEqual([]);
+    slow.waiting[0]!.resolve([{ id: "v1" }]);
+    await Promise.all(runs);
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "synap-1-abc", data: [{ id: "v1" }] },
+    ]);
+  });
+
+  it(`a read asked 5 times counts once toward the ${CELL_BRIDGE_MAX_IN_FLIGHT} in flight`, async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", {}, "board");
+    const runs = Array.from({ length: 5 }, () => send(ask));
+    for (let i = 1; i < CELL_BRIDGE_MAX_IN_FLIGHT; i++)
+      runs.push(send(query("views.list", {}, `other-${i}`)));
+    expect(read).toHaveBeenCalledTimes(CELL_BRIDGE_MAX_IN_FLIGHT);
+    expect(posted).toEqual([]);
+    // The cap still holds for a read that is not a copy.
+    runs.push(send(query("views.list", {}, "one-too-many")));
+    expect(posted.map((p) => p.message)).toEqual([
+      {
+        type: "synap:query:result",
+        id: "one-too-many",
+        error: "Too many reads at once. Wait for the others to finish.",
+      },
+    ]);
+    slow.waiting.forEach((w) => w.resolve([]));
+    await Promise.all(runs);
+    expect(posted.filter((p) => p.message.id === "board")).toHaveLength(1);
+    expect(posted).toHaveLength(CELL_BRIDGE_MAX_IN_FLIGHT + 1);
+  });
+
+  it("a read is let go once answered and once failed: the same message asked later is read again", async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", {}, "q1");
+    const first = send(ask);
+    slow.waiting[0]!.resolve([]);
+    await first;
+    const second = send(ask);
+    expect(read).toHaveBeenCalledTimes(2);
+    slow.waiting[1]!.reject(new Error("The pod is down."));
+    await second;
+    const third = send(ask);
+    expect(read).toHaveBeenCalledTimes(3);
+    slow.waiting[2]!.resolve(["ok"]);
+    await third;
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "q1", data: [] },
+      { type: "synap:query:result", id: "q1", error: "The pod is down." },
+      { type: "synap:query:result", id: "q1", data: ["ok"] },
+    ]);
+  });
+
+  it("two different reads that share an id both run (a module frame's two SDKs number from 1 each)", async () => {
+    const slow = slowReads();
+    const { read, send } = setup(slow.read);
+    const runs = [
+      send(query("views.list", { limit: 5 }, "1")),
+      send(query("views.list", { limit: 10 }, "1")),
+      send(query("entities.list", {}, "1")),
+    ];
+    expect(read).toHaveBeenCalledTimes(3);
+    slow.waiting.forEach((w) => w.resolve([]));
+    await Promise.all(runs);
+  });
+});
+
 describe("cellBridgeAnswer — what crosses into the page", () => {
   it("an answer is plain JSON; one too large to hand over is an error", () => {
     const at = new Date("2026-11-09T00:00:00.000Z");

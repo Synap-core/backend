@@ -33,6 +33,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import type { SpaceBriefIntent } from "@synap-core/types/space-brief";
 import type { FlowOf } from "../lifecycle/flow-schema.js";
 
 /** The three things a field can be. Never fold `unavailable` into `missing`. */
@@ -51,6 +52,8 @@ type FlowOfFlowT = FlowOf["flows"][number];
 export type ContractFlow = Pick<FlowOf, "profileSlug" | "withheld"> & {
   states: Array<
     Pick<FlowStateOf, "key" | "label" | "category" | "humanOnly" | "count"> & {
+      /** The watcher's count of things past this status's stuck rule (`flow.of`). */
+      stuck?: FlowStateOf["stuck"];
       owners: Array<
         Pick<
           FlowStateOf["owners"][number],
@@ -64,6 +67,8 @@ export type ContractFlow = Pick<FlowOf, "profileSlug" | "withheld"> & {
       FlowOfFlowT,
       "id" | "name" | "version" | "executor" | "startsAfter"
     > & {
+      /** Stage statuses the lifecycle does not declare (`flow.of`'s own derivation). */
+      undeclaredStatuses?: FlowOfFlowT["undeclaredStatuses"];
       stages: Array<
         Pick<
           FlowOfFlowT["stages"][number],
@@ -85,6 +90,8 @@ export interface ContractSpaceRow {
   persona: string | null;
   rules: string[];
   skills: Array<{ slug: string; mode: string; when?: string }>;
+  /** The requests the space declares it takes (`brief.intents`, capped by THE reader). */
+  intents: SpaceBriefIntent[];
   primaryOutput: string | null;
   produces: string[];
   helpers: string[];
@@ -142,6 +149,17 @@ export const CONTRACT_LIST_CAP = 20;
 /** Kinds whose flow is read: the main one, its helpers, then the other outputs. */
 export const CONTRACT_KIND_CAP = 8;
 
+/**
+ * What a read of the contract derives. `full` = everything (a full orient, the
+ * health checks). `start` = only what the start block and the generated skill
+ * render: the MAIN kind's flow (not every output kind's), and no surfaces and
+ * no automations. ONE derivation: the same sources and rules, fewer reads.
+ * A `start` contract answers the fields it does not read as `unavailable`
+ * ("not read in this scope"), never as a fact, and is never served to a caller
+ * that asked for `full` (`space-start-read.ts` keys its cache by scope).
+ */
+export type ContractScope = "full" | "start";
+
 /** How many of a list the contract carries, and how many exist. */
 export interface ContractTotal {
   total: number;
@@ -161,6 +179,8 @@ export interface ContractKindPath {
       /** Only a person moves a thing into this status. */
       humanOnly: boolean;
       count: number;
+      /** Things past the status's stuck rule (the watcher's own fact); null = no rule. */
+      stuck: number | null;
       /** Who owns the status: the stages that enter or reach it. */
       owners: Array<{
         playbook: string;
@@ -181,6 +201,8 @@ export interface ContractKindPath {
         gate: string | null;
       }>;
       startsAfter: number;
+      /** Stage statuses the kind's lifecycle does not declare (`flow.of`). */
+      undeclaredStatuses: string[];
     }>;
     /** What a reader must not take as the whole picture. */
     withheld: string[];
@@ -223,6 +245,13 @@ export interface SpaceContract {
     readers: Array<{ ref: string; playbooks: string[] }>;
   }>;
   skills: ContractField<Array<{ slug: string; mode: string; when?: string }>>;
+  /**
+   * The requests the space declares it takes, in its owner's words: the ONE
+   * stored part of the contract (`brief.intents`). `missing` = the space
+   * declares none, so `find` can route to it only on its name, kinds and
+   * purpose. At most `SPACE_INTENT_COUNT_CAP` rows: the brief's own cap.
+   */
+  intents: ContractField<SpaceBriefIntent[]>;
   sideSpaces: ContractField<{
     sources: Array<{
       domain: string;
@@ -359,6 +388,7 @@ function pathOf(
         category: s.category,
         humanOnly: s.humanOnly,
         count: s.count,
+        stuck: s.stuck ?? null,
         owners: s.owners.map((o) => ({
           playbook: o.playbookName,
           stage: o.stageKey,
@@ -378,6 +408,7 @@ function pathOf(
           gate: s.gate,
         })),
         startsAfter: f.startsAfter.length,
+        undeclaredStatuses: f.undeclaredStatuses ?? [],
       })),
       withheld: flow.withheld,
     }),
@@ -399,13 +430,16 @@ const NONE: ContractTotal = { total: 0, shown: 0 };
  */
 export async function assembleSpaceContract(
   workspaceId: string,
-  src: ContractSources
+  src: ContractSources,
+  opts: { scope?: ContractScope } = {}
 ): Promise<SpaceContract> {
+  const light = opts.scope === "start";
+  const NOT_READ = "not read in the start scope: read the full contract";
   // Everything that needs nothing from the others starts NOW, together.
   const spaceRead = settle(src.space);
   const playbooksRead = settle(src.playbooks);
   const usesRead = settle(src.uses);
-  const surfacesRead = settle(src.surfaces);
+  const surfacesRead = light ? Promise.resolve(null) : settle(src.surfaces);
 
   // The kinds' flows wait only on the space's declared outputs, then run
   // together (one read per kind, never one after another). The main kind,
@@ -419,7 +453,10 @@ export async function assembleSpaceContract(
       if (k !== primaryOutput && helpers.includes(k)) all.push([k, "helper"]);
     for (const k of produces)
       if (k !== primaryOutput && !helpers.includes(k)) all.push([k, "output"]);
-    const kinds = all.slice(0, CONTRACT_KIND_CAP);
+    // The start scope reads the main kind's flow only (the block renders no other).
+    const kinds = all.slice(0, light ? 1 : CONTRACT_KIND_CAP);
+    if (light && kinds[0]?.[1] !== "main")
+      return { totalKinds: all.length, kinds: [] };
     const reads = await Promise.all(
       kinds.map(([slug]) => settle(() => src.flow(slug)))
     );
@@ -456,6 +493,10 @@ export async function assembleSpaceContract(
   // ── objects (main, helpers, outputs) ──
   let objects: SpaceContract["objects"];
   if (!row) objects = spaceFail(["space intent", "flow.of"]);
+  else if (light && flowsAll && flowsAll.totalKinds > 0 && !flows?.length)
+    // The start scope read no flow because the space has no MAIN kind: the
+    // kinds exist, so this is "no main", never "declares no output kind".
+    objects = derived(["space intent", "flow.of"], []);
   else if (!flows || flows.length === 0)
     objects = missing(
       "The space declares no output kind (no main object, no supporting object)."
@@ -518,6 +559,7 @@ export async function assembleSpaceContract(
   let automationsTotal = NONE;
   let automations: SpaceContract["automations"];
   if (!row) automations = spaceFail(["flow.of"]);
+  else if (light) automations = unavailable(["flow.of"], NOT_READ);
   else if (!flows || flows.length === 0)
     automations = missing("The space declares no output kind.");
   else {
@@ -605,6 +647,14 @@ export async function assembleSpaceContract(
       ? derived(["space brief"], row.skills)
       : missing("The space declares no skill.");
 
+  const intents: SpaceContract["intents"] = !row
+    ? spaceFail(["space brief"])
+    : row.intents.length > 0
+      ? derived(["space brief"], row.intents)
+      : missing(
+          "The space declares no request it takes: a request reaches it only through its name, kinds and purpose."
+        );
+
   // ── side spaces: declared edges + the projects that use this space ──
   let usedByTotal = NONE;
   const sideSpaces: SpaceContract["sideSpaces"] = !row
@@ -638,16 +688,18 @@ export async function assembleSpaceContract(
               });
         })();
 
-  const surfacesField: SpaceContract["surfaces"] = !surfaces.ok
-    ? unavailable(["surfacesForObject"], surfaces.error)
-    : surfaces.value.rows.length === 0 &&
-        surfaces.value.unavailable.length === 0
-      ? missing("The space carries no surface.")
-      : derived(["surfacesForObject"], {
-          total: surfaces.value.rows.length,
-          rows: surfaces.value.rows.slice(0, CONTRACT_LIST_CAP),
-          unavailable: surfaces.value.unavailable,
-        });
+  const surfacesField: SpaceContract["surfaces"] = !surfaces
+    ? unavailable(["surfacesForObject"], NOT_READ)
+    : !surfaces.ok
+      ? unavailable(["surfacesForObject"], surfaces.error)
+      : surfaces.value.rows.length === 0 &&
+          surfaces.value.unavailable.length === 0
+        ? missing("The space carries no surface.")
+        : derived(["surfacesForObject"], {
+            total: surfaces.value.rows.length,
+            rows: surfaces.value.rows.slice(0, CONTRACT_LIST_CAP),
+            unavailable: surfaces.value.unavailable,
+          });
 
   const versions = playbooks.ok
     ? capped(playbooks.value.rows.map((p) => [p.id, p.version] as const))
@@ -678,6 +730,7 @@ export async function assembleSpaceContract(
     otherPlaybooks,
     rules,
     skills,
+    intents,
     sideSpaces,
     surfaces: surfacesField,
     governance,

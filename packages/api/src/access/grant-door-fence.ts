@@ -123,6 +123,19 @@ const REFUSED = (reason: string): FencedReadDoor => ({
 const FLOW_OF = NARROWED("entity", []);
 
 /**
+ * THE DIAGNOSE DOOR (Hub `POST /diagnose`, MCP `synap_diagnose`): a MIXED door,
+ * refused for some arguments and answered for others, so the fence cannot
+ * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
+ * fence admits a key that reads entities, and the service narrows ITSELF to the
+ * grant (`services/diagnose/fenced.ts`). For a fenced key the only mode that
+ * answers is `{id}` of a workspace the grant NAMES (that space's health, from
+ * the grant-aware contract read); whole-pod health, a class, an agent, a run
+ * and a bare id of any other kind throw `DIAGNOSE_MODE_REFUSED` or answer as
+ * an absent id, so the door never reads "Pod internals across every subject".
+ */
+const DIAGNOSE = NARROWED("entity", []);
+
+/**
  * THE HOMES READS (`services/lifecycle/homes.ts`): Hub `GET /lifecycle/home`
  * and `GET /lifecycle/moving`, and MCP `synap_get_home` (`view` home or
  * moving), all over the SAME `readHome` / `readMoving`, so they share this one
@@ -1613,7 +1626,10 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
     route("/skills/:id/dry-run"),
     REFUSED("Runs the skill as you: what it reads is not bounded by a grant."),
   ],
-  [/^\/diagnose\/?$/, REFUSED("Pod internals across every subject.")],
+  // Admitted for a key that reads entities; the SERVICE (`diagnoseRouter`)
+  // answers a fenced key ONE thing, the health of a space its grant names
+  // (`diagnoseFenced`), and refuses every other mode ({@link DIAGNOSE}).
+  [/^\/diagnose\/?$/, DIAGNOSE],
   // Writes no person's row and returns none: it re-reads the public official
   // catalog into the pod's mirror (`cp_catalog_cache`), the run the 10-min
   // schedule makes anyway, single-flight with a 20 s floor. Pod admins only
@@ -1750,7 +1766,7 @@ export const MCP_READ_TOOL_DOORS: Readonly<Record<string, FencedReadDoor>> = {
   // Skills have no read subject in the read hook (system + the person's own
   // runbooks): any key that holds a live permission may load one (LOAD_SKILL).
   synap_load_skill: LOAD_SKILL,
-  synap_diagnose: REFUSED("Pod internals across every subject."),
+  synap_diagnose: DIAGNOSE,
 };
 
 /** How a non-read-only MCP tool is bounded for a fenced key. */
@@ -2191,6 +2207,12 @@ export function restDoorAllowed(
  *    records over the person's floor: with every kind readable those counts
  *    are within the grant; a grant pinned to a space or limited to some kinds
  *    stays refused (`READS("entity", "relation_def")` below).
+ *  - `GET /sessions/active` and `GET /compacted-states/latest` when their
+ *    `?channelId=` is the turn's channel: the conversation's own memory (the
+ *    AI service's session rows and their compacted summaries, keyed by that
+ *    channel only). Both routes floor the channel by the person's channel
+ *    visibility, which admits the turn's channel beside the grant
+ *    (`grantReadPredicate`). Any other channel stays refused.
  *
  * The skill catalog (`GET /agent-skills`, LOAD_SKILL) needs nothing here: it
  * declares no subject, so any live grant already passes it. GET only.
@@ -2201,12 +2223,18 @@ const IS_RUNTIME_READS: readonly RegExp[] = [
   /^\/ai-providers\/credentials\/?$/,
   BRIEFS,
 ];
+/** The conversation's own memory, asked by `?channelId=`. */
+const TURN_CHANNEL_MEMORY: readonly RegExp[] = [
+  /^\/sessions\/active\/?$/,
+  /^\/compacted-states\/latest\/?$/,
+];
 export function isDelegationDoorAllowed(
   method: string,
   path: string,
   turnChannelId: string | null | undefined,
   grant: KeyGrant,
-  workspaceId?: string | null
+  workspaceId?: string | null,
+  askedChannelId?: string | null
 ): boolean {
   const m = method.toUpperCase();
   if (m !== "GET" && m !== "HEAD") return false;
@@ -2218,12 +2246,14 @@ export function isDelegationDoorAllowed(
     );
   if (/^\/discover\/?$/.test(path))
     return grantBoundsDoor(READS("entity"), grant);
-  const match = TURN_THREAD_CONTEXT.exec(path);
-  return (
-    match !== null &&
+  const isTurnChannel = (id: string | null | undefined) =>
+    Boolean(id) &&
     Boolean(turnChannelId) &&
-    match[1]!.toLowerCase() === turnChannelId!.toLowerCase()
-  );
+    id!.toLowerCase() === turnChannelId!.toLowerCase();
+  if (TURN_CHANNEL_MEMORY.some((r) => r.test(path)))
+    return isTurnChannel(askedChannelId);
+  const match = TURN_THREAD_CONTEXT.exec(path);
+  return match !== null && isTurnChannel(match[1]);
 }
 
 /**

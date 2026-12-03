@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
   base: "https://cp.test" as string | null,
   auth: null as null | Record<string, unknown>,
   authCalls: 0,
+  hashPasses: 0,
   signature: null as Record<string, unknown> | null,
   digests: new Map<string, { version: string; contentHash: string }>(),
   install: vi.fn(async (_def: unknown, opts: { version: string }) => ({
@@ -63,6 +64,24 @@ vi.mock("@synap/database", async (importOriginal) => ({
       : null;
   },
 }));
+// Counts every digest pass: `officialContentHash` canonicalises exactly once
+// per hash, and the canonical form is imported across modules (a spy on
+// `officialContentHash` itself would miss the call inside the index check).
+vi.mock("@synap-core/types/marketplace-source", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@synap-core/types/marketplace-source")
+    >();
+  return {
+    ...actual,
+    canonicalDefinitionJson: (
+      ...args: Parameters<typeof actual.canonicalDefinitionJson>
+    ) => {
+      h.hashPasses += 1;
+      return actual.canonicalDefinitionJson(...args);
+    },
+  };
+});
 vi.mock("@synap-core/core/control-plane-url", () => ({
   controlPlaneBaseUrl: () => h.base,
 }));
@@ -189,6 +208,7 @@ beforeEach(() => {
     ],
   ]);
   h.install.mockClear();
+  h.hashPasses = 0;
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -312,6 +332,8 @@ describe("installOfficialRendererBundle: delivery", () => {
       userId: "user-1",
       source: "synap",
       version: VERSION,
+      contentHash: HASH,
+      timer: expect.objectContaining({ time: expect.any(Function) }),
     });
 
     served();
@@ -329,6 +351,24 @@ describe("installOfficialRendererBundle: authenticity (the signed index)", () =>
     const out = await install();
     expect(out.version).toBe(VERSION);
     expect(h.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforce: the definition is hashed ONCE, and the install gets that hash", async () => {
+    signed(true);
+    served();
+    h.hashPasses = 0;
+    await install();
+    expect(h.hashPasses).toBe(1);
+    expect(h.install.mock.calls[0]?.[1]).toMatchObject({ contentHash: HASH });
+  });
+
+  it("no trust anchor: still hashed once, for the install", async () => {
+    h.digests.clear();
+    served();
+    h.hashPasses = 0;
+    await install();
+    expect(h.hashPasses).toBe(1);
+    expect(h.install.mock.calls[0]?.[1]).toMatchObject({ contentHash: HASH });
   });
 
   it("enforce: a definition changed after signing is refused", async () => {

@@ -105,7 +105,9 @@ export function registerDiagnoseRoutes(app: HubHono): void {
       "shape, not a caller-chosen endpoint. {} → whole-pod health · {type} → a " +
       "diagnosable class as a surface · {id} → auto-detect the object's kind and " +
       "explain its state + why · {agentId} → agent behavioural scorecard · " +
-      "{runId,flowType} / {flowType,flowId} → today's run-detail/run-feed grammar.",
+      "{runId,flowType} / {flowType,flowId} → today's run-detail/run-feed grammar. " +
+      "A key limited to some spaces can diagnose one space its grant names ({id}); " +
+      "every other mode reads the whole pod and is refused for it.",
     request: { body: DiagnoseRequestSchema },
     responses: {
       200: { description: "Diagnose result", schema: z.any() },
@@ -138,6 +140,7 @@ export function registerDiagnoseRoutes(app: HubHono): void {
     try {
       const result = await diagnoseRouter({
         userId,
+        agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
         agentId: body.agentId,
         id: body.id,
         type: body.type,

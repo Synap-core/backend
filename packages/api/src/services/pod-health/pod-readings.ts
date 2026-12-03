@@ -2,7 +2,9 @@
  * The pod's own numbers, read by the backend itself beside the host's file:
  * Postgres connections against `max_connections`, the database size, the
  * last backup (`readBackupStatus`, the same rule `/status/backup` reads) and
- * the event-loop delay `/health` reports (backend#734).
+ * the event-loop delay `/health` reports (backend#734), and whether search
+ * (Typesense) is ready (`checkSearchReadiness`, the read /health's `search`
+ * makes).
  *
  * Each read is independent and reports `null` = unavailable when it fails:
  * one failed probe never hides the others, and never reads as 0.
@@ -10,6 +12,7 @@
 
 import { createLogger } from "@synap-core/core";
 import { db, drizzleSql, readBackupStatus } from "@synap/database";
+import { checkSearchReadiness } from "@synap/search";
 import type { PodOwnReadings } from "./evaluate.js";
 
 const logger = createLogger({ module: "pod-health-readings" });
@@ -70,6 +73,21 @@ async function backup(): Promise<PodOwnReadings["backup"]> {
   }
 }
 
+async function search(): Promise<PodOwnReadings["search"]> {
+  try {
+    const r = await checkSearchReadiness();
+    if (r.status === "unknown") return null;
+    if (r.status === "not_ready")
+      logger.warn({ cause: r.cause }, "Search (Typesense) is not ready");
+    return r.status === "ready"
+      ? { status: "ready" }
+      : { status: "not_ready", ...(r.error ? { error: r.error } : {}) };
+  } catch (err) {
+    logger.warn({ err }, "Could not read the search readiness");
+    return null;
+  }
+}
+
 function eventLoopP99Ms(): number | null {
   try {
     const v = eventLoopP99Reader?.() ?? null;
@@ -80,15 +98,17 @@ function eventLoopP99Ms(): number | null {
 }
 
 export async function readPodOwnReadings(): Promise<PodOwnReadings> {
-  const [pg, size, bk] = await Promise.all([
+  const [pg, size, bk, sr] = await Promise.all([
     postgresConnections(),
     databaseSizeBytes(),
     backup(),
+    search(),
   ]);
   return {
     postgresConnections: pg,
     databaseSizeBytes: size,
     eventLoopP99Ms: eventLoopP99Ms(),
     backup: bk,
+    search: sr,
   };
 }

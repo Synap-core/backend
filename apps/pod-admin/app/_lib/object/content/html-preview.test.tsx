@@ -15,7 +15,8 @@ vi.mock("./content-block", () => ({
 }));
 
 import { HtmlPagePreview } from "./html-preview";
-import { ProposedRecordCard } from "../../../proposal/[id]/ProposedRecordCard";
+import { ProposedObject } from "../../../proposal/[id]/ProposedObject";
+import { objectLayerOf } from "../../../proposal/[id]/proposed-object-model";
 import { proposedRecord } from "../../../proposal/[id]/proposal-record-model";
 
 const PAGE = "<!DOCTYPE html><html><body><h1>Person card</h1></body></html>";
@@ -35,7 +36,7 @@ describe("HtmlPagePreview — a proposal's page", () => {
   });
 });
 
-describe("ProposedRecordCard — a Define Card proposal", () => {
+describe("ProposedObject — a Define Card proposal", () => {
   it("shows the card's HTML as a page, not a clipped text field", () => {
     const record = proposedRecord({
       action: "create",
@@ -45,7 +46,9 @@ describe("ProposedRecordCard — a Define Card proposal", () => {
         { path: "rendererSource", label: "", operation: "create", after: PAGE },
       ],
     })!;
-    const out = renderToStaticMarkup(<ProposedRecordCard record={record} />);
+    const out = renderToStaticMarkup(
+      <ProposedObject view={objectLayerOf({ record, entity: false })} />
+    );
     expect(out).toMatch(/<iframe\b/);
     expect(out).not.toContain("Show all");
   });

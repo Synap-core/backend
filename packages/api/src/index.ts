@@ -527,6 +527,13 @@ export {
   podResourcesStatus,
   registerEventLoopP99Reader,
 } from "./services/pod-health/index.js";
+// Search readiness (finding 31554d20): /health's `search` field reads the same
+// derivation as the pod's `search` resource alert.
+export {
+  cachedSearchReadiness,
+  checkSearchReadiness,
+  type SearchReadiness,
+} from "@synap/search";
 // Plan "Pod resilience" G7b: apps/api reads deploy/state/events.jsonl and
 // hands the host heal's events here (the same mount and audience as U4).
 export {

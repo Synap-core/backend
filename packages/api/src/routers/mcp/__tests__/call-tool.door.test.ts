@@ -227,9 +227,6 @@ describe("the fence judges the tool the dispatcher names", () => {
     await expect(
       pinned.dispatch({ tool: "synap_ask", arguments: { query: "q" } })
     ).rejects.toThrow(GRANT_DOOR_UNSUPPORTED);
-    await expect(
-      pinned.dispatch({ tool: "synap_diagnose", arguments: {} })
-    ).rejects.toThrow(GRANT_DOOR_UNSUPPORTED);
     expect(execute).not.toHaveBeenCalled();
 
     await door({ ...AGENT, grant: UNPINNED }).dispatch({
@@ -237,6 +234,26 @@ describe("the fence judges the tool the dispatcher names", () => {
       arguments: { query: "q" },
     });
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("the diagnose door admits a space-pinned key that reads entities and refuses one that does not", async () => {
+    const reads = door({ ...AGENT, grant: SPACE_PINNED });
+    await reads.dispatch({ tool: "synap_diagnose", arguments: { id: "w1" } });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0]![0]).toBe("synap_diagnose");
+
+    execute.mockClear();
+    const docsOnly = door({
+      ...AGENT,
+      grant: {
+        scopes: [{ permissions: ["document.read"], workspaceIds: ["w1"] }],
+        clientId: null,
+      },
+    });
+    await expect(
+      docsOnly.dispatch({ tool: "synap_diagnose", arguments: { id: "w1" } })
+    ).rejects.toThrow(/entity\.read/);
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("a space-pinned key's dispatched write reaches the tool, as its direct call does (the gate bounds writes)", async () => {

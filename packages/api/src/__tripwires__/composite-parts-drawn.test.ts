@@ -25,7 +25,7 @@
  *
  * NOT covered (measured by what the test can see): that the page MOUNTS the
  * model's items. `ProposalReviewCard.tsx` maps every record item to a
- * `ProposedRecordCard` and every edge to `PartEdgeList`; a renderer that
+ * `ProposedObject` and every edge to `PartEdgeList`; a renderer that
  * dropped them after the model would pass here. Visual: NEEDS-DOGFOOD.
  */
 

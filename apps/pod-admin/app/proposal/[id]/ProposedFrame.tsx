@@ -17,7 +17,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
-import { Check, Pencil, Plus, X } from "lucide-react";
+import { ArrowRight, Check, Pencil, Plus, Trash2, X } from "lucide-react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { formatRelative } from "@synap-core/types/value-format";
 import { ExitLink } from "../../../lib/exit-link";
@@ -43,7 +43,14 @@ const FRAME_CLASS: Record<FrameState, string> = {
 
 /** The corner mark: the change's glyph and its words, never colour alone. */
 export function CornerMark({ layer }: { layer: DocumentLayerOp }) {
-  const Glyph = layer.op === "create" ? Plus : Pencil;
+  const Glyph =
+    layer.op === "create"
+      ? Plus
+      : layer.op === "move"
+        ? ArrowRight
+        : layer.op === "delete"
+          ? Trash2
+          : Pencil;
   return (
     <span
       data-proposed-mark={layer.op}

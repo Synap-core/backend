@@ -26,6 +26,8 @@
  *
  * A failed read is answered as an ERROR the page can show, never as an empty
  * answer. An answer too large to hand over is an error too, never a cut list.
+ * A read the page asks again while it runs (the SDK's retry) is read and
+ * counted once, and answered once (`cellBridgeReadKey`).
  */
 
 import {
@@ -152,9 +154,32 @@ export function cellBridgeAnswer(
   return { type: "synap:query:result", id, data: JSON.parse(json) as unknown };
 }
 
+/**
+ * What makes two read messages the SAME read: its id, its op and the params
+ * it is read with (`pickBridgeParams`: primitives in the op's own order, so
+ * the text is stable). The page SDK asks an unanswered read again with the
+ * same message (`sdk.ts` `RETRY_AFTER_MS`, `__synapOnChannelReady`); a host
+ * that read each copy again counted one slow read up to five times toward
+ * `CELL_BRIDGE_MAX_IN_FLIGHT`, and the cap's error for a copy failed the
+ * page's real read while it still ran (document 01593925, 3 Dec 2026). A copy
+ * that arrives while its read runs is ignored: the read in flight answers
+ * that id. Not the id alone: a module frame's two SDKs (`frame-sdks.ts`)
+ * number their calls from 1 each, so two different reads can share an id,
+ * and both still run.
+ */
+export function cellBridgeReadKey(
+  id: string,
+  op: CellBridgeReadOp,
+  params: Record<string, CellBridgeParamValue>
+): string {
+  return JSON.stringify([id, op, params]);
+}
+
 /** The `message` handler for one running page. */
 export function createCellBridgeHost(options: CellBridgeHostOptions) {
   let inFlight = 0;
+  // The reads running now, by `cellBridgeReadKey`.
+  const running = new Set<string>();
   return async function onMessage(event: CellBridgeEventLike): Promise<void> {
     const frame = options.frameWindow();
     if (!frame || event.source !== frame) return;
@@ -192,6 +217,10 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
       });
       return;
     }
+    const params = pickBridgeParams(msg.operation, msg.params);
+    const key = cellBridgeReadKey(msg.id, msg.operation, params);
+    // A copy of a read that is running: the read in flight answers it.
+    if (running.has(key)) return;
     if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
       reply({
         type: "synap:query:result",
@@ -201,11 +230,9 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
       return;
     }
     inFlight += 1;
+    running.add(key);
     try {
-      const data = await options.read(
-        msg.operation,
-        pickBridgeParams(msg.operation, msg.params)
-      );
+      const data = await options.read(msg.operation, params);
       reply(cellBridgeAnswer(msg.id, data));
     } catch (err) {
       reply({
@@ -215,6 +242,7 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
       });
     } finally {
       inFlight -= 1;
+      running.delete(key);
     }
   };
 }

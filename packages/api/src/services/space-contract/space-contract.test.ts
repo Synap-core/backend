@@ -10,6 +10,7 @@ import {
   type ContractSources,
   type ContractSpaceRow,
 } from "./space-contract.js";
+import { buildSpaceStart } from "./space-start.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const NOW = new Date("2026-12-02T10:00:00.000Z");
@@ -22,6 +23,10 @@ const SPACE: ContractSpaceRow = {
   persona: "Creative director",
   rules: ["voice"],
   skills: [{ slug: "creative-director", mode: "always" }],
+  intents: [
+    { phrase: "write a LinkedIn post", locale: "en" },
+    { phrase: "rédiger un post LinkedIn", locale: "fr" },
+  ],
   primaryOutput: "post",
   produces: ["post", "campaign"],
   helpers: ["campaign"],
@@ -211,6 +216,32 @@ describe("space contract: a space with no lifecycle", () => {
     expect(c.rules.status).toBe("derived");
   });
 
+  it("declared requests are DERIVED from the brief; none declared is `missing`, a failed read is `unavailable`", async () => {
+    const c = await assembleSpaceContract(WS, sources());
+    expect(c.intents).toEqual({
+      status: "derived",
+      from: ["space brief"],
+      value: [
+        { phrase: "write a LinkedIn post", locale: "en" },
+        { phrase: "rédiger un post LinkedIn", locale: "fr" },
+      ],
+    });
+    const none = await assembleSpaceContract(
+      WS,
+      sources({ space: async () => ({ ...SPACE, intents: [] }) })
+    );
+    expect(none.intents.status).toBe("missing");
+    const failed = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => {
+          throw new Error("settings unreadable");
+        },
+      })
+    );
+    expect(failed.intents.status).toBe("unavailable");
+  });
+
   it("a space with no intent, no purpose and nothing else is all missing", async () => {
     const bare: ContractSpaceRow = {
       ...SPACE,
@@ -218,6 +249,7 @@ describe("space contract: a space with no lifecycle", () => {
       persona: null,
       rules: [],
       skills: [],
+      intents: [],
       primaryOutput: null,
       produces: [],
       helpers: [],
@@ -546,5 +578,64 @@ describe("isNoLifecycleError", () => {
         })
       )
     ).toBe(false);
+  });
+});
+
+describe("space contract: the start scope reads only what the start block renders", () => {
+  it("reads the main kind's flow only, never the surfaces, and renders the same start block", async () => {
+    const flowReads: string[] = [];
+    let surfaceReads = 0;
+    const counting = (): ContractSources =>
+      sources({
+        flow: async (slug) => {
+          flowReads.push(slug);
+          return flowOf(slug, slug === "post");
+        },
+        surfaces: async () => {
+          surfaceReads++;
+          return { rows: [], unavailable: [] };
+        },
+      });
+    const full = await assembleSpaceContract(WS, counting());
+    expect(flowReads.sort()).toEqual(["campaign", "post"]);
+    flowReads.length = 0;
+    surfaceReads = 0;
+    const light = await assembleSpaceContract(WS, counting(), {
+      scope: "start",
+    });
+    expect(flowReads).toEqual(["post"]);
+    expect(surfaceReads).toBe(0);
+    // What was not read says so: never "none", never a fact.
+    expect(light.surfaces.status).toBe("unavailable");
+    expect(light.automations.status).toBe("unavailable");
+    expect(light.totals.kinds).toEqual({ total: 2, shown: 1 });
+    // THE guard: the start block is the same from either scope.
+    expect(buildSpaceStart(light, NOW.getTime())).toEqual(
+      buildSpaceStart(full, NOW.getTime())
+    );
+  });
+
+  it("a space with outputs but no main kind reads no flow and says 'no main', not 'no output kind'", async () => {
+    const flowReads: string[] = [];
+    const noMain = { ...SPACE, primaryOutput: null };
+    const read = (scope?: "start") =>
+      assembleSpaceContract(
+        WS,
+        sources({
+          space: async () => noMain,
+          flow: async (slug) => {
+            flowReads.push(slug);
+            return flowOf(slug);
+          },
+        }),
+        scope ? { scope } : {}
+      );
+    const full = await read();
+    flowReads.length = 0;
+    const light = await read("start");
+    expect(flowReads).toEqual([]);
+    expect(buildSpaceStart(light, NOW.getTime())).toEqual(
+      buildSpaceStart(full, NOW.getTime())
+    );
   });
 });

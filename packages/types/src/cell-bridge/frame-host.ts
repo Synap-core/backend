@@ -29,6 +29,8 @@
  *     space and the frame has none (`cellBridgeReadRefusal`), with only its
  *     own params (`pickBridgeParams`), at most 8 in flight, an answer of at
  *     most 1 M characters (`cellBridgeAnswer`); a failed read is an ERROR;
+ *     a read asked again while it runs (the page SDK's retry) is read,
+ *     counted and answered once (`cellBridgeReadKey`);
  *   - a write: refused for a page and for a frame without a type
  *     (`cellBridgeWriteRefusal`), only an op of `CELL_BRIDGE_WRITE_OPS` with a
  *     checked payload (`pickBridgeWritePayload`), stamped by the HOST with
@@ -52,6 +54,7 @@ import {
   cellBridgeAnswer,
   cellBridgeContextAnswer,
   cellBridgeErrorText,
+  cellBridgeReadKey,
   type CellBridgeEventLike,
   type CellBridgeTarget,
 } from "./host.js";
@@ -194,6 +197,8 @@ function mutateAnswer(
 /** The `message` handler for one running module frame (one per frame load). */
 export function createCellFrameHost(options: CellFrameHostOptions) {
   let inFlight = 0;
+  // The reads running now, by `cellBridgeReadKey`.
+  const running = new Set<string>();
   let ready = false;
   let mounted = false;
   const mechanism = options.mechanism ?? "module";
@@ -280,21 +285,24 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           fail(CELL_FRAME_NO_READS);
           return;
         }
+        const params = pickBridgeParams(msg.operation, msg.params);
+        const key = cellBridgeReadKey(msg.id, msg.operation, params);
+        // A copy of a read that is running: the read in flight answers it.
+        if (running.has(key)) return;
         if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
           fail(BUSY);
           return;
         }
         inFlight += 1;
+        running.add(key);
         try {
-          const data = await options.read(
-            msg.operation,
-            pickBridgeParams(msg.operation, msg.params)
-          );
+          const data = await options.read(msg.operation, params);
           post(cellBridgeAnswer(msg.id, data));
         } catch (err) {
           fail(cellBridgeErrorText(err));
         } finally {
           inFlight -= 1;
+          running.delete(key);
         }
         return;
       }

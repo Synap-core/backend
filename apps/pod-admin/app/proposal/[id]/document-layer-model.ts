@@ -35,12 +35,19 @@ export function frameStateOf(status: string, actionable: boolean): FrameState {
   return actionable ? "proposed" : "set-aside";
 }
 
-/** What the request does to the document: the frame's corner mark. */
+/**
+ * What the request does to the object: the frame's corner mark (a document,
+ * and since slice 2 an entity: its status moved, or it is removed).
+ */
 export type DocumentLayerOp =
   | { op: "create" }
   | { op: "update"; changes: number }
   /** A whole page replaced by another (an HTML page's new version). */
-  | { op: "replace" };
+  | { op: "replace" }
+  /** An entity's status moved. */
+  | { op: "move" }
+  /** An entity removed. */
+  | { op: "delete" };
 
 /** The corner mark's words, from the page's catalog. */
 export function cornerMarkWords(layer: DocumentLayerOp): string {
@@ -52,6 +59,10 @@ export function cornerMarkWords(layer: DocumentLayerOp): string {
       return t("frame.replace");
     case "update":
       return t("frame.update", { n: layer.changes });
+    case "move":
+      return t("frame.move");
+    case "delete":
+      return t("frame.delete");
   }
 }
 
