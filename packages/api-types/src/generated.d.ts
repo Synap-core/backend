@@ -16904,6 +16904,88 @@ export interface PlanStepSummary {
 	/** A skill step's slug — the ref `synap_load_skill` resolves. */
 	slug?: string;
 }
+/** A space the caller can see that holds an active kind with the slug. */
+export interface KindElsewhere {
+	workspaceId: string;
+	/** The space's name. */
+	name: string;
+}
+/** What a person needs to understand a missing kind. */
+export interface KindMissingDetail {
+	/** The slug the write named. */
+	profileSlug: string;
+	/** The kind's display name where it exists (first match), when known. */
+	kindName?: string;
+	/** The space the kind was looked up in (null = no space lens). */
+	workspaceId: string | null;
+	/** That space's name, when known. */
+	workspaceName?: string;
+	/** Other spaces the caller can see where the kind exists. Empty = nowhere. */
+	foundIn: KindElsewhere[];
+}
+declare const MEMBER_FIX_KINDS: readonly [
+	"share_kind",
+	"file_elsewhere",
+	"create_kind",
+	"connect"
+];
+export type MemberFixKind = (typeof MEMBER_FIX_KINDS)[number];
+/** One fix a person can press for one failed member. */
+export interface MemberFix {
+	kind: MemberFixKind;
+	/** The kind the member names (its display name, else its slug). */
+	kindName?: string;
+	profileSlug?: string;
+	/**
+	 * The space the fix acts on: the request's space for `share_kind` and
+	 * `create_kind`, the space where the kind exists for `file_elsewhere`.
+	 */
+	spaceId?: string;
+	spaceName?: string;
+	/** `share_kind`: the space the kind lives in now. */
+	fromSpaceId?: string;
+	fromSpaceName?: string;
+	/** `connect`: the service to connect. */
+	provider?: string;
+}
+/** One member of the request that could not be filed, with its fixes. */
+export interface ProposalMemberRepair {
+	/** The member's key (`byOp` key: its ref, or `$opN`). */
+	key: string;
+	/** Its index in the request's operations. */
+	opIndex: number;
+	title?: string;
+	errorClass: string;
+	/** The safe sentence of why it was not filed. */
+	reason: string;
+	/** What the person can press, first = the one to offer first. */
+	fixes: MemberFix[];
+	/** The links that wait for it. */
+	waiting: Array<{
+		key: string;
+		title?: string;
+	}>;
+}
+/**
+ * What a capture that applied part of itself answers its approver: how much
+ * landed, what needs the person (each failed member with the fix to offer
+ * first) and how many links wait. The receipt says it in the person's words
+ * ("1 of 5 filed · 1 needs you: make Source usable in Content OS").
+ */
+export interface ProposalPartialApply {
+	/** Every item of the request. */
+	total: number;
+	/** Items that landed, now or in an earlier attempt. */
+	filed: number;
+	needsYou: Array<{
+		errorClass: string;
+		fix?: MemberFix;
+		key: string;
+		title?: string;
+	}>;
+	/** Links waiting for one of those items. */
+	waiting: number;
+}
 export interface StoredCaptureScope {
 	workspaceId: string | null;
 	projectId: string | null;
@@ -17049,6 +17131,20 @@ export interface SubmitCaptureGraphResult {
 	 * can have failed. Omitted when nothing failed.
 	 */
 	relationsFailed?: MaterializeRelationFailure[];
+	/**
+	 * A capture that applied PART of itself (`writeReceipt.state: "partial"`,
+	 * founder 3 Dec 2026): what landed (`filed` of `total`), each member that
+	 * could not be filed with the fix to offer and why, and how many links
+	 * wait on them. Omitted when the whole graph landed.
+	 */
+	partial?: ProposalPartialApply & {
+		failed: Array<{
+			errorClass: string;
+			key: string;
+			reason: string;
+			title?: string;
+		}>;
+	};
 	writeReceipt: {
 		/** applied path only: fresh-created vs linked-existing counts + ids. */
 		created?: number;
@@ -19952,88 +20048,6 @@ export interface AskAiAboutProposalResult {
 	seeded: boolean;
 	/** Whether the agent turn was actually enqueued (see triggerAutoRespond). */
 	triggered: boolean;
-}
-/** A space the caller can see that holds an active kind with the slug. */
-export interface KindElsewhere {
-	workspaceId: string;
-	/** The space's name. */
-	name: string;
-}
-/** What a person needs to understand a missing kind. */
-export interface KindMissingDetail {
-	/** The slug the write named. */
-	profileSlug: string;
-	/** The kind's display name where it exists (first match), when known. */
-	kindName?: string;
-	/** The space the kind was looked up in (null = no space lens). */
-	workspaceId: string | null;
-	/** That space's name, when known. */
-	workspaceName?: string;
-	/** Other spaces the caller can see where the kind exists. Empty = nowhere. */
-	foundIn: KindElsewhere[];
-}
-declare const MEMBER_FIX_KINDS: readonly [
-	"share_kind",
-	"file_elsewhere",
-	"create_kind",
-	"connect"
-];
-export type MemberFixKind = (typeof MEMBER_FIX_KINDS)[number];
-/** One fix a person can press for one failed member. */
-export interface MemberFix {
-	kind: MemberFixKind;
-	/** The kind the member names (its display name, else its slug). */
-	kindName?: string;
-	profileSlug?: string;
-	/**
-	 * The space the fix acts on: the request's space for `share_kind` and
-	 * `create_kind`, the space where the kind exists for `file_elsewhere`.
-	 */
-	spaceId?: string;
-	spaceName?: string;
-	/** `share_kind`: the space the kind lives in now. */
-	fromSpaceId?: string;
-	fromSpaceName?: string;
-	/** `connect`: the service to connect. */
-	provider?: string;
-}
-/** One member of the request that could not be filed, with its fixes. */
-export interface ProposalMemberRepair {
-	/** The member's key (`byOp` key: its ref, or `$opN`). */
-	key: string;
-	/** Its index in the request's operations. */
-	opIndex: number;
-	title?: string;
-	errorClass: string;
-	/** The safe sentence of why it was not filed. */
-	reason: string;
-	/** What the person can press, first = the one to offer first. */
-	fixes: MemberFix[];
-	/** The links that wait for it. */
-	waiting: Array<{
-		key: string;
-		title?: string;
-	}>;
-}
-/**
- * What a capture that applied part of itself answers its approver: how much
- * landed, what needs the person (each failed member with the fix to offer
- * first) and how many links wait. The receipt says it in the person's words
- * ("1 of 5 filed · 1 needs you: make Source usable in Content OS").
- */
-export interface ProposalPartialApply {
-	/** Every item of the request. */
-	total: number;
-	/** Items that landed, now or in an earlier attempt. */
-	filed: number;
-	needsYou: Array<{
-		errorClass: string;
-		fix?: MemberFix;
-		key: string;
-		title?: string;
-	}>;
-	/** Links waiting for one of those items. */
-	waiting: number;
 }
 declare const FAILURE_ERROR_CLASSES: readonly [
 	"auth",
@@ -60017,9 +60031,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
+					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
-					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+					reasonCode?: "ENTITY_WEAK_DEDUP" | "PARTIAL_APPLY" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
 					refusals?: ProposalExecutorResult["refusals"];
 					relationsFailed?: ProposalExecutorResult["relationsFailed"];
 					success: boolean;
@@ -60089,9 +60104,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
+					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
-					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+					reasonCode?: "ENTITY_WEAK_DEDUP" | "PARTIAL_APPLY" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
 					refusals?: ProposalExecutorResult["refusals"];
 					relationsFailed?: ProposalExecutorResult["relationsFailed"];
 					success: boolean;

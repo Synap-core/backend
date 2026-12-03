@@ -18,9 +18,15 @@
  * - `owner: "person"` — the person acts, as before: a class only a person can
  *                       resolve, no reachable AI, or the AI already failed on
  *                       this class {@link FAILURE_RETURNS_PER_CLASS} times.
- * - `owner: "system"` — reserved for the pod retrying a temporary failure on
- *                       its own (decision A5, a later slice). Never written
- *                       yet; read as out of the count, like `ai`.
+ * - `owner: "system"` — the pod tries it again on its own: a temporary failure
+ *                       (decision A5) is re-applied {@link FAILURE_RETRY_ATTEMPTS}
+ *                       times with backoff, with the person's own approval.
+ *                       Out of the count, like `ai`. After the last try the
+ *                       stamp says `person` / `retries_done` ("Try again").
+ *
+ * A missing connection (decision A6) is the person's, said as
+ * `awaiting_connection`: once they connect that service the pod applies the
+ * request by itself, with their recorded approval, no second click.
  *
  * No new status and no migration: `data` is free JSONB, and a client that
  * ignores the stamp still shows the failed row as a decision, which is what
@@ -67,6 +73,44 @@ export function isAiFixableFailureClass(
 }
 
 /**
+ * The failure classes the pod clears by trying again on its own (decision
+ * A5): a temporary problem (a provider timeout, a rate limit, a 5xx). Never
+ * for a send whose outcome is unknown (its at-most-once claim is kept): that
+ * one is never resent.
+ */
+export const SYSTEM_RETRYABLE_FAILURE_CLASSES = [
+  "transient",
+] as const satisfies readonly FailureErrorClass[];
+
+/** How many times the pod tries a temporary failure again, after the first. */
+export const FAILURE_RETRY_ATTEMPTS = 3;
+
+/**
+ * When each retry runs, after the failure before it: 1 minute, 10 minutes,
+ * 1 hour (about an hour in all, decision A5).
+ */
+export const FAILURE_RETRY_DELAYS_MS = [60_000, 600_000, 3_600_000] as const;
+
+/**
+ * The failure classes a connection clears (decision A6): the account it
+ * uses is not connected, or its credentials were refused. Once the person
+ * connects that service the request applies by itself. (`not_connected` is
+ * the RECIPIENT not being a connection on the network: connecting an account
+ * does not clear it.)
+ */
+export const CONNECTION_FIXED_FAILURE_CLASSES = [
+  "auth",
+  "no_connection",
+] as const satisfies readonly FailureErrorClass[];
+
+export function isConnectionFixedFailureClass(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (CONNECTION_FIXED_FAILURE_CLASSES as readonly string[]).includes(value)
+  );
+}
+
+/**
  * The loop cap (decision A4): a request is handed back at most this many
  * times for one class. The next failure of that class goes to the person.
  */
@@ -84,6 +128,11 @@ export type FailureHandlingOwner = (typeof FAILURE_HANDLING_OWNERS)[number];
  *   no_session    — filed outside a session, or by no AI
  *   unreachable   — its session is not active, or no AI works it
  *   loop_cap      — handed back too often already
+ *   retrying      — a temporary failure the pod tries again on its own
+ *   retries_done  — the pod tried {@link FAILURE_RETRY_ATTEMPTS} times; the
+ *                   person may try it again
+ *   awaiting_connection — the account it uses is not connected; it applies by
+ *                   itself once the person connects it
  */
 export const FAILURE_HANDLING_WHYS = [
   "returned",
@@ -91,6 +140,9 @@ export const FAILURE_HANDLING_WHYS = [
   "no_session",
   "unreachable",
   "loop_cap",
+  "retrying",
+  "retries_done",
+  "awaiting_connection",
 ] as const;
 export type FailureHandlingWhy = (typeof FAILURE_HANDLING_WHYS)[number];
 
@@ -106,6 +158,13 @@ export interface FailureHandling {
   errorClass: string | null;
   /** Hand-backs so far, this one included, per class. */
   returns: Record<string, number>;
+  /** `retrying`: which retry comes next (1-based), of {@link maxAttempts}. */
+  attempt?: number;
+  maxAttempts?: number;
+  /** `retrying`: when it runs (ISO). */
+  nextAt?: string;
+  /** `awaiting_connection`: the service to connect (`data.failure.providerRef`). */
+  provider?: string;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -141,6 +200,12 @@ export function readFailureHandling(data: unknown): FailureHandling | null {
       }
     }
   }
+  const count = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0
+      ? Math.floor(v)
+      : undefined;
+  const attempt = count(raw.attempt);
+  const maxAttempts = count(raw.maxAttempts);
   return {
     owner: owner as FailureHandlingOwner,
     why: why as FailureHandlingWhy,
@@ -148,6 +213,12 @@ export function readFailureHandling(data: unknown): FailureHandling | null {
     errorId: typeof raw.errorId === "string" ? raw.errorId : null,
     errorClass: typeof raw.errorClass === "string" ? raw.errorClass : null,
     returns,
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(maxAttempts !== undefined ? { maxAttempts } : {}),
+    ...(typeof raw.nextAt === "string" ? { nextAt: raw.nextAt } : {}),
+    ...(typeof raw.provider === "string" && raw.provider
+      ? { provider: raw.provider }
+      : {}),
   };
 }
 
@@ -156,15 +227,39 @@ export function readFailureHandling(data: unknown): FailureHandling | null {
  * `approval_failed` row whose stamp names the AI or the pod. Everything else,
  * an unstamped failure included, is the person's, as before.
  */
-export function isFailureHeldOffPerson(input: {
-  status: string | null | undefined;
-  data?: unknown;
-}): boolean {
+export function isFailureHeldOffPerson(
+  input: {
+    status: string | null | undefined;
+    data?: unknown;
+  },
+  now: number = Date.now()
+): boolean {
   if ((input.status ?? "").trim().toLowerCase() !== "approval_failed") {
     return false;
   }
-  const owner = readFailureHandling(input.data)?.owner;
+  const handling = readFailureHandling(input.data);
+  if (!handling) return false;
+  const owner = effectiveFailureOwner(handling, now);
   return owner === "ai" || owner === "system";
+}
+
+/**
+ * A retry that should have run this long ago and left no trace (its job was
+ * lost: a queue wiped, a pod restored from a backup) no longer holds the
+ * request off the person: it reads as theirs again, with Try again.
+ */
+export const FAILURE_RETRY_OVERDUE_MS = 6 * 3_600_000;
+
+/** Who holds it now: the stamp's owner, unless its retry is long overdue. */
+export function effectiveFailureOwner(
+  handling: Pick<FailureHandling, "owner" | "nextAt">,
+  now: number = Date.now()
+): FailureHandlingOwner {
+  if (handling.owner !== "system" || !handling.nextAt) return handling.owner;
+  const due = Date.parse(handling.nextAt);
+  return Number.isFinite(due) && now - due > FAILURE_RETRY_OVERDUE_MS
+    ? "person"
+    : "system";
 }
 
 /**
@@ -192,17 +287,41 @@ export interface FailureHandlingFacts {
   priorReturns: Record<string, number>;
   /** The request names the session and the AI that filed it. */
   filedInSession: boolean;
+  /**
+   * Retries the pod already made of this approval (decision A5). Absent =
+   * the pod does not retry this request (a send whose outcome is unknown).
+   */
+  retriesDone?: number;
+  /** The service the failure names (`data.failure.providerRef`). */
+  providerRef?: string | null;
 }
 
 /**
  * THE rule, before anyone is reached: who should handle this failure. The
- * caller then tries to reach the AI; when it cannot, the answer becomes
- * `person` / `unreachable`.
+ * caller then tries to reach the AI (or schedules the retry); when it
+ * cannot, the answer becomes `person`.
  */
 export function decideFailureHandling(facts: FailureHandlingFacts): {
-  owner: "ai" | "person";
+  owner: FailureHandlingOwner;
   why: FailureHandlingWhy;
 } {
+  if (
+    (SYSTEM_RETRYABLE_FAILURE_CLASSES as readonly string[]).includes(
+      facts.errorClass ?? ""
+    ) &&
+    facts.retriesDone !== undefined
+  ) {
+    return facts.retriesDone < FAILURE_RETRY_ATTEMPTS
+      ? { owner: "system", why: "retrying" }
+      : { owner: "person", why: "retries_done" };
+  }
+  if (
+    isConnectionFixedFailureClass(facts.errorClass) &&
+    typeof facts.providerRef === "string" &&
+    facts.providerRef.trim()
+  ) {
+    return { owner: "person", why: "awaiting_connection" };
+  }
   if (!isAiFixableFailureClass(facts.errorClass)) {
     return { owner: "person", why: "not_fixable" };
   }
@@ -226,17 +345,40 @@ export function failureHandlingStamp(p: {
   errorId: string | null | undefined;
   errorClass: string | null | undefined;
   priorReturns: Record<string, number>;
+  /** `retrying`: the retry that comes next (1-based) and when it runs. */
+  attempt?: number;
+  nextAt?: Date | string;
+  /** `awaiting_connection`: the service to connect. */
+  provider?: string | null;
 }): FailureHandling {
   const returns = { ...p.priorReturns };
   if (p.owner === "ai" && p.errorClass) {
     returns[p.errorClass] = (returns[p.errorClass] ?? 0) + 1;
   }
+  const iso = (v: Date | string) =>
+    typeof v === "string" ? v : v.toISOString();
   return {
     owner: p.owner,
     why: p.why,
-    at: typeof p.at === "string" ? p.at : p.at.toISOString(),
+    at: iso(p.at),
     errorId: p.errorId ?? null,
     errorClass: p.errorClass ?? null,
     returns,
+    ...(p.attempt !== undefined
+      ? { attempt: p.attempt, maxAttempts: FAILURE_RETRY_ATTEMPTS }
+      : {}),
+    ...(p.nextAt !== undefined ? { nextAt: iso(p.nextAt) } : {}),
+    ...(p.provider ? { provider: p.provider } : {}),
   };
+}
+
+/**
+ * The delay before retry `attempt` (1-based) of a temporary failure.
+ */
+export function failureRetryDelayMs(attempt: number): number {
+  const i = Math.min(
+    Math.max(attempt, 1) - 1,
+    FAILURE_RETRY_DELAYS_MS.length - 1
+  );
+  return FAILURE_RETRY_DELAYS_MS[i]!;
 }

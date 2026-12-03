@@ -663,13 +663,26 @@ type ApproveManyItem = {
   /** Parts the executor declined to apply, each a reviewer sentence — see ProposalExecutorResult. */
   refusals?: ProposalExecutorResult["refusals"];
   /**
+   * A capture that applied PART of itself (`success: false`): what landed,
+   * each member that needs a fix with the fix to offer, and how many links
+   * wait — see ProposalExecutorResult. Carried with `errorCode`
+   * `PRECONDITION_FAILED` and `reasonCode` `PARTIAL_APPLY`.
+   */
+  partial?: ProposalExecutorResult["partial"];
+  /**
    * `ENTITY_WEAK_DEDUP`: set only when this item's CONFLICT is the weak
    * same-name gate. A revision-guard CONFLICT has no reasonCode —
    * clients must not treat every CONFLICT as "changed after you opened
    * this". `REVIEW_ON_ITS_PAGE` (`BAD_REQUEST`): only the proposal's own
    * page may approve it (`proposalPageOnlyReason`); it stays pending.
+   * `PARTIAL_APPLY` (`PRECONDITION_FAILED`): part of a capture landed, the
+   * rest waits on the fixes `partial` names; approving again files it.
    */
-  reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+  reasonCode?:
+    | "ENTITY_WEAK_DEDUP"
+    | "REVIEW_ON_ITS_PAGE"
+    | "PARTIAL_APPLY"
+    | PresenceRefusalCode;
   candidates?: Array<{ id: string; title: string | null; type: string }>;
   opRef?: string;
   identity?: ProposalExecutorResult["identity"];
@@ -837,6 +850,17 @@ async function approveOneOfMany(args: {
         ...(result.refusals?.length ? { refusals: result.refusals } : {}),
         ...(result.identity ? { identity: result.identity } : {}),
         ...(result.identities?.length ? { identities: result.identities } : {}),
+      };
+    } else if (result.partial) {
+      // Part of a capture landed; the rest waits on fixes the person can
+      // press. The same answer single approve gives, never a 500: a code
+      // (what the background job throws for it) and its reason, `partial`.
+      return {
+        proposalId,
+        success: false,
+        errorCode: "PRECONDITION_FAILED",
+        reasonCode: "PARTIAL_APPLY",
+        partial: result.partial,
       };
     } else {
       // The shared door returned a falsy `success` WITHOUT throwing, so

@@ -17,8 +17,21 @@
  *     (revise the request), and wakes it (`wakeSessionHolder`, the door that
  *     hands a session back to its agent, under the coordination wake cap). The
  *     request leaves the person's needs-you count;
+ *   - a temporary failure (`transient`, decision A5): the POD's. It schedules
+ *     a retry through the same approval door with the person's approval
+ *     (`auto-apply-failed.ts`), at 1 minute, 10 minutes and 1 hour; after the
+ *     third retry the next failure is the person's (`retries_done`, "Try
+ *     again"). Never for a send whose outcome is unknown (its at-most-once
+ *     claim, `external_dispatched_at`, is kept): that one is never resent;
+ *   - a missing connection (`no_connection`, `auth`) naming its service
+ *     (decision A6): the person's, said as `awaiting_connection`: it applies
+ *     by itself once they connect that service;
  *   - otherwise, or when no AI can be reached (the session is not active, no
  *     agent works it, the wake failed): the PERSON's, as before, with why.
+ *
+ * THE PERSON'S APPROVAL is kept beside the failure (`data.autoApply`, who,
+ * when, at which revision, with what input), the first time an approval
+ * fails: what a retry or a connection replays, as that person.
  *
  * WHY NOT THE `session_message` DOOR. A coordination post is one AGENT's
  * message to another session: its stamp requires the sender agent's id, and
@@ -62,10 +75,12 @@ import {
 import {
   decideFailureHandling,
   failureHandlingStamp,
+  failureRetryDelayMs,
   failureReturnsOf,
   readFailureHandling,
   FAILURE_RETURNS_PER_CLASS,
   type FailureHandling,
+  type FailureHandlingOwner,
   type FailureHandlingWhy,
 } from "@synap-core/types/proposals/failure-handling";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
@@ -74,6 +89,11 @@ import {
   wakeSessionHolder,
   type WakeSessionHolderResult,
 } from "../focus-sessions/wake-session-holder.js";
+import {
+  freshRecordedApproval,
+  readRecordedApproval,
+  scheduleAutoApply,
+} from "./auto-apply-failed.js";
 import { extractProposalName } from "./fingerprint.js";
 import { resolveProposalHumanOwner } from "./scan-stale-proposals.js";
 
@@ -154,10 +174,18 @@ export function handBackContext(p: {
 
 export async function handBackFailedApproval(
   proposalId: string,
-  now: Date = new Date()
+  opts: {
+    now?: Date;
+    /** The approve input the person sent, kept for a run without them. */
+    approvedWith?: unknown;
+  } = {}
 ): Promise<HandBackResult> {
   try {
-    return await handBack(proposalId, now);
+    return await handBack(
+      proposalId,
+      opts.now ?? new Date(),
+      opts.approvedWith
+    );
   } catch (err) {
     logger.error(
       { err, proposalId },
@@ -172,7 +200,8 @@ export async function handBackFailedApproval(
 
 async function handBack(
   proposalId: string,
-  now: Date
+  now: Date,
+  approvedWith: unknown
 ): Promise<HandBackResult> {
   const [row] = await db
     .select({
@@ -187,6 +216,8 @@ async function handBack(
       proposedByUserId: proposals.proposedByUserId,
       createdBy: proposals.createdBy,
       reviewedBy: proposals.reviewedBy,
+      reviewedAt: proposals.reviewedAt,
+      externalDispatchedAt: proposals.externalDispatchedAt,
       rejectionReason: proposals.rejectionReason,
       revisionHistory: proposals.revisionHistory,
     })
@@ -207,13 +238,46 @@ async function handBack(
     return { status: "skipped", why: "already" };
   }
 
+  // The person's approval, kept the first time it fails (a retry's own
+  // failure finds it, with the retries it counted).
+  const kept = readRecordedApproval(row);
+  const approval = kept ?? freshRecordedApproval(row, approvedWith, now);
+  const providerRef =
+    typeof failure.providerRef === "string" ? failure.providerRef : null;
+
   const priorReturns = failureReturnsOf(row.revisionHistory);
-  let decision: { owner: "ai" | "person"; why: FailureHandlingWhy } =
+  let decision: { owner: FailureHandlingOwner; why: FailureHandlingWhy } =
     decideFailureHandling({
       errorClass,
       priorReturns,
       filedInSession: Boolean(row.sessionId && row.agentUserId),
+      // Retried by the pod only with a person's approval to replay, and never
+      // a send whose outcome is unknown (its claim is kept: never resent).
+      ...(approval && !row.externalDispatchedAt
+        ? { retriesDone: approval.retries }
+        : {}),
+      providerRef,
     });
+
+  // A temporary failure: the pod tries again on its own, later.
+  let retry: { attempt: number; nextAt: Date } | undefined;
+  if (decision.owner === "system" && approval) {
+    const attempt = approval.retries + 1;
+    const delayMs = failureRetryDelayMs(attempt);
+    try {
+      await scheduleAutoApply(
+        { proposalId: row.id, errorId, trigger: "retry" },
+        delayMs
+      );
+      retry = { attempt, nextAt: new Date(now.getTime() + delayMs) };
+    } catch (err) {
+      logger.warn(
+        { err, proposalId: row.id },
+        "retry not scheduled: the failure stays with the person"
+      );
+      decision = { owner: "person", why: "not_fixable" };
+    }
+  }
 
   let wake: WakeSessionHolderResult | undefined;
   if (decision.owner === "ai" && row.sessionId && errorClass) {
@@ -255,11 +319,19 @@ async function handBack(
     errorId,
     errorClass,
     priorReturns,
+    ...(retry ? { attempt: retry.attempt, nextAt: retry.nextAt } : {}),
+    ...(decision.why === "awaiting_connection" && providerRef
+      ? { provider: providerRef }
+      : {}),
   });
+  const stamped = drizzleSql`jsonb_set(${proposals.data}, '{failure,handling}', ${JSON.stringify(handling)}::jsonb, true)`;
   const written = await db
     .update(proposals)
     .set({
-      data: drizzleSql`jsonb_set(${proposals.data}, '{failure,handling}', ${JSON.stringify(handling)}::jsonb, true)`,
+      data:
+        !kept && approval
+          ? drizzleSql`jsonb_set(${stamped}, '{autoApply}', ${JSON.stringify(approval)}::jsonb, true)`
+          : stamped,
     })
     .where(
       and(
@@ -297,6 +369,9 @@ async function handBack(
           errorClass: handling.errorClass,
           errorId: handling.errorId,
           returns: handling.returns,
+          ...(retry
+            ? { attempt: retry.attempt, nextAt: retry.nextAt.toISOString() }
+            : {}),
           ...(wake ? { wake: wake.status } : {}),
         },
         metadata: {},

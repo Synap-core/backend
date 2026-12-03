@@ -333,7 +333,8 @@ describe("a failure the AI can fix is handed back to it", () => {
 });
 
 describe("a failure that stays with the person", () => {
-  it.each([["auth"], ["transient"], ["permission"], ["unknown"]])(
+  // `transient` is the pod's to retry (decision A5): `auto-apply-failed.pglite.test.ts`.
+  it.each([["auth"], ["permission"], ["unknown"]])(
     "%s (outside the five): stamped person, nobody woken, still in needs-you",
     async (errorClass) => {
       const { sessionId, channelId } = await session();
