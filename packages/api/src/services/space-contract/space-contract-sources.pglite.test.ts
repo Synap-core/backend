@@ -525,6 +525,8 @@ describe("orient under a key's grant", () => {
         userId: ALICE,
         authScopes: [],
         scope: ["workspaces"],
+        // Full: light hides spaces that hold no entities yet.
+        detail: "full",
         ...(workspaceId ? { workspaceId } : {}),
       });
     return grant ? runWithGrant(grant, run) : run();
