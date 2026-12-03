@@ -115,7 +115,7 @@ import { ApproveConfirm, approvePressAct } from "./ApproveConfirm";
 import { proposalPageT, type OutcomeKey } from "./copy";
 import { verbDisplayName } from "../../../lib/governance-rules/tool-approvals-model";
 import { DeferredWritesList } from "./DeferredWritesList";
-import { FailedApproval } from "./FailedApproval";
+import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
 import { SetupHandOver } from "./SetupHandOver";
 import {
   DuplicateUnchecked,
@@ -166,6 +166,7 @@ import {
   SESSION_UPDATE_KEYS,
   proposalProfileSlug,
   proposalSubjectKind,
+  failureHandlingView,
   readProposal,
 } from "@synap-core/types/proposals/readings";
 import {
@@ -1283,6 +1284,14 @@ export function ProposalReviewBody({
   // timeline, its note, what refusing does): the agent as the story names it
   // ("Claude Code on MacBook"), else the proposal's own actor name.
   const agentName = story.story?.head.by?.label ?? p.agentActorName ?? null;
+  // Who fixes a failed approval now (decision A1): the ONE reader of the
+  // pod's stamp. Sent back to the AI, or the person's one action: either way
+  // the failed card holds the verbs, not the bar.
+  const failureHandling = failureHandlingView(
+    { status, data: p.data },
+    { agentName, locale }
+  );
+  const verbsInFailedCard = failureOwnsVerbs(failureHandling);
   // The ONE head (founder, 17 Nov 2026): who asked, for whom ("for you"
   // when it is the reader), the session and the age, as one row of chips,
   // each said once on the page.
@@ -1554,7 +1563,7 @@ export function ProposalReviewBody({
           />
         }
         afterExtra={
-          actionable && !applying && !flat ? (
+          actionable && !applying && !flat && !verbsInFailedCard ? (
             <p data-story-after="approve" className="text-[13.5px]">
               {rt("story.approveDoes", { change: heading })}
             </p>
@@ -1572,7 +1581,7 @@ export function ProposalReviewBody({
                   <ApplyingNow run={run} />
                   {afterDecision}
                 </>
-              ) : actionable ? (
+              ) : verbsInFailedCard ? null : actionable ? (
                 <>
                   {/* A failed READ of progress is said, never read as
                       "nothing running"; the approve door itself still
@@ -1986,6 +1995,7 @@ export function ProposalReviewBody({
             onDecided={onDecided}
             data={p.data}
             graph={reviewGraph}
+            handling={failureHandling}
           />
         )}
       </RequestStoryView>

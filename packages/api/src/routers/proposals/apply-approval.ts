@@ -1318,6 +1318,12 @@ async function applyProposalApprovalInner(
           ne(proposals.status, ProposalStatus.APPROVED)
         ),
       });
+      // Who fixes it now: the AI that filed it, or the person (decision A2).
+      // Awaited, so the approver's refreshed page already reads the answer;
+      // it never throws.
+      await (
+        await import("../../services/proposals/hand-back-failure.js")
+      ).handBackFailedApproval(proposal.id);
       // Same redacted sentence the row stores — one derivation, so the
       // approver's screen and the queue row can never disagree, and neither
       // carries the raw text.
@@ -2483,6 +2489,12 @@ async function applyProposalApprovalInner(
           ne(proposals.status, ProposalStatus.APPROVED)
         ),
       });
+      // Who fixes it now: the AI that filed it, or the person (decision A2,
+      // `hand-back-failure.ts`). Awaited, so the approver's refreshed page
+      // already reads the answer; it never throws.
+      await (
+        await import("../../services/proposals/hand-back-failure.js")
+      ).handBackFailedApproval(proposalId);
     }
   );
 }

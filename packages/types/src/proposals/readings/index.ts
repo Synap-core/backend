@@ -70,6 +70,14 @@ export {
   type ProposalOutbound,
 } from "./outbound.js";
 export {
+  FAILURE_HANDLING_ACTIONS,
+  failureHandlingAction,
+  failureHandlingView,
+  type FailureHandlingAction,
+  type FailureHandlingRow,
+  type FailureHandlingView,
+} from "./failure.js";
+export {
   CAPTURE_GRAPH_SOURCE,
   captureTitle,
   captureView,

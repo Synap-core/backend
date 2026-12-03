@@ -97,6 +97,25 @@ export const en = {
     "Events from {service} arrive in “{source}”",
   "proposals.reading.outbound.deploy.sends": "The code it ships",
   "proposals.reading.outbound.deploy.sentence": "{what}.",
+  // A FAILED REQUEST'S HANDLING (`./readings/failure.ts`, decision A1): who
+  // fixes it now. `{agent}` is the name of the AI that asked (content).
+  "proposals.failure.sentBack":
+    "There was a problem: sent back to {agent} to fix",
+  "proposals.failure.sentBackUnnamed":
+    "There was a problem: sent back to the AI to fix",
+  "proposals.failure.retrying": "There was a problem: trying again on its own",
+  "proposals.failure.needsYou.try_again": "Needs you: try it again",
+  "proposals.failure.needsYou.connect":
+    "Needs you: connect the account it uses",
+  "proposals.failure.needsYou.dismiss": "Needs you: dismiss it",
+  "proposals.failure.why.loop_cap": "{agent} couldn’t fix it twice",
+  "proposals.failure.why.loop_capUnnamed": "The AI couldn’t fix it twice",
+  "proposals.failure.why.unreachable": "{agent} isn’t working on this anymore",
+  "proposals.failure.why.unreachableUnnamed":
+    "The AI isn’t working on this anymore",
+  "proposals.failure.action.try_again": "Try again",
+  "proposals.failure.action.connect": "Connect",
+  "proposals.failure.action.dismiss": "Dismiss",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -173,6 +192,25 @@ export const fr: Catalog<typeof en> = {
     "Les événements de {service} arrivent dans «\u00a0{source}\u00a0»",
   "proposals.reading.outbound.deploy.sends": "Le code livré",
   "proposals.reading.outbound.deploy.sentence": "{what}.",
+  "proposals.failure.sentBack":
+    "Un problème est survenu\u00a0: renvoyé à {agent} pour correction",
+  "proposals.failure.sentBackUnnamed":
+    "Un problème est survenu\u00a0: renvoyé à l’IA pour correction",
+  "proposals.failure.retrying":
+    "Un problème est survenu\u00a0: nouvel essai automatique",
+  "proposals.failure.needsYou.try_again": "À vous d’agir\u00a0: réessayez",
+  "proposals.failure.needsYou.connect":
+    "À vous d’agir\u00a0: connectez le compte qu’il utilise",
+  "proposals.failure.needsYou.dismiss": "À vous d’agir\u00a0: écartez-le",
+  "proposals.failure.why.loop_cap":
+    "{agent} n’a pas réussi à le corriger, deux fois",
+  "proposals.failure.why.loop_capUnnamed":
+    "L’IA n’a pas réussi à le corriger, deux fois",
+  "proposals.failure.why.unreachable": "{agent} ne travaille plus dessus",
+  "proposals.failure.why.unreachableUnnamed": "L’IA ne travaille plus dessus",
+  "proposals.failure.action.try_again": "Réessayer",
+  "proposals.failure.action.connect": "Connecter",
+  "proposals.failure.action.dismiss": "Écarter",
 };
 
 export const proposalsCopy = { en, fr } as const;
