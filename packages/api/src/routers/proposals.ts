@@ -663,6 +663,12 @@ type ApproveManyItem = {
   /** Parts the executor declined to apply, each a reviewer sentence — see ProposalExecutorResult. */
   refusals?: ProposalExecutorResult["refusals"];
   /**
+   * A capture that applied PART of itself (`success: false`): what landed,
+   * each member that needs a fix with the fix to offer, and how many links
+   * wait — see ProposalExecutorResult. Not an error: no `errorCode`.
+   */
+  partial?: ProposalExecutorResult["partial"];
+  /**
    * `ENTITY_WEAK_DEDUP`: set only when this item's CONFLICT is the weak
    * same-name gate. A revision-guard CONFLICT has no reasonCode —
    * clients must not treat every CONFLICT as "changed after you opened
@@ -838,6 +844,10 @@ async function approveOneOfMany(args: {
         ...(result.identity ? { identity: result.identity } : {}),
         ...(result.identities?.length ? { identities: result.identities } : {}),
       };
+    } else if (result.partial) {
+      // Part of a capture landed; the rest waits on fixes the person can
+      // press. The same answer single approve gives, never a 500.
+      return { proposalId, success: false, partial: result.partial };
     } else {
       // The shared door returned a falsy `success` WITHOUT throwing, so
       // there is no `TRPCError` to read a code off. This is the one

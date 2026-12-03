@@ -17049,6 +17049,20 @@ export interface SubmitCaptureGraphResult {
 	 * can have failed. Omitted when nothing failed.
 	 */
 	relationsFailed?: MaterializeRelationFailure[];
+	/**
+	 * A capture that applied PART of itself (`writeReceipt.state: "partial"`,
+	 * founder 3 Dec 2026): what landed (`filed` of `total`), each member that
+	 * could not be filed with the fix to offer and why, and how many links
+	 * wait on them. Omitted when the whole graph landed.
+	 */
+	partial?: ProposalPartialApply & {
+		failed: Array<{
+			errorClass: string;
+			key: string;
+			reason: string;
+			title?: string;
+		}>;
+	};
 	writeReceipt: {
 		/** applied path only: fresh-created vs linked-existing counts + ids. */
 		created?: number;
@@ -60017,6 +60031,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
+					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
 					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
@@ -60089,6 +60104,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
+					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
 					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;

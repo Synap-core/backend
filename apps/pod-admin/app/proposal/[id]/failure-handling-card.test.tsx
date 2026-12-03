@@ -167,7 +167,15 @@ const AT = new Date(Date.now() - 2 * 60_000).toISOString();
 
 /** A failed create, its stamp as the pod writes it (`failureHandlingStamp`). */
 function failedRequest(
-  handling: null | { owner: string; why: string; errorClass: string }
+  handling: null | {
+    owner: string;
+    why: string;
+    errorClass: string;
+    attempt?: number;
+    maxAttempts?: number;
+    nextAt?: string;
+    provider?: string;
+  }
 ) {
   const record = {
     id: "22222222-2222-4222-8222-222222222222",
@@ -203,8 +211,7 @@ function failedRequest(
         ...(handling
           ? {
               handling: {
-                owner: handling.owner,
-                why: handling.why,
+                ...handling,
                 at: AT,
                 errorId: "f-1",
                 errorClass,
@@ -326,6 +333,58 @@ describe("the person's, with one action", () => {
     expect(seen).toContain(pageEn["repair.loadFailed"]);
     expect(buttons(html)).toContain(pageEn["read.retry"]);
     expect(html).toContain('data-failure-action="dismiss"');
+  });
+});
+
+describe("tried again on its own (A5), then the person's", () => {
+  it("retrying: which try comes next, and nothing to press", () => {
+    state.proposal = failedRequest({
+      owner: "system",
+      why: "retrying",
+      errorClass: "transient",
+      attempt: 2,
+      maxAttempts: 3,
+      nextAt: new Date(Date.now() + 9 * 60_000 + 30_000).toISOString(),
+    });
+    const html = render();
+    const seen = text(html);
+    expect(html).toContain('data-failure-handling="retrying"');
+    expect(seen).toContain("There was a problem: trying again on its own");
+    expect(seen).toContain("Try 2 of 3, next in 9m");
+    const verbs = buttons(html);
+    expect(verbs.some((b) => /\bApprove\b/.test(b))).toBe(false);
+    expect(verbs.some((b) => REFUSE_TRIGGER.test(b))).toBe(false);
+    expect(html).not.toContain("data-failure-action");
+    expect(state.repairAsked).not.toContain(true);
+  });
+
+  it("after the last try: Try again, one button, and how often it tried", () => {
+    state.proposal = failedRequest({
+      owner: "person",
+      why: "retries_done",
+      errorClass: "transient",
+    });
+    const html = render();
+    expect(text(html)).toContain("Needs you: try it again");
+    expect(text(html)).toContain("Tried 3 times on its own");
+    expect(html).toContain('data-failure-action="try_again"');
+    expect(html.match(/data-failure-action="/g)).toHaveLength(1);
+  });
+});
+
+describe("waiting on a connection (A6)", () => {
+  it("says it goes ahead by itself once connected", () => {
+    state.proposal = failedRequest({
+      owner: "person",
+      why: "awaiting_connection",
+      errorClass: "no_connection",
+      provider: "gmail",
+    });
+    const html = render();
+    const seen = text(html);
+    expect(html).toContain('data-failure-handling="needs_you"');
+    expect(seen).toContain("Needs you: connect the account it uses");
+    expect(seen).toContain("It goes ahead by itself once it is connected");
   });
 });
 

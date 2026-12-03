@@ -83,7 +83,11 @@ vi.mock("../presence/gate.js", async (importOriginal) => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { db } from "@synap/database";
-import { materializeAgentGraphUnderReceipt } from "./submit-capture-graph.js";
+import {
+  materializeAgentGraphUnderReceipt,
+  readCapturePartial,
+} from "./submit-capture-graph.js";
+import { captureStatusForReceiptState } from "./capture-receipt-state.js";
 import { describeProposalRepair } from "../proposals/repair-options.js";
 import { proposalsRouter } from "../../routers/proposals.js";
 import { applyProposalApproval } from "../../routers/proposals/apply-approval.js";
@@ -284,6 +288,9 @@ async function entitiesOf(title: string) {
   ).rows as Array<{ id: string; workspace_id: string }>;
 }
 
+/** What the auto-apply threw, for the caller's answer (`readCapturePartial`). */
+let stoppedErr: unknown = null;
+
 describe("a capture applies what it can, and offers a fix for what it cannot", () => {
   it("files every member that does not depend on the failed one; the link to it waits", async () => {
     const receiptData = {
@@ -291,15 +298,19 @@ describe("a capture applies what it can, and offers a fix for what it cannot", (
       graphSource: "capture",
       materialized: { entityIds: [] as string[] },
     };
-    await expect(
-      materializeAgentGraphUnderReceipt(ctx as never, {
-        receipt: { id: RECEIPT, data: receiptData },
-        operations: OPERATIONS as never,
-        agentUserId: null,
-        source: "agent",
-        idempotencyKey: "stopped-run-test",
-      })
-    ).rejects.toThrow("Profile not found: trend");
+    stoppedErr = await materializeAgentGraphUnderReceipt(ctx as never, {
+      receipt: { id: RECEIPT, data: receiptData },
+      operations: OPERATIONS as never,
+      agentUserId: null,
+      source: "agent",
+      idempotencyKey: "stopped-run-test",
+    }).then(
+      () => null,
+      (err: unknown) => err
+    );
+    expect(String((stoppedErr as Error)?.message)).toContain(
+      "Profile not found: trend"
+    );
 
     const row = await receiptRow();
     // Still undecided: the failed member stays pending on the same request.
@@ -403,6 +414,48 @@ describe("a capture applies what it can, and offers a fix for what it cannot", (
         waiting: [{ key: "p1->t:relates_to" }],
       }),
     ]);
+  });
+
+  it("the AI that captured it is told what landed, what failed with its fix, and what waits (status partial)", async () => {
+    // The answer `submitCaptureGraph` (and so `synap_capture`) gives instead
+    // of re-throwing the first member's error.
+    const reply = await readCapturePartial(RECEIPT, stoppedErr);
+    expect(reply).not.toBeNull();
+    expect(reply!.partial).toMatchObject({
+      total: 6,
+      filed: 4,
+      waiting: 1,
+      needsYou: [
+        {
+          key: "t",
+          errorClass: "kind_missing",
+          fix: { kind: "share_kind", kindName: "Trend" },
+        },
+      ],
+      failed: [
+        {
+          key: "t",
+          errorClass: "kind_missing",
+          reason: `Couldn't file it — the kind "Trend" isn't available in Foundation. It exists in Ecosystem.`,
+        },
+      ],
+    });
+    // What landed: the three records and the independent link.
+    const landed = (
+      await q(`select id from entities where source_proposal_id = $1`, [
+        RECEIPT,
+      ])
+    ).rows as Array<{ id: string }>;
+    expect([...reply!.entityIds].sort()).toEqual(
+      landed.map((e) => e.id).sort()
+    );
+    expect(reply!.relationCount).toBe(1);
+    // The MCP reply's `status` reads off the receipt state it carries.
+    expect(captureStatusForReceiptState("partial")).toBe("partial");
+    // CONTROL: a throw that is not a partial apply is re-thrown, as before.
+    expect(
+      await readCapturePartial(RECEIPT, new Error("db exploded"))
+    ).toBeNull();
   });
 
   it("the fix makes the kind usable through its own door; approving files t and its link, creating nothing twice", async () => {

@@ -159,3 +159,83 @@ describe("failureHandlingView — nothing to say", () => {
     ).toBeNull();
   });
 });
+
+describe("failureHandlingView — the pod tries again, then the person (A5)", () => {
+  const retrying = (attempt: number, nextAt: string) => ({
+    status: "approval_failed",
+    data: {
+      failure: {
+        errorClass: "transient",
+        handling: failureHandlingStamp({
+          owner: "system",
+          why: "retrying",
+          at: AT,
+          errorId: "f-1",
+          errorClass: "transient",
+          priorReturns: {},
+          attempt,
+          nextAt,
+        }),
+      },
+    },
+  });
+
+  it("retrying: which try and when, no action", () => {
+    const nextAt = new Date(NOW + 9 * 60_000).toISOString();
+    expect(
+      failureHandlingView(retrying(2, nextAt), { now: NOW, locale: "en" })
+    ).toEqual({
+      state: "retrying",
+      owner: "system",
+      tone: "progress",
+      line: "There was a problem: trying again on its own",
+      since: "2m ago",
+      note: "Try 2 of 3, next in 9m",
+      action: null,
+      actionLabel: null,
+    });
+  });
+
+  it("a retry long overdue reads as the person's, with Try again", () => {
+    const nextAt = new Date(NOW - 7 * 3_600_000).toISOString();
+    expect(
+      failureHandlingView(retrying(2, nextAt), { now: NOW, locale: "en" })
+    ).toMatchObject({ state: "needs_you", action: "try_again" });
+  });
+
+  it("after the last retry: Try again, and how often it tried", () => {
+    const v = failureHandlingView(row("person", "retries_done", "transient"), {
+      now: NOW,
+      locale: "en",
+    });
+    expect(v).toMatchObject({
+      state: "needs_you",
+      line: "Needs you: try it again",
+      note: "Tried 3 times on its own",
+      action: "try_again",
+      actionLabel: "Try again",
+    });
+    expect(
+      failureHandlingView(row("person", "retries_done", "transient"), {
+        now: NOW,
+        locale: "fr",
+      })?.note
+    ).toBe("Essayé 3 fois automatiquement");
+  });
+});
+
+describe("failureHandlingView — a missing connection (A6)", () => {
+  it("Connect, and it goes ahead by itself once connected", () => {
+    expect(
+      failureHandlingView(
+        row("person", "awaiting_connection", "no_connection"),
+        { now: NOW, locale: "en" }
+      )
+    ).toMatchObject({
+      state: "needs_you",
+      line: "Needs you: connect the account it uses",
+      note: "It goes ahead by itself once it is connected",
+      action: "connect",
+    });
+  });
+});

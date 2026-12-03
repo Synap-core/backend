@@ -32,10 +32,16 @@
  * only fail again), no repair offered. The person's: "Needs you: …" and ONE
  * action, drawn here (Try again, Dismiss) or, to connect an account, the
  * setup hand-over below. An unstamped failure draws as before.
+ *
+ * TRIED AGAIN ON ITS OWN (decision A5): a temporary failure the pod retries
+ * reads "trying again on its own" with which try comes next, and nothing to
+ * press; after the last try it is the person's, with Try again. WAITING ON A
+ * CONNECTION (A6): "Needs you: connect…", and it goes ahead by itself once
+ * connected (the note says so; the setup hand-over connects it).
  */
 
 import { addToast, Button } from "@heroui/react";
-import { TriangleAlert, Undo2 } from "lucide-react";
+import { RotateCw, TriangleAlert, Undo2 } from "lucide-react";
 import type { FailureHandlingView } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../lib/trpc";
 import { useApproveProposal } from "../../_lib/presence/use-approve";
@@ -474,10 +480,18 @@ export function FailedApproval({
         className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10"
       >
         <div className="flex items-start gap-2">
-          <Undo2
-            aria-hidden
-            className="mt-0.5 h-4 w-4 shrink-0 text-foreground/60"
-          />
+          {/* The pod tries it again on its own (decision A5), or the AI fixes it. */}
+          {handling.state === "retrying" ? (
+            <RotateCw
+              aria-hidden
+              className="mt-0.5 h-4 w-4 shrink-0 text-foreground/60"
+            />
+          ) : (
+            <Undo2
+              aria-hidden
+              className="mt-0.5 h-4 w-4 shrink-0 text-foreground/60"
+            />
+          )}
           <HandlingLine handling={handling} busy={busy} onAct={() => {}} />
         </div>
         {reason && <p className="text-[12px] text-foreground/70">{reason}</p>}

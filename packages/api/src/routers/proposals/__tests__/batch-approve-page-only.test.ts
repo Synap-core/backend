@@ -348,3 +348,38 @@ describe("approve — an acting page-only proposal needs the revision its page r
     expect(applied()).toEqual([ORDINARY, TWIN]);
   });
 });
+
+describe("batchApprove — a capture that applied part of itself", () => {
+  it("passes `partial` through on its item, never as a server error", async () => {
+    const partial = {
+      total: 5,
+      filed: 4,
+      needsYou: [
+        {
+          key: "t",
+          title: "Trend",
+          errorClass: "kind_missing",
+          fix: { kind: "share_kind" as const, kindName: "Trend" },
+        },
+      ],
+      waiting: 1,
+    };
+    h.apply.mockImplementationOnce((async () => ({
+      success: false,
+      partial,
+    })) as never);
+    const res = results(await caller.batchApprove({ proposalIds: [ORDINARY] }));
+    expect(res).toEqual([{ proposalId: ORDINARY, success: false, partial }]);
+    // CONTROL: a falsy success that says nothing is still the honest fallback.
+    h.apply.mockImplementationOnce((async () => ({ success: false })) as never);
+    expect(
+      results(await caller.batchApprove({ proposalIds: [ORDINARY] }))
+    ).toEqual([
+      {
+        proposalId: ORDINARY,
+        success: false,
+        errorCode: "INTERNAL_SERVER_ERROR",
+      },
+    ]);
+  });
+});

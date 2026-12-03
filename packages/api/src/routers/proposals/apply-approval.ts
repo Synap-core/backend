@@ -673,6 +673,13 @@ export async function applyProposalApproval(args: {
     });
   }
 
+  // A PERSON'S APPROVAL STARTS FRESH: the approval a failed request kept for
+  // a run without them (`data.autoApply`, `auto-apply-failed.ts`: who, with
+  // what input, how many retries) is the previous approval's, and only the
+  // pod writes it. Dropped before anything applies, so a failure of THIS
+  // approval keeps this one, and nothing else in `data` can pose as it.
+  args = await withoutKeptApproval(args);
+
   // A LARGE graph, or a run of a verb that declares itself async (report
   // 48dbf93b: the run outlived the approve request), is applied by the
   // background job — every gate above has already run, here, in the request.
@@ -694,6 +701,20 @@ export async function applyProposalApproval(args: {
   }
 
   return completeProposalApproval(args, viaApp);
+}
+
+/** {@link applyProposalApproval}'s args, the row without `data.autoApply`. */
+async function withoutKeptApproval<
+  A extends { proposal: { id: string; data: unknown } },
+>(args: A): Promise<A> {
+  const data = args.proposal.data as Record<string, unknown> | null;
+  if (!data || typeof data !== "object" || !("autoApply" in data)) return args;
+  const { autoApply: _kept, ...rest } = data;
+  await db
+    .update(proposals)
+    .set({ data: drizzleSql`${proposals.data} - 'autoApply'` })
+    .where(eq(proposals.id, args.proposal.id));
+  return { ...args, proposal: { ...args.proposal, data: rest } };
 }
 
 /**
@@ -928,6 +949,8 @@ async function recordPartialApply(args: {
   userId: string;
   err: unknown;
   older: unknown;
+  /** The approve input, kept for a run without the person (`auto-apply-failed.ts`). */
+  input: unknown;
 }): Promise<ProposalExecutorResult> {
   const { proposal, userId, err } = args;
   const meta = classifyThrownFailure(err);
@@ -961,7 +984,7 @@ async function recordPartialApply(args: {
   });
   await (
     await import("../../services/proposals/hand-back-failure.js")
-  ).handBackFailedApproval(proposal.id);
+  ).handBackFailedApproval(proposal.id, { approvedWith: args.input });
   const partial = partialApplyOf(data);
   return {
     success: false,
@@ -1355,6 +1378,7 @@ async function applyProposalApprovalInner(
           userId,
           err,
           older: (payload as { materialized?: unknown }).materialized,
+          input,
         });
       }
       if (!(err instanceof CompositePlanApplyError)) throw err;
@@ -1416,7 +1440,7 @@ async function applyProposalApprovalInner(
       // it never throws.
       await (
         await import("../../services/proposals/hand-back-failure.js")
-      ).handBackFailedApproval(proposal.id);
+      ).handBackFailedApproval(proposal.id, { approvedWith: input });
       // Same redacted sentence the row stores — one derivation, so the
       // approver's screen and the queue row can never disagree, and neither
       // carries the raw text.
@@ -2588,7 +2612,7 @@ async function applyProposalApprovalInner(
       // already reads the answer; it never throws.
       await (
         await import("../../services/proposals/hand-back-failure.js")
-      ).handBackFailedApproval(proposalId);
+      ).handBackFailedApproval(proposalId, { approvedWith: input });
     }
   );
 }
