@@ -308,3 +308,22 @@ describe("a document edit's text, through the proposal list doors", () => {
     expect(JSON.stringify(row)).toContain(SECRET);
   });
 });
+
+// Documents are hard-deleted. The proposal row keeps the text it copied, so a
+// rule that only withheld an EXISTING document's edit would hand it back to
+// every pod reader the moment the document is gone. This describe runs last:
+// it deletes the document the cases above read.
+describe("after the document is hard-deleted", () => {
+  it("a pod reader still gets the row, never the old edit text", async () => {
+    await q(`delete from documents where id = $1`, [DOC]);
+    const row = (await list(MEMBER)).find((r) => r.id === proposalId);
+    expect(row, "the row stays listed").toBeDefined();
+    expect(JSON.stringify(row)).not.toContain(SECRET);
+    expect(JSON.stringify(row)).not.toContain(BEFORE);
+  });
+
+  it("the proposer, whom the by-id gate admits, keeps the text", async () => {
+    const row = (await list(OWNER)).find((r) => r.id === proposalId);
+    expect(JSON.stringify(row)).toContain(SECRET);
+  });
+});
