@@ -23,6 +23,15 @@
  *    declares resolves. The create door has only its entityLinks step: a slug
  *    declared ONLY in `relationDefs` resolves on the next reconcile (every boot
  *    and every re-sync), and is reported `refused` until then.
+ *  • A relation is declared by ONE property per KIND (profile), not per
+ *    template. The sync keys on the source entity's own profile: the forward
+ *    sync reads `readSyncedRelationDefs(profileId)` and deletes
+ *    `(sourceEntityId, oldTarget, type)`; the reverse sync finds the property
+ *    through the source entity's profile (`findMappedProperty`); the backfill
+ *    job reads each def with its own profile's entities. Two kinds (a post and
+ *    an idea) may therefore both declare `part_of_campaign`: their edges are
+ *    different rows (different source entities). Two properties of the SAME
+ *    kind may not: clearing one would delete the row the other still holds.
  *  • A slug that resolves in no lens of the space (workspace row, else pod-wide)
  *    is REFUSED: reported with a reason and a message, never set, never
  *    silently skipped. Refusal is a report entry, not a throw: one bad
@@ -58,7 +67,7 @@ export type PropertyRelationRefusedReason =
   | "exposure-relation"
   /** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
   | "shared-property-def"
-  /** Another property of this template already declares the same relation. */
+  /** Another property of the SAME kind already declares the same relation. */
   | "duplicate-relation"
   /** Reading the live defs failed (transient) — retried on the next reconcile. */
   | "read-failed"
@@ -115,7 +124,7 @@ const MESSAGES: Record<
   "shared-property-def": (e) =>
     `property ${e.profile}.${e.slug} is a def shared by every space; relation "${e.relation}" belongs to this space only, so it was not set (use a pod-wide relation or a space overlay)`,
   "duplicate-relation": (e) =>
-    `property ${e.profile}.${e.slug} declares relation "${e.relation}", which another property of this template already creates`,
+    `property ${e.profile}.${e.slug} declares relation "${e.relation}", which another property of this kind already creates`,
   "read-failed": (e) =>
     `reading property ${e.profile}.${e.slug} or relation "${e.relation}" failed; retried on the next apply`,
   "write-failed": (e) =>
@@ -133,8 +142,10 @@ export async function resolvePropertyRelationDefs(
   ) =>
     report.refused.push({ ...entry, reason, message: MESSAGES[reason](entry) });
 
-  const claimed = new Set<string>();
   for (const profile of definition.profiles ?? []) {
+    // One property per relation per KIND: the sync is keyed on the source
+    // entity's profile, so the claim is scoped to this profile.
+    const claimed = new Set<string>();
     for (const prop of profile.properties ?? []) {
       if (!prop.relation) continue;
       const entry: PropertyRelationEntry = {
