@@ -40,6 +40,7 @@ import {
 } from "@synap-core/types/space-brief";
 import type { HubProtocolCaller } from "../../routers/hub-protocol/rest/_shared.js";
 import { resolveProfileDescription } from "../../utils/profile-presentation.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { profileDisplayName, type RankedProfile } from "./profile-ranking.js";
 import { readRankedLensProfiles, type LensProfile } from "./start-here.js";
 
@@ -714,7 +715,9 @@ const MORE =
 /**
  * Build the brief for ONE space the caller may already read. Access is the
  * CALLER's job (orient rejects an inaccessible pin; focus resolves among the
- * user's own workspaces) — this never widens it: kinds come from the caller's
+ * user's own workspaces), and the caller's includes the key's grant. This
+ * never widens it, and as the last line it answers `unavailable` (never the
+ * brief) for a space the request's key grant does not name: kinds come from the caller's
  * own listing, counts from the owner-floored aggregate, playbooks from the
  * visibility-floored door.
  *
@@ -731,6 +734,9 @@ export async function buildSpaceBrief(p: {
   /** The lens listing, when the caller already started reading it. */
   ranked?: Promise<Array<RankedProfile<LensProfile>>>;
 }): Promise<BuiltSpaceBrief | Unavailable> {
+  // The row below is read with raw `db`, which the grant seam never reaches.
+  if (spacesWithinRequestGrant([p.workspaceId]).length === 0)
+    return UNAVAILABLE;
   let row = p.workspace;
   try {
     if (!row) {

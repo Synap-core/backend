@@ -22,6 +22,7 @@ import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { readUsesPurpose } from "../../utils/project-workspace.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { resolveSpacePurpose } from "../discover/space-brief.js";
 import { flowOfInput, readFlowOf } from "../lifecycle/flow-read.js";
 import { surfacesForObject } from "../surfaces/for-object.js";
@@ -58,7 +59,13 @@ export function spaceContractSources(
     now: () => new Date(),
 
     space: async () => {
-      const visible = await getUserWorkspaceIds(reader.userId);
+      // The person's floor, then the KEY's grant: the row, its brief and the
+      // target spaces below are read with raw `db`, which the grant seam never
+      // reaches. A space the key's grant does not name is "not found" exactly
+      // as one the person cannot see (`SpaceContractNotFound`).
+      const visible = spacesWithinRequestGrant(
+        await getUserWorkspaceIds(reader.userId)
+      );
       if (!visible.includes(workspaceId)) return null;
       const [row] = await db
         .select({
