@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   RENDERER_BUNDLE_KIT_BUDGET_BYTES,
   RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES,
+  RENDERER_BUNDLE_MAX_KIT_LAYERS,
   RENDERER_BUNDLE_MAX_MODULE_BYTES,
   kitLayersImportedBy,
   rendererKitLayerOf,
@@ -311,12 +312,18 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(paths(viaLayer)).toEqual(["hostModules.kit:editor"]);
   });
 
-  it("at most 4 layers", () => {
+  it("at most 12 layers (contract 8: shared layers grouped by who uses them)", () => {
+    expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBe(12);
     const d = layered();
-    for (const l of ["a", "b", "c", "d"]) {
+    const names = "abcdefghijk".split("");
+    for (const l of names) {
       d.hostModules[`kit:${l}`] = mod(`export const ${l.toUpperCase()} = 1;`);
       d.kitLayerExports![l] = [l.toUpperCase()];
     }
+    // editor + 11 = 12: allowed; one more is refused.
+    expect(paths(d)).toEqual([]);
+    d.hostModules["kit:z"] = mod("export const Z = 1;");
+    d.kitLayerExports!.z = ["Z"];
     expect(paths(d)).toEqual(["hostModules"]);
   });
 

@@ -61,8 +61,16 @@ export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
  * self-contained (it imports no `@synap/kit`, and its frame carries no kit).
  */
 export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
-/** The most kit layers one bundle carries. */
-export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 4;
+/**
+ * The most kit layers one bundle carries. 12 from frame contract 8 (4 before):
+ * a library the kit and the layers share goes in a layer of its own, grouped
+ * by the modules that use it (kit+editor, editor+whiteboard, all three…), so
+ * a frame never loads a library it does not use (founder default, 3 Dec
+ * 2026). With the kit, the editor and the whiteboard that is up to 4 shared
+ * layers beside 2 body layers; 12 leaves room for more body layers and stays
+ * under the 16 modules one `renderers.hostModules` read may name.
+ */
+export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 12;
 /**
  * A kit layer's working budget: 3 MiB of UTF-8, under the 4 MiB ceiling every
  * host module has. Like `RENDERER_BUNDLE_KIT_BUDGET_BYTES`, Synap's official
