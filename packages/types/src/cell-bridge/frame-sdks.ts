@@ -203,6 +203,14 @@ export const SYNAP_VIEW_SDK: string = `
             // calls SynapView.listEntities(context.query) to pull its own data.
             query: ctx.query,
           };
+          // The host's language and frame contract v3's context (what the
+          // frame is about: surfaceContextInitFields), only when sent. Without
+          // them a document editor frame never learned its document (founder,
+          // 3 Dec 2026: "This renderer was opened without anything to show").
+          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand'];
+          for (var i = 0; i < V3_FIELDS.length; i++) {
+            if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
+          }
           _lastInitCtx = context;
           if (typeof _onInitFn === 'function') _onInitFn(context);
           break;
