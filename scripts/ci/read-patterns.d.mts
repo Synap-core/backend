@@ -1,7 +1,10 @@
 /** Types for read-patterns.mjs — see that file for what each pattern is. */
 
 export type ReadPattern =
-  "events-unbounded" | "key-cast-to-text" | "proposal-data-whole";
+  | "events-unbounded"
+  | "key-cast-to-text"
+  | "proposal-data-whole"
+  | "document-working-state";
 
 export const PATTERNS: readonly ReadPattern[];
 export const MARKER: string;

@@ -42495,7 +42495,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					type: string;
 					updatedAt: Date;
 					userId: string;
-					workingState: string | null;
 					workingStateRevision: number | null;
 					workingStateUpdatedAt: Date | null;
 					workspaceId: string | null;

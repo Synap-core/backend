@@ -42,6 +42,7 @@ import {
   or,
   drizzleSql,
   documents,
+  documentReadColumns,
   entities,
   proposals,
   eventRepository,
@@ -380,7 +381,7 @@ export async function storeDocumentFromPresignedUpload(params: {
     refuse(409, "ALREADY_FINALIZED", "This upload was already finalized");
 
   const [existing] = await db
-    .select()
+    .select(documentReadColumns)
     .from(documents)
     .where(eq(documents.storageKey, uploadToken))
     .limit(1);
@@ -475,7 +476,7 @@ export async function storeDocumentFromPresignedUpload(params: {
   }
 
   const [document] = await db
-    .select()
+    .select(documentReadColumns)
     .from(documents)
     .where(eq(documents.id, result.documentId as string))
     .limit(1);
