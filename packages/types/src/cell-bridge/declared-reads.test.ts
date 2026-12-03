@@ -118,6 +118,23 @@ describe("isReadDeclared", () => {
     expect(isReadDeclared(declared, "views.execute", {})).toBe(true);
   });
 
+  it("a pinned list param allows any of its keys, never another", () => {
+    // Rules out "a list compares as one string" (a subset refused) and "a
+    // list sneaks an undeclared key past its pin".
+    const kinds = [
+      { op: "flow.of" as const, params: { profileSlugs: "deal,task,lead" } },
+    ];
+    expect(isReadDeclared(kinds, "flow.of", { profileSlugs: "task,deal" })).toBe(
+      true
+    );
+    expect(
+      isReadDeclared(kinds, "flow.of", { profileSlugs: "deal,invoice" })
+    ).toBe(false);
+    expect(isReadDeclared(kinds, "flow.of", { profileSlug: "deal" })).toBe(
+      false
+    );
+  });
+
   it("an empty declaration refuses everything", () => {
     expect(isReadDeclared([], "lifecycle.home", {})).toBe(false);
   });

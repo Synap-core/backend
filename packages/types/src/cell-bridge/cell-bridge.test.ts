@@ -19,6 +19,8 @@ import {
   narrowHomeToSpace,
   parseCellBridgeMessage,
   pickBridgeParams,
+  CELL_BRIDGE_BATCH_MAX,
+  cellBridgeListKeys,
   projectPillarsAnswer,
   automationsListAnswer,
   automationRunsAnswer,
@@ -475,6 +477,7 @@ describe("the read allowlist", () => {
   it("a kind's flow is bounded like the board; the host stamps its scope", () => {
     expect(CELL_BRIDGE_READ_OPS["flow.of"]).toEqual([
       "profileSlug",
+      "profileSlugs",
       "trackId",
       "windowDays",
       "firstN",
@@ -491,6 +494,42 @@ describe("the read allowlist", () => {
         column: "won",
       })
     ).toEqual({ profileSlug: "deal", firstN: 5, properties: true });
+  });
+
+  it("a list param asks several keys in one read: forwarded as one comma-separated string of its keys", () => {
+    // Rules out "a list is dropped as a non-primitive", "a nested value or a
+    // key with a comma rides along", and "a long list is cut short".
+    expect(
+      pickBridgeParams("flow.of", {
+        profileSlugs: ["deal", " task ", "deal", ""],
+        firstN: 3,
+      })
+    ).toEqual({ profileSlugs: "deal,task", firstN: 3 });
+    expect(
+      pickBridgeParams("attention.needsYou", { profileSlugs: "deal,task" })
+    ).toEqual({ profileSlugs: "deal,task" });
+    const ids = Array.from({ length: 50 }, (_, i) => `pb-${i}`);
+    expect(
+      pickBridgeParams("playbook.process", { playbookIds: ids })
+    ).toEqual({ playbookIds: ids.join(",") });
+    for (const bad of [
+      [...ids, "pb-50"],
+      [["deal"]],
+      [{ slug: "deal" }],
+      ["a,b"],
+      ["x".repeat(201)],
+      [],
+      42,
+    ]) {
+      expect(pickBridgeParams("flow.of", { profileSlugs: bad })).toEqual({});
+    }
+    // A list param only on the ops that take one.
+    expect(
+      pickBridgeParams("entities.list", { profileSlugs: ["deal"] })
+    ).toEqual({});
+    expect(CELL_BRIDGE_BATCH_MAX).toBe(50);
+    expect(cellBridgeListKeys("a, b ,a")).toEqual(["a", "b"]);
+    expect(cellBridgeListKeys(" , ")).toBeNull();
   });
 
   it("a view's rows are read one page at a time: limit and offset, never its filters", () => {
@@ -1113,8 +1152,15 @@ describe("what a space connects to: lean answers (the outside layer)", () => {
       "documents.get",
       "lens.page",
       "profiles.list",
+      // By id, in the space that holds the playbook, whatever the lens.
+      "playbook.process",
     ] as const) {
       expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has(op), op).toBe(false);
+    }
+    // A map of a project asks each kind's flow AND what waits on the person
+    // in every space (frame contract 8): never the host's space alone.
+    for (const op of ["flow.of", "attention.needsYou"] as const) {
+      expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has(op), op).toBe(true);
     }
   });
 });

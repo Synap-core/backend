@@ -22,7 +22,11 @@ import { TRPCError } from "@trpc/server";
 import { describe, expect, it } from "vitest";
 import { CELL_BRIDGE_PROJECT_MAX_SPACES } from "@synap-core/types/cell-bridge";
 
-import { runAcrossProjectSpaces } from "./frame-read-ops.js";
+import {
+  FRAME_BATCH_CONCURRENCY,
+  runAcrossProjectSpaces,
+  runFrameBatch,
+} from "./frame-read-ops.js";
 
 const P = "project-1";
 
@@ -112,5 +116,74 @@ describe("runAcrossProjectSpaces", () => {
     expect(
       (await runAcrossProjectSpaces(P, [], async () => ({}))).spaces
     ).toEqual([]);
+  });
+});
+
+/**
+ * A batch read (frame contract 8, `runFrameBatch`): one read per key, each
+ * its own outcome. Rows, each ruling out a wrong outcome:
+ *  - every key answers, in the order asked (rules out "the keys are merged
+ *    and which is which is lost");
+ *  - a key whose object is not there is `not_found`, a key whose read failed
+ *    is `unavailable` with its code, and the others still answer (rules out
+ *    "one failure fails the batch" and "a failed key is an empty one");
+ *  - at most FRAME_BATCH_CONCURRENCY keys run at once (rules out "a batch of
+ *    50 opens 50 reads together").
+ */
+describe("runFrameBatch", () => {
+  it("answers each key, in the order asked, with its own outcome", async () => {
+    const answer = await runFrameBatch(
+      ["deal", "gone", "slow", "task"],
+      async (key) => {
+        if (key === "gone") {
+          throw new TRPCError({ code: "NOT_FOUND", message: "no such kind" });
+        }
+        if (key === "slow") throw new Error("the read timed out");
+        return { states: [key] };
+      }
+    );
+    expect(answer).toEqual({
+      items: [
+        { key: "deal", status: "ok", answer: { states: ["deal"] } },
+        { key: "gone", status: "not_found" },
+        {
+          key: "slow",
+          status: "unavailable",
+          code: "INTERNAL_SERVER_ERROR",
+          error: "the read timed out",
+        },
+        { key: "task", status: "ok", answer: { states: ["task"] } },
+      ],
+    });
+    const refused = await runFrameBatch(["x"], async () => {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: '"x" has no declared lifecycle',
+      });
+    });
+    expect(refused.items).toEqual([
+      {
+        key: "x",
+        status: "unavailable",
+        code: "PRECONDITION_FAILED",
+        error: '"x" has no declared lifecycle',
+      },
+    ]);
+  });
+
+  it("runs at most FRAME_BATCH_CONCURRENCY keys at once", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const keys = Array.from({ length: 12 }, (_, i) => `k${i}`);
+    const answer = await runFrameBatch(keys, async (key) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 3));
+      inFlight -= 1;
+      return key;
+    });
+    expect(most).toBe(FRAME_BATCH_CONCURRENCY);
+    expect(answer.items.map((i) => i.key)).toEqual(keys);
+    expect((await runFrameBatch([], async () => 1)).items).toEqual([]);
   });
 });

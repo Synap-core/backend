@@ -23,6 +23,18 @@
  *  - `connections.list` (WA): its data edges and its webhook WITHOUT the
  *    address or the secret; with the project, per space;
  *  - `capabilities.list` (WA): the lean catalogue lists, nothing more.
+ *  - `attention.needsYou` with `projectId: P` (frame contract 8): one entry
+ *    per readable space, like the kind's flow (rules out "what waits on the
+ *    person is read in the host's space alone");
+ *  - `playbook.process` from WA's lens for WC's playbook: answered, with its
+ *    own space (rules out "a playbook of another space of the project is not
+ *    found"); with `playbookIds`, one item per id: WC's answered, B's
+ *    `not_found` (rules out "a batch widens what a cell reads" and "one key's
+ *    failure fails the batch");
+ *  - `attention.needsYou` with `profileSlugs` on the project: per space, per
+ *    kind;
+ *  - the log line of a project read names the project and the spaces read
+ *    (2), a one-space read names neither.
  *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
  * same `frameRead`), and a key's grant (`canRead` with the grant: the
@@ -125,6 +137,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerFrameReadRoutes } from "./frame-read.js";
+import { clearCallerProjectSpaces } from "../../../services/surfaces/frame-read.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const A = randomUUID(); // the viewer
@@ -139,6 +152,8 @@ const D_C = randomUUID();
 const P = randomUUID(); // A's project: WA, uses WB and WC
 const P_B = randomUUID(); // B's project, A cannot see it
 const HOOK = randomUUID(); // WA's outbound webhook
+const PB_C = randomUUID(); // A's playbook in WC
+const PB_B = randomUUID(); // B's playbook in WB
 
 const surface = { kind: "cell", typeKey: "cell:pkg:open" };
 
@@ -183,7 +198,18 @@ function idsOf(answer: unknown): string[] {
 
 afterEach(() => {
   h.failSpace = null;
+  clearCallerProjectSpaces();
 });
+
+async function lastLog() {
+  const { rows } = await q<{
+    op: string;
+    workspace_id: string | null;
+    project_id: string | null;
+    spaces_read: number | null;
+  }>(`select * from frame_read_log order by at desc, ctid desc limit 1`);
+  return rows[0];
+}
 
 beforeAll(async () => {
   await h.init();
@@ -255,6 +281,11 @@ beforeAll(async () => {
       [ws, P, age, ws]
     );
   }
+  await q(
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template)
+     values ($1,$2,$3,'C playbook','g'), ($4,$5,$6,'B playbook','g')`,
+    [PB_C, WC, A, PB_B, WB, B]
+  );
   await q(
     `insert into webhook_subscriptions (id, user_id, workspace_id, name, direction, url, event_types, secret, active)
      values ($1,$2,$3,'Slack relay','outbound','https://hooks.example.test/T0/secret-path',
@@ -431,5 +462,119 @@ describe("what a space connects to", () => {
     ]);
     expect(Array.isArray(answer.integrations)).toBe(true);
     expect(Array.isArray(answer.skills)).toBe(true);
+  });
+});
+
+describe("what waits on the person and the playbooks, on a project (frame contract 8)", () => {
+  it("attention.needsYou: one entry per readable space, and the log names the project and the spaces read", async () => {
+    const res = await read({
+      surface,
+      op: "attention.needsYou",
+      params: { profileSlug: "deal", limit: 20 },
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.projectId).toBe(P);
+    expect(answer.spaces.map((s) => [s.workspaceId, s.status])).toEqual([
+      [WA, "ok"],
+      [WC, "ok"],
+    ]);
+    expect(answer.spaces[0]!.answer).toHaveProperty("signals");
+    expect(JSON.stringify(answer)).not.toContain(WB);
+    expect(await lastLog()).toMatchObject({
+      op: "attention.needsYou",
+      workspace_id: WA,
+      project_id: P,
+      spaces_read: 2,
+    });
+  });
+
+  it("a one-space read names no project and no spaces read", async () => {
+    const res = await read({
+      surface,
+      op: "attention.needsYou",
+      params: { profileSlug: "deal" },
+      workspaceId: WA,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("spaces");
+    expect(await lastLog()).toMatchObject({
+      op: "attention.needsYou",
+      workspace_id: WA,
+      project_id: null,
+      spaces_read: null,
+    });
+  });
+
+  it("playbook.process: a playbook of another space of the project, read in its own space", async () => {
+    const res = await read({
+      surface,
+      op: "playbook.process",
+      params: { playbookId: PB_C },
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      playbook?: { id: string; workspaceId: string | null };
+    };
+    expect(answer.playbook).toMatchObject({ id: PB_C, workspaceId: WC });
+  });
+
+  it("playbook.process with playbookIds: one item per id; another person's playbook is not found", async () => {
+    const res = await read({
+      surface,
+      op: "playbook.process",
+      params: { playbookIds: [PB_C, PB_B] },
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      items: Array<{ key: string; status: string; answer?: unknown }>;
+    };
+    expect(answer.items.map((i) => [i.key, i.status])).toEqual([
+      [PB_C, "ok"],
+      [PB_B, "not_found"],
+    ]);
+    expect(answer.items[0]!.answer).toMatchObject({
+      playbook: { id: PB_C, workspaceId: WC },
+    });
+    expect(JSON.stringify(answer)).not.toContain("B playbook");
+  });
+
+  it("attention.needsYou with profileSlugs on the project: per space, per kind", async () => {
+    const res = await read({
+      surface,
+      op: "attention.needsYou",
+      params: { profileSlugs: ["deal", "task"], limit: 5 },
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces.map((s) => s.workspaceId)).toEqual([WA, WC]);
+    for (const space of answer.spaces) {
+      expect(space.status).toBe("ok");
+      const batch = space.answer as {
+        items: Array<{ key: string; status: string }>;
+      };
+      expect(batch.items.map((i) => [i.key, i.status])).toEqual([
+        ["deal", "ok"],
+        ["task", "ok"],
+      ]);
+    }
+  });
+
+  it("a batch and a single key at once is the frame's error", async () => {
+    const res = await read({
+      surface,
+      op: "flow.of",
+      params: { profileSlug: "deal", profileSlugs: ["deal"] },
+      workspaceId: WA,
+    });
+    expect(res.status).toBe(400);
   });
 });

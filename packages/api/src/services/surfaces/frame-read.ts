@@ -41,7 +41,15 @@
  *      `CellBridgeProjectAnswer` (one entry per space, a failed space said
  *      as `unavailable`). A project the caller cannot see: 403
  *      `FRAME_SPACE_FORBIDDEN`. Every other op reads in `workspaceId` as
- *      before; a page ignores the project (it reads in its own space).
+ *      before; a page ignores the project (it reads in its own space). The
+ *      caller's project spaces are kept a few seconds
+ *      (`PROJECT_SPACES_MEMO_MS`), and the log line names the project and
+ *      how many spaces the read ran in.
+ *   8. A BATCH read (frame contract 8): `flow.of` and `attention.needsYou`
+ *      with `profileSlugs`, `playbook.process` with `playbookIds`, answer a
+ *      `CellBridgeBatchAnswer` (one item per key, each its own outcome;
+ *      on a project, one per space). One call, one log line, one count
+ *      against the budget.
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -64,6 +72,7 @@ import {
   widgetDefinitions,
 } from "@synap/database/schema";
 import {
+  CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
   isCellBridgeReadOp,
@@ -79,6 +88,7 @@ import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import { listProjectSpaceIds } from "../../utils/project-workspace.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import { runAcrossProjectSpaces, runFrameReadOp } from "./frame-read-ops.js";
+import { shortMemo } from "./short-memo.js";
 import { TRPCError } from "@trpc/server";
 import {
   assertUserRateLimit,
@@ -106,6 +116,9 @@ export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
  * in a loop must not flood either. Counted before anything is loaded or
  * logged. 240 a minute is four a second for ONE surface: a bento of many
  * tiles of one cell shares it, a page's normal reads stay far under it.
+ * A batch read (a list param, frame contract 8: several kinds or playbooks,
+ * at most `CELL_BRIDGE_BATCH_MAX`) counts once: what a map of a project
+ * reads per kind and per playbook fits in a few reads, not tens.
  */
 export const FRAME_READ_LIMIT: UserRateLimit = {
   name: "frame-read",
@@ -325,13 +338,59 @@ export async function callerReadsLens(
 }
 
 /**
+ * How long the door keeps a caller's project spaces: one render of a
+ * project's map asks for them on every space op (tens within a second), and
+ * each answer costs 1 + 2 + N queries. A membership or grant change shows
+ * within this window.
+ */
+export const PROJECT_SPACES_MEMO_MS = 5_000;
+const projectSpacesMemo = shortMemo<string[] | null>(
+  PROJECT_SPACES_MEMO_MS,
+  1_000
+);
+
+/** Who asks, as the project spaces depend on it: person, agent, key, grant. */
+function callerKey(principal: Principal, projectId: string): string {
+  const grant = principal.grant
+    ? createHash("sha256")
+        .update(stableStringify(principal.grant))
+        .digest("hex")
+    : "-";
+  return [
+    principal.userId,
+    principal.agentUserId ?? "",
+    principal.key ? (principal.key.workspaceId ?? "pod") : "",
+    grant,
+    projectId,
+  ].join("|");
+}
+
+/**
+ * {@link readCallerProjectSpaces}, kept {@link PROJECT_SPACES_MEMO_MS} per
+ * caller (person, agent, key binding and grant) and project.
+ */
+export function callerProjectSpaces(
+  principal: Principal,
+  projectId: string
+): Promise<string[] | null> {
+  return projectSpacesMemo.get(callerKey(principal, projectId), () =>
+    readCallerProjectSpaces(principal, projectId)
+  );
+}
+
+/** Forget the kept project spaces (tests). */
+export function clearCallerProjectSpaces(): void {
+  projectSpacesMemo.clear();
+}
+
+/**
  * The spaces of the project `projectId` that the caller reads, in the
  * project's order (its home space, then the spaces it uses), or null when the
  * caller cannot see the project. Each space is judged as the caller
  * (`callerReadsLens`: the key's binding and grant, then the person's
  * membership), so a project never widens what a frame reads.
  */
-export async function callerProjectSpaces(
+export async function readCallerProjectSpaces(
   principal: Principal,
   projectId: string
 ): Promise<string[] | null> {
@@ -464,9 +523,15 @@ export async function frameRead(
     (surface.declared === null || isReadDeclared(surface.declared, op, params));
 
   // Logged before anything is answered: a refused read is a fact too.
+  // A read across a project names the project and how many spaces it reads.
   await db.insert(frameReadLog).values({
     userId,
     workspaceId: surface.workspaceId,
+    projectId:
+      input.surface.kind === "document" ? null : (input.projectId ?? null),
+    spacesRead: projectSpaces
+      ? Math.min(projectSpaces.length, CELL_BRIDGE_PROJECT_MAX_SPACES)
+      : null,
     surfaceKind: input.surface.kind,
     surfaceKey: surface.key,
     op,
