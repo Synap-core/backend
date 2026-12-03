@@ -33,12 +33,16 @@ export function spacesWithinRequestGrant<T extends string>(
 }
 
 /**
- * The scopes of the request's key that cover this space WHOLE (a scope pinned
- * to spaces only, naming it: `spacesCoveredWhole`). `null` = not narrowed (no
- * grant, or full access). A scope
- * pinned to an object or a project, or one that names the space only beside a
- * pin, covers no space whole, and a scope of another subject (a document or a
- * capability-run grant on the space) is no entity reach: see
+ * The scopes of the request's key that cover this space WHOLE: a scope pinned
+ * to spaces only, naming it, or a scope pinned to NOTHING (`"anywhere"`: a key
+ * of limited permissions with no space, project or object pin reaches every
+ * space the person reads, so it covers each one whole; the person's own floor
+ * still bounds which spaces those are, applied by the caller). `null` = not
+ * narrowed (no grant, or full access). A scope pinned to an object or a
+ * project covers no space whole (`spacesCoveredWhole` says `[]`), and neither
+ * does a scope that only reads pod-wide subjects (`null`: it reaches no space
+ * beyond reading them). A scope of another subject (a document or a
+ * capability-run grant) covers the space but is no entity reach: see
  * {@link requestGrantNamesSpace}.
  */
 function scopesCoveringWhole(id: string): readonly GrantScope[] | null {
@@ -47,7 +51,7 @@ function scopesCoveringWhole(id: string): readonly GrantScope[] | null {
   if (!grant || isFullAccessGrant(grant)) return null;
   return grant.scopes.filter((scope) => {
     const whole = spacesCoveredWhole(scope);
-    return Array.isArray(whole) && whole.includes(id);
+    return whole === "anywhere" || (Array.isArray(whole) && whole.includes(id));
   });
 }
 
@@ -72,12 +76,15 @@ export function requestGrantEntityKindsIn(
 
 /**
  * Does the request's key grant NAME this space FOR A DIAGNOSIS? Only a scope
- * that reads entities there and covers the space whole names it. Not
- * {@link spacesWithinRequestGrant} (every id passes for a pod-wide-read grant)
- * and not `grantedWorkspaceIdsOf` (it names a space from ANY scope, whatever
- * its permission, and from a pinned one): the door is admitted for a key that
- * reads entities in SOME scope, so a space named only by a document-read or
- * capability-run scope, or only inside an entity or project pin, must read as
+ * that reads entities there and covers the space whole names it: a scope pinned
+ * to spaces naming it, or one pinned to nothing (every space the person reads;
+ * the person's floor is applied by the caller). Not
+ * {@link spacesWithinRequestGrant} (every id passes for a grant with no space
+ * narrowing, whatever it reads) and not `grantedWorkspaceIdsOf` (it names a
+ * space from ANY scope, whatever its permission, and from a pinned one): the
+ * door is admitted for a key that reads entities in SOME scope, so a space named
+ * only by a document-read or capability-run scope, a scope that reads only
+ * pod-wide subjects, or only inside an entity or project pin, must read as
  * absent. The workspaces table has no grant spec to bound the row itself, so
  * this is the whole boundary (decision 51ad8d1e F3: a project pin is no space).
  */
