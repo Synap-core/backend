@@ -8,6 +8,11 @@
  * it is connected to) is the one entity body (`entity-body.tsx`), the one an
  * approved request that landed on it draws too.
  *
+ * The changes waiting on it (wave 7 slice 4): the history line's chip opens
+ * the oldest IN PLACE of the body, decided there through the request's own
+ * body and bar (`proposed-changes.tsx`); once decided, the entity is read
+ * again.
+ *
  * `entities.get` re-checks access server-side; no admin role is involved.
  */
 
@@ -16,10 +21,17 @@ import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { HistoryLine } from "../../_lib/object/history/history-line";
+import {
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../../_lib/object/proposed/proposed-changes";
 import { EntityBody, entityPageOf, useEntityRead } from "./entity-body";
 
 export function EntityView({ id }: { id: string }) {
   const { query, data, next } = useEntityRead(id);
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+  });
 
   if (query.isLoading) return <OpenLoading label="Loading entity…" />;
   const fail = loadFailure(query.error, "Entity");
@@ -57,6 +69,7 @@ export function EntityView({ id }: { id: string }) {
             key={id}
             subject={{ kind: "entity", id }}
             showAllHref={`/history?entity=${encodeURIComponent(id)}`}
+            proposed={proposed}
           />
         ),
       }}
@@ -73,7 +86,9 @@ export function EntityView({ id }: { id: string }) {
         },
       }}
     >
-      <EntityBody id={id} entity={entity} data={data} next={next} />
+      <ProposedChangesDoor changes={proposed} chip={false}>
+        <EntityBody id={id} entity={entity} data={data} next={next} />
+      </ProposedChangesDoor>
     </OpenObject>
   );
 }
