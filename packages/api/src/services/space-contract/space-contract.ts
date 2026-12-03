@@ -52,6 +52,8 @@ type FlowOfFlowT = FlowOf["flows"][number];
 export type ContractFlow = Pick<FlowOf, "profileSlug" | "withheld"> & {
   states: Array<
     Pick<FlowStateOf, "key" | "label" | "category" | "humanOnly" | "count"> & {
+      /** The watcher's count of things past this status's stuck rule (`flow.of`). */
+      stuck?: FlowStateOf["stuck"];
       owners: Array<
         Pick<
           FlowStateOf["owners"][number],
@@ -65,6 +67,8 @@ export type ContractFlow = Pick<FlowOf, "profileSlug" | "withheld"> & {
       FlowOfFlowT,
       "id" | "name" | "version" | "executor" | "startsAfter"
     > & {
+      /** Stage statuses the lifecycle does not declare (`flow.of`'s own derivation). */
+      undeclaredStatuses?: FlowOfFlowT["undeclaredStatuses"];
       stages: Array<
         Pick<
           FlowOfFlowT["stages"][number],
@@ -164,6 +168,8 @@ export interface ContractKindPath {
       /** Only a person moves a thing into this status. */
       humanOnly: boolean;
       count: number;
+      /** Things past the status's stuck rule (the watcher's own fact); null = no rule. */
+      stuck: number | null;
       /** Who owns the status: the stages that enter or reach it. */
       owners: Array<{
         playbook: string;
@@ -184,6 +190,8 @@ export interface ContractKindPath {
         gate: string | null;
       }>;
       startsAfter: number;
+      /** Stage statuses the kind's lifecycle does not declare (`flow.of`). */
+      undeclaredStatuses: string[];
     }>;
     /** What a reader must not take as the whole picture. */
     withheld: string[];
@@ -369,6 +377,7 @@ function pathOf(
         category: s.category,
         humanOnly: s.humanOnly,
         count: s.count,
+        stuck: s.stuck ?? null,
         owners: s.owners.map((o) => ({
           playbook: o.playbookName,
           stage: o.stageKey,
@@ -388,6 +397,7 @@ function pathOf(
           gate: s.gate,
         })),
         startsAfter: f.startsAfter.length,
+        undeclaredStatuses: f.undeclaredStatuses ?? [],
       })),
       withheld: flow.withheld,
     }),

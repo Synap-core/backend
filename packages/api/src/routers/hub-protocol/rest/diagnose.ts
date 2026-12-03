@@ -138,6 +138,7 @@ export function registerDiagnoseRoutes(app: HubHono): void {
     try {
       const result = await diagnoseRouter({
         userId,
+        agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
         agentId: body.agentId,
         id: body.id,
         type: body.type,

@@ -45,6 +45,8 @@ import {
   resolveAuthoredDescription,
   resolveSpacePurpose,
 } from "../discover/space-brief.js";
+import { readSpaceHealth } from "../space-contract/space-health-sources.js";
+import type { SpaceContractReader } from "../space-contract/space-contract-sources.js";
 import type { ClassReport, ObjectReport } from "./types.js";
 
 /** Beyond this many workspaces the in-memory pairwise pass is skipped. */
@@ -434,19 +436,40 @@ export async function diagnoseWorkspaceClass(
 /** OBJECT mode — one workspace, with its overlap against its siblings. */
 export async function diagnoseWorkspaceObject(
   userId: string,
-  id: string
+  id: string,
+  opts: {
+    reader?: SpaceContractReader;
+    since?: Date;
+    /** Test seam: the health read. */
+    health?: typeof readSpaceHealth;
+  } = {}
 ): Promise<ObjectReport | { error: string }> {
   const { rows, podScoped } = await loadLandscape(userId);
   const row = rows.find((r) => r.id === id);
   if (!row) return { error: "Workspace not found" };
   const overlaps =
     rows.length > MAX_PAIRWISE_WORKSPACES ? [] : computeWorkspaceOverlap(rows);
-  return summarizeWorkspaceObject({
+  const report = summarizeWorkspaceObject({
     row,
     siblings: rows,
     podScoped,
     overlaps,
   });
+  // The space design rules as findings (lot L4). A failed health read is NAMED
+  // on the report: it never reads as "healthy" and never fails the rest.
+  const health = opts.health ?? readSpaceHealth;
+  const spaceHealth = await health(
+    opts.reader ?? { userId, isHubProtocol: true },
+    id,
+    { since: opts.since }
+  ).then(
+    (h) => h,
+    (e: unknown) => ({
+      status: "unavailable" as const,
+      error: e instanceof Error ? e.message : String(e),
+    })
+  );
+  return { ...report, state: { ...report.state, spaceHealth } };
 }
 
 /**
