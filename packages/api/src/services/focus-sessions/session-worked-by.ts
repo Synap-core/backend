@@ -172,7 +172,7 @@ const SOURCE_RANK: Record<SessionMachineSource, number> = {
 export async function attachSessionWorkedBy<R extends WorkedByRow>(
   rows: readonly R[]
 ): Promise<Array<R & Partial<SessionWorkedBy>>> {
-  if (rows.length === 0 || !sessionWorkedByReadable()) return [...rows];
+  if (rows.length === 0) return [...rows];
 
   const agentIds = [
     ...new Set(rows.flatMap((r) => r.participants.map((p) => p.id))),
