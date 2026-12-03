@@ -38,7 +38,6 @@ import { Hono } from "hono";
 import {
   afterAll,
   beforeAll,
-  beforeEach,
   describe,
   expect,
   it,

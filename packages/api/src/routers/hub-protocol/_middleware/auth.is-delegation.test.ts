@@ -460,15 +460,18 @@ describe("IS delegation naming the operator's Synap AI (act.sub)", () => {
   });
 
   it("(b2) an app's turn as the person's Synap AI (ceiling_required, no app grant) reads under the ceiling", async () => {
-    resolveCeiling.mockResolvedValue(ceilingOf(["messaging.read"]));
+    resolveCeiling.mockResolvedValue(ceilingOf(["entity.read"]));
     const headers = {
       authorization: `Bearer ${delegation({ agentUserId: "synap-ai-agent", ceilingRequired: true })}`,
     };
-    const inside = await callAt("GET", "/api/hub/messaging/accounts", headers);
+    const inside = await callAt("GET", "/api/hub/entities", headers);
     expect(inside.status).not.toBe(403);
     expect(inside.body.fullGrant).not.toBe(true);
-    const outside = await callAt("GET", "/api/hub/entities", headers);
+    // A door the ceiling does not cover is refused at the fence (a list door
+    // passes the fence and is narrowed by its floor, so it cannot show this).
+    const outside = await callAt("GET", "/api/hub/messaging/accounts", headers);
     expect(outside.status).toBe(403);
+    expect(outside.body).toMatchObject({ code: "GRANT_DOOR_UNSUPPORTED" });
   });
 
   it("(c) an app's claim cannot WIDEN the ceiling: an app that holds messaging.read over a ceiling without it gets nothing", async () => {
