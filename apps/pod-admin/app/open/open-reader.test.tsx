@@ -115,4 +115,33 @@ describe("OpenObject: the card or the reader", () => {
       out.indexOf("<p>body</p>")
     );
   });
+
+  it("a filled document (Synap's editor draws its page) keeps its sentence in sight too; a view's stays in ⋯", () => {
+    const doc = renderToStaticMarkup(
+      <OpenObject
+        reader="fill"
+        header={{
+          ...header,
+          kind: "document",
+          summary: "You can edit it here.",
+        }}
+      >
+        <p>page</p>
+      </OpenObject>
+    );
+    expect(doc).toContain('data-reader="fill"');
+    expect(doc).toContain("You can edit it here.");
+    expect(doc.indexOf("You can edit it here.")).toBeLessThan(
+      doc.indexOf("<p>page</p>")
+    );
+    const view = renderToStaticMarkup(
+      <OpenObject
+        reader="fill"
+        header={{ ...header, summary: "A board of 12 records." }}
+      >
+        <p>the board</p>
+      </OpenObject>
+    );
+    expect(view).not.toContain("A board of 12 records.");
+  });
 });

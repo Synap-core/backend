@@ -123,6 +123,20 @@ const REFUSED = (reason: string): FencedReadDoor => ({
 const FLOW_OF = NARROWED("entity", []);
 
 /**
+ * THE DIAGNOSE DOOR (Hub `POST /diagnose`, MCP `synap_diagnose`): a MIXED door,
+ * refused for some arguments and answered for others, so the fence cannot
+ * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
+ * fence admits a key that reads entities, and the service narrows ITSELF to the
+ * grant, per mode (`services/diagnose/fenced-modes.ts` is the one table): the
+ * health of a space the grant names, the review queue, running sessions and the
+ * session and playbook run feeds (each read through the grant, or WITHHELD when
+ * the key does not read that subject), and a summary of those. Every mode that
+ * reads the whole pod throws a refusal naming the mode and what the key may
+ * use; a bare id of any other kind answers as an absent id.
+ */
+const DIAGNOSE = NARROWED("entity", []);
+
+/**
  * THE HOMES READS (`services/lifecycle/homes.ts`): Hub `GET /lifecycle/home`
  * and `GET /lifecycle/moving`, and MCP `synap_get_home` (`view` home or
  * moving), all over the SAME `readHome` / `readMoving`, so they share this one
@@ -1613,7 +1627,10 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
     route("/skills/:id/dry-run"),
     REFUSED("Runs the skill as you: what it reads is not bounded by a grant."),
   ],
-  [/^\/diagnose\/?$/, REFUSED("Pod internals across every subject.")],
+  // Admitted for a key that reads entities; the SERVICE (`diagnoseRouter`)
+  // answers a fenced key ONE thing, the health of a space its grant names
+  // (`diagnoseFenced`), and refuses every other mode ({@link DIAGNOSE}).
+  [/^\/diagnose\/?$/, DIAGNOSE],
   // Writes no person's row and returns none: it re-reads the public official
   // catalog into the pod's mirror (`cp_catalog_cache`), the run the 10-min
   // schedule makes anyway, single-flight with a 20 s floor. Pod admins only
@@ -1750,7 +1767,7 @@ export const MCP_READ_TOOL_DOORS: Readonly<Record<string, FencedReadDoor>> = {
   // Skills have no read subject in the read hook (system + the person's own
   // runbooks): any key that holds a live permission may load one (LOAD_SKILL).
   synap_load_skill: LOAD_SKILL,
-  synap_diagnose: REFUSED("Pod internals across every subject."),
+  synap_diagnose: DIAGNOSE,
 };
 
 /** How a non-read-only MCP tool is bounded for a fenced key. */

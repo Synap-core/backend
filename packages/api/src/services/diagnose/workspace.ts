@@ -40,6 +40,7 @@
 import { readSpaceBrief } from "@synap-core/types/space-brief";
 import { db, and, eq, workspaces } from "@synap/database";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
+import { requestGrantNamesSpace } from "../../utils/grant-spaces.js";
 import { loadEntityUsage } from "../discover/usage-aggregate.js";
 import {
   resolveAuthoredDescription,
@@ -478,4 +479,78 @@ export async function diagnoseWorkspaceObject(
  */
 export function visibleWorkspaceWhere(id: string, userId: string) {
   return and(eq(workspaces.id, id), userVisibleWhere(workspaces.id, userId));
+}
+
+/**
+ * OBJECT mode for a key the grant FENCES: the health of ONE space its grant
+ * names, and nothing else; `null` for any other id, so the caller answers it as
+ * an absent id (a space the key does not name, or the person cannot see, reads
+ * exactly like an id that is nothing).
+ *
+ * Why not `diagnoseWorkspaceObject`: its landscape reads every workspace the
+ * PERSON sees (siblings' names and ids in `duplicateNameWith` / `overlapsWith`),
+ * the pod-scoped bucket, and entity counts and kind slugs through a raw
+ * aggregate no grant bounds. None of that is the key's to read, so none of it
+ * is here: the space's own row (what its contract already reveals to the same
+ * key, `space-contract-sources.ts`) plus `spaceHealth`, whose reads go through
+ * the grant seam (the contract, the playbooks) or are pod schema floored to the
+ * contract's kinds.
+ */
+export async function diagnoseGrantedSpace(
+  userId: string,
+  id: string,
+  opts: {
+    reader: SpaceContractReader;
+    since?: Date;
+    /** Test seam: the health read. */
+    health?: typeof readSpaceHealth;
+  }
+): Promise<ObjectReport | null> {
+  // The grant names it, then the person's floor: both, never either.
+  if (!requestGrantNamesSpace(id)) return null;
+  const [row] = await db
+    .select({
+      id: workspaces.id,
+      name: workspaces.name,
+      description: workspaces.description,
+      domain: workspaces.domain,
+      workspaceType: workspaces.workspaceType,
+      settings: workspaces.settings,
+      archivedAt: workspaces.archivedAt,
+    })
+    .from(workspaces)
+    .where(visibleWorkspaceWhere(id, userId))
+    .limit(1);
+  if (!row) return null;
+  const settings = (row.settings ?? {}) as Record<string, unknown>;
+  const description = resolveAuthoredDescription(row.description);
+  const hasOnboarding = resolveSpacePurpose(null, settings) !== null;
+  const health = opts.health ?? readSpaceHealth;
+  const spaceHealth = await health(opts.reader, id, { since: opts.since }).then(
+    (h) => h,
+    (e: unknown) => ({
+      status: "unavailable" as const,
+      error: e instanceof Error ? e.message : String(e),
+    })
+  );
+  return {
+    mode: "object",
+    kind: "workspace",
+    id: row.id,
+    summary: `Workspace "${row.name}" (${row.domain ?? row.workspaceType ?? "no domain"}): the health of the space this key's grant names.`,
+    state: {
+      name: row.name,
+      domain: row.domain ?? null,
+      workspaceType: row.workspaceType ?? null,
+      description,
+      onboardingGoal: readSpaceBrief(settings)?.goal ?? null,
+      hasOnboarding,
+      archived: row.archivedAt != null,
+      spaceHealth,
+    },
+    why: {
+      withheld:
+        "entity counts, kinds, the pod-scoped share and overlaps with other workspaces: this key's grant does not bound them",
+    },
+  };
 }

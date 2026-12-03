@@ -80,6 +80,7 @@ function fakePod(admins = ["admin-1", "owner-1"]) {
       databaseSizeBytes: GB,
       eventLoopP99Ms: 3,
       backup: null,
+      search: { status: "ready" },
     }),
     notify: {
       recipients: async () => admins,

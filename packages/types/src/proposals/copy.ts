@@ -19,6 +19,9 @@ export const en = {
   "proposals.requester.actorOwnerUnknown": "{actor}, owner unknown",
   "proposals.requester.actorForAnother": "{actor}, for another user",
   "proposals.requester.guestThrough": "{guest}, through {form}",
+  // A person's automation an AI's change set off (`AGENT_SET_OFF_AUTOMATION`):
+  // the automation writes, the AI is only the cause.
+  "proposals.requester.setOffBy": "{automation}, set off by {agent}",
   // HOW IT ENDED (`proposalEndLine`, `./ended.ts`): the line under a withdrawn
   // or expired request's status chip, one per end reason. It never repeats the
   // chip ("Withdrawn"); the doors it names (the newer version, the record, the
@@ -78,6 +81,62 @@ export const en = {
   "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# item} other {# items}}",
+  // AN ACTION ON THE OUTSIDE WORLD (`./readings/outbound.ts`), drawn as a
+  // flow: what leaves, where it lands, what comes back.
+  "proposals.reading.outbound.message.sends": "Message",
+  "proposals.reading.outbound.message.sentenceTo":
+    "Sends this message to {who} on {service}.",
+  "proposals.reading.outbound.message.sentence":
+    "Sends this message on {service}.",
+  "proposals.reading.outbound.message.returns": "Returns the sent message",
+  "proposals.reading.outbound.toolRun.sends": "What it sends",
+  "proposals.reading.outbound.toolRun.sentence": "{action} on {service}.",
+  "proposals.reading.outbound.toolRun.returns":
+    "Returns what {service} answers",
+  "proposals.reading.outbound.webhook.sends": "An address and a secret",
+  "proposals.reading.outbound.webhook.sentence":
+    "Gives {service} the address of “{source}” and its secret, so {service} can send its events there.",
+  "proposals.reading.outbound.webhook.returns":
+    "Events from {service} arrive in “{source}”",
+  "proposals.reading.outbound.deploy.sends": "The code it ships",
+  "proposals.reading.outbound.deploy.sentence": "{what}.",
+  // A FAILED REQUEST'S HANDLING (`./readings/failure.ts`, decision A1): who
+  // fixes it now. `{agent}` is the name of the AI that asked (content).
+  "proposals.failure.sentBack":
+    "There was a problem: sent back to {agent} to fix",
+  "proposals.failure.sentBackUnnamed":
+    "There was a problem: sent back to the AI to fix",
+  "proposals.failure.retrying": "There was a problem: trying again on its own",
+  "proposals.failure.needsYou.try_again": "Needs you: try it again",
+  "proposals.failure.needsYou.connect":
+    "Needs you: connect the account it uses",
+  "proposals.failure.needsYou.dismiss": "Needs you: dismiss it",
+  "proposals.failure.why.loop_cap": "{agent} couldn’t fix it twice",
+  "proposals.failure.why.loop_capUnnamed": "The AI couldn’t fix it twice",
+  "proposals.failure.why.unreachable": "{agent} isn’t working on this anymore",
+  "proposals.failure.why.unreachableUnnamed":
+    "The AI isn’t working on this anymore",
+  "proposals.failure.action.try_again": "Try again",
+  "proposals.failure.action.connect": "Connect",
+  "proposals.failure.action.dismiss": "Dismiss",
+  // ALWAYS (`deriveAlwaysRuleOptions`, `../trust-ladder/always-rules.ts`):
+  // the two levels of a standing answer to a request, and the rule's name.
+  "proposals.always.change": "{verb} {things}",
+  "proposals.always.approve.agent": "Always let {agent} {verb} {things}",
+  "proposals.always.approve.pod": "Always let your AIs {verb} {things}",
+  "proposals.always.reject.agent": "Never let {agent} {verb} {things}",
+  "proposals.always.reject.pod": "Never let your AIs {verb} {things}",
+  "proposals.always.tool.approve": "Always let your AIs use “{name}”",
+  "proposals.always.tool.reject": "Never let {agent} use “{name}”",
+  "proposals.always.stillAsks": "Sending, publishing and deleting still ask.",
+  "proposals.always.yourAIs": "Your AIs",
+  "proposals.always.thisAI": "this AI",
+  "proposals.rule.auto.agent": "{agent} may {verb} {things}",
+  "proposals.rule.auto.pod": "Your AIs may {verb} {things}",
+  "proposals.rule.deny.agent": "{agent} may not {verb} {things}",
+  "proposals.rule.deny.pod": "Your AIs may not {verb} {things}",
+  "proposals.rule.tool.auto": "{who} may use “{name}”",
+  "proposals.rule.tool.deny": "{who} may not use “{name}”",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -90,6 +149,7 @@ export const fr: Catalog<typeof en> = {
   "proposals.requester.actorOwnerUnknown": "{actor}, propriétaire inconnu",
   "proposals.requester.actorForAnother": "{actor}, pour un autre utilisateur",
   "proposals.requester.guestThrough": "{guest}, via {form}",
+  "proposals.requester.setOffBy": "{automation}, déclenchée par {agent}",
   // A participle agrees with the status chip beside it, which is masculine
   // ("Retiré", "Expiré": vocabulary D4).
   "proposals.ended.superseded": "Remplacé par une version plus récente",
@@ -137,6 +197,63 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
+  "proposals.reading.outbound.message.sends": "Message",
+  "proposals.reading.outbound.message.sentenceTo":
+    "Envoie ce message à {who} sur {service}.",
+  "proposals.reading.outbound.message.sentence":
+    "Envoie ce message sur {service}.",
+  "proposals.reading.outbound.message.returns": "Renvoie le message envoyé",
+  "proposals.reading.outbound.toolRun.sends": "Ce qui est envoyé",
+  "proposals.reading.outbound.toolRun.sentence": "{action} sur {service}.",
+  "proposals.reading.outbound.toolRun.returns":
+    "Renvoie la réponse de {service}",
+  "proposals.reading.outbound.webhook.sends": "Une adresse et un secret",
+  "proposals.reading.outbound.webhook.sentence":
+    "Donne à {service} l’adresse de «\u00a0{source}\u00a0» et son secret, pour que {service} y envoie ses événements.",
+  "proposals.reading.outbound.webhook.returns":
+    "Les événements de {service} arrivent dans «\u00a0{source}\u00a0»",
+  "proposals.reading.outbound.deploy.sends": "Le code livré",
+  "proposals.reading.outbound.deploy.sentence": "{what}.",
+  "proposals.failure.sentBack":
+    "Un problème est survenu\u00a0: renvoyé à {agent} pour correction",
+  "proposals.failure.sentBackUnnamed":
+    "Un problème est survenu\u00a0: renvoyé à l’IA pour correction",
+  "proposals.failure.retrying":
+    "Un problème est survenu\u00a0: nouvel essai automatique",
+  "proposals.failure.needsYou.try_again": "À vous d’agir\u00a0: réessayez",
+  "proposals.failure.needsYou.connect":
+    "À vous d’agir\u00a0: connectez le compte qu’il utilise",
+  "proposals.failure.needsYou.dismiss": "À vous d’agir\u00a0: écartez-le",
+  "proposals.failure.why.loop_cap":
+    "{agent} n’a pas réussi à le corriger, deux fois",
+  "proposals.failure.why.loop_capUnnamed":
+    "L’IA n’a pas réussi à le corriger, deux fois",
+  "proposals.failure.why.unreachable": "{agent} ne travaille plus dessus",
+  "proposals.failure.why.unreachableUnnamed": "L’IA ne travaille plus dessus",
+  "proposals.failure.action.try_again": "Réessayer",
+  "proposals.failure.action.connect": "Connecter",
+  "proposals.failure.action.dismiss": "Écarter",
+  "proposals.always.change": "{verb} les {things}",
+  "proposals.always.approve.agent":
+    "Toujours laisser {agent} {verb} les {things}",
+  "proposals.always.approve.pod": "Toujours laisser vos IA {verb} les {things}",
+  "proposals.always.reject.agent":
+    "Ne jamais laisser {agent} {verb} les {things}",
+  "proposals.always.reject.pod": "Ne jamais laisser vos IA {verb} les {things}",
+  "proposals.always.tool.approve":
+    "Toujours laisser vos IA utiliser «\u00a0{name}\u00a0»",
+  "proposals.always.tool.reject":
+    "Ne jamais laisser {agent} utiliser «\u00a0{name}\u00a0»",
+  "proposals.always.stillAsks":
+    "Envoyer, publier et supprimer vous sont toujours demandés.",
+  "proposals.always.yourAIs": "Vos IA",
+  "proposals.always.thisAI": "cette IA",
+  "proposals.rule.auto.agent": "{agent} peut {verb} les {things}",
+  "proposals.rule.auto.pod": "Vos IA peuvent {verb} les {things}",
+  "proposals.rule.deny.agent": "{agent} ne peut pas {verb} les {things}",
+  "proposals.rule.deny.pod": "Vos IA ne peuvent pas {verb} les {things}",
+  "proposals.rule.tool.auto": "{who} peut utiliser «\u00a0{name}\u00a0»",
+  "proposals.rule.tool.deny": "{who} ne peut pas utiliser «\u00a0{name}\u00a0»",
 };
 
 export const proposalsCopy = { en, fr } as const;

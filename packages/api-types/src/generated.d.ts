@@ -11716,6 +11716,39 @@ export interface ProposalToolRun {
 	 */
 	parameters: ProposalToolRunParameter[];
 }
+/** A pod object a flow names, to open. */
+export interface OutboundRef {
+	kind: "channel" | "entity";
+	id: string;
+}
+/**
+ * The pod's projection of where a message or a tool run goes
+ * (`review.outbound`, built by the pod's request read): the joins a client
+ * cannot make. Within the viewer's read floor: an account that is not theirs
+ * and a recipient they cannot read are `null`. Never a secret, a token or an
+ * external id.
+ */
+export interface ProposalOutbound {
+	/** The service it lands on (`resolveServiceIdFor`), or null when none is known. */
+	serviceId: string | null;
+	/** The destination's own name when no known service names it (a tool's name). */
+	name: string | null;
+	/** The web address it calls, when the tool declares one. */
+	host: string | null;
+	/**
+	 * The account it acts as: `{label}` (a messaging account's name), `{label:
+	 * null}` (the viewer's own connection, which carries no name), or null (no
+	 * account, or not one the viewer holds).
+	 */
+	account: {
+		label: string | null;
+	} | null;
+	/** Who receives it, when the viewer can read them. */
+	recipient: {
+		name: string;
+		ref: OutboundRef | null;
+	} | null;
+}
 /**
  * Governance grant-option derivation — "always approve for…" menu.
  *
@@ -11728,10 +11761,11 @@ export interface ProposalToolRun {
  * offerable and the exact `governanceRules.create` payload each one writes.
  *
  * Pure, no UI/runtime dependencies — safe to import from any frontend
- * (browser, Electron, Next.js) or server context. This is the SINGLE SOURCE
- * for the derivation: `synap-app`'s `GovernanceMenu` (end-user "Always
- * approve for…") and `pod-admin`'s `AlwaysApproveMenu` ("Approve & always…")
- * both call it — see those files for the two `GovernanceGrantMode`s they use.
+ * (browser, Electron, Next.js) or server context. `synap-app`'s
+ * `GovernanceMenu` (end-user "Always approve for…") calls it. Pod admin's
+ * "Always" sheet no longer does: it reads the ONE always derivation,
+ * `deriveAlwaysRuleOptions` (`../trust-ladder/always-rules.ts`, design
+ * c38564eb), which the desktop app and Relay adopt next.
  */
 /** The exact `governanceRules.create` input shape (see
  * `packages/api/src/routers/governance-rules.ts`'s `CreateInputSchema`). */
@@ -12511,6 +12545,13 @@ export interface ProposalReviewModel {
 	 * leave the pod) — see {@link ProposalToolRun}.
 	 */
 	toolRun?: ProposalToolRun;
+	/**
+	 * Present ONLY for a message sent outside or a tool run: where it lands, as
+	 * the pod joins it (the service, the account's label, the recipient), within
+	 * the viewer's read floor. Never a secret, a token or an external id — see
+	 * {@link ProposalOutbound}.
+	 */
+	outbound?: ProposalOutbound;
 	events: ProposalReviewEvent[];
 }
 /**
@@ -13744,6 +13785,8 @@ declare const SESSION_KINDS: readonly [
 	"receipt"
 ];
 export type SessionKind = (typeof SESSION_KINDS)[number];
+/** Who a standing answer covers: this AI, or every AI on the pod. */
+export type AlwaysRuleLevel = "agent" | "pod";
 declare const TRUST_RUNGS: readonly [
 	"ask",
 	"propose",
@@ -19660,6 +19703,12 @@ export interface ProposalGovernanceRule {
 	targetPattern: string;
 	/** The agent the rule trusts — its NAME only; absent when it has none. */
 	agentName?: string;
+	/** Who, what and which answer, so a surface names the rule in the words
+	 *  its "Always" said (`alwaysRuleName`, `@synap-core/types/trust-ladder`). */
+	principalKind?: string;
+	targetKind?: string;
+	targetProfile?: string;
+	verdict?: string;
 }
 /** One distinct origin behind a cluster's proposals. */
 export interface ProposalClusterSource {
@@ -24237,6 +24286,14 @@ export interface SynthesisSource {
 	substrate: string;
 	id: string;
 	title: string;
+	/**
+	 * The attached document's id, when this is an entity row whose body lives in
+	 * a document (the semantic substrate is made of such rows). ABSENT (never
+	 * null) when the row has none, as library and procedural items never do, so a
+	 * caller can `synap_get_document` it without first fetching the entity to
+	 * learn the id.
+	 */
+	documentId?: string;
 }
 /**
  * A short passage of a runbook the answer would have been composed from,
@@ -24265,8 +24322,9 @@ export interface SupersededSource extends SynthesisSource {
  * `omitted`/`total` alone told a caller only that its answer was partial, with
  * no door to complete it: the agent read "16 of 20 items are not shown" and had
  * no cursor, no id and no follow-up call. `omittedSources` closes that — every
- * dropped item's `{substrate, id, title}`, the SAME shape `sources` already
- * carries, so the agent completes the answer with a tool it already has
+ * dropped item's `{substrate, id, title}` (plus `documentId` when the row has
+ * one), the SAME shape `sources` already carries, so the agent completes the
+ * answer with a tool it already has
  * (`synap_get_entity` / `synap_get_entities` on those ids). No cursor and no
  * server-side paging state: the ids were already computed before the budget
  * check ran, so naming them costs nothing new.
@@ -28177,6 +28235,18 @@ export type RuleGrantResult = {
 	outcome: "needs_admin";
 	proposalId: string;
 };
+/** The waiting requests one level's rule would decide. */
+export interface AlwaysCovered {
+	level: AlwaysRuleLevel;
+	/** The ids, newest first, never the request the sheet was opened on. */
+	proposalIds: string[];
+}
+export interface AlwaysFor {
+	/** The kind the rule names, or null when the write names none. */
+	kind: string | null;
+	/** Per approve level the derivation offers; empty on a floored request. */
+	covered: AlwaysCovered[];
+}
 export interface ActionModeRow {
 	/** The action's name (the verb id). */
 	action: string;
@@ -28860,7 +28930,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "swap";
+export type ReadingKind = "backup" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "search" | "swap";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -42428,7 +42498,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					type: string;
 					updatedAt: Date;
 					userId: string;
-					workingState: string | null;
 					workingStateRevision: number | null;
 					workingStateUpdatedAt: Date | null;
 					workspaceId: string | null;
@@ -48049,6 +48118,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kinds: NextRungProjection[];
 				readable: boolean;
 			};
+		}>;
+		alwaysFor: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				proposalId: string;
+			};
+			meta: object;
+			output: AlwaysFor;
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

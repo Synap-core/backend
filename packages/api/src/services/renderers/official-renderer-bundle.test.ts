@@ -101,6 +101,7 @@ import {
   RENDERER_BUNDLE_NO_CONTROL_PLANE,
   RENDERER_BUNDLE_PLAN_REQUIRED,
   RENDERER_BUNDLE_POD_NOT_ENROLLED,
+  RENDERER_BUNDLE_VERSION_GONE,
   RENDERER_BUNDLE_POD_NOT_LIVE,
 } from "./official-renderer-bundle.js";
 
@@ -299,6 +300,17 @@ describe("installOfficialRendererBundle: delivery", () => {
   it("an unknown bundle is NOT_FOUND", async () => {
     answer(404, { error: "Renderer bundle not found" });
     expect((await refusal(install())).code).toBe("NOT_FOUND");
+  });
+
+  it("an exact version the control plane no longer holds says a newer one replaced it", async () => {
+    answer(404, { error: "Renderer bundle not found" });
+    const err = (await install("h-gone").catch((e: unknown) => e)) as Error;
+    expect(await refusal(Promise.reject(err))).toEqual({
+      code: "NOT_FOUND",
+      reason: RENDERER_BUNDLE_VERSION_GONE,
+    });
+    expect(err.message).toContain("a newer version replaced it");
+    expect(err.message).toContain("h-gone");
   });
 
   it("a row with no version is not installed", async () => {

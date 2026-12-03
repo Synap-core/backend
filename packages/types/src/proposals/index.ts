@@ -8,6 +8,7 @@ import type { EventAction } from "../events/unified.js";
 import { isLikelyUUID } from "./proposal-utils.js";
 import type { ProposalPartReach } from "./reach.js";
 import type { ProposalToolRun } from "./capability-run.js";
+import type { ProposalOutbound } from "./readings/outbound.js";
 import type { CompositeViewType } from "../renderables/views.js";
 export { isLikelyUUID };
 
@@ -825,6 +826,13 @@ export interface ProposalReviewModel {
    * leave the pod) — see {@link ProposalToolRun}.
    */
   toolRun?: ProposalToolRun;
+  /**
+   * Present ONLY for a message sent outside or a tool run: where it lands, as
+   * the pod joins it (the service, the account's label, the recipient), within
+   * the viewer's read floor. Never a secret, a token or an external id — see
+   * {@link ProposalOutbound}.
+   */
+  outbound?: ProposalOutbound;
   events: ProposalReviewEvent[];
 }
 

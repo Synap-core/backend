@@ -696,6 +696,7 @@ export function ModuleSandbox({
   onLoad,
   height,
   full = false,
+  bare = false,
   hidden = false,
 }: {
   srcDoc: string;
@@ -705,6 +706,11 @@ export function ModuleSandbox({
   height?: number;
   /** Shown full size: it fills the box the browser made full screen. */
   full?: boolean;
+  /**
+   * The frame IS the page's body (a filling frame on the reader): no ring and
+   * no rounded box around it, never a box inside a box.
+   */
+  bare?: boolean;
   /** Starting: laid out but unseen, under its cover, until the cell is ready. */
   hidden?: boolean;
 }) {
@@ -722,7 +728,7 @@ export function ModuleSandbox({
         ...(full ? {} : { height: height ?? FRAME_INITIAL_HEIGHT }),
         transition: "opacity var(--synap-transition-fade-enter)",
       }}
-      className={`block w-full ${full ? "h-full" : "rounded-lg ring-1 ring-inset ring-foreground/10"} ${hidden ? "invisible absolute inset-x-0 top-0 opacity-0" : "visible opacity-100"}`}
+      className={`block w-full ${full ? "h-full" : bare ? "" : "rounded-lg ring-1 ring-inset ring-foreground/10"} ${hidden ? "invisible absolute inset-x-0 top-0 opacity-0" : "visible opacity-100"}`}
     />
   );
 }
@@ -1077,6 +1083,7 @@ export function ModuleFrame({
               srcDoc={srcDoc}
               height={fill ? fillHeight : height}
               full={fullSize.isFull}
+              bare={fill}
               hidden={starting}
               onLoad={() => {
                 // The srcdoc's own load is the first; a later one is the

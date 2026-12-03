@@ -87,6 +87,12 @@ export interface DecidedLineView {
   words: string;
   /** Whether the line offers Undo (the pod can take it back, and may for you). */
   undo: boolean;
+  /**
+   * The person's rule that decided it ("Approved by your rule '…'"), named
+   * from the receipt's `_autoApprove.governanceRuleId`: the line offers to
+   * take it back and to open it. Null when no named rule decided it.
+   */
+  rule: { id: string; name: string } | null;
 }
 
 /**
@@ -102,6 +108,8 @@ export function decidedLineOf(input: {
   identity?: string | null;
   revertable: boolean | null | undefined;
   viewerCanReview?: boolean | null;
+  /** The rule that let it run, already named (`alwaysRuleName`). */
+  rule?: { id: string; name: string | null } | null;
 }): DecidedLineView | null {
   const t = proposalPageT();
   const applied = isApplied(input.status);
@@ -111,15 +119,21 @@ export function decidedLineOf(input: {
     who?.kind === "decided" &&
     !!input.identity &&
     who.name === input.identity.trim();
+  const rule =
+    applied && who?.kind === "rule" && input.rule?.name
+      ? { id: input.rule.id, name: input.rule.name }
+      : null;
   let words: string;
   if (applied) {
     words = you
       ? t("decided.approvedByYou")
       : who?.kind === "decided" && who.name
         ? t("decided.approvedBy", { who: who.name })
-        : who?.kind === "rule"
-          ? t("decided.approvedByRule")
-          : t("decided.approved");
+        : rule
+          ? t("decided.approvedByYourRule", { rule: rule.name })
+          : who?.kind === "rule"
+            ? t("decided.approvedByRule")
+            : t("decided.approved");
   } else {
     words = you
       ? t("decided.rejectedByYou")
@@ -132,6 +146,7 @@ export function decidedLineOf(input: {
     words,
     undo:
       applied && input.revertable === true && input.viewerCanReview !== false,
+    rule,
   };
 }
 

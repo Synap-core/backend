@@ -47,6 +47,19 @@ export const en = {
   "toolRun.no": "No",
   "toolRun.returned": "What it returned",
   "toolRun.returnedNote": "The run finished. This is what it handed back.",
+  // An action on the outside world drawn as a flow (`OutboundFlow.tsx`): who
+  // sends, where it lands, what comes back. Its sentence and labels come from
+  // the shared reading (`@synap-core/types/proposals/readings`).
+  "outbound.from.pod": "Your Synap",
+  "outbound.from.person": "A person",
+  "outbound.as": "as {account}",
+  "outbound.yourConnection": "through your connection",
+  "outbound.unsendable": "Can’t be unsent once approved.",
+  "outbound.irreversible": "Can’t be taken back once approved.",
+  "outbound.got.sent": "Sent",
+  "outbound.got.held": "Held",
+  "outbound.got.done": "Done",
+  "outbound.openConversation": "Open the conversation",
   "read.notFound.title": "This request couldn’t be found",
   "read.notFound": "It may have been withdrawn, or the link is out of date.",
   "read.forbidden.title": "You don’t have access to this request",
@@ -188,6 +201,16 @@ export const en = {
   "decided.approvedByYou": "Approved by you",
   "decided.approvedBy": "Approved by {who}",
   "decided.approvedByRule": "Approved by a standing rule",
+  "decided.approvedByYourRule": "Approved by your rule “{rule}”",
+  "decided.undoRule": "Undo rule",
+  "decided.editRule": "Edit rule",
+  "decided.ruleUndone": "Rule taken back",
+  "decided.ruleUndoneHint":
+    "The next request like this one will ask you again.",
+  "decided.ruleUndoFailed": "The rule wasn’t taken back",
+  // The reason mark's door: the rule or the setting behind the ask.
+  "reason.openRule": "See the rule",
+  "reason.openDefaults": "See your approval settings",
   "decided.approved": "Approved",
   "decided.rejectedByYou": "Rejected by you",
   "decided.rejectedBy": "Rejected by {who}",
@@ -268,6 +291,16 @@ export const fr: Catalog<typeof en> = {
   "toolRun.returned": "Ce qu’il a renvoyé",
   "toolRun.returnedNote":
     "L’exécution est terminée. Voici ce qu’elle a renvoyé.",
+  "outbound.from.pod": "Votre Synap",
+  "outbound.from.person": "Une personne",
+  "outbound.as": "en tant que {account}",
+  "outbound.yourConnection": "via votre connexion",
+  "outbound.unsendable": "Ne peut plus être annulé une fois approuvé.",
+  "outbound.irreversible": "Irréversible une fois approuvé.",
+  "outbound.got.sent": "Envoyé",
+  "outbound.got.held": "Retenu",
+  "outbound.got.done": "Terminé",
+  "outbound.openConversation": "Ouvrir la conversation",
   "read.notFound.title": "Cette demande est introuvable",
   "read.notFound":
     "Elle a peut-être été retirée, ou le lien n’est plus à jour.",
@@ -403,6 +436,15 @@ export const fr: Catalog<typeof en> = {
   "decided.approvedByYou": "Approuvé par vous",
   "decided.approvedBy": "Approuvé par {who}",
   "decided.approvedByRule": "Approuvé par une règle permanente",
+  "decided.approvedByYourRule": "Approuvé par votre règle «\u00a0{rule}\u00a0»",
+  "decided.undoRule": "Annuler la règle",
+  "decided.editRule": "Modifier la règle",
+  "decided.ruleUndone": "Règle retirée",
+  "decided.ruleUndoneHint":
+    "La prochaine demande comme celle-ci vous sera de nouveau soumise.",
+  "decided.ruleUndoFailed": "La règle n’a pas été retirée",
+  "reason.openRule": "Voir la règle",
+  "reason.openDefaults": "Voir vos réglages d’approbation",
   "decided.approved": "Approuvé",
   "decided.rejectedByYou": "Rejeté par vous",
   "decided.rejectedBy": "Rejeté par {who}",
@@ -450,59 +492,41 @@ export function proposalPageT() {
 }
 
 /**
- * "Always approve…" (`AlwaysApproveMenu.tsx`; the founder's words, 18 Nov
- * 2026: the trigger is short, the menu's title and options say exactly what
- * the rule covers): each option says
- * what it covers and what still asks. "Sending, publishing and deleting still
- * ask" is true for every option but "this tool" and a session's tool grant: a
- * broad rule never authorizes a tool run (the outward floor,
- * `resolveGovernanceRule`), and deletes sit under the destructive floor. A
- * rule on the grant itself names the write, so the grant goes through and the
- * tools it hands out then run without asking (`always.grant.covers`). A rule
- * is taken back from a space's Governance tab, which lists the space's rules
- * and the pod-wide ones. The decision's title is the receipt's
- * (`_lib/receipt`).
- *
- * "Always reject…" (`RejectNeverMenu`, same file): stores a deny rule
- * for THIS agent and THIS act, pod-wide (`deriveGovernanceNeverOption`), then
- * rejects the request; the pod refuses that act from then on without asking
- * (decision 956930ad). Both rules are taken back in Settings.
- * `never.reason` is the rejection reason the agent reads.
+ * "Always approve…" / "Always reject…" (`AlwaysApproveMenu.tsx`, design
+ * c38564eb, founder-validated 3 Dec 2026): the trigger opens a sheet with the
+ * two levels the ONE derivation offers (`deriveAlwaysRuleOptions`: this AI,
+ * then your AIs, both pod-wide), what still asks, and, for an approve, the
+ * opt-in "Also approve the N waiting like this one". The option and rule
+ * words are the derivation's (`@synap-core/types`); the sheet's own words are
+ * here. A rule set from a request is taken back in Settings › Review, which
+ * lists the "your AIs" rows too, or in Approvals.
+ * `never.reason` is the rejection reason the AI reads.
  */
 export const alwaysEn = {
   "always.trigger": "Always approve…",
-  "always.menu": "Approve and keep allowing this",
-  "always.capability.label": "Always let your AIs use “{name}”",
-  "always.capability.covers":
-    "Your AIs run this action without asking you, in every space, even when it sends outside your company. Other actions still ask. Take it back on its tool’s page.",
-  "always.action.label": "{change}, always",
-  "always.action.covers":
-    "Your AIs make this change without asking you. Sending, publishing and deleting still ask.",
-  "always.profile.label": "Changes to any “{kind}”, always",
-  "always.profile.covers":
-    "Your AIs change this kind of record without asking you. Sending, publishing and deleting still ask.",
-  "always.agent.label": "This change from this AI, always",
-  "always.agent.covers":
-    "Only this AI, only this change. Your other AIs still ask you.",
-  "always.grant.covers":
-    "Your AIs get tools for their work without asking you, and what those tools send then goes without asking too.",
-  "always.grantAgent.covers":
-    "Only this AI gets tools without asking you, and what those tools send then goes without asking too.",
-  "always.done.body": "From now on: {label}. Take it back in Settings.",
+  "always.title": "Always approve",
+  "always.save": "Approve and save rule",
+  "always.alsoWaiting":
+    "{n, plural, one {Also approve the other request waiting like this one} other {Also approve the # waiting like this one}}",
+  "always.done.body": "From now on: {name}. Take it back in Settings.",
   "always.ruleSaved": "Rule saved",
   "always.ruleFailed": "Approved, but the rule wasn’t saved",
   "always.ruleFailedHint": "The next request like this one will ask you again.",
+  "always.editRule": "Edit rule",
+  "sheet.levels": "Who it applies to",
+  "sheet.cancel": "Cancel",
+  "sheet.changeLater": "Change it later in Approvals",
+  "sheet.loading": "Reading what this rule would cover…",
+  "sheet.failed": "What this rule would cover couldn’t be read.",
+  "sheet.retry": "Try again",
+  "sheet.none": "No standing rule fits this change. Decide it here.",
+  "sheet.refused": "No rule can skip this: {sentence}",
   "never.trigger": "Always reject…",
-  "never.menu": "Reject, and never allow this from now on",
-  "never.action.label": "This change from this AI, never",
-  "never.action.covers":
-    "Refused from now on, without asking you. Your other AIs and other changes still ask.",
-  "never.capability.label": "Never let this AI use “{name}”",
-  "never.capability.covers":
-    "This AI can no longer use this tool, even to read. Your other AIs still ask you.",
+  "never.title": "Always reject",
+  "never.save": "Reject and save rule",
   "never.reason":
     "Refused for good: you will not be allowed to make this change again.",
-  "never.done.body": "From now on: {label}. Take it back in Settings.",
+  "never.done.body": "From now on: {name}. Take it back in Settings.",
   "never.ruleFailed": "Nothing changed: the rule wasn’t saved",
   "never.ruleFailedHint": "This request is still waiting for you.",
   "never.rejectFailed": "Refused from now on, but this request is still open",
@@ -510,41 +534,33 @@ export const alwaysEn = {
 
 export const alwaysFr: Catalog<typeof alwaysEn> = {
   "always.trigger": "Toujours approuver…",
-  "always.menu": "Approuver et continuer à l’autoriser",
-  "always.capability.label": "Toujours laisser vos IA utiliser « {name} »",
-  "always.capability.covers":
-    "Vos IA lancent cette action sans vous demander, dans tous les espaces, même pour envoyer hors de votre entreprise. Les autres actions vous sont toujours demandées. Vous pouvez le retirer sur la page de son outil.",
-  "always.action.label": "{change}, toujours",
-  "always.action.covers":
-    "Vos IA font ce changement sans vous demander. Envoyer, publier et supprimer vous sont toujours demandés.",
-  "always.profile.label": "Toute modification du type « {kind} », toujours",
-  "always.profile.covers":
-    "Vos IA modifient ce type de fiche sans vous demander. Envoyer, publier et supprimer vous sont toujours demandés.",
-  "always.agent.label": "Ce changement par cette IA, toujours",
-  "always.agent.covers":
-    "Seulement cette IA, seulement ce changement. Vos autres IA vous demandent toujours.",
-  "always.grant.covers":
-    "Vos IA obtiennent des outils pour leur travail sans vous demander, et ce que ces outils envoient part alors sans vous demander.",
-  "always.grantAgent.covers":
-    "Seule cette IA obtient des outils sans vous demander, et ce que ces outils envoient part alors sans vous demander.",
+  "always.title": "Toujours approuver",
+  "always.save": "Approuver et enregistrer la règle",
+  "always.alsoWaiting":
+    "{n, plural, one {Approuver aussi l’autre demande en attente comme celle-ci} other {Approuver aussi les # en attente comme celle-ci}}",
   "always.done.body":
-    "Désormais\u00a0: {label}. Vous pouvez le retirer dans Réglages.",
+    "Désormais\u00a0: {name}. Vous pouvez le retirer dans Réglages.",
   "always.ruleSaved": "Règle enregistrée",
   "always.ruleFailed": "Approuvée, mais la règle n’a pas été enregistrée",
   "always.ruleFailedHint":
     "La prochaine demande comme celle-ci vous sera de nouveau soumise.",
+  "always.editRule": "Modifier la règle",
+  "sheet.levels": "À qui elle s’applique",
+  "sheet.cancel": "Annuler",
+  "sheet.changeLater": "Modifiable ensuite dans Approbations",
+  "sheet.loading": "Lecture de ce que cette règle couvrirait…",
+  "sheet.failed": "Ce que cette règle couvrirait n’a pas pu être lu.",
+  "sheet.retry": "Réessayer",
+  "sheet.none":
+    "Aucune règle permanente ne convient à ce changement. Décidez-le ici.",
+  "sheet.refused": "Aucune règle ne peut éviter ceci\u00a0: {sentence}",
   "never.trigger": "Toujours rejeter…",
-  "never.menu": "Rejeter et ne plus l’autoriser",
-  "never.action.label": "Ce changement par cette IA, jamais",
-  "never.action.covers":
-    "Refusé désormais, sans vous demander. Vos autres IA et les autres changements vous sont toujours demandés.",
-  "never.capability.label": "Ne jamais laisser cette IA utiliser « {name} »",
-  "never.capability.covers":
-    "Cette IA ne peut plus utiliser cet outil, même pour lire. Vos autres IA vous demandent toujours.",
+  "never.title": "Toujours rejeter",
+  "never.save": "Rejeter et enregistrer la règle",
   "never.reason":
     "Refusé définitivement\u00a0: vous ne pourrez plus faire ce changement.",
   "never.done.body":
-    "Désormais\u00a0: {label}. Vous pouvez le retirer dans Réglages.",
+    "Désormais\u00a0: {name}. Vous pouvez le retirer dans Réglages.",
   "never.ruleFailed": "Rien n’a changé\u00a0: la règle n’a pas été enregistrée",
   "never.ruleFailedHint": "Cette demande vous attend toujours.",
   "never.rejectFailed": "Refusé désormais, mais cette demande reste ouverte",

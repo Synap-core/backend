@@ -33,6 +33,16 @@ import {
  */
 const REINDEX_BATCH_SIZE = 200;
 
+/**
+ * A Typesense 404 (`ObjectNotFound`): the document is not in the index. Any
+ * other failure of a delete is a real miss (finding 31554d20: deletes during
+ * the 1-3 Dec 2026 outage were swallowed as "not found" and left ghosts).
+ */
+export function isTypesenseNotFound(err: unknown): boolean {
+  const e = err as { httpStatus?: unknown; name?: unknown } | null;
+  return e?.httpStatus === 404 || e?.name === "ObjectNotFound";
+}
+
 export class IndexingService {
   private queue: Map<string, IndexingQueueItem[]> = new Map();
 
@@ -44,6 +54,11 @@ export class IndexingService {
     agents: new AgentIndexer(),
     messages: new MessageIndexer(),
   };
+
+  /** The collections this service can index (and so fully reindex). */
+  indexedCollections(): string[] {
+    return Object.keys(this.indexers);
+  }
 
   /**
    * Add item to indexing queue
@@ -182,6 +197,7 @@ export class IndexingService {
 
       case "documents": {
         const docRows = await db.query.documents.findMany({
+          columns: { workingState: false },
           // A staged import item is not indexed — except a Library item, which
           // is (title-only until its light read; see fullReindex below). An
           // entity's, view's or skill's body is not indexed as a document: its
@@ -276,8 +292,10 @@ export class IndexingService {
           .collections(item.collection)
           .documents(item.documentId)
           .delete();
-      } catch {
-        // Document may not exist in Typesense — not an error
+      } catch (err) {
+        // Not in Typesense: nothing to delete. Anything else (a wedged or
+        // down engine) throws, so the caller records the miss.
+        if (!isTypesenseNotFound(err)) throw err;
       }
       return;
     }
@@ -299,8 +317,8 @@ export class IndexingService {
           .collections(item.collection)
           .documents(item.documentId)
           .delete();
-      } catch {
-        // Not found — fine
+      } catch (err) {
+        if (!isTypesenseNotFound(err)) throw err;
       }
       return;
     }
@@ -352,6 +370,7 @@ export class IndexingService {
             break;
           case "documents":
             dbRecords = await db.query.documents.findMany({
+              columns: { workingState: false },
               // A STAGED import item is not indexed until its group is built —
               // except a Library item (`importItem`): kept means findable, by
               // its title before the light read and its read text after.

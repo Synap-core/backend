@@ -24,12 +24,22 @@
  * For a pod admin, a link to the exact cause the pod kept for this failure
  * (`data.failure.errorId` → its server error page): a diagnostic door, the
  * cause itself is never drawn here.
+ *
+ * WHO FIXES IT NOW (decision A1, founder 3 Dec 2026): the pod's handling of
+ * the failure, read through the ONE reader (`failureHandlingView`,
+ * `@synap-core/types/proposals/readings`), heads the card. Sent back to the
+ * AI that asked: its state line and nothing to press (approving again would
+ * only fail again), no repair offered. The person's: "Needs you: …" and ONE
+ * action, drawn here (Try again, Dismiss) or, to connect an account, the
+ * setup hand-over below. An unstamped failure draws as before.
  */
 
 import { addToast, Button } from "@heroui/react";
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert, Undo2 } from "lucide-react";
+import type { FailureHandlingView } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../lib/trpc";
 import { useApproveProposal } from "../../_lib/presence/use-approve";
+import { useProposalDecision } from "./use-proposal-decision";
 import { openIn } from "../../../lib/open-in";
 import { proposalPageT } from "./copy";
 import { SetupHandOver } from "./SetupHandOver";
@@ -210,6 +220,61 @@ export function StoppedGraph({ report }: { report: StoppedGraphReport }) {
   );
 }
 
+/** The pod's handling of the failure: who fixes it, since when, the one action. */
+function HandlingLine({
+  handling,
+  busy,
+  onAct,
+}: {
+  handling: FailureHandlingView;
+  busy: boolean;
+  onAct: (action: "try_again" | "dismiss") => void;
+}) {
+  const action = handling.action;
+  return (
+    <div data-failure-handling={handling.state} className="flex flex-col gap-2">
+      <p className="flex flex-wrap items-baseline gap-x-1.5 text-[13px] font-medium text-foreground/85">
+        <span data-failure-handling-line="">{handling.line}</span>
+        {handling.since && (
+          <span className="text-[12px] font-normal text-foreground/60">
+            <span aria-hidden>· </span>
+            {handling.since}
+          </span>
+        )}
+      </p>
+      {handling.note && (
+        <p className="text-[12px] text-foreground/70">{handling.note}</p>
+      )}
+      {(action === "try_again" || action === "dismiss") &&
+        handling.actionLabel && (
+          <Button
+            size="sm"
+            color={action === "try_again" ? "primary" : "default"}
+            variant={action === "try_again" ? "solid" : "flat"}
+            className="self-start"
+            isDisabled={busy}
+            data-failure-action={action}
+            onPress={() => onAct(action)}
+          >
+            {handling.actionLabel}
+          </Button>
+        )}
+    </div>
+  );
+}
+
+/**
+ * Does the failed card draw the person's verbs itself, so the decision bar
+ * shows none? Yes while someone else fixes it (nothing to press), and when the
+ * person's one action is Try again or Dismiss. Connecting an account keeps
+ * the bar: the setup hand-over and Approve finish it.
+ */
+export function failureOwnsVerbs(
+  handling: FailureHandlingView | null
+): boolean {
+  return handling !== null && handling.action !== "connect";
+}
+
 export function FailedApproval({
   proposalId,
   reason,
@@ -217,6 +282,7 @@ export function FailedApproval({
   onDecided,
   data,
   graph,
+  handling = null,
 }: {
   proposalId: string;
   /** `renderedRevision` of the proposal this page drew: a revise after it refuses the repair. */
@@ -228,14 +294,26 @@ export function FailedApproval({
   data?: unknown;
   /** The pod's review graph, for the items' titles. */
   graph?: unknown;
+  /** Who fixes it now (`failureHandlingView`); null = unstamped, as before. */
+  handling?: FailureHandlingView | null;
 }) {
+  // Sent back to the AI (or retried by the pod): the fix is theirs, so the
+  // card offers no repair and asks the pod for none.
+  const handedOff = handling !== null && handling.action === null;
   const stopped = stoppedGraphReport({ data, graph });
   // The exact cause, kept for the pod's owner and admins (plan 8032a127 D5).
   const role = useConsoleRole();
   const causeHref = failureCauseHref(data, role);
   const utils = trpc.useUtils();
   const t = proposalPageT();
-  const options = trpc.proposals.repairOptions.useQuery({ proposalId });
+  const options = trpc.proposals.repairOptions.useQuery(
+    { proposalId },
+    { enabled: !handedOff }
+  );
+  // The person's one action goes through the review's ONE decision path.
+  const decision = useProposalDecision(proposalId, onDecided, {
+    expectedRevision,
+  });
   const failed = (title: string) => (e: { message: string }) => {
     void utils.proposals.invalidate();
     addToast({
@@ -259,7 +337,7 @@ export function FailedApproval({
       approve.mutate({ proposalId, expectedRevision: result.revision }),
     onError: failed(t("repair.failed")),
   });
-  const busy = repair.isPending || approve.isPending;
+  const busy = repair.isPending || approve.isPending || decision.busy;
 
   // A proposal that needs an input (finding 91a3bfd3) hands it over in
   // its setup rows: repair, reopened as pending, then approved with the
@@ -270,12 +348,51 @@ export function FailedApproval({
       ? repairRows(options.data.fields as RepairOptionsField[])
       : [];
 
+  if (handedOff && handling) {
+    return (
+      <section
+        aria-label={t("repair.label")}
+        data-failed-approval=""
+        className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10"
+      >
+        <div className="flex items-start gap-2">
+          <Undo2
+            aria-hidden
+            className="mt-0.5 h-4 w-4 shrink-0 text-foreground/60"
+          />
+          <HandlingLine handling={handling} busy={busy} onAct={() => {}} />
+        </div>
+        {reason && <p className="text-[12px] text-foreground/70">{reason}</p>}
+        {causeHref && (
+          <a
+            href={causeHref}
+            data-failure-cause=""
+            className="self-start text-[12px] text-foreground/65 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground/60"
+          >
+            {t("repair.cause")}
+          </a>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label={t("repair.label")}
       data-failed-approval=""
       className="flex flex-col gap-3 rounded-lg bg-warning/[0.06] px-4 py-3 ring-1 ring-inset ring-warning/25"
     >
+      {handling && (
+        <HandlingLine
+          handling={handling}
+          busy={busy}
+          onAct={(action) =>
+            action === "try_again"
+              ? approve.mutate({ proposalId, expectedRevision })
+              : decision.reject()
+          }
+        />
+      )}
       <p className="flex items-start gap-2 text-[13px] text-foreground/85">
         <TriangleAlert
           aria-hidden
