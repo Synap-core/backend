@@ -12,7 +12,10 @@
  * document the reader cannot see or a file only the app opens.
  *
  *   fill      full width, the body owns the scroll (page grammar §2, View
- *             template): views, bento, whiteboard
+ *             template): views, bento, whiteboard, and a document drawn by
+ *             Synap's editor (its frame draws the browser's document page,
+ *             which sets its own reading measure and keeps its table of
+ *             contents in sight while the text scrolls)
  *   document  80% of the window from 1024px, at most 72rem, running text at
  *             the prose measure (page grammar §2): documents, HTML pages
  */
@@ -30,6 +33,8 @@ const READER_LAYOUTS: ReadonlyMap<string, ReaderLayout> = new Map<
 export interface ReaderSubject {
   /** The object's content is drawn on this page (a renderer runs it, or its body reads here). */
   drawn: boolean;
+  /** A document drawn by the renderers' document page (Synap's editor): it brings its own page. */
+  page?: boolean;
 }
 
 /** The reader's layout for this object, or null when it keeps the card. */
@@ -38,6 +43,7 @@ export function readerLayout(
   object: ReaderSubject
 ): ReaderLayout | null {
   if (!object.drawn) return null;
+  if (type === "document" && object.page) return "fill";
   return READER_LAYOUTS.get(type) ?? null;
 }
 

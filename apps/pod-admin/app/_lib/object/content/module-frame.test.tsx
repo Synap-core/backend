@@ -106,6 +106,15 @@ describe("ModuleSandbox — the isolation", () => {
     expect(attr(tag!, "src")).toBeNull();
     expect(attr(tag!, "title")).toBe("Board");
   });
+
+  it("a frame inline in a page wears its ring; a frame that IS the page's body (bare) wears none", () => {
+    expect(attr(tag!, "class")).toContain("ring-1");
+    const [bare] = iframes(
+      html(<ModuleSandbox srcDoc="<p>x</p>" title="Document" bare />)
+    );
+    expect(attr(bare!, "class")).not.toContain("ring-1");
+    expect(attr(bare!, "class")).not.toContain("rounded-lg");
+  });
 });
 
 describe("ModuleFrame — what it runs", () => {
