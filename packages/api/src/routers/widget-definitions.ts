@@ -36,10 +36,7 @@ import {
   NamespacedTypeKeyError,
 } from "../services/cells/namespaced-type-key.js";
 import { randomUUID } from "crypto";
-
-/** A row id (canonical UUID text); a cell type key is never shaped like one. */
-const UUID_SHAPE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@synap-core/types/property-render";
 
 /**
  * SECURITY — rejection message for `rendererType: "native"`. DO-NOT-REVIVE-AS-IS.
@@ -335,7 +332,7 @@ export const widgetDefinitionsRouter = router({
           // proposal landed (`landed`, `cellIds`) is its ROW id: a type key is
           // never UUID-shaped, so a UUID here is that id (the Open door of an
           // approved "Define cell" read `null`, "not found").
-          UUID_SHAPE.test(input.typeKey)
+          isUuid(input.typeKey)
             ? or(
                 eq(widgetDefinitions.id, input.typeKey),
                 eq(widgetDefinitions.typeKey, input.typeKey)

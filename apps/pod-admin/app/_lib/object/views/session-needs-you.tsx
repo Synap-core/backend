@@ -18,8 +18,10 @@
  *     reader meets each grade once.
  *   • Proposed changes — the pending proposals filed in this session
  *     (`proposals.list({ sessionId, status: "pending" })`), each a door to its
- *     review at `/proposal/<id>`. Never approved from the row: the review page
- *     is where a twin or a removal is shown before anyone decides.
+ *     review at `/proposal/<id>`. Never approved from a row: the review page
+ *     is where a twin or a removal is shown before anyone decides. The one
+ *     exception is the section's "Approve all N" (founder, 3 Dec 2026), which
+ *     asks to confirm first.
  *
  * Both are OMITTED when nothing waits; a read that failed says so, with a
  * retry, and is never drawn as "nothing waits". A poll that fails after a
