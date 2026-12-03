@@ -51,6 +51,7 @@ import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
 import { CellView, cellTitle } from "./cell-view";
 
 const KEY = "generated:deal-card";
+const VIEW_ID = "5b0c1e9e-2f4a-4c1e-9b7a-2d3c4e5f6a7b";
 const frames = (m: string) => m.match(/<iframe\b[^>]*>/gi) ?? [];
 const draw = () => renderToStaticMarkup(<CellView id={KEY} />);
 
@@ -167,7 +168,7 @@ describe("/open/cell/<key>", () => {
             key: KEY,
             kind: "cell",
             bindings: [
-              { store: "view", id: "v1", name: "Sales board" },
+              { store: "view", id: VIEW_ID, name: "Sales board" },
               { store: "profile", id: "p1", name: "Deal", profileSlug: "deal" },
             ],
           },
@@ -181,7 +182,7 @@ describe("/open/cell/<key>", () => {
     };
     const out = draw();
     expect(out).toContain("Where it is placed");
-    expect(out).toContain('href="/open/view/v1"');
+    expect(out).toContain(`href="/open/view/${VIEW_ID}"`);
     expect(out).toContain("Sales board");
     expect(out).toContain('href="/display/looks/kinds"');
     expect(out).not.toContain("Not this one");

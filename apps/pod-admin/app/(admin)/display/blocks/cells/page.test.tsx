@@ -9,15 +9,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
 
-const h = vi.hoisted(() => ({ modes: undefined as unknown }));
-const answered = (data: unknown) => ({
-  useQuery: () => ({
-    data,
-    isLoading: false,
-    isError: false,
-    refetch: () => {},
+// `vi.mock` factories are hoisted above the file: what they read is hoisted too.
+const { h, answered } = vi.hoisted(() => ({
+  h: { modes: undefined as unknown },
+  answered: (data: unknown) => ({
+    useQuery: () => ({
+      data,
+      isLoading: false,
+      isError: false,
+      refetch: () => {},
+    }),
   }),
-});
+}));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/display/blocks/cells",
