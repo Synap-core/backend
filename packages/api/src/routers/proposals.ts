@@ -94,6 +94,7 @@ import {
   setupRepairInputSchema,
   setupRepairKind,
 } from "../services/proposals/repair-setup.js";
+import { repairProposalMember } from "../services/proposals/repair-member.js";
 import { updatePropertyDef } from "../services/profiles/update-property-def.js";
 import {
   addEnumOptionRefusal,
@@ -2497,6 +2498,21 @@ export const proposalsRouter = router({
          */
         setup: setupRepairInputSchema.optional(),
         /**
+         * MEMBER arm (founder, 3 Dec 2026): the fix for ONE member of a
+         * capture that could not be filed, as `repairOptions.members` offers
+         * it (`services/proposals/repair-member.ts`): make its kind usable in
+         * the request's space, file it where the kind exists, or create the
+         * kind. A person's act only; the card then approves the request with
+         * the revision this answers, which files the rest.
+         */
+        member: z
+          .object({
+            key: z.string().min(1).max(300),
+            fix: z.enum(["share_kind", "file_elsewhere", "create_kind"]),
+            spaceId: z.string().uuid().optional(),
+          })
+          .optional(),
+        /**
          * The `revisionHistory.length` the reader saw (as `approve` takes it).
          * Required: a revise that landed after the card drew refuses the
          * repair (CONFLICT), so nobody repairs, then approves, unseen content.
@@ -2529,6 +2545,29 @@ export const proposalsRouter = router({
         throw new TRPCError({
           code: "FORBIDDEN",
           message: reviewRefusalMessage(reason, "approve"),
+        });
+      }
+      if (input.member) {
+        // The fix is the person's own write (a kind's grant, a revision):
+        // an agent never presses it for them.
+        refuseAgentProposalApprover(ctx);
+        if (!isProposalUndecided(proposal.status)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This proposal was already decided, so there is nothing to repair.",
+          });
+        }
+        assertReviewedRevision(
+          input.expectedRevision,
+          proposal.revisionHistory
+        );
+        return repairProposalMember({
+          proposal,
+          userId,
+          input: input.member,
+          expectedRevision: input.expectedRevision,
+          roster: rosterReadFor(ctx),
         });
       }
       if (input.setup) {

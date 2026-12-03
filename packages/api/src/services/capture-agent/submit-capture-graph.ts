@@ -2131,6 +2131,9 @@ export async function materializeAgentGraphUnderReceipt(
         ),
       {
         source,
+        // A capture applies what it can: a member that cannot be filed is
+        // recorded on the receipt, the rest lands (founder, 3 Dec 2026).
+        applyWhatItCan: true,
         // Homes are per-op via stampScopeAwareHomesOnOps (targetWorkspaceId
         // on workspace-scoped kinds only). Do NOT blanket workspaceScoped —
         // that re-pinned pod identity into the graph home (folder prison).

@@ -33,15 +33,30 @@ export interface StoppedGraphReport {
   total: number;
   /** Ops that landed. */
   filed: number;
-  /** 1 when the op that threw is known, else 0. */
+  /** The members that could not be filed (1 for a run recorded with only its first). */
   couldNot: number;
   notTried: number;
+  /** Ops that wait for a member that could not be filed. */
+  waitingCount: number;
   landed: StoppedItem[];
   failed?: StoppedItem & { reason: string };
+  /**
+   * EVERY member that could not be filed, each with its reason and, for a
+   * missing kind, where the kind exists (a capture applies what it can,
+   * founder 3 Dec 2026: the rest landed, these wait for a fix).
+   */
+  failedItems: FailedItem[];
+  /** Links that wait for one of `failedItems` (`on` = their keys). */
+  waiting: Array<StoppedItem & { on: string[] }>;
   /** The missing kind, when that is why it stopped (for the named sentence). */
   kindMissing?: KindMissingView;
   skipped: Array<StoppedItem & { reason: string }>;
   notRun: StoppedItem[];
+}
+
+export interface FailedItem extends StoppedItem {
+  reason: string;
+  kindMissing?: KindMissingView;
 }
 
 export interface KindMissingView {
@@ -133,30 +148,68 @@ export function stoppedGraphReport(input: {
     return item && reason ? [{ ...item, reason }] : [];
   });
 
-  const km = rec(rec(data?.failure)?.kindMissing);
-  const kind = str(km?.kindName) ?? str(km?.profileSlug);
-  const kindMissing: KindMissingView | undefined =
-    rec(data?.failure)?.errorClass === "kind_missing" && kind
-      ? {
-          kind,
-          ...(str(km?.workspaceName) ? { space: str(km?.workspaceName) } : {}),
-          elsewhere: arr(km?.foundIn)
-            .map((f) => str(rec(f)?.name))
-            .filter((n): n is string => !!n),
-        }
+  const kindMissing =
+    rec(data?.failure)?.errorClass === "kind_missing"
+      ? kindMissingViewOf(rec(data?.failure)?.kindMissing)
       : undefined;
 
-  const couldNot = failed ? 1 : 0;
+  // Every member that could not be filed (`failedOps`), else the one the
+  // run stopped at.
+  const failedItems: FailedItem[] = arr(materialized?.failedOps).flatMap(
+    (f) => {
+      const item = itemOf(f);
+      const reason = str(rec(f)?.reason);
+      if (!item || !reason) return [];
+      const view =
+        rec(f)?.errorClass === "kind_missing"
+          ? kindMissingViewOf(rec(f)?.kindMissing)
+          : undefined;
+      return [{ ...item, reason, ...(view ? { kindMissing: view } : {}) }];
+    }
+  );
+  if (failedItems.length === 0 && failed) {
+    failedItems.push({ ...failed, ...(kindMissing ? { kindMissing } : {}) });
+  }
+  const waiting = arr(materialized?.waiting).flatMap((w) => {
+    const item = itemOf(w);
+    if (!item) return [];
+    const on = arr(rec(w)?.on).filter(
+      (k): k is string => typeof k === "string"
+    );
+    return [{ ...item, on }];
+  });
+
+  const couldNot = failedItems.length;
   return {
     total,
-    filed: Math.max(0, total - couldNot - notRun.length - skipped.length),
+    filed: Math.max(
+      0,
+      total - couldNot - waiting.length - notRun.length - skipped.length
+    ),
     couldNot,
     notTried: notRun.length,
+    waitingCount: waiting.length,
     landed,
     ...(failed ? { failed } : {}),
     ...(kindMissing ? { kindMissing } : {}),
+    failedItems,
+    waiting,
     skipped,
     notRun,
+  };
+}
+
+/** A recorded missing kind, as the page names it. */
+function kindMissingViewOf(v: unknown): KindMissingView | undefined {
+  const km = rec(v);
+  const kind = str(km?.kindName) ?? str(km?.profileSlug);
+  if (!kind) return undefined;
+  return {
+    kind,
+    ...(str(km?.workspaceName) ? { space: str(km?.workspaceName) } : {}),
+    elsewhere: arr(km?.foundIn)
+      .map((f) => str(rec(f)?.name))
+      .filter((n): n is string => !!n),
   };
 }
 
@@ -168,6 +221,9 @@ export function stoppedHeader(report: StoppedGraphReport, t: T): string {
     t("stopped.filed", { filed: report.filed, total: report.total }),
     ...(report.couldNot > 0
       ? [t("stopped.couldNot", { n: report.couldNot })]
+      : []),
+    ...(report.waitingCount > 0
+      ? [t("stopped.waiting", { n: report.waitingCount })]
       : []),
     ...(report.notTried > 0
       ? [t("stopped.notTried", { n: report.notTried })]
