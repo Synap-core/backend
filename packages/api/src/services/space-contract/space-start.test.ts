@@ -246,7 +246,7 @@ describe("start block: prompt safety and size", () => {
     const { body, name } = renderHowWeWorkHere(start);
     expect(name).not.toMatch(/[\n`#]/);
     expect(body.split("\n").filter((l) => l.startsWith("#"))).toEqual([
-      expect.stringMatching(/^## How we work here: Evil/),
+      expect.stringMatching(/^## How we work here: «Evil/),
     ]);
   });
 
