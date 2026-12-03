@@ -23,7 +23,13 @@ import { getRequestGrant } from "@synap/database";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { grantFingerprint } from "../../access/grant-fingerprint.js";
 import { createLogger } from "@synap-core/core";
-import type { ContractScope, SpaceContract } from "./space-contract.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
+import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
+import {
+  SpaceContractNotFound,
+  type ContractScope,
+  type SpaceContract,
+} from "./space-contract.js";
 import {
   readSpaceContract,
   type SpaceContractReader,
@@ -40,12 +46,14 @@ const logger = createLogger({ module: "space-start-read" });
 /** A kept contract is served without a refresh for this long (counts stay near-live). */
 export const CONTRACT_FRESH_MS = 45_000;
 /** After that it is served as it stands, and refreshed behind, until this age. */
-export const CONTRACT_STALE_MS = 10 * 60_000;
+export const CONTRACT_STALE_MS = 300_000;
 const CONTRACT_CACHE_MAX = 200;
 
 interface Hit {
   startedAt: number;
   contract: SpaceContract;
+  /** When the last background refresh of this entry failed (a backoff, not a fact). */
+  failedAt?: number;
 }
 
 const cache = new Map<string, Hit>();
@@ -57,13 +65,22 @@ const keyOf = (
   grant: string,
   scope: ContractScope
 ): string =>
-  `${reader.userId}|${reader.agentUserId ?? ""}|${workspaceId}|${grant}|${scope}`;
+  JSON.stringify([
+    reader.userId,
+    reader.agentUserId ?? "",
+    workspaceId,
+    grant,
+    scope,
+  ]);
 
 /** Test seam: forget every kept contract. */
 export function clearSpaceContractCache(): void {
   cache.clear();
   inflight.clear();
 }
+
+const isNotFound = (e: unknown): boolean =>
+  e instanceof Error && e.name === "SpaceContractNotFound";
 
 export async function readSpaceContractShared(
   reader: SpaceContractReader,
@@ -74,8 +91,16 @@ export async function readSpaceContractShared(
     scope?: ContractScope;
     /** Answer "took too long" after this long; the read goes on and is kept. */
     timeoutMs?: number;
+    /**
+     * The caller already checked that the reader (person and key grant) may read
+     * this space in this request (orient's pin check). Every other caller is
+     * checked again on a kept hit: a hit skips the space read that checks it.
+     */
+    accessChecked?: boolean;
     now?: () => number;
     read?: typeof readSpaceContract;
+    /** Test seam: the spaces the person may read. */
+    visibleSpaces?: (userId: string) => Promise<string[]>;
   } = {}
 ): Promise<SpaceContract> {
   const now = opts.now ?? Date.now;
@@ -111,27 +136,46 @@ export async function readSpaceContractShared(
     ]).finally(() => clearTimeout(timer));
   };
 
+  const evict = () => {
+    cache.delete(key);
+    if (fullKey) cache.delete(fullKey);
+  };
+
   /** ONE read in flight per key; a success is kept, a failure leaves nothing. */
   const refresh = (): Promise<SpaceContract> => {
     // A `fresh` read never joins one already running (it asked for a new one).
     const pending = opts.fresh ? undefined : inflight.get(key);
     if (pending) return pending;
     const startedAt = now();
-    const run = read(reader, workspaceId, { scope }).then((contract) => {
-      if (cache.size >= CONTRACT_CACHE_MAX) {
-        for (const [k, v] of cache)
-          if (now() - v.startedAt > CONTRACT_STALE_MS) cache.delete(k);
+    const run = read(reader, workspaceId, { scope }).then(
+      (contract) => {
         if (cache.size >= CONTRACT_CACHE_MAX) {
-          const oldest = cache.keys().next().value;
-          if (oldest !== undefined) cache.delete(oldest);
+          for (const [k, v] of cache)
+            if (now() - v.startedAt > CONTRACT_STALE_MS) cache.delete(k);
+          if (cache.size >= CONTRACT_CACHE_MAX) {
+            const oldest = cache.keys().next().value;
+            if (oldest !== undefined) cache.delete(oldest);
+          }
         }
+        // An older read that finishes late never replaces a fresher one.
+        const prev = cache.get(key);
+        if (!prev || prev.startedAt <= startedAt) {
+          // Delete then set: a refreshed entry moves to the back of the order.
+          cache.delete(key);
+          cache.set(key, { startedAt, contract });
+        }
+        return contract;
+      },
+      (err: unknown) => {
+        // A space the reader lost is never served again from what was kept.
+        if (isNotFound(err)) evict();
+        else {
+          const kept = cache.get(key);
+          if (kept) kept.failedAt = now();
+        }
+        throw err;
       }
-      // An older read that finishes late never replaces a fresher one.
-      const prev = cache.get(key);
-      if (!prev || prev.startedAt <= startedAt)
-        cache.set(key, { startedAt, contract });
-      return contract;
-    });
+    );
     inflight.set(key, run);
     const done = () => {
       if (inflight.get(key) === run) inflight.delete(key);
@@ -149,20 +193,34 @@ export async function readSpaceContractShared(
           ? wider
           : own
         : (own ?? wider);
-    if (hit) {
+    if (hit && now() - hit.startedAt < CONTRACT_STALE_MS) {
+      // A kept hit skips the space read that checks the person's floor and the
+      // key's grant: check them here, so a person removed from the space (or a
+      // key not naming it) is refused at once, never served what was kept.
+      if (!opts.accessChecked) {
+        const visible = spacesWithinRequestGrant(
+          await (opts.visibleSpaces ?? getUserWorkspaceIds)(reader.userId)
+        );
+        if (!visible.includes(workspaceId)) {
+          evict();
+          throw new SpaceContractNotFound(workspaceId);
+        }
+      }
       const age = now() - hit.startedAt;
       if (age < CONTRACT_FRESH_MS) return hit.contract;
-      if (age < CONTRACT_STALE_MS) {
-        // Served as it stands (its `derivedAt` says how old); ONE refresh runs
-        // behind. A failed refresh keeps this value and is logged, never thrown.
+      // Stale: served as it stands (`derivedAt`/`ageSeconds` say how old); ONE
+      // refresh runs behind, and not again within the fresh window of a failure.
+      if (
+        hit.failedAt === undefined ||
+        now() - hit.failedAt >= CONTRACT_FRESH_MS
+      )
         refresh().catch((err: unknown) =>
           logger.warn(
             { err, workspaceId },
             "space contract refresh failed: the last good read is kept"
           )
         );
-        return hit.contract;
-      }
+      return hit.contract;
     }
   }
   return within(refresh());

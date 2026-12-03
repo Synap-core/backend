@@ -23,6 +23,17 @@ import {
 import { runWithGrant } from "@synap/database";
 import { fitReply } from "../../routers/mcp/handlers/fit-reply.js";
 
+const member = vi.hoisted(() => ({ spaces: [] as string[], calls: 0 }));
+vi.mock("../../utils/workspace-membership.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../utils/workspace-membership.js")
+  >()),
+  getUserWorkspaceIds: async () => {
+    member.calls++;
+    return member.spaces;
+  },
+}));
+
 const WS = "11111111-1111-4111-8111-111111111111";
 const NOW = new Date("2026-12-02T10:00:00.000Z");
 
@@ -505,7 +516,11 @@ describe("start block: identifiers verbatim, prose quoted as data, worst case ca
 });
 
 describe("the contract is read once and shared", () => {
-  beforeEach(() => clearSpaceContractCache());
+  beforeEach(() => {
+    clearSpaceContractCache();
+    member.spaces = [WS];
+    member.calls = 0;
+  });
   const reader = { userId: "u1" };
   const fake = (calls: { n: number }) =>
     (async (): Promise<SpaceContract> => {
@@ -654,6 +669,95 @@ describe("the contract is read once and shared", () => {
     await expect(
       readSpaceContractShared(reader, WS, { read: read as never, now: () => t })
     ).resolves.toBe(good);
+  });
+
+  it("a person removed from the space after a hit is refused at once, and the entry is evicted", async () => {
+    const calls = { n: 0 };
+    const read = fake(calls);
+    await readSpaceContractShared(reader, WS, { read });
+    expect(await readHowWeWorkHere(reader, WS, { read })).not.toBeNull();
+    expect(calls.n).toBe(1);
+    member.spaces = [];
+    // The skills door's reader answers null (as for a space it cannot see).
+    expect(await readHowWeWorkHere(reader, WS, { read })).toBeNull();
+    await expect(readSpaceContractShared(reader, WS, { read })).rejects.toThrow(
+      /No space .* that you can see/
+    );
+    // Even if access returns, nothing kept from before is served: a new read.
+    member.spaces = [WS];
+    await readSpaceContractShared(reader, WS, { read });
+    expect(calls.n).toBe(2);
+  });
+
+  it("a caller that already checked access (orient's pin) skips the membership query", async () => {
+    const calls = { n: 0 };
+    const read = fake(calls);
+    await readSpaceContractShared(reader, WS, { read, accessChecked: true });
+    await readSpaceContractShared(reader, WS, { read, accessChecked: true });
+    expect(member.calls).toBe(0);
+    await readSpaceContractShared(reader, WS, { read });
+    expect(member.calls).toBe(1);
+  });
+
+  it("a refresh that finds the space gone evicts the kept entry", async () => {
+    const good = await contractOf();
+    const gone = Object.assign(new Error("No space"), {
+      name: "SpaceContractNotFound",
+    });
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(good)
+      .mockRejectedValueOnce(gone)
+      .mockResolvedValue(good);
+    let t = 1_000;
+    await readSpaceContractShared(reader, WS, {
+      read: read as never,
+      now: () => t,
+    });
+    t += CONTRACT_FRESH_MS + 1;
+    await readSpaceContractShared(reader, WS, {
+      read: read as never,
+      now: () => t,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    // The entry is gone: this is a cold read, not the old value.
+    await readSpaceContractShared(reader, WS, {
+      read: read as never,
+      now: () => t,
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("a failing refresh is not retried within the fresh window of the failure", async () => {
+    const good = await contractOf();
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(good)
+      .mockRejectedValue(new Error("db slow"));
+    let t = 1_000;
+    const go = () =>
+      readSpaceContractShared(reader, WS, {
+        read: read as never,
+        now: () => t,
+      });
+    await go();
+    t += CONTRACT_FRESH_MS + 1;
+    await go(); // stale: one refresh starts and fails
+    await new Promise((r) => setTimeout(r, 0));
+    t += 1_000;
+    await go();
+    await go();
+    expect(read).toHaveBeenCalledTimes(2);
+    t += CONTRACT_FRESH_MS;
+    await go(); // a window later: one more try
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("the start block carries ageSeconds from derivedAt", async () => {
+    const c = await contractOf();
+    const at = Date.parse(c.derivedAt);
+    expect(buildSpaceStart(c, at + 90_000).ageSeconds).toBe(90);
+    expect(buildSpaceStart(c, at - 5_000).ageSeconds).toBe(0);
   });
 
   it("a start-scope entry is never served to a full reader; a full one serves a start reader", async () => {

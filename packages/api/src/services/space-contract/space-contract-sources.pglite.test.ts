@@ -737,3 +737,39 @@ describe("MCP synap_list_workspaces under a key's grant", () => {
     expect((await list(projectOnlyGrant)).workspaces).toEqual([]);
   });
 });
+
+describe("a kept contract never outlives the reader's access or hides a fix", () => {
+  it("the skills door's reader refuses a person removed from the space after a hit", async () => {
+    clearSpaceContractCache();
+    const CAROL = "user-carol";
+    await q(
+      `insert into users (id, name, email, user_type) values ($1,'Carol',$2,'human')`,
+      [CAROL, `${CAROL}@x.io`]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, joined_at) values (gen_random_uuid(),$1,$2,'editor',now())`,
+      [WS, CAROL]
+    );
+    const carol = { userId: CAROL };
+    expect(await readHowWeWorkHere(carol, WS)).not.toBeNull();
+    expect(await readHowWeWorkHere(carol, WS)).not.toBeNull(); // a kept hit
+    await q(`delete from workspace_members where user_id = $1`, [CAROL]);
+    expect(await readHowWeWorkHere(carol, WS)).toBeNull();
+  });
+
+  it("a health check reads the contract fresh: a fix is seen at once", async () => {
+    clearSpaceContractCache();
+    const { spaceHealthSources } = await import("./space-health-sources.js");
+    const first = await spaceHealthSources(reader, WS).contract();
+    await q(`update workspaces set name = 'Builder renamed' where id = $1`, [
+      WS,
+    ]);
+    try {
+      const second = await spaceHealthSources(reader, WS).contract();
+      expect(first.name).toBe("Builder");
+      expect(second.name).toBe("Builder renamed");
+    } finally {
+      await q(`update workspaces set name = 'Builder' where id = $1`, [WS]);
+    }
+  });
+});

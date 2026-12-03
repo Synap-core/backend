@@ -1199,31 +1199,29 @@ export async function discover(
   const pinnedRow = workspaceId
     ? wsRaw.find((w) => w.id === workspaceId)
     : undefined;
-  // ONE contract read (shared and briefly kept: `space-start-read.ts`) feeds
-  // both `start` and, on a full orient, `contract`. A failure is named on both.
-  const contractRead =
+  // TWO reads of the shared, kept contract (`space-start-read.ts`): the START
+  // scope feeds `start` (the main kind's flow only, warm on almost every call),
+  // and on a full orient the FULL scope feeds `contract`, apart: a slow full
+  // read never takes `start` down with it. Each failure is named on its own
+  // part. The pin was checked above (person's floor and key grant), so the
+  // reads skip their own access re-check.
+  const contractReader = {
+    userId,
+    agentUserId: params.agentUserId ?? null,
+    isHubProtocol: true,
+  };
+  const readContractPart = (scope: "start" | "full") =>
     workspaceId && want("workspaces")
-      ? readSpaceContractShared(
-          {
-            userId,
-            agentUserId: params.agentUserId ?? null,
-            isHubProtocol: true,
-          },
-          workspaceId,
-          // A full orient reads the definitions again; light reuses a recent read.
-          // A full orient reads the whole contract; the start block alone reads
-          // only what it renders (the main kind's flow), warm when it can.
-          {
-            fresh: detail === "full",
-            scope: detail === "full" ? "full" : "start",
-            timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS,
-          }
-        ).then(
+      ? readSpaceContractShared(contractReader, workspaceId, {
+          scope,
+          accessChecked: true,
+          timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS,
+        }).then(
           (c) => ({ ok: true as const, c }),
           (err: unknown) => {
             // Named, never swallowed: a wrong read must not look like "no contract".
             logger.warn(
-              { err, workspaceId },
+              { err, workspaceId, scope },
               "orient: space contract NOT derived: unavailable"
             );
             return {
@@ -1233,7 +1231,10 @@ export async function discover(
           }
         )
       : Promise.resolve(undefined);
-  const [who, startHere, brief, contractOut] = await Promise.all([
+  const contractRead = readContractPart("start");
+  const fullContractRead =
+    detail === "full" ? readContractPart("full") : Promise.resolve(undefined);
+  const [who, startHere, brief, contractOut, fullOut] = await Promise.all([
     whoRead,
     startHereRead,
     workspaceId
@@ -1247,16 +1248,17 @@ export async function discover(
         })
       : Promise.resolve(undefined),
     contractRead,
+    fullContractRead,
   ]);
   const unavailableMark = (error: string) => ({
     status: "unavailable" as const,
     error,
   });
   const contract =
-    contractOut && detail === "full"
-      ? contractOut.ok
-        ? contractOut.c
-        : unavailableMark(contractOut.error)
+    fullOut && detail === "full"
+      ? fullOut.ok
+        ? fullOut.c
+        : unavailableMark(fullOut.error)
       : undefined;
   let start: SpaceStart | ReturnType<typeof unavailableMark> | undefined;
   if (contractOut) {

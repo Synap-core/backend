@@ -610,7 +610,9 @@ describe("space contract: the start scope reads only what the start block render
     expect(light.automations.status).toBe("unavailable");
     expect(light.totals.kinds).toEqual({ total: 2, shown: 1 });
     // THE guard: the start block is the same from either scope.
-    expect(buildSpaceStart(light)).toEqual(buildSpaceStart(full));
+    expect(buildSpaceStart(light, NOW.getTime())).toEqual(
+      buildSpaceStart(full, NOW.getTime())
+    );
   });
 
   it("a space with outputs but no main kind reads no flow and says 'no main', not 'no output kind'", async () => {
@@ -632,6 +634,8 @@ describe("space contract: the start scope reads only what the start block render
     flowReads.length = 0;
     const light = await read("start");
     expect(flowReads).toEqual([]);
-    expect(buildSpaceStart(light)).toEqual(buildSpaceStart(full));
+    expect(buildSpaceStart(light, NOW.getTime())).toEqual(
+      buildSpaceStart(full, NOW.getTime())
+    );
   });
 });
