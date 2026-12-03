@@ -296,9 +296,13 @@ describe("synap_find: a request reaches the space that declares it (DRAFT reques
       expect(m.intent).toBeUndefined();
     }
     // The same space DOES take a request with two of its words.
-    const ok = await find({ intent: "I want to add a new client" });
+    const ok = await find({ intent: "Please add a client for the launch" });
     expect(ok.spaces.matches[0].workspaceId).toBe(idOf("CRM"));
     expect(ok.spaces.matches[0].intent.match).toBe("phrase");
+    // Two of its words in another order are a words match.
+    const order = await find({ intent: "the client I want to add" });
+    expect(order.spaces.matches[0].workspaceId).toBe(idOf("CRM"));
+    expect(order.spaces.matches[0].intent.match).toBe("words");
   });
 
   it("a row that ranked on a declared request only shows the words as written and its own coverage", async () => {
