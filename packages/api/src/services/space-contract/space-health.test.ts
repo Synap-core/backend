@@ -63,6 +63,7 @@ function contract(over: Partial<SpaceContract> = {}): SpaceContract {
       playbookVersions: none,
     },
     purpose: { status: "missing", reason: "x" },
+    intents: { status: "missing", reason: "x" },
     objects: {
       status: "derived",
       from: [],
