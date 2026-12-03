@@ -341,7 +341,21 @@ export async function applyRequestsWaitingOnConnection(args: {
         status: proposals.status,
         proposalType: proposals.proposalType,
         targetType: proposals.targetType,
-        data: proposals.data,
+        // Only the keys read here (the failure's class, service and id, the
+        // failed members' classes and services, the kept approval, a run's
+        // verb), never the whole payload (`read-patterns`, backend#1345).
+        data: drizzleSql<Record<string, unknown>>`jsonb_build_object(
+          'failure', jsonb_build_object(
+            'errorClass', ${proposals.data} -> 'failure' -> 'errorClass',
+            'providerRef', ${proposals.data} -> 'failure' -> 'providerRef',
+            'errorId', ${proposals.data} -> 'failure' -> 'errorId'
+          ),
+          'materialized', jsonb_build_object(
+            'failedOps', ${proposals.data} -> 'materialized' -> 'failedOps'
+          ),
+          'autoApply', ${proposals.data} -> 'autoApply',
+          'verbId', ${proposals.data} -> 'verbId'
+        )`,
         revisionHistory: proposals.revisionHistory,
         reviewedBy: proposals.reviewedBy,
       })

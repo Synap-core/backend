@@ -60034,7 +60034,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
-					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | "PARTIAL_APPLY" | PresenceRefusalCode;
 					refusals?: ProposalExecutorResult["refusals"];
 					relationsFailed?: ProposalExecutorResult["relationsFailed"];
 					success: boolean;
@@ -60107,7 +60107,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
-					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | "PARTIAL_APPLY" | PresenceRefusalCode;
 					refusals?: ProposalExecutorResult["refusals"];
 					relationsFailed?: ProposalExecutorResult["relationsFailed"];
 					success: boolean;

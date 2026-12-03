@@ -350,7 +350,7 @@ describe("approve — an acting page-only proposal needs the revision its page r
 });
 
 describe("batchApprove — a capture that applied part of itself", () => {
-  it("passes `partial` through on its item, never as a server error", async () => {
+  it("passes `partial` through on its item, with its own code, never as a server error", async () => {
     const partial = {
       total: 5,
       filed: 4,
@@ -369,7 +369,15 @@ describe("batchApprove — a capture that applied part of itself", () => {
       partial,
     })) as never);
     const res = results(await caller.batchApprove({ proposalIds: [ORDINARY] }));
-    expect(res).toEqual([{ proposalId: ORDINARY, success: false, partial }]);
+    expect(res).toEqual([
+      {
+        proposalId: ORDINARY,
+        success: false,
+        errorCode: "PRECONDITION_FAILED",
+        reasonCode: "PARTIAL_APPLY",
+        partial,
+      },
+    ]);
     // CONTROL: a falsy success that says nothing is still the honest fallback.
     h.apply.mockImplementationOnce((async () => ({ success: false })) as never);
     expect(
