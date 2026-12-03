@@ -19,15 +19,20 @@ vi.mock("../outbound-webhook-subscribers.js", async (importOriginal) => ({
   >()),
   hasOutboundWebhookSubscriber: () => subscriber(),
 }));
-// TOTAL mock (see side-effects.sync-origin.test.ts).
-vi.mock("@synap-core/core", () => ({
+// The real core (no wholesale mock: scripts/ci/database-mock-wholesale
+// tripwire). It validates its config at import, which needs a database URL;
+// nothing here connects.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://u:p@127.0.0.1:1/none";
+});
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
     debug: vi.fn(),
   }),
-  config: { server: { vectorSearchEnabled: true } },
 }));
 
 const { emitSideEffects } = await import("../side-effects.js");
