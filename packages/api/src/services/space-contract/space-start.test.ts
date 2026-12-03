@@ -680,13 +680,15 @@ describe("the contract is read once and shared", () => {
     member.spaces = [];
     // The skills door's reader answers null (as for a space it cannot see).
     expect(await readHowWeWorkHere(reader, WS, { read })).toBeNull();
-    await expect(readSpaceContractShared(reader, WS, { read })).rejects.toThrow(
-      /No space .* that you can see/
-    );
-    // Even if access returns, nothing kept from before is served: a new read.
+    // Nothing kept from before is served once access returns: a new read.
     member.spaces = [WS];
     await readSpaceContractShared(reader, WS, { read });
     expect(calls.n).toBe(2);
+    // And a plain reader is refused (not answered null) on a hit as well.
+    member.spaces = [];
+    await expect(readSpaceContractShared(reader, WS, { read })).rejects.toThrow(
+      /No space .* that you can see/
+    );
   });
 
   it("a caller that already checked access (orient's pin) skips the membership query", async () => {

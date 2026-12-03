@@ -145,7 +145,11 @@ describe("orient: the space contract", () => {
   it("is present on a full orient pinned to a space, and was read for that reader and space", async () => {
     const out = await run("full", "ws-a");
     expect(out.contract).toMatchObject({ workspaceId: "ws-a" });
-    expect(contractRead.calls).toEqual([{ userId: "u1", workspaceId: "ws-a" }]);
+    // Two reads: the start scope (for `start`) and the full scope (for `contract`).
+    expect(contractRead.calls).toEqual([
+      { userId: "u1", workspaceId: "ws-a" },
+      { userId: "u1", workspaceId: "ws-a" },
+    ]);
   });
 
   it("is absent on a light pinned orient (its `start` block carries the read), a full unpinned one and a light unpinned one; an unpinned one never reads it", async () => {
