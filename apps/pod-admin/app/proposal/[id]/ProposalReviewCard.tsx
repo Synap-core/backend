@@ -198,6 +198,9 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { SessionUpdateView } from "./SessionUpdateView";
+import { ProposedSession } from "./ProposedSession";
+import { ProposedStages } from "./ProposedStages";
+import { updatedSessionId } from "./session-layer-model";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
@@ -1291,17 +1294,40 @@ export function ProposalReviewBody({
      plain fields below it. */
   const sessionUpdate =
     reading.body.kind === "sessionUpdate" ? reading.body.update : null;
+  /* Pending, the update is drawn ON the session (wave 7 slice 3): read as
+     it is now, by the viewer. Decided, the session already holds it. */
+  const sessionLayerId =
+    sessionUpdate && status === "pending"
+      ? updatedSessionId({
+          targetType: p.targetType ? String(p.targetType) : null,
+          targetId: p.targetId ?? null,
+          payload,
+        })
+      : null;
+  /* A pending process update that rewrites its steps: drawn on the steps
+     (wave 7 slice 3); its other fields stay the record's. */
+  const stagesAfter =
+    p.targetType === "playbook" &&
+    action === "update" &&
+    status === "pending" &&
+    p.targetId &&
+    Array.isArray((payload as { stages?: unknown } | null)?.stages)
+      ? (payload as { stages: unknown[] }).stages
+      : null;
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
         // An upload alone is still something to see.
         .map((r) =>
-          sessionUpdate
+          sessionUpdate || stagesAfter
             ? {
                 ...r,
-                fields: r.fields.filter(
-                  (f) => !SESSION_UPDATE_KEYS.has(f.key.split(".")[0] ?? "")
-                ),
+                fields: r.fields.filter((f) => {
+                  const head = f.key.split(".")[0] ?? "";
+                  return sessionUpdate
+                    ? !SESSION_UPDATE_KEYS.has(head)
+                    : head !== "stages";
+                }),
               }
             : r
         )
@@ -1794,6 +1820,7 @@ export function ProposalReviewBody({
           live={live}
           hasChange={
             !!sessionUpdate ||
+            !!stagesAfter ||
             !!appConnect ||
             !!deferredWrites ||
             !!docChanges ||
@@ -1803,7 +1830,16 @@ export function ProposalReviewBody({
             records.length > 0
           }
         >
-          {sessionUpdate && <SessionUpdateView view={sessionUpdate} />}
+          {sessionUpdate &&
+            (sessionLayerId ? (
+              <ProposedSession
+                sessionId={sessionLayerId}
+                view={sessionUpdate}
+                frame={frame}
+              />
+            ) : (
+              <SessionUpdateView view={sessionUpdate} />
+            ))}
           {appConnect ? (
             <Section label={pt("review.asksFor")}>
               {/* The ONE access sentence: what approving lets it do, as its
@@ -1984,6 +2020,13 @@ export function ProposalReviewBody({
               </div>
             )
           ) : null}
+          {stagesAfter && p.targetId && (
+            <ProposedStages
+              playbookId={p.targetId}
+              after={stagesAfter}
+              frame={frame}
+            />
+          )}
         </LiveOrChange>
         {turnsOn && turnsOn.unreadSkills > 0 && (
           <p className="text-[13px] text-foreground/80">
