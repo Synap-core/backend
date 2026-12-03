@@ -47,6 +47,19 @@ export const en = {
   "toolRun.no": "No",
   "toolRun.returned": "What it returned",
   "toolRun.returnedNote": "The run finished. This is what it handed back.",
+  // An action on the outside world drawn as a flow (`OutboundFlow.tsx`): who
+  // sends, where it lands, what comes back. Its sentence and labels come from
+  // the shared reading (`@synap-core/types/proposals/readings`).
+  "outbound.from.pod": "Your Synap",
+  "outbound.from.person": "A person",
+  "outbound.as": "as {account}",
+  "outbound.yourConnection": "through your connection",
+  "outbound.unsendable": "Can’t be unsent once approved.",
+  "outbound.irreversible": "Can’t be taken back once approved.",
+  "outbound.got.sent": "Sent",
+  "outbound.got.held": "Held",
+  "outbound.got.done": "Done",
+  "outbound.openConversation": "Open the conversation",
   "read.notFound.title": "This request couldn’t be found",
   "read.notFound": "It may have been withdrawn, or the link is out of date.",
   "read.forbidden.title": "You don’t have access to this request",
@@ -268,6 +281,16 @@ export const fr: Catalog<typeof en> = {
   "toolRun.returned": "Ce qu’il a renvoyé",
   "toolRun.returnedNote":
     "L’exécution est terminée. Voici ce qu’elle a renvoyé.",
+  "outbound.from.pod": "Votre Synap",
+  "outbound.from.person": "Une personne",
+  "outbound.as": "en tant que {account}",
+  "outbound.yourConnection": "via votre connexion",
+  "outbound.unsendable": "Ne peut plus être annulé une fois approuvé.",
+  "outbound.irreversible": "Irréversible une fois approuvé.",
+  "outbound.got.sent": "Envoyé",
+  "outbound.got.held": "Retenu",
+  "outbound.got.done": "Terminé",
+  "outbound.openConversation": "Ouvrir la conversation",
   "read.notFound.title": "Cette demande est introuvable",
   "read.notFound":
     "Elle a peut-être été retirée, ou le lien n’est plus à jour.",

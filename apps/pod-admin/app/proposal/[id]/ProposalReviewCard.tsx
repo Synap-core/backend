@@ -212,6 +212,7 @@ import {
 } from "./use-proposal-decision";
 import { useRecordDefinitions } from "./use-record-definitions";
 import { RunResult, ToolRunArguments } from "./ToolRunArguments";
+import { OutboundFlowView } from "./OutboundFlow";
 import { changedDrafts, toolRunArguments } from "./tool-run-model";
 import {
   reviewToolRun,
@@ -1154,8 +1155,10 @@ export function ProposalReviewBody({
   const move = reading.body.kind === "statusMove" ? reading.body.move : null;
   // An agent's ask to add a duty: the duty it creates, from the reading.
   const dutyAsk = reading.body.kind === "duty" ? reading.body.duty : null;
+  // An action on the outside world: drawn as a flow, from the reading.
+  const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   const drafted: ProposedRecord[] =
-    appConnect || docChanges || deferredWrites || toolRun || move
+    appConnect || docChanges || deferredWrites || toolRun || move || outbound
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1691,6 +1694,7 @@ export function ProposalReviewBody({
             !!docChanges ||
             !!move ||
             !!toolRun ||
+            !!outbound ||
             records.length > 0
           }
         >
@@ -1757,6 +1761,7 @@ export function ProposalReviewBody({
             <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
           ) : toolRun ? (
             <>
+              {outbound && <OutboundFlowView flow={outbound} />}
               <ToolRunArguments
                 run={toolRun}
                 drafts={toolDrafts}
@@ -1784,6 +1789,11 @@ export function ProposalReviewBody({
               {/* Once it ran: what it handed back (report 48dbf93b). */}
               {!actionable && <RunResult data={p.data} />}
             </>
+          ) : outbound ? (
+            <OutboundFlowView
+              flow={outbound}
+              requester={p.authorName ? String(p.authorName) : null}
+            />
           ) : records.length > 0 ? (
             inFrame(
               <div className="flex flex-col gap-3">
