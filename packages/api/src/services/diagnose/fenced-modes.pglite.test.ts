@@ -486,7 +486,7 @@ describe("a fenced feed carries only the fields the grant bounds", () => {
   it("no project, subject, room, replay or where; the unfenced feed keeps them", async () => {
     const fenced = (await run(grantOf(READS, WS), {
       flowType: "playbook",
-    })) as {
+    })) as unknown as {
       runs: Array<Record<string, unknown>>;
     };
     expect(fenced.runs).toHaveLength(1);
@@ -514,7 +514,7 @@ describe("a fenced feed carries only the fields the grant bounds", () => {
         "workspaceId",
       ].sort()
     );
-    const open = (await run(null, { flowType: "playbook" })) as {
+    const open = (await run(null, { flowType: "playbook" })) as unknown as {
       mode: string;
       runs: Array<Record<string, unknown>>;
     };
