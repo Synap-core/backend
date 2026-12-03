@@ -31,10 +31,29 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+vi.mock("./grant-read.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, grantReadPredicate: () => undefined };
+});
+
 import { documents, entities } from "@synap/database/schema";
 import { eq } from "drizzle-orm";
-import { AccessContext, scopedDb } from "./index.js";
+import { AccessContext, scopedDb, registerVisibility } from "./index.js";
 import { withDefaultColumns } from "./scoped-db.js";
+
+// The real `documents` registration builds its predicate on the database
+// (exposure and grant subqueries), which this test does not have. Register the
+// SAME table with a plain owner rule and the mocked query: what is pinned is
+// the options the door hands the relational query, not the visibility rule.
+registerVisibility({
+  table: documents,
+  query: () => ({ findFirst: findFirstSpy, findMany: findManySpy }),
+  rule: {
+    kind: "workspaceOwned",
+    workspaceColumn: documents.workspaceId,
+    userColumn: documents.userId,
+  },
+});
 
 const op = AccessContext.operator({ userId: "u1" });
 
