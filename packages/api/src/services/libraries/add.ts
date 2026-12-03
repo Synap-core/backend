@@ -1,49 +1,29 @@
 /**
- * `library.add` — the ONE door that adds an item to a library (Libraries
- * design b6ad886c, L2 of the library-recording wave). Its verb is a WRITE
- * (not in READ_ONLY_BUILTIN_VERBS): the capability door governs it like any
- * write, so a person's own key runs at once and an agent's call becomes one
- * proposal. This module runs AFTER that gate and never asks it again: a
- * computer library's write recipe is queued here (`queueRecipeRun`, the
- * door `computer.run_recipe`'s handler queues through), never through
- * `executeCapability` for `computer.run_recipe`, which would gate the same
- * add a second time and file a second proposal after the first approval.
+ * `library.add`: the ONE door that adds an item to a library (Libraries design
+ * b6ad886c, L2 of the library-recording wave). The verb, its governance and
+ * its arguments are described where it is declared (`ensure-synap-core.ts`);
+ * this module is what runs AFTER the capability gate, and it never asks that
+ * gate again (no `computer.run_recipe` call: the same add would be gated, and
+ * proposed, twice).
  *
- *   - COMPUTER storage: the library's engine (a capability installed on the
- *     computer its `location` names) adds a file that is already on that
- *     computer, under `<location>/_incoming/`. Its recipe is the role's
- *     `addVerb`, else `library-add`; the plan must show it declares itself a
- *     write (`recipeEffect`), anything else is refused with why. The recipe
- *     receives `{location, path, meta}`: `path` relative to `_incoming/` (no
- *     `..`, no absolute path, no backslash), `meta` a JSON object as a string.
- *     The door waits up to 10 s; past that it answers `added: false` with the
- *     `hostJobId` that `library.add_status` reads.
- *   - POD storage: an existing entity the caller can read becomes an item of
- *     the library (`part_of`), through the governed relation door as the
- *     person (the outer gate already decided the add). No file bytes here:
- *     a file reaches the pod through `store_file` first.
- *   - PROVIDER storage: not added (`added: false` and why).
+ * The write floor: the caller must be able to EDIT the library's `library`
+ * facet (`canWriteFacet`: its author, an editor+ of its space, a pod admin for
+ * a pod-wide one), checked before anything is queued or linked, at filing too
+ * (`libraryAddRefusal`), and again when the job closes, before the count.
  *
- * What the engine printed: one JSON object, `{row: {key, title, kind, values,
- * location: {path}}, itemCount?, added?}` or the row itself; `{error}` on
- * failure; `added: false` when it added nothing. A done job that sent back no
- * answer (a runner that predates write answers) is `added: false`, never a
- * success. A computer row's location is its PATH only, never a URL
- * (`rowsFromEngine`).
+ * What it guarantees about the recipe: the one queued is the one this run's
+ * plan checked as a write on that computer (`expectRecipe`). An approval
+ * approves the call (library, path, meta), not a recipe version: a recipe
+ * updated between filing and approval is planned and checked again then.
  *
- * COUNT: when an add's job closes done, `recordLibraryAdd` (called by the
- * finish, `host-jobs.ts`, which closes a job once under its lease) sets the
- * library's `itemCount` to the count the engine printed, else the declared
- * count + 1, and `indexedAt` to now. Reading the answer twice never counts it
- * twice: no read writes.
- *
- * An empty answer and a failed add are different facts: an add that did not
- * happen is `added: false` with its reason, a caller mistake is `{ok: false,
- * error}` (the verb throws it as a refusal), never a silent success.
+ * Path containment: `incomingPathProblem` refuses what could name a file
+ * outside `_incoming/` by its spelling; a symlink inside it pointing out is
+ * the engine's to refuse when it resolves the path (screenlib does).
  */
 import {
   and,
   db,
+  drizzleSql,
   entities,
   entityFacets,
   eq,
@@ -58,6 +38,7 @@ import {
 import type { HostJobRow } from "@synap/database/schema";
 import type { readHostVerbAnswer } from "../host-jobs/hosted-verbs.js";
 import { createLogger } from "@synap-core/core";
+import { canWriteFacet } from "../../utils/facet-write-gate.js";
 import {
   libraryItemWhere,
   readableItemWhere,
@@ -91,6 +72,31 @@ export interface AddedLibrary {
   indexedAt: string | null;
 }
 
+/**
+ * Why an add did not happen. The plan's own codes (`planRecipeRun`:
+ * NOT_INSTALLED, UNKNOWN_RECIPE, BAD_PARAMS, …) pass through; the verb maps
+ * every code to its retry class.
+ */
+export type AddRefusalCode =
+  | "INVALID"
+  | "NO_LIBRARY"
+  | "NO_ITEM"
+  | "NOT_EDITABLE"
+  | "PROVIDER_LIBRARY"
+  | "NO_ENGINE"
+  | "BAD_LOCATION"
+  | "NOT_A_WRITE"
+  | "RECIPE_FAILED"
+  | "ENGINE_REFUSED"
+  | "NO_ANSWER"
+  | (string & {});
+
+export interface AddRefusal {
+  ok: false;
+  code: AddRefusalCode;
+  error: string;
+}
+
 export type AddToLibraryResult =
   | {
       ok: true;
@@ -106,14 +112,18 @@ export type AddToLibraryResult =
       timing?: { pickupMs: number | null; runMs: number | null };
     }
   | {
+      /**
+       * Not added, and not a failure: still running (`hostJobId`, read it
+       * with `library.add_status`), the engine already holds it, or the link
+       * waits for the person's review.
+       */
       ok: true;
       added: false;
       library: AddedLibrary;
       reason: string;
-      /** Still running when the wait ended: `library.add_status` reads it. */
       hostJobId?: string;
     }
-  | { ok: false; error: string };
+  | AddRefusal;
 
 export interface AddToLibraryInput {
   userId: string;
@@ -132,6 +142,12 @@ export interface AddToLibraryInput {
   itemId?: string;
 }
 
+const refuse = (code: AddRefusalCode, error: string): AddRefusal => ({
+  ok: false,
+  code,
+  error,
+});
+
 function libraryOf(lib: LibraryRow): AddedLibrary {
   return {
     id: lib.id,
@@ -143,41 +159,52 @@ function libraryOf(lib: LibraryRow): AddedLibrary {
 }
 
 /**
- * Why `path` cannot name a file under `_incoming/`, or null. Relative, forward
- * slashes, no `..` segment, no home or drive prefix: the engine joins it to
- * `<location>/_incoming/` and must never be led out of it.
+ * Why `path` cannot name a file under `_incoming/` by its spelling, or null:
+ * relative, forward slashes, no `..` segment, no home or drive prefix, no
+ * leading `-` (an engine's command line would read it as an option), no
+ * control character.
  */
 export function incomingPathProblem(path: string): string | null {
   if (path.trim() === "") return "path is empty";
-  if (path.includes("\0")) return "path holds a NUL character";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(path))
+    return "path holds a control character";
   if (path.includes("\\"))
     return "path uses a backslash: write it with forward slashes";
   if (path.startsWith("/") || /^[A-Za-z]:/.test(path))
     return `path must be relative to ${LIBRARY_INCOMING_DIR}/, not absolute`;
   if (path.startsWith("~")) return "path must not start with ~";
+  if (path.startsWith("-")) return "path must not start with -";
   if (path.split("/").some((seg) => seg === ".."))
     return `path must not leave ${LIBRARY_INCOMING_DIR}/ (no .. segment)`;
   return null;
 }
 
-/** What the engine printed for an add, read leniently: added (its row and count), or why not. */
+/** What the engine printed for an add: added (its row and count), not added (why), or refused. */
 export function readEngineAdd(
   output: unknown
 ):
   | { added: true; row: unknown; itemCount: number | null }
-  | { added: false; reason: string } {
+  | { added: false; reason: string }
+  | { refused: AddRefusal } {
   if (!output || typeof output !== "object" || Array.isArray(output)) {
     return {
-      added: false,
-      reason:
+      refused: refuse(
+        "NO_ANSWER",
         typeof output === "string"
           ? `Its engine printed no JSON answer: ${output.slice(0, 200)}`
-          : "The computer sent back no answer: its runner predates write answers (update synap-cli there). Nothing is counted as added.",
+          : "The computer sent back no answer: its runner predates write answers (update synap-cli there). Nothing is counted as added."
+      ),
     };
   }
   const o = output as Record<string, unknown>;
   if (typeof o.error === "string" && o.error.trim() !== "")
-    return { added: false, reason: `Its engine refused: ${o.error.trim()}` };
+    return {
+      refused: refuse(
+        "ENGINE_REFUSED",
+        `Its engine refused: ${o.error.trim()}`
+      ),
+    };
   // The engine says it added nothing (screenlib prints `added: false`, e.g.
   // a file it already holds): not an add, and nothing is counted.
   if (o.added === false)
@@ -208,9 +235,7 @@ export type AddPlanCheck = (req: {
   recipe: string;
   computer: string;
   values: Record<string, unknown>;
-}) => Promise<
-  { ok: true; fingerprint: string } | { ok: false; reason: string }
->;
+}) => Promise<{ ok: true; fingerprint: string } | AddRefusal>;
 
 const defaultPlanCheck: AddPlanCheck = async (req) => {
   const [{ planRecipeRun }, { recipeEffect }, { recipeFingerprint }] =
@@ -227,12 +252,12 @@ const defaultPlanCheck: AddPlanCheck = async (req) => {
     values: req.values,
     computer: req.computer,
   });
-  if (!plan.ok) return { ok: false, reason: plan.error };
+  if (!plan.ok) return refuse(plan.code, plan.error);
   if (recipeEffect(plan.plan.recipe) !== "write")
-    return {
-      ok: false,
-      reason: `“${req.recipe}” (${req.capabilityKey}) on ${req.computer} declares itself a read (effect: "read"), and an add runs a write recipe only.`,
-    };
+    return refuse(
+      "NOT_A_WRITE",
+      `“${req.recipe}” (${req.capabilityKey}) on ${req.computer} declares itself a read (effect: "read"), and an add runs a write recipe only.`
+    );
   return { ok: true, fingerprint: recipeFingerprint(plan.plan.recipe) };
 };
 
@@ -251,8 +276,7 @@ export type AddQueue = (req: {
   libraryId: string;
   fingerprint: string;
 }) => Promise<
-  | { ok: true; hostJobId: string; computerName: string }
-  | { ok: false; reason: string }
+  { ok: true; hostJobId: string; computerName: string } | AddRefusal
 >;
 
 const defaultQueue: AddQueue = async (req) => {
@@ -268,11 +292,11 @@ const defaultQueue: AddQueue = async (req) => {
     recipe: req.recipe,
     values: req.values,
     computer: req.computer,
-    // The recipe queued is the one checked as a write above, or nothing is.
+    // The recipe queued is the one this run's plan checked as a write.
     expectRecipe: req.fingerprint,
     libraryAdd: req.libraryId,
   });
-  if (!out.ok) return { ok: false, reason: out.error };
+  if (!out.ok) return refuse(out.code, out.error);
   return {
     ok: true,
     hostJobId: out.job.id,
@@ -339,7 +363,7 @@ export interface AddDeps {
   link?: AddLink;
 }
 
-// ── The door ───────────────────────────────────────────────────────────────
+// ── The library and its write floor ────────────────────────────────────────
 
 async function readOneLibrary(
   userId: string,
@@ -349,84 +373,163 @@ async function readOneLibrary(
   return lib ?? null;
 }
 
+interface LibraryFacet {
+  id: string;
+  userId: string;
+  workspaceId: string | null;
+  properties: Record<string, unknown>;
+}
+
+/** The library's live `library` facet: what an add writes (its count). */
+async function libraryFacetOf(libraryId: string): Promise<LibraryFacet | null> {
+  const [facet] = await db
+    .select({
+      id: entityFacets.id,
+      userId: entityFacets.userId,
+      workspaceId: entityFacets.workspaceId,
+      properties: entityFacets.properties,
+    })
+    .from(entityFacets)
+    .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
+    .where(
+      and(
+        eq(entityFacets.entityId, libraryId),
+        isNull(entityFacets.deletedAt),
+        eq(profiles.slug, LIBRARY_ROLE_SLUG),
+        eq(profiles.profileKind, "role")
+      )
+    )
+    .limit(1);
+  return facet
+    ? {
+        ...facet,
+        workspaceId: facet.workspaceId ?? null,
+        properties: (facet.properties ?? {}) as Record<string, unknown>,
+      }
+    : null;
+}
+
 const noLibrary = (id: string) =>
-  `No library ${id} that you can read: it is not an entity wearing the library role, or it is not visible to you. List libraries with synap_find({intent, catalogs: ["libraries"]}).`;
+  refuse(
+    "NO_LIBRARY",
+    `No library ${id} that you can read: it is not an entity wearing the library role, or it is not visible to you. List libraries with synap_find({intent, catalogs: ["libraries"]}).`
+  );
 
-/** Add one item to a library. Never throws for a caller mistake. */
-export async function addToLibrary(
+/** The library, if the caller may read it AND edit its library facet. */
+async function editableLibrary(
+  userId: string,
+  id: string
+): Promise<{ lib: LibraryRow } | AddRefusal> {
+  const lib = await readOneLibrary(userId, id);
+  if (!lib) return noLibrary(id);
+  const facet = await libraryFacetOf(lib.id);
+  if (!facet || !(await canWriteFacet(facet, userId)))
+    return refuse(
+      "NOT_EDITABLE",
+      `You can read "${lib.title}" but not add to it: adding needs an editor of its space (or its owner, or a pod admin for a pod-wide library).`
+    );
+  return { lib };
+}
+
+// ── The door ───────────────────────────────────────────────────────────────
+
+/** An add that can go ahead: everything checked, nothing written. */
+type PreparedAdd =
+  | {
+      kind: "computer";
+      lib: LibraryRow;
+      capabilityKey: string;
+      recipe: string;
+      computer: string;
+      values: Record<string, unknown>;
+      fingerprint: string;
+    }
+  | { kind: "pod"; lib: LibraryRow; itemId: string };
+
+/**
+ * Every check an add makes before it writes anything, in order: the library
+ * (readable, editable), its storage, the call's shape, and for a computer
+ * library the plan of its write recipe there. Shared by the run and by the
+ * filing check (`libraryAddRefusal`), so they cannot disagree.
+ */
+async function prepareAdd(
   input: AddToLibraryInput,
-  deps: AddDeps = {}
-): Promise<AddToLibraryResult> {
-  const lib = await readOneLibrary(input.userId, input.library);
-  if (!lib) return { ok: false, error: noLibrary(input.library) };
+  plan: AddPlanCheck
+): Promise<PreparedAdd | AddRefusal> {
+  const found = await editableLibrary(input.userId, input.library);
+  if ("ok" in found) return found;
+  const { lib } = found;
 
-  if (lib.storage === "provider") {
-    return {
-      ok: true,
-      added: false,
-      library: libraryOf(lib),
-      reason: `"${lib.title}" is held by a provider: items are added there, not through the pod.`,
-    };
-  }
+  if (lib.storage === "provider")
+    return refuse(
+      "PROVIDER_LIBRARY",
+      `"${lib.title}" is held by a provider: items are added there, not through the pod.`
+    );
   if (lib.storage === "pod") {
     if (input.path !== undefined || input.meta !== undefined)
-      return {
-        ok: false,
-        error: `"${lib.title}" is held in the pod: add an entity to it with itemId (store a file first with store_file), not a path.`,
-      };
+      return refuse(
+        "INVALID",
+        `"${lib.title}" is held in the pod: add an entity to it with itemId (store a file first with store_file), not a path.`
+      );
     if (!input.itemId)
-      return {
-        ok: false,
-        error: `"${lib.title}" is held in the pod: name the entity to add with itemId.`,
-      };
-    return addPodItem(lib, input, deps.link ?? defaultLink);
+      return refuse(
+        "INVALID",
+        `"${lib.title}" is held in the pod: name the entity to add with itemId.`
+      );
+    if (input.itemId === lib.id)
+      return refuse("INVALID", "A library cannot be an item of itself.");
+    const [item] = await db
+      .select({ id: entities.id, type: entities.type })
+      .from(entities)
+      .where(
+        and(eq(entities.id, input.itemId), readableItemWhere(input.userId))
+      )
+      .limit(1);
+    if (!item)
+      return refuse("NO_ITEM", `No entity ${input.itemId} that you can read.`);
+    if (lib.itemKind && item.type !== lib.itemKind)
+      return refuse(
+        "INVALID",
+        `${input.itemId} is a ${item.type}, and "${lib.title}" holds ${lib.itemKind} items.`
+      );
+    return { kind: "pod", lib, itemId: input.itemId };
   }
 
   // Computer storage.
   if (input.itemId !== undefined)
-    return {
-      ok: false,
-      error: `"${lib.title}" is on a computer: name the file with path (relative to ${LIBRARY_INCOMING_DIR}/ under its location), not an itemId.`,
-    };
+    return refuse(
+      "INVALID",
+      `"${lib.title}" is on a computer: name the file with path (relative to ${LIBRARY_INCOMING_DIR}/ under its location), not an itemId.`
+    );
   if (input.path === undefined)
-    return {
-      ok: false,
-      error: `"${lib.title}" is on a computer: name the file with path (relative to ${LIBRARY_INCOMING_DIR}/ under its location).`,
-    };
+    return refuse(
+      "INVALID",
+      `"${lib.title}" is on a computer: name the file with path (relative to ${LIBRARY_INCOMING_DIR}/ under its location).`
+    );
   const pathProblem = incomingPathProblem(input.path);
-  if (pathProblem) return { ok: false, error: `${pathProblem}.` };
+  if (pathProblem) return refuse("INVALID", `${pathProblem}.`);
   const meta = JSON.stringify(input.meta ?? {});
   if (meta.length > LIBRARY_ADD_META_MAX)
-    return {
-      ok: false,
-      error: `meta is ${meta.length} characters as JSON; at most ${LIBRARY_ADD_META_MAX}.`,
-    };
-
-  const notAdded = (
-    reason: string,
-    hostJobId?: string
-  ): AddToLibraryResult => ({
-    ok: true,
-    added: false,
-    library: libraryOf(lib),
-    reason,
-    ...(hostJobId ? { hostJobId } : {}),
-  });
+    return refuse(
+      "INVALID",
+      `meta is ${meta.length} characters as JSON; at most ${LIBRARY_ADD_META_MAX}.`
+    );
   const capabilityKey =
     lib.engine && !POD_ENGINES.has(lib.engine) ? lib.engine : null;
   if (!capabilityKey)
-    return notAdded(
+    return refuse(
+      "NO_ENGINE",
       `"${lib.title}" is on a computer but names no engine (its library role's engine is the capability that indexes the files there, e.g. soundlib).`
     );
   const where = computerLocation(lib.location);
   if (!where)
-    return notAdded(
+    return refuse(
+      "BAD_LOCATION",
       `"${lib.title}" is on a computer, but its location (${lib.location ?? "empty"}) does not say which: write it <computer>:/path (studio-mac:/data/media-library/sfx).`
     );
   const recipe = lib.addVerb ?? LIBRARY_ADD_RECIPE;
   const values = { location: lib.location!, path: input.path, meta };
-
-  const planned = await (deps.plan ?? defaultPlanCheck)({
+  const planned = await plan({
     userId: input.userId,
     workspaceId: input.workspaceId ?? null,
     capabilityKey,
@@ -434,8 +537,43 @@ export async function addToLibrary(
     computer: where.computer,
     values,
   });
-  if (!planned.ok) return notAdded(planned.reason);
+  if (!planned.ok) return planned;
+  return {
+    kind: "computer",
+    lib,
+    capabilityKey,
+    recipe,
+    computer: where.computer,
+    values,
+    fingerprint: planned.fingerprint,
+  };
+}
 
+/**
+ * The FILING check of an agent's `library.add`: the same checks its run makes
+ * (`prepareAdd`), read-only. A refusal = refuse it to the caller, nothing
+ * filed; null = file it. A read that fails THROWS: the filing door then files
+ * as before, never refusing on a fact it did not read.
+ */
+export async function libraryAddRefusal(
+  input: AddToLibraryInput,
+  deps: Pick<AddDeps, "plan"> = {}
+): Promise<AddRefusal | null> {
+  const prepared = await prepareAdd(input, deps.plan ?? defaultPlanCheck);
+  return "ok" in prepared ? prepared : null;
+}
+
+/** Add one item to a library. Never throws for a refusal: it answers `{ok: false, code, error}`. */
+export async function addToLibrary(
+  input: AddToLibraryInput,
+  deps: AddDeps = {}
+): Promise<AddToLibraryResult> {
+  const prepared = await prepareAdd(input, deps.plan ?? defaultPlanCheck);
+  if ("ok" in prepared) return prepared;
+  if (prepared.kind === "pod")
+    return addPodItem(prepared.lib, prepared.itemId, input, deps.link);
+
+  const { lib } = prepared;
   const queued = await (deps.queue ?? defaultQueue)({
     userId: input.userId,
     agentUserId: input.agentUserId ?? null,
@@ -443,14 +581,14 @@ export async function addToLibrary(
     workspaceId: input.workspaceId ?? null,
     proposalId: input.proposalId ?? null,
     skillId: input.skillId ?? null,
-    capabilityKey,
-    recipe,
-    computer: where.computer,
-    values,
+    capabilityKey: prepared.capabilityKey,
+    recipe: prepared.recipe,
+    computer: prepared.computer,
+    values: prepared.values,
     libraryId: lib.id,
-    fingerprint: planned.fingerprint,
+    fingerprint: prepared.fingerprint,
   });
-  if (!queued.ok) return notAdded(queued.reason);
+  if (!queued.ok) return queued;
 
   const answer = await (deps.wait ?? defaultWait)(
     input.userId,
@@ -469,24 +607,34 @@ async function answerOf(
   answer: HostVerbAnswer,
   words: { stillRunning: string }
 ): Promise<AddToLibraryResult> {
-  const notAdded = (reason: string, handle?: string): AddToLibraryResult => ({
-    ok: true,
-    added: false,
-    library: libraryOf(lib),
-    reason,
-    ...(handle ? { hostJobId: handle } : {}),
-  });
   if (!answer)
-    return notAdded(`No add ${hostJobId} of "${lib.title}" that is yours.`);
+    return refuse(
+      "NO_ADD",
+      `No add ${hostJobId} of "${lib.title}" that is yours.`
+    );
   if (answer.state === "failed")
-    return notAdded(`Its add failed: ${answer.error}`);
-  if (answer.state === "open") return notAdded(words.stillRunning, hostJobId);
+    return refuse("RECIPE_FAILED", `Its add failed: ${answer.error}`);
+  if (answer.state === "open")
+    return {
+      ok: true,
+      added: false,
+      library: libraryOf(lib),
+      reason: words.stillRunning,
+      hostJobId,
+    };
   const read = readEngineAdd(
     answer.result.truncated
       ? String(answer.result.output)
       : answer.result.output
   );
-  if (!read.added) return notAdded(read.reason);
+  if ("refused" in read) return read.refused;
+  if (!read.added)
+    return {
+      ok: true,
+      added: false,
+      library: libraryOf(lib),
+      reason: read.reason,
+    };
   // The finish counted it before the wait woke (`recordLibraryAdd`).
   const now = (await readOneLibrary(userId, lib.id)) ?? lib;
   const row = rowsFromEngine(lib, [read.row], 1, "computer")[0];
@@ -503,27 +651,10 @@ async function answerOf(
 /** Pod storage: the entity becomes an item (`part_of`) of the library. */
 async function addPodItem(
   lib: LibraryRow,
+  itemId: string,
   input: AddToLibraryInput,
-  link: AddLink
+  link: AddLink = defaultLink
 ): Promise<AddToLibraryResult> {
-  const itemId = input.itemId!;
-  const [item] = await db
-    .select({ id: entities.id, type: entities.type })
-    .from(entities)
-    .where(and(eq(entities.id, itemId), readableItemWhere(input.userId)))
-    .limit(1);
-  if (!item)
-    return {
-      ok: false,
-      error: `No entity ${itemId} that you can read.`,
-    };
-  if (lib.itemKind && item.type !== lib.itemKind)
-    return {
-      ok: false,
-      error: `${itemId} is a ${item.type}, and "${lib.title}" holds ${lib.itemKind} items.`,
-    };
-  if (itemId === lib.id)
-    return { ok: false, error: "A library cannot be an item of itself." };
   const [already] = await db
     .select({ id: entities.id })
     .from(entities)
@@ -543,7 +674,7 @@ async function addPodItem(
     libraryId: lib.id,
     workspaceId: lib.workspaceId ?? input.workspaceId ?? null,
   });
-  if ("refused" in out) return { ok: false, error: out.refused };
+  if ("refused" in out) return refuse("LINK_REFUSED", out.refused);
   if ("proposed" in out)
     return {
       ok: true,
@@ -557,8 +688,7 @@ async function addPodItem(
 /**
  * Read a computer add still running when `library.add` answered: the same
  * answer the add gives once it is done. Reads only (the count was taken when
- * the job closed), under the caller's own floor: the job is theirs, and it
- * adds to this library.
+ * the job closed): the caller's own job, adding to this library.
  */
 export async function readLibraryAdd(input: {
   userId: string;
@@ -566,7 +696,7 @@ export async function readLibraryAdd(input: {
   hostJobId: string;
 }): Promise<AddToLibraryResult> {
   const lib = await readOneLibrary(input.userId, input.library);
-  if (!lib) return { ok: false, error: noLibrary(input.library) };
+  if (!lib) return noLibrary(input.library);
   const hosted = await import("../host-jobs/hosted-verbs.js");
   const found = await hosted.readHostVerbAnswer(input.userId, input.hostJobId);
   // Another job of the person's (a search, another library's add) is not this add.
@@ -581,61 +711,68 @@ export async function readLibraryAdd(input: {
 
 /**
  * Count a computer add that just closed done (called once per job, by the
- * finish that closed it under its lease): `itemCount` = what the engine
- * printed, else the declared count + 1 (none declared: left as it is), and
- * `indexedAt` = now, on the library's facet through the facet door. An add
- * the engine refused counts nothing. Never throws: the job is closed either
- * way, and a count that could not be written is logged.
+ * finish that closed it under its lease), on the library's facet, only when
+ * the job's person may still edit that facet (`canWriteFacet`):
+ *   - the engine printed its count: `itemCount` = that count, `indexedAt` =
+ *     now, through the facet door (`FacetRepository.update`);
+ *   - it printed none: `itemCount` + 1 (when the facet holds a number) and
+ *     `indexedAt` = now, in ONE statement, so two adds closing together
+ *     cannot both read N and write N + 1. That statement emits no facet
+ *     change event: the facet door's read-merge-write could not make it.
+ * An add the engine refused or did not make counts nothing. Never throws: the
+ * job is closed either way.
  */
 export async function recordLibraryAdd(job: HostJobRow): Promise<void> {
   const libraryId = (job.spec as { libraryAdd?: unknown }).libraryAdd;
   if (typeof libraryId !== "string" || job.status !== "done") return;
+  let facet: LibraryFacet | null = null;
   try {
+    facet = await libraryFacetOf(libraryId);
+    if (!facet) return;
+    if (!(await canWriteFacet(facet, job.userId))) {
+      logger.warn(
+        { hostJobId: job.id, libraryId },
+        "library add: the job's person may no longer edit the library: not counted"
+      );
+      return;
+    }
     const { readRecipeOutput } = await import("../host-jobs/hosted-verbs.js");
     const out = readRecipeOutput(job.evidence);
-    const [facet] = await db
-      .select({
-        id: entityFacets.id,
-        userId: entityFacets.userId,
-        properties: entityFacets.properties,
-      })
-      .from(entityFacets)
-      .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
-      .where(
-        and(
-          eq(entityFacets.entityId, libraryId),
-          isNull(entityFacets.deletedAt),
-          eq(profiles.slug, LIBRARY_ROLE_SLUG),
-          eq(profiles.profileKind, "role")
-        )
-      )
-      .limit(1);
-    if (!facet) return;
-    const props = (facet.properties ?? {}) as Record<string, unknown>;
     const read = readEngineAdd(out.truncated ? String(out.output) : out.output);
-    if (!read.added) return;
-    const declared = Number(props.itemCount);
-    const hasDeclared =
-      props.itemCount !== undefined &&
-      props.itemCount !== null &&
-      Number.isFinite(declared);
-    const itemCount =
-      read.itemCount ?? (hasDeclared ? Math.floor(declared) + 1 : null);
-    await new FacetRepository(await getDb(), eventRepository).update(
-      facet.id,
-      {
-        properties: {
-          ...(itemCount !== null ? { itemCount } : {}),
-          indexedAt: new Date().toISOString(),
-        },
-      },
-      job.userId,
-      facet.userId
-    );
+    if (!("added" in read) || !read.added) return;
+    const indexedAt = new Date().toISOString();
+    if (read.itemCount !== null) {
+      await new FacetRepository(await getDb(), eventRepository).update(
+        facet.id,
+        { properties: { itemCount: read.itemCount, indexedAt } },
+        job.userId,
+        facet.userId
+      );
+      return;
+    }
+    const p = entityFacets.properties;
+    await db
+      .update(entityFacets)
+      .set({
+        properties: drizzleSql`(CASE WHEN (${p} ->> 'itemCount') ~ '^[0-9]+(\\.[0-9]+)?$'
+          THEN jsonb_set(${p}, '{itemCount}', to_jsonb(floor((${p} ->> 'itemCount')::numeric)::bigint + 1))
+          ELSE ${p} END) || jsonb_build_object('indexedAt', ${indexedAt}::text)`,
+        updatedAt: new Date(),
+      })
+      .where(eq(entityFacets.id, facet.id));
   } catch (err) {
+    // The facet door writes, then emits its change event: a failure after
+    // the write is the event's, and the count stands.
+    const now = facet
+      ? await libraryFacetOf(libraryId).catch(() => null)
+      : null;
+    const landed =
+      !!now && now.properties.indexedAt !== facet?.properties.indexedAt;
     logger.warn(
       { err, hostJobId: job.id, libraryId },
-      "library add: the count was not recorded"
+      landed
+        ? "library add: the count was written; its change event was not"
+        : "library add: the count write failed"
     );
   }
 }

@@ -78,6 +78,8 @@ vi.mock("../../agent-dispatch/binding-call.js", () => ({
 
 const PERSON = randomUUID();
 const MAC = randomUUID();
+/** A member of the person's space who may read its library, not edit it. */
+const MEMBER = randomUUID();
 
 vi.mock(
   "../../installations/request-installation.js",
@@ -113,7 +115,8 @@ import type {
   HubHono,
   HubVariables,
 } from "../../../routers/hub-protocol/rest/_shared.js";
-import { addToLibrary, incomingPathProblem } from "../add.js";
+import { addToLibrary, incomingPathProblem, recordLibraryAdd } from "../add.js";
+import { libraryAddRefusalAtFiling } from "../../capabilities/builtin-verbs.js";
 
 const INST = randomUUID();
 const SOUNDS = randomUUID();
@@ -122,6 +125,9 @@ const SNIPPETS = randomUUID();
 const PROVIDED = randomUUID();
 const SNIPPET = randomUUID();
 const NOTE = randomUUID();
+const SPACE = randomUUID();
+const SPACE_SOUNDS = randomUUID();
+const UNINSTALLED = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -195,6 +201,14 @@ const ctx = {
   verbId: null,
 };
 
+/** A refusal (`verb-refusal.ts`): its code and retry class. */
+const refusal = (code: string, errorClass: string, sentence?: RegExp) => ({
+  name: "VerbRefusal",
+  code,
+  errorClass,
+  ...(sentence ? { message: expect.stringMatching(sentence) } : {}),
+});
+
 const mac = (): HubHono => {
   const app = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
@@ -252,7 +266,8 @@ async function jobs(): Promise<Array<{ spec: Record<string, unknown> }>> {
 async function library(
   id: string,
   title: string,
-  facts: Record<string, unknown>
+  facts: Record<string, unknown>,
+  workspaceId: string | null = null
 ): Promise<void> {
   const [role] = (
     await q<{ id: string }>(
@@ -260,12 +275,12 @@ async function library(
     )
   ).rows;
   await q(
-    `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1, $2, null, 'note', $3, '{}')`,
-    [id, PERSON, title]
+    `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1, $2, $4, 'note', $3, '{}')`,
+    [id, PERSON, title, workspaceId]
   );
   await q(
-    `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties) values ($1, $2, $3, $4, null, $5)`,
-    [randomUUID(), id, role!.id, PERSON, JSON.stringify(facts)]
+    `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties) values ($1, $2, $3, $4, $6, $5)`,
+    [randomUUID(), id, role!.id, PERSON, JSON.stringify(facts), workspaceId]
   );
 }
 
@@ -293,8 +308,17 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, name, user_type, agent_type, created_by_user_id) values
       ($1, 'owner@x.test', 'Owner', 'human', null, null),
-      ($2, 'mac@x.test', 'MacBook-Pro', 'agent', 'machine', $1)`,
-    [PERSON, MAC]
+      ($2, 'mac@x.test', 'MacBook-Pro', 'agent', 'machine', $1),
+      ($3, 'member@x.test', 'Member', 'human', null, null)`,
+    [PERSON, MAC, MEMBER]
+  );
+  await q(
+    `insert into workspaces (id, owner_id, name) values ($1, $2, 'Studio')`,
+    [SPACE, PERSON]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner'), ($4, $2, $5, 'viewer')`,
+    [randomUUID(), SPACE, PERSON, randomUUID(), MEMBER]
   );
   await q(
     `insert into installations (id, user_id, workspace_id, kind, capability_key, machine_user_id, status, manifest, digests, verified_at, health)
@@ -317,6 +341,23 @@ beforeAll(async () => {
     location: "MacBook-Pro:/data/sfx-ro",
     engine: "soundlib",
     addVerb: "library-add-read",
+  });
+  await library(
+    SPACE_SOUNDS,
+    "Studio space sounds",
+    {
+      itemKind: "content-asset",
+      storage: "computer",
+      location: "MacBook-Pro:/data/space-sfx",
+      engine: "soundlib",
+      itemCount: 5,
+    },
+    SPACE
+  );
+  await library(UNINSTALLED, "Tape sounds", {
+    storage: "computer",
+    location: "MacBook-Pro:/data/tape",
+    engine: "tapelib",
   });
   await library(SNIPPETS, "Snippets", { itemKind: "snippet", storage: "pod" });
   await library(PROVIDED, "Stock photos", {
@@ -436,29 +477,83 @@ describe("library.add on a computer library", () => {
     }
     expect((await facetOf(SOUNDS)).itemCount).toBe(before + 1);
     // The handle reads only an add of THIS library.
-    expect(await status({ library: SOUNDS_RO, hostJobId }, ctx)).toMatchObject({
-      added: false,
-      reason: expect.stringMatching(/No add .* that is yours/),
-    });
+    await expect(
+      status({ library: SOUNDS_RO, hostJobId }, ctx)
+    ).rejects.toMatchObject(
+      refusal("NO_ADD", "target_missing", /No add .* that is yours/)
+    );
   });
 
-  it("the engine's error is added:false with why, and counts nothing", async () => {
+  it("the engine's error is a refusal with why (an approval is not spent silently), and counts nothing", async () => {
     const before = (await facetOf(SOUNDS)).itemCount;
-    const [answer] = await Promise.all([
-      add({ library: SOUNDS, path: "doors/notes.txt" }, ctx),
-      runnerTakes({
-        status: "done",
-        output: { stdout: JSON.stringify({ error: "not an audio file" }) },
-      }),
-    ]);
-    expect(answer).toMatchObject({
-      added: false,
-      reason: "Its engine refused: not an audio file",
-    });
+    await expect(
+      Promise.all([
+        add({ library: SOUNDS, path: "doors/notes.txt" }, ctx),
+        runnerTakes({
+          status: "done",
+          output: { stdout: JSON.stringify({ error: "not an audio file" }) },
+        }),
+      ])
+    ).rejects.toMatchObject(
+      refusal(
+        "ENGINE_REFUSED",
+        "provider",
+        /^Its engine refused: not an audio file$/
+      )
+    );
     expect((await facetOf(SOUNDS)).itemCount).toBe(before);
   });
 
-  it("the engine's added:false, and a done job with no answer, are not adds and count nothing", async () => {
+  it("a run the computer reports failed is a refusal, and counts nothing", async () => {
+    const before = (await facetOf(SOUNDS)).itemCount;
+    await expect(
+      Promise.all([
+        add({ library: SOUNDS, path: "doors/broken.wav" }, ctx),
+        runnerTakes({
+          status: "failed",
+          steps: [{ name: "1. python", ok: false, detail: "index locked" }],
+        }),
+      ])
+    ).rejects.toMatchObject(
+      refusal("RECIPE_FAILED", "provider", /Its add failed/)
+    );
+    expect((await facetOf(SOUNDS)).itemCount).toBe(before);
+  });
+
+  it("a finish sent twice counts the add once", async () => {
+    const before = Number((await facetOf(SOUNDS)).itemCount);
+    const [, leased] = await Promise.all([
+      add({ library: SOUNDS, path: "doors/door-creak-04.wav" }, ctx),
+      runnerTakes({
+        status: "done",
+        output: { stdout: JSON.stringify({ row: ROW }) },
+      }),
+    ]);
+    const again = await post(`/host-jobs/${leased.id}/finish`, {
+      leaseId: leased.leaseId,
+      durationMs: 40,
+      status: "done",
+      output: { stdout: JSON.stringify({ row: ROW }) },
+    });
+    expect(again.status).toBe(409);
+    expect((await facetOf(SOUNDS)).itemCount).toBe(before + 1);
+  });
+
+  it("two adds closing together both count: the increment is one statement", async () => {
+    const before = Number((await facetOf(SOUNDS)).itemCount);
+    const closed = () =>
+      ({
+        id: randomUUID(),
+        userId: PERSON,
+        status: "done",
+        spec: { op: "verb", libraryAdd: SOUNDS },
+        evidence: { output: { stdout: JSON.stringify({ row: ROW }) } },
+      }) as never;
+    await Promise.all([recordLibraryAdd(closed()), recordLibraryAdd(closed())]);
+    expect((await facetOf(SOUNDS)).itemCount).toBe(before + 2);
+  });
+
+  it("the engine's added:false is an answer, a done job with no answer a refusal; neither counts", async () => {
     const before = (await facetOf(SOUNDS)).itemCount;
     const [dup] = await Promise.all([
       add({ library: SOUNDS, path: "doors/door-creak-02.wav" }, ctx),
@@ -473,25 +568,25 @@ describe("library.add on a computer library", () => {
       added: false,
       reason: expect.stringMatching(/added nothing/),
     });
-    // A runner that sends no output for a write recipe (synap-cli before L1).
-    const [silent] = await Promise.all([
-      add({ library: SOUNDS, path: "doors/door-creak-03.wav" }, ctx),
-      runnerTakes({ status: "done" }),
-    ]);
-    expect(silent).toMatchObject({
-      added: false,
-      reason: expect.stringMatching(/predates write answers/),
-    });
+    // A runner that sends no output for a write recipe (synap-cli before L1):
+    // never a success.
+    await expect(
+      Promise.all([
+        add({ library: SOUNDS, path: "doors/door-creak-03.wav" }, ctx),
+        runnerTakes({ status: "done" }),
+      ])
+    ).rejects.toMatchObject(
+      refusal("NO_ANSWER", "provider", /predates write answers/)
+    );
     expect((await facetOf(SOUNDS)).itemCount).toBe(before);
   });
 
   it("a recipe that declares itself a read is refused before anything is queued", async () => {
-    expect(
-      await add({ library: SOUNDS_RO, path: "doors/a.wav" }, ctx)
-    ).toMatchObject({
-      added: false,
-      reason: expect.stringMatching(/declares itself a read/),
-    });
+    await expect(
+      add({ library: SOUNDS_RO, path: "doors/a.wav" }, ctx)
+    ).rejects.toMatchObject(
+      refusal("NOT_A_WRITE", "validation", /declares itself a read/)
+    );
     expect(await jobs()).toEqual([]);
   });
 
@@ -503,6 +598,9 @@ describe("library.add on a computer library", () => {
       "C:/x.wav",
       "doors\\a.wav",
       "~/a.wav",
+      "-rf.wav",
+      "doors/a\u0007.wav",
+      "doors/a\nb.wav",
     ]) {
       await expect(add({ library: SOUNDS, path }, ctx)).rejects.toMatchObject({
         name: "VerbRefusal",
@@ -511,6 +609,7 @@ describe("library.add on a computer library", () => {
     expect(await jobs()).toEqual([]);
     expect(incomingPathProblem("doors/door-creak-02.wav")).toBeNull();
     expect(incomingPathProblem("a..b/c.wav")).toBeNull();
+    expect(incomingPathProblem("doors/a-b.wav")).toBeNull();
   });
 
   it("a pod item id on a computer library is refused, and a computer library needs a path", async () => {
@@ -525,10 +624,11 @@ describe("library.add on a computer library", () => {
 
 describe("library.add on other libraries", () => {
   it("a provider library is not added to here, and says so", async () => {
-    expect(await add({ library: PROVIDED, path: "a.jpg" }, ctx)).toMatchObject({
-      added: false,
-      reason: expect.stringMatching(/held by a provider/),
-    });
+    await expect(
+      add({ library: PROVIDED, path: "a.jpg" }, ctx)
+    ).rejects.toMatchObject(
+      refusal("PROVIDER_LIBRARY", "validation", /held by a provider/)
+    );
   });
 
   it("a library the caller cannot read is refused", async () => {
@@ -578,5 +678,68 @@ describe("library.add on other libraries", () => {
         { link }
       )
     ).toMatchObject({ ok: false, error: expect.stringMatching(/itemId/) });
+  });
+});
+
+describe("the write floor, the handle's owner, the filing check", () => {
+  const memberCtx = { ...ctx, userId: MEMBER };
+
+  it("a member who can read the library but not edit it is refused: nothing queued, no count moved", async () => {
+    const before = (await facetOf(SPACE_SOUNDS)).itemCount;
+    await expect(
+      add({ library: SPACE_SOUNDS, path: "doors/a.wav" }, memberCtx)
+    ).rejects.toMatchObject(
+      refusal("NOT_EDITABLE", "permission", /can read .* but not add to it/)
+    );
+    expect(
+      await libraryAddRefusalAtFiling(
+        { library: SPACE_SOUNDS, path: "doors/a.wav" },
+        memberCtx as never
+      )
+    ).toMatchObject({ reasonCode: "NOT_EDITABLE" });
+    expect(await jobs()).toEqual([]);
+    expect((await facetOf(SPACE_SOUNDS)).itemCount).toBe(before);
+    // CONTROL: the space's owner adds to it.
+    const [answer] = await Promise.all([
+      add({ library: SPACE_SOUNDS, path: "doors/b.wav" }, ctx),
+      runnerTakes({
+        status: "done",
+        output: { stdout: JSON.stringify({ row: ROW }) },
+      }),
+    ]);
+    expect(answer).toMatchObject({ added: true, library: { itemCount: 6 } });
+  });
+
+  it("library.add_status of another person's add is refused, even in a library they read", async () => {
+    const { readHostVerbAnswer } =
+      await import("../../host-jobs/hosted-verbs.js");
+    const pending = await addToLibrary(
+      { userId: PERSON, library: SPACE_SOUNDS, path: "doors/c.wav" },
+      { wait: (userId, id) => readHostVerbAnswer(userId, id) }
+    );
+    const hostJobId = (pending as { hostJobId: string }).hostJobId;
+    expect(hostJobId).toEqual(expect.any(String));
+    await expect(
+      status({ library: SPACE_SOUNDS, hostJobId }, memberCtx)
+    ).rejects.toMatchObject(refusal("NO_ADD", "target_missing"));
+  });
+
+  it("an agent cannot file an add that can only fail; one that can apply files, and nothing is queued", async () => {
+    const at = (params: Record<string, unknown>) =>
+      libraryAddRefusalAtFiling(params, ctx as never);
+    expect(await at({ library: SOUNDS_RO, path: "a.wav" })).toMatchObject({
+      reasonCode: "NOT_A_WRITE",
+    });
+    expect(await at({ library: UNINSTALLED, path: "a.wav" })).toMatchObject({
+      reasonCode: "NOT_INSTALLED",
+    });
+    expect(await at({ library: PROVIDED, path: "a.wav" })).toMatchObject({
+      reasonCode: "PROVIDER_LIBRARY",
+    });
+    expect(await at({ library: SOUNDS, path: "../a.wav" })).toMatchObject({
+      reasonCode: "INVALID",
+    });
+    expect(await at({ library: SOUNDS, path: "doors/a.wav" })).toBeNull();
+    expect(await jobs()).toEqual([]);
   });
 });

@@ -4974,9 +4974,12 @@ const librarySearchHandler: BuiltinVerbHandler = async (params, ctx) => {
 // got here (a person's own key runs, an agent's call was the proposal the
 // person approved). The handler queues a computer library's WRITE recipe
 // itself (`queueRecipeRun`), never through `computer.run_recipe`'s gate,
-// which would gate the same add twice. `library.add_status` reads an add
-// still running when the add answered: reads only (the count is taken when
-// the job closes), the caller's own job.
+// which would gate the same add twice. An add that did not happen THROWS its
+// refusal with its retry class (as `computer.run_recipe` does), so an
+// approval is never spent on a silent "not added"; only "still running" (its
+// `hostJobId`), "already there" and "waits for review" are answers.
+// `library.add_status` reads an add still running: reads only (the count is
+// taken when the job closes), the caller's own job.
 
 const libraryAddParams = z
   .object({
@@ -4990,15 +4993,40 @@ const libraryAddParams = z
   })
   .strict();
 
-/** A library door's refusal: a definite not-done with what to do instead. */
-function libraryRefusal(result: { ok: false; error: string }): never {
-  throw new VerbRefusal(result.error, "validation");
+/** Each library add refusal's retry class; the plan's own codes read `RECIPE_REFUSAL_CLASS`. */
+const LIBRARY_ADD_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
+  INVALID: "validation",
+  NO_LIBRARY: "target_missing",
+  NO_ITEM: "target_missing",
+  NO_ADD: "target_missing",
+  NOT_EDITABLE: "permission",
+  PROVIDER_LIBRARY: "validation",
+  NO_ENGINE: "target_missing",
+  BAD_LOCATION: "validation",
+  NOT_A_WRITE: "validation",
+  RECIPE_FAILED: "provider",
+  ENGINE_REFUSED: "provider",
+  NO_ANSWER: "provider",
+  LINK_REFUSED: "permission",
+};
+
+/** A library door's refusal: a definite not-done, its sentence and retry class. */
+function libraryRefusal(result: { code: string; error: string }): never {
+  throw new VerbRefusal(
+    result.error,
+    RECIPE_REFUSAL_CLASS[result.code] ??
+      LIBRARY_ADD_REFUSAL_CLASS[result.code] ??
+      "validation",
+    result.code
+  );
 }
 
-const libraryAddHandler: BuiltinVerbHandler = async (params, ctx) => {
-  const input = libraryAddParams.parse(params);
-  const { addToLibrary } = await import("../libraries/add.js");
-  const result = await addToLibrary({
+/** The add a `library.add` call asks for, read the same way when it is filed and when it runs. */
+function libraryAddInput(
+  input: z.infer<typeof libraryAddParams>,
+  ctx: BuiltinVerbContext
+) {
+  return {
     userId: ctx.userId,
     agentUserId: ctx.agentUserId ?? null,
     sessionId: ctx.automationRun?.sessionId ?? ctx.sessionId ?? null,
@@ -5006,11 +5034,37 @@ const libraryAddHandler: BuiltinVerbHandler = async (params, ctx) => {
     proposalId: ctx.proposalId ?? null,
     skillId: ctx.verbId ?? null,
     ...input,
-  });
+  };
+}
+
+const libraryAddHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = libraryAddParams.parse(params);
+  const { addToLibrary } = await import("../libraries/add.js");
+  const result = await addToLibrary(libraryAddInput(input, ctx));
   if (!result.ok) libraryRefusal(result);
   const { ok: _ok, ...reply } = result;
   return reply;
 };
+
+/**
+ * The filing check of `library.add` (the one filing check's `capability.run`
+ * entry, `can-apply.ts`): the SAME checks its run makes (`libraryAddRefusal`
+ * → `prepareAdd`), read-only, so an agent cannot file an add that can only
+ * fail (a library it may not edit, a provider library, no engine or location,
+ * a recipe that is not a write, not installed there, a bad path). `null` =
+ * file it. A read that fails THROWS: the filing door files as before.
+ */
+export async function libraryAddRefusalAtFiling(
+  params: Record<string, unknown>,
+  ctx: BuiltinVerbContext
+): Promise<{ reasonCode: string; message: string } | null> {
+  // A call the handler's schema refuses is the parameter check's to answer.
+  const parsed = libraryAddParams.safeParse(params);
+  if (!parsed.success) return null;
+  const { libraryAddRefusal } = await import("../libraries/add.js");
+  const refusal = await libraryAddRefusal(libraryAddInput(parsed.data, ctx));
+  return refusal ? { reasonCode: refusal.code, message: refusal.error } : null;
+}
 
 const libraryAddStatusParams = z
   .object({
