@@ -67,6 +67,14 @@ export interface SessionWorkedByFilter {
   repo?: string;
 }
 
+/**
+ * Strip the edge whitespace the SQL side strips (`btrim(x, E' \t\r\n')`),
+ * never more: a name the row shows must be the name the filter matches.
+ */
+export function trimEdges(s: string): string {
+  return s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
@@ -79,7 +87,7 @@ export function sessionRepos(expectedOutputs: unknown): string[] {
     if (!isRecord(slot) || !isRecord(slot.ref)) continue;
     const url = slot.ref.url;
     if (typeof url !== "string") continue;
-    const repo = WORK_UNIT_REPO_URL_RE.exec(url.trim())?.[1];
+    const repo = WORK_UNIT_REPO_URL_RE.exec(trimEdges(url))?.[1];
     if (repo && !byLower.has(repo.toLowerCase())) {
       byLower.set(repo.toLowerCase(), repo);
     }
@@ -167,24 +175,26 @@ export function sessionWorkedByConditions(
                 inArray(sessionRunners.machineUserId, ids),
                 and(
                   drizzleSql`${sessionRunners.machineUserId} IS NULL`,
-                  drizzleSql`btrim(${sessionRunners.processHost}) = ${name}`
+                  drizzleSql`btrim(${sessionRunners.processHost}, E' \\t\\r\\n') = ${name}`
                 )
               )
             : and(
                 drizzleSql`${sessionRunners.machineUserId} IS NULL`,
-                drizzleSql`btrim(${sessionRunners.processHost}) = ${name}`
+                drizzleSql`btrim(${sessionRunners.processHost}, E' \\t\\r\\n') = ${name}`
               )
         })`,
-        // key: the key it was started with is labelled so.
+        // key: the key it was started with is labelled so, and is a key of
+        // the session's OWNER: `metadata` is a client-writable bag, so a
+        // forged `clientKey` naming another person's key reads nothing.
         // The regex admits only a uuid's shape (or nothing: NULL), so the cast
         // never throws and the key's own uuid is compared, never cast to text.
-        drizzleSql`substring(${focusSessions.metadata}->>'clientKey' from ${CLIENT_KEY_ID_SQL_RE}::text)::uuid IN (SELECT ${apiKeys.id} FROM ${apiKeys} WHERE btrim(${apiKeys.instanceLabel}) = ${name})`
+        drizzleSql`(substring(${focusSessions.metadata}->>'clientKey' from ${CLIENT_KEY_ID_SQL_RE}::text)::uuid, ${focusSessions.userId}) IN (SELECT ${apiKeys.id}, ${apiKeys.userId} FROM ${apiKeys} WHERE btrim(${apiKeys.instanceLabel}, E' \\t\\r\\n') = ${name})`
       ) as SQL
     );
   }
   if (filter.repo) {
     out.push(
-      drizzleSql`EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${focusSessions.expectedOutputs}) = 'array' THEN ${focusSessions.expectedOutputs} ELSE '[]'::jsonb END) AS wu(slot) WHERE btrim(wu.slot->'ref'->>'url') ~* ${repoUrlPattern(filter.repo)})`
+      drizzleSql`EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${focusSessions.expectedOutputs}) = 'array' THEN ${focusSessions.expectedOutputs} ELSE '[]'::jsonb END) AS wu(slot) WHERE btrim(wu.slot->'ref'->>'url', E' \\t\\r\\n') ~* ${repoUrlPattern(filter.repo)})`
     );
   }
   return out;

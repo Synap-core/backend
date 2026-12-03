@@ -8,7 +8,8 @@
  *   computers  M_DEV "devbox" (its name) · M_MAC "MacBook" (its hostname only)
  *   agents     CC_DEV claude-code on devbox · CC_LOOSE claude-code, no computer
  *              HERMES hermes on MacBook
- *   key        KEY_MAC labelled " MacBook " (an untrimmed label)
+ *   keys       KEY_MAC, USER's, labelled "\tMacBook " (untrimmed: a tab and a space)
+ *              KEY_OTHER, another person's, labelled "Laptop-of-other"
  *   S_DEV      agent CC_DEV; a PR in Synap-core/backend          → host devbox
  *   S_KEY      agent CC_LOOSE, started with KEY_MAC; a branch in
  *              Synap-core/app-bases                              → key MacBook
@@ -17,6 +18,8 @@
  *              spelled synap-core/BACKEND                         → host MacBook
  *   S_HIDDEN   HERMES filed a proposal in W2 only (USER cannot see it)
  *   S_NONE     nothing                                           → all unknown
+ *   S_FORGED   its metadata.clientKey names KEY_OTHER (metadata is a
+ *              client-writable bag): another person's key names nothing
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -99,13 +102,16 @@ const CC_DEV = "agent-cc-devbox";
 const CC_LOOSE = "agent-cc-loose";
 const HERMES = "agent-hermes";
 const KEY_MAC = randomUUID();
+const KEY_OTHER = randomUUID();
+const OTHER = "user-2";
 const S_DEV = randomUUID();
 const S_KEY = randomUUID();
 const S_RUNNER = randomUUID();
 const S_PROP = randomUUID();
 const S_HIDDEN = randomUUID();
 const S_NONE = randomUUID();
-const ALL = [S_DEV, S_KEY, S_RUNNER, S_PROP, S_HIDDEN, S_NONE];
+const S_FORGED = randomUUID();
+const ALL = [S_DEV, S_KEY, S_RUNNER, S_PROP, S_HIDDEN, S_NONE, S_FORGED];
 
 async function session(
   id: string,
@@ -183,9 +189,10 @@ beforeAll(async () => {
        ($3,'Hermes','agent','hermes',$5)`,
     [CC_DEV, CC_LOOSE, HERMES, M_DEV, M_MAC]
   );
-  await q(`insert into api_keys (id, instance_label) values ($1,' MacBook ')`, [
-    KEY_MAC,
-  ]);
+  await q(
+    `insert into api_keys (id, user_id, instance_label) values ($1,$2,E'\tMacBook '),($3,$4,'Laptop-of-other')`,
+    [KEY_MAC, USER, KEY_OTHER, OTHER]
+  );
 
   await session(S_DEV, {
     mins: 10,
@@ -218,6 +225,10 @@ beforeAll(async () => {
     [randomUUID(), W2, S_HIDDEN, HERMES]
   );
   await session(S_NONE, { mins: 5 });
+  await session(S_FORGED, {
+    mins: 4,
+    clientKey: `key:${KEY_OTHER}|conv:claude-code:forged`,
+  });
 });
 
 type Row = {
@@ -268,7 +279,7 @@ describe("focusSessions.list — workedBy fields", () => {
 
   it("no evidence reads as empty (unknown), never a guess; a proposal the caller cannot see names no agent", async () => {
     const byId = await fields();
-    for (const id of [S_NONE, S_HIDDEN]) {
+    for (const id of [S_NONE, S_HIDDEN, S_FORGED]) {
       expect(byId.get(id)).toMatchObject({
         agentTypes: [],
         machines: [],
@@ -312,6 +323,8 @@ describe("focusSessions.list — workedBy filters", () => {
     // A computer principal is not an agent type.
     expect(await list({ agentType: "machine" })).toEqual(new Set());
     expect(await list({ machine: "nowhere" })).toEqual(new Set());
+    // Another person's key, named in a forged clientKey, matches nothing.
+    expect(await list({ machine: "Laptop-of-other" })).toEqual(new Set());
   });
 
   it("filters combine (AND)", async () => {
@@ -387,8 +400,8 @@ describe("workedBy — cost", () => {
     h.queries = 0;
     const withFields = await caller().list({ limit: 50, workedBy: true });
     const added = h.queries - base;
-    // The page holds every fixture session (6 rows, every source present), so
-    // one read per row would add at least 6.
+    // The page holds every fixture session (7 rows, every source present), so
+    // one read per row would add at least 7.
     expect(plain.length).toBe(ALL.length);
     expect(withFields.length).toBe(ALL.length);
     expect(added).toBeGreaterThanOrEqual(3);
@@ -409,6 +422,7 @@ describe("workedBy — the fence (a scoped key)", () => {
     const rows = [
       {
         id: S_DEV,
+        userId: USER,
         expectedOutputs: [],
         metadata: {},
         participants: [{ id: CC_DEV }],
@@ -442,6 +456,7 @@ describe("workedBy — the fence (a scoped key)", () => {
       attachSessionWorkedBy([
         {
           id: S_DEV,
+          userId: USER,
           expectedOutputs: [],
           metadata: {},
           participants: [{ id: CC_DEV }],

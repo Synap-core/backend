@@ -19,8 +19,9 @@
  *                Rarely stamped for Claude Code today (plan P7);
  *       `key`    the label of the API key the session was started with
  *                (`metadata.clientKey` `key:<id>` → `api_keys.instance_label`,
- *                the computer the CLI minted that key on). Not stamped on a
- *                lane that shares its lead's conversation.
+ *                the computer the CLI minted that key on), only a key of the
+ *                session's owner (`metadata` is client-writable). Not stamped
+ *                on a lane that shares its lead's conversation.
  *     None of the three → `[]`: UNKNOWN, never a guess. "Cloud" is recorded
  *     nowhere today, so it reads unknown too.
  *
@@ -61,6 +62,7 @@ import {
   SESSION_REPO_RE,
   sessionClientKeyId,
   sessionRepos,
+  trimEdges,
   type SessionMachine,
   type SessionMachineSource,
   type SessionWorkedBy,
@@ -147,6 +149,8 @@ export async function resolveSessionWorkedByFilter(input: {
 
 type WorkedByRow = {
   id: string;
+  /** The session's owner: a start key counts only when it is theirs. */
+  userId: string;
   expectedOutputs: unknown;
   metadata: unknown;
   participants: ReadonlyArray<{ id: string }>;
@@ -212,10 +216,16 @@ export async function attachSessionWorkedBy<R extends WorkedByRow>(
       ),
     keyIds.length > 0
       ? db
-          .select({ id: apiKeys.id, label: apiKeys.instanceLabel })
+          .select({
+            id: apiKeys.id,
+            label: apiKeys.instanceLabel,
+            userId: apiKeys.userId,
+          })
           .from(apiKeys)
           .where(inArray(apiKeys.id, keyIds))
-      : Promise.resolve([] as Array<{ id: string; label: string | null }>),
+      : Promise.resolve(
+          [] as Array<{ id: string; label: string | null; userId: string }>
+        ),
   ]);
 
   const agentById = new Map(
@@ -230,7 +240,10 @@ export async function attachSessionWorkedBy<R extends WorkedByRow>(
     ].filter((id): id is string => typeof id === "string" && id !== "")
   );
   const keyLabel = new Map(
-    keys.map((k) => [k.id.toLowerCase(), k.label?.trim() || null])
+    keys.map((k) => [
+      k.id.toLowerCase(),
+      { label: k.label ? trimEdges(k.label) || null : null, userId: k.userId },
+    ])
   );
   const runnersBySession = new Map<string, typeof runners>();
   for (const r of runners) {
@@ -264,17 +277,25 @@ export async function attachSessionWorkedBy<R extends WorkedByRow>(
         : undefined;
       if (named) {
         add({ name: named.name, source: "runner", machineUserId: named.id });
-      } else if (!r.machineUserId && r.processHost?.trim()) {
+      } else if (
+        !r.machineUserId &&
+        r.processHost &&
+        trimEdges(r.processHost)
+      ) {
         add({
-          name: r.processHost.trim(),
+          name: trimEdges(r.processHost),
           source: "runner",
           machineUserId: null,
         });
       }
     }
     const keyId = sessionClientKeyId(row.metadata);
-    const label = keyId ? keyLabel.get(keyId) : null;
-    if (label) add({ name: label, source: "key", machineUserId: null });
+    // Only a key of the session's owner: `metadata.clientKey` is
+    // client-writable, so another person's key must name nothing here.
+    const key = keyId ? keyLabel.get(keyId) : undefined;
+    if (key?.label && key.userId === row.userId) {
+      add({ name: key.label, source: "key", machineUserId: null });
+    }
 
     return {
       ...row,
