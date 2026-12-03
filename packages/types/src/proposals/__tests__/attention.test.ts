@@ -142,3 +142,67 @@ describe("session bookkeeping — the discriminating pairs", () => {
     ).toBe(false);
   });
 });
+
+describe("resolveProposalAttention — a failed approval handed off (decision A1)", () => {
+  const stamped = (owner: string) => ({
+    failure: {
+      errorClass: "missing_field",
+      handling: {
+        owner,
+        why: owner === "person" ? "loop_cap" : "returned",
+        at: "2026-12-03T10:00:00.000Z",
+        errorId: "f-1",
+        errorClass: "missing_field",
+        returns: { missing_field: 1 },
+      },
+    },
+  });
+
+  it("the AI holds it: out of the person's decisions", () => {
+    expect(
+      resolveProposalAttention({
+        status: "approval_failed",
+        data: stamped("ai"),
+      })
+    ).toBe("notice");
+    expect(
+      resolveProposalAttention({
+        status: "approval_failed",
+        data: stamped("system"),
+      })
+    ).toBe("notice");
+  });
+
+  it("the person holds it, or nothing says: still a decision", () => {
+    expect(
+      resolveProposalAttention({
+        status: "approval_failed",
+        data: stamped("person"),
+      })
+    ).toBe("decide");
+    expect(
+      resolveProposalAttention({
+        status: "approval_failed",
+        data: { failure: { errorClass: "missing_field" } },
+      })
+    ).toBe("decide");
+    expect(resolveProposalAttention({ status: "approval_failed" })).toBe(
+      "decide"
+    );
+  });
+
+  it("a malformed stamp never takes it out of the count", () => {
+    expect(
+      resolveProposalAttention({
+        status: "approval_failed",
+        data: { failure: { handling: { owner: "ai" } } },
+      })
+    ).toBe("decide");
+  });
+
+  it("only a failed row reads the stamp", () => {
+    expect(
+      resolveProposalAttention({ status: "pending", data: stamped("ai") })
+    ).toBe("decide");
+  });
+});
