@@ -16,10 +16,12 @@ import {
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_REFUSED,
   CELL_FRAME_MOUNT_TIMEOUT_MS,
+  CELL_FRAME_PROPOSED_WRITE_REFUSED,
   CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
   buildCellModuleFrameCsp,
   type CellFrameHostModules,
+  type CellFrameProposed,
   type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
 
@@ -185,6 +187,8 @@ function harness(
     locale?: "en" | "fr";
     /** What the frame read door throws, when it refuses. */
     readError?: Error;
+    /** The proposed state the host hands a declaring cell (contract v9). */
+    proposed?: CellFrameProposed;
   } = {}
 ) {
   const posted: Posted[] = [];
@@ -233,6 +237,7 @@ function harness(
     theme: () => "dark",
     ...(opts.locale ? { locale: () => opts.locale! } : {}),
     mechanism: opts.mechanism,
+    ...(opts.proposed ? { proposed: opts.proposed } : {}),
     onWriteAnswer: (r) => answers.push(r),
   });
 
@@ -803,5 +808,49 @@ describe("readsToRefresh — an applied write refreshes what the page shows", ()
         { typeKey: TYPE, viewId: VIEW }
       )
     ).toEqual({ entityIds: [] });
+  });
+});
+
+describe("createModuleFrameHost — a proposed state (frame contract v9)", () => {
+  const PROPOSED: CellFrameProposed = {
+    op: "update",
+    fields: [
+      {
+        path: "properties.status",
+        op: "change",
+        before: "doing",
+        after: "done",
+        drift: "unchanged",
+      },
+    ],
+  };
+
+  it("init carries exactly the state it was handed, and none without one", async () => {
+    const h = harness({ proposed: PROPOSED });
+    await h.send({ type: "synap:ready" });
+    const context = (
+      h.posted[0]!.message as { context: Record<string, unknown> }
+    ).context;
+    expect(context.proposed).toEqual(PROPOSED);
+    expect(context.entityId).toBe(ENTITY);
+
+    const plain = harness();
+    await plain.send({ type: "synap:ready" });
+    expect(
+      (plain.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).not.toHaveProperty("proposed");
+  });
+
+  it("every write from it is answered denied, and the pod's door is never asked", async () => {
+    const h = harness({ proposed: PROPOSED });
+    await h.send(UPDATE);
+    expect(h.calls).toEqual([]);
+    expect(h.answers).toEqual([]);
+    expect(h.posted.at(-1)!.message).toMatchObject({
+      type: "synap:mutate:result",
+      id: "w1",
+      status: "denied",
+      error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
+    });
   });
 });

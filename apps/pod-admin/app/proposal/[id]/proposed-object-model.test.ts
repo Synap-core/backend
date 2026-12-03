@@ -13,6 +13,7 @@ import { proposedRecord } from "./proposal-record-model";
 import {
   UNCHANGED_FIELDS_SHOWN,
   objectLayerOf,
+  proposedFrameState,
   type TargetRead,
 } from "./proposed-object-model";
 
@@ -252,5 +253,134 @@ describe("the other ops", () => {
     expect(view.rows.map((r) => r.key).slice(0, 2)).toEqual(["step0", "step1"]);
     expect(view.rows.length + view.more.length).toBe(12);
     expect(view.more.length).toBeGreaterThan(0);
+  });
+});
+
+describe("proposedFrameState: the change handed to the entity's renderer (contract v9)", () => {
+  const LIVE: TargetRead = {
+    state: "entity",
+    title: "Acme Corp",
+    properties: { website: "https://old.example", fax: "FAX-OLD" },
+  };
+  const CHANGES = [
+    {
+      path: "properties.website",
+      label: "Website",
+      operation: "update" as const,
+      before: "https://old.example",
+      after: "https://acme.example",
+      drift: "unchanged" as const,
+    },
+    {
+      path: "properties.size",
+      label: "Size",
+      operation: "create" as const,
+      after: "50",
+    },
+    {
+      path: "properties.fax",
+      label: "Fax",
+      operation: "delete" as const,
+      before: "FAX-OLD",
+      drift: "changed_since" as const,
+    },
+  ];
+
+  it("carries exactly the fields the request sets, raw, with their befores", () => {
+    expect(
+      proposedFrameState({
+        changes: CHANGES,
+        op: "update",
+        move: null,
+        target: LIVE,
+      })
+    ).toEqual({
+      op: "update",
+      fields: [
+        {
+          path: "properties.website",
+          op: "change",
+          before: "https://old.example",
+          after: "https://acme.example",
+          drift: "unchanged",
+        },
+        {
+          path: "properties.size",
+          op: "add",
+          after: "50",
+          drift: "unknown",
+        },
+        {
+          path: "properties.fax",
+          op: "remove",
+          before: "FAX-OLD",
+          drift: "changed_since",
+        },
+      ],
+    });
+  });
+
+  it("a delete removes every field it lists; a move carries its status keys", () => {
+    const removed = proposedFrameState({
+      changes: [CHANGES[0]!],
+      op: "delete",
+      move: null,
+      target: LIVE,
+    });
+    expect(removed?.fields).toEqual([
+      {
+        path: "properties.website",
+        op: "remove",
+        before: "https://old.example",
+        drift: "unchanged",
+      },
+    ]);
+    const moved = proposedFrameState({
+      // The request's own keys, never an entity field.
+      changes: [{ path: "to", label: "To", operation: "set", after: "client" }],
+      op: "move",
+      move: {
+        from: {
+          key: "prospect",
+          label: "Prospect",
+          category: null,
+          tone: "neutral",
+        },
+        to: { key: "client", label: "Client", category: null, tone: "neutral" },
+        final: false,
+      } as unknown as StatusMoveView,
+      target: LIVE,
+    });
+    expect(moved).toEqual({
+      op: "move",
+      fields: [],
+      move: { from: "prospect", to: "client", final: false },
+    });
+  });
+
+  it("nothing for a reader who cannot read the object, a read not answered, a decided request or a create", () => {
+    for (const target of [
+      { state: "hidden" },
+      { state: "error" },
+      { state: "loading" },
+      null,
+    ] as Array<TargetRead | null>) {
+      expect(
+        proposedFrameState({
+          changes: CHANGES,
+          op: "update",
+          move: null,
+          target,
+        })
+      ).toBeNull();
+    }
+    expect(
+      proposedFrameState({
+        changes: CHANGES,
+        op: "create",
+        move: null,
+        target: LIVE,
+      })
+    ).toBeNull();
   });
 });

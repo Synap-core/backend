@@ -52,14 +52,20 @@ vi.mock("../../_lib/object/connected-objects", () => ({
 /* No renderer bound: the entity-detail slot draws its fallback (the fields). */
 vi.mock("../../_lib/object/content/rendered-object", () => ({
   RenderedObject: (props: {
-    subject: { entityId: string; slot: string };
+    subject: { entityId: string; slot: string; profileSlug?: string };
     fallback: unknown;
+    proposed?: unknown;
   }) =>
     createElement(
       "div",
       {
         "data-rendered-object": props.subject.slot,
         "data-rendered-entity": props.subject.entityId,
+        "data-rendered-kind": props.subject.profileSlug,
+        // What the entity's renderer cell would be handed (contract v9).
+        "data-rendered-proposed": props.proposed
+          ? JSON.stringify(props.proposed)
+          : undefined,
       },
       props.fallback as never
     ),
@@ -734,5 +740,73 @@ describe("approved: the change still drawn, folded under the live entity", () =>
     // As it was asked: the entity's other fields are the live object's.
     expect(fold).not.toContain('data-layer-mark="same"');
     expect(text(fold)).not.toContain("Leave out");
+  });
+});
+
+describe("the entity's own renderer draws the change, when its cell declared it (contract v9)", () => {
+  /** What the page hands the entity's renderer, read back from the stand-in. */
+  const handed = (html: string): unknown => {
+    const m = html.match(/data-rendered-proposed="([^"]*)"/);
+    if (!m) return null;
+    return JSON.parse(
+      m[1]!
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;/g, "'")
+        .replace(/&amp;/g, "&")
+    );
+  };
+
+  it("a pending update the reader can read: the renderer gets exactly the request's fields, the field list under it", () => {
+    state.proposal = acmeUpdate();
+    const html = render();
+    const frame = frameOf(html);
+    expect(frame).toContain('data-rendered-object="entity-detail"');
+    expect(frame).toContain(`data-rendered-entity="${ids.ACME}"`);
+    expect(frame).toContain('data-rendered-kind="company"');
+    expect(handed(html)).toEqual({
+      op: "update",
+      fields: [
+        {
+          path: "properties.website",
+          op: "change",
+          before: "WEBSITE-ASKED-FROM",
+          after: "WEBSITE-NEW",
+          drift: "unchanged",
+        },
+        {
+          path: "properties.size",
+          op: "add",
+          after: "SIZE-NEW",
+          drift: "unknown",
+        },
+        {
+          path: "properties.fax",
+          op: "remove",
+          before: "FAX-OLD",
+          drift: "unknown",
+        },
+      ],
+    });
+    // The page's own drawing is what shows until (and unless) a cell draws.
+    expect(rowOf(html, "properties.website")).toContain(
+      'data-layer-mark="change"'
+    );
+  });
+
+  it("a reader who cannot read the entity: no renderer, only what the request sets", () => {
+    state.proposal = acmeUpdate();
+    state.entity = () => ({
+      data: undefined,
+      isLoading: false,
+      error: { data: { code: "FORBIDDEN" } },
+    });
+    const html = render();
+    expect(html).not.toContain("data-rendered-object");
+    expect(handed(html)).toBeNull();
+  });
+
+  it("a decided request hands the renderer nothing", () => {
+    state.proposal = acmeUpdate("rejected");
+    expect(handed(render())).toBeNull();
   });
 });

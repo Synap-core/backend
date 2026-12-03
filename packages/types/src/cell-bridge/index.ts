@@ -262,6 +262,18 @@ export {
   type CellModuleFrameInput,
 } from "./module-frame.js";
 export {
+  CELL_FRAME_INPUTS,
+  CELL_FRAME_INPUTS_CONFIG_KEY,
+  CELL_FRAME_PROPOSED_OPS,
+  CELL_FRAME_PROPOSED_WRITE_REFUSED,
+  cellDeclaresInput,
+  parseCellFrameInputs,
+  type CellFrameInput,
+  type CellFrameProposed,
+  type CellFrameProposedField,
+  type CellFrameProposedOp,
+} from "./proposed-input.js";
+export {
   CELL_FRAME_ERROR_REASONS,
   CELL_FRAME_MAX_ERROR_CHARS,
   CELL_FRAME_MAX_HEIGHT,

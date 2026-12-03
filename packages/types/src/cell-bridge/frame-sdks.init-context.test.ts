@@ -66,8 +66,26 @@ describe("the frame SDK's init context", () => {
       "goalId",
       "filters",
       "brand",
+      "proposed",
     ]) {
       expect(context).not.toHaveProperty(key);
     }
+  });
+
+  it("carries the proposed state a host sends to a cell that declared it (contract v9)", async () => {
+    const proposed = {
+      op: "update",
+      fields: [
+        {
+          path: "properties.status",
+          op: "change",
+          before: "todo",
+          after: "done",
+          drift: "unchanged",
+        },
+      ],
+    };
+    const context = await frameWith({ workspaceId: "w1", proposed });
+    expect(context.proposed).toEqual(proposed);
   });
 });

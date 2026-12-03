@@ -36,6 +36,12 @@
  * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
  * nothing written. The room-ticket door checks it again.
  *
+ * DECLARED INPUTS (frame contract v9): a cell's `inputs` (`["proposed"]`: it
+ * draws an object as a pending request would leave it) is checked by
+ * `validateRendererBundleDefinition` (`parseCellFrameInputs`) and stored in
+ * the cell's config beside its `editorSchema`, where every host reads it
+ * (`cellDeclaresInput`) before handing the frame a proposed state.
+ *
  * KEPT VERSIONS (0449). The same transaction records the definition with
  * the digest computed here (`officialContentHash`, what Synap's index lists)
  * in `renderer_bundle_versions` and on the bundle row, and keeps only the new
@@ -79,6 +85,7 @@ import {
   type RendererBundleHostModules,
 } from "@synap-core/types/renderables";
 import {
+  CELL_FRAME_INPUTS_CONFIG_KEY,
   FRAME_ROOM_OP,
   FRAME_ROOM_SOURCE,
   parseDeclaredWrites,
@@ -394,10 +401,18 @@ async function installTimed(
             ...(roomCells.includes(cell.key)
               ? { liveRoomAllowed: true as const }
               : {}),
-            defaultConfig:
-              cell.editorSchema !== undefined
+            // The cell's own declarations a host reads before it runs it:
+            // the editor schema its room writes, and the inputs it draws
+            // (contract v9, `cellDeclaresInput`). A bundle states its cells
+            // whole: no inputs declared = none, on an update too.
+            defaultConfig: {
+              ...(cell.editorSchema !== undefined
                 ? { editorSchema: cell.editorSchema }
-                : {},
+                : {}),
+              ...(cell.inputs !== undefined && cell.inputs.length > 0
+                ? { [CELL_FRAME_INPUTS_CONFIG_KEY]: [...cell.inputs] }
+                : {}),
+            },
           });
           written.push({
             typeKey: result.typeKey,
