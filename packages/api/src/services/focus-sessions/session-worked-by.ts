@@ -201,19 +201,18 @@ export async function attachSessionWorkedBy<R extends WorkedByRow>(
             hostUserId: string | null;
           }>
         ),
-    db
-      .select({
-        sessionId: sessionRunners.sessionId,
-        machineUserId: sessionRunners.machineUserId,
-        processHost: sessionRunners.processHost,
-      })
-      .from(sessionRunners)
-      .where(
-        inArray(
-          sessionRunners.sessionId,
-          rows.map((r) => r.id)
-        )
-      ),
+    Promise.all(
+      rows.map((r) =>
+        db
+          .select({
+            sessionId: sessionRunners.sessionId,
+            machineUserId: sessionRunners.machineUserId,
+            processHost: sessionRunners.processHost,
+          })
+          .from(sessionRunners)
+          .where(inArray(sessionRunners.sessionId, [r.id]))
+      )
+    ).then((parts) => parts.flat()),
     keyIds.length > 0
       ? db
           .select({
