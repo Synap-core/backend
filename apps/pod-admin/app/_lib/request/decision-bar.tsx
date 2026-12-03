@@ -1,0 +1,396 @@
+"use client";
+
+/**
+ * THE DECISION BAR's verbs: the ONE component that approves or rejects a
+ * request, on the request page (`ProposalReviewBody`) and on the object it
+ * changes (`/open/document`, `/open/entity`, `/open/session`, through the
+ * same body: wave 7 slice 4, design fe9803a4 §3.2, founder F5 "decide
+ * there, same bar, same door"). Moved out of `ProposalReviewCard.tsx`, where
+ * it was `DecisionButtons`; a tripwire (`__tripwires__/one-decision-bar`)
+ * keeps it the only place that draws these verbs.
+ *
+ * One step at a time: the verbs, the named confirm of an irreversible
+ * Approve, or the Reject sheet.
+ */
+
+import { useState } from "react";
+import { Button, ButtonGroup, Checkbox } from "@heroui/react";
+import { Check, TriangleAlert } from "lucide-react";
+import {
+  identityResolutionByRefFor,
+  pageOnlyReasonActs,
+  proposalPageOnlyReason,
+  type DuplicateItemChoice,
+  type ProposalDuplicateReview,
+} from "@synap-core/types/proposals";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { reviewToolRun } from "@synap-core/types/proposals/capability-run";
+import { verbDisplayName } from "../../../lib/governance-rules/tool-approvals-model";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
+import type { ApprovalRunTwin } from "../approval-progress/approval-progress-model";
+import {
+  AlwaysApproveMenu,
+  RejectNeverMenu,
+} from "../../proposal/[id]/AlwaysApproveMenu";
+import { alwaysRefused } from "../../proposal/[id]/always-sheet-model";
+import {
+  ApproveConfirm,
+  approvePressAct,
+} from "../../proposal/[id]/ApproveConfirm";
+import { alwaysApproveT, proposalPageT } from "../../proposal/[id]/copy";
+import { TwinStopVerbs, TwinVerbs } from "../../proposal/[id]/DuplicateChoice";
+import type { SetupBlock } from "../../proposal/[id]/proposal-setup-model";
+import type { ReviewMark } from "../../proposal/[id]/proposal-review-model";
+import type { ProposalReviewData } from "../../proposal/[id]/ProposalReviewCard";
+import {
+  renderedRevision,
+  useProposalDecision,
+  type ApproveChoice,
+} from "../../proposal/[id]/use-proposal-decision";
+import { REQUEST_CATALOGS } from "./copy";
+import { DisclosedMark } from "./disclosed-mark";
+import { RefuseSheet, RefuseTrigger } from "./refuse-sheet";
+
+/** Where the bar stands: its verbs, Approve's named confirm, or the Reject sheet. */
+export type DecisionStep = "verbs" | "confirming" | "rejecting";
+
+/** What the decision bar offers: the verbs a twin needs, or a plain Approve. */
+export type DecisionMode =
+  | { kind: "plain" }
+  | { kind: "twin-verbs"; review: ProposalDuplicateReview }
+  | {
+      kind: "graph-choices";
+      review: ProposalDuplicateReview;
+      choices: Readonly<Record<string, DuplicateItemChoice | undefined>>;
+    };
+
+/**
+ * The verbs, nothing else. While the pod found a record twin
+ * (`needsIdentityChoice`) there is no plain Approve and no "Approve &
+ * always…": each would approve without the reviewer choosing, and the pod
+ * then keeps both. A single create's twin verbs ARE the approve; a graph's
+ * Approve sends one choice per item and waits while one still needs a pick.
+ */
+export function DecisionBar({
+  proposal: p,
+  mode,
+  undo,
+  onDecided,
+  resume = false,
+  stopTwins = null,
+  setupBlock = null,
+  toolEdits = null,
+}: {
+  proposal: ProposalReviewData;
+  /**
+   * The text changes made on a tool run's card, not yet sent: Approve then
+   * says "Approve with your changes" and sends them with the approval, in one
+   * press (`decision.approveWithChanges`).
+   */
+  toolEdits?: Readonly<Record<string, string>> | null;
+  /**
+   * What must be handed over before it can apply (founder default B5): the
+   * label of the first required setup row still empty. Approve waits, with
+   * "Fill in X first" in its place; Reject stays.
+   */
+  setupBlock?: SetupBlock;
+  mode: DecisionMode;
+  undo: ReviewMark | null;
+  onDecided: () => void;
+  /** A background attempt stopped part-way: approving again finishes it. */
+  resume?: boolean;
+  /**
+   * It stopped on records that already exist: approving again as-is would
+   * stop on them again, so the verbs answer for every such record.
+   */
+  stopTwins?: readonly ApprovalRunTwin[] | null;
+}) {
+  // One step at a time: the verbs; an irreversible Approve, pressed once,
+  // becomes its named confirm; Reject opens its sheet.
+  const [step, setStep] = useState<DecisionStep>("verbs");
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  // The person's "allow without review" tick on an AI-made verb's request.
+  const [allowVerb, setAllowVerb] = useState(false);
+  // A rule menu decides through its own calls (approve or reject, then a
+  // rule): the bar holds every verb while either it or a menu is deciding.
+  const [ruleRunning, setRuleRunning] = useState(false);
+  const decision = useProposalDecision(p.id, onDecided, {
+    onRejected: () => setStep("verbs"),
+    expectedRevision: renderedRevision(p),
+    revertable: p.revertable,
+  });
+  const busy = decision.busy || ruleRunning;
+  const t = proposalPageT();
+  const rt = useT(REQUEST_CATALOGS);
+  // A rule is a pod admin's to set (`assertCanManageRule`): anyone else would
+  // decide, then be refused the rule they chose, so the menus are not offered.
+  const mayRule = useConsoleRole() === "admin";
+
+  // ONE Refuse for every request (M2 / S8): the same trigger beside the
+  // primary verb, the same sheet.
+  if (step === "rejecting") {
+    return (
+      <RefuseSheet
+        kind="proposal"
+        busy={busy}
+        pending={decision.rejecting}
+        onRefuse={(why) => decision.reject(why ?? "")}
+        onCancel={() => setStep("verbs")}
+      />
+    );
+  }
+
+  const rejectButton = (
+    <RefuseTrigger
+      kind="proposal"
+      isDisabled={busy}
+      onPress={() => setStep("rejecting")}
+    />
+  );
+  /* The twin verbs approve in one press each, with no confirm step: there
+     "Can't be undone" stays a mark beside Reject. The plain Approve says it
+     on its first press instead (`ApproveConfirm`). */
+  const undoChip = undo && <DisclosedMark mark={undo} icon={TriangleAlert} />;
+
+  if (stopTwins && stopTwins.length > 0 && mode.kind !== "twin-verbs") {
+    const choice: ApproveChoice =
+      mode.kind === "graph-choices"
+        ? {
+            identityResolutionByRef: identityResolutionByRefFor(
+              mode.review.items,
+              mode.choices
+            ).byRef,
+          }
+        : {};
+    return (
+      <div className="flex flex-col gap-2.5">
+        <TwinStopVerbs
+          twins={stopTwins}
+          onAnswer={(identityResolutionForTwins) =>
+            decision.approve({ ...choice, identityResolutionForTwins })
+          }
+          busy={busy}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {rejectButton}
+          {undoChip}
+        </div>
+      </div>
+    );
+  }
+
+  if (mode.kind === "twin-verbs") {
+    return (
+      <div className="flex flex-col gap-2.5">
+        <TwinVerbs
+          twins={mode.review.resolvable}
+          pickedId={pickedId}
+          onPick={setPickedId}
+          onResolve={(identityResolution) =>
+            decision.approve({ identityResolution })
+          }
+          busy={busy}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {rejectButton}
+          {undoChip}
+        </div>
+      </div>
+    );
+  }
+
+  // "Allow without review" (founder, 21 Nov 2026): offered by the pod
+  // (`allowWithoutReview` on `proposals.get`, the ONE derivation the approve
+  // door enforces) on an AI-made verb's own request, to a pod admin (the
+  // mode is pod-wide). Never a menu of its own: a tick on this approval.
+  const verbOffer =
+    mayRule && mode.kind === "plain" ? (p.allowWithoutReview ?? null) : null;
+  let choice: ApproveChoice =
+    verbOffer && allowVerb ? { allowWithoutReview: true } : {};
+  let waiting = false;
+  if (mode.kind === "graph-choices") {
+    const { byRef, missing } = identityResolutionByRefFor(
+      mode.review.items,
+      mode.choices
+    );
+    choice = { identityResolutionByRef: byRef };
+    waiting = missing.length > 0;
+  }
+
+  // A tool run's text edited before approving goes on its revision chain
+  // (`decision.approveWithChanges`, main): the verb says so.
+  const withEdits =
+    toolEdits !== null && Object.keys(toolEdits).length > 0 && !resume;
+  const verb = withEdits
+    ? t("toolRun.approveWithChanges")
+    : resolveActionLabel(resume ? "resume" : "approve");
+  const approve = () =>
+    withEdits
+      ? decision.approveWithChanges({ ...toolEdits }, choice)
+      : decision.approve(choice);
+  if (step === "confirming" && undo) {
+    return (
+      <ApproveConfirm
+        verb={verb}
+        undo={undo}
+        loading={decision.approving}
+        disabled={busy || waiting || setupBlock !== null}
+        onConfirm={approve}
+        onCancel={() => setStep("verbs")}
+      />
+    );
+  }
+  /* Never widen autonomy beside the approval of something that acts on its
+     own: that moment is for reading it, not for "always". */
+  // A floor routed it: no rule can skip it, so "Always approve" is not
+  // offered; its sentence says why (design c38564eb §3).
+  const refused = mayRule && mode.kind === "plain" ? alwaysRefused(p) : null;
+  const mayAlways =
+    mayRule &&
+    mode.kind === "plain" &&
+    !refused &&
+    !pageOnlyReasonActs(proposalPageOnlyReason(p));
+  // "Never" narrows, so it stays beside a change that acts on its own.
+  const mayNever = mayRule && mode.kind === "plain";
+  // A tool run's policy menus are the advanced part: behind Details, never
+  // in the row (main, the tool-run card).
+  const menusInDetails = reviewToolRun(p.review) !== null;
+
+  /* ONE row at every width. In a narrow bar (a phone, founder 17 Nov 2026)
+     Approve and Reject are split buttons, each chevron opening its rule
+     menu, and the verbs drop their glyph or the two groups wrap at 390 px.
+     In a wide bar (desktop, founder 18 Nov 2026: "keep the full row with
+     approve always & reject always") the four are labelled buttons. Both
+     forms are rendered; the BAR's width picks one (`.rq-verbs` in
+     globals.css: a container query, so the docked panel follows its own
+     width, not the window's). Without a menu the verb is a plain button. */
+  const ruleProps = {
+    proposal: p,
+    agentName: p.agentActorName ?? null,
+    disabled: busy,
+    onRunningChange: setRuleRunning,
+    onDone: onDecided,
+  };
+  const rowAlways = mayAlways && !menusInDetails;
+  const rowNever = mayNever && !menusInDetails;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="rq-verbs">
+        <div
+          data-decision-verbs=""
+          className="flex flex-wrap items-center gap-2"
+        >
+          <ButtonGroup>
+            <Button
+              color="success"
+              className="min-h-11 px-3 sm:px-4"
+              startContent={
+                <Check size={16} className="rq-lead hidden sm:block" />
+              }
+              isLoading={decision.approving}
+              isDisabled={busy || waiting || setupBlock !== null}
+              aria-describedby={setupBlock ? "review-setup-block" : undefined}
+              onPress={() =>
+                approvePressAct(undo) === "confirm"
+                  ? setStep("confirming")
+                  : approve()
+              }
+            >
+              {verb}
+            </Button>
+            {rowAlways ? (
+              <AlwaysApproveMenu {...ruleProps} className="rq-split-only" />
+            ) : null}
+          </ButtonGroup>
+          <ButtonGroup>
+            {rejectButton}
+            {rowNever ? (
+              <RejectNeverMenu {...ruleProps} className="rq-split-only" />
+            ) : null}
+          </ButtonGroup>
+          {rowAlways ? (
+            <AlwaysApproveMenu
+              {...ruleProps}
+              trigger="labelled"
+              className="rq-full-only"
+            />
+          ) : null}
+          {rowNever ? (
+            <RejectNeverMenu
+              {...ruleProps}
+              trigger="labelled"
+              className="rq-full-only"
+            />
+          ) : null}
+        </div>
+      </div>
+      {menusInDetails && (mayAlways || mayNever) ? (
+        <details data-tool-run-policy="" className="text-[12.5px]">
+          <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">
+            {t("toolRun.details")}
+          </summary>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {mayAlways ? (
+              <AlwaysApproveMenu {...ruleProps} trigger="labelled" />
+            ) : null}
+            {mayNever ? (
+              <RejectNeverMenu {...ruleProps} trigger="labelled" />
+            ) : null}
+          </div>
+        </details>
+      ) : null}
+      {verbOffer ? (
+        <Checkbox
+          data-allow-without-review=""
+          size="sm"
+          isSelected={allowVerb}
+          onValueChange={setAllowVerb}
+          isDisabled={busy}
+          aria-describedby="review-allow-without-review"
+        >
+          <span className="flex flex-col gap-0.5">
+            <span className="text-[13px]">
+              {t("decide.allowWithoutReview", {
+                action: verbDisplayName({ verbId: verbOffer.verb }),
+              })}
+            </span>
+            <span
+              id="review-allow-without-review"
+              className="text-[12px] text-foreground/70"
+            >
+              {t("decide.allowWithoutReviewHint")}
+            </span>
+          </span>
+        </Checkbox>
+      ) : null}
+      {refused?.sentence ? (
+        <span
+          data-always-refused={refused.code}
+          className="text-[12px] text-foreground/70"
+        >
+          {alwaysApproveT()("sheet.refused", { sentence: refused.sentence })}
+        </span>
+      ) : null}
+      {waiting && (
+        <span className="text-[12px] text-foreground/70">
+          {t("decide.pickFirst")}
+        </span>
+      )}
+      {setupBlock && (
+        <span
+          id="review-setup-block"
+          data-setup-block={setupBlock.kind}
+          className="text-[12.5px] text-foreground/80"
+        >
+          {setupBlock.kind === "fill"
+            ? rt("setup.fillFirst", { name: setupBlock.name })
+            : setupBlock.kind === "connect"
+              ? // The hand-over above says how; the bar says only what waits.
+                rt("setup.connectFirst")
+              : rt("setup.cannotTell")}
+        </span>
+      )}
+    </div>
+  );
+}
