@@ -26,7 +26,10 @@ import {
 import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
 import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.js";
-import { kitLayersImportedBy } from "../renderables/renderer-bundle.js";
+import {
+  importsBaseKit,
+  kitLayersImportedBy,
+} from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
 import {
   frameTokensWithBrand,
@@ -165,9 +168,12 @@ export function cellModuleNeedsJsxDev(code: string): boolean {
   return code.includes("react/jsx-dev-runtime");
 }
 
-/** Whether a frame's code imports the shared kit (a space package does). */
+/**
+ * Whether a frame's code imports the shared kit (a space package does), by
+ * import syntax (`importsBaseKit`): a string that only names it is no import.
+ */
 export function cellModuleNeedsKit(code: string): boolean {
-  return /["']@synap\/kit["']/.test(code);
+  return importsBaseKit(code);
 }
 
 /**

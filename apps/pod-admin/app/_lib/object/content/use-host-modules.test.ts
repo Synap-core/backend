@@ -4,19 +4,72 @@
  * cached set, NOT_FOUND is "no bundle", and anything else (a failure, an
  * answer without React) is FAILED, never "no bundle".
  */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
+/** What the pod answers: the base set, and each kit layer by module name. */
+const pod = vi.hoisted(() => ({
+  kit: "export const Card = 1;",
+  layers: {} as Record<string, string>,
+}));
+vi.mock("../../../../lib/trpc", () => ({
+  trpc: {
+    renderers: {
+      hostModules: {
+        useQuery: (
+          input: { modules?: string[] } | undefined,
+          opts: { enabled?: boolean }
+        ) => {
+          const done = { isLoading: false, error: null, refetch: () => {} };
+          if (opts?.enabled === false) return { ...done, data: undefined };
+          if (input?.modules)
+            return {
+              ...done,
+              data: {
+                setSha256: "s1",
+                modules: Object.fromEntries(
+                  input.modules
+                    .filter((m) => pod.layers[m] !== undefined)
+                    .map((m) => [m, pod.layers[m]])
+                ),
+              },
+            };
+          return {
+            ...done,
+            data: {
+              notModified: false,
+              setSha256: "s1",
+              modules: {
+                react: "r",
+                reactDom: "rd",
+                reactDomClient: "rdc",
+                jsxRuntime: "jsx",
+                tokensCss: ":root{}",
+                kit: pod.kit,
+              },
+              kitExports: [],
+            },
+          };
+        },
+      },
+    },
+  },
+}));
 
 import {
   cachedHostModules,
   forgetHostModules,
   HOST_MODULES_READ_RETRIES,
   hostModulesFromWire,
+  HOST_MODULES_READ_MAX,
   hostModulesState,
+  kitLayersReadRefusal,
   kitLayersToRead,
   retryHostModulesRead,
+  useHostModules,
   withKitLayers,
+  type HostModulesState,
 } from "./use-host-modules";
 
 const MODULES = {
@@ -279,5 +332,81 @@ describe("kitLayersToRead — the layers a cell reaches (frame contract 8)", () 
 
   it("a cell that imports nothing of the kit reads no layer", () => {
     expect(kitLayersToRead("export default () => null;", KIT)).toEqual([]);
+  });
+});
+
+/** One render of the hook (server render: no effect runs), as a frame sees it. */
+function drawnOnce(code: string): HostModulesState {
+  let state: HostModulesState | undefined;
+  function Probe() {
+    state = useHostModules(true, code);
+    return null;
+  }
+  renderToStaticMarkup(createElement(Probe));
+  return state!;
+}
+
+describe("useHostModules — the set a frame draws from (frame contract 8)", () => {
+  beforeEach(() => {
+    pod.kit = "export const Card = 1;";
+    pod.layers = {};
+  });
+
+  it("a layer read that imports a layer not read yet is LOADING, never a ready set missing it", () => {
+    pod.layers = {
+      "kit:editor":
+        'import{Doc}from"@synap/kit/shared";export const Editor = Doc;',
+      "kit:shared": "export const Doc = 1;",
+    };
+    expect(
+      drawnOnce(
+        'import { Editor } from "@synap/kit/editor";\nexport default Editor;'
+      )
+    ).toEqual({ state: "loading" });
+  });
+
+  it("a layer the kit imports is read with the kit's first answer, and the set is ready with it", () => {
+    pod.kit = 'import{Icon}from"@synap/kit/shared";export const Card = Icon;';
+    pod.layers = { "kit:shared": "export const Icon = 1;" };
+    const state = drawnOnce(
+      'import { Card } from "@synap/kit";\nexport default Card;'
+    );
+    expect(state).toMatchObject({
+      state: "ready",
+      modules: {
+        kit: pod.kit,
+        kitLayers: { shared: "export const Icon = 1;" },
+      },
+    });
+  });
+
+  it("a layer that imports nothing is ready at once", () => {
+    pod.layers = { "kit:whiteboard": "export const W = 1;" };
+    expect(
+      drawnOnce('import { W } from "@synap/kit/whiteboard";\nexport default W;')
+    ).toMatchObject({
+      state: "ready",
+      modules: { kitLayers: { whiteboard: "export const W = 1;" } },
+    });
+  });
+
+  it(`a cell reaching more than ${HOST_MODULES_READ_MAX} layers fails, saying so, and reads none`, () => {
+    const names = Array.from(
+      { length: HOST_MODULES_READ_MAX + 1 },
+      (_, i) => `l${i}`
+    );
+    const code = names.map((n) => `import "@synap/kit/${n}";`).join("\n");
+    expect(kitLayersReadRefusal(names.slice(0, HOST_MODULES_READ_MAX))).toBe(
+      null
+    );
+    expect(drawnOnce(code)).toMatchObject({
+      state: "failed",
+      failure: {
+        step: "modules",
+        message: expect.stringMatching(
+          /17 kit layers; one read carries at most 16/
+        ),
+      },
+    });
   });
 });

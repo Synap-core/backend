@@ -495,6 +495,44 @@ describe("kit layers embed transitively (frame contract 8)", () => {
     );
   });
 
+  it("a string or a comment that only names a kit module is no import: a contract 7 layer stays as it was", () => {
+    // A published contract 7 layer that NAMES other kit modules without
+    // importing them (an error message, a comment, a constant).
+    const NAMING =
+      'const SPEC = "@synap/kit/editor";\n// see "@synap/kit/charts"\nthrow new Error(\'needs "@synap/kit"\');\nexport const W = 1;';
+    const host: CellFrameHostModules = {
+      ...MODULES,
+      kitLayers: {
+        whiteboard: NAMING,
+        editor: EDITOR,
+        charts: "export const C = 1;",
+      },
+    };
+    expect(cellModuleFrameKit(DRAWING, host)).toEqual({
+      kit: false,
+      layers: ["whiteboard"],
+    });
+    expect(
+      cellModuleHostModulesRefusal(DRAWING, { ...host, kit: undefined })
+    ).toBe(null);
+    const p = payload(build(DRAWING, host));
+    expect(
+      Object.keys(p).filter((k) => k === "kit" || k.startsWith("kit:"))
+    ).toEqual(["kit:whiteboard"]);
+    // Every import form esbuild or a person writes is one.
+    for (const code of [
+      'import{a as b}from"@synap/kit/shared";',
+      'import "@synap/kit/shared";',
+      "import'@synap/kit/shared';",
+      'export*from"@synap/kit/shared";',
+      'export { a } from "@synap/kit/shared";',
+      'const m = await import("@synap/kit/shared");',
+    ])
+      expect(cellModuleKitLayers(code), code).toEqual(["shared"]);
+    expect(cellModuleNeedsKit('import{a}from"@synap/kit";')).toBe(true);
+    expect(cellModuleNeedsKit('const name = "@synap/kit";')).toBe(false);
+  });
+
   it("a frame whose modules import no layer is byte-identical to contract 7's", () => {
     for (const code of [
       CELL,

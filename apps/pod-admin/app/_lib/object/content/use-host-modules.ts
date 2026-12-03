@@ -229,6 +229,13 @@ export function withKitLayers(
 }
 
 /**
+ * The most modules one `renderers.hostModules` read may name (the router's
+ * `modules: z.array(...).max(16)`): a cell that reaches more kit layers
+ * cannot be drawn here, and says so (`kitLayersReadRefusal`).
+ */
+export const HOST_MODULES_READ_MAX = 16;
+
+/**
  * The kit layers to read for a cell (frame contract 8): the ones its code
  * names, and every one the base kit or a layer already read imports, by the
  * frame's own rule (`cellModuleFrameKit`). A layer that imports another is
@@ -242,8 +249,21 @@ export function kitLayersToRead(
   return cellModuleFrameKit(code, { kit, kitLayers }).layers;
 }
 
+/** Why a cell reaching `layers` cannot be read in one go, or null. */
+export function kitLayersReadRefusal(
+  layers: readonly string[]
+): DrawFailure | null {
+  return layers.length > HOST_MODULES_READ_MAX
+    ? {
+        step: "modules",
+        unusable: true,
+        message: `This view needs ${layers.length} kit layers; one read carries at most ${HOST_MODULES_READ_MAX}.`,
+      }
+    : null;
+}
+
 /** The layer sources a layer read answered, by layer name. */
-function layerSourcesOf(
+export function layerSourcesOf(
   data: unknown,
   layers: readonly string[]
 ): Record<string, string> {
@@ -281,15 +301,25 @@ export function useHostModules(enabled = true, code = ""): HostModulesState {
       })
     : { state: "loading" };
   const baseKit = base.state === "ready" ? base.modules.kit : undefined;
-  // Layers a read layer imports, learned after reading it (only grows).
-  const [learned, setLearned] = useState<readonly string[]>([]);
+  // Layers a read layer imports, learned after reading it, for THIS code
+  // (a new cell starts from nothing).
+  const [learned, setLearned] = useState<{
+    code: string;
+    layers: readonly string[];
+  }>({ code, layers: [] });
   const layersKey = useMemo(
     () =>
-      [...new Set([...kitLayersToRead(code, baseKit), ...learned])]
+      [
+        ...new Set([
+          ...kitLayersToRead(code, baseKit),
+          ...(learned.code === code ? learned.layers : []),
+        ]),
+      ]
         .sort()
         .join(" "),
     [code, baseKit, learned]
   );
+  const tooMany = kitLayersReadRefusal(layersKey ? layersKey.split(" ") : []);
   const wanted = useMemo(
     () => (layersKey ? layersKey.split(" ").map(kitLayerModule) : []),
     [layersKey]
@@ -297,22 +327,37 @@ export function useHostModules(enabled = true, code = ""): HostModulesState {
   const layerQuery = trpc.renderers.hostModules.useQuery(
     { modules: wanted },
     {
-      enabled: enabled && wanted.length > 0 && base.state === "ready",
+      enabled:
+        enabled && wanted.length > 0 && base.state === "ready" && !tooMany,
       retry: retryHostModulesRead,
       staleTime: Infinity,
     }
   );
-  useEffect(() => {
-    if (!layersKey) return;
+  // The layers the ones just read import, not read yet: until they are, the
+  // set is incomplete and the frame is not drawn (never a ready set that
+  // then refuses for a missing layer).
+  const unread = useMemo(() => {
+    if (!layersKey) return [];
     const read = layersKey.split(" ");
-    const reached = kitLayersToRead(
+    return kitLayersToRead(
       code,
       baseKit,
       layerSourcesOf(layerQuery.data, read)
-    );
-    if (reached.some((layer) => !read.includes(layer)))
-      setLearned((prev) => [...new Set([...prev, ...reached])].sort());
+    ).filter((layer) => !read.includes(layer));
   }, [code, baseKit, layersKey, layerQuery.data]);
+  const unreadKey = unread.join(" ");
+  useEffect(() => {
+    if (!unreadKey) return;
+    setLearned((prev) => ({
+      code,
+      layers: [
+        ...new Set([
+          ...(prev.code === code ? prev.layers : []),
+          ...unreadKey.split(" "),
+        ]),
+      ].sort(),
+    }));
+  }, [code, unreadKey]);
   const baseSet = base.state === "ready" ? base : null;
   // One object per answer: the frame's srcdoc is built from it once.
   const combined = useMemo(
@@ -337,5 +382,13 @@ export function useHostModules(enabled = true, code = ""): HostModulesState {
       layerQuery.data,
     ]
   );
-  return baseSet ? combined : base;
+  if (!baseSet) return base;
+  if (tooMany)
+    return {
+      state: "failed",
+      failure: tooMany,
+      retry: () => void query.refetch(),
+    };
+  if (unread.length > 0) return { state: "loading" };
+  return combined;
 }

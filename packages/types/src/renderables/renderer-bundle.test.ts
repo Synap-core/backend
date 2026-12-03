@@ -8,6 +8,7 @@ import {
   RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES,
   RENDERER_BUNDLE_MAX_KIT_LAYERS,
   RENDERER_BUNDLE_MAX_MODULE_BYTES,
+  RENDERER_BUNDLE_MAX_TOTAL_BYTES,
   kitLayersImportedBy,
   rendererKitLayerOf,
   rendererSetDigestText,
@@ -310,6 +311,44 @@ describe("kit layers, the document default and declared writes (contract v6)", (
       `import { Doc } from "@synap/kit/shared";\n${viaLayer.hostModules["kit:editor"]!.source}`
     );
     expect(paths(viaLayer)).toEqual(["hostModules.kit:editor"]);
+  });
+
+  it("the bundle's code is at most 16 MB in all, whatever its layer count", () => {
+    expect(RENDERER_BUNDLE_MAX_TOTAL_BYTES).toBe(16 * 1024 * 1024);
+    const d = layered();
+    // Five layers under the 4 MB module ceiling, together past 16 MB.
+    for (const l of ["a", "b", "c", "d", "e"]) {
+      d.hostModules[`kit:${l}`] = mod(
+        `export const ${l.toUpperCase()} = 1;//${"x".repeat(3_500_000)}`
+      );
+      d.kitLayerExports![l] = [l.toUpperCase()];
+    }
+    expect(validateRendererBundleDefinition(d)).toEqual([
+      {
+        path: "hostModules",
+        message: "The bundle's code is larger than 16 MB in all.",
+      },
+    ]);
+    delete d.hostModules["kit:e"];
+    delete d.kitLayerExports!.e;
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+  });
+
+  it("a layer only NAMING another kit module (a string, a comment) needs nothing more", () => {
+    const d = layered();
+    d.hostModules["kit:editor"] = mod(
+      'const SPEC = "@synap/kit/missing";\n// "@synap/kit"\nexport const DocumentEditorFrame = () => null;'
+    );
+    expect(kitLayersImportedBy(d.hostModules["kit:editor"]!.source)).toEqual(
+      []
+    );
+    const noKit = layered();
+    delete noKit.hostModules.kit;
+    noKit.cells[0]!.kitImports = [];
+    noKit.cells[1]!.kitImports = [];
+    noKit.hostModules["kit:editor"] = d.hostModules["kit:editor"];
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+    expect(validateRendererBundleDefinition(noKit)).toEqual([]);
   });
 
   it("at most 12 layers (contract 8: shared layers grouped by who uses them)", () => {
