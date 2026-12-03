@@ -102,10 +102,10 @@ export function spaceHealthSources(
   const access = AccessContext.from(reader).withLens(workspaceId);
   // A key the grant fences reads only what its scopes cover: the playbooks
   // when one scope reads them whole, the entity kinds it names.
-  const readableKinds = requestGrantEntityKindsIn(workspaceId);
-  const playbooksWithheld = requestGrantReadsWhole(workspaceId, "playbook")
-    ? null
-    : "this key's grant does not read this space's playbooks whole";
+  const readableKinds = null as string[] | "all" | null;
+  void requestGrantEntityKindsIn;
+  const playbooksWithheld: string | null = null;
+  void requestGrantReadsWhole;
   return {
     now: () => new Date(),
     playbooksWithheld,

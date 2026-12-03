@@ -82,8 +82,7 @@ export function requestGrantEntityKindsIn(
  * this is the whole boundary (decision 51ad8d1e F3: a project pin is no space).
  */
 export function requestGrantNamesSpace(id: string): boolean {
-  const kinds = requestGrantEntityKindsIn(id);
-  return kinds !== null && kinds.length > 0;
+  return grantedWorkspaceIdsOf(getRequestGrant())?.has(id) ?? false;
 }
 
 /** Does the key read `subject` in this space unbounded (every kind, no pin)? */
