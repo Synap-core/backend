@@ -24021,10 +24021,11 @@ export interface SynthesisSource {
 	id: string;
 	title: string;
 	/**
-	 * The attached document's id, when this is an entity whose body lives in a
-	 * document. ABSENT (never null) for rows with none (library, semantic,
-	 * procedural), so a caller can `synap_get_document` it without first
-	 * fetching the entity to learn the id.
+	 * The attached document's id, when this is an entity row whose body lives in
+	 * a document (the semantic substrate is made of such rows). ABSENT (never
+	 * null) when the row has none, as library and procedural items never do, so a
+	 * caller can `synap_get_document` it without first fetching the entity to
+	 * learn the id.
 	 */
 	documentId?: string;
 }
@@ -24055,8 +24056,9 @@ export interface SupersededSource extends SynthesisSource {
  * `omitted`/`total` alone told a caller only that its answer was partial, with
  * no door to complete it: the agent read "16 of 20 items are not shown" and had
  * no cursor, no id and no follow-up call. `omittedSources` closes that — every
- * dropped item's `{substrate, id, title}`, the SAME shape `sources` already
- * carries, so the agent completes the answer with a tool it already has
+ * dropped item's `{substrate, id, title}` (plus `documentId` when the row has
+ * one), the SAME shape `sources` already carries, so the agent completes the
+ * answer with a tool it already has
  * (`synap_get_entity` / `synap_get_entities` on those ids). No cursor and no
  * server-side paging state: the ids were already computed before the budget
  * check ran, so naming them costs nothing new.
