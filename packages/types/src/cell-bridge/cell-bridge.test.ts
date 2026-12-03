@@ -509,9 +509,9 @@ describe("the read allowlist", () => {
       pickBridgeParams("attention.needsYou", { profileSlugs: "deal,task" })
     ).toEqual({ profileSlugs: "deal,task" });
     const ids = Array.from({ length: 50 }, (_, i) => `pb-${i}`);
-    expect(
-      pickBridgeParams("playbook.process", { playbookIds: ids })
-    ).toEqual({ playbookIds: ids.join(",") });
+    expect(pickBridgeParams("playbook.process", { playbookIds: ids })).toEqual({
+      playbookIds: ids.join(","),
+    });
     for (const bad of [
       [...ids, "pb-50"],
       [["deal"]],

@@ -124,9 +124,9 @@ describe("isReadDeclared", () => {
     const kinds = [
       { op: "flow.of" as const, params: { profileSlugs: "deal,task,lead" } },
     ];
-    expect(isReadDeclared(kinds, "flow.of", { profileSlugs: "task,deal" })).toBe(
-      true
-    );
+    expect(
+      isReadDeclared(kinds, "flow.of", { profileSlugs: "task,deal" })
+    ).toBe(true);
     expect(
       isReadDeclared(kinds, "flow.of", { profileSlugs: "deal,invoice" })
     ).toBe(false);
