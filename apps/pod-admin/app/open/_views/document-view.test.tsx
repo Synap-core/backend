@@ -146,7 +146,7 @@ describe("/open/document: a text document and Synap's editor", () => {
     expect(out).not.toContain("Editing here comes with");
   });
 
-  it("a bundle with the document cell: the editor is drawn in the reader, never the static body", () => {
+  it("a bundle with the document cell: the editor's page fills the reader, never the static body", () => {
     renderers = {
       bundle: {
         slug: "synap",
@@ -166,8 +166,9 @@ describe("/open/document: a text document and Synap's editor", () => {
     };
     answer = doc("  ", true);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
-    // Even an empty document opens in the reader: the editor writes it.
-    expect(out).toContain('data-reader="document"');
+    // Even an empty document opens in the reader: the editor writes it. Its
+    // frame draws the browser's document page, which fills the window.
+    expect(out).toContain('data-reader="fill"');
     // The cell's code is loading: its skeleton, not the reader's sentence.
     expect(out).not.toContain(READER);
     expect(out).not.toContain("Editing here comes with");

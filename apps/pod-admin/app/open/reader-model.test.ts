@@ -17,6 +17,13 @@ describe("readerLayout: big content reads in the window", () => {
     expect(isReaderObject("document", { drawn: true })).toBe(true);
   });
 
+  it("a document drawn by the renderers' document page fills: the page sets its own measure", () => {
+    expect(readerLayout("document", { drawn: true, page: true })).toBe("fill");
+    // Only a drawn one, and only a document.
+    expect(readerLayout("document", { drawn: false, page: true })).toBeNull();
+    expect(readerLayout("entity", { drawn: true, page: true })).toBeNull();
+  });
+
   it("small objects keep the card, drawn or not", () => {
     for (const type of [
       "entity",
