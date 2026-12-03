@@ -155,12 +155,10 @@ describe("mayPersistQueryKey: never a secret or a security read", () => {
     // 3 Dec 2026: a restored copy ran the previous editor after the pod
     // updated its bundle (it is read once per page life, never asked again).
     expect(mayPersistQueryKey(key("renderers.hostModules", {}))).toBe(false);
-    expect(
-      mayPersistQueryKey(key("renderers.hostModules", { modules: ["kit:editor"] }))
-    ).toBe(false);
-    expect(
-      mayPersistQueryKey(key("renderers.hostModules", { knownSetSha256: "a" }))
-    ).toBe(false);
+    const layers = key("renderers.hostModules", { modules: ["kit:editor"] });
+    expect(mayPersistQueryKey(layers)).toBe(false);
+    const known = key("renderers.hostModules", { knownSetSha256: "a" });
+    expect(mayPersistQueryKey(known)).toBe(false);
     // The bundle's status is small and asked again on every mount: kept.
     expect(mayPersistQueryKey(key("renderers.status"))).toBe(true);
   });
@@ -315,11 +313,13 @@ describe("whose cache it is, and for how long", () => {
 
   it("never restores the renderer bundle's code a cache already holds", async () => {
     const source = client();
-    source.setQueryData(key("renderers.hostModules", { modules: ["kit:editor"] }), {
+    const layers = key("renderers.hostModules", { modules: ["kit:editor"] });
+    source.setQueryData(layers, {
       setSha256: "old-set",
       modules: { "kit:editor": "/* the previous editor */" },
     });
-    source.setQueryData(key("renderers.status"), { bundle: { version: "h-old" } });
+    const status = { bundle: { version: "h-old" } };
+    source.setQueryData(key("renderers.status"), status);
     // Written by the predicate before 3 Dec 2026, which kept it.
     const { dehydrate } = await import("@tanstack/react-query");
     const SuperJSON = (await import("superjson")).default;
@@ -330,12 +330,8 @@ describe("whose cache it is, and for how long", () => {
     });
     const target = client();
     expect(await restoreQueryCache(target, store, SCOPE)).toBe("restored");
-    expect(
-      target.getQueryState(key("renderers.hostModules", { modules: ["kit:editor"] }))
-    ).toBeUndefined();
-    expect(target.getQueryData(key("renderers.status"))).toEqual({
-      bundle: { version: "h-old" },
-    });
+    expect(target.getQueryState(layers)).toBeUndefined();
+    expect(target.getQueryData(key("renderers.status"))).toEqual(status);
   });
 
   it("filters a denied query that is already on disk", async () => {
