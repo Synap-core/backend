@@ -662,7 +662,7 @@ describe("recent and bounded", () => {
       })
     );
     const full = run({ playbooks: pbs(rows) });
-    const fitted = fitSpaceHealth(full, 1500);
+    const fitted = fitSpaceHealth(full, 4000);
     expect(JSON.stringify(fitted).length).toBeLessThan(
       JSON.stringify(full).length
     );
