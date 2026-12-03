@@ -4378,6 +4378,54 @@ _ue_release_older() { # <a> <b> [<a manifest> <b record>]
     return 1
 }
 
+# A HOST build (--from-source: record source:true) against a registry release,
+# ordered by git ancestry in this checkout's own objects (no fetch).
+# _ue_release_older skips createdAt for a host build (the host's clock), so a
+# release at the same migration level passed whatever its commit: on 3 Dec 2026
+# the nightly fast channel moved a pod from a host build of 710332f back to
+# main-12ecce9, an ancestor of it. Sets UE_HOLDS:
+#   same   the release is the commit the pod runs;
+#   older  the release's commit is an ancestor of the running one, or the
+#          running build is that commit plus local changes (local-<sha>-dirty);
+#   ""     anything else: a newer or unrelated commit, no checkout, a commit
+#          this checkout does not have, a git error. Not decided here: the
+#          usual order applies. Only git's own "is an ancestor" answer refuses.
+_ue_host_build_holds() { # <release manifest> <running record>
+    UE_HOLDS=""
+    local a b root rc=0
+    [ "$(jq -r '.source // false' "$2" 2>/dev/null || true)" = true ] || return 0
+    [ "$(jq -r '.source // false' "$1" 2>/dev/null || true)" = true ] && return 0
+    a="$(jq -r '.gitSha // empty | strings' "$1" 2>/dev/null || true)"
+    b="$(jq -r '.gitSha // empty | strings' "$2" 2>/dev/null || true)"
+    [[ "$a" =~ ^[0-9a-f]{40}$ ]] && [[ "$b" =~ ^[0-9a-f]{40}$ ]] || return 0
+    if [ "$a" = "$b" ]; then
+        case "$(jq -r '.id // empty' "$2" 2>/dev/null || true)" in *-dirty) UE_HOLDS=older ;; *) UE_HOLDS=same ;; esac
+        return 0
+    fi
+    root="$(_ue_git rev-parse --show-toplevel 2>/dev/null || true)"
+    if [ -z "$root" ] || ! _ue_git -C "$root" cat-file -e "${a}^{commit}" 2>/dev/null || ! _ue_git -C "$root" cat-file -e "${b}^{commit}" 2>/dev/null; then
+        _ue_log "Commit ${a:0:12} of ${UE_TO} cannot be compared with the running host build's ${b:0:12} in this checkout (not there, or no checkout): the usual order applies"
+        return 0
+    fi
+    _ue_git -C "$root" merge-base --is-ancestor "$a" "$b" 2>/dev/null || rc=$?
+    [ "$rc" = 0 ] && UE_HOLDS=older
+    return 0
+}
+
+# git for that check, run as root by the timer: git refuses a checkout another
+# user owns ("dubious ownership"), and the check would then decide nothing, the
+# very case it exists for. A throwaway global config (respected by every git
+# that has the ownership check, unlike `-c safe.directory`) trusts the checkout
+# for these read-only commands (rev-parse, cat-file, merge-base: no hook runs).
+_ue_git() {
+    local conf rc=0
+    conf="$(mktemp)" || return 1
+    printf '[safe]\n\tdirectory = *\n' > "$conf"
+    GIT_CONFIG_GLOBAL="$conf" git -c core.fsmonitor=false "$@" || rc=$?
+    rm -f "$conf"
+    return "$rc"
+}
+
 # minFrom (release.json, derived by deploy/release/make-manifest.py): a release
 # carrying a CONTRACT migration is safe to roll back from only if the pod
 # already ran the release that shipped its EXPAND step (rollback swaps images
@@ -4695,13 +4743,50 @@ _ue_source_build_allowed() { # [quiet] — cwd = deploy dir; quiet: decide only 
 # unit allows 90 min in all) stops the client: TERM, then KILL 60 s later.
 # BuildKit cancels a build whose client has gone. The caller then resets the
 # build cache, as after any failed build. Without coreutils `timeout` (a macOS
-# dev install) the build runs unbounded, as before.
+# dev install) the build runs unbounded in time, as before.
+#
+# It is also bounded in DISK: the free space checked before the build
+# (SYNAP_UPDATE_MIN_FREE_SOURCE_MB) is not what the build ends with. On 1 Dec
+# 2026 a build that passed that check filled the pod's disk to 0 bytes; the
+# search engine's snapshot failed at that minute and search stayed down for two
+# days (finding 31554d20); Postgres writes to the same disk. While the build
+# runs, every SYNAP_BUILD_DISK_POLL_SEC (5 s) the free space of every place the
+# update writes is read; under SYNAP_BUILD_MIN_FREE_MB (default 3072; 0 = off)
+# the build is stopped (TERM to the client, KILL 30 s later) and fails like any
+# failed build: the caller resets the build cache, which gives the space back.
 _ue_docker_build() { # <label> <docker build args...>
-    local label="$1" t="${SYNAP_BUILD_TIMEOUT_SEC:-2400}" rc=0
+    local label="$1" t="${SYNAP_BUILD_TIMEOUT_SEC:-2400}" rc=0 pid killer=""
+    local reserve="${SYNAP_BUILD_MIN_FREE_MB:-3072}" poll="${SYNAP_BUILD_DISK_POLL_SEC:-5}" low=""
     shift
     [[ "$t" =~ ^[1-9][0-9]*$ ]] || t=2400
-    if ! command -v timeout >/dev/null 2>&1; then docker build "$@"; return; fi
-    timeout --kill-after=60 "$t" docker build "$@" || rc=$?
+    [[ "$reserve" =~ ^[0-9]+$ ]] || reserve=3072
+    [[ "$poll" =~ ^[1-9][0-9]*$ ]] || poll=5
+    if command -v timeout >/dev/null 2>&1; then
+        timeout --kill-after=60 "$t" docker build "$@" &
+    else
+        docker build "$@" &
+    fi
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$reserve" -gt 0 ]; then
+            low="$(_ue_disk_short "$reserve")"
+            if [ -n "$low" ]; then
+                # The client and, under `timeout`, its child: BuildKit cancels a
+                # build whose client has gone.
+                pkill -TERM -P "$pid" 2>/dev/null || true; kill -TERM "$pid" 2>/dev/null || true
+                ( sleep 30; pkill -KILL -P "$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null; true ) & killer=$!
+                break
+            fi
+        fi
+        sleep "$poll"
+    done
+    wait "$pid" || rc=$?
+    if [ -n "$killer" ]; then kill "$killer" 2>/dev/null || true; fi
+    if [ -n "$low" ]; then
+        _ue_err "the ${label} image build was stopped: only ${low%% *} MB were left on ${low#* } (SYNAP_BUILD_MIN_FREE_MB=${reserve}). A full disk stops the pod's database and search. Free space, or take the published release: synap update --release <main-<sha7>|fast|stable>"
+        _ue_disk_consumers >&2
+        return 1
+    fi
     if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
         _ue_err "the ${label} image build did not finish within ${t} s (SYNAP_BUILD_TIMEOUT_SEC) and was stopped."
     fi
@@ -5369,6 +5454,32 @@ synap_update_engine() {
         _ue_record noop "$UE_FROM" "$UE_TO" "already on release ${UE_TO}" false
         return 0
     fi
+    # A release whose commit the running host build already holds is never
+    # installed over it (_ue_host_build_holds). The previous engine decided
+    # before a handoff; a --from-source run that found its checkout's commit
+    # released installs the commit the person checked out. A channel behind
+    # the build is nothing to do (noop, exit 0: the nightly skips, it does not
+    # fail); a release id asked for by name is refused like any downgrade.
+    # The record's `to` is the running build: readers take a noop's `to` as
+    # the release the pod runs. Only --allow-older-or-same-commit overrides.
+    if [ -z "${SYNAP_UE_HANDOFF:-}" ] && [ "${UE_TARGET_IS_CHECKOUT:-0}" != 1 ] && [ "${UE_ALLOW_OLDER_COMMIT:-0}" != 1 ]; then
+        _ue_host_build_holds "$m" state/current-release.json
+        if [ "$UE_HOLDS" = same ]; then
+            _ue_ok "The running host build ${UE_FROM} is commit $(jq -r '.gitSha[0:12]' "$m"), the commit of release ${UE_TO} — nothing to do (--allow-older-or-same-commit installs the release anyway)."
+            _ue_record noop "$UE_FROM" "$UE_FROM" "the running host build ${UE_FROM} is release ${UE_TO}'s commit" false
+            return 0
+        elif [ "$UE_HOLDS" = older ] && { [ "$ref" = fast ] || [ "$ref" = stable ]; }; then
+            _ue_warn "Not installing ${UE_TO} (channel ${ref}): its commit $(jq -r '.gitSha[0:12]' "$m") is already part of the host build this pod runs, ${UE_FROM}. Installing it would move the pod back. Nothing was changed."
+            _ue_warn "To install it anyway (a deliberate rollback): synap update --release ${UE_TO} --allow-older-or-same-commit"
+            _ue_record noop "$UE_FROM" "$UE_FROM" "channel ${ref} offers ${UE_TO}, older than the running host build ${UE_FROM}: skipped" false
+            return 0
+        elif [ "$UE_HOLDS" = older ]; then
+            _ue_err "release ${UE_TO} is older than the running host build ${UE_FROM}: that build already holds its commit $(jq -r '.gitSha[0:12]' "$m") — refusing to downgrade. Nothing was changed."
+            _ue_err "To apply it anyway: synap update --release ${UE_TO} --allow-older-or-same-commit"
+            _ue_record aborted "$UE_FROM" "$UE_TO" "older than the running host build ${UE_FROM}" false
+            exit 1
+        fi
+    fi
     # A downgrade is never applied by accident (a channel pointer moved back, a
     # mistyped --release): the older release's code would run on a schema and
     # deploy files it never knew. A failed update's rollback is not this path.
@@ -5630,6 +5741,7 @@ cmd_update() {
     local mode="release" ref="" force=0 unattended=0
     local -a _update_argv=("$@")
     UE_ARGV=("$@")   # the handoff (H1) re-runs this same command line
+    UE_ALLOW_OLDER_COMMIT=0; UE_TARGET_IS_CHECKOUT=0   # never from the environment
     while [[ $# -gt 0 ]]; do
         case $1 in
             --release|-r)
@@ -5645,6 +5757,8 @@ cmd_update() {
                 ref="${2:-}"; shift 2 || exit 1 ;;
             --force)
                 force=1; shift ;;
+            --allow-older-or-same-commit)
+                UE_ALLOW_OLDER_COMMIT=1; force=1; shift ;;
             --unattended)
                 unattended=1; shift ;;
             --insecure-skip-verify)
@@ -5655,7 +5769,7 @@ cmd_update() {
             -h|--help)
                 cat <<'USAGE'
 synap update [--release <id|fast|stable>] [--from-source] [--force]
-             [--unattended] [--insecure-skip-verify]
+             [--allow-older-or-same-commit] [--unattended] [--insecure-skip-verify]
 
   --release <ref>   apply a published release: a release id (main-<sha7>, vX.Y.Z)
                     or a channel — fast (every green main push) | stable (v* tags).
@@ -5672,7 +5786,13 @@ synap update [--release <id|fast|stable>] [--from-source] [--force]
                     channel may build, and install defaults to source
                     (or SYNAP_ALLOW_SOURCE_BUILD=1 in the environment or deploy/.env).
   --force           re-apply the release the pod is already on, or apply a
-                    release older than it (otherwise refused).
+                    release older than it (otherwise refused); not a release
+                    the running host build holds (next flag).
+  --allow-older-or-same-commit
+                    install a release whose commit the running host build
+                    (--from-source) already holds: an ancestor of it, or the
+                    same commit. Without it that release is refused, or
+                    skipped when it comes from a channel. Implies --force.
   --unattended      what synap-update.service runs: a pending request
                     (state/requests/update.json) or the owner's policy
                     (state/update-policy.json: auto, channel, window); always
@@ -5700,6 +5820,16 @@ USAGE
                 ref="$1"; shift ;;
         esac
     done
+    # The release's own engine (handoff) may predate the flag, and would read an
+    # unknown one as the release id: it gets --force, which every engine knows.
+    if [ "$UE_ALLOW_OLDER_COMMIT" = 1 ]; then
+        local -a _ue_args=(); local _ue_a
+        for _ue_a in "${UE_ARGV[@]}"; do
+            [ "$_ue_a" = --allow-older-or-same-commit ] && _ue_a=--force
+            _ue_args+=("$_ue_a")
+        done
+        UE_ARGV=("${_ue_args[@]}")
+    fi
     if [ "$unattended" = 1 ]; then
         local plan_rc=0
         _ue_unattended_plan || plan_rc=$?
@@ -5736,7 +5866,7 @@ USAGE
     if [ "$mode" = source ]; then
         if _ue_source_release_for_checkout; then
             _ue_ok "CI already built this commit: applying release ${UE_PULL_ID} (pulled by digest, signature checked) instead of building on this host"
-            mode=release; ref="$UE_PULL_ID"
+            mode=release; ref="$UE_PULL_ID"; UE_TARGET_IS_CHECKOUT=1
             # The handoff (H1) re-runs UE_ARGV in the release's own engine: it
             # must apply this release, not build again.
             UE_ARGV=(--release "$ref")
@@ -7309,15 +7439,41 @@ _heal_units_converge() {
 # (perso, 27 Nov 2026). Never another stack's image, never a volume, never a
 # scheduled dump (the backup service keeps its own retention) nor a file a
 # person put in backups/. Recorded as a `pod.clean` event, action `hygiene`.
+# LOW DISK runs it early: under SYNAP_DISK_LOW_MB (default 5120, the pod's
+# critical disk alert) free where the pod writes, it runs at most every
+# SYNAP_DISK_LOW_HYGIENE_SEC (default 1800) instead of once a day (finding
+# 31554d20: a full disk wedged search for two days, 1 Dec 2026).
+# "<free-MB> <dir>" of the first place the pod writes (deploy dir, Docker
+# root) with under <min> MB free; empty when none. Every call bounded, like
+# the rest of the heal tick (a hung Docker must never hold it).
+_heal_disk_low() { # <min-MB>
+    local root dir kb
+    root="$(_res_timeout 10 docker info --format '{{.DockerRootDir}}' 2>/dev/null </dev/null || true)"
+    for dir in "$(pwd)" "$root"; do
+        [ -n "$dir" ] && [ -d "$dir" ] || continue
+        kb="$(_res_timeout 10 df -Pk "$dir" 2>/dev/null </dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }')"
+        [ -n "$kb" ] || continue
+        if [ $(( kb / 1024 )) -lt "$1" ]; then echo "$(( kb / 1024 )) $dir"; return 0; fi
+    done
+}
+
 _heal_disk_hygiene() { # cwd = deploy dir
     local every="${SYNAP_DISK_HYGIENE_INTERVAL_SEC:-$(_ue_env_get SYNAP_DISK_HYGIENE_INTERVAL_SEC)}" stamp=state/heal/last-disk-hygiene now last
+    local low="${SYNAP_DISK_LOW_MB:-5120}" low_every="${SYNAP_DISK_LOW_HYGIENE_SEC:-1800}" why="daily" short=""
     every="${every:-86400}"
     case "$every" in ''|*[!0-9]*) every=86400 ;; esac
+    case "$low" in ''|*[!0-9]*) low=5120 ;; esac
+    case "$low_every" in ''|*[!0-9]*) low_every=1800 ;; esac
     [ "$every" -gt 0 ] || return 0
+    command -v docker >/dev/null 2>&1 || return 0
     now="$(date +%s)"; last="$(cat "$stamp" 2>/dev/null || true)"
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
-    [ $(( now - last )) -ge "$every" ] || return 0
-    command -v docker >/dev/null 2>&1 || return 0
+    if [ $(( now - last )) -lt "$every" ]; then
+        [ "$low" -gt 0 ] && [ $(( now - last )) -ge "$low_every" ] || return 0
+        short="$(_heal_disk_low "$low")"
+        [ -n "$short" ] || return 0
+        why="low disk: ${short%% *} MB free on ${short#* }"
+    fi
     # A subshell: the lock (flock fd or mkdir dir) is released when it ends, so
     # the restarts below take it again on their own.
     (
@@ -7332,9 +7488,9 @@ _heal_disk_hygiene() { # cwd = deploy dir
         after="$(_clean_avail "$root")"
         if [ -n "$before" ] && [ -n "$after" ]; then freed=$(( after > before ? after - before : 0 )); fi
         echo "$now" > "$stamp"
-        _synap_event "$(jq -cn --arg f "$freed" \
+        _synap_event "$(jq -cn --arg f "$freed" --arg why "$why" \
             '{kind: "pod.clean", status: "done", action: "hygiene",
-              detail: "daily disk hygiene: old release images, dangling first-party images, build cache capped at 2 GB, pre-update dumps beyond the newest 2"}
+              detail: ("disk hygiene (" + $why + "): old release images, dangling first-party images, build cache capped at 2 GB, pre-update dumps beyond the newest 2")}
              + (if $f == "" then {} else {freedBytes: ($f | tonumber)} end)')" 0 >/dev/null
     ) || echo "synap heal: disk hygiene failed (the next tick retries)" >&2
     return 0

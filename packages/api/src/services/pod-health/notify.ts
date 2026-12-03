@@ -64,6 +64,10 @@ const HEADLINES: Record<string, Record<Level, string>> = {
     warning: "Your pod’s database is running out of connections",
     critical: "Your pod’s database is nearly out of connections",
   },
+  search: {
+    warning: "Search on your pod is not answering",
+    critical: "Search on your pod is down",
+  },
   readings: {
     warning: "Your pod’s host stopped reporting its readings",
     critical: "Your pod’s host stopped reporting its readings",

@@ -129,8 +129,10 @@ export interface WorkReleaseSources {
   holders: (typeof WORK_RELEASE_SOURCE_STATES.holders)[number];
   /**
    * The recorded PR facts; `unavailable` = the rows are the snapshot's alone;
-   * `withheld` = the caller's grant does not read every dev event, so the
-   * rows are the snapshot's alone too.
+   * `withheld` = the caller's grant reads none of them, so the rows are the
+   * snapshot's alone too. A key pinned to spaces reads `ok` with only the
+   * merge facts (merged or closed, when, `liveOnPod`) of the rows listed;
+   * `narrowed.reason` says so.
    */
   pullRequests: (typeof WORK_RELEASE_SOURCE_STATES.pullRequests)[number];
 }

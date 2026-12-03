@@ -2230,6 +2230,13 @@ export interface HubSpaceBriefSkillRef {
   when?: string;
 }
 
+/** A request a space takes, in its owner's words — mirrors `SpaceBriefIntent`. */
+export interface HubSpaceBriefIntent {
+  phrase: string;
+  /** BCP 47 (`en`, `fr`). */
+  locale?: string;
+}
+
 /** A space's brief as stored at `settings.onboarding` (normalized). */
 export interface HubSpaceBrief {
   purpose?: string;
@@ -2243,6 +2250,7 @@ export interface HubSpaceBrief {
   rules?: HubSpaceBriefRuleRef[];
   skills?: HubSpaceBriefSkillRef[];
   fetch?: HubSpaceBriefFetchHint[];
+  intents?: HubSpaceBriefIntent[];
 }
 
 /**
@@ -2340,6 +2348,20 @@ export interface HubOrientResult {
   teamRoster?: HubOrientTeamRoster;
   /** The pinned space's brief — present only when orient was pinned. */
   brief?: HubBuiltSpaceBrief | { status: "unavailable" };
+  /**
+   * `detail: "full"` pinned orient only: the space contract, derived (pod
+   * `services/space-contract`). Every field is `derived | missing |
+   * unavailable`; typed loosely here for version skew.
+   */
+  contract?:
+    Record<string, unknown> | { status: "unavailable"; error?: string };
+  /**
+   * A space-pinned orient: the START BLOCK, read first (what to do first, the
+   * path of the main object, who moves each step, rules, side spaces). Each
+   * part is `derived | missing | unavailable`; `{ status: "unavailable" }`
+   * when the derivation failed. Structural: the pod's `SpaceStart`.
+   */
+  start?: Record<string, unknown> | { status: "unavailable"; error?: string };
 }
 
 export interface HubOrientOptions {

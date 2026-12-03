@@ -69,6 +69,7 @@ import { AgentApprovals } from "./agent-approvals";
 import { AgentJob } from "./agent-job";
 import { AgentMove } from "./agent-move";
 import { AccessPanel } from "../../access/access-panel";
+import { SynapAiAccess } from "../../access/synap-ai-access";
 import { objectViewsT } from "./copy";
 import {
   AGENT_PAUSE_NOTE,
@@ -874,6 +875,20 @@ export function AgentObject({
     [list.data, viewerId]
   );
   const view = roster.find((v) => v.row.id === id) ?? null;
+  // The viewer's own Synap AI (their personal agent): what it may do is ONE
+  // grant, its pod-held key's (decision 9bd40dfc), so its page reads and
+  // edits that key, never the agent's limits (`SynapAiAccess`). The same read
+  // Intelligence › Your AI and the chat gate use (`synapAi.status`).
+  const synapAiRead = trpc.synapAi.status.useQuery(undefined, {
+    staleTime: 30_000,
+  });
+  const synapAi =
+    synapAiRead.data?.agentUserId === id ? synapAiRead.data : null;
+  const accessSection = synapAi ? (
+    <SynapAiAccess keyId={synapAi.keyId} />
+  ) : (
+    <AccessPanel holder={{ kind: "agent", id }} />
+  );
   // Off the roster, the scorecard is the one read that can still name it —
   // and only for those the pod lets read it.
   const card = trpc.diagnose.agent.useQuery(
@@ -926,7 +941,7 @@ export function AgentObject({
           />
           {/* What it can do (Access P1, 2A): the pod reads it for its
               owner or a pod admin, and says who may change it. */}
-          <AccessPanel holder={{ kind: "agent", id }} />
+          {accessSection}
           {/* Off the roster its creator is unknown here: the control is
               offered to a pod admin only (the server decides either way). */}
           <AgentGovernance
@@ -941,13 +956,19 @@ export function AgentObject({
   }
 
   const row = view.row;
-  const title = row.name ?? row.email ?? "Agent";
+  const tv = objectViewsT();
+  // Synap AI is named by what it is, never by its generated address.
+  const title = synapAi
+    ? tv("agent.synapAi.title")
+    : (row.name ?? row.email ?? "Agent");
   return frame.object({
     header: {
       kind: "agent",
       title,
-      summary: view.sentence,
-      status: view.status,
+      summary: synapAi ? tv("agent.synapAi.summary") : view.sentence,
+      // Its key never authenticates, so a key-based mark ("Not called yet")
+      // would lie about it: its state is the access chip below.
+      status: synapAi ? undefined : view.status,
       breadcrumb: frame.breadcrumb?.(title),
       primaryAction: view.needsReview ? (
         <Button
@@ -978,7 +999,7 @@ export function AgentObject({
           ownerName={ownerName}
         />
         {/* What it can do (Access P1, 2A), before how it acts. */}
-        <AccessPanel holder={{ kind: "agent", id: row.id }} />
+        {accessSection}
         <AgentGovernance
           agentUserId={row.id}
           mayChange={mayChangeWrites({
@@ -994,6 +1015,7 @@ export function AgentObject({
             own agent, nor one reached through the Synap account (a duty is
             part of a connected agent's identity, 0395). */}
         {view.ownedByViewer &&
+          !synapAi &&
           view.mark.kind !== "builtIn" &&
           !viaSynapAccount(row) && (
             <AgentJob
@@ -1008,18 +1030,24 @@ export function AgentObject({
             pod's own agent, nor one reached through the Synap account (it
             runs on no computer by design). */}
         {view.mark.kind !== "builtIn" &&
+          !synapAi &&
           !viaSynapAccount(row) &&
           (view.ownedByViewer || viewerIsPodAdmin) && (
             <AgentMove agentUserId={row.id} mayGiveJob={view.ownedByViewer} />
           )}
-        <AgentActions
-          view={view}
-          roster={roster}
-          viewerId={viewerId}
-          viewerIsPodAdmin={viewerIsPodAdmin}
-          ownerName={ownerName}
-          onRemoved={onRemoved}
-        />
+        {/* Synap AI is the pod's own AI, on no computer: it has no duty to
+            give, no computer to move to and nothing to disconnect (its
+            pod-held key only carries what it may do). Pause stops it. */}
+        {!synapAi && (
+          <AgentActions
+            view={view}
+            roster={roster}
+            viewerId={viewerId}
+            viewerIsPodAdmin={viewerIsPodAdmin}
+            ownerName={ownerName}
+            onRemoved={onRemoved}
+          />
+        )}
       </div>
     ),
     advanced: {

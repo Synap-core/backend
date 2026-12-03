@@ -96,6 +96,7 @@ import {
 } from "../../../services/capture-agent/capture-table.js";
 import { buildImportTitle } from "../../../import/import-title.js";
 import type { PendingTextMatch } from "../../../utils/pending-capture-dedup.js";
+import type { StartWorkOffers } from "../../../services/routing/start-work-offers.js";
 
 /** How many new entity titles the pending text scan reads, and how many matches it returns. */
 const PENDING_MATCH_TITLES = 5;
@@ -175,6 +176,50 @@ function misnamedFieldHint(e: Record<string, unknown>): string {
     hints.push("`key` is not read: name an entity with `ref`");
   }
   return hints.length > 0 ? ` (${hints.join("; ")})` : "";
+}
+
+/**
+ * What work can start from what this capture LANDED (plan 1fb5ec9a §3.3, D6):
+ * the best-matching process, then a blank job about it, read within the
+ * caller's floor (`services/routing/start-work-offers.ts`). Only for a capture
+ * that landed; a proposed one gets its offers on approval. Never throws.
+ */
+async function landedCaptureOffers(
+  ctx: McpToolContext,
+  input: {
+    entityIds: readonly string[];
+    workspaceId: string | null | undefined;
+    intentText?: string;
+    callerCtx?: Record<string, unknown>;
+  }
+): Promise<StartWorkOffers> {
+  const { loadStartWorkOffers } =
+    await import("../../../services/routing/start-work-offers.js");
+  // A service key stays in its space: its lens is the one the matcher reads.
+  const lens = ctx.confinedWorkspaceId ?? input.workspaceId ?? null;
+  const callerCtx =
+    input.callerCtx ??
+    ((await createHubProtocolCallerContext(
+      ctx.userId,
+      ctx.apiKeyScopes,
+      lens,
+      undefined,
+      ctx.sessionId,
+      ctx.agentUserId,
+      ctx.keyType,
+      ctx.keyWorkspaceId
+    )) as unknown as Record<string, unknown>);
+  return loadStartWorkOffers({
+    ctx: callerCtx,
+    viewer: { userId: ctx.userId, roster: false },
+    landed: input.entityIds.map((id) => ({
+      kind: "entity",
+      id,
+      role: "created" as const,
+    })),
+    workspaceId: lens,
+    ...(input.intentText ? { intentText: input.intentText } : {}),
+  });
 }
 
 const captureHandler = async (
@@ -834,6 +879,14 @@ const captureHandler = async (
       } catch (err) {
         logger.warn({ err, userId }, "capture: pending text scan failed");
       }
+      const createOffers =
+        createdId && (state === "applied" || state === "partial")
+          ? await landedCaptureOffers(ctx, {
+              entityIds: [createdId],
+              workspaceId: createdScope.workspaceId,
+              intentText: captureRawText,
+            })
+          : null;
       return ok({
         ...created,
         status: captureStatusForCreateState(state),
@@ -851,6 +904,8 @@ const captureHandler = async (
           : {}),
         ...(titleLint.length ? { titleLint } : {}),
         ...pendingMatchesAdvice(createPendingMatches, createdProposalId),
+        // What work can start from it: only once it landed.
+        ...(createOffers ? { offers: createOffers } : {}),
       });
     }
 
@@ -1028,6 +1083,19 @@ const captureHandler = async (
     // reported defect: `status: "applied"` alongside `relationCount: 0` and
     // every edge sitting in `relationsFailed[]` — a caller that did not read
     // that array believed the graph landed.
+    const graphLandedIds =
+      graphResult.writeReceipt.state === "applied" ||
+      graphResult.writeReceipt.state === "partial"
+        ? (graphResult.writeReceipt.entityIds ?? [])
+        : [];
+    const graphOffers =
+      graphLandedIds.length > 0
+        ? await landedCaptureOffers(ctx, {
+            entityIds: graphLandedIds,
+            workspaceId: graphResult.scope.workspaceId,
+            intentText: captureRawText,
+          })
+        : null;
     return ok({
       status: captureStatusForReceiptState(graphResult.writeReceipt.state),
       ...graphResult,
@@ -1044,6 +1112,8 @@ const captureHandler = async (
       ...(crossKindLinks.length ? { links: { proposed: crossKindLinks } } : {}),
       ...(titleLint.length ? { titleLint } : {}),
       ...pendingMatchesAdvice(pendingMatches, graphResult.proposalId),
+      // What work can start from it: only once it landed.
+      ...(graphOffers ? { offers: graphOffers } : {}),
       ...(captureNormalizedText
         ? {
             provenance:
@@ -1659,6 +1729,23 @@ const captureHandler = async (
     ...(ex.project ? { project: ex.project } : {}),
     source: "agent",
   };
+  // What work can start from what it created (an entity it only linked to
+  // already existed: not what this capture made).
+  const textCreatedIds = (
+    (executed as { created?: Array<{ entityId?: unknown; linked?: unknown }> })
+      .created ?? []
+  )
+    .filter((c) => !c.linked && typeof c.entityId === "string")
+    .map((c) => c.entityId as string);
+  const textOffers =
+    textCreatedIds.length > 0
+      ? await landedCaptureOffers(ctx, {
+          entityIds: textCreatedIds,
+          workspaceId: landedWsId,
+          intentText: captureRawText,
+          callerCtx: captureCtx as unknown as Record<string, unknown>,
+        })
+      : null;
   return ok({
     // Reached only when execute() actually materialized — the `proposed`
     // branch above returns early. (This comment used to claim capture is
@@ -1691,6 +1778,7 @@ const captureHandler = async (
       : {}),
     structured,
     executed,
+    ...(textOffers ? { offers: textOffers } : {}),
     // The AI's pending "move to X?" — NOTHING was moved (this door never
     // applies a suggestion). Confirm it by re-calling with `workspaceId`.
     ...(ex.pendingWorkspaceSwitch

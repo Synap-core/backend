@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { runWithGrant, type KeyGrant } from "@synap/database";
 
 const h = vi.hoisted(() => ({
   ranked: [] as unknown[],
@@ -982,5 +983,72 @@ describe("resolveSpacePurpose — one rule for orient, the brief and diagnose", 
         onboarding: { purpose: " The purpose. ", goal: "g" },
       })
     ).toBe("The purpose.");
+  });
+});
+
+describe("buildSpaceBrief under a key's grant (the last-line guard)", () => {
+  const grantOn = (...spaces: string[]) =>
+    ({
+      scopes: [
+        {
+          permissions: ["entity.read"],
+          workspaceIds: spaces,
+          projectIds: null,
+          entityIds: null,
+        },
+      ],
+      clientId: null,
+    }) as unknown as KeyGrant;
+
+  it("a space the grant does not name is `unavailable`, never its brief", async () => {
+    const brief = await runWithGrant(grantOn(OTHER), () => build());
+    expect(brief).toEqual({ status: "unavailable" });
+    expect(JSON.stringify(brief)).not.toContain("Brand strategist");
+  });
+
+  it("a space the grant names gets its brief, as an unfenced key does", async () => {
+    const named = await runWithGrant(grantOn(WS), () => build());
+    expect(named.persona).toBeDefined();
+    expect(named.persona).toEqual((await build()).persona);
+  });
+});
+
+describe("declared requests (`intents`) and the 2 KB budget", () => {
+  const withIntents = {
+    ...brandLibrary,
+    settings: {
+      onboarding: {
+        ...brandLibrary.settings.onboarding,
+        // The most the reader keeps: 8 phrases of 80 accented characters.
+        intents: Array.from({ length: 8 }, (_, i) => ({
+          phrase: `é${String(i).repeat(79)}`,
+          locale: "fr",
+        })),
+      },
+    },
+  };
+
+  it("never reach the built brief: it is byte-identical with or without them", async () => {
+    const plain = await build();
+    const declared = await build(withIntents);
+    expect(JSON.stringify(declared)).toBe(JSON.stringify(plain));
+    expect(JSON.stringify(declared)).not.toMatch(/intents/);
+    expect(declared.trimmed).toEqual(plain.trimmed);
+    expect(briefBytes(declared)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+  });
+
+  it("do not evict purpose, persona or an always skill, even at the cap", async () => {
+    const brief = await build({
+      ...withIntents,
+      settings: {
+        onboarding: {
+          ...withIntents.settings.onboarding,
+          skills: [{ slug: "creative-director", mode: "always" }],
+        },
+      },
+    });
+    expect(brief.purpose).toBeTruthy();
+    expect(brief.persona).toBeTruthy();
+    expect(JSON.stringify(brief.skills)).toMatch(/creative-director/);
   });
 });

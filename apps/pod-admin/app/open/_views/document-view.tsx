@@ -148,6 +148,10 @@ export function DocumentView({
     content.kind === "page" ||
     content.kind === "content" ||
     (editable && editorDraws);
+  // Synap's editor draws the browser's document PAGE (its reading measure,
+  // its table of contents): it fills the window under the bar and scrolls
+  // inside, never a box at the prose frame.
+  const page = editable && editorDraws;
   const title = doc.title?.trim() || "Untitled document";
   const reader = (
     <DocumentContentSection
@@ -161,7 +165,7 @@ export function DocumentView({
   return (
     <OpenObject
       width={openWidth({ header: { kind: "document" } })}
-      reader={readerLayout("document", { drawn })}
+      reader={readerLayout("document", { drawn, page })}
       header={{
         kind: "document",
         title,
@@ -169,9 +173,23 @@ export function DocumentView({
         status: living
           ? { kind: "healthy", label: t("document.mark.live") }
           : null,
-        summary: living
-          ? t(query.data?.canEdit ? "document.liveEditable" : "document.live")
-          : t(query.data?.canEdit ? "document.readEditable" : "document.read"),
+        // The words follow what the body really lets this person do: under
+        // the bundle's editor a person who may edit edits HERE (the editor
+        // says itself when its room reads only); under the reader, the app.
+        summary:
+          editable && editorDraws
+            ? t(query.data?.canEdit ? "document.editsHere" : "document.read")
+            : living
+              ? t(
+                  query.data?.canEdit
+                    ? "document.liveEditable"
+                    : "document.live"
+                )
+              : t(
+                  query.data?.canEdit
+                    ? "document.readEditable"
+                    : "document.read"
+                ),
         primaryAction: openInApp,
       }}
       facts={[
@@ -204,6 +222,7 @@ export function DocumentView({
           workspaceId={workspaceId}
           title={title}
           roomDocumentId={id}
+          fill={page}
           fallback={({ notInstalled }) => (
             <div className="flex flex-col gap-3">
               {notInstalled && query.data?.canEdit && (

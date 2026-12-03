@@ -69,6 +69,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PINS_FILE_NAME, loadSiblingPins } from "./layout/layout.mjs";
 import { SIBLINGS, registryProblems } from "./ci/roll.mjs";
+import { compareAudit, resolveBase } from "./ci/security-audit.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCORES_PATH = join(ROOT, "scripts", "ci", "check-scores.json");
@@ -503,31 +504,43 @@ export const CHECKS = [
     tier: 0,
     mirrors: "Full suite (shard 1/4) › Security Audit",
     costHint: 2,
-    fix: "pnpm audit --prod --audit-level=high: bump the package, or (justified) add it to pnpm.auditConfig.ignoreCves",
+    // A pre-existing advisory is a WARN that must show on the PR, not only in
+    // the step summary.
+    annotate: true,
+    fix: "an advisory THIS change adds (pnpm audit --prod --audit-level=high, head against base: scripts/ci/security-audit.mjs compare): bump the package, or (justified) add it to auditConfig.ignoreGhsas in pnpm-workspace.yaml",
+    // Red only for an advisory the change ADDS against its base; one already
+    // on the base is main's (owned by security-audit.yml's issue, refused at
+    // release), never every PR's (founder, 2026-12-02). Base: AUDIT_BASE_SHA
+    // (ci.yml, the event's base sha), else PREFLIGHT_BASE, else the merge base.
     async run(ctx) {
-      const r = await sh("pnpm", ["audit", "--prod", "--audit-level=high"], {
+      const base = await resolveBase({
+        flag: ctx.env.AUDIT_BASE_SHA === undefined ? ctx.base : undefined,
         env: ctx.env,
-        timeoutMs: 60_000,
       });
-      const summary = /^\d+ vulnerabilities found[\s\S]*?Severity:.*$/m
-        .exec(r.out)?.[0]
-        ?.replace(/\n/g, "; ");
-      if (r.code === 0)
+      const r = await (ctx.compareAudit ?? compareAudit)({
+        base,
+        env: ctx.env,
+        repo: BACKEND_REPO,
+      });
+      if (r.error) return { verdict: "WARN", detail: r.error };
+      const list = (xs) =>
+        xs
+          .slice(0, 3)
+          .map((a) => `${a.severity} ${a.key} ${a.module}`)
+          .join("; ") + (xs.length > 3 ? `; … (${xs.length})` : "");
+      if (r.red)
         return {
-          verdict: "PASS",
-          detail: summary ?? "no vulnerabilities at high or above",
+          verdict: "FAIL",
+          detail: `this change adds ${r.introduced.length} high/critical advisory(ies): ${list(r.introduced)} (${r.baseNote})`,
         };
-      if (!summary && !/No known vulnerabilities/.test(r.out))
+      if (r.preexisting.length)
         return {
           verdict: "WARN",
-          detail: `could not audit (exit ${r.code}): ${tail(r.out, 2)}`,
+          detail: `main's red, not this change's: ${list(r.preexisting)} already on ${r.baseNote}; owned by the issue "main red: security advisory <GHSA>" (security-audit.yml), refused at release`,
         };
-      const advisories = [
-        ...r.out.matchAll(/│\s*(high|critical)\s*│\s*([^│]+?)\s*│/g),
-      ].map((m) => `${m[1]}: ${m[2]}`);
       return {
-        verdict: "FAIL",
-        detail: `${summary ?? ""}${advisories.length ? ` — ${advisories.slice(0, 3).join("; ")}` : ""}`,
+        verdict: "PASS",
+        detail: "no high or critical advisory",
       };
     },
   },

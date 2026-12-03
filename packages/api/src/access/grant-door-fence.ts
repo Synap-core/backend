@@ -123,6 +123,19 @@ export const REFUSED = (reason: string): FencedReadDoor => ({
 export const FLOW_OF = NARROWED("entity", []);
 
 /**
+ * THE DIAGNOSE DOOR (Hub `POST /diagnose`, MCP `synap_diagnose`): a MIXED door,
+ * refused for some arguments and answered for others, so the fence cannot
+ * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
+ * fence admits a key that reads entities, and the service narrows ITSELF to the
+ * grant (`services/diagnose/fenced.ts`). For a fenced key the only mode that
+ * answers is `{id}` of a workspace the grant NAMES (that space's health, from
+ * the grant-aware contract read); whole-pod health, a class, an agent, a run
+ * and a bare id of any other kind throw `DIAGNOSE_MODE_REFUSED` or answer as
+ * an absent id, so the door never reads "Pod internals across every subject".
+ */
+export const DIAGNOSE = NARROWED("entity", []);
+
+/**
  * THE HOMES READS (`services/lifecycle/homes.ts`): Hub `GET /lifecycle/home`
  * and `GET /lifecycle/moving`, and MCP `synap_get_home` (`view` home or
  * moving), all over the SAME `readHome` / `readMoving`, so they share this one
@@ -986,6 +999,16 @@ export interface WorkReleaseReach {
   snapshotSpaces: "all" | readonly string[];
   /** The parts it does not reach. Empty when `full`. */
   withheld: readonly WorkReleasePart[];
+  /**
+   * Which recorded PR facts it reads:
+   *  - `"all"`: every fact of every PR its snapshots name (`full`, or a scope
+   *    reading every dev event);
+   *  - `"merge"`: only the MERGE facts (state, when, into the default branch,
+   *    live on this pod) of the PRs drawn as ROWS of the snapshots it reads
+   *    (`prs`, `mergedToday`): PRs it already sees, number, title and url;
+   *  - `"none"`: `pullRequests` is withheld.
+   */
+  factsRead: "all" | "merge" | "none";
 }
 
 /**
@@ -1001,6 +1024,16 @@ function scopeReadsDevEvents(scope: GrantScope): boolean {
 }
 
 /**
+ * May this scope RECORD a `dev.*` event (`event.create`, `event.dev.create`,
+ * `*`), whatever its pins? Such a key could post a snapshot of its own naming
+ * any PR, so a snapshot it reads proves nothing about what it already sees.
+ */
+function scopeCreatesDevEvents(scope: GrantScope): boolean {
+  const families = allowedQualifiers(scope, "event", "create");
+  return families === "all" || families.includes("dev");
+}
+
+/**
  * THE release read's rule for a key (founder finding 4d14ce47, 2026-10-30).
  * A key that reads every subject unbounded keeps the whole read. Any other
  * key the fence admitted (`NARROWED("event", …)`) reads:
@@ -1011,9 +1044,16 @@ function scopeReadsDevEvents(scope: GrantScope): boolean {
  *    reading `dev` events with no space pin reads every snapshot.
  *  - SESSIONS through their grant clause (`sessionReadableWhere`), when a
  *    scope reads `session`.
- *  - the recorded PR FACTS (`dev.pr_*`, `ci.finished`) only with a scope that
- *    reads every dev event (no space pin): they are recorded anywhere in the
- *    pod, so a pinned key reads each PR as its space's snapshot says.
+ *  - the recorded PR FACTS (`dev.pr_*`, `ci.finished`): they are recorded
+ *    anywhere in the pod (the producers stamp no space). A scope that reads
+ *    every dev event (no space pin) reads them all. A key pinned to spaces
+ *    reads only the MERGE facts (merged or closed, when, into the default
+ *    branch, live on this pod) of the PRs it ALREADY SEES: the rows of the
+ *    snapshots it reads, whose number, title and url it holds (founder,
+ *    option B, 2 Dec 2026). Never their checks, never a PR its snapshots do
+ *    not draw as a row (a `dependsOn` or `fixedBy` reads as the snapshot
+ *    says). Withheld from a key that may itself record dev events: a snapshot
+ *    it wrote could name any PR.
  *  - never the HOLDERS: "working now" is measured from activity anywhere in
  *    the pod (events, proposals, room turns of the session), which a narrowed
  *    key cannot all see, and a partial measure would read "quiet" while an
@@ -1026,24 +1066,32 @@ export function workReleaseReach(
     !isFencedGrant(grant) ||
     grantBoundsDoor(READS(...WORK_RELEASE_SUBJECTS), grant!)
   ) {
-    return { full: true, snapshotSpaces: "all", withheld: [] };
+    return {
+      full: true,
+      snapshotSpaces: "all",
+      withheld: [],
+      factsRead: "all",
+    };
   }
   const snapshotScopes = grant!.scopes.filter(scopeReadsDevEvents);
   const snapshotSpaces = snapshotScopes.some((s) => !s.workspaceIds)
     ? "all"
     : [...new Set(snapshotScopes.flatMap((s) => [...s.workspaceIds!]))];
+  const readsSnapshots = snapshotSpaces === "all" || snapshotSpaces.length > 0;
   // DEFAULT-CLOSED: every part is classified here, and `satisfies` makes a
   // part added to `WORK_RELEASE_SOURCE_STATES` without a line below a BUILD
   // error. A part is withheld unless its predicate says the grant reads it.
   const mayRead = {
-    snapshots: () => !(snapshotSpaces !== "all" && snapshotSpaces.length === 0),
+    snapshots: () => readsSnapshots,
     sessions: () => grantReadsSubject(grant!, "session"),
     // Never for a narrowed key (see the rule above).
     holders: () => false,
-    // The recorded PR facts are `dev.*` events from anywhere in the pod: read
-    // only by a scope that reads every dev event; else the rows stay the
-    // snapshot's own.
-    pullRequests: () => snapshotSpaces === "all",
+    // Every fact with a scope reading every dev event; else the merge facts
+    // of its snapshots' rows, only when it reads a snapshot it cannot have
+    // written (see the rule above).
+    pullRequests: () =>
+      snapshotSpaces === "all" ||
+      (readsSnapshots && !grant!.scopes.some(scopeCreatesDevEvents)),
   } satisfies Record<WorkReleasePart, () => boolean>;
   // Derived from the parts themselves, so a part with no predicate at runtime
   // (a stale build) is withheld, never served.
@@ -1051,7 +1099,12 @@ export function workReleaseReach(
   const withheld = (
     Object.keys(WORK_RELEASE_SOURCE_STATES) as WorkReleasePart[]
   ).filter((part) => !readable[part]?.());
-  return { full: false, snapshotSpaces, withheld };
+  const factsRead = withheld.includes("pullRequests")
+    ? "none"
+    : snapshotSpaces === "all"
+      ? "all"
+      : "merge";
+  return { full: false, snapshotSpaces, withheld, factsRead };
 }
 
 /**
@@ -1283,7 +1336,8 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // `readWorkRelease` (services/dev-loop/work-release.ts), narrowed by the
   // read itself (`workReleaseReach`): a key reading every subject unbounded
   // gets it whole; one pinned to spaces gets the snapshots and sessions its
-  // grant reaches and the rest said withheld. Admitted when one scope reads
+  // grant reaches, the merge facts of the PRs those snapshots list, and the
+  // rest said withheld. Admitted when one scope reads
   // some `event` family. Same as MCP `synap_get_work_release`.
   [/^\/work-release\/?$/, NARROWED("event", WORK_RELEASE_SUBJECTS)],
   // THE needs-you read (`signals.needsYou`), narrowed by the read itself
@@ -1578,7 +1632,10 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
     route("/skills/:id/dry-run"),
     REFUSED("Runs the skill as you: what it reads is not bounded by a grant."),
   ],
-  [/^\/diagnose\/?$/, REFUSED("Pod internals across every subject.")],
+  // Admitted for a key that reads entities; the SERVICE (`diagnoseRouter`)
+  // answers a fenced key ONE thing, the health of a space its grant names
+  // (`diagnoseFenced`), and refuses every other mode ({@link DIAGNOSE}).
+  [/^\/diagnose\/?$/, DIAGNOSE],
   // Writes no person's row and returns none: it re-reads the public official
   // catalog into the pod's mirror (`cp_catalog_cache`), the run the 10-min
   // schedule makes anyway, single-flight with a 20 s floor. Pod admins only
@@ -1895,6 +1952,12 @@ export function restDoorAllowed(
  *    records over the person's floor: with every kind readable those counts
  *    are within the grant; a grant pinned to a space or limited to some kinds
  *    stays refused (`READS("entity", "relation_def")` below).
+ *  - `GET /sessions/active` and `GET /compacted-states/latest` when their
+ *    `?channelId=` is the turn's channel: the conversation's own memory (the
+ *    AI service's session rows and their compacted summaries, keyed by that
+ *    channel only). Both routes floor the channel by the person's channel
+ *    visibility, which admits the turn's channel beside the grant
+ *    (`grantReadPredicate`). Any other channel stays refused.
  *
  * The skill catalog (`GET /agent-skills`, LOAD_SKILL) needs nothing here: it
  * declares no subject, so any live grant already passes it. GET only.
@@ -1905,12 +1968,18 @@ const IS_RUNTIME_READS: readonly RegExp[] = [
   /^\/ai-providers\/credentials\/?$/,
   BRIEFS,
 ];
+/** The conversation's own memory, asked by `?channelId=`. */
+const TURN_CHANNEL_MEMORY: readonly RegExp[] = [
+  /^\/sessions\/active\/?$/,
+  /^\/compacted-states\/latest\/?$/,
+];
 export function isDelegationDoorAllowed(
   method: string,
   path: string,
   turnChannelId: string | null | undefined,
   grant: KeyGrant,
-  workspaceId?: string | null
+  workspaceId?: string | null,
+  askedChannelId?: string | null
 ): boolean {
   const m = method.toUpperCase();
   if (m !== "GET" && m !== "HEAD") return false;
@@ -1922,12 +1991,14 @@ export function isDelegationDoorAllowed(
     );
   if (/^\/discover\/?$/.test(path))
     return grantBoundsDoor(READS("entity"), grant);
-  const match = TURN_THREAD_CONTEXT.exec(path);
-  return (
-    match !== null &&
+  const isTurnChannel = (id: string | null | undefined) =>
+    Boolean(id) &&
     Boolean(turnChannelId) &&
-    match[1]!.toLowerCase() === turnChannelId!.toLowerCase()
-  );
+    id!.toLowerCase() === turnChannelId!.toLowerCase();
+  if (TURN_CHANNEL_MEMORY.some((r) => r.test(path)))
+    return isTurnChannel(askedChannelId);
+  const match = TURN_THREAD_CONTEXT.exec(path);
+  return match !== null && isTurnChannel(match[1]);
 }
 
 /**

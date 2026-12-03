@@ -540,7 +540,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 | Views / cards once the model exists          | `system/surfaces/skill`                                    |
 | What a word means (the one glossary)         | `system/synap/concepts`                                    |
 | Lenses, gravity, sessions                    | `system/synap/lenses`                                      |
-| Four-test for a workspace                    | `system/synap/workspace-design`                            |
+| Four-test, space core, `relation:`           | `system/synap/workspace-design`                            |
 | Index of everything                          | `catalog`                                                  |
 
 ### Firewalls (never)
@@ -2839,6 +2839,25 @@ Before you create a workspace, run the decision rule. A workspace (an operationa
    template before freehand `create_workspace`. Freehand create is last resort
    and always proposed — a deliberate move, offer it to the user (see
    `lenses.md`). Then declare how it lives in the graph (see `workspace-edges.md`).
+
+## Before you create or evolve a space: check, then declare its core
+
+**Check first (extend, never twin).** `synap_orient`, then `synap_list_workspaces`: a space for this domain may exist. If it does, pin it (`orient` with its `workspaceId`) and extend it: a new kind through `synap_define_kind` (extend-first), a new playbook or rule inside it. A second space of a live domain is refused with `status: "exists"` and the space to use.
+
+**Declare the core** of a new space in the same plan (one `synap_capture` plan or one `definition`), not later:
+
+| Declare                     | What it is                                                                                                                                           |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Purpose                     | One sentence: what the space is for and for whom. It is the first line of every agent's brief.                                                       |
+| Main object                 | The one kind the space exists to move, with its lifecycle: each status, who moves it (person or agent), and which statuses wait for a person.        |
+| Supporting objects          | The few other kinds the main object needs (produced by it, or helping it). Name each one's role.                                                     |
+| Rules, each with its reader | A rule nobody reads is dead weight: say which playbook or agent reads each one. Keep the list short.                                                 |
+| Always-on skill             | At most one skill declared `always`: how we work here. Everything else is on-demand.                                                                 |
+| Playbooks                   | 5 to 8 for the whole space is the guideline. Above that, fold overlapping ones (a parameter instead of a twin playbook); go over only with a reason. |
+
+**A property that points at another entity declares the relation it creates.** In a `definition` (`profiles[].properties[]`, also a template's YAML), an `entity_id` property takes `targetProfileSlug` AND `relation: <relation-def slug>` (for example `relation: part_of_campaign`). Without `relation` the property stores an id and creates NO link: the graph, counts and views stay empty. The slug must resolve in the space (an `entityLinks` or `relationDefs` entry, or an existing slug from `synap_list_profiles` `relationTypes`); an apply reports a slug it cannot find. Never model a link as a plain string or id field. Fields added later through `synap_define_kind` carry no `relation`: create those edges with `synap_link_entities`.
+
+**Read what a space is before you change it.** Pin it with `synap_orient` (`workspaceId`): the brief gives purpose, kinds, rules, playbooks and skills. When the reply carries a `contract` (`detail: "full"`), it is the derived read of the core above: read it first and fill what it marks missing, instead of inventing a parallel structure.
 
 ## The CRM corollary — the load-bearing example
 

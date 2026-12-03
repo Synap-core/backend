@@ -25,11 +25,31 @@ export const SYNAP_WIDGET_SDK = `
   var _onInit, _onUpdate, _lastInit;
   var post = function(msg) { window.parent.postMessage(msg, '*'); };
 
+  // onInit's handler is taught (config, context). A cell written as
+  // ({ config, context }) or init.context gets them too: the first argument
+  // IS the config, and also carries context and config as non-enumerable
+  // keys, so its own keys, Object.keys and a spread are unchanged, and a real
+  // key of that name wins. No config is an empty one.
+  function _initArg(config, context) {
+    var arg = (config === undefined || config === null) ? {} : config;
+    if (typeof arg !== 'object') return arg;
+    var own = Object.prototype.hasOwnProperty;
+    try {
+      if (!own.call(arg, 'context')) {
+        Object.defineProperty(arg, 'context', { value: context, enumerable: false, writable: true, configurable: true });
+      }
+      if (!own.call(arg, 'config')) {
+        Object.defineProperty(arg, 'config', { value: arg, enumerable: false, writable: true, configurable: true });
+      }
+    } catch (err) { /* a frozen config keeps only its own keys */ }
+    return arg;
+  }
+
   window.addEventListener('message', function(e) {
     if (!e.data || typeof e.data.type !== 'string') return;
     if (e.data.type === 'synap:init') {
       _lastInit = e.data;
-      if (typeof _onInit === 'function') _onInit(e.data.config, e.data.context);
+      if (typeof _onInit === 'function') _onInit(_initArg(e.data.config, e.data.context), e.data.context);
     } else if (e.data.type === 'synap:update') {
       if (typeof _onUpdate === 'function') _onUpdate(e.data.config);
     } else if (e.data.type === 'synap:theme') {
@@ -51,7 +71,7 @@ export const SYNAP_WIDGET_SDK = `
       if (_lastInit) {
         var last = _lastInit;
         Promise.resolve().then(function() {
-          if (_onInit) _onInit(last.config, last.context);
+          if (_onInit) _onInit(_initArg(last.config, last.context), last.context);
         });
       }
     },
@@ -203,6 +223,14 @@ export const SYNAP_VIEW_SDK: string = `
             // calls SynapView.listEntities(context.query) to pull its own data.
             query: ctx.query,
           };
+          // The host's language and frame contract v3's context (what the
+          // frame is about: surfaceContextInitFields), only when sent. Without
+          // them a document editor frame never learned its document (founder,
+          // 3 Dec 2026: "This renderer was opened without anything to show").
+          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand'];
+          for (var i = 0; i < V3_FIELDS.length; i++) {
+            if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
+          }
           _lastInitCtx = context;
           if (typeof _onInitFn === 'function') _onInitFn(context);
           break;

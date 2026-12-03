@@ -13,6 +13,13 @@ const h = vi.hoisted(() => ({
     string,
     { upserted: number; deleted: number; error?: string }
   >,
+  missed: {} as Record<string, string>,
+  marked: [] as string[],
+  cleared: [] as Array<{ collection: string; startedAt: Date }>,
+  queued: [] as string[],
+  ready: "ready" as "ready" | "not_ready" | "unknown",
+  indexNowError: null as Error | null,
+  tracked: true,
 }));
 
 vi.mock("@synap/search", () => {
@@ -29,13 +36,39 @@ vi.mock("@synap/search", () => {
     },
     indexingService: {
       fullReindex: async () => h.reindexResult,
+      indexNow: async () => {
+        if (h.indexNowError) throw h.indexNowError;
+      },
+      queueIndexing: async (item: { documentId: string }) => {
+        h.queued.push(item.documentId);
+      },
+      getQueueStatus: () => ({}),
+      indexedCollections: () => ["entities", "documents", "messages"],
+      flushQueue: async () => ({}),
     },
+    readSearchIndexMissed: async () => h.missed,
+    isSearchMissTracked: async () => h.tracked,
+    markSearchIndexMissed: async (collection: string) => {
+      h.marked.push(collection);
+    },
+    clearSearchIndexMissed: async (collection: string, startedAt: Date) => {
+      h.cleared.push({ collection, startedAt });
+    },
+    checkSearchReadiness: async () => ({
+      status: h.ready,
+      checkedAt: new Date().toISOString(),
+    }),
   };
 });
 
 import {
+  enqueueMissedSearchReindex,
   enqueueSearchReindexIfBehind,
+  handleBulkIndex,
   handleFullReindex,
+  handleSearchIndex,
+  seedSearchMissTracking,
+  SEARCH_INDEX_MISSED_SINGLETON,
   SEARCH_INDEX_VERSION_SINGLETON,
 } from "../search-worker.js";
 
@@ -43,6 +76,13 @@ beforeEach(() => {
   h.stamped = {};
   h.stampCalls = [];
   h.reindexResult = {};
+  h.missed = {};
+  h.marked = [];
+  h.cleared = [];
+  h.queued = [];
+  h.ready = "ready";
+  h.indexNowError = null;
+  h.tracked = true;
 });
 
 describe("search index version at boot", () => {
@@ -83,5 +123,93 @@ describe("search index version at boot", () => {
     h.reindexResult = { views: { upserted: 1, deleted: 0 } };
     await handleFullReindex({ data: { collections: ["views"] } } as never);
     expect(h.stampCalls).toEqual([]);
+  });
+});
+
+/**
+ * Finding 31554d20: Typesense wedged 1-3 Dec 2026, the fallback queue lived
+ * in memory and two restarts dropped 436 records' index writes. A miss is now
+ * recorded durably and the catch-up reindexes it once search is ready.
+ */
+describe("missed search writes survive a restart", () => {
+  const job = (collection: string) =>
+    ({
+      data: {
+        collection,
+        operation: "upsert",
+        documentId: "doc-1",
+        timestamp: 1,
+      },
+    }) as never;
+
+  it("a failed index write is queued in memory AND marked durably", async () => {
+    h.indexNowError = new Error("Request failed with HTTP code 503");
+    await handleSearchIndex(job("messages"));
+    expect(h.queued).toEqual(["doc-1"]);
+    expect(h.marked).toEqual(["messages"]);
+  });
+
+  it("a write that reached the index marks nothing", async () => {
+    await handleSearchIndex(job("messages"));
+    expect(h.marked).toEqual([]);
+  });
+
+  it("the catch-up queues one reindex of the missed collections once search is ready", async () => {
+    h.missed = { messages: "2026-12-01T13:33:48.000Z", views: "x" };
+    const send = vi.fn(async () => "job-2");
+    await handleBulkIndex({ send } as never);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(
+      "search-reindex",
+      { collections: ["messages", "views"] },
+      expect.objectContaining({
+        singletonKey: SEARCH_INDEX_MISSED_SINGLETON,
+        singletonSeconds: expect.any(Number),
+      })
+    );
+  });
+
+  it("waits while search is not ready (a reindex against a wedged engine fails)", async () => {
+    h.missed = { entities: "2026-12-01T13:00:06.000Z" };
+    h.ready = "not_ready";
+    const send = vi.fn(async () => "job-3");
+    expect(await enqueueMissedSearchReindex({ send } as never)).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("queues nothing when no write was missed", async () => {
+    const send = vi.fn(async () => "job-4");
+    expect(await enqueueMissedSearchReindex({ send } as never)).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("a reindex clears the marks of the collections it covered, with its START time; not a failed one", async () => {
+    h.reindexResult = {
+      messages: { upserted: 3, deleted: 1 },
+      entities: { upserted: 0, deleted: 0, error: "Typesense down" },
+    };
+    const before = Date.now();
+    await handleFullReindex({
+      data: { collections: ["messages", "entities"] },
+    } as never);
+    expect(h.cleared.map((c) => c.collection)).toEqual(["messages"]);
+    const startedAt = h.cleared[0]!.startedAt.getTime();
+    expect(startedAt).toBeGreaterThanOrEqual(before);
+    expect(startedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("a pod that never tracked misses marks every indexed collection once at boot", async () => {
+    h.tracked = false;
+    expect(await seedSearchMissTracking()).toEqual([
+      "entities",
+      "documents",
+      "messages",
+    ]);
+    expect(h.marked).toEqual(["entities", "documents", "messages"]);
+  });
+
+  it("a pod that already tracks misses marks nothing at boot", async () => {
+    expect(await seedSearchMissTracking()).toEqual([]);
+    expect(h.marked).toEqual([]);
   });
 });

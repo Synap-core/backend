@@ -6,8 +6,11 @@
  * pod. The two callers differ only in two hooks:
  *   - `authorizeTarget`: a narrower caller (an app's grant) may refuse the
  *     resolved workspace/channel (403);
- *   - `appGrant`: set for an app, the per-turn IS token then carries the app's
- *     grant and a signing failure refuses the turn (never the stored key).
+ *   - `appTurn`: set for an app. It decides whether the app may start the
+ *     turn at all (`authorizeTarget`, the Synap AI gate). The turn's IS token
+ *     does NOT carry it: the AI reads under the person's Synap AI ceiling only
+ *     (`ceiling_required`), and a signing failure refuses the turn (never the
+ *     stored key).
  */
 
 import type { Context, Env } from "hono";
@@ -88,24 +91,29 @@ export interface ChatStreamOptions {
   /** Refuse a resolved target the caller's grant does not reach. */
   authorizeTarget?: (target: ChatStreamTarget) => boolean;
   /**
-   * The app's grant claim, when the caller is an app. The turn's IS token then
-   * carries it and cannot be built without it: a signing failure refuses the
-   * turn (503) instead of letting the IS use the stored full-access key.
-   * Unset (an API key): the person's own token, as the external door always did.
+   * The caller is an app (the Hub chat door, under the app's grant). The turn
+   * then needs the person's connected Synap AI, and its IS token reads under
+   * that AI's ceiling only (`ceilingRequired`, never the app's grant) and
+   * cannot be built without signing: a signing failure refuses the turn (503)
+   * instead of letting the IS use the stored full-access key. Unset (an API
+   * key): the person's own token, as the external door always did.
    */
-  appGrant?: Record<string, unknown> | null;
+  appTurn?: boolean;
 }
 
 /**
  * The delegation headers of one chat turn. Every turn acts as the person's ONE personal AI (decision 6b45c6c3), so
  * every token names it as the acting agent (`act.sub`): the hub accepts it as the persona of the turn's writes
  * (`resolveActorId`) and bounds the turn by the standing grant the person gave it (`resolveSynapAiCeiling`). An app's
- * turn (`appGrant`) also carries the app's claim, which narrows that further, and THROWS when the token cannot be
- * signed: the caller refuses the turn, the AI service never falls back to a stored key. A turn with no app grant keeps
- * the transition fallback of `isDelegationHeaders` (no token on a pod that cannot sign yet).
+ * turn (`appTurn`) carries NO app grant (founder, 2 Dec 2026, pod ask "chat-turn-grant-model": "the AI working should
+ * not have any logic with the app grant, and should be as separated from it as possible"): it is marked
+ * `ceilingRequired`, so the hub bounds it by the ceiling alone and refuses it when the person set none, and it THROWS
+ * when the token cannot be signed: the caller refuses the turn, the AI service never falls back to a stored key. A turn
+ * that is not an app's keeps the transition fallback of `isDelegationHeaders` (no token on a pod that cannot sign yet).
  */
 export async function chatTurnDelegation(opts: {
-  appGrant?: Record<string, unknown> | null;
+  /** The turn was started by an app (the Hub chat door, with the app's grant). */
+  appTurn: boolean;
   /** The person's personal AI (`ensurePersonalAgentUser`), resolved by the caller. */
   agentUserId: string;
   turn: {
@@ -115,13 +123,13 @@ export async function chatTurnDelegation(opts: {
     runId: string;
   };
 }): Promise<Record<string, string>> {
-  const { appGrant, agentUserId, turn } = opts;
-  return appGrant
+  const { appTurn, agentUserId, turn } = opts;
+  return appTurn
     ? {
         [IS_DELEGATION_HEADER]: mintIsDelegationToken({
           ...turn,
-          appGrant,
           agentUserId,
+          ceilingRequired: true,
         }),
       }
     : isDelegationHeaders({ ...turn, agentUserId });
@@ -131,7 +139,7 @@ export async function handleChatStream<E extends Env>(
   c: Context<E>,
   opts: ChatStreamOptions
 ): Promise<Response> {
-  const { userId, authorizeTarget, appGrant } = opts;
+  const { userId, authorizeTarget, appTurn = false } = opts;
 
   // Parse + validate request body
   let input: z.infer<typeof streamBodySchema>;
@@ -179,7 +187,7 @@ export async function handleChatStream<E extends Env>(
 
   // An app's turn runs through the person's connected Synap AI (the grant they set once on its Your AI tab): not
   // connected (or paused) is refused BEFORE the turn starts, with the page where they connect it.
-  if (appGrant) {
+  if (appTurn) {
     const gate = await synapAiGate(
       userId,
       process.env.PUBLIC_URL || new URL(c.req.url).origin
@@ -499,7 +507,7 @@ export async function handleChatStream<E extends Env>(
       runId: durableTurn.id,
     };
     delegationHeaders = await chatTurnDelegation({
-      appGrant,
+      appTurn,
       agentUserId: actingAgentUserId,
       turn,
     });

@@ -70,6 +70,15 @@ vi.mock("../../../lib/trpc", async () => ({
       },
       reject: { useMutation: () => ({ mutate() {}, isPending: false }) },
       revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      // What work can start once it applied (`StartWorkExit`): none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
       approvalProgress: {
         useQuery: () => ({
           data: null,

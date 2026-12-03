@@ -93,7 +93,7 @@ function Prose({ children }: { children: ReactNode }) {
  * A mark is never colour alone (design fe9803a4 §2.5); the words a screen
  * reader hears are the block's own sr-only text, so the glyph is hidden.
  */
-function Gutter({ mark }: { mark: "add" | "del" | "change" }) {
+export function Gutter({ mark }: { mark: "add" | "del" | "change" }) {
   return (
     <span
       aria-hidden

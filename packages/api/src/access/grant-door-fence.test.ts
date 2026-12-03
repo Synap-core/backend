@@ -602,9 +602,14 @@ describe("mcpToolAllowed", () => {
         key({ permissions: ai, workspaceIds: ["w1"] }, { permissions: ai })
       )
     ).toBe(true);
+    // The diagnose door is NARROWED (the service narrows itself): admitted for
+    // a key that reads entities, refused for one that does not.
     expect(mcpToolAllowed(toolDefinition("synap_diagnose")?.access, AI)).toBe(
-      false
+      true
     );
+    expect(
+      mcpToolAllowed(toolDefinition("synap_diagnose")?.access, DOC_ONLY)
+    ).toBe(false);
   });
   it("a deny-all key passes no declared door, even one that reads no subject", () => {
     const denyAll = key({ permissions: [] });
@@ -625,7 +630,8 @@ describe("mcpToolAllowed", () => {
   it("hub POST reads follow the same declaration", () => {
     expect(restDoorAllowed("POST", "/knowledge/ask", AI)).toBe(true);
     expect(restDoorAllowed("POST", "/knowledge/ask", DOC_ONLY)).toBe(false);
-    expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(false);
+    expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(true);
+    expect(restDoorAllowed("POST", "/diagnose", DOC_ONLY)).toBe(false);
     expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(false);
   });
 });
@@ -1010,21 +1016,24 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
   });
 
   it("the read: snapshots of the scope's spaces, sessions when read, holders never", () => {
+    // The merge facts of the PRs its snapshots list (option B, 2 Dec 2026).
     expect(workReleaseReach(app("event.dev.read", "session.read"))).toEqual({
       full: false,
       snapshotSpaces: ["builder"],
-      withheld: ["holders", "pullRequests"],
+      withheld: ["holders"],
+      factsRead: "merge",
     });
-    // A CI-only event read reaches no snapshot (they are `dev`).
+    // A CI-only event read reaches no snapshot (they are `dev`), so no PR it
+    // already sees: no fact either.
     expect(workReleaseReach(app("event.ci.read", "session.read"))).toEqual({
       full: false,
       snapshotSpaces: [],
       withheld: ["snapshots", "holders", "pullRequests"],
+      factsRead: "none",
     });
     expect(workReleaseReach(app("event.dev.read")).withheld).toEqual([
       "sessions",
       "holders",
-      "pullRequests",
     ]);
     // A project or object pin names no event row: no snapshot.
     expect(
@@ -1050,7 +1059,57 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
           { permissions: ["session.read"], workspaceIds: ["a"] }
         )
       )
-    ).toEqual({ full: false, snapshotSpaces: "all", withheld: ["holders"] });
+    ).toEqual({
+      full: false,
+      snapshotSpaces: "all",
+      withheld: ["holders"],
+      factsRead: "all",
+    });
+  });
+
+  it("the PR facts of a pinned key: the merge facts of its snapshots' rows, never for a key that may write dev events", () => {
+    // Session reach alone sees no snapshot row: no fact.
+    expect(workReleaseReach(app("session.read", "channel.read"))).toMatchObject(
+      {
+        withheld: ["snapshots", "holders", "pullRequests"],
+        factsRead: "none",
+      }
+    );
+    // A key that may record a dev event could post a snapshot naming any PR:
+    // withheld, whatever family or pin spells the create.
+    for (const create of [
+      app("event.dev.read", "event.dev.create"),
+      app("event.dev.read", "event.create"),
+      app("event.dev.read", "event"),
+      key({ permissions: ["*"], workspaceIds: ["builder"] }),
+      key(
+        { permissions: ["event.dev.read"], workspaceIds: ["builder"] },
+        { permissions: ["event.dev.create"], workspaceIds: ["elsewhere"] }
+      ),
+      key(
+        { permissions: ["event.dev.read"], workspaceIds: ["builder"] },
+        { permissions: ["event.create"], projectIds: ["p1"] }
+      ),
+    ]) {
+      const reach = workReleaseReach(create);
+      expect(reach.snapshotSpaces).toEqual(["builder"]);
+      expect(reach.withheld).toContain("pullRequests");
+      expect(reach.factsRead).toBe("none");
+    }
+    // A create of another family proves nothing about dev snapshots.
+    expect(
+      workReleaseReach(app("event.dev.read", "event.ci.create"))
+    ).toMatchObject({
+      withheld: ["sessions", "holders"],
+      factsRead: "merge",
+    });
+    // Holders are never shared with a narrowed key, whatever it reads.
+    for (const g of [
+      app("event.dev.read", "session.read"),
+      key({ permissions: ["event.dev.read", "session.read"] }),
+    ]) {
+      expect(workReleaseReach(g).withheld).toContain("holders");
+    }
   });
 
   it("default-closed: every part of the read a pinned key does not reach is withheld", () => {
@@ -1066,11 +1125,16 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
     const open = parts.filter(
       (p) => !reached.withheld.includes(p as WorkReleasePart)
     );
-    expect(open.sort()).toEqual(["sessions", "snapshots"]);
+    expect(open.sort()).toEqual(["pullRequests", "sessions", "snapshots"]);
   });
 
   it("CONTROL: a person, a full key, or one reading every subject unbounded keeps the whole read", () => {
-    const whole = { full: true, snapshotSpaces: "all", withheld: [] };
+    const whole = {
+      full: true,
+      snapshotSpaces: "all",
+      withheld: [],
+      factsRead: "all",
+    };
     expect(workReleaseReach(null)).toEqual(whole);
     expect(workReleaseReach(key({ permissions: ["*"] }))).toEqual(whole);
     expect(

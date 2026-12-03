@@ -248,6 +248,11 @@ import {
   scrubGuestPayloads,
 } from "../services/forms/guest-retention.js";
 import { wakeAgentOnDevDecision } from "../services/agent-dispatch/wake-external-agent.js";
+import {
+  loadApprovedStartWorkOffers,
+  loadProposalStartWorkOffers,
+  type StartWorkOffers,
+} from "../services/routing/start-work-offers.js";
 
 const logger = createLogger({ module: "proposals" });
 
@@ -1861,6 +1866,35 @@ export const proposalsRouter = router({
     }),
 
   /**
+   * What work can start from what this request LANDED (plan 1fb5ec9a §3.3,
+   * D6): the best-matching process for the thing it landed on, then a blank
+   * job about it (`services/routing/start-work-offers.ts`). A sibling read of
+   * `get`, as `source` is, so the request page never waits on the matcher.
+   * Same read floor as `get`; a pending or rejected request has none
+   * (`status: "none"`), a matcher that threw says so (`failed`).
+   */
+  offers: protectedProcedure
+    .input(z.object({ proposalId: z.string().uuid() }))
+    .query(async ({ input, ctx }): Promise<StartWorkOffers> => {
+      const userId = requireUserId(ctx.userId);
+      const proposal = await db.query.proposals.findFirst({
+        where: eq(proposals.id, input.proposalId),
+      });
+      if (!proposal) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proposal not found",
+        });
+      }
+      await assertProposalVisibleTo(input.proposalId, userId, { db });
+      return loadProposalStartWorkOffers({
+        ctx: ctx as unknown as Record<string, unknown>,
+        viewer: { userId, roster: rosterReadFor(ctx) },
+        proposal,
+      });
+    }),
+
+  /**
    * Proposal → SOURCE lineage. Given a proposalId, return deeplink targets
    * branched by PROVENANCE — "where did this proposal come from?" — for the
    * redesign's source panel. All data is already stamped on the proposal row
@@ -2348,6 +2382,17 @@ export const proposalsRouter = router({
         door: "trpc.proposals.approve",
         setsActionMode: allowVerb !== null,
       });
+      // What work can start from what it landed (D6), read off the row the
+      // approval just stamped: `none` while it is queued or did not apply.
+      // Never throws: the approval stands whatever this read does.
+      const approvedWithOffers = {
+        ...approved,
+        offers: await loadApprovedStartWorkOffers({
+          ctx: ctx as unknown as Record<string, unknown>,
+          viewer: { userId, roster: rosterReadFor(ctx) },
+          proposalId: proposal.id,
+        }),
+      };
       if (allowVerb) {
         const allowed = await allowVerbWithoutReview({
           userId,
@@ -2358,21 +2403,24 @@ export const proposalsRouter = router({
         // did not land (`refusals`): the approval stands, the verb still asks.
         return "failed" in allowed
           ? {
-              ...approved,
+              ...approvedWithOffers,
               allowedWithoutReview: allowed,
-              refusals: [...(approved.refusals ?? []), allowed.failed],
+              refusals: [
+                ...(approvedWithOffers.refusals ?? []),
+                allowed.failed,
+              ],
             }
-          : { ...approved, allowedWithoutReview: allowed };
+          : { ...approvedWithOffers, allowedWithoutReview: allowed };
       }
-      if (!input.allowToday || !proposal.agentUserId) return approved;
+      if (!input.allowToday || !proposal.agentUserId) return approvedWithOffers;
       const allowedToday = await allowAgentForRestOfUtcDay({
         userId,
         agentUserId: proposal.agentUserId,
         actingAgentUserId: ctx.agentUserId,
         sourceProposalId: proposal.id,
       });
-      if (!allowedToday) return approved;
-      return { ...approved, allowedToday };
+      if (!allowedToday) return approvedWithOffers;
+      return { ...approvedWithOffers, allowedToday };
     }),
 
   /**

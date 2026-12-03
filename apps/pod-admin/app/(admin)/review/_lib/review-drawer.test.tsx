@@ -353,6 +353,15 @@ vi.mock("../../../../lib/trpc", async () => ({
       source: {
         useQuery: () => ({ ...state.source, refetch() {} }),
       },
+      // What work can start once it applied (`StartWorkExit`): none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
       approvalProgress: {
         useQuery: () => ({
           data: state.progress,
@@ -413,6 +422,13 @@ vi.mock("../../../../lib/trpc", async () => ({
 import { ReviewDock, ReviewDrawer } from "./review-drawer";
 import { en as REQUEST_EN } from "../../../_lib/request/copy";
 import { en as PAGE_EN } from "../../../proposal/[id]/copy";
+
+/* The change in words, as the entity's field draws it (W7 slice 2): its
+   label, then before and after, each named for a reader who cannot see the
+   strike and the underline. */
+const KIND_CHANGE = new RegExp(
+  `Kind ${PAGE_EN["object.markChange"]} ${PAGE_EN["object.markBefore"]} Finding ${PAGE_EN["object.markAfter"]} Issue`
+);
 import { ProposalReview } from "../../../proposal/[id]/ProposalReview";
 import { ProposalReviewBody } from "../../../proposal/[id]/ProposalReviewCard";
 import { ConsoleRoleProvider } from "../../components/side-nav-role";
@@ -536,9 +552,9 @@ describe.each([
     expect(head).not.toMatch(/\bfor you\b/);
   });
 
-  it("the change comes first, in words: Kind Finding → Issue", () => {
+  it("the change comes first, in words: Kind, before Finding, after Issue", () => {
     const seen = text(render());
-    expect(seen).toMatch(/Kind Finding Issue/);
+    expect(seen).toMatch(KIND_CHANGE);
     expect(seen).not.toMatch(/ProfileSlug/);
     expect(seen.indexOf("Finding")).toBeLessThan(seen.indexOf(IDENTITY_MARK));
   });
@@ -637,7 +653,7 @@ describe.each([
     // What the session is for is not drawn here: its chip is the door.
     expect(html).not.toContain("data-review-session");
     // The change still comes first inside Now (in words, before the mark).
-    expect(text(html.slice(now))).toMatch(/Kind Finding Issue/);
+    expect(text(html.slice(now))).toMatch(KIND_CHANGE);
   });
 
   // Founder, 17 Nov 2026: the past is THIS request's. The fixture's session

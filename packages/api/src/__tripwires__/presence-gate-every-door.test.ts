@@ -526,6 +526,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "boot seed: the pod's own system skills",
     "services/capabilities/ensure-synap-core.ts":
       "boot seed: the Synap core pack",
+    "routers/hub-protocol/skills.ts":
+      'returns the generated "how we work here" row on the IS prompt read (approved: true is part of that returned row, derived from the space contract at read time, never stored): it turns nothing on',
   };
 
   it("every write that turns a skill, tool or MCP server ON is gated or listed", () => {

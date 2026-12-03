@@ -39,7 +39,8 @@ permissions:
 #                  and builds the image. Since 2026-10-29 its work runs in four
 #                  parallel "Release gate: <part>" jobs and the job named
 #                  "Release gate" judges them (see the release-gate block below).
-#   full-suite   — the test suites, the floor, the tripwires, the audit.
+#   full-suite   — the test suites, the floor, the tripwires, the audit (of
+#                  what the change adds: scripts/ci/security-audit.mjs).
 # Since 2026-10-29 ("One trunk, three CI tiers") a release needs BOTH, and API
 # e2e and Reference docs too: docker-publish.yml's ci-gate takes only a commit
 # whose post-merge run (event push) had all 5 required checks `success`
@@ -194,7 +195,9 @@ jobs:
         with:
           node-version-file: ".node-version"
 
-      # `pnpm audit` (security-audit) needs pnpm, not an install.
+      # `pnpm audit` (security-audit) needs pnpm, not an install. It audits
+      # the head AND, when the head has an advisory, the base (AUDIT_BASE_SHA):
+      # red only for one this change adds (scripts/ci/security-audit.mjs).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # control-plane-api (cp-pod-tools-drift) and app-bases (api-types
@@ -221,6 +224,9 @@ jobs:
           CP_READ_TOKEN: ${{ steps.app-token.outputs.token || secrets.CROSS_REPO_TOKEN }}
           CROSS_REPO_TOKEN: ${{ steps.app-token.outputs.token || secrets.CROSS_REPO_TOKEN }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          # security-audit's base: the PR's base, the queue entry's base, the
+          # pushed branch's previous head (a new branch's zeros = no base).
+          AUDIT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node scripts/preflight.mjs --ci --tier=0
 
       - name: Fail on a red check
@@ -718,10 +724,22 @@ jobs:
           TEST_RATCHET_CONCURRENCY: "2"
           TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}
 
+      # AN ADVISORY IS MAIN'S RED, NEVER EVERY PR'S (founder, 2026-12-02).
+      # Until then a bare `pnpm audit` here and in Preflight turned EVERY PR
+      # red the day GHSA-37g9-w4hg-h9qr (ws) was published, though none of
+      # them touched a dependency. Red only for a high/critical advisory this
+      # change ADDS against its base (the same base as Preflight's); one
+      # already on the base is printed as main's. Main's advisory is owned by
+      # ONE `security` issue (security-audit.yml) and every release refuses
+      # while it is open (docker-publish.yml, release-checks).
       - name: Security Audit
         if: ${{ !cancelled() && matrix.shard == 1 }}
         timeout-minutes: 5
-        run: pnpm audit --prod --audit-level=high
+        env:
+          # Reads the base's lockfile when the runner's shallow tree lacks it.
+          GH_TOKEN: ${{ github.token }}
+          AUDIT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: node scripts/ci/security-audit.mjs compare
 
       # gen-types:check (release gate) only proves the COMMITTED generated.d.ts
       # is fresh — not that the surface reached the PUBLISHED npm tarball, or

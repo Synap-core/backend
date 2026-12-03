@@ -251,4 +251,128 @@ describe("relations.getConnections", () => {
       touching: { entityIds: [FOCUS], mode: "either" },
     });
   });
+
+  describe("channel connections", () => {
+    const CHANNEL_SEEN = "00000000-0000-4000-8000-000000000030";
+    const CHANNEL_HIDDEN = "00000000-0000-4000-8000-000000000031";
+    const ROOM = "00000000-0000-4000-8000-000000000032";
+
+    /** The select chains the door built, by the fields each one selects. */
+    function routeSelects(rows: {
+      threadCandidates: unknown[];
+      roomCandidates: unknown[];
+      visible: unknown[];
+    }) {
+      const chains: Array<{
+        fields: string[];
+        chain: ReturnType<typeof selectChain>;
+      }> = [];
+      mockDb.select.mockImplementation((fields: Record<string, unknown>) => {
+        const keys = Object.keys(fields);
+        const chain = selectChain(
+          "targetEntityId" in fields
+            ? []
+            : "relationshipType" in fields
+              ? rows.threadCandidates
+              : "channelType" in fields
+                ? rows.visible
+                : keys.length === 1 && "id" in fields
+                  ? rows.roomCandidates
+                  : []
+        );
+        chains.push({ fields: keys, chain });
+        return chain;
+      });
+      return chains;
+    }
+
+    const call = () =>
+      relationsRouter
+        .createCaller({
+          authenticated: true,
+          userId: "user-1",
+          workspaceId: WORKSPACE,
+        } as never)
+        .getConnections({ entityId: FOCUS, workspaceId: WORKSPACE, limit: 50 });
+
+    it("with no candidate channel, the channel read floor is never built or run", async () => {
+      const chains = routeSelects({
+        threadCandidates: [],
+        roomCandidates: [],
+        visible: [],
+      });
+
+      const result = await call();
+
+      expect(result.counts.threads).toBe(0);
+      expect(result.counts.contextChannels).toBe(0);
+      expect(mockChannelVisibilityWhere).not.toHaveBeenCalled();
+      expect(chains.filter((c) => c.fields.includes("channelType"))).toEqual(
+        []
+      );
+    });
+
+    it("checks every candidate in ONE floored read and drops the hidden ones", async () => {
+      const chains = routeSelects({
+        threadCandidates: [
+          {
+            channelId: CHANNEL_SEEN,
+            relationshipType: "mentioned",
+            createdAt: new Date("2026-02-02"),
+          },
+          {
+            channelId: CHANNEL_HIDDEN,
+            relationshipType: "mentioned",
+            createdAt: new Date("2026-02-01"),
+          },
+        ],
+        roomCandidates: [{ id: ROOM }, { id: CHANNEL_HIDDEN }],
+        visible: [
+          {
+            id: CHANNEL_SEEN,
+            title: "Kickoff thread",
+            channelType: "thread",
+            workspaceId: WORKSPACE,
+            createdAt: new Date("2026-02-02"),
+          },
+          {
+            id: ROOM,
+            title: null,
+            channelType: "group",
+            workspaceId: WORKSPACE,
+            createdAt: new Date("2026-02-03"),
+          },
+        ],
+      });
+
+      const result = await call();
+
+      expect(mockChannelVisibilityWhere).toHaveBeenCalledTimes(1);
+      const floored = chains.filter((c) => c.fields.includes("channelType"));
+      expect(floored).toHaveLength(1);
+      // The candidate ids, each once.
+      const { inArray } = await import("@synap/database");
+      const inArrayIds = vi.mocked(inArray).mock.calls.map((c) => c[1]);
+      expect(inArrayIds).toContainEqual([CHANNEL_SEEN, CHANNEL_HIDDEN, ROOM]);
+
+      const channelRows = result.connections.filter(
+        (c) => c.source === "thread" || c.source === "context_channel"
+      );
+      expect(channelRows).toEqual([
+        expect.objectContaining({
+          source: "thread",
+          channelId: CHANNEL_SEEN,
+          label: "Kickoff thread",
+          channelWorkspaceId: WORKSPACE,
+          channelRelationshipType: "mentioned",
+        }),
+        expect.objectContaining({
+          source: "context_channel",
+          channelId: ROOM,
+          label: "group",
+        }),
+      ]);
+      expect(channelRows.map((c) => c.channelId)).not.toContain(CHANNEL_HIDDEN);
+    });
+  });
 });

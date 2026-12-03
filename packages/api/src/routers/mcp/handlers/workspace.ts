@@ -26,6 +26,7 @@ import { summarizePackageContents } from "../../../services/package-contents-sum
 import { updateSpaceBriefGoverned } from "../../../services/space-brief-door.js";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
 import { getUserMemberWorkspaceIds } from "../../hub-protocol/rest/_shared.js";
+import { spacesWithinRequestGrant } from "../../../utils/grant-spaces.js";
 import {
   setAgentFocusWorkspace,
   setAgentFocusProject,
@@ -135,9 +136,18 @@ export const workspaceHandlers = {
 
     // The user's own workspaces are the only valid targets (mirrors the
     // membership-only fallback the rest of the MCP adapter uses).
-    const memberIds = await getUserMemberWorkspaceIds(userId);
+    // A key's grant is a fence: a space it does not name is not its own to
+    // focus (its brief is read below), and is answered as one that is absent.
+    const allMemberIds = await getUserMemberWorkspaceIds(userId);
+    const memberIds = spacesWithinRequestGrant(allMemberIds);
     if (memberIds.length === 0) {
-      return ok({ error: "You have no workspaces to focus on yet." });
+      // Say which: a fresh pod, or a key whose grant names none of them.
+      return ok({
+        error:
+          allMemberIds.length === 0
+            ? "You have no workspaces to focus on yet."
+            : "This key's grant names no space you can focus on.",
+      });
     }
     const memberRows = await db
       .select({ id: workspaces.id, name: workspaces.name })
@@ -659,10 +669,16 @@ export const workspaceHandlers = {
     );
     const workspacesCaller = workspacesRouter.createCaller(wsCtx);
     try {
-      const rows = await workspacesCaller.list({
+      // Each row carries a space's description and counts: a key's grant
+      // names which spaces it lists (no grant, or an unpinned one: all).
+      const listed = await workspacesCaller.list({
         includeArchived: args.includeArchived === true,
         appId: args.appId,
       });
+      const granted = new Set(
+        spacesWithinRequestGrant(listed.map((w) => w.id))
+      );
+      const rows = listed.filter((w) => granted.has(w.id));
       const { page: pageRows, paging } = pageSlice(
         rows,
         args,

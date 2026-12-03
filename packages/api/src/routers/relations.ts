@@ -337,6 +337,53 @@ function channelConnectionVisibilityWhere(
   );
 }
 
+/**
+ * The channels among `channelIds` the caller may read, by the channel read
+ * floor (`channelConnectionVisibilityWhere`), in ONE read for every candidate
+ * of a connections answer, and no read at all when there is none. The floor is
+ * a ~400-parameter predicate that Postgres plans on every call (45-60 ms of
+ * planning per statement on a live pod, for under 1 ms of execution), so it is
+ * planned once per answer instead of once per channel source.
+ *
+ * It is the canonical floor (own, member, shared type in a space the caller
+ * belongs to), never owner-only, so the graph shows the same channels
+ * `get_entity`'s linkedChannels does (`/channels`, `channelVisibilityWhere`).
+ *
+ * Each source reads at most `limit` candidates before this floor, so a hidden
+ * channel among them leaves the answer shorter than `limit` rather than
+ * reaching further down that source.
+ */
+async function readVisibleConnectionChannels(
+  userId: string,
+  workspaceId: string | null | undefined,
+  channelIds: readonly string[]
+) {
+  const ids = [...new Set(channelIds)];
+  if (ids.length === 0) return new Map<string, VisibleConnectionChannel>();
+  const rows: VisibleConnectionChannel[] = await db
+    .select({
+      id: channels.id,
+      title: channels.title,
+      channelType: channels.channelType,
+      workspaceId: channels.workspaceId,
+      createdAt: channels.createdAt,
+    })
+    .from(channels)
+    .where(
+      and(
+        inArray(channels.id, ids),
+        channelConnectionVisibilityWhere(userId, workspaceId)
+      )
+    )
+    .limit(ids.length);
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+type VisibleConnectionChannel = Pick<
+  typeof channels.$inferSelect,
+  "id" | "title" | "channelType" | "workspaceId" | "createdAt"
+>;
+
 function focusSessionConnectionVisibilityWhere(workspaceId?: string | null) {
   if (workspaceId === undefined) return undefined;
   return workspaceId === null
@@ -1343,8 +1390,8 @@ export const relationsRouter = router({
       const [
         graphRelations,
         propertyLinks,
-        channelLinks,
-        contextChannels,
+        channelLinkCandidates,
+        contextChannelCandidates,
         subjectSessions,
       ] = await Promise.all([
         // ── 1. Semantic graph relations (+ dependency edges, read as relations)
@@ -1406,17 +1453,16 @@ export const relationsRouter = router({
           )
           .limit(input.limit),
 
-        // ── 3. Channel connections ───────────────────────────────────────────
+        // ── 3. Channel connections (candidates, keys only) ──────────────────
+        // The channel read floor is applied ONCE to the candidates of 3 and 4
+        // together, below (`readVisibleConnectionChannels`).
         db
           .select({
             channelId: channelContextItems.channelId,
             relationshipType: channelContextItems.relationshipType,
             createdAt: channelContextItems.createdAt,
-            channelTitle: channels.title,
-            channelWorkspaceId: channels.workspaceId,
           })
           .from(channelContextItems)
-          .innerJoin(channels, eq(channelContextItems.channelId, channels.id))
           .where(
             and(
               eq(channelContextItems.objectId, input.entityId),
@@ -1424,33 +1470,28 @@ export const relationsRouter = router({
                 channelContextItems.objectType,
                 ChannelContextObjectType.ENTITY
               ),
-              eq(channelContextItems.userId, ctx.userId),
-              channelConnectionVisibilityWhere(ctx.userId, input.workspaceId)
+              eq(channelContextItems.userId, ctx.userId)
             )
           )
           .orderBy(desc(channelContextItems.createdAt))
           .limit(input.limit),
 
-        // ── 4. Channels whose context IS this entity ─────────────────────────
+        // ── 4. Channels whose context IS this entity (candidates) ───────────
         // channels.contextObjectId = entityId: the channel opened ON the entity
         // detail page (contextObjectType='entity'). Distinct from
         // channel_context_items (messages that touched the entity). Uses the
         // channels_context_idx index on (contextObjectType, contextObjectId).
-        db.query.channels.findMany({
-          where: and(
-            eq(channels.contextObjectType, "entity"),
-            eq(channels.contextObjectId, input.entityId),
-            // Use the canonical channel-visibility floor (own / member /
-            // shared-type-in-accessible-workspace) — NOT owner-only — so the
-            // entity graph shows the same channels get_entity's linkedChannels
-            // does (which hits /channels → channelVisibilityWhere). Owner-pinning
-            // here made a workspace member see the channel in the IS tool but not
-            // in the graph.
-            channelConnectionVisibilityWhere(ctx.userId, input.workspaceId)
-          ),
-          orderBy: (ch, { desc }) => [desc(ch.createdAt)],
-          limit: input.limit,
-        }),
+        db
+          .select({ id: channels.id })
+          .from(channels)
+          .where(
+            and(
+              eq(channels.contextObjectType, "entity"),
+              eq(channels.contextObjectId, input.entityId)
+            )
+          )
+          .orderBy(desc(channels.createdAt))
+          .limit(input.limit),
 
         // ── 5. Focus sessions anchored to this entity ────────────────────────
         // focus_sessions.subjectEntityId = entityId: sessions started with this
@@ -1495,7 +1536,8 @@ export const relationsRouter = router({
         facetSlugs?: string[];
       };
       const entityMap = new Map<string, ConnectedEntity>();
-      if (entityIdsToFetch.size > 0) {
+      const loadEntities = async () => {
+        if (entityIdsToFetch.size === 0) return;
         const fetched = await db.query.entities.findMany({
           where: and(
             inArray(entities.id, [...entityIdsToFetch]),
@@ -1514,7 +1556,14 @@ export const relationsRouter = router({
             facetSlugs: facetSlugsByEntity.get(e.id) ?? [],
           });
         }
-      }
+      };
+      const [visibleChannels] = await Promise.all([
+        readVisibleConnectionChannels(ctx.userId, input.workspaceId, [
+          ...channelLinkCandidates.map((ci) => ci.channelId),
+          ...contextChannelCandidates.map((ch) => ch.id),
+        ]),
+        loadEntities(),
+      ]);
 
       // ── Shape the result ──────────────────────────────────────────────────
 
@@ -1561,22 +1610,26 @@ export const relationsRouter = router({
         });
       }
 
-      for (const ci of channelLinks) {
+      for (const ci of channelLinkCandidates) {
+        const ch = visibleChannels.get(ci.channelId);
+        if (!ch) continue;
         connections.push({
           entityId: ci.channelId,
           entity: null,
-          label: ci.channelTitle ?? ci.relationshipType,
+          label: ch.title ?? ci.relationshipType,
           direction: "incoming",
           source: "thread",
           channelId: ci.channelId,
           channelRelationshipType: ci.relationshipType,
-          channelTitle: ci.channelTitle,
-          channelWorkspaceId: ci.channelWorkspaceId,
+          channelTitle: ch.title,
+          channelWorkspaceId: ch.workspaceId,
           createdAt: ci.createdAt,
         });
       }
 
-      for (const ch of contextChannels) {
+      for (const candidate of contextChannelCandidates) {
+        const ch = visibleChannels.get(candidate.id);
+        if (!ch) continue;
         connections.push({
           entityId: ch.id,
           entity: null,

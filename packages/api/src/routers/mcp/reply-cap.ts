@@ -63,6 +63,13 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  * back). A reply over the budget is cut, so it loses them: written back, a
  * cut list would delete what it lacked (ticket 8493079e).
  */
+/**
+ * Top-level reply keys a tool's reply keeps WHOLE when the rest is fitted:
+ * orient's `start` block (what to do first in a space) is never cut.
+ */
+export const PROTECTED_REPLY_KEYS: Readonly<Record<string, readonly string[]>> =
+  { synap_orient: ["start"] };
+
 export const WHOLE_READ_MARKS: readonly string[] = ["stagesRevision"];
 
 function withoutWholeReadMarks(text: string): string {
@@ -145,6 +152,7 @@ function fitted(text: string, budget: number, toolName: string): string | null {
   const how = howToNarrow(toolName);
   const out: Record<string, unknown> = fitReply(parsed, {
     budget: budget - FIT_NOTICE_ROOM,
+    protect: PROTECTED_REPLY_KEYS[toolName] ?? [],
     how: `Lists in \`fit.omitted\` kept their first items; strings in \`fit.clipped\` their start. ${how}`,
   });
   const fit = out.fit as

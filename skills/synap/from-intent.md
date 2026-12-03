@@ -187,7 +187,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 | Views / cards once the model exists          | `system/surfaces/skill`                                    |
 | What a word means (the one glossary)         | `system/synap/concepts`                                    |
 | Lenses, gravity, sessions                    | `system/synap/lenses`                                      |
-| Four-test for a workspace                    | `system/synap/workspace-design`                            |
+| Four-test, space core, `relation:`           | `system/synap/workspace-design`                            |
 | Index of everything                          | `catalog`                                                  |
 
 ### Firewalls (never)

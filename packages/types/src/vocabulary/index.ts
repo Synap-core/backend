@@ -432,6 +432,8 @@ const ACTION_VERB_ROWS = {
   upgrade: { imperative: "Upgrade", past: "Upgraded" },
   ask_admin: { imperative: "Ask an admin", past: "Asked an admin" },
   fix_payment: { imperative: "Fix payment", past: "Fixed payment" },
+  // The pod reached the monthly AI spending limit its owner set.
+  raise_limit: { imperative: "Raise the limit", past: "Raised the limit" },
   // Put a REJECTED proposal back in the queue — the inverse of reject. Without
   // a row `resolveActionLabel("reopen", …)` fell through to `humanizeToken`,
   // which has no tense and only spelled "Reopen" by luck.
@@ -1987,6 +1989,7 @@ const STATUS_LABEL_ROWS = {
   // when AI was switched off rather than left out of the plan.
   credits_low: "Low credits",
   credits_empty: "Out of credits",
+  limit_reached: "Monthly limit reached",
   not_entitled: "No AI plan",
   account_inactive: "AI turned off",
   suspended: "Payment needed",
@@ -4079,6 +4082,7 @@ export const SPACE_BRIEF_FIELD_LABELS: Readonly<
   rules: "Rules",
   skills: "Skills",
   fetch: "Where to look",
+  intents: "Requests it takes",
 };
 
 /** The label for a brief field; an unknown key humanizes rather than leaks. */

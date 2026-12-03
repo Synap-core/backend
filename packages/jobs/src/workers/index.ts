@@ -16,6 +16,7 @@ import {
   handleBulkIndex,
   handleFullReindex,
   enqueueSearchReindexIfBehind,
+  seedSearchMissTracking,
 } from "./search-worker.js";
 import { handleWorkspaceInit } from "./workspace-init.js";
 import { handleCrossChannelNotify } from "./cross-channel-notifier.js";
@@ -730,12 +731,20 @@ export async function registerAllWorkers(): Promise<void> {
       "Typesense collection init failed — search unavailable until Typesense is reachable"
     );
   }
+  // Writes missed before misses were tracked durably: mark every collection
+  // once (a DB write; it needs no Typesense), and the search-bulk-index cron
+  // reindexes them when search is ready.
+  try {
+    await seedSearchMissTracking();
+  } catch (err) {
+    logger.warn({ err }, "Search miss tracking seed failed (non-fatal)");
+  }
 
   // Search indexing
   await boss.work("search-index", async ([job]: any[]) =>
     handleSearchIndex(job)
   );
-  await boss.work("search-bulk-index", async () => handleBulkIndex());
+  await boss.work("search-bulk-index", async () => handleBulkIndex(boss));
   logger.info("Registered worker: search-index, search-bulk-index");
 
   // Workspace initialization (default project, views, commands)

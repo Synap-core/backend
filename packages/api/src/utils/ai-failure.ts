@@ -32,6 +32,7 @@
  *   account_quota    — THIS account's monthly plan quota (IS quota middleware)
  *   not_entitled     — the account's plan does not include AI (IS entitlement middleware)
  *   credits_empty    — the pod's billing account has no AI credits left (IS account gate)
+ *   spend_limit      — the pod reached the monthly AI spending limit its owner set (IS account gate)
  *   access_suspended — the account's subscription payment failed (IS account gate)
  *   account_inactive — this account's AI access is switched off (IS auth middleware)
  *   budget           — the shared monthly AI budget is used up (IS spend guard; NOT the provider)
@@ -51,6 +52,7 @@ import type {
   IsFailureEnvelope,
 } from "@synap-core/types";
 import {
+  IS_FAILURE_ACTIONS,
   aiAvailabilityCopy,
   resolveAiFailureState,
   resolveAiRefusal,
@@ -62,6 +64,7 @@ export type AiFailureClass =
   | "account_quota"
   | "not_entitled"
   | "credits_empty"
+  | "spend_limit"
   | "access_suspended"
   | "account_inactive"
   | "budget"
@@ -214,6 +217,7 @@ const IS_CODE_TO_CLASS: Record<string, AiFailureClass> = {
   not_entitled: "not_entitled",
   // The IS account gate (cached Control Plane billing state).
   credits_empty: "credits_empty",
+  spend_limit_reached: "spend_limit",
   access_suspended: "access_suspended",
   account_inactive: "account_inactive",
   // OUR spend guard, not the provider: `quota_exhausted` above says "the AI
@@ -366,6 +370,11 @@ const COPY: Record<
     retryable: false,
     needsOperator: false,
   },
+  spend_limit: {
+    code: "spend_limit_reached",
+    retryable: false,
+    needsOperator: false,
+  },
   access_suspended: {
     code: "access_suspended",
     retryable: false,
@@ -478,19 +487,16 @@ const COPY: Record<
  */
 const PAYER_CLASSES: ReadonlySet<AiFailureClass> = new Set([
   "credits_empty",
+  "spend_limit",
   "access_suspended",
   "not_entitled",
   "account_quota",
   "account_inactive",
 ]);
 
-const ACTIONS: ReadonlySet<string> = new Set<IsFailureAction>([
-  "top_up",
-  "upgrade",
-  "ask_admin",
-  "fix_payment",
-  "none",
-]);
+const ACTIONS: ReadonlySet<string> = new Set<IsFailureAction>(
+  IS_FAILURE_ACTIONS
+);
 
 function actorAndAction(
   failureClass: AiFailureClass,

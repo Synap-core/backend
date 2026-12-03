@@ -42,18 +42,35 @@ export const GRANT_SUBJECT_GROUPS: readonly GrantSubjectGroup[] = [
   {
     id: "content",
     label: "Content",
-    subjects: ["document", "view", "relation"],
+    subjects: [
+      "document",
+      "view",
+      "relation",
+      "cell",
+      "artifact",
+      "library",
+      "feed",
+      // A key's checkbox families sit in a leveled family (access-levels.ts),
+      // never Schema: how records link and display is read with the content.
+      "relation_def",
+      "renderer",
+      "share",
+    ],
   },
   {
     id: "work",
     label: "Work",
     subjects: [
       "project",
+      "track",
       "session",
       "proposal",
       "playbook",
       "automation",
       "channel",
+      "notification",
+      "inbox",
+      "link",
     ],
   },
   // The event log: what happened (observations, commits, builds). Its own
@@ -65,7 +82,17 @@ export const GRANT_SUBJECT_GROUPS: readonly GrantSubjectGroup[] = [
   {
     id: "agents",
     label: "Agents and tools",
-    subjects: ["agent", "skill", "tool", "installation", "preference"],
+    subjects: [
+      "agent",
+      "skill",
+      "tool",
+      "command",
+      "installation",
+      "source",
+      "messaging",
+      "role",
+      "preference",
+    ],
   },
   { id: "schema", label: "Schema", subjects: ["profile", "property_def"] },
 ];
@@ -96,6 +123,21 @@ export const GRANT_SUBJECT_DESCRIPTIONS: Readonly<Record<string, string>> = {
   installation: "What is installed on your computers, and the computers",
   preference: "Your settings, which agents follow to work your way",
   facet: "Roles put on records, and their fields",
+  track: "Goals on your projects, and how far each has come",
+  artifact: "What agents made and kept for you",
+  cell: "Cells placed on pages, and the kinds of cell there are",
+  library: "The groups you made in your Library",
+  feed: "Research feeds an AI keeps up to date",
+  link: "How playbooks, tools, skills and sessions connect",
+  notification: "Notifications sent to you",
+  inbox: "Emails, events and messages that came in, before they are filed",
+  command: "Your saved AI commands",
+  source: "The sources that send things into the pod, and what they sent",
+  messaging: "The messaging accounts you connected",
+  relation_def: "The kinds of link records can have",
+  renderer: "How each kind is displayed",
+  role: "The access roles you saved for keys and agents",
+  share: "What you shared, and with whom",
 };
 
 /** A kind the host offers as a row (its profile). */

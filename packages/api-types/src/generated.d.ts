@@ -1193,7 +1193,15 @@ declare enum AgentType {
  */
 export type AgentTypeString = `${AgentType}` | (string & {});
 export type IsFailureActor = "operator" | "payer";
-export type IsFailureAction = "ask_admin" | "fix_payment" | "none" | "top_up" | "upgrade";
+declare const IS_FAILURE_ACTIONS: readonly [
+	"top_up",
+	"upgrade",
+	"ask_admin",
+	"fix_payment",
+	"raise_limit",
+	"none"
+];
+export type IsFailureAction = (typeof IS_FAILURE_ACTIONS)[number];
 declare enum AIStepType {
 	THINKING = "thinking",
 	TOOL_CALL = "tool_call",
@@ -1990,6 +1998,7 @@ declare const AI_AVAILABILITY_KINDS: readonly [
 	"ok",
 	"credits_low",
 	"credits_empty",
+	"limit_reached",
 	"not_entitled",
 	"suspended",
 	"budget_paused",
@@ -2021,6 +2030,7 @@ declare const AI_FAILURE_CODES: readonly [
 	"account_quota_exceeded",
 	"not_entitled",
 	"credits_empty",
+	"spend_limit_reached",
 	"access_suspended",
 	"account_inactive",
 	"llm_budget_exceeded",
@@ -4830,6 +4840,13 @@ export interface SpaceBriefSkillRef {
 	mode: SpaceSkillMode;
 	when?: string;
 }
+/** One request a space takes, in the owner's words. */
+export interface SpaceBriefIntent {
+	/** The request as a short phrase ("write a LinkedIn post"). */
+	phrase: string;
+	/** The language it is written in (BCP 47: `en`, `fr`, `pt-BR`). Optional. */
+	locale?: string;
+}
 /** The brief, as stored at `settings.onboarding`. */
 export interface SpaceBrief {
 	/** What this space is for, day to day (steady state). */
@@ -4858,6 +4875,14 @@ export interface SpaceBrief {
 	skills?: SpaceBriefSkillRef[];
 	/** Where to look before acting. */
 	fetch?: SpaceBriefFetchHint[];
+	/**
+	 * The requests this space takes, in its owner's words (at most
+	 * `SPACE_INTENT_COUNT_CAP`, each at most `SPACE_INTENT_PHRASE_CAP`
+	 * characters). `find` ranks spaces on them. NOT part of the built brief
+	 * orient serves under the 2 KB budget: the space contract and the start
+	 * block carry them, capped.
+	 */
+	intents?: SpaceBriefIntent[];
 }
 export interface SpaceBriefFieldChange {
 	field: keyof SpaceBrief;
@@ -13289,7 +13314,7 @@ export type PropertyRelationRefusedReason =
  | "exposure-relation"
 /** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
  | "shared-property-def"
-/** Another property of this template already declares the same relation. */
+/** Another property of the SAME kind already declares the same relation. */
  | "duplicate-relation"
 /** Reading the live defs failed (transient) — retried on the next reconcile. */
  | "read-failed"
@@ -13320,7 +13345,8 @@ declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"openingQuestions",
 	"doneWhen",
 	"anchors",
-	"fetch"
+	"fetch",
+	"intents"
 ];
 export type SpaceBriefSeededField = (typeof SPACE_BRIEF_SEEDED_FIELDS)[number];
 export type BriefFieldOutcome = "adopted" | "kept" | "removed" | "updated" | "written";
@@ -14622,8 +14648,10 @@ export interface WorkReleaseSources {
 	holders: (typeof WORK_RELEASE_SOURCE_STATES.holders)[number];
 	/**
 	 * The recorded PR facts; `unavailable` = the rows are the snapshot's alone;
-	 * `withheld` = the caller's grant does not read every dev event, so the
-	 * rows are the snapshot's alone too.
+	 * `withheld` = the caller's grant reads none of them, so the rows are the
+	 * snapshot's alone too. A key pinned to spaces reads `ok` with only the
+	 * merge facts (merged or closed, when, `liveOnPod`) of the rows listed;
+	 * `narrowed.reason` says so.
 	 */
 	pullRequests: (typeof WORK_RELEASE_SOURCE_STATES.pullRequests)[number];
 }
@@ -16117,7 +16145,7 @@ export interface StructureFailure {
 	failure?: unknown;
 	message?: string;
 }
-export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "timeout" | "unknown" | "upstream";
+export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
 /**
  * A COMMITTED PARTIAL turn — the client-shaped verdict.
  *
@@ -20126,6 +20154,47 @@ export interface ApprovalRunTwin {
 	/** The record's kind (profile slug). */
 	kind: string;
 }
+/** The thing work would be about: an entity the viewer can read. */
+export interface StartWorkSubject {
+	kind: "entity";
+	id: string;
+	/** Its kind (profile slug). */
+	profileSlug: string;
+	/** Its own name; null when it has none. */
+	name: string | null;
+}
+/** The door an agent calls to take an offer (it adds its own `goal`). */
+export interface StartWorkDoor {
+	tool: "synap_start_session";
+	args: {
+		subjectEntityId: string;
+		templateId?: string;
+	};
+}
+export type StartWorkOffer = {
+	kind: "process";
+	/** The playbook's name, as the viewer may read it. */
+	name: string;
+	playbookId: string;
+	/** Why it is offered (the ranker's one line). */
+	reason: string;
+	start: StartWorkDoor;
+	subject: StartWorkSubject;
+} | {
+	kind: "blank";
+	start: StartWorkDoor;
+	subject: StartWorkSubject;
+};
+export type StartWorkOffers = {
+	offers: StartWorkOffer[];
+	status: "ok";
+} | {
+	reason: "not_applied" | "nothing_landed";
+	status: "none";
+} | {
+	error: string;
+	status: "failed";
+};
 /** What "allow today" raised the agent's daily write ceiling to. */
 export interface AllowedToday {
 	ceilingId: string;
@@ -24949,6 +25018,23 @@ export interface SpaceIntentMatch {
 		hit: number;
 		of: number;
 	};
+	/**
+	 * WHY this space ranked, when it did so on a request it DECLARES
+	 * (`brief.intents`): the phrase its owner wrote, and whether the request
+	 * contained it whole (`phrase`) or shared at least half of its words
+	 * (`words`). Absent when the space ranked on name, kinds or purpose alone.
+	 */
+	intent?: {
+		locale?: string;
+		match: "phrase" | "words";
+		phrase: string;
+		words: string[];
+	};
+}
+/** Spaces that declare the same request equally well: the caller must not pick silently. */
+export interface SpaceTie {
+	workspaceIds: string[];
+	note: string;
 }
 /**
  * The spaces block. `matches` and `error` are mutually exclusive: a failed
@@ -24956,6 +25042,7 @@ export interface SpaceIntentMatch {
  */
 export type FindSpaces = {
 	matches: SpaceIntentMatch[];
+	tie?: SpaceTie;
 } | {
 	error: string;
 };
@@ -28770,7 +28857,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "swap";
+export type ReadingKind = "backup" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "search" | "swap";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -29301,6 +29388,28 @@ export type SessionInteractionsSection = {
 	reason: string;
 	status: "unavailable";
 };
+declare const SESSION_MACHINE_SOURCES: readonly [
+	"host",
+	"runner",
+	"key"
+];
+export type SessionMachineSource = (typeof SESSION_MACHINE_SOURCES)[number];
+export interface SessionMachine {
+	/** The computer's name ("devbox", "MacBook"). */
+	name: string;
+	source: SessionMachineSource;
+	/** The computer's principal (`machine` agent user); null for a name only (a process host, a key label). */
+	machineUserId: string | null;
+}
+/** The fields `workedBy: true` attaches to each row. */
+export interface SessionWorkedBy {
+	/** Distinct agent types, sorted. `[]` = no agent known (unknown). */
+	agentTypes: string[];
+	/** One per computer name, the strongest source kept, sorted by name. `[]` = unknown. */
+	machines: SessionMachine[];
+	/** Distinct `owner/name`, sorted. `[]` = no work unit recorded. */
+	repos: string[];
+}
 declare function projectSessionRows(sessions: FocusSession[], userId: string | null | undefined): Promise<({
 	agentIds: string[] | null;
 	channelId: string | null;
@@ -44879,15 +44988,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		browse: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				agentId?: string | undefined;
+				agentType?: string | undefined;
 				includeTrackedRuns?: boolean | undefined;
 				kind?: "all" | "receipt" | "run" | "work" | undefined;
 				lens?: "all" | "default" | "triage" | undefined;
 				limit?: number | undefined;
 				liveness?: boolean | undefined;
+				machine?: string | undefined;
 				offset?: number | undefined;
 				parentSessionId?: string | undefined;
 				projectId?: string | string[] | null | undefined;
 				q?: string | undefined;
+				repo?: string | undefined;
 				settledSince?: string | undefined;
 				status?: "active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale" | ("active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale")[] | "all" | undefined;
 				statusSince?: {
@@ -44901,6 +45014,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				trackId?: string | undefined;
 				unfiled?: boolean | undefined;
+				workedBy?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
@@ -44945,7 +45059,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					verdict?: SessionVerdict;
 				} & {
 					live?: SessionActivityLive | null;
-				} & {
+				} & Partial<SessionWorkedBy> & {
 					viewerRole: SessionViewerRole;
 				})[];
 				pagination: {
@@ -46193,6 +46307,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				agentId?: string | undefined;
+				agentType?: string | undefined;
 				automationId?: string | undefined;
 				edges?: boolean | undefined;
 				includeTrackedRuns?: boolean | undefined;
@@ -46200,10 +46316,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kind?: "all" | "receipt" | "run" | "work" | undefined;
 				lens?: "all" | "default" | "triage" | undefined;
 				limit?: number | undefined;
+				machine?: string | undefined;
 				nextMove?: boolean | undefined;
 				order?: "open_first" | "started" | undefined;
 				playbookId?: string | undefined;
 				projectId?: string | string[] | null | undefined;
+				repo?: string | undefined;
 				settledSince?: string | undefined;
 				status?: "active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale" | ("active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale")[] | "all" | undefined;
 				statusSince?: {
@@ -46217,6 +46335,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				trackId?: string | undefined;
 				unfiled?: boolean | undefined;
+				workedBy?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
@@ -46264,7 +46383,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				nextMove?: ContinuationNextMove;
 				unitFacts?: SessionUnitCounts;
 				viewerRole?: SessionViewerRole;
-			})[];
+			} & Partial<SessionWorkedBy>)[];
 		}>;
 		outputs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -59545,7 +59664,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 			};
 			meta: object;
-			output: ProposalExecutorResult | {
+			output: {
+				alreadyApproved?: boolean;
+				approvalRun?: ApprovalRunView;
+				created?: number;
+				effect?: ProposalEffect;
+				entitiesSkipped?: MaterializeSkippedTwin[];
+				identities?: Array<IdentityReceipt & {
+					ref: string;
+				}>;
+				identity?: IdentityReceipt;
+				joined?: boolean;
+				linked?: number;
+				offers: StartWorkOffers;
+				primaryId?: string;
+				primaryKind?: ProposalLandedKind | null;
+				primaryRole?: ProposalLandedRole;
+				queued?: true;
+				refusals?: string[];
+				relationsFailed?: MaterializeRelationFailure[];
+				success: boolean;
+			} | {
 				allowedWithoutReview: {
 					failed: string;
 					verb: string;
@@ -59561,6 +59700,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59584,6 +59724,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59604,6 +59745,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -60147,6 +60289,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				success: boolean;
 			};
+		}>;
+		offers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				proposalId: string;
+			};
+			meta: object;
+			output: StartWorkOffers;
 		}>;
 		reject: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -69057,6 +69206,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | null | undefined;
 					framing?: string | null | undefined;
 					goal?: string | null | undefined;
+					intents?: {
+						locale?: string | undefined;
+						phrase: string;
+					}[] | null | undefined;
 					openingQuestions?: string[] | null | undefined;
 					purpose?: string | null | undefined;
 				};

@@ -234,10 +234,16 @@ Ruleset **"base branch security"** on the default branch. After §5.3 it holds:
 - **Bypass list**: organization admins (always) and the Release App (always).
   Nothing else.
 
-`Full suite` includes `pnpm audit --prod --audit-level=high`. Once it is
-required, a new high advisory in a production dependency blocks every merge
-until it is fixed or ignored with a written reason (`auditConfig` in
-`pnpm-workspace.yaml`).
+`Full suite` and Preflight include `pnpm audit --prod --audit-level=high`, of
+what the change ADDS against its base only (`scripts/ci/security-audit.mjs
+compare`, founder 2026-12-02): a pull request that adds a high advisory in a
+production dependency is red until it is fixed or ignored with a written
+reason (`auditConfig` in `pnpm-workspace.yaml`). An advisory published against
+main's lockfile reddens no pull request: it is main's, owned by ONE issue
+`main red: security advisory <GHSA>` (label `security`) that
+`.github/workflows/security-audit.yml` opens every 6 hours, and every release
+(nightly, per green commit, tag, Run workflow) is refused while it is open
+(`docker-publish.yml`, release-checks, `security-audit.mjs full`).
 
 To undo, edit the ruleset in **Settings → Rules → Rulesets**. The script prints
 the ruleset as it was before writing, so the previous state is in the terminal.
