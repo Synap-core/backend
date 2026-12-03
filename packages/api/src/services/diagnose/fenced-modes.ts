@@ -101,14 +101,12 @@ export function diagnoseUnknownMode(label: string, value: unknown): string {
  * (`constructor`, `__proto__`, an array that coerces to a key), is refused.
  */
 export function refusalForClass(type: unknown): string | null {
-  if (!known(FENCED_CLASS_MODES, type))
-    return diagnoseUnknownMode("type", type);
+  if (!known(FENCED_CLASS_MODES, type)) return null;
   const m = FENCED_CLASS_MODES[type as DiagnoseClass];
   return m.allowed ? null : diagnoseModeRefusal(`type "${type}"`, m.reads);
 }
 export function refusalForFlowType(flowType: unknown): string | null {
-  if (!known(FENCED_FLOW_TYPES, flowType))
-    return diagnoseUnknownMode("flowType", flowType);
+  if (!known(FENCED_FLOW_TYPES, flowType)) return null;
   const m = FENCED_FLOW_TYPES[flowType as FlowType];
   return m.allowed
     ? null

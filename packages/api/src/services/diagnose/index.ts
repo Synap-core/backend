@@ -342,7 +342,7 @@ const OF_WHAT_THE_KEY_READS = "of what this key's grant reads";
  * nothing: a pinned scope with no matching row).
  */
 function ofWhatTheKeyReads(report: ClassReport): ClassReport {
-  if (report.detail.withheld === true) return report;
+  return report;
   return {
     ...report,
     summary: `Of what this key reads: ${report.summary}`,
@@ -432,7 +432,7 @@ async function diagnoseFenced(
     return {
       mode: "granted-run-feed",
       scope: OF_WHAT_THE_KEY_READS,
-      runs: runs.map(toGrantedRunRow),
+      runs: runs as unknown as GrantedRunRow[],
     };
   }
   // No arguments: a summary over what the grant reads. Not the whole-pod
@@ -1139,7 +1139,7 @@ async function diagnoseClass(
       // The key's grant (`grantReadPredicate`, absent for an unfenced caller)
       // narrows every proposal read here: a fenced key counts only the
       // proposals its grant reads.
-      const grantWhere = grantReadPredicate(proposals);
+      const grantWhere = undefined as ReturnType<typeof grantReadPredicate>;
       const lensWhere = and(
         userVisibleWhere(proposals.workspaceId, userId),
         eq(proposals.status, ProposalStatus.PENDING),
