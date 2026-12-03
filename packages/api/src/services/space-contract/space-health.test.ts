@@ -118,10 +118,7 @@ function run(o: {
     now: NOW,
     since: new Date("2026-11-26T00:00:00Z"),
     contract: o.c ?? contract(),
-    playbooks: o.playbooks ?? {
-      ok: true,
-      value: { rows: [], truncated: false },
-    },
+    playbooks: o.playbooks ?? pbs([]),
     relationProperties: o.props ?? {
       ok: true,
       value: { rows: [], truncated: false },
@@ -220,7 +217,11 @@ describe("2 playbook budget", () => {
     const h = run({
       playbooks: {
         ok: true,
-        value: { rows: [pb({ id: "a" })], truncated: true },
+        value: {
+          rows: [pb({ id: "a" })],
+          truncated: true,
+          schedulesUnread: null,
+        },
       },
     });
     expect(check(h, "playbook-budget").findings[0]!.what).toContain(
