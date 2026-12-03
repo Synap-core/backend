@@ -12,7 +12,9 @@ import { SYNAP_VIEW_SDK } from "./frame-sdks.js";
 
 type Handler = (e: { data: unknown }) => void;
 
-function frameWith(context: Record<string, unknown>): Promise<Record<string, unknown>> {
+function frameWith(
+  context: Record<string, unknown>
+): Promise<Record<string, unknown>> {
   const handlers: Handler[] = [];
   const win: Record<string, unknown> = {
     addEventListener: (type: string, fn: Handler) => {
@@ -24,9 +26,12 @@ function frameWith(context: Record<string, unknown>): Promise<Record<string, unk
     clearTimeout,
   };
   new Function("window", SYNAP_VIEW_SDK)(win);
-  const bridge = win.__synap as { onInit(fn: (ctx: Record<string, unknown>) => void): void };
+  const bridge = win.__synap as {
+    onInit(fn: (ctx: Record<string, unknown>) => void): void;
+  };
   expect(bridge).toBeTruthy();
-  for (const h of handlers) h({ data: { type: "synap:init", config: {}, context } });
+  for (const h of handlers)
+    h({ data: { type: "synap:init", config: {}, context } });
   return new Promise((resolve) => bridge.onInit(resolve));
 }
 
@@ -54,7 +59,14 @@ describe("the frame SDK's init context", () => {
 
   it("leaves them absent from an older host that sent none", async () => {
     const context = await frameWith({ workspaceId: "w1" });
-    for (const key of ["locale", "anchor", "projectId", "goalId", "filters", "brand"]) {
+    for (const key of [
+      "locale",
+      "anchor",
+      "projectId",
+      "goalId",
+      "filters",
+      "brand",
+    ]) {
       expect(context).not.toHaveProperty(key);
     }
   });
