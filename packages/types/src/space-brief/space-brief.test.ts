@@ -120,6 +120,7 @@ describe("field classification (non-vacuity)", () => {
         rules: [{ key: "r" }],
         skills: [{ slug: "system/synap/creative-director", mode: "always" }],
         fetch: [{ query: "q" }],
+        intents: [{ phrase: "log a deal" }],
       },
     })!;
     expect(Object.keys(full).sort()).toEqual([...all].sort());

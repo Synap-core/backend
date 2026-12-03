@@ -87,8 +87,6 @@ vi.mock(
   })
 );
 
-const { capabilityHandlers } = await import("./capability.js");
-
 import {
   DRAFT_REQUESTS,
   DRAFT_SPACES,
