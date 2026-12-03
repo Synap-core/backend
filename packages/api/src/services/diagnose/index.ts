@@ -49,6 +49,7 @@ import {
   REFUSAL_AGENT_ID,
   REFUSAL_FEED_WITHOUT_FLOW_TYPE,
   REFUSAL_RUN_ID,
+  diagnoseUnknownMode,
   refusalForClass,
   refusalForFlowType,
   FENCED_CLASS_MODES,
@@ -118,7 +119,9 @@ import type {
   CapabilityComposition,
   ObjectKind,
   FlowType,
+  GrantedRunRow,
 } from "./types.js";
+import type { UnifiedRun } from "../runs/types.js";
 
 const CLASS_VALUES: DiagnoseClass[] = [
   "proposal",
@@ -330,6 +333,23 @@ const withheldClass = (type: DiagnoseClass, subject: string): ClassReport => ({
   detail: { withheld: true, needs: `${subject}.read` },
 });
 
+/** What every fenced answer says it covers: never a bare "none". */
+const OF_WHAT_THE_KEY_READS = "of what this key's grant reads";
+
+/**
+ * A fenced answer is a count over what the grant reads, not over the pod: an
+ * empty one says so (`<subject>.read` is held by SOME scope, which may reach
+ * nothing: a pinned scope with no matching row).
+ */
+function ofWhatTheKeyReads(report: ClassReport): ClassReport {
+  if (report.detail.withheld === true) return report;
+  return {
+    ...report,
+    summary: `Of what this key reads: ${report.summary}`,
+    detail: { ...report.detail, scope: OF_WHAT_THE_KEY_READS },
+  };
+}
+
 async function fencedClass(
   userId: string,
   grant: KeyGrant,
@@ -343,40 +363,52 @@ async function fencedClass(
     !grantHoldsAction(grant, mode.subject, "read")
   )
     return withheldClass(type, mode.subject);
-  return diagnoseClass(userId, type, workspaceId);
+  const report = await diagnoseClass(userId, type, workspaceId);
+  return "mode" in report ? ofWhatTheKeyReads(report) : report;
 }
+
+/** The fields of a feed row the grant bounds (see `GrantedRunRow`). */
+const toGrantedRunRow = (r: UnifiedRun): GrantedRunRow => ({
+  id: r.id,
+  flowType: r.flowType,
+  flowId: r.flowId,
+  flowName: r.flowName,
+  status: r.status,
+  startedAt: r.startedAt,
+  completedAt: r.completedAt,
+  lastActivityAt: r.lastActivityAt,
+  workspaceId: r.workspaceId,
+});
 
 async function diagnoseFenced(
   input: DiagnoseInput,
   grant: KeyGrant
 ): Promise<DiagnoseResult> {
   const { userId } = input;
+  // The MCP door only casts its arguments (the Hub door validates): every
+  // value is checked for its type here, and a malformed one is refused.
+  const workspaceId =
+    typeof input.workspaceId === "string" ? input.workspaceId : undefined;
   if (input.agentId) return refuse(REFUSAL_AGENT_ID);
   if (input.runId) return refuse(REFUSAL_RUN_ID);
   if (input.id) {
+    if (typeof input.id !== "string")
+      return refuse(diagnoseUnknownMode("id", input.id));
     const report = await diagnoseGrantedSpace(userId, input.id, {
       reader: {
         userId,
         agentUserId: input.agentUserId ?? null,
         isHubProtocol: true,
       },
-      since: parseSince(input.since),
+      since:
+        typeof input.since === "string" ? parseSince(input.since) : undefined,
     });
     return report ?? absentIdError(input.id);
   }
   if (input.type) {
-    if (!CLASS_VALUES.includes(input.type))
-      return {
-        error: `Unknown type "${input.type}". Expected one of: ${CLASS_VALUES.join(", ")}`,
-      };
     const refused = refusalForClass(input.type);
     if (refused) return refuse(refused);
-    return fencedClass(
-      userId,
-      grant,
-      input.type,
-      input.workspaceId ?? undefined
-    );
+    return fencedClass(userId, grant, input.type, workspaceId);
   }
   if (input.flowType || input.flowId) {
     if (!input.flowType) return refuse(REFUSAL_FEED_WITHOUT_FLOW_TYPE);
@@ -394,17 +426,21 @@ async function diagnoseFenced(
     const runs = await listRuns({
       userId,
       flowType: input.flowType,
-      flowId: input.flowId,
-      limit: input.limit,
+      flowId: typeof input.flowId === "string" ? input.flowId : undefined,
+      limit: typeof input.limit === "number" ? input.limit : undefined,
     });
-    return { mode: "run-feed", runs };
+    return {
+      mode: "granted-run-feed",
+      scope: OF_WHAT_THE_KEY_READS,
+      runs: runs.map(toGrantedRunRow),
+    };
   }
   // No arguments: a summary over what the grant reads. Not the whole-pod
   // health, whose reads (capabilities, agents, the review queue on the
   // person's floor) no grant bounds.
   const [proposals, sessions] = await Promise.all([
-    fencedClass(userId, grant, "proposal", input.workspaceId ?? undefined),
-    fencedClass(userId, grant, "session", input.workspaceId ?? undefined),
+    fencedClass(userId, grant, "proposal", workspaceId),
+    fencedClass(userId, grant, "session", workspaceId),
   ]);
   if (!("mode" in proposals) || !("mode" in sessions))
     return { error: "The summary could not be read." };

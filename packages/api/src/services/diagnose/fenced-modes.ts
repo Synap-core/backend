@@ -81,18 +81,38 @@ export function diagnoseModeRefusal(mode: string, reads: string): string {
   return `Diagnose ${mode} reads ${reads}; a scoped key's grant cannot bound it. Your key can diagnose: ${fencedAvailable().join(", ")}.`;
 }
 
-/** The refusal for a class, a flow type or a bare grammar (`agentId`, `runId`). */
-export function refusalForClass(type: DiagnoseClass): string | null {
-  const m = FENCED_CLASS_MODES[type];
-  return m && !m.allowed
-    ? diagnoseModeRefusal(`type "${type}"`, m.reads)
-    : null;
+const known = (rec: object, v: unknown): v is string =>
+  typeof v === "string" && Object.hasOwn(rec, v);
+
+/** A caller-supplied value as a short, safe label for a message. */
+const show = (v: unknown): string =>
+  typeof v === "string"
+    ? JSON.stringify(v.slice(0, 40))
+    : `of type ${typeof v}`;
+
+/** A value that names no diagnose mode at all (an unknown or malformed argument). */
+export function diagnoseUnknownMode(label: string, value: unknown): string {
+  return `Diagnose ${label} ${show(value)} is not a mode this key can use. Your key can diagnose: ${fencedAvailable().join(", ")}.`;
 }
-export function refusalForFlowType(flowType: FlowType): string | null {
-  const m = FENCED_FLOW_TYPES[flowType];
-  return m && !m.allowed
-    ? diagnoseModeRefusal(`flowType "${flowType}"`, m.reads)
-    : null;
+
+/**
+ * The refusal for a class or flow type, or null ONLY when the value is a known,
+ * allowed mode. A value that is not a string, or not an own key of the table
+ * (`constructor`, `__proto__`, an array that coerces to a key), is refused.
+ */
+export function refusalForClass(type: unknown): string | null {
+  if (!known(FENCED_CLASS_MODES, type))
+    return diagnoseUnknownMode("type", type);
+  const m = FENCED_CLASS_MODES[type as DiagnoseClass];
+  return m.allowed ? null : diagnoseModeRefusal(`type "${type}"`, m.reads);
+}
+export function refusalForFlowType(flowType: unknown): string | null {
+  if (!known(FENCED_FLOW_TYPES, flowType))
+    return diagnoseUnknownMode("flowType", flowType);
+  const m = FENCED_FLOW_TYPES[flowType as FlowType];
+  return m.allowed
+    ? null
+    : diagnoseModeRefusal(`flowType "${flowType}"`, m.reads);
 }
 export const REFUSAL_AGENT_ID = diagnoseModeRefusal(
   "agentId",

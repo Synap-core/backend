@@ -74,6 +74,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { clearSpaceContractCache } from "../space-contract/space-start-read.js";
 import { runWithGrant, type KeyGrant } from "@synap/database";
 import { diagnoseRouter } from "./index.js";
+import { readHandlers } from "../../routers/mcp/handlers/read.js";
 
 const ALICE = "user-alice";
 const BOB = "user-bob";
@@ -245,8 +246,8 @@ const PR_OTHER = "b0000000-0000-4000-8000-000000000002";
 beforeAll(async () => {
   for (const ws of [WS, WS, WS_OTHER]) {
     await q(
-      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, created_at)
-       values (gen_random_uuid(),$1,'entity',gen_random_uuid()::text,'create','{}'::jsonb,'pending',$2,now())`,
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, created_at, dedup_hash)
+       values (gen_random_uuid(),$1,'entity',gen_random_uuid()::text,'create','{}'::jsonb,'pending',$2,now(),'same-change')`,
       [ws, ALICE]
     );
   }
@@ -389,6 +390,177 @@ describe("type entity answers a fenced key its static pointer", () => {
       summary: string;
     };
     expect(r.summary).toMatch(/per-object/);
+  });
+});
+
+const clusters = (r: unknown) =>
+  (r as { detail: { duplicateClusters: Array<{ count: number }> } }).detail
+    .duplicateClusters;
+const mineOutside = (r: unknown) =>
+  (r as { detail: { mineOutsideLens: number } }).detail.mineOutsideLens;
+const pinned = (
+  permissions: string[],
+  extra: { entityIds?: string[]; projectIds?: string[] }
+) =>
+  ({
+    scopes: [
+      {
+        permissions,
+        workspaceIds: [WS],
+        projectIds: extra.projectIds ?? null,
+        entityIds: extra.entityIds ?? null,
+      },
+    ],
+    clientId: null,
+  }) as KeyGrant;
+
+describe("duplicate clusters and 'mine' are counted over what the grant reads", () => {
+  // The three pending proposals share one dedup hash: two sit in WS, one in
+  // WS_OTHER. One pod-wide cluster of 3, but only 2 inside WS and 1 inside
+  // WS_OTHER (a lone row is no cluster).
+  it("a twin pair is counted only for the rows the grant reads", async () => {
+    expect(clusters(await run(null, { type: "proposal" }))[0]!.count).toBe(3);
+    expect(
+      clusters(await run(grantOf(READS, WS), { type: "proposal" }))[0]!.count
+    ).toBe(2);
+    expect(
+      clusters(await run(grantOf(READS, WS_OTHER), { type: "proposal" }))
+    ).toEqual([]);
+  });
+  it("'mine' is bounded too: nothing of yours sits 'outside the lens' because of the grant", async () => {
+    expect(
+      mineOutside(await run(grantOf(READS, WS), { type: "proposal" }))
+    ).toBe(0);
+  });
+});
+
+describe("a scope that holds the permission but reaches nothing says so, never a bare none", () => {
+  const OF = /Of what this key reads/;
+  it.each([
+    [
+      "entity-pinned",
+      pinned(["proposal.read", "session.read"], { entityIds: [S_WS] }),
+    ],
+    [
+      "project-pinned",
+      pinned(["proposal.read", "session.read"], {
+        projectIds: ["88888888-8888-4888-8888-888888888888"],
+      }),
+    ],
+  ])("%s proposal.read and session.read", async (_n, g) => {
+    for (const input of [{ type: "proposal" }, { type: "session" }, {}]) {
+      const r = (await run(g, input)) as { summary: string; detail: unknown };
+      expect(r.summary, JSON.stringify(input)).toMatch(OF);
+    }
+    const feed = (await run(g, { flowType: "playbook" })) as {
+      scope: string;
+      runs: unknown[];
+    };
+    expect(feed.scope).toMatch(/of what this key's grant reads/);
+    expect(feed.runs).toEqual([]);
+  });
+  it("a sessions class over a granted space says it too", async () => {
+    const r = (await run(grantOf(READS, WS), { type: "session" })) as {
+      summary: string;
+    };
+    expect(r.summary).toMatch(OF);
+  });
+  it("a granted space and a ghost space answer sessions in one shape", async () => {
+    const granted = await run(grantOf(READS, WS), { type: "session" });
+    const ghost = await run(grantOf(READS, WS_GHOST), { type: "session" });
+    const shape = (x: unknown) =>
+      JSON.stringify(x, (_k, v) =>
+        v && typeof v === "object" && !Array.isArray(v)
+          ? Object.keys(v).sort()
+          : Array.isArray(v)
+            ? "rows"
+            : typeof v
+      );
+    expect(shape(ghost)).toBe(shape(granted));
+  });
+});
+
+describe("a fenced feed carries only the fields the grant bounds", () => {
+  it("no project, subject, room, replay or where; the unfenced feed keeps them", async () => {
+    const fenced = (await run(grantOf(READS, WS), {
+      flowType: "playbook",
+    })) as {
+      runs: Array<Record<string, unknown>>;
+    };
+    expect(fenced.runs).toHaveLength(1);
+    for (const k of [
+      "projectId",
+      "subjectEntityId",
+      "channelId",
+      "replayOf",
+      "correlationId",
+      "where",
+      "summary",
+      "error",
+    ])
+      expect(fenced.runs[0], k).not.toHaveProperty(k);
+    expect(Object.keys(fenced.runs[0]!).sort()).toEqual(
+      [
+        "completedAt",
+        "flowId",
+        "flowName",
+        "flowType",
+        "id",
+        "lastActivityAt",
+        "startedAt",
+        "status",
+        "workspaceId",
+      ].sort()
+    );
+    const open = (await run(null, { flowType: "playbook" })) as {
+      mode: string;
+      runs: Array<Record<string, unknown>>;
+    };
+    expect(open.mode).toBe("run-feed");
+    expect(open.runs[0]).toHaveProperty("projectId");
+  });
+});
+
+describe("garbage arguments through the MCP handler are refused cleanly, never a 500", () => {
+  const call = (args: Record<string, unknown>) =>
+    runWithGrant(grantOf(READS, WS), () => {
+      clearSpaceContractCache();
+      const handler = readHandlers.synap_diagnose;
+      if (!handler) throw new Error("synap_diagnose has no handler");
+      return handler({
+        toolName: "synap_diagnose",
+        args,
+        userId: ALICE,
+        apiKeyScopes: ["mcp.read"],
+        agentUserId: undefined,
+      } as unknown as Parameters<typeof handler>[0]);
+    });
+  it.each([
+    ["flowType foo", { flowType: "foo" }],
+    ["flowType array", { flowType: ["session"] }],
+    ["flowType constructor", { flowType: "constructor" }],
+    ["flowType __proto__", { flowType: "__proto__" }],
+    ["type array", { type: ["proposal"] }],
+    ["type toString", { type: "toString" }],
+    ["type object", { type: { a: 1 } }],
+  ])("%s", async (_n, args) => {
+    const err = await call(args).then(
+      () => null,
+      (e: Error) => e
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain("not a mode this key can use");
+    expect((err as Error).message).not.toContain("undefined");
+    expect((err as Error).message).toContain("Your key can diagnose:");
+  });
+  it("a string limit and a non-string id/workspaceId do not crash", async () => {
+    await expect(
+      call({ flowType: "session", limit: "5" })
+    ).resolves.toBeDefined();
+    await expect(call({ id: ["x"] })).rejects.toThrow(/not a mode/);
+    await expect(
+      call({ type: "proposal", workspaceId: ["x"] })
+    ).resolves.toBeDefined();
   });
 });
 
