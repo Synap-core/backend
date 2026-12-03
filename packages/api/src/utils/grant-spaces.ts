@@ -5,6 +5,7 @@ import {
 } from "@synap/database";
 import {
   allowedQualifiers,
+  isNarrowedScope,
   patternMatches,
   QUALIFIED_GRANT_SUBJECTS,
   type GrantScope,
@@ -45,7 +46,9 @@ export function spacesWithinRequestGrant<T extends string>(
  *    list: the typical agent key) reads its kinds EVERYWHERE, grant within the
  *    person's floor, so for what it reads it covers each space whole.
  * The person's own floor still bounds which spaces those are (applied by the
- * caller), and a scope only counts for the subjects its permissions name.
+ * caller), and a scope only counts for the subjects its permissions name. An
+ * EMPTY pin list (`workspaceIds: []`, projects, objects) is a pin to nothing,
+ * as the fence reads it (`isNarrowedScope`): such a scope covers no space.
  * `null` = not narrowed (no grant, or full access). A scope pinned to an object
  * or a project covers no space whole (`spacesCoveredWhole` says `[]`). A scope
  * of another subject (a document or a capability-run grant) covers the space
@@ -56,7 +59,20 @@ function scopesCoveringWhole(id: string): readonly GrantScope[] | null {
   // No grant, or full access: not narrowed (no scope is asked to cover a space).
   if (!grant || isFullAccessGrant(grant)) return null;
   return grant.scopes.filter((scope) => {
-    if (isPodWideReadScope(scope)) return true;
+    // An empty pin list is a pin to NOTHING (the fence's `isNarrowedScope`, the
+    // read seam's `inArray(col, [])`): the scope reads nothing and covers no
+    // space. (`spacesCoveredWhole` throws on an empty space list, so it is
+    // never asked.)
+    if (
+      [scope.workspaceIds, scope.projectIds, scope.entityIds].some(
+        (pin) => Array.isArray(pin) && pin.length === 0
+      )
+    )
+      return false;
+    // ONE notion of "pinned" (the fence's own): `isPodWideReadScope` reads an
+    // empty list as no pin, but the fence and the read seam read `[]` as pinned
+    // to NOTHING, so such a scope reads nothing and covers no space.
+    if (!isNarrowedScope(scope) && isPodWideReadScope(scope)) return true;
     const whole = spacesCoveredWhole(scope);
     return whole === "anywhere" || (Array.isArray(whole) && whole.includes(id));
   });
@@ -97,7 +113,15 @@ export function requestGrantEntityKindsIn(
  */
 export function requestGrantNamesSpace(id: string): boolean {
   const kinds = requestGrantEntityKindsIn(id);
-  return kinds !== null && kinds.length > 0;
+  if (kinds === null || kinds.length === 0) return false;
+  // A key that can orient-pin a space also diagnoses it, by construction: the
+  // list door, orient, the catalog and the contract follow
+  // `spacesWithinRequestGrant`, which ignores a pod-wide read scope once
+  // another scope names spaces (`grantedWorkspaceIdsOf`). Without this, a key
+  // with an unpinned `entity.read` beside a space-pinned write scope would
+  // diagnose every space the person reads. A no-op for a pure unpinned key
+  // and for a space-pinned one.
+  return spacesWithinRequestGrant([id]).length > 0;
 }
 
 /** Does the key read `subject` in this space unbounded (every kind, no pin)? */

@@ -505,6 +505,61 @@ describe("a key of limited permissions with no pin covers every space the person
   });
 });
 
+describe("review of the unpinned-scope fix (empty pins, mixed grants, other shapes)", () => {
+  const unpinned = (...permissions: string[]) =>
+    grantOf(scope(permissions, null));
+  it.each([
+    ["workspaceIds", { workspaceIds: [] }],
+    ["projectIds", { projectIds: [] }],
+    ["entityIds", { entityIds: [] }],
+  ])("an EMPTY %s pins to nothing: a ghost, never a 500", async (_n, pin) => {
+    const g = {
+      scopes: [
+        {
+          permissions: ["entity.read"],
+          workspaceIds: null,
+          projectIds: null,
+          entityIds: null,
+          ...pin,
+        },
+      ],
+      clientId: null,
+    } as KeyGrant;
+    expect(await diag(g, WS)).toEqual(ghostOf(WS));
+  });
+  it("a mixed grant: unpinned entity.read beside a write scope pinned to WS names only WS", async () => {
+    const g = grantOf(
+      scope(["entity.read"], null),
+      scope(["entity.finding.update"], [WS])
+    );
+    expect(((await diag(g, WS)) as { id: string }).id).toBe(WS);
+    expect(await diag(g, WS_OTHER)).toEqual(ghostOf(WS_OTHER));
+  });
+  it("an unpinned * beside a narrower scope (not full access) names every space the person reads", async () => {
+    const g = grantOf(scope(["*"], null), scope(["entity.finding.read"], [WS]));
+    for (const space of [WS, WS_OTHER])
+      expect(((await diag(g, space)) as { id: string }).id).toBe(space);
+    expect(await diag(g, WS_HID)).toEqual(ghostOf(WS_HID));
+  });
+  it("an unpinned WRITE-only scope reads no entity: a ghost", async () => {
+    expect(await diag(unpinned("entity.finding.create"), WS)).toEqual(
+      ghostOf(WS)
+    );
+  });
+  it("a kind-limited unpinned read names the space, with the kinds limited", async () => {
+    const r = await diag(unpinned("entity.other.read"), WS);
+    expect((r as { id: string }).id).toBe(WS);
+    expect(JSON.stringify(r)).not.toContain("duplicateOf");
+  });
+  it("a grant with a client id (an app's) is read the same way", async () => {
+    const g = {
+      scopes: [scope(["entity.finding.read"], null)],
+      clientId: "app-1",
+    } as KeyGrant;
+    expect(((await diag(g, WS)) as { id: string }).id).toBe(WS);
+  });
+});
+
 describe("every other diagnose mode stays refused for a fenced key", () => {
   const refused = (input: Parameters<typeof diagnoseRouter>[0]) =>
     runWithGrant(grantOn(WS), () => diagnoseRouter(input));
