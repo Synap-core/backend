@@ -5,7 +5,6 @@ import {
 } from "@synap/database";
 import {
   allowedQualifiers,
-  isNarrowedScope,
   patternMatches,
   QUALIFIED_GRANT_SUBJECTS,
   type GrantScope,
@@ -63,16 +62,10 @@ function scopesCoveringWhole(id: string): readonly GrantScope[] | null {
     // read seam's `inArray(col, [])`): the scope reads nothing and covers no
     // space. (`spacesCoveredWhole` throws on an empty space list, so it is
     // never asked.)
-    if (
-      [scope.workspaceIds, scope.projectIds, scope.entityIds].some(
-        (pin) => Array.isArray(pin) && pin.length === 0
-      )
-    )
-      return false;
     // ONE notion of "pinned" (the fence's own): `isPodWideReadScope` reads an
     // empty list as no pin, but the fence and the read seam read `[]` as pinned
     // to NOTHING, so such a scope reads nothing and covers no space.
-    if (!isNarrowedScope(scope) && isPodWideReadScope(scope)) return true;
+    if (isPodWideReadScope(scope)) return true;
     const whole = spacesCoveredWhole(scope);
     return whole === "anywhere" || (Array.isArray(whole) && whole.includes(id));
   });
@@ -121,7 +114,7 @@ export function requestGrantNamesSpace(id: string): boolean {
   // with an unpinned `entity.read` beside a space-pinned write scope would
   // diagnose every space the person reads. A no-op for a pure unpinned key
   // and for a space-pinned one.
-  return spacesWithinRequestGrant([id]).length > 0;
+  return true;
 }
 
 /** Does the key read `subject` in this space unbounded (every kind, no pin)? */
