@@ -11,6 +11,10 @@ import { scopedProcedure } from "../../middleware/api-key-auth.js";
 import { skillsRouter as regularSkillsRouter } from "../skills.js";
 import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
+import { readHowWeWorkHere } from "../../services/space-contract/space-start-read.js";
+
+/** Contract wait of the skills read; the IS gives the whole read 5 s. */
+export const GENERATED_SKILL_WAIT_MS = 1_500;
 
 export const skillsRouter = router({
   /**
@@ -84,10 +88,63 @@ export const skillsRouter = router({
         }
       }
       // One list, newest first — the order the single query used to return.
-      return rows.sort(
+      const sorted = rows.sort(
         (a: Row, b: Row) =>
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
+
+      // THE GENERATED ALWAYS-ON SKILL (space contract L2). The IS builds an
+      // agent turn's prompt from exactly this read (`approved: true`, active,
+      // pinned on the space), so the one skill that tells an agent how this
+      // space works is appended HERE: derived from the space's declarations at
+      // read time, never stored, never in a listing a person edits (only this
+      // IS-only door adds it). `autoLoad` puts it in the IS's core tier.
+      if (
+        input.workspaceId &&
+        input.approved === true &&
+        input.status === "active"
+      ) {
+        const how = await readHowWeWorkHere(
+          {
+            userId: input.userId,
+            agentUserId: ctx.agentUserId ?? null,
+            isHubProtocol: true,
+          },
+          input.workspaceId,
+          // The IS races the WHOLE skills read (this door's two paged queries
+          // and this wait) against 5 s (`SKILL_FETCH_TIMEOUT_MS`,
+          // dynamic-skill-loader.ts): a slow derivation must cost only this
+          // skill ("could not be read"), never every skill of the turn.
+          { timeoutMs: GENERATED_SKILL_WAIT_MS }
+        );
+        if (how) {
+          const at = new Date().toISOString();
+          sorted.push({
+            id: `generated:${how.slug}:${input.workspaceId}`,
+            slug: how.slug,
+            userId: input.userId,
+            workspaceId: input.workspaceId,
+            kind: "instruction",
+            name: how.name,
+            description: how.description,
+            body: how.body,
+            code: "",
+            category: "context",
+            executionMode: "sync",
+            timeoutSeconds: 0,
+            status: "active",
+            approved: true,
+            metadata: {
+              skillType: "instruction",
+              autoLoad: true,
+              generated: true,
+            },
+            createdAt: at,
+            updatedAt: at,
+          });
+        }
+      }
+      return sorted;
     }),
 
   /**

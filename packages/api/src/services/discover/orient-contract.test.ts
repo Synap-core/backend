@@ -107,6 +107,7 @@ vi.mock("./start-here.js", () => ({
   }),
 }));
 
+import { clearSpaceContractCache } from "../space-contract/space-start-read.js";
 import { discover } from "./discover.js";
 
 const caller = {
@@ -137,6 +138,7 @@ beforeEach(() => {
   h.memberReads = 0;
   contractRead.calls = [];
   contractRead.fail = null;
+  clearSpaceContractCache();
 });
 
 describe("orient: the space contract", () => {
@@ -146,14 +148,15 @@ describe("orient: the space contract", () => {
     expect(contractRead.calls).toEqual([{ userId: "u1", workspaceId: "ws-a" }]);
   });
 
-  it("is absent on a light pinned orient, a full unpinned one and a light unpinned one, and never read", async () => {
+  it("is absent on a light pinned orient (its `start` block carries the read), a full unpinned one and a light unpinned one; an unpinned one never reads it", async () => {
     for (const out of [
       await run("light", "ws-a"),
       await run("full"),
       await run("light"),
     ])
       expect("contract" in out).toBe(false);
-    expect(contractRead.calls).toEqual([]);
+    // Only the pinned light orient read it (for `start`), once.
+    expect(contractRead.calls).toEqual([{ userId: "u1", workspaceId: "ws-a" }]);
   });
 
   it("a failed derivation is unavailable WITH its error, and the rest of orient still answers", async () => {

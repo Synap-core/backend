@@ -2347,6 +2347,13 @@ export interface HubOrientResult {
    */
   contract?:
     Record<string, unknown> | { status: "unavailable"; error?: string };
+  /**
+   * A space-pinned orient: the START BLOCK, read first (what to do first, the
+   * path of the main object, who moves each step, rules, side spaces). Each
+   * part is `derived | missing | unavailable`; `{ status: "unavailable" }`
+   * when the derivation failed. Structural: the pod's `SpaceStart`.
+   */
+  start?: Record<string, unknown> | { status: "unavailable"; error?: string };
 }
 
 export interface HubOrientOptions {
