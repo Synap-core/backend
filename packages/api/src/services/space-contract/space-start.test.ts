@@ -703,6 +703,7 @@ describe("the contract is read once and shared", () => {
 
   it("a refresh that finds the space gone evicts the kept entry", async () => {
     const good = await contractOf();
+    const next = { ...good, name: "after the eviction" };
     const gone = Object.assign(new Error("No space"), {
       name: "SpaceContractNotFound",
     });
@@ -710,7 +711,7 @@ describe("the contract is read once and shared", () => {
       .fn()
       .mockResolvedValueOnce(good)
       .mockRejectedValueOnce(gone)
-      .mockResolvedValue(good);
+      .mockResolvedValue(next);
     let t = 1_000;
     await readSpaceContractShared(reader, WS, {
       read: read as never,
@@ -723,10 +724,12 @@ describe("the contract is read once and shared", () => {
     });
     await new Promise((r) => setTimeout(r, 0));
     // The entry is gone: this is a cold read, not the old value.
-    await readSpaceContractShared(reader, WS, {
-      read: read as never,
-      now: () => t,
-    });
+    await expect(
+      readSpaceContractShared(reader, WS, {
+        read: read as never,
+        now: () => t,
+      })
+    ).resolves.toBe(next);
     expect(read).toHaveBeenCalledTimes(3);
   });
 
