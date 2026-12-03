@@ -3724,7 +3724,8 @@
         "properties": {
           "substrate": { "type": "string" },
           "id": { "type": "string" },
-          "title": { "type": "string" }
+          "title": { "type": "string" },
+          "documentId": { "type": "string" }
         },
         "required": ["substrate", "id", "title"]
       },
