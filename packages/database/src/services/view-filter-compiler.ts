@@ -5,7 +5,8 @@
  * Uses entity_property_index when available, falls back to JSONB queries.
  */
 
-import { sql, eq, and, or, type SQL } from "drizzle-orm";
+import { sql, eq, and, or, exists, inArray, type SQL } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
   entities,
   entityFacets,
@@ -473,21 +474,14 @@ export class ViewFilterCompiler {
     }
 
     // A date-only value means the whole day, not its midnight instant.
+    const instant = sql`${valueColumn} = ${value}`;
     const condition =
       valueType === "date" && isDateOnlyValue(value)
-        ? compileDayCondition(valueColumn, "equals", value)
-        : sql`${valueColumn} = ${value}`;
+        ? (compileDayCondition(valueColumn, "equals", value) ?? instant)
+        : instant;
 
     return {
-      sql: sql`
-        EXISTS (
-          SELECT 1
-          FROM ${entityPropertyIndex}
-          WHERE ${entityPropertyIndex.entityId} = ${entities.id}
-            AND ${entityPropertyIndex.propertyDefId} IN ${propertyDefIds}
-            AND ${condition}
-        )
-      `,
+      sql: indexedValueExists(propertyDefIds, condition),
       usesIndex: true,
     };
   }
@@ -546,15 +540,7 @@ export class ViewFilterCompiler {
     }
 
     return {
-      sql: sql`
-        EXISTS (
-          SELECT 1
-          FROM ${entityPropertyIndex}
-          WHERE ${entityPropertyIndex.entityId} = ${entities.id}
-            AND ${entityPropertyIndex.propertyDefId} IN ${propertyDefIds}
-            AND ${valueColumn} IN ${values}
-        )
-      `,
+      sql: indexedValueExists(propertyDefIds, sql`${valueColumn} IN ${values}`),
       usesIndex: true,
     };
   }
@@ -602,21 +588,14 @@ export class ViewFilterCompiler {
         return null;
     }
 
+    const instant = sql`${valueColumn} ${sql.raw(sqlOperator)} ${value}`;
     const condition =
       valueType === "date" && isDateOnlyValue(value)
-        ? compileDayCondition(valueColumn, operator, value)
-        : sql`${valueColumn} ${sql.raw(sqlOperator)} ${value}`;
+        ? (compileDayCondition(valueColumn, operator, value) ?? instant)
+        : instant;
 
     return {
-      sql: sql`
-        EXISTS (
-          SELECT 1
-          FROM ${entityPropertyIndex}
-          WHERE ${entityPropertyIndex.entityId} = ${entities.id}
-            AND ${entityPropertyIndex.propertyDefId} IN ${propertyDefIds}
-            AND ${condition}
-        )
-      `,
+      sql: indexedValueExists(propertyDefIds, condition),
       usesIndex: true,
     };
   }
@@ -811,6 +790,38 @@ const RANGE_SQL_OPERATORS: Record<string, string> = {
 };
 /** Stored text the numeric range comparison will cast (else it is NULL). */
 const NUMERIC_TEXT_PATTERN = "^\\s*-?[0-9]+(\\.[0-9]+)?([eE][-+]?[0-9]+)?\\s*$";
+/** Subqueries only, never executed on their own, so no client is needed. */
+const qb = new QueryBuilder();
+
+/**
+ * The ONE indexed-path predicate: an `entity_property_index` row of this
+ * entity, for one of these property defs, whose value matches `condition`.
+ *
+ * Built as a query-builder subquery, never as a raw `sql` EXISTS. A compiled
+ * filter is ANDed into relational reads (`db.query.entities.findMany`), and
+ * drizzle's relational builder rewrites EVERY column it finds inside a raw
+ * `where` SQL to the root table's alias (`mapColumnsInSQLToAlias`, whatever
+ * table the column belongs to): `entity_property_index.entity_id` rendered as
+ * `"entities"."entity_id"` and every indexed filter (a date range on `dueDate`)
+ * answered 500 "column entities.entity_id does not exist". A query builder is
+ * not SQL, so the rewrite leaves it alone and it renders its own columns
+ * (the same shape as `facetRoleExists`).
+ */
+function indexedValueExists(propertyDefIds: string[], condition: SQL): SQL {
+  return exists(
+    qb
+      .select({ one: sql`1` })
+      .from(entityPropertyIndex)
+      .where(
+        and(
+          eq(entityPropertyIndex.entityId, entities.id),
+          inArray(entityPropertyIndex.propertyDefId, propertyDefIds),
+          condition
+        )
+      )
+  );
+}
+
 /** Stored text the date range comparison will cast (else it is NULL). */
 const ISO_DATE_TEXT_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}";
 const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
