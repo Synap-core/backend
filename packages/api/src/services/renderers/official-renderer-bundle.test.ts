@@ -320,6 +320,8 @@ describe("installOfficialRendererBundle: delivery", () => {
       userId: "user-1",
       source: "synap",
       version: VERSION,
+      contentHash: HASH,
+      timer: expect.objectContaining({ time: expect.any(Function) }),
     });
 
     served();
