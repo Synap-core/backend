@@ -151,7 +151,7 @@ describe("/open/cell/<key>", () => {
       },
     };
     const out = draw();
-    expect(out).toContain("Made on this pod");
+    expect(out).toContain("Added to this pod");
     expect(out).toContain("Entities list · ");
     expect(out).toContain("What it can change");
   });
