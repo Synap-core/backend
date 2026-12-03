@@ -65,6 +65,7 @@ import {
   withSiblingPinReaders,
   movedPins,
   namesSibling,
+  siblingReaderFiles,
   // @ts-expect-error — plain ESM script, no declarations
 } from "./ci-changes.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -891,6 +892,40 @@ describe("ci-changes: the PR tier on the real graph", () => {
 // every PR runs every tripwire.
 // Plan b5820982 §2 P0: a bump of sibling-pins.json changes the commit every
 // test reading that sibling reads, though none of them reads the pins file.
+// The scan behind a pin bump (`siblingReaderFiles`): every code file is read
+// once, and only a file whose raw text holds the directory name is stripped
+// and matched. Rows rule out "the cheap pass drops a reader" (a string, a
+// path segment), "a name in a comment or a longer name is a read", and "a
+// file is read once per sibling" (the cost that ran past 5 s on CI).
+describe("ci-changes: the sibling reader scan", () => {
+  it("finds the readers of each sibling, reading each file once", () => {
+    const files: Record<string, string> = {
+      "a.ts": 'const p = join(root, "../synap-app/packages/x");',
+      "b.mjs": "const d = `../../synap-control-plane-api/src`;",
+      "c.ts": '// reads "synap-app" only in a comment\nexport const x = 1;',
+      "d.ts": 'export const id = "synap-app-ids";',
+      "e.ts": "export const nothing = 1;",
+      "f.md": '"synap-app"',
+      "g.d.ts": 'declare const x: "synap-app";',
+    };
+    const reads: string[] = [];
+    const read = (f: string) => {
+      reads.push(f);
+      return files[f]!;
+    };
+    expect(
+      siblingReaderFiles(["synap-app", "synap-control-plane-api"], {
+        codeFiles: Object.keys(files),
+        read,
+      })
+    ).toEqual([
+      ["synap-app", ["a.ts"]],
+      ["synap-control-plane-api", ["b.mjs"]],
+    ]);
+    expect(reads.sort()).toEqual(["a.ts", "b.mjs", "c.ts", "d.ts", "e.ts"]);
+  });
+});
+
 describe("ci-changes: a sibling pin bump runs the tests that read the sibling", () => {
   const withPins = (files: string[]) =>
     withSiblingPinReaders(files, {
