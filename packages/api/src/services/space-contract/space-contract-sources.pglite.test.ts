@@ -37,13 +37,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
-  const { is } = await import("drizzle-orm");
+  const { is, Relations } = await import("drizzle-orm");
   const { PgTable } = await import("drizzle-orm/pg-core");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const tables = Object.entries(actual).filter(([, v]) => is(v, PgTable));
   h.tables = tables.map(([, v]) => v);
-  const pg = drizzle(client, { schema: Object.fromEntries(tables) as never });
+  // Relations too: the workspaces list reads `with: {...}` (relational query).
+  const relations = Object.entries(actual).filter(([, v]) => is(v, Relations));
+  const pg = drizzle(client, {
+    schema: Object.fromEntries([...tables, ...relations]) as never,
+  });
   const lifecycle = {
     propertySlug: "findingStatus",
     options: [
