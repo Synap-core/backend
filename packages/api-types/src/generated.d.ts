@@ -29313,6 +29313,28 @@ export type SessionInteractionsSection = {
 	reason: string;
 	status: "unavailable";
 };
+declare const SESSION_MACHINE_SOURCES: readonly [
+	"host",
+	"runner",
+	"key"
+];
+export type SessionMachineSource = (typeof SESSION_MACHINE_SOURCES)[number];
+export interface SessionMachine {
+	/** The computer's name ("devbox", "MacBook"). */
+	name: string;
+	source: SessionMachineSource;
+	/** The computer's principal (`machine` agent user); null for a name only (a process host, a key label). */
+	machineUserId: string | null;
+}
+/** The fields `workedBy: true` attaches to each row. */
+export interface SessionWorkedBy {
+	/** Distinct agent types, sorted. `[]` = no agent known (unknown). */
+	agentTypes: string[];
+	/** One per computer name, the strongest source kept, sorted by name. `[]` = unknown. */
+	machines: SessionMachine[];
+	/** Distinct `owner/name`, sorted. `[]` = no work unit recorded. */
+	repos: string[];
+}
 declare function projectSessionRows(sessions: FocusSession[], userId: string | null | undefined): Promise<({
 	agentIds: string[] | null;
 	channelId: string | null;
@@ -44891,15 +44913,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		browse: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				agentId?: string | undefined;
+				agentType?: string | undefined;
 				includeTrackedRuns?: boolean | undefined;
 				kind?: "all" | "receipt" | "run" | "work" | undefined;
 				lens?: "all" | "default" | "triage" | undefined;
 				limit?: number | undefined;
 				liveness?: boolean | undefined;
+				machine?: string | undefined;
 				offset?: number | undefined;
 				parentSessionId?: string | undefined;
 				projectId?: string | string[] | null | undefined;
 				q?: string | undefined;
+				repo?: string | undefined;
 				settledSince?: string | undefined;
 				status?: "active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale" | ("active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale")[] | "all" | undefined;
 				statusSince?: {
@@ -44913,6 +44939,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				trackId?: string | undefined;
 				unfiled?: boolean | undefined;
+				workedBy?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
@@ -44957,7 +44984,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					verdict?: SessionVerdict;
 				} & {
 					live?: SessionActivityLive | null;
-				} & {
+				} & Partial<SessionWorkedBy> & {
 					viewerRole: SessionViewerRole;
 				})[];
 				pagination: {
@@ -46205,6 +46232,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				agentId?: string | undefined;
+				agentType?: string | undefined;
 				automationId?: string | undefined;
 				edges?: boolean | undefined;
 				includeTrackedRuns?: boolean | undefined;
@@ -46212,10 +46241,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kind?: "all" | "receipt" | "run" | "work" | undefined;
 				lens?: "all" | "default" | "triage" | undefined;
 				limit?: number | undefined;
+				machine?: string | undefined;
 				nextMove?: boolean | undefined;
 				order?: "open_first" | "started" | undefined;
 				playbookId?: string | undefined;
 				projectId?: string | string[] | null | undefined;
+				repo?: string | undefined;
 				settledSince?: string | undefined;
 				status?: "active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale" | ("active" | "cancelled" | "closed" | "failed" | "forming" | "paused" | "scheduled" | "stale")[] | "all" | undefined;
 				statusSince?: {
@@ -46229,6 +46260,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				trackId?: string | undefined;
 				unfiled?: boolean | undefined;
+				workedBy?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
@@ -46276,7 +46308,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				nextMove?: ContinuationNextMove;
 				unitFacts?: SessionUnitCounts;
 				viewerRole?: SessionViewerRole;
-			})[];
+			} & Partial<SessionWorkedBy>)[];
 		}>;
 		outputs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
