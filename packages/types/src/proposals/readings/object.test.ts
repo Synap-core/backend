@@ -4,7 +4,9 @@
  * page's order, marks per op, the fold, drift, the read floor, the capture
  * items a person may leave out). Values are read by a stand-in reader here,
  * as each surface injects its own; pod admin's binding is tested with its
- * record in `apps/pod-admin/.../proposed-object-model.test.ts`.
+ * record in its own `proposed-object-model.test.ts`. (Never write a path into
+ * another package here: CI's change selection reads a test that names one as
+ * reading it, and would run this file on every pod admin change.)
  *
  * Moved from pod admin (`document-layer-model.test.ts`,
  * `proposed-object-model.test.ts`) and extended on 4 Dec 2026.
