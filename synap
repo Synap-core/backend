@@ -2825,7 +2825,7 @@ ${YELLOW}Non-interactive (--non-interactive):${NC}
   ACME contact defaults to ${SYNAP_ACME_EMAIL_DEFAULT}.
 
 ${YELLOW}Examples:${NC}
-  # In git repo: build from source (default)
+  # In git repo: pull published images (default; --from-source builds)
   synap install --domain localhost
 
   # Not in git repo: clone and use image (default)
