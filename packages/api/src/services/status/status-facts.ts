@@ -895,15 +895,18 @@ export async function readOpenWorkUnits(
     Array<{ url: string; label: string; facts: PullRequestStateFacts }>
   >();
   if (sessionIds.length + containerIds.length === 0) return out;
-  const [{ workUnitsSection }, { readPullRequestStates, pullRequestKey }] =
-    await Promise.all([
-      import("../focus-sessions/continuation-packet.js"),
-      import("../dev-loop/pr-state.js"),
-    ]);
+  const [
+    { workUnitsSection },
+    { readPullRequestStates, pullRequestKey, prFactsSinceFor },
+  ] = await Promise.all([
+    import("../focus-sessions/continuation-packet.js"),
+    import("../dev-loop/pr-state.js"),
+  ]);
   const rows = await db
     .select({
       id: focusSessions.id,
       expectedOutputs: focusSessions.expectedOutputs,
+      createdAt: focusSessions.createdAt,
     })
     .from(focusSessions)
     .where(
@@ -927,6 +930,7 @@ export async function readOpenWorkUnits(
     url: string;
     label: string;
     ref: PullRequestRef;
+    createdAt: Date | string | null;
   }> = [];
   for (const row of rows) {
     const all = Array.isArray(row.expectedOutputs)
@@ -940,7 +944,13 @@ export async function readOpenWorkUnits(
       if (u.state === "met" || u.state === "retired" || !u.url) continue;
       const ref = parsePullRequestRef(u.url);
       if (ref)
-        open.push({ sessionId: row.id, url: u.url, label: u.label, ref });
+        open.push({
+          sessionId: row.id,
+          url: u.url,
+          label: u.label,
+          ref,
+          createdAt: row.createdAt,
+        });
     }
   }
   if (open.length === 0) return out;
@@ -950,7 +960,9 @@ export async function readOpenWorkUnits(
       userId: reader.userId,
       roster: reader.roster ?? false,
       ...(reader.lens !== undefined ? { lens: reader.lens } : {}),
-    }
+    },
+    undefined,
+    { since: prFactsSinceFor(open.map((o) => o.createdAt)) }
   );
   for (const o of open) {
     const facts = states.get(pullRequestKey(o.ref));

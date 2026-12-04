@@ -519,6 +519,13 @@ export async function readSessionHolders(
      * failed read and stays one.
      */
     live?: ReadonlyMap<string, SessionActivityLive | null>;
+    /**
+     * Liveness the caller is reading for these same rows right now: awaited
+     * once the holder's own facts are read, so both reads run together and
+     * the liveness is never read twice. A row absent from its answer is
+     * `unavailable`, never read again.
+     */
+    liveRead?: Promise<ReadonlyMap<string, SessionActivityLive | null>>;
   }
 ): Promise<Map<string, SessionHolderSection>> {
   const now = ctx.now ?? new Date();
@@ -554,7 +561,7 @@ export async function readSessionHolders(
   if (open.length === 0) return out;
 
   const ids = open.map((r) => r.id);
-  const toRead = open.filter((r) => !ctx.live?.has(r.id));
+  const toRead = ctx.liveRead ? [] : open.filter((r) => !ctx.live?.has(r.id));
   let facts: {
     externalAgents: Map<string, SessionExternalAgent | null>;
     runners: Map<string, SessionRunner[]>;
@@ -580,7 +587,12 @@ export async function readSessionHolders(
         new Map(ids.map((id) => [id, sessionWaitingOnQuestion(id)]))
       ),
     ]);
-    facts = { externalAgents, runners, liveness, waitingOn };
+    facts = {
+      externalAgents,
+      runners,
+      liveness: ctx.liveRead ? new Map(await ctx.liveRead) : liveness,
+      waitingOn,
+    };
   } catch (err) {
     logger.warn({ err, sessions: ids.length }, "session holder read failed");
     for (const id of ids) out.set(id, holderUnavailable());
@@ -653,6 +665,8 @@ export async function attachSessionHolder<
     lens?: string;
     database?: typeof db;
     now?: Date;
+    /** Liveness being read for these rows (`readSessionHolders`' `liveRead`). */
+    liveRead?: Promise<ReadonlyMap<string, SessionActivityLive | null>>;
   }
 ): Promise<Array<R & { holder: SessionHolderSection }>> {
   const live = new Map<string, SessionActivityLive | null>();

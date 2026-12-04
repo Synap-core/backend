@@ -1994,10 +1994,20 @@ export async function readAllWorkUnits(
 export async function withPullRequestStates(
   units: PacketSection<PacketWorkUnitItem>,
   reader: SessionReader,
-  database: typeof db = db
+  database: typeof db = db,
+  opts: PullRequestStatesReadOpts = {}
 ): Promise<PacketSection<PacketWorkUnitItem>> {
-  const [one] = await withPullRequestStatesFor([units], reader, database);
+  const [one] = await withPullRequestStatesFor([units], reader, database, opts);
   return one!;
+}
+
+/** How a work-unit state read is bounded (`readPullRequestStates`' `since`). */
+export interface PullRequestStatesReadOpts {
+  /**
+   * The earliest moment a fact of these PRs can be recorded: the sessions'
+   * own `prFactsSinceFor(createdAt)`. Absent: read from the first event.
+   */
+  since?: Date;
 }
 
 /**
@@ -2008,7 +2018,8 @@ export async function withPullRequestStates(
 export async function withPullRequestStatesFor(
   sections: ReadonlyArray<PacketSection<PacketWorkUnitItem>>,
   reader: SessionReader,
-  database: typeof db = db
+  database: typeof db = db,
+  opts: PullRequestStatesReadOpts = {}
 ): Promise<Array<PacketSection<PacketWorkUnitItem>>> {
   const refsOf = sections.map((units) => {
     const refs = new Map<number, PullRequestRef>();
@@ -2032,7 +2043,8 @@ export async function withPullRequestStatesFor(
         roster: reader.roster ?? false,
         lens: reader.lens,
       },
-      database
+      database,
+      opts.since ? { since: opts.since } : {}
     );
   } catch (err) {
     logger.warn(

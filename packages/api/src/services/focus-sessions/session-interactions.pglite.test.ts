@@ -235,23 +235,49 @@ describe("readSessionInteractions (PGlite)", () => {
   it("probes automation_runs and events by their primary key", async () => {
     h.seen.length = 0;
     await readSessionInteractions(PAGE, db);
-    // The triggered query is the one statement that reads automation_runs.
-    const triggered = h.seen.filter((s) => /"automation_runs"/.test(s.sql));
-    expect(triggered).toHaveLength(1);
-    const plan = (
-      await h.client!.query<Record<string, unknown>>(
-        `explain ${triggered[0]!.sql}`,
-        triggered[0]!.params
-      )
-    ).rows
-      .map((r) => String(r["QUERY PLAN"]))
-      .join("\n");
-    // Non-vacuity: the plan reaches both tables.
-    expect(plan).toMatch(/ on automation_runs/);
-    expect(plan).toMatch(/ on events/);
-    expect(plan).toMatch(/Index (Only )?Scan using automation_runs_pkey/);
-    expect(plan).toMatch(/Index (Only )?Scan using events_pkey/);
-    expect(plan).not.toMatch(/Seq Scan on (automation_runs|events)/);
+    const planOf = async (st: { sql: string; params?: unknown[] }) =>
+      (
+        await h.client!.query<Record<string, unknown>>(
+          `explain ${st.sql}`,
+          st.params
+        )
+      ).rows
+        .map((r) => String(r["QUERY PLAN"]))
+        .join("\n");
+    // The run stamps: the one statement that reads automation_runs.
+    const runs = h.seen.filter((st) => /"automation_runs"/.test(st.sql));
+    expect(runs).toHaveLength(1);
+    const runsPlan = await planOf(runs[0]!);
+    expect(runsPlan).toMatch(/ on automation_runs/);
+    expect(runsPlan).toMatch(
+      /(Index (Only )?Scan using|Bitmap Index Scan on) automation_runs_pkey/
+    );
+    expect(runsPlan).not.toMatch(/Seq Scan on automation_runs/);
+    // The triggering events, read by the ids the runs named.
+    const fired = h.seen.filter((st) =>
+      /from "events" where \("events"\."id" in/.test(st.sql)
+    );
+    expect(fired).toHaveLength(1);
+    const firedPlan = await planOf(fired[0]!);
+    expect(firedPlan).toMatch(
+      /(Index (Only )?Scan using|Bitmap Index Scan on) events_pkey/
+    );
+    expect(firedPlan).not.toMatch(/Seq Scan on events/);
+  });
+
+  it("reads no triggering event when no page session is a run (the default map, finding cf5143ee)", async () => {
+    // writer, editor and the off-page producer carry no run stamp: their
+    // page holds an `updated` line and no `triggered` one.
+    const page = [S.writer, S.editor, S.offPageProducer];
+    h.seen.length = 0;
+    const out = await readSessionInteractions(page, db);
+    expect(out.map((i) => i.type).sort()).toEqual(["updated", "updated"]);
+    // Non-vacuity: the run stamps were asked, and the updated read ran.
+    expect(h.seen.some((st) => /"automation_runs"/.test(st.sql))).toBe(true);
+    // The only events read is the updated one, joined to links.
+    const eventReads = h.seen.filter((st) => /"events"/.test(st.sql));
+    expect(eventReads).toHaveLength(1);
+    expect(eventReads[0]!.sql).toMatch(/"links"/);
   });
 
   it("reads nothing for a page of fewer than two sessions", async () => {
