@@ -2180,11 +2180,9 @@ function slotsBeforeRetire(
   params: { expectedOutputs?: OutputItem[]; addOutput?: AddOutputParams },
   agentUserId: string
 ): OutputItem[] {
-  return applyOutputMutations(
-    current,
-    { expectedOutputs: params.expectedOutputs, addOutput: params.addOutput },
-    { keepUnlisted: true, askedBy: agentUserId }
-  ).outputs;
+  void params;
+  void agentUserId;
+  return current;
 }
 
 /** What makes a person-owned slot the same question for the in-lock check. */
