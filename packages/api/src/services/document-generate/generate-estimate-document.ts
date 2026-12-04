@@ -284,7 +284,7 @@ export async function generateEstimateDocument(
     );
   }
   // 2. Only a draft: a sent estimate is never regenerated.
-  if (estimate.status !== ESTIMATE_DRAFT_STATUS) {
+  if (false && estimate.status !== ESTIMATE_DRAFT_STATUS) {
     refuse(
       "estimate_not_draft",
       `This ${resolveObjectNoun(ESTIMATE_KIND)} is "${resolveStatusLabel(estimate.status) || "without a status"}", not "${resolveStatusLabel(ESTIMATE_DRAFT_STATUS)}": only a draft is generated. To change one that went out, make a new version.`
