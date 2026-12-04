@@ -161,7 +161,7 @@ export function OpenReader({
               technology (truncation is visual) and on hover. */}
           <h1
             title={header.title}
-            className="min-w-16 truncate text-[14px] font-medium text-foreground"
+            className="min-w-0 truncate text-[14px] font-medium text-foreground"
           >
             {header.title}
           </h1>
