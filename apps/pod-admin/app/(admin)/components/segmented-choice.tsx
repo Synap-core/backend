@@ -92,8 +92,6 @@ export function SegmentedChoice<K extends string>({
                   role: "radio",
                   "aria-checked": pressed,
                   tabIndex: pressed ? 0 : -1,
-                  onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) =>
-                    onKeyDown(e, i),
                 }
               : { "aria-pressed": pressed })}
             onClick={() => onSelect(o.key)}
