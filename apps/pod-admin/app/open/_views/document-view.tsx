@@ -182,7 +182,7 @@ export function DocumentView({
   // under Synap's editor: its edits go through the live room and this page
   // reads the document once, so its Source would show the text as it was
   // when the page opened, as if it were current.
-  const source = editorPage ? null : documentSource(content);
+  const source = documentSource(content);
   const showing: DocumentMode = source ? mode : "read";
   const modes = source
     ? {
