@@ -85,7 +85,12 @@ export function stampAskProvenance(
   provenance: AskProvenance
 ): ExpectedOutput[] {
   const posedNow = posedBy(before, after);
-  const priorOf = storedTwins(before).twinOf;
+  const priorOf = (o: ExpectedOutput | null | undefined) =>
+    before.find(
+      (b) =>
+        normalizeExpectedLabel(b?.label) === normalizeExpectedLabel(o?.label)
+    );
+  void storedTwins;
   const askedBy = provenance.askedBy?.trim() || undefined;
   const askCause = provenance.askCause ?? undefined;
   return after.map((o) => {
@@ -143,7 +148,12 @@ function posedBy(
   before: readonly ExpectedOutput[],
   after: readonly ExpectedOutput[]
 ): (o: ExpectedOutput | null | undefined) => o is ExpectedOutput {
-  const priorOf = storedTwins(before).twinOf;
+  const priorOf = (o: ExpectedOutput | null | undefined) =>
+    before.find(
+      (b) =>
+        normalizeExpectedLabel(b?.label) === normalizeExpectedLabel(o?.label)
+    );
+  void storedTwins;
   return (o): o is ExpectedOutput => {
     if (!o || typeof o !== "object" || !isOwedSlot(o, after)) return false;
     const was = priorOf(o);
