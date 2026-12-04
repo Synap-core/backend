@@ -14,7 +14,17 @@
  *   `complete-session.ts`); every other ended session is stamped by
  *   `prepare` (the health tick, never a read path) on
  *   `metadata.healthCloseCheck` ({@link CLOSE_CHECK_KEY}), at most
- *   {@link CLOSE_CHECK_BATCH} per run.
+ *   {@link CLOSE_CHECK_BATCH} per run, oldest end first (during a backlog the
+ *   rest waits, counted in `breakdown.notYetChecked`). A session whose check
+ *   THROWS is stamped `checkFailed` (never read as passing, never as
+ *   unchecked: `breakdown.checkFailed`, named in the reason), the others go
+ *   on, and it is tried again after the unchecked ones.
+ * EACH STAMP IS AN UPDATE of `focus_sessions`, so it fires
+ *   `trg_focus_sessions_changed_notify` (0277): the api's listener
+ *   (`utils/session-changed-listener.ts`) coalesces per id, reads the
+ *   session's readers (`sessionReaderIds`, one query) and pushes an id-only
+ *   `focus_session:updated` to each; an open page of that session refetches.
+ *   Hence the small batch.
  * WHY `metadata` and not `verification_report`: `verification_report` is the
  *   session's closing report; it is served whole (Hub REST, MCP) and fed whole
  *   to the criterion judge (`judge-material.ts`), and `closedNotDone` in it
@@ -46,6 +56,7 @@ import {
   playbookRuns,
   type SQL,
 } from "@synap/database";
+import { createLogger } from "@synap-core/core";
 import { rowsOf } from "../../../../utils/execute-rows.js";
 import {
   hasOpenRequiredWork,
@@ -71,7 +82,7 @@ export const CLOSED_PROPERLY_OK = 0.9;
 /** Default (INFER): below this share reads degraded (between: attention). */
 export const CLOSED_PROPERLY_ATTENTION = 0.7;
 /** At most this many sessions are stamped per tick (bounded background write). */
-export const CLOSE_CHECK_BATCH = 200;
+export const CLOSE_CHECK_BATCH = 50;
 /** The `focus_sessions.metadata` key the stamp lives under. */
 export const CLOSE_CHECK_KEY = "healthCloseCheck";
 
@@ -79,6 +90,7 @@ const WINDOW_DAYS = 7;
 /** The key as a SQL literal (a constant, never a bound parameter). */
 const KEY_SQL = drizzleSql.raw(`'${CLOSE_CHECK_KEY}'`);
 const SAMPLE_MAX = 10;
+const logger = createLogger({ module: "health-work-closed-properly" });
 
 /** The stamp: what was still open when the session was checked. */
 export interface CloseCheckStamp {
@@ -89,6 +101,12 @@ export interface CloseCheckStamp {
   owedByPerson: number;
   unreadMessages: number;
   /** When it was checked, ISO. */
+  at: string;
+}
+
+/** What a check that threw is stamped with (no counts: nothing was read). */
+export interface CloseCheckFailedStamp {
+  checkFailed: true;
   at: string;
 }
 
@@ -103,6 +121,10 @@ const budgetStopped = (): SQL =>
 /** SQL: the row carries the background stamp. */
 const stamped = (): SQL =>
   drizzleSql`(${focusSessions.metadata} -> ${KEY_SQL}) is not null`;
+
+/** SQL: the stamp says the check threw. */
+const checkFailed = (): SQL =>
+  drizzleSql`coalesce((${focusSessions.metadata} -> ${KEY_SQL} ->> 'checkFailed')::boolean, false)`;
 
 /** SQL: ended with required work open (an agent's close-anyway, or the stamp says so). */
 const notDone = (): SQL =>
@@ -134,12 +156,28 @@ export function closeCheckStampOf(
   };
 }
 
+/** Write one stamp: a raw jsonb merge, `updated_at` is not touched. */
+async function writeStamp(
+  sessionId: string,
+  stamp: CloseCheckStamp | CloseCheckFailedStamp
+): Promise<void> {
+  await db
+    .update(focusSessions)
+    .set({
+      metadata: drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object(${KEY_SQL}::text, ${JSON.stringify(stamp)}::jsonb)`,
+    })
+    .where(eq(focusSessions.id, sessionId));
+}
+
 /**
  * BACKGROUND: stamp the ended sessions of the window that carry no record yet
- * (oldest end first, at most {@link CLOSE_CHECK_BATCH}). A failed read throws:
- * an unreadable grade is never stamped as passing.
+ * (oldest end first), then retry the ones whose check failed, at most
+ * {@link CLOSE_CHECK_BATCH} in all. A check that throws is stamped
+ * `checkFailed` (never passing) and the run goes on with the next session.
  */
-export async function stampClosedSessions(ctx: MetricContext): Promise<number> {
+export async function stampClosedSessions(
+  ctx: MetricContext
+): Promise<{ stamped: number; failed: number }> {
   const rows = await db
     .select({
       id: focusSessions.id,
@@ -152,31 +190,38 @@ export async function stampClosedSessions(ctx: MetricContext): Promise<number> {
     .where(
       and(
         endedInWindow(ctx),
-        drizzleSql`not ${stamped()}`,
+        drizzleSql`(not ${stamped()} or ${checkFailed()})`,
         drizzleSql`not ${closedNotDoneRecordedSql()}`,
         drizzleSql`not ${budgetStopped()}`
       )
     )
-    .orderBy(asc(endedAt()))
+    // Unchecked first, a failed check's retry after them; oldest end first.
+    .orderBy(asc(checkFailed()), asc(endedAt()))
     .limit(CLOSE_CHECK_BATCH);
+  let failed = 0;
   for (const row of rows) {
-    const work = await loadOpenRequiredWork(row);
-    const stamp = closeCheckStampOf(work, ctx.now);
-    // A raw jsonb merge: `updated_at` is not touched.
-    await db
-      .update(focusSessions)
-      .set({
-        metadata: drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object(${KEY_SQL}::text, ${JSON.stringify(stamp)}::jsonb)`,
-      })
-      .where(eq(focusSessions.id, row.id));
+    let stamp: CloseCheckStamp | CloseCheckFailedStamp;
+    try {
+      stamp = closeCheckStampOf(await loadOpenRequiredWork(row), ctx.now);
+    } catch (err) {
+      failed += 1;
+      logger.warn(
+        { err, sessionId: row.id },
+        "health: a closed session's open work could not be read"
+      );
+      stamp = { checkFailed: true, at: ctx.now.toISOString() };
+    }
+    await writeStamp(row.id, stamp);
   }
-  return rows.length;
+  return { stamped: rows.length - failed, failed };
 }
 
 export interface ClosedProperlyCounts {
   proper: number;
   notDone: number;
   notYetChecked: number;
+  /** Stamped, but its check threw: out of the rate, said in the reason. */
+  checkFailed: number;
   budgetStopped: number;
 }
 
@@ -196,17 +241,20 @@ export function shapeClosedProperly(
     proper: c.proper,
     notDone: c.notDone,
     notYetChecked: c.notYetChecked,
+    checkFailed: c.checkFailed,
     budgetStopped: c.budgetStopped,
   };
   const checked = c.proper + c.notDone;
+  const failed =
+    c.checkFailed > 0 ? ` ${c.checkFailed} could not be checked.` : "";
   if (checked === 0) {
     return {
       value: null,
       mark: "neutral",
       reason:
-        c.notYetChecked > 0
-          ? `${c.notYetChecked} work sessions ended in the last ${WINDOW_DAYS} days and none is checked yet.`
-          : `No work session ended in the last ${WINDOW_DAYS} days.`,
+        (c.notYetChecked + c.checkFailed > 0
+          ? `${c.notYetChecked + c.checkFailed} work sessions ended in the last ${WINDOW_DAYS} days and none is checked yet.`
+          : `No work session ended in the last ${WINDOW_DAYS} days.`) + failed,
       breakdown,
     };
   }
@@ -222,7 +270,8 @@ export function shapeClosedProperly(
     reason:
       `${pct(c.proper, checked)} of the ${checked} work sessions that ended in the last ${WINDOW_DAYS} days ended with nothing required left open` +
       (c.notDone > 0 ? `; ${c.notDone} ended with work still open.` : ".") +
-      pending,
+      pending +
+      failed,
     breakdown,
     ...(sample.length > 0 ? { sample } : {}),
   };
@@ -238,10 +287,11 @@ export async function readClosedProperly(
       select
         count(*) filter (where budget)::int as "budgetStopped",
         count(*) filter (where not budget and not_done)::int as "notDone",
-        count(*) filter (where not budget and not not_done and checked)::int as "proper",
-        count(*) filter (where not budget and not not_done and not checked)::int as "notYetChecked"
+        count(*) filter (where not budget and not not_done and checked and not failed)::int as "proper",
+        count(*) filter (where not budget and not not_done and not checked)::int as "notYetChecked",
+        count(*) filter (where not budget and not not_done and failed)::int as "checkFailed"
       from (
-        select ${budgetStopped()} as budget, ${notDone()} as not_done, ${stamped()} as checked
+        select ${budgetStopped()} as budget, ${notDone()} as not_done, ${stamped()} as checked, ${checkFailed()} as failed
         from ${focusSessions}
         where ${where}
       ) ended`),
@@ -259,6 +309,7 @@ export async function readClosedProperly(
       proper: Number(c.proper),
       notDone: Number(c.notDone),
       notYetChecked: Number(c.notYetChecked),
+      checkFailed: Number(c.checkFailed),
       budgetStopped: Number(c.budgetStopped),
     },
     sampleRows.map((r) => ({

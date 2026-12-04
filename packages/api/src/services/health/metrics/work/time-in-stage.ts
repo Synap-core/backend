@@ -11,7 +11,7 @@
  *   entered only).
  * Value: the median (p50) in hours; breakdown {p50, p90, exits}. The
  *   percentiles are computed in SQL, one read, bounded by the window on the
- *   exit time.
+ *   exit time; a session closed before the window is not read at all.
  * Window: 30 days. Cadence: daily (the ledger is jsonb, no index serves it).
  * Mark: neutral. Null when no stage was left in the window.
  * Sample: the open work sessions that have sat longest in their current
@@ -94,6 +94,10 @@ export async function readTimeInStage(
         from ${focusSessions}
           cross join lateral jsonb_array_elements(${ledger}) with ordinality as h(e, ord)
         where ${workSessionWhere()}
+          -- A session closed before the window has no stage exit in it: it
+          -- is never exploded. (A reopen clears closed_at; updated_at is
+          -- not a bound: one stage writer does not move it.)
+          and (${focusSessions.closedAt} is null or ${focusSessions.closedAt} >= ${since}::timestamptz)
           and jsonb_typeof(${ledger}) = 'array'
           and jsonb_array_length(${ledger}) >= 2
       )

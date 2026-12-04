@@ -188,6 +188,7 @@ describe("work.closed_properly marks", () => {
       proper: 9,
       notDone: 1,
       notYetChecked: 4,
+      checkFailed: 2,
       budgetStopped: 3,
     });
     expect(v.value).toBe(0.9);
@@ -195,6 +196,8 @@ describe("work.closed_properly marks", () => {
     expect(v.denominator).toBe(10);
     expect(v.mark).toBe("ok");
     expect(v.reason).toContain("4 more are not checked yet");
+    expect(v.reason).toContain("2 could not be checked");
+    expect(v.breakdown?.checkFailed).toBe(2);
   });
 
   it("is null and neutral when nothing checked ended", () => {
@@ -202,6 +205,7 @@ describe("work.closed_properly marks", () => {
       proper: 0,
       notDone: 0,
       notYetChecked: 0,
+      checkFailed: 0,
       budgetStopped: 2,
     });
     expect(v.value).toBeNull();

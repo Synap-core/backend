@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   openFor: new Set<string>(),
+  throwFor: new Set<string>(),
   asked: [] as string[],
 }));
 
@@ -36,6 +37,7 @@ vi.mock("../../../../focus-sessions/close-not-done.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   loadOpenRequiredWork: async (s: { id: string }) => {
     h.asked.push(s.id);
+    if (h.throwFor.has(s.id)) throw new Error("evaluations unreadable");
     return {
       criteria: [],
       outcomes: h.openFor.has(s.id)
@@ -160,6 +162,7 @@ beforeEach(async () => {
     "delete from focus_sessions; delete from playbook_runs; delete from links; delete from relations;"
   );
   h.openFor.clear();
+  h.throwFor.clear();
   h.asked.length = 0;
 });
 
@@ -175,6 +178,9 @@ describe("work.closed_properly read", () => {
       metadata: stamp(true),
     });
     await ended("cancelled", DAY); // not checked yet
+    await ended("closed", DAY, {
+      metadata: { healthCloseCheck: { checkFailed: true, at: ago(0) } },
+    }); // its check threw: neither passing nor unchecked
     const budget = await ended("failed", DAY, { metadata: stamp(true) });
     await q(
       "insert into playbook_runs (id, playbook_id, session_id, status, started_at, stop_reason) values ($1, $2, $3, 'failed', now(), 'budget')",
@@ -197,12 +203,14 @@ describe("work.closed_properly read", () => {
       proper: 1,
       notDone: 2,
       notYetChecked: 1,
+      checkFailed: 1,
       budgetStopped: 1,
     });
     expect(v.numerator).toBe(1);
     expect(v.denominator).toBe(3);
     expect(v.value).toBeCloseTo(1 / 3);
     expect(v.mark).toBe("degraded");
+    expect(v.reason).toContain("1 could not be checked");
     // Newest end first.
     expect(v.sample?.map((s) => s.id)).toEqual([openStamp, agentAnyway]);
     expect(v.sample?.[0]?.label).toBe("Failed open");
@@ -232,7 +240,7 @@ describe("work.closed_properly prepare (the background stamp)", () => {
     const before = await q<{ id: string; updated_at: string }>(
       "select id, updated_at::text from focus_sessions order by id"
     );
-    expect(await stampClosedSessions(ctx)).toBe(2);
+    expect(await stampClosedSessions(ctx)).toEqual({ stamped: 2, failed: 0 });
     // Oldest end first.
     expect(h.asked).toEqual([clean, open]);
     for (const id of [already, agentAnyway, old, auto, live]) {
@@ -255,13 +263,43 @@ describe("work.closed_properly prepare (the background stamp)", () => {
     expect(byId.get(clean)).toMatchObject({ open: false, outcomes: 0 });
 
     // A second run finds nothing left to stamp.
-    expect(await stampClosedSessions(ctx)).toBe(0);
+    expect(await stampClosedSessions(ctx)).toEqual({ stamped: 0, failed: 0 });
     const v = await readClosedProperly(ctx);
     // proper: clean + already; not done: open + agentAnyway.
     expect(v.breakdown).toMatchObject({
       proper: 2,
       notDone: 2,
       notYetChecked: 0,
+    });
+  });
+
+  it("a check that throws is stamped checkFailed and does not stop the others", async () => {
+    const first = await ended("closed", 3 * DAY);
+    const broken = await ended("closed", 2 * DAY);
+    const last = await ended("closed", DAY);
+    h.throwFor.add(broken);
+
+    expect(await stampClosedSessions(ctx)).toEqual({ stamped: 2, failed: 1 });
+    expect(h.asked).toEqual([first, broken, last]);
+    const v = await readClosedProperly(ctx);
+    expect(v.breakdown).toMatchObject({
+      proper: 2,
+      notDone: 0,
+      notYetChecked: 0,
+      checkFailed: 1,
+    });
+    expect(v.value).toBe(1);
+    expect(v.reason).toContain("1 could not be checked");
+
+    // The next run tries it again, after any session never checked.
+    const fresh = await ended("closed", 4 * DAY);
+    h.asked.length = 0;
+    h.throwFor.clear();
+    expect(await stampClosedSessions(ctx)).toEqual({ stamped: 2, failed: 0 });
+    expect(h.asked).toEqual([fresh, broken]);
+    expect((await readClosedProperly(ctx)).breakdown).toMatchObject({
+      proper: 4,
+      checkFailed: 0,
     });
   });
 
@@ -272,10 +310,11 @@ describe("work.closed_properly prepare (the background stamp)", () => {
        from generate_series(1, $3::int)`,
       [USER, ago(DAY), CLOSE_CHECK_BATCH + 1]
     );
-    expect(await stampClosedSessions(ctx)).toBe(CLOSE_CHECK_BATCH);
+    expect(CLOSE_CHECK_BATCH).toBe(50);
+    expect((await stampClosedSessions(ctx)).stamped).toBe(CLOSE_CHECK_BATCH);
     const v = await readClosedProperly(ctx);
     expect(v.breakdown?.notYetChecked).toBe(1);
-    expect(await stampClosedSessions(ctx)).toBe(1);
+    expect((await stampClosedSessions(ctx)).stamped).toBe(1);
   });
 });
 
@@ -366,6 +405,22 @@ describe("work.time_in_stage", () => {
       status: "closed",
       currentStage: "k",
       stageHistory: [entry("k", 20 * DAY)],
+    });
+    // A session closed before the window is never read: its ledger is not
+    // exploded. Its exits here are seeded INSIDE the window on purpose (a
+    // real one cannot have them: a reopen clears closed_at) so that only the
+    // closed_at bound, not the exit-time bound, keeps them out.
+    await session({
+      status: "closed",
+      closedAgo: 40 * DAY,
+      currentStage: "n",
+      stageHistory: [entry("m", 50 * DAY), entry("n", 5 * HOUR)],
+    });
+    // A session closed long ago with its exits before the window.
+    await session({
+      status: "closed",
+      closedAgo: 60 * DAY,
+      stageHistory: [entry("u", 90 * DAY), entry("v", 70 * DAY)],
     });
 
     const v = await readTimeInStage(ctx);
