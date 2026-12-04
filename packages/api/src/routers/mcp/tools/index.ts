@@ -142,6 +142,7 @@ import {
   yourToolsBlock,
 } from "../tool-guidance.js";
 import { CALL_TOOL_NAME } from "../call-tool-name.js";
+import { TIME_WINDOW_WIRE_DESCRIPTION } from "./time-window-input.js";
 import {
   canonicalToolName,
   defineTool,
@@ -1016,20 +1017,11 @@ export function toolDefinitions() {
           .boolean()
           .optional()
           .describe("Rows also carry their role facets."),
+        // Loose on the wire, strict in the handler (`time-window-input.ts`).
         window: z
-          .object({
-            from: z.string().describe("ISO-8601, inclusive."),
-            to: z
-              .string()
-              .describe("ISO-8601, exclusive; at most 93 days after from."),
-            statusCategory: z
-              .array(z.enum(["open", "active", "paused", "done", "lost"]))
-              .optional(),
-          })
+          .looseObject({})
           .optional()
-          .describe(
-            "Everything DATED in [from, to) across EVERY kind, in one call: needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role (at, start, end, due). `temporalFields: 0` = no kind declares a date."
-          ),
+          .describe(TIME_WINDOW_WIRE_DESCRIPTION),
         limit: z
           .number()
           .meta({ default: 50 })
