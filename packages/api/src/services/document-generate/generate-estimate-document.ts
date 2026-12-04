@@ -346,7 +346,7 @@ export async function generateEstimateDocument(
             isNull(entities.deletedAt),
             or(
               ...refKeys.map((k, i) =>
-                and(eq(entities.id, refIds[k]!), refKinds[i]!)
+                and(eq(entities.id, refIds[k]!))
               )
             )
           ),
