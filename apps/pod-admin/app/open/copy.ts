@@ -13,6 +13,7 @@ export const en = {
   "bounce.noWebPage": "No web page",
   "bounce.inApp": "It has no page on the web yet. Open it in the Synap app.",
   "document.mark.live": "Live",
+  "document.readEditable": "You can read it here. Edit it in the Synap app.",
   "document.modes.aria": "How to show this document",
   "document.mode.read": "Read",
   "document.mode.source": "Source",
@@ -91,6 +92,7 @@ export const fr: Catalog<typeof en> = {
   "bounce.inApp":
     "Cet élément n’a pas encore de page sur le web. Ouvrez-le dans l’application Synap.",
   "document.mark.live": "Vivant",
+  "document.readEditable": "Vous pouvez le lire ici. Modifiez-le dans l’application Synap.",
   "document.modes.aria": "Comment afficher ce document",
   "document.mode.read": "Lire",
   "document.mode.source": "Source",
