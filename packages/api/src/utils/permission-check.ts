@@ -1239,14 +1239,14 @@ export interface PermissionCheckBaseOpts {
   possibleDuplicate?: boolean;
   /**
    * The session update's door PROVED this criteria change is the acting
-   * agent's OWN to make (plan d679e92c C6, founder 2026-10-31; decision
-   * 70205778): a pure addition on a session the agent started, or an edit of
-   * criteria that are not its playbook's on one no person ever wrote on
-   * (`isOwnSessionCriteriaChange`, update-session.ts). It then applies
-   * directly — with a revertible line in the room — instead of being floored
-   * to a `CRITERIA_CHANGE` proposal. Set ONLY by the two session update doors
-   * (`updateFocusSession`, Hub `PATCH /focus-sessions/:id`), from that one
-   * predicate; every other floor and rule still decides.
+   * agent's OWN to make (`isOwnSessionCriteriaChange`, update-session.ts): an
+   * undoable change on a session the agent started that adds no capability
+   * check and edits or drops no criterion its playbook gave or a person may
+   * own. It then applies directly — with a revertible line in the room —
+   * instead of being floored to a `CRITERIA_CHANGE` proposal. Set ONLY by the
+   * two session update doors (`updateFocusSession`, Hub
+   * `PATCH /focus-sessions/:id`), from that one predicate; every other floor
+   * and rule still decides.
    */
   ownSessionCriteria?: boolean;
   /**

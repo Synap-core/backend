@@ -169,6 +169,17 @@ describe("Hub PATCH — an agent's own criteria change carries the C6 proof", ()
     expect(h.gated[0]!.sessionReceipt).toBe("activity");
   });
 
+  it("an agent RELEASING the playbook is forced to a proposal", async () => {
+    row({
+      origin: "playbook",
+      metadata: { startedByAgentId: AGENT },
+      playbookId: "22222222-2222-4222-8222-222222222222",
+    });
+    await agentPatch({ followPlaybookId: null });
+    expect(h.gated[0]!.forcePropose).toBe(true);
+    expect(gateData().followPlaybookId).toBeNull();
+  });
+
   it("a FORGED startedByAgentId in the body is dropped and proves nothing", async () => {
     row({ origin: "human", metadata: {} });
     await agentPatch({

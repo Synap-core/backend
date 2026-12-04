@@ -34,6 +34,7 @@ import {
   workUnitActorOf,
   writeSessionPatch,
   personTouchedSubjectIds,
+  playbookRuns,
   playbooks,
   SESSION_STARTED_BY_AGENT_KEY,
 } from "@synap/database";
@@ -114,6 +115,10 @@ import {
 } from "./same-question.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
 import { sessionGoalPayload } from "./session-update-goal.js";
+import {
+  FOLLOWED_AT_METADATA_KEY,
+  UNFOLLOWED_AT_METADATA_KEY,
+} from "./follow-markers.js";
 import {
   gateSessionFiling,
   hasSessionFiling,
@@ -2390,43 +2395,85 @@ export function criteriaChangeKeys(
   return { added, edited, dropped };
 }
 
+/** Check kinds an agent may ADD or EDIT on its own: none of them runs a verb. */
+const OWN_CRITERION_CHECK_KINDS: ReadonlySet<string> = new Set([
+  "evidence",
+  "human",
+  "judge",
+]);
+
 /**
- * The keys of the criteria a session's playbook gives it, from the playbook's
- * DEFINITION (`collectPlaybookCriteria`), never from the session's stored list
- * or the caller. Null when the playbook cannot be read: nothing proven.
+ * The keys of every criterion a playbook has given this session, from LASTING
+ * facts: the definition snapshot of each playbook run the session has had
+ * (`playbook_runs.definition_snapshot`, kept after a release), plus the live
+ * definition of the playbook it follows now. Never from the session's stored
+ * list or the caller.
+ *
+ * `null` when the session has followed a playbook (it follows one, was born
+ * from one, was released from one, or has a run) but no run snapshot proves
+ * which criteria came from it: nothing proven. An empty set when it never
+ * followed one.
  */
-async function playbookCriterionKeys(
-  playbookId: string
-): Promise<Set<string> | null> {
-  const [row] = await db
-    .select({ criteria: playbooks.criteria, stages: playbooks.stages })
-    .from(playbooks)
-    .where(eq(playbooks.id, playbookId))
-    .limit(1);
-  return row ? new Set(collectPlaybookCriteria(row).map((c) => c.key)) : null;
+async function playbookCriterionKeys(session: {
+  id: string;
+  origin: string | null;
+  playbookId: string | null;
+  metadata: unknown;
+}): Promise<Set<string> | null> {
+  const runs = await db
+    .select({ snapshot: playbookRuns.definitionSnapshot })
+    .from(playbookRuns)
+    .where(eq(playbookRuns.sessionId, session.id));
+  const meta =
+    session.metadata && typeof session.metadata === "object"
+      ? (session.metadata as Record<string, unknown>)
+      : {};
+  const followed =
+    !!session.playbookId ||
+    session.origin === "playbook" ||
+    meta[FOLLOWED_AT_METADATA_KEY] !== undefined ||
+    meta[UNFOLLOWED_AT_METADATA_KEY] !== undefined ||
+    runs.length > 0;
+  if (!followed) return new Set();
+  const snapshots = runs
+    .map((r) => r.snapshot)
+    .filter((s): s is Record<string, unknown> => !!s && typeof s === "object");
+  if (snapshots.length === 0) return null;
+  const keys = new Set<string>();
+  for (const snap of snapshots) {
+    for (const c of collectPlaybookCriteria(snap)) keys.add(c.key);
+  }
+  if (session.playbookId) {
+    const [live] = await db
+      .select({ criteria: playbooks.criteria, stages: playbooks.stages })
+      .from(playbooks)
+      .where(eq(playbooks.id, session.playbookId))
+      .limit(1);
+    if (live) for (const c of collectPlaybookCriteria(live)) keys.add(c.key);
+  }
+  return keys;
 }
 
 /**
- * Is this criteria change the acting agent's OWN to apply (plan d679e92c C6,
- * founder 2026-10-31; widened by decision 70205778, founder 2026-12-04)? Then
- * it applies directly, on a receipt with a line in the room and an Undo,
- * instead of a `CRITERIA_CHANGE` proposal.
+ * Is this criteria change the acting agent's OWN to apply? Then it applies
+ * directly, on a receipt with a line in the room and an Undo, instead of a
+ * `CRITERIA_CHANGE` proposal. All of these must hold:
  *
- *  - Only on a session the agent STARTED and is still on
- *    ({@link agentStartedSession}): a playbook run it started included (those
- *    are stamped `origin: "playbook"`, which the old `origin === "agent"` test
- *    never let through: every criteria change on them was proposed).
- *  - A PURE ADDITION (no criterion edited or dropped) applies: it raises the
- *    bar, never lowers it.
- *  - EDITING or DROPPING a criterion applies only when none of them came from
- *    the session's playbook (its definition says, {@link playbookCriterionKeys}:
- *    a playbook's criteria are the person's contract) AND no person ever wrote
- *    on the session (`personTouchedSubjectIds`).
+ *  - the agent STARTED the session and is still on it
+ *    ({@link agentStartedSession}), a playbook run it started included;
+ *  - every change in the patch can be undone (`isUndoableSessionPatch`), so
+ *    the receipt carries the Undo;
+ *  - every criterion it adds or edits is checked by evidence, a person or a
+ *    judge: a capability check runs a verb with its own params when graded;
+ *  - an EDIT or a DROP touches no criterion a playbook gave the session
+ *    ({@link playbookCriterionKeys}: the person's contract; unprovable is
+ *    protected), and no person ever wrote on the session
+ *    (`personTouchedSubjectIds`). A pure addition needs neither.
  *
- * Everything else proposes. Fail-closed: a failed read proposes. The ONE
- * predicate for both session update doors (`updateFocusSession` and the Hub
- * `PATCH /focus-sessions/:id`); the engine floor (`isFocusSessionCriteriaUpdate`,
- * rung 2.1) lifts only on the `ownSessionCriteria` this proves.
+ * Everything else proposes; a failed read proposes. The ONE predicate for both
+ * session update doors (`updateFocusSession`, Hub `PATCH /focus-sessions/:id`);
+ * the engine floor (`isFocusSessionCriteriaUpdate`, rung 2.1) lifts only on the
+ * `ownSessionCriteria` this proves.
  */
 export async function isOwnSessionCriteriaChange(input: {
   session: {
@@ -2439,18 +2486,27 @@ export async function isOwnSessionCriteriaChange(input: {
   };
   next: readonly SessionCriterion[];
   agentUserId: string | null | undefined;
+  /** The whole patch the criteria ride in, as the door will write it. */
+  patch: object;
 }): Promise<boolean> {
   const { session, next, agentUserId } = input;
   if (!agentStartedSession(session, agentUserId)) return false;
-  const { edited, dropped } = criteriaChangeKeys(session.criteria, next);
+  if (!isUndoableSessionPatch(input.patch)) return false;
+  const { added, edited, dropped } = criteriaChangeKeys(session.criteria, next);
+  const written = new Set([...added, ...edited]);
+  if (
+    next.some(
+      (c) => written.has(c.key) && !OWN_CRITERION_CHECK_KINDS.has(c.check.kind)
+    )
+  ) {
+    return false;
+  }
   const lowered = [...edited, ...dropped];
   if (lowered.length === 0) return true;
   try {
-    if (session.playbookId) {
-      const fromPlaybook = await playbookCriterionKeys(session.playbookId);
-      if (!fromPlaybook) return false;
-      if (lowered.some((key) => fromPlaybook.has(key))) return false;
-    }
+    const fromPlaybook = await playbookCriterionKeys(session);
+    if (!fromPlaybook) return false;
+    if (lowered.some((key) => fromPlaybook.has(key))) return false;
     const touched = await personTouchedSubjectIds(db, "focus_session", [
       session.id,
     ]);
@@ -2771,6 +2827,7 @@ export async function updateFocusSession(
       session: existing,
       next: params.criteria,
       agentUserId,
+      patch: params,
     }));
   // SPLIT: an agent's criteria change that is not its own to apply is filed
   // ALONE; the rest of the patch takes its own decision first
@@ -3352,7 +3409,11 @@ export async function updateFocusSession(
         action: "update",
         source: "intelligence",
         ...(undoable ? {} : { sessionReceipt: "activity" as const }),
-        ...(retiresHumanSlot ? { forcePropose: true } : {}),
+        // An agent letting a playbook go is the person's call: proposed.
+        ...(retiresHumanSlot ||
+        (agentUserId && params.followPlaybookId === null)
+          ? { forcePropose: true }
+          : {}),
         ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
         data: {
           id: sessionId,

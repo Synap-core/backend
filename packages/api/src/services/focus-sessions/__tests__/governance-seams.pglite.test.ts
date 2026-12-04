@@ -991,18 +991,20 @@ describe("a criteria change is filed alone; the rest of the patch applies", () =
 });
 
 /**
- * C6 widened (decision 70205778, founder 2026-12-04): the agent's own criteria
- * change is keyed on the server-stamped `metadata.startedByAgentId`, not on
- * `origin: "agent"` (a playbook run the agent starts is stamped
- * `origin: "playbook"`, so every criteria change on one was proposed). Through
- * the REAL door, gate and engine; the playbook's criteria come from its REAL
- * definition row (`collectPlaybookCriteria`), never from the session's list.
+ * C6: the agent's own criteria change is keyed on the server-stamped
+ * `metadata.startedByAgentId`, not on `origin: "agent"` (a playbook run the
+ * agent starts is stamped `origin: "playbook"`). Through the REAL door, gate
+ * and engine; which criteria the playbook gave comes from the run's REAL
+ * definition snapshot and the playbook row, never from the session's list.
  *
  * Discriminating inputs: a pure addition on the agent's OWN playbook run
  * (applies: the old origin test proposed it); an edit of a criterion the
  * agent added itself (applies) beside an edit or drop of one its playbook
- * gave (proposes); the same own edit once a person wrote on the session
- * (proposes); another agent's run (proposes).
+ * gave (proposes), also after the playbook was released or changed, or when
+ * no snapshot proves which criteria were its own; a capability-checked
+ * addition and a patch an Undo cannot restore (propose); the same own edit
+ * once a person wrote on the session (proposes); another agent's run
+ * (proposes). The Hub door is driven for real to its Undo row patch.
  */
 describe("C6: the agent's own criteria change, keyed on who started the session", () => {
   const TYPECHECK = {
@@ -1050,10 +1052,35 @@ describe("C6: the agent's own criteria change, keyed on who started the session"
     return id;
   }
 
-  /** A playbook run `startedBy` started (its stamp), with AGENT on it. */
-  async function seedRun(startedBy: string | null): Promise<string> {
+  /**
+   * A playbook run `startedBy` started (its stamp), with AGENT on it, and its
+   * `playbook_runs` row with the definition snapshot (unless `snapshot: false`).
+   */
+  async function seedRun(
+    startedBy: string | null,
+    opts: { snapshot?: boolean } = {}
+  ): Promise<string> {
     const playbookId = await seedPlaybook();
     const id = randomUUID();
+    if (opts.snapshot !== false) {
+      await q(
+        `insert into playbook_runs (id, playbook_id, session_id, created_by, status, definition_snapshot, started_at)
+         values ($1, $2, $3, $4, 'running', $5::jsonb, now())`,
+        [
+          randomUUID(),
+          playbookId,
+          id,
+          USER,
+          JSON.stringify({
+            criteria: [],
+            stages: [
+              { key: "build", name: "Build", criteria: [TYPECHECK] },
+              { key: "deploy", name: "Deploy", criteria: [DEPLOYED] },
+            ],
+          }),
+        ]
+      );
+    }
     await q(
       `insert into focus_sessions
          (id, user_id, title, goal, status, origin, playbook_id, project_id, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
@@ -1257,6 +1284,187 @@ describe("C6: the agent's own criteria change, keyed on who started the session"
       { ...OWN, statement: "Release notes are linked" },
     ]);
     expect(res.status).toBe("updated");
+  });
+
+  it("RELEASING the playbook does not free its criteria: a drop after it still proposes", async () => {
+    const sessionId = await seedRun(AGENT);
+    // The person lets the playbook go (the real release door).
+    const released = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      followPlaybookId: null,
+    });
+    expect(released.status).toBe("updated");
+    expect(
+      (
+        await q<{ playbook_id: string | null }>(
+          `select playbook_id from focus_sessions where id = $1`,
+          [sessionId]
+        )
+      ).rows[0]!.playbook_id
+    ).toBeNull();
+
+    const res = await change(sessionId, [FROM_PLAYBOOK[0]!, OWN]);
+    expect(res.status).toBe("proposed");
+    expect((await criteriaOf(sessionId)).map((c) => c.key)).toContain(
+      "deployed"
+    );
+  });
+
+  it("an AGENT releasing its playbook is proposed, never applied", async () => {
+    const sessionId = await seedRun(AGENT);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      followPlaybookId: null,
+    });
+    expect(res.status).toBe("proposed");
+    expect(
+      (
+        await q<{ playbook_id: string | null }>(
+          `select playbook_id from focus_sessions where id = $1`,
+          [sessionId]
+        )
+      ).rows[0]!.playbook_id
+    ).not.toBeNull();
+  });
+
+  it("a criterion the playbook LATER dropped is still protected (the run's snapshot holds it)", async () => {
+    const sessionId = await seedRun(AGENT);
+    await q(
+      `update playbooks set stages = $2::jsonb
+        where id = (select playbook_id from focus_sessions where id = $1)`,
+      [
+        sessionId,
+        JSON.stringify([
+          { key: "build", name: "Build", criteria: [TYPECHECK] },
+        ]),
+      ]
+    );
+    const res = await change(sessionId, [
+      FROM_PLAYBOOK[0]!,
+      { ...FROM_PLAYBOOK[1]!, statement: "Deployed somewhere" },
+      OWN,
+    ]);
+    expect(res.status).toBe("proposed");
+    expect((await criteriaOf(sessionId))[1]!.statement).toBe(
+      DEPLOYED.statement
+    );
+  });
+
+  it("NO snapshot proves which criteria were the playbook's: even an edit of its own criterion proposes", async () => {
+    const sessionId = await seedRun(AGENT, { snapshot: false });
+    const res = await change(sessionId, [
+      ...FROM_PLAYBOOK,
+      { ...OWN, statement: "Release notes are written and linked" },
+    ]);
+    expect(res.status).toBe("proposed");
+    expect(
+      (await criteriaOf(sessionId)).find((c) => c.key === "notes")?.statement
+    ).toBe(OWN.statement);
+  });
+
+  it("a CAPABILITY-checked addition proposes (grading it runs a verb)", async () => {
+    const sessionId = await seedRun(AGENT);
+    const res = await change(sessionId, [
+      ...FROM_PLAYBOOK,
+      OWN,
+      {
+        key: "page-up",
+        statement: "The page answers",
+        check: { kind: "capability", capability: "web.read" },
+      },
+    ]);
+    expect(res.status).toBe("proposed");
+    expect((await criteriaOf(sessionId)).map((c) => c.key)).not.toContain(
+      "page-up"
+    );
+  });
+
+  it("an addition riding a patch an Undo cannot restore is split off and applies ALONE, with its own Undo", async () => {
+    const sessionId = await seedRun(AGENT);
+    const before = await criteriaOf(sessionId);
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      criteria: [...FROM_PLAYBOOK, OWN, ADDED] as never,
+      // Deliverables are outside the Undo allowlist (`session-undo.ts`).
+      expectedOutputs: [
+        { key: "summary", kind: "document", label: "Summary" },
+      ] as never,
+    })) as { status: string; criteriaChange?: { status: string } };
+    expect(res.status).toBe("updated");
+    // Not applied inside the un-undoable write: filed alone, where it is its
+    // own undoable change.
+    expect(res.criteriaChange?.status).toBe("applied");
+    expect((await criteriaOf(sessionId)).map((c) => c.key)).toContain(
+      "neg-control"
+    );
+    const receipts = (await proposalsFor(sessionId)).filter(
+      (r) => r.status === "auto_approved"
+    );
+    const criteriaReceipt = receipts.find((r) =>
+      (
+        r.data.materialized?.rowPatches as
+          Array<{ before?: { criteria?: unknown } }> | undefined
+      )?.some((p) => p.before?.criteria !== undefined)
+    );
+    expect(criteriaReceipt).toBeDefined();
+    expect(
+      (
+        criteriaReceipt!.data.materialized!.rowPatches as Array<{
+          before: { criteria: unknown };
+        }>
+      )[0]!.before.criteria
+    ).toEqual(before);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.content).toContain(`/open/${criteriaReceipt!.id}`);
+  });
+
+  it("the Hub PATCH door applies its own addition and stamps an Undo that puts the OLD criteria back", async () => {
+    const { OpenAPIHono } = await import("@hono/zod-openapi");
+    const { registerFocusSessionsRoutes } =
+      await import("../../../routers/hub-protocol/rest/focus-sessions.js");
+    const app = new OpenAPIHono();
+    app.use("/*", async (c, next) => {
+      c.set("userId" as never, USER as never);
+      c.set("agentUserId" as never, AGENT as never);
+      c.set(
+        "scopes" as never,
+        ["hub-protocol.read", "hub-protocol.write"] as never
+      );
+      await next();
+    });
+    registerFocusSessionsRoutes(app as never);
+
+    const sessionId = await seedRun(AGENT);
+    const before = await criteriaOf(sessionId);
+    const res = await app.request(`/focus-sessions/${sessionId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ criteria: [...FROM_PLAYBOOK, OWN, ADDED] }),
+    });
+    expect(res.status).toBe(200);
+    expect((await criteriaOf(sessionId)).map((c) => c.key)).toContain(
+      "neg-control"
+    );
+    const receipt = (await proposalsFor(sessionId)).find(
+      (r) => r.status === "auto_approved"
+    )!;
+    expect(receipt).toBeDefined();
+    expect(receipt.data.materialized?.rowPatches).toEqual([
+      {
+        kind: "focus_session",
+        id: sessionId,
+        before: { criteria: before },
+        after: { criteria: expect.any(Array) },
+      },
+    ]);
+    expect(notices.map((n) => n.content).join("\n")).toContain(
+      `/open/${receipt.id}`
+    );
   });
 });
 
