@@ -5,10 +5,16 @@
  * map, and `applyDocumentPatch` (the governed patch door, held to its own
  * tests) records what it was asked to write.
  *
- * Each protection was removed on its own at the PR's sha (devbox negative
- * control, listed in the PR): the draft-only refusal, the caller's floor on
- * the estimate read, the failed-render path writing nothing, and the
- * missing-template refusal. Each went red on the test below that names it.
+ * Negative controls (devbox, riding the positive job at the PR's head; the
+ * refs and runs are listed in the PR): each protection removed on its own
+ * branch, each red on the test that names it: the draft-only refusal; the
+ * caller's floor on the estimate read, on the template read and on the
+ * references read; the references' kinds; the failed-render path writing
+ * nothing; the missing-template refusals; the guarded currency comparison;
+ * the patch door's FORBIDDEN as a named refusal.
+ *
+ * Not covered here: the floor of a SPACE (every fixture is pod-personal), and
+ * the patch door's own governance (stubbed; held by its own tests).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -20,6 +26,7 @@ const h = vi.hoisted(() => ({
   },
   blobs: new Map<string, string>(),
   writes: [] as Array<Record<string, unknown>>,
+  patchError: null as null | Error,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -56,6 +63,7 @@ vi.mock("@synap/storage", () => ({
 vi.mock("../document-patch/apply-document-patch.js", () => ({
   loadPatchDocument: async (id: string) => ({ id, contentRevision: 7 }),
   applyDocumentPatch: async (input: Record<string, unknown>) => {
+    if (h.patchError) throw h.patchError;
     h.writes.push(input);
     return {
       status: "proposed",
@@ -180,6 +188,18 @@ async function insertTemplate(user: string, text: string, config: unknown) {
   });
 }
 
+let CLIENT_ROLE = "";
+
+/** A company wearing the `client` role (the kind a client reference needs). */
+async function insertClient(user: string, title: string): Promise<string> {
+  const id = await insertEntity({ user, type: "company", title });
+  await q(
+    `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id) values ($1, $2, $3, $4, null)`,
+    [randomUUID(), id, CLIENT_ROLE, user]
+  );
+  return id;
+}
+
 let A_TEMPLATE = "";
 let A_CLIENT = "";
 let A_DEAL = "";
@@ -233,13 +253,19 @@ beforeAll(async () => {
       [randomUUID(), slug]
     );
   }
+  CLIENT_ROLE = randomUUID();
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind) values ($1, 'client', 'client', 'role')`,
+    [CLIENT_ROLE]
+  );
   A_TEMPLATE = await insertTemplate(A, TEMPLATE, SCHEMA);
-  A_CLIENT = await insertEntity({ user: A, type: "company", title: "Acme" });
+  A_CLIENT = await insertClient(A, "Acme");
   A_DEAL = await insertEntity({ user: A, type: "deal", title: "New website" });
 });
 
 beforeEach(() => {
   h.writes.length = 0;
+  h.patchError = null;
 });
 
 type Out = {
@@ -331,13 +357,9 @@ describe("document.generate through the real access floor", () => {
     expect(h.writes).toHaveLength(0);
   });
 
-  it("a template or a referenced record the caller cannot read is refused", async () => {
-    const bClient = await insertEntity({
-      user: B,
-      type: "company",
-      title: "B Co",
-    });
-    const bTemplate = await insertTemplate(B, TEMPLATE, SCHEMA);
+  // Negative control: the caller's floor on the template read.
+  it("a template the caller cannot read is refused", async () => {
+    const bClient = await insertClient(B, "B Co");
     // B's own estimate, pinning A's private template.
     const pinsForeign = await estimate({
       user: B,
@@ -350,18 +372,49 @@ describe("document.generate through the real access floor", () => {
     await expect(generate(B, pinsForeign)).rejects.toMatchObject({
       code: "template_not_found",
     });
-    // B's own estimate and template, naming A's private client.
+    expect(h.writes).toHaveLength(0);
+  });
+
+  // Negative control: the caller's floor on the references read. A deal is
+  // a kind (no role facet whose own visibility would hide it), so the floor
+  // is the only thing between B and A's private deal.
+  it("a referenced record the caller cannot read is refused", async () => {
+    const bClient = await insertClient(B, "B Co");
+    const bTemplate = await insertTemplate(B, TEMPLATE, SCHEMA);
     const namesForeign = await estimate({
       user: B,
       properties: {
         "estimate-template": bTemplate,
-        "estimate-client": A_CLIENT,
-        "estimate-deal": null,
+        "estimate-client": bClient,
+        "estimate-deal": A_DEAL,
       },
     });
     await expect(generate(B, namesForeign)).rejects.toMatchObject({
       code: "reference_unreadable",
     });
+    expect(h.writes).toHaveLength(0);
+  });
+
+  // Negative control: the references' kinds.
+  it("a reference to a readable record of another kind is refused", async () => {
+    const plain = await insertEntity({
+      user: A,
+      type: "company",
+      title: "Not a client",
+    });
+    const cases: Array<Record<string, unknown>> = [
+      // A deal named as the client; a client named as the deal.
+      { "estimate-client": A_DEAL, "estimate-deal": null },
+      { "estimate-client": null, "estimate-deal": A_CLIENT },
+      // A company that wears no client role.
+      { "estimate-client": plain, "estimate-deal": null },
+    ];
+    for (const properties of cases) {
+      const id = await estimate({ properties });
+      await expect(generate(A, id)).rejects.toMatchObject({
+        code: "reference_unreadable",
+      });
+    }
     expect(h.writes).toHaveLength(0);
   });
 
@@ -420,6 +473,39 @@ describe("document.generate through the real access floor", () => {
       await expect(generate(A, id)).rejects.toMatchObject({ code });
     }
     expect(h.writes).toHaveLength(0);
+  });
+
+  // Negative control: the currency comparison reads only a code stated as text.
+  it("a malformed template currency is the core's bad-currency, not a crash", async () => {
+    for (const currency of ["EUR", {}]) {
+      const t = await insertTemplate(A, TEMPLATE, { ...SCHEMA, currency });
+      const id = await estimate({ properties: { "estimate-template": t } });
+      const out = await generate(A, id);
+      expect(out.status).toBe("not_rendered");
+      expect(out.problems).toContainEqual(
+        expect.objectContaining({ code: "bad-currency" })
+      );
+    }
+    expect(h.writes).toHaveLength(0);
+  });
+
+  // Negative control: the patch door's FORBIDDEN is a named refusal.
+  it("a body the door will not let it replace is a named refusal", async () => {
+    h.patchError = Object.assign(
+      new Error(
+        'This edit changes or removes section "terms", which belongs to a person.'
+      ),
+      { code: "FORBIDDEN" }
+    );
+    const id = await estimate();
+    await expect(generate(A, id, { agentUserId: AGENT })).rejects.toMatchObject(
+      {
+        name: "VerbRefusal",
+        code: "body_write_refused",
+        errorClass: "permission",
+        message: expect.stringContaining('section "terms"'),
+      }
+    );
   });
 
   it("an estimate with no body document is refused", async () => {

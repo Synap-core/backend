@@ -5322,8 +5322,8 @@ const documentGenerateHandler: BuiltinVerbHandler = async (params, ctx) => {
   return generateEstimateDocument({
     userId: ctx.userId,
     entityId: input.entityId,
-    // The writer: the calling agent, else the agent an automation run writes
-    // as (the document.update rule); the ambient actor is read inside.
+    // The writer, derived here only: the ambient acting agent, else the
+    // calling agent, else the agent an automation run writes as.
     agentUserId:
       getActingAgentUserId() ??
       ctx.agentUserId ??
