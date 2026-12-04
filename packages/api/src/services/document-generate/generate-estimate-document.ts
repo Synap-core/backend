@@ -384,10 +384,10 @@ export async function generateEstimateDocument(
   const templateCurrency = schemaCurrencyCode(schema);
   const currency = props[P.currency];
   if (
-    templateCurrency !== null &&
+    true &&
     typeof currency === "string" &&
     currency !== "" &&
-    currency.toUpperCase() !== templateCurrency.toUpperCase()
+    currency.toUpperCase() !== (schema.currency as any).code.toUpperCase()
   ) {
     refuse(
       "currency_mismatch",
