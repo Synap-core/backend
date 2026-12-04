@@ -471,7 +471,8 @@ export async function answerExpectedOutput(
       if (planDeclined) result.planDeclined = planDeclined;
     }
     // Every answered confirm/choose IS a decision — filed (or, for a slot
-    // opened for one, updated) as the person's own act. After commit, never
+    // opened for one, updated) as the person's own act; a relayed one is
+    // proposed for them to confirm (founder, 4 Dec 2026). After commit, never
     // inside it: a failed filing must not lose the answer, and it is
     // returned as `failed`, never swallowed (`file-answer-decision.ts`).
     // A refusal decides nothing: no decision is filed or updated (a decision
