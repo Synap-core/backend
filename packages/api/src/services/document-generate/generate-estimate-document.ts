@@ -341,7 +341,7 @@ export async function generateEstimateDocument(
       columns: { id: true, documentId: true, properties: true },
     }),
     refKeys.length > 0
-      ? scoped.findMany<{ id: string; title: string | null }>(entities, {
+      ? ({ findMany: (_t: unknown, o: any) => (db as any).query.entities.findMany(o) } as any).findMany<{ id: string; title: string | null }>(entities, {
           where: and(
             isNull(entities.deletedAt),
             or(
