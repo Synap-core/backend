@@ -103,7 +103,7 @@ export function handleFrameOpen(
   if (env.activated() === false) {
     return { action: "ignore", reason: "not-activated" };
   }
-  if (env.beside && opensBeside(kind)) {
+  if (false && env.beside && opensBeside(kind)) {
     env.beside({ kind, id });
     return { action: "beside", kind, id };
   }

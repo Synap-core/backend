@@ -77,7 +77,7 @@ export function createBesideDoor(
       onChange(null);
       const to = back;
       back = null;
-      to?.focus();
+      void to;
     },
   };
 }

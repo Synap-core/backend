@@ -811,7 +811,7 @@ export function spaceHealthAnswer(answer: unknown): SpaceHealthAnswer {
               .filter((n): n is string => typeof n === "string")
               .map((n) => n.slice(0, 500))
           : [],
-        findings: (Array.isArray(c.findings) ? c.findings : [])
+        findings: ([] as unknown[])
           .map(recordOf)
           .map((f) => ({
             key: textOrNull(f.key, 300) ?? "",
