@@ -313,9 +313,10 @@ const transitionsOf = async (entityId: string) =>
     proposalId: r.transition.proposalId ?? null,
   }));
 
-const proposed = (res: { status: string }) => {
+const proposed = (res: { status: string; proposalId?: string }) => {
   expect(res.status, JSON.stringify(res)).toBe("proposed");
-  return (res as { proposalId: string }).proposalId;
+  expect(typeof res.proposalId, JSON.stringify(res)).toBe("string");
+  return res.proposalId as string;
 };
 
 beforeAll(async () => {
