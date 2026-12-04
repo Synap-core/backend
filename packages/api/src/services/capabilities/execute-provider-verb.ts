@@ -27,7 +27,11 @@ import {
   type ConnectionSelector,
   type FailureErrorClass,
 } from "../../connectors/external-dispatch.js";
-import { interpolateString, interpolateTyped } from "../_shared/interpolate.js";
+import {
+  interpolateString,
+  interpolateTyped,
+  paramPlaceholderTokens,
+} from "../_shared/interpolate.js";
 import { encodeFormBody } from "../../connectors/form-encode.js";
 
 type DetailSpec = Omit<ProviderVerbSpec, "tool" | "expand">;
@@ -273,6 +277,18 @@ export function buildProviderRequest(
 ): ProviderRequestParts {
   const mapped = applyParamMapping(spec, parameters);
   const mappedForPath = encodeForPath(spec, mapped);
+  // A blank path segment calls another resource (`/users//posts` answered an
+  // empty list as if there were no posts): refused before the call, by name.
+  // Query and body keep dropping blank values on purpose.
+  const pathTokens = paramPlaceholderTokens(spec.pathTemplate);
+  for (const name of pathTokens) {
+    const v = mappedForPath[name];
+    if (v === undefined || v === null || String(v).trim() === "") {
+      throw new Error(
+        `provider verb: path parameter "${name}" is missing. Expected parameters: ${pathTokens.join(", ")}.`
+      );
+    }
+  }
   const path = interpolateString(spec.pathTemplate, mappedForPath);
 
   // GraphQL: one POST of a `{ query, variables }` body to the endpoint path (no
