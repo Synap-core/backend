@@ -165,27 +165,31 @@ export async function proposeRelayedDecision(
     forcePropose: true,
     source: "system",
   };
-  const res = (await outsideTheRequest(() =>
-    write.op === "create"
-      ? c.create({
-          profileSlug: "decision",
-          title: write.title,
-          properties: write.properties,
-          ...(scope.workspaceId
-            ? { targetWorkspaceId: scope.workspaceId }
-            : {}),
-          ...(write.projectId ? { projectId: write.projectId } : {}),
-          ...governance,
-        } as never)
-      : c.update({
-          id: write.id,
-          properties: write.properties,
-          ...(write.deleteProperties && write.deleteProperties.length > 0
-            ? { deleteProperties: write.deleteProperties }
-            : {}),
-          ...governance,
-        } as never)
-  )) as { status?: string; proposalId?: string };
+  // One branch per procedure: the two callers' result types do not unify.
+  const send = (): Promise<unknown> => {
+    if (write.op === "create") {
+      return c.create({
+        profileSlug: "decision",
+        title: write.title,
+        properties: write.properties,
+        ...(scope.workspaceId ? { targetWorkspaceId: scope.workspaceId } : {}),
+        ...(write.projectId ? { projectId: write.projectId } : {}),
+        ...governance,
+      } as never);
+    }
+    return c.update({
+      id: write.id,
+      properties: write.properties,
+      ...(write.deleteProperties && write.deleteProperties.length > 0
+        ? { deleteProperties: write.deleteProperties }
+        : {}),
+      ...governance,
+    } as never);
+  };
+  const res = (await outsideTheRequest(send)) as {
+    status?: string;
+    proposalId?: string;
+  };
   if (res?.status !== "proposed" || !res.proposalId) {
     throw new Error(
       `relayed decision ${write.op} was not proposed (status: ${res?.status ?? "none"})`
