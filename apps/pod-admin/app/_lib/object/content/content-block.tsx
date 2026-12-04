@@ -12,7 +12,7 @@ import { SectionCard } from "../../../(admin)/components/section-card";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import type { DocumentContent } from "./document-model";
 import { EmbedHostContext, type EmbedHost } from "./embed-context";
-import { HtmlPageSection } from "./html-frame";
+import { HtmlPageBody, HtmlPageSection } from "./html-frame";
 import { useCellInstance } from "./use-cell-instance";
 import { useEmbedAsk } from "./use-embed-ask";
 import { useEmbedCell } from "./use-embed-cell";
@@ -93,7 +93,8 @@ function TruncatedNote({
 
 /**
  * One titled section of content. `openInApp` is the object's own app link,
- * shown when the body is cut.
+ * shown when the body is cut. With no `title` the body stands bare: it IS the
+ * page's body (the `/open` document page, whose bar names it).
  */
 export function ContentBlock({
   title,
@@ -101,7 +102,7 @@ export function ContentBlock({
   openInApp,
   measure,
 }: {
-  title: string;
+  title?: string;
   prepared: PreparedContent;
   openInApp?: ReactNode;
   measure?: ContentMeasure;
@@ -120,8 +121,8 @@ export function ContentBlock({
     }),
     [openInApp]
   );
-  return (
-    <SectionCard variant="flat" title={title}>
+  const body = (
+    <>
       <EmbedHostContext.Provider value={host}>
         <ContentBody prepared={prepared} measure={measure} />
       </EmbedHostContext.Provider>
@@ -131,7 +132,54 @@ export function ContentBlock({
           openInApp={openInApp}
         />
       )}
+    </>
+  );
+  if (title === undefined) {
+    return <div className="flex flex-col gap-3">{body}</div>;
+  }
+  return (
+    <SectionCard variant="flat" title={title}>
+      {body}
     </SectionCard>
+  );
+}
+
+/** How a document page shows its body: read (the default) or its stored source. */
+export type DocumentMode = "read" | "source";
+
+/**
+ * The stored source a document page can switch to, or null when reading it
+ * IS its source (plain text, code) or there is none to show (empty, a file,
+ * a link, a failed read): then the page offers no switch.
+ */
+export function documentSource(
+  content: DocumentContent | null
+): PreparedContent | null {
+  if (content?.kind === "page") return content.source;
+  if (content?.kind === "content" && content.prepared.format === "markdown") {
+    return { ...content.prepared, format: "source" };
+  }
+  return null;
+}
+
+/** A document's stored source, escaped, with the way to the rest when cut. */
+export function DocumentSourceBody({
+  prepared,
+  openInApp,
+}: {
+  prepared: PreparedContent;
+  openInApp?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3" data-document-source="">
+      <ContentBody prepared={prepared} />
+      {prepared.truncated && (
+        <TruncatedNote
+          shownPercent={prepared.shownPercent}
+          openInApp={openInApp}
+        />
+      )}
+    </div>
   );
 }
 
@@ -141,6 +189,12 @@ export function ContentBlock({
  * its retry, when the page can ask again). `hidden` says so in one line —
  * the page around it is the title card. A stored HTML page RUNS, in its
  * isolated frame (`html-frame`), its source a toggle away.
+ *
+ * With no `title` the body stands BARE: it is the document's own page
+ * (`/open/document`, founder 4 Dec 2026). No section, no "Content" row, no
+ * Full size or Page / Source in it: a stored page runs full size, filling
+ * the window under the page's bar, and the page's bar holds the Read ·
+ * Source switch (`onShowSource` is how a page that cannot run asks for it).
  */
 export function DocumentContentSection({
   title,
@@ -148,16 +202,51 @@ export function DocumentContentSection({
   openInApp,
   measure,
   onRetry,
+  onShowSource,
+  frameTitle,
 }: {
-  title: string;
+  /** The section's title; omit for the bare body of the document's own page. */
+  title?: string;
+  /** Bare only: the running page's accessible name (the document's title). */
+  frameTitle?: string;
   /** `null` while it loads. */
   content: DocumentContent | null;
   openInApp?: ReactNode;
   measure?: ContentMeasure;
   /** Read it again — offered in the failed state. */
   onRetry?: () => void;
+  /** Bare only: show the source (the page's switch), from a page that cannot run. */
+  onShowSource?: () => void;
 }) {
-  if (content?.kind === "page") {
+  if (content?.kind === "page" && title === undefined) {
+    return (
+      <HtmlPageBody
+        view="page"
+        fill
+        html={content.html}
+        bytes={content.bytes}
+        tooLarge={content.tooLarge}
+        workspaceId={content.workspaceId}
+        source={content.source}
+        title={frameTitle ?? ""}
+        sourceBody={(prepared) => <ContentBody prepared={prepared} />}
+        onShowSource={onShowSource}
+        anchor={
+          content.documentId
+            ? { kind: "document", id: content.documentId }
+            : null
+        }
+        // The stored page IS the document it is anchored to: its reads go to
+        // the frame read door as that page.
+        surface={
+          content.documentId
+            ? { kind: "document", id: content.documentId }
+            : null
+        }
+      />
+    );
+  }
+  if (content?.kind === "page" && title !== undefined) {
     return (
       <HtmlPageSection
         title={title}
@@ -195,18 +284,21 @@ export function DocumentContentSection({
       />
     );
   }
+  const state =
+    content === null ? (
+      <ContentSkeleton />
+    ) : content.kind === "error" && onRetry ? (
+      <ResourceRowError
+        message="The content couldn’t be loaded."
+        onRetry={onRetry}
+      />
+    ) : (
+      <ContentNote content={content} />
+    );
+  if (title === undefined) return state;
   return (
     <SectionCard variant="flat" title={title}>
-      {content === null ? (
-        <ContentSkeleton />
-      ) : content.kind === "error" && onRetry ? (
-        <ResourceRowError
-          message="The content couldn’t be loaded."
-          onRetry={onRetry}
-        />
-      ) : (
-        <ContentNote content={content} />
-      )}
+      {state}
     </SectionCard>
   );
 }

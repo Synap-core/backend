@@ -80,34 +80,43 @@ const doc = (content: string, canEdit: boolean) => ({
 });
 const LIVING = ':::synap-view{id="v1"}\nfallback\n:::\n';
 
+/** Every sentence of the retired hint, in every locale (founder, 4 Dec 2026). */
+const HINT =
+  /read it here|edit it here|Edit it in the Synap app|copy to read|lire ici|modifier ici|Modifiez-le dans|copie à lire|Editing here comes with|L’édition ici/i;
+
 describe("/open/document: the header", () => {
   beforeEach(() => setAmbientCatalogLocale("en"));
 
-  it("a living document wears a Live mark and says document, never page", () => {
+  it("a living document keeps its Live mark, and no sentence about where to read or edit it", () => {
     answer = doc(LIVING, false);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
     expect(out).toContain(">Live<");
-    expect(out).toContain("This document is live in the Synap app");
-    expect(out).not.toContain("This page is live");
+    expect(out).not.toContain("This document is live in the Synap app");
+    expect(out).not.toMatch(HINT);
   });
 
-  it("a plain note has no Live mark and its summary comes from the catalog", () => {
-    answer = doc("Just a note.", true);
-    const out = renderToStaticMarkup(<DocumentView id="d1" />);
-    expect(out).not.toContain(">Live<");
-    expect(out).toContain("You can read it here. Edit it in the Synap app.");
-  });
-
-  it("the non-living summary follows the locale like the living one", () => {
-    setAmbientCatalogLocale("fr");
-    try {
-      answer = doc("Just a note.", false);
-      const out = renderToStaticMarkup(<DocumentView id="d1" />);
-      expect(out).toContain("Vous pouvez le lire ici.");
-      expect(out).not.toContain("You can read it here.");
-    } finally {
-      setAmbientCatalogLocale("en");
+  it("a plain note has no Live mark and no hint, for a reader who may edit or not, in either locale", () => {
+    for (const locale of ["en", "fr"] as const) {
+      setAmbientCatalogLocale(locale);
+      try {
+        for (const canEdit of [true, false]) {
+          answer = doc("Just a note.", canEdit);
+          const out = renderToStaticMarkup(<DocumentView id="d1" />);
+          expect(out, `${locale} ${canEdit}`).not.toContain(">Live<");
+          expect(out, `${locale} ${canEdit}`).not.toMatch(HINT);
+        }
+      } finally {
+        setAmbientCatalogLocale("en");
+      }
     }
+  });
+
+  it("the bar copies the link and says so, never 'Share' (it shares nothing until the Share menu)", () => {
+    answer = doc("Just a note.", false);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    const bar = out.slice(0, out.indexOf("</header>"));
+    expect(bar).toContain("Copy link");
+    expect(bar).not.toMatch(/>Share</);
   });
 });
 
@@ -121,17 +130,11 @@ describe("/open/document: a text document and Synap's editor", () => {
   // body's text itself is drawn after mount).
   const READER = "Nothing written here yet.";
 
-  it("no bundle: the reader, and one line that editing comes with the renderers", () => {
+  it("no bundle: the reader, and no line about editing elsewhere", () => {
     answer = doc("  ", true);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
-    expect(out).toContain("Editing here comes with Synap’s renderers");
     expect(out).toContain(READER);
-  });
-
-  it("no bundle, a reader who cannot edit: no line", () => {
-    answer = doc("Just a note.", false);
-    const out = renderToStaticMarkup(<DocumentView id="d1" />);
-    expect(out).not.toContain("Editing here comes with");
+    expect(out).not.toMatch(HINT);
   });
 
   it("a bundle without the document cell: the reader, no line", () => {
@@ -155,7 +158,7 @@ describe("/open/document: a text document and Synap's editor", () => {
     answer = doc("  ", true);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
     expect(out).toContain(READER);
-    expect(out).not.toContain("Editing here comes with");
+    expect(out).not.toMatch(HINT);
   });
 
   it("a bundle with the document cell: the editor's page fills the reader, never the static body", () => {
@@ -183,10 +186,10 @@ describe("/open/document: a text document and Synap's editor", () => {
     expect(out).toContain('data-reader="fill"');
     // The cell's code is loading: its skeleton, not the reader's sentence.
     expect(out).not.toContain(READER);
-    expect(out).not.toContain("Editing here comes with");
+    expect(out).not.toMatch(HINT);
   });
 
-  it("a bundle with the document cell: the header says the editor's access, never 'edit it in the app'", () => {
+  it("a bundle with the document cell: no sentence about access in the header, Read · Source on the bar", () => {
     renderers = {
       bundle: {
         slug: "synap",
@@ -204,14 +207,101 @@ describe("/open/document: a text document and Synap's editor", () => {
         },
       ],
     };
-    answer = doc("Just a note.", true);
-    const editor = renderToStaticMarkup(<DocumentView id="d1" />);
-    expect(editor).toContain("You can edit it here.");
-    expect(editor).not.toContain("Edit it in the Synap app");
-    answer = doc("Just a note.", false);
-    const reader = renderToStaticMarkup(<DocumentView id="d1" />);
-    expect(reader).toContain("You can read it here.");
-    expect(reader).not.toContain("You can edit it here.");
+    for (const canEdit of [true, false]) {
+      answer = doc("Just a note.", canEdit);
+      const out = renderToStaticMarkup(<DocumentView id="d1" />);
+      expect(out, String(canEdit)).not.toMatch(HINT);
+      expect(out, String(canEdit)).toContain('data-reader="fill"');
+      const bar = out.slice(0, out.indexOf("</header>"));
+      expect(bar, String(canEdit)).toContain('role="radiogroup"');
+    }
+  });
+});
+
+/** The bar's radio segments: [label, checked] in order. */
+function radios(out: string): [string, boolean][] {
+  const bar = out.slice(0, out.indexOf("</header>"));
+  return [
+    ...bar.matchAll(/<button[^>]*role="radio"[^>]*>(.*?)<\/button>/g),
+  ].map((m) => [
+    m[1]!.replace(/<[^>]+>/g, ""),
+    /aria-checked="true"/.test(m[0]),
+  ]);
+}
+
+const page = (html: string) => ({
+  ...doc(html, false),
+  document: { ...doc(html, false).document, type: "html" },
+});
+const PAGE = "<h1>Q3 report</h1><p>Numbers.</p>";
+
+describe("/open/document: full size by default, Read · Source on the bar (founder, 4 Dec 2026)", () => {
+  beforeEach(() => setAmbientCatalogLocale("en"));
+
+  it("a stored HTML page fills the window by default: the full-size box, no Content row, no Full size, no Page tabs", () => {
+    answer = page(PAGE);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out).toContain('data-reader="fill"');
+    expect(out).not.toContain("max-w-6xl");
+    // The frame sits in the full-size box, filling it, with no ring.
+    expect(out).toContain("data-frame-fill");
+    expect(out).toMatch(/<iframe[^>]*class="block h-full w-full bg-white"/);
+    const body = out.slice(out.indexOf("<main"));
+    expect(body).not.toContain(">Content<");
+    expect(body).not.toContain("Full size");
+    expect(body).not.toContain('role="tablist"');
+    expect(body).not.toContain(">Page<");
+  });
+
+  it("the bar carries Read · Source as ONE radio group, Read chosen and marked by a check, not by colour alone", () => {
+    answer = page(PAGE);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    const bar = out.slice(0, out.indexOf("</header>"));
+    expect(bar).toMatch(
+      /role="radiogroup"[^>]*aria-label="How to show this document"/
+    );
+    expect(radios(out)).toEqual([
+      ["Read", true],
+      ["Source", false],
+    ]);
+    // One tab stop: the chosen segment only.
+    expect(bar.match(/role="radio"[^>]*tabindex="0"/g) ?? []).toHaveLength(1);
+    // The chosen segment draws a check mark (an svg) before its word.
+    expect(bar).toMatch(/aria-checked="true"[^>]*><svg[^>]*>.*?<\/svg>Read</);
+    // Read is the page, running: the source is not drawn.
+    expect(out).not.toContain("data-document-source");
+  });
+
+  it("a Markdown text has the switch too; plain text, an empty document and a file have none", () => {
+    answer = doc("# Title\n\nJust a note.", false);
+    expect(radios(renderToStaticMarkup(<DocumentView id="d1" />))).toEqual([
+      ["Read", true],
+      ["Source", false],
+    ]);
+    answer = {
+      ...doc("Plain words.", false),
+      document: { ...doc("", false).document, type: "text" },
+    };
+    expect(radios(renderToStaticMarkup(<DocumentView id="d1" />))).toEqual([]);
+    answer = doc("   ", false);
+    expect(renderToStaticMarkup(<DocumentView id="d1" />)).not.toContain(
+      'role="radiogroup"'
+    );
+  });
+
+  it("the words follow the locale", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      answer = page(PAGE);
+      const out = renderToStaticMarkup(<DocumentView id="d1" />);
+      expect(radios(out)).toEqual([
+        ["Lire", true],
+        ["Source", false],
+      ]);
+      expect(out).toContain("Copier le lien");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 });
 
