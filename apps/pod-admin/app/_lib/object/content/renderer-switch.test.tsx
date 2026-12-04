@@ -196,7 +196,7 @@ const SAVE = "Save as default";
 const RESET = "Go back to the default look";
 const BASIC_DOOR = "Show the basic look";
 
-const sw = (subject = kanban) =>
+const sw = (subject: RendererSubject = kanban) =>
   html(
     <RendererSwitch
       subject={subject}
@@ -204,7 +204,7 @@ const sw = (subject = kanban) =>
       viewConfig={{ groupBy: "stage" }}
     />
   );
-const body = (subject = kanban) =>
+const body = (subject: RendererSubject = kanban) =>
   html(
     <RenderedObject
       subject={subject}
