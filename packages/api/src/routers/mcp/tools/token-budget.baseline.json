@@ -43,7 +43,7 @@
     "synap_find_surfaces": 1015,
     "synap_get_channel": 1559,
     "synap_get_document": 1094,
-    "synap_get_entities": 4044,
+    "synap_get_entities": 3760,
     "synap_get_entity": 1068,
     "synap_get_file": 729,
     "synap_get_flow": 1351,
