@@ -19,7 +19,9 @@
  * M6 — an agent's `retireOutput` on a slot it handed to the PERSON (`owner:
  * "human"`) is that person's gate: it is proposed, never applied. The
  * discriminating input is the real engine: `focus_session.update` is on the
- * default auto list, so without the door's floor it executes.
+ * default auto list, so without the door's floor it executes. Its OWN
+ * routine question (`askedBy` = it, stamped by the pod) is not the person's
+ * gate: it applies, with a line in the room (decision 70205778).
  *
  * M5 — an agent's `expectedOutputs` proposal stores the list AS SENT, so
  * approving it applies the add-or-update against the row as it is THEN
@@ -62,6 +64,13 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     focus: null as string | null,
+    notices: {
+      posted: [] as string[],
+      post: async (_sessionId: unknown, content: string) => {
+        state.notices.posted.push(content);
+        return true;
+      },
+    },
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -142,6 +151,12 @@ vi.mock("../../../utils/domain-event-bridge.js", () => ({
 vi.mock("../block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   guidanceForBlockedSlots: vi.fn(async () => undefined),
+}));
+// The room line a door posts (an agent withdrawing its own ask): recorded,
+// not delivered (the session room is not minted here).
+vi.mock("../../agent-dispatch/binding-call.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  postSessionNotice: h.notices.post,
 }));
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
@@ -299,6 +314,7 @@ beforeEach(async () => {
   await h.client!.exec(migration("0282_governance_reversible_default.sql"));
   await h.client!.exec(migration("0346b_governance_own_organise_default.sql"));
   h.focus = null;
+  h.notices.posted.length = 0;
 });
 
 describe("criteria: an evidence check with no evidenceKey", () => {
@@ -501,6 +517,135 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     expect(
       (await slot(sessionId, "founder-approves")).retiredAt
     ).toBeUndefined();
+  });
+
+  // WHO ASKED decides (decision 70205778): of 9 SCOPE_IDENTITY_CHANGE prompts
+  // that were this verb, 3 were the agent taking back its own question. Each
+  // row below rules out one wrong rule: "any person-owned slot proposes"
+  // (the own ask), "askedBy alone" (the pod's cause, a commitment, another
+  // agent, a grade, a relayed answer), "trust the patch" (the forged
+  // stamp). Each fixture differs from the own question by ONE field.
+  const QUESTION = {
+    key: "pick-name",
+    kind: "decision",
+    label: "Pick the release name",
+    status: "pending",
+    owner: "human",
+    owedSince: "2026-12-01T10:00:00.000Z",
+    ask: { mode: "confirm", prompt: "Call it Aurora?" },
+  };
+  async function seedQuestion(extra: Record<string, unknown>): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions
+         (id, user_id, title, goal, status, origin, project_id, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
+       values ($1, $2, 'Release', 'Name the release', 'active', 'agent', null,
+               $3::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now())`,
+      [id, USER, JSON.stringify([{ ...QUESTION, ...extra }, AGENT_SLOT])]
+    );
+    return id;
+  }
+  const reasonsOf = async (sessionId: string) =>
+    (
+      await q<{ governance_reason: string | null }>(
+        `select governance_reason from proposals where target_id = $1 and status = 'pending'`,
+        [sessionId]
+      )
+    ).rows.map((r) => r.governance_reason);
+  const retire = (sessionId: string) =>
+    updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "pick-name",
+    });
+
+  it("its OWN question applies directly, and the room says so", async () => {
+    const sessionId = await seedQuestion({ askedBy: AGENT });
+    const res = await retire(sessionId);
+    expect(res.status).toBe("updated");
+    expect(
+      (res as { retireOutput?: { result: string } }).retireOutput?.result
+    ).toBe("retired");
+    expect((await slot(sessionId, "pick-name")).retiredReason).toBe(
+      "withdrawn"
+    );
+    expect(await reasonsOf(sessionId)).toEqual([]);
+    expect(h.notices.posted).toEqual([
+      'The agent withdrew its own question "Pick the release name": it no longer needs your answer, so it left your list. Nothing else changed.',
+    ]);
+  });
+
+  it("the pod-posed gate (no asker) proposes, named for what it is", async () => {
+    const sessionId = await seedWithSlots();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "founder-approves",
+    });
+    expect(res.status).toBe("proposed");
+    expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+    expect(h.notices.posted).toEqual([]);
+  });
+
+  for (const [name, extra] of [
+    ["another agent's question", { askedBy: randomUUID() }],
+    [
+      "a question the pod raised (askCause), even stamped with this agent",
+      { askedBy: AGENT, askCause: { kind: "decision" } },
+    ],
+    [
+      "its own COMMITMENT",
+      {
+        askedBy: AGENT,
+        ask: { ...QUESTION.ask, stakes: "commitment" },
+      },
+    ],
+    [
+      "a grade of its work (a criterion slot), even stamped with this agent",
+      { askedBy: AGENT, kind: "criterion", criterionKey: "named" },
+    ],
+    [
+      "its own question whose answer waits for the person's tap",
+      {
+        askedBy: AGENT,
+        pendingRelay: {
+          text: "yes",
+          relayedBy: AGENT,
+          relayedAt: "2026-12-01T11:00:00.000Z",
+        },
+      },
+    ],
+  ] as const) {
+    it(`${name} still proposes, and stays owed`, async () => {
+      const sessionId = await seedQuestion(extra);
+      const res = await retire(sessionId);
+      expect(res.status).toBe("proposed");
+      expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+      expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+      expect(h.notices.posted).toEqual([]);
+    });
+  }
+
+  it("an askedBy the agent sends for itself is never trusted: refused, nothing withdrawn", async () => {
+    const sessionId = await seedQuestion({});
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [{ ...QUESTION, askedBy: AGENT }] as never,
+      retireOutput: "pick-name",
+    });
+    expect(res).toMatchObject({
+      status: "denied",
+      reason: expect.stringMatching(/"Pick the release name"\.askedBy/),
+    });
+    const stored = await slot(sessionId, "pick-name");
+    expect(stored.retiredAt).toBeUndefined();
+    expect(stored.askedBy).toBeUndefined();
+    expect(await proposalsFor(sessionId)).toEqual([]);
+    expect(h.notices.posted).toEqual([]);
   });
 });
 

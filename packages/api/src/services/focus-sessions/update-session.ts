@@ -63,6 +63,7 @@ import {
   AskSnapshotSchema,
   PendingRelayedAnswerSchema,
   askFingerprint,
+  effectiveAskStakes,
   effectiveSlotAsk,
   type AnswerProvenance,
   type Ask,
@@ -171,6 +172,7 @@ import type { FollowOutcome } from "./follow-playbook.js";
 import type { StageSubjectStatusOutcome } from "./stage-subject-status.js";
 import {
   closedRunRefusal,
+  CRITERION_SLOT_KIND,
   normalizeSessionTitle,
   PLANNED_SESSION_STATUS,
   SESSION_STATUS_DECLARATION,
@@ -2163,11 +2165,14 @@ export function applyOutputMutations(
  * Does `retireOutput: label` name a slot handed to the PERSON (`owner:
  * "human"`, not yet done)? Matched exactly like {@link applyOutputMutations}
  * (label, else slot key). Such a slot is the person's gate: an agent may only
- * PROPOSE withdrawing it (FB1020 w2 review M6), the person decides.
+ * PROPOSE withdrawing it (FB1020 w2 review M6), the person decides — unless
+ * it is the acting agent's OWN routine ask ({@link isOwnRoutineAsk}), which
+ * it may take back like any question it posed (decision 70205778).
  */
 export function retireTargetsHumanSlot(
   current: OutputItem[],
-  label: string
+  label: string,
+  actingAgentUserId?: string | null
 ): boolean {
   const keys = deriveSlotKeys(current);
   return current.some(
@@ -2175,8 +2180,69 @@ export function retireTargetsHumanSlot(
       (o.label === label || keys[i] === label) &&
       o.owner === "human" &&
       o.status !== "done" &&
-      o.retiredAt == null
+      o.retiredAt == null &&
+      !isOwnRoutineAsk(o, actingAgentUserId)
   );
+}
+
+/**
+ * Is this person-owned slot the acting agent's OWN routine question — one it
+ * may withdraw without asking the person? Read from the STORED slot only:
+ * `askedBy` is server-stamped (`stampAskProvenance`, from the door's verified
+ * agent) and a list that changes it is refused at filing
+ * (`fileableExpectedOutputs`), so an agent cannot claim another's ask.
+ * Never its own, so the person still decides (M6):
+ *   - an ask with no asker, or another agent's (a slot filed before `askedBy`
+ *     existed carries none, so old filings keep proposing);
+ *   - an ask the POD raised (`askCause`: a gate, a decision, a run, a param, a
+ *     failed check, an external approval);
+ *   - a grade (a criterion slot), a commitment (declared, or a provide-secret:
+ *     `effectiveAskStakes`), or an answer already relayed and waiting for the
+ *     person's tap (`pendingRelay`) — the steps the relay door's withdraw
+ *     keeps with the person too (`withdrawKeepsPersonsStep`).
+ */
+export function isOwnRoutineAsk(
+  slot: OutputItem,
+  actingAgentUserId: string | null | undefined
+): boolean {
+  return (
+    !!actingAgentUserId &&
+    slot.askedBy === actingAgentUserId &&
+    slot.askCause == null &&
+    slot.kind !== CRITERION_SLOT_KIND &&
+    !slot.criterionKey &&
+    slot.pendingRelay == null &&
+    effectiveAskStakes({ ask: effectiveSlotAsk(slot) as Ask | null }) !==
+      "commitment"
+  );
+}
+
+/**
+ * The labels of the slots `retireOutput: label` names that are the acting
+ * agent's own routine asks ({@link isOwnRoutineAsk}): withdrawn directly, and
+ * said in the room so the person sees the question went away. Pure.
+ */
+export function ownAsksRetiredBy(
+  current: OutputItem[],
+  label: string,
+  actingAgentUserId: string | null | undefined
+): string[] {
+  const keys = deriveSlotKeys(current);
+  return current
+    .filter(
+      (o, i) =>
+        (o.label === label || keys[i] === label) &&
+        o.owner === "human" &&
+        o.status !== "done" &&
+        o.retiredAt == null &&
+        isOwnRoutineAsk(o, actingAgentUserId)
+    )
+    .map((o) => o.label);
+}
+
+/** The room line for an agent withdrawing its own question. Pure. */
+export function ownAskWithdrawnLine(label: string): string {
+  return `The agent withdrew its own question "${label}": it no longer needs your answer, so it left your list. Nothing else changed.`;
 }
 
 /** The retired reason the `retireOutput` verb stamps. */
@@ -3144,16 +3210,20 @@ export async function updateFocusSession(
   // An AGENT withdrawing a slot it handed to the PERSON withdraws the person's
   // gate (the A3 harm, through the explicit verb): never applied directly, only
   // proposed — like `completeOutput`, which refuses such a slot outright. The
-  // approval executor applies it once a person said yes.
+  // approval executor applies it once a person said yes. Its OWN routine ask
+  // is not the person's gate: it applies, with a line in the room below.
+  // Read from the STORED row: `askedBy` is never taken from this patch.
+  const storedSlots: OutputItem[] = Array.isArray(existing.expectedOutputs)
+    ? (existing.expectedOutputs as OutputItem[])
+    : [];
   const retiresHumanSlot =
     !!agentUserId &&
     typeof params.retireOutput === "string" &&
-    retireTargetsHumanSlot(
-      Array.isArray(existing.expectedOutputs)
-        ? (existing.expectedOutputs as OutputItem[])
-        : [],
-      params.retireOutput
-    );
+    retireTargetsHumanSlot(storedSlots, params.retireOutput, agentUserId);
+  const ownAsksRetired =
+    agentUserId && typeof params.retireOutput === "string" && !retiresHumanSlot
+      ? ownAsksRetiredBy(storedSlots, params.retireOutput, agentUserId)
+      : [];
   // Decided BEFORE the gate: an update an Undo can restore keeps its
   // proposals receipt (the row patch is stamped on it below); any other
   // auto-approved update is bookkeeping, whose receipt goes to the session's
@@ -3187,7 +3257,15 @@ export async function updateFocusSession(
         action: "update",
         source: "intelligence",
         ...(undoable ? {} : { sessionReceipt: "activity" as const }),
-        ...(retiresHumanSlot ? { forcePropose: true } : {}),
+        // Named for what it is (`WITHDRAWS_PERSONS_ASK`), never the generic
+        // scope/identity fallback: the engine's words-only reason carried
+        // with a force (rung 2.1), which it ignores unless it is a reason.
+        ...(retiresHumanSlot
+          ? {
+              forcePropose: true,
+              forcedForMemberReason: "WITHDRAWS_PERSONS_ASK",
+            }
+          : {}),
         ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
         data: {
           id: sessionId,
@@ -3532,6 +3610,25 @@ export async function updateFocusSession(
         await dropPendingRelayStamps(existing.channelId, label);
       }
     }
+  }
+
+  // The agent took back its OWN question (applied, not proposed): the room
+  // says so, so the person sees why it left their list and who withdrew it.
+  if (
+    ownAsksRetired.length > 0 &&
+    retireOutputOutcome?.result === "retired" &&
+    typeof params.retireOutput === "string"
+  ) {
+    // Dynamic for the reason the criteria line above gives (an import cycle).
+    const { postSessionNotice } =
+      await import("../agent-dispatch/binding-call.js");
+    await postSessionNotice(
+      sessionId,
+      ownAskWithdrawnLine(ownAsksRetired[0]!),
+      `own-ask-withdrawn:${sessionId}:${params.retireOutput}:${updated?.updatedAt ? new Date(updated.updatedAt).toISOString() : ""}`
+    ).catch((err: unknown) =>
+      logger.warn({ err, sessionId }, "own-ask withdrawn room line not posted")
+    );
   }
 
   // ── EVIDENCE VERDICT ────────────────────────────────────────────────────────

@@ -78,6 +78,14 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     forcePropose: true,
     setOffAutomation: true,
   },
+  // An agent withdrawing a slot waiting on the person it did not ask itself:
+  // the door's own reason, carried with its force.
+  WITHDRAWS_PERSONS_ASK: {
+    subjectType: "focus_session",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "WITHDRAWS_PERSONS_ASK",
+  },
   CRITERIA_CHANGE: {
     subjectType: "focus_session",
     action: "update",

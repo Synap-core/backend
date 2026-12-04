@@ -325,6 +325,8 @@ const ATTENTION_FLOOR_KEYS = [
   "PROJECT_FILING",
   // A person's automation an AI's change set off: each one is looked at.
   "AGENT_SET_OFF_AUTOMATION",
+  // An agent withdrawing a step waiting on the person it did not ask itself.
+  "WITHDRAWS_PERSONS_ASK",
   // An agent rewriting the criteria its own work is graded against.
   "CRITERIA_CHANGE",
   // A possible twin of a record or a pending proposal: a person decides.
