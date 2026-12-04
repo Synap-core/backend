@@ -200,9 +200,11 @@ export function spaceHealthSources(
             isNull(propertyDefs.relationDefId),
             // A property that points at a FILE is an attachment, not a
             // relation (audit 26160d8a, principle 5): exempt. The target kind
-            // is stored as `constraints.targetProfileSlug` (or the older
-            // `uiHints.linkedProfileSlug`).
-            drizzleSql`coalesce(${propertyDefs.constraints}->>'targetProfileSlug', ${propertyDefs.uiHints}->>'linkedProfileSlug') is distinct from 'file'`
+            // is the canonical FK `target_profile_id`, or the stored
+            // `constraints.targetProfileSlug` (or the in-memory
+            // `uiHints.linkedProfileSlug`); the constraint, then the hint, then
+            // the FK decides.
+            drizzleSql`coalesce(${propertyDefs.constraints}->>'targetProfileSlug', ${propertyDefs.uiHints}->>'linkedProfileSlug', (select p.slug from profiles p where p.id = ${propertyDefs.targetProfileId})) is distinct from 'file'`
           )
         )
         .orderBy(profiles.slug, propertyDefs.slug)

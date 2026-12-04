@@ -280,7 +280,7 @@ describe("space contract: a space with no lifecycle", () => {
       expect(f.status).toBe("missing");
   });
 
-  it("the 'no output kind' answer tells the author the one-line fix: `intent.produces` (a list), `primary` optional", async () => {
+  it("the 'no output kind' answer says what to do, and does not call a library broken: `intent.produces` for a space that moves work, none for a library", async () => {
     const c = await assembleSpaceContract(
       WS,
       sources({
@@ -295,12 +295,28 @@ describe("space contract: a space with no lifecycle", () => {
     if (c.objects.status !== "missing") throw new Error("objects");
     expect(c.objects.reason).toContain("`intent.produces`");
     expect(c.objects.reason).toContain("`intent.primary` is optional");
-    // It no longer claims a main object is what is missing.
+    expect(c.objects.reason).toContain("a library declares none on purpose");
     expect(c.objects.reason).not.toContain("no main object");
     if (c.automations.status !== "missing") throw new Error("automations");
     expect(c.automations.reason).toContain("`intent.produces`");
+    expect(c.automations.reason).toContain("a library declares none");
   });
 
+  it("no `primary` is said as a fact about the primary, not as a broken space", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({ ...SPACE, primaryOutput: null, helpers: [] }),
+      })
+    );
+    if (c.governance.status !== "missing") throw new Error("governance");
+    expect(c.governance.reason).toContain("No primary kind is declared");
+    expect(c.governance.reason).toContain("read per kind");
+    expect(c.governance.reason).not.toContain("no main object");
+  });
+
+  // Passes on the old code too: it pins the shape the health checks rely on
+  // (every kind is an `output`, none is dropped).
   it("several kinds in `produces` and no `primary` are derived: the contract needs no single main kind to answer objects", async () => {
     const c = await assembleSpaceContract(
       WS,

@@ -129,11 +129,6 @@ export function spaceContractSources(
         purpose: resolveSpacePurpose(row.description, row.settings),
         persona: brief.framing?.trim() || null,
         rules: (brief.rules ?? []).map((r) => r.key),
-        ruleIds: Object.fromEntries(
-          (brief.rules ?? []).flatMap((r) =>
-            r.ruleId ? [[r.key, r.ruleId] as const] : []
-          )
-        ),
         skills: (brief.skills ?? []).map((s) => ({
           slug: s.slug,
           mode: s.mode,

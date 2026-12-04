@@ -422,24 +422,15 @@ function ruleReaders(i: SpaceHealthInputs): Partial_ {
   const t = i.contract.totals.readers;
   const complete = t.shown === t.total && !t.atLeast;
   // A reader of a rule is a playbook guidance ref (`skill:`, `kind:`...) whose
-  // slug names the rule (equals its key or ends `/<key>`), or an `entity:<id>`
-  // ref that names the rule's own row (`brief.rules[].ruleId`, exact).
-  const ruleIds = r.value.ruleIds ?? {};
-  const readsRule = (ref: string, key: string) =>
-    refReadsRule(ref, key) ||
-    (ref.startsWith("entity:") && ref === `entity:${ruleIds[key]}`);
+  // slug names the rule (equals its key or ends `/<key>`): `refReadsRule`.
   const unread = r.value.declared.filter(
-    (key) => !r.value.readers.some((x) => readsRule(x.ref, key))
+    (key) => !r.value.readers.some((x) => refReadsRule(x.ref, key))
   );
   if (unread.length === 0) return done([], []);
-  // An `entity:<id>` ref that is no declared rule's own row may still be this
-  // rule (an entity the contract does not carry): the doubt lowers the tier.
-  const knownRuleRows = new Set(
-    Object.values(ruleIds).map((id) => `entity:${id}`)
-  );
-  const viaEntity = r.value.readers.some(
-    (x) => x.ref.startsWith("entity:") && !knownRuleRows.has(x.ref)
-  );
+  // `entity:<id>` refs name an entity by id, and the contract carries rule
+  // KEYS only: one of them may be this rule. `space-start` matches on the raw
+  // `skill:<key>` alone; here the doubt lowers the tier instead.
+  const viaEntity = r.value.readers.some((x) => x.ref.startsWith("entity:"));
   if (!complete)
     return {
       status: "cannot_tell",
@@ -456,7 +447,7 @@ function ruleReaders(i: SpaceHealthInputs): Partial_ {
           tier: viaEntity ? ("info" as const) : ("warn" as const),
           what: `The space declares the rule "${key}" but no playbook names it in a guidance ref${viaEntity ? " (some read an entity ref, which may be it)" : ""}.`,
           evidence: [{ kind: "rule", name: key }],
-          fix: `Add a guidance ref to the playbook that must follow it (skill:<slug of ${key}>, a kind: ref whose slug is ${key}, or entity:<the rule's row id>), or drop the rule.`,
+          fix: `Add a guidance ref to the playbook that must follow it (skill:<slug of ${key}>, or a kind: ref whose slug is ${key}), or drop the rule.`,
         },
         i.since
       )
