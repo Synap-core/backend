@@ -365,7 +365,7 @@
           "name": "window",
           "type": "object",
           "required": false,
-          "description": "Everything DATED in [from, to) across EVERY kind, in one call: needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role (at, start, end, due). `temporalFields: 0` = no kind declares a date."
+          "description": "Everything DATED in [from, to) across EVERY kind: {from, to: ISO-8601, at most 93 days apart; statusCategory?: (open|active|paused|done|lost)[]}. Needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role."
         },
         {
           "name": "limit",
@@ -445,26 +445,8 @@
             "type": "boolean"
           },
           "window": {
-            "description": "Everything DATED in [from, to) across EVERY kind, in one call: needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role (at, start, end, due). `temporalFields: 0` = no kind declares a date.",
-            "type": "object",
-            "properties": {
-              "from": {
-                "type": "string",
-                "description": "ISO-8601, inclusive."
-              },
-              "to": {
-                "type": "string",
-                "description": "ISO-8601, exclusive; at most 93 days after from."
-              },
-              "statusCategory": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": ["open", "active", "paused", "done", "lost"]
-                }
-              }
-            },
-            "required": ["from", "to"]
+            "description": "Everything DATED in [from, to) across EVERY kind: {from, to: ISO-8601, at most 93 days apart; statusCategory?: (open|active|paused|done|lost)[]}. Needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role.",
+            "type": "object"
           },
           "limit": {
             "description": "Page size, 1–999.",

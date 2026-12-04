@@ -45,6 +45,7 @@ import {
   type EntityListOrderBy,
 } from "../../../utils/entity-list-sort.js";
 import { fullUuidError, toolError } from "../tool-errors.js";
+import { parseTimeWindow } from "../tools/time-window-input.js";
 import { fitReply } from "./fit-reply.js";
 
 import { parseEntityListFiltersInput } from "../../../utils/entity-list-filters-input.js";
@@ -356,8 +357,11 @@ export const readHandlers = {
             "window needs a scope: workspaceId (a space), projectId (a project), or both.",
         });
       }
-      const from = new Date(args.window.from);
-      const to = new Date(args.window.to);
+      const parsedWindow = parseTimeWindow(args.window);
+      if (!parsedWindow.ok) return toolError(parsedWindow.error);
+      const window = parsedWindow.window;
+      const from = new Date(window.from);
+      const to = new Date(window.to);
       if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
         return ok({
           error: "window.from and window.to must be ISO-8601 dates.",
@@ -369,8 +373,8 @@ export const readHandlers = {
         ...(args.projectId ? { projectId: args.projectId } : {}),
         from,
         to,
-        ...(args.window.statusCategory?.length
-          ? { statusCategory: args.window.statusCategory }
+        ...(window.statusCategory?.length
+          ? { statusCategory: window.statusCategory }
           : {}),
         limit: pageLimit(args.limit, 200, 1000),
         ...(args.detail === "full" ? { detail: "full" as const } : {}),
