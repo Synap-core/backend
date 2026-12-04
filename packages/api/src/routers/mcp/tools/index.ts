@@ -1019,7 +1019,7 @@ export function toolDefinitions() {
           .describe("Rows also carry their role facets."),
         // Loose on the wire, strict in the handler (`time-window-input.ts`).
         window: z
-          .looseObject({})
+          .record(z.string(), z.unknown())
           .optional()
           .describe(TIME_WINDOW_WIRE_DESCRIPTION),
         limit: z
