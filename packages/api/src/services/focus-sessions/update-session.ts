@@ -2170,6 +2170,53 @@ export function isOwnAsk(
   );
 }
 
+/**
+ * The slots as this call's own outcomes (`expectedOutputs`, `addOutput`)
+ * leave them, before its `retireOutput` runs — what the withdrawal will
+ * really match. Pure.
+ */
+function slotsBeforeRetire(
+  current: OutputItem[],
+  params: { expectedOutputs?: OutputItem[]; addOutput?: AddOutputParams },
+  agentUserId: string
+): OutputItem[] {
+  return applyOutputMutations(
+    current,
+    { expectedOutputs: params.expectedOutputs, addOutput: params.addOutput },
+    { keepUnlisted: true, askedBy: agentUserId }
+  ).outputs;
+}
+
+/** What makes a person-owned slot the same question for the in-lock check. */
+function ownAskSignature(slot: OutputItem): string {
+  return JSON.stringify([
+    slot.key ?? null,
+    slot.label,
+    slot.owner ?? null,
+    slot.askedBy ?? null,
+    slot.askCause ?? null,
+    askFingerprint(effectiveSlotAsk(slot)),
+    slot.pendingRelay ? true : false,
+    slot.criterionKey ?? null,
+  ]);
+}
+
+function sameSlots(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const sorted = [...b].sort();
+  return [...a].sort().every((x, i) => x === sorted[i]);
+}
+
+function retireChangedMeanwhile(label: string): RetireOutputOutcome {
+  return {
+    label,
+    retired: 0,
+    refusedDone: 0,
+    result: "refused",
+    message: `"${label}" changed while it was being withdrawn (a step waiting on the person is not the one checked), so nothing was withdrawn. Read the session again before retrying.`,
+  };
+}
+
 /** The room line for an agent withdrawing its own question. Pure. */
 export function ownAskWithdrawnLine(label: string): string {
   return `The agent withdrew its own question "${label}": it no longer needs your answer, so it left your list. Nothing else changed.`;
@@ -3141,18 +3188,25 @@ export async function updateFocusSession(
   // step: proposed, never applied — like `completeOutput`, which refuses such
   // a slot outright; the approval executor applies it once a person said yes.
   // Except a question the agent posed itself that is not a step only the
-  // person may take: that applies, with a line in the room below.
+  // person may take: that applies, with a line in the room below. Decided on
+  // the list as THIS call's own outcomes leave it (a rename in the same call
+  // must not hide the slot it withdraws), and checked again in the row lock.
   const namedHumanSlots =
     agentUserId && typeof params.retireOutput === "string"
       ? humanSlotsNamed(
-          Array.isArray(existing.expectedOutputs)
-            ? (existing.expectedOutputs as OutputItem[])
-            : [],
+          slotsBeforeRetire(
+            Array.isArray(existing.expectedOutputs)
+              ? (existing.expectedOutputs as OutputItem[])
+              : [],
+            params,
+            agentUserId
+          ),
           params.retireOutput
         )
       : [];
   let retiresHumanSlot = false;
   let ownAskRetired: string | null = null;
+  let ownAskSignatures: string[] = [];
   if (namedHumanSlots.length > 0) {
     const { slotKeepsPersonsStep } = await import("./session-answer.js");
     const own = await Promise.all(
@@ -3175,7 +3229,10 @@ export async function updateFocusSession(
       })
     );
     retiresHumanSlot = own.some((o) => !o);
-    if (!retiresHumanSlot) ownAskRetired = namedHumanSlots[0]!.label;
+    if (!retiresHumanSlot) {
+      ownAskRetired = namedHumanSlots[0]!.label;
+      ownAskSignatures = namedHumanSlots.map(ownAskSignature);
+    }
   }
   // Decided BEFORE the gate: an update an Undo can restore keeps its
   // proposals receipt (the row patch is stamped on it below); any other
@@ -3410,13 +3467,26 @@ export async function updateFocusSession(
         const current: OutputItem[] = Array.isArray(locked?.expectedOutputs)
           ? (locked.expectedOutputs as OutputItem[])
           : [];
+        // The person-owned slots this withdrawal hits must be the agent's own
+        // questions the gate saw, unchanged: an answer relayed or a question
+        // re-posed meanwhile withdraws nothing (compare-and-set).
+        const changedMeanwhile =
+          !!agentUserId &&
+          typeof params.retireOutput === "string" &&
+          !sameSlots(
+            humanSlotsNamed(
+              slotsBeforeRetire(current, params, agentUserId),
+              params.retireOutput
+            ).map(ownAskSignature),
+            ownAskSignatures
+          );
         const applied = applyOutputMutations(
           current,
           {
             expectedOutputs: params.expectedOutputs,
             addOutput: params.addOutput,
             completeOutput: params.completeOutput,
-            retireOutput: params.retireOutput,
+            retireOutput: changedMeanwhile ? undefined : params.retireOutput,
           },
           // An agent's list adds and updates, never deletes (C6).
           { keepUnlisted: !!agentUserId, askedBy: agentUserId }
@@ -3432,7 +3502,10 @@ export async function updateFocusSession(
           ) ?? applied.outputs;
         set.expectedOutputs = applied.outputs;
         completeOutputOutcome = applied.completeOutput;
-        retireOutputOutcome = applied.retireOutput;
+        retireOutputOutcome =
+          changedMeanwhile && typeof params.retireOutput === "string"
+            ? retireChangedMeanwhile(params.retireOutput)
+            : applied.retireOutput;
         dedupedQuestions = applied.deduped ?? [];
         blockedByThisPatch = newlyBlockedSlots(current, applied.outputs);
         outputsBefore = current;

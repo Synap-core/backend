@@ -78,6 +78,9 @@ export interface AskProvenance {
  * (`storedTwins`: key first, then label), so a renamed slot is a re-pose too.
  * The card names who handed the slot over; the `slot_asked` event records
  * who posed each wording, which after a re-pose can be another agent.
+ * Tradeoff, both ways: when agent B rewords agent A's question, A stays the
+ * named asker (and is the one woken by the answer), and A can still withdraw
+ * it without a proposal while B waits for an answer that never comes.
  */
 export function stampAskProvenance(
   before: readonly ExpectedOutput[],
