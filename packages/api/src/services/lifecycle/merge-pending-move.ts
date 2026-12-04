@@ -24,6 +24,7 @@ import {
   and,
   db,
   desc,
+  drizzleSql,
   endReplacedProposal,
   eq,
   proposals,
@@ -68,7 +69,17 @@ export async function findMergeablePendingMove(input: {
 }): Promise<MergeablePendingMove | null> {
   const { agentUserId, target, to } = input;
   const rows = await db
-    .select({ id: proposals.id, data: proposals.data })
+    .select({
+      id: proposals.id,
+      // Only the move keys `movePayload` reads, never the whole payload
+      // (read-patterns `proposal-data-whole`): the request envelope's `data`
+      // when it has one, else the flat payload, as `movePayload` picks.
+      data: drizzleSql<unknown>`(select jsonb_build_object('data', jsonb_build_object(
+        'to', m -> 'to', 'facetId', m -> 'facetId', 'role', m -> 'role',
+        'expectedFrom', m -> 'expectedFrom', 'path', m -> 'path'))
+        from (select case when jsonb_typeof(${proposals.data} -> 'data') = 'object'
+          then ${proposals.data} -> 'data' else ${proposals.data} end as m) as move)`,
+    })
     .from(proposals)
     .where(
       and(
