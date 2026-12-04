@@ -107,6 +107,13 @@ export interface ConsentOffer {
    * projects" would be a guess.
    */
   projectsOffered: boolean;
+  /**
+   * The read spaces the app DECLARED (made from one of its templates, the
+   * contract's `places.read.declaredSpaceIds`): under "All spaces" a read
+   * with no pod-wide form stays in these (founder, 4 Dec 2026, option 3).
+   * Absent or empty: such a read is not given under "All spaces".
+   */
+  declaredReadSpaces?: string[];
 }
 
 const trimmed = (s: string | null | undefined) => {
@@ -301,8 +308,13 @@ export function firstDraft(
 
 /** A draft from an access the connection already holds (re-consent, the app page). */
 export function draftOf(access: AppAccess): ConsentDraft {
+  // The reads pinned to declared spaces are on too: "All spaces" carries them.
+  const pinned = access.read.spaces === "all" ? access.read.pinned : undefined;
   return {
-    permissions: new Set(access.permissions),
+    permissions: new Set([
+      ...access.permissions,
+      ...(pinned?.permissions ?? []),
+    ]),
     read: {
       spaces: access.read.spaces === "all" ? "all" : [...access.read.spaces],
       projects:
@@ -316,13 +328,44 @@ export function draftOf(access: AppAccess): ConsentDraft {
 }
 
 /**
+ * Where the reads with no pod-wide form stay under "All spaces": the spaces
+ * the app declared that its reads are offered in. Empty: nowhere.
+ */
+export function declaredReadSpaces(offer: ConsentOffer): string[] {
+  const offered = readChoices(offer).spaces.map((s) => s.workspaceId);
+  return [...new Set(offer.declaredReadSpaces ?? [])].filter((id) =>
+    offered.includes(id)
+  );
+}
+
+/**
+ * The reads that stay in the app's declared spaces under "All spaces": on,
+ * with no pod-wide form, and offered in every declared space. None when
+ * the draft is not on "All spaces" or the app declared no space.
+ */
+function pinnedItems(draft: ConsentDraft, offer: ConsentOffer): OfferItem[] {
+  if (draft.read.spaces !== "all" || !readChoices(offer).everywhere) return [];
+  const spaces = declaredReadSpaces(offer);
+  if (spaces.length === 0) return [];
+  return offer.items.filter(
+    (i) =>
+      givable(i) &&
+      draft.permissions.has(i.permission) &&
+      !isWriteTier(i.permission) &&
+      !i.podWide &&
+      spaces.every((id) => i.spaces.some((s) => s.workspaceId === id))
+  );
+}
+
+/**
  * What Allow sends, as AppAccess v2, filtered to the offer: only offered
  * permissions, in offer order; only offered places. "All spaces" includes
  * every project (decision fc37f740 Q1). A write place is never "all". Under
  * "All spaces", a read with no pod-wide form (W3d contract `allSpaces:
- * false`) is not sent: it holds only in picked spaces, and the screen says so
- * beside "It can" (`notEverywhere`). A tier with no permission sent carries
- * no place: no invisible write (or read) place is ever stored.
+ * false`) stays in the spaces the app declared (`read.pinned`, founder 4 Dec
+ * 2026, option 3); with no declared space it is not sent, and the screen
+ * says so beside "It can" (`notEverywhere`). A tier with no permission sent
+ * carries no place: no invisible write (or read) place is ever stored.
  */
 export function toAccess(draft: ConsentDraft, offer: ConsentOffer): AppAccess {
   const reads = readChoices(offer);
@@ -331,10 +374,12 @@ export function toAccess(draft: ConsentDraft, offer: ConsentOffer): AppAccess {
     .filter((i) => givable(i) && draft.permissions.has(i.permission))
     .filter((i) => !everywhere || isWriteTier(i.permission) || i.podWide)
     .map((i) => i.permission);
+  const pinned = pinnedItems(draft, offer).map((i) => i.permission);
   const writes = writeChoices(offer);
   const within = (ids: readonly string[], allowed: readonly string[]) =>
     ids.filter((id, n) => allowed.includes(id) && ids.indexOf(id) === n);
-  const readsSent = permissions.some((p) => !isWriteTier(p));
+  const readsSent =
+    permissions.some((p) => !isWriteTier(p)) || pinned.length > 0;
   const writesSent = permissions.some(isWriteTier);
   const readSpaces: AccessAllOrIds = !readsSent
     ? []
@@ -357,7 +402,13 @@ export function toAccess(draft: ConsentDraft, offer: ConsentOffer): AppAccess {
   return {
     version: APP_ACCESS_VERSION,
     permissions,
-    read: { spaces: readSpaces, projects: readProjects },
+    read: {
+      spaces: readSpaces,
+      projects: readProjects,
+      ...(readSpaces === "all" && pinned.length > 0
+        ? { pinned: { permissions: pinned, spaces: declaredReadSpaces(offer) } }
+        : {}),
+    },
     write: writesSent
       ? {
           spaces: within(
@@ -385,17 +436,20 @@ export function toApprovedPairs(
   offer: ConsentOffer
 ): Array<{ permission: string; workspaceId: string | null }> {
   const access = toAccess(draft, offer);
+  const pinned = access.read.pinned;
   const out: Array<{ permission: string; workspaceId: string | null }> = [];
   for (const item of offer.items) {
-    if (!access.permissions.includes(item.permission)) continue;
+    const isPinned = !!pinned?.permissions.includes(item.permission);
+    if (!access.permissions.includes(item.permission) && !isPinned) continue;
     const read = !isWriteTier(item.permission);
     if (read && access.read.spaces === "all") {
-      if (item.podWide) {
+      // Pinned: each declared space. Pod-wide: one pod pair. Never every
+      // space it is offered in.
+      if (isPinned)
+        for (const id of pinned!.spaces)
+          out.push({ permission: item.permission, workspaceId: id });
+      else if (item.podWide)
         out.push({ permission: item.permission, workspaceId: null });
-        continue;
-      }
-      for (const s of item.spaces)
-        out.push({ permission: item.permission, workspaceId: s.workspaceId });
       continue;
     }
     const places = read
@@ -925,11 +979,29 @@ export function showsUnion(draft: ConsentDraft): boolean {
   );
 }
 
+/** The access without its pinned reads: what it holds pod-wide (and writes). */
+function withoutPinned(a: AppAccess): AppAccess {
+  return {
+    ...a,
+    read: { spaces: a.read.spaces, projects: a.read.projects },
+  };
+}
+
+/** A permission's name mid-sentence: its row's, else the grammar's label. */
+function permissionNoun(rows: readonly CanRow[], p: string): string {
+  const row = rows
+    .flatMap((r): ConsentObject[] => [r, ...r.members])
+    .find((r) => r.key !== ALSO_SEE && rowPermissions(r).includes(p));
+  return row ? midSentence(row.label) : permissionLabel(p);
+}
+
 /**
  * Reads that "All spaces" cannot carry: a read the pod has no pod-wide form
  * of (the offer's `podWide`, the contract's `allSpaces`; else the grammar's
- * own rule) holds only in a space you pick. They are not sent under All
- * (`toAccess`), and the screen names them beside "It can", never silently.
+ * own rule) AND that the app declared in none of your spaces. Those holding
+ * in the app's declared spaces are carried (`pinnedUnderAll`). The rest are
+ * not sent under All (`toAccess`), and the screen names them beside "It
+ * can", never silently.
  */
 export function notEverywhere(
   draft: ConsentDraft,
@@ -941,16 +1013,67 @@ export function notEverywhere(
     const item = offer.items.find((i) => i.permission === p);
     return item ? item.podWide : isPodWideReadPermission(p);
   };
+  const pinned = new Set(pinnedItems(draft, offer).map((i) => i.permission));
   const out: string[] = [];
   for (const p of draft.permissions) {
-    if (isWriteTier(p) || everywhere(p)) continue;
-    const row = rows
-      .flatMap((r): ConsentObject[] => [r, ...r.members])
-      .find((r) => r.key !== ALSO_SEE && rowPermissions(r).includes(p));
-    const name = row ? midSentence(row.label) : permissionLabel(p);
+    if (isWriteTier(p) || everywhere(p) || pinned.has(p)) continue;
+    const name = permissionNoun(rows, p);
     if (!out.includes(name)) out.push(name);
   }
   return out;
+}
+
+/**
+ * Under "All spaces", the reads that stay in the spaces the app declared
+ * (`toAccess`'s `read.pinned`), named, with those spaces: the screen says
+ * "Only in Builder: dev events". Null when there are none.
+ */
+export function pinnedUnderAll(
+  draft: ConsentDraft,
+  rows: readonly CanRow[],
+  offer: ConsentOffer,
+  names: Readonly<Record<string, string>>
+): { reads: string[]; spaces: PlacePart[] } | null {
+  const items = pinnedItems(draft, offer);
+  if (items.length === 0) return null;
+  const reads: string[] = [];
+  for (const i of items) {
+    const name = permissionNoun(rows, i.permission);
+    if (!reads.includes(name)) reads.push(name);
+  }
+  return {
+    reads,
+    spaces: declaredReadSpaces(offer).map((id) =>
+      partOf("workspace", id, names)
+    ),
+  };
+}
+
+/**
+ * The "All spaces" sentence when some reads stay in declared spaces:
+ * "Across all your spaces: goals and agents. Only in Builder: dev events."
+ * Null when nothing is pinned (the plain "In" answer says it all).
+ */
+export function pinnedSentence(
+  draft: ConsentDraft,
+  rows: readonly CanRow[],
+  offer: ConsentOffer,
+  names: Readonly<Record<string, string>>
+): string | null {
+  const pinned = pinnedUnderAll(draft, rows, offer, names);
+  if (!pinned) return null;
+  const t = consentT();
+  const sent = toAccess(draft, offer);
+  const podWide = canSummary(draftOf(withoutPinned(sent)), rows).find(
+    (s) => s.level === "view"
+  );
+  const only = t("in.pinnedOnly", {
+    spaces: andList(pinned.spaces.map(partWords)),
+    reads: andList(pinned.reads),
+  });
+  return podWide
+    ? `${t("in.pinnedAcross", { reads: podWide.text })} ${only}`
+    : only;
 }
 
 /**
@@ -969,11 +1092,39 @@ export function draftHeadline(
   const t = consentT();
   const sent = toAccess(draft, offer);
   const shown = draftOf(sent);
-  const summary = canSummary(shown, rows);
+  // The reads pinned to declared spaces are said apart: never "everywhere".
+  const pinned = sent.read.pinned;
+  const summary = canSummary(draftOf(withoutPinned(sent)), rows);
   const view = summary.find((s) => s.level === "view");
+  const pinnedView = pinned
+    ? canSummary(
+        { ...shown, permissions: new Set(pinned.permissions) },
+        rows
+      ).find((s) => s.level === "view")
+    : undefined;
+  const pinnedWhere = pinned
+    ? andList(
+        pinned.spaces.map((id) => partWords(partOf("workspace", id, names)))
+      )
+    : "";
   const change = summary.filter((s) => s.level !== "view").map((s) => s.text);
   const out: string[] = [];
-  if (view) {
+  if (view && pinnedView) {
+    out.push(
+      t("headline.seesEverywhereAndIn", {
+        what: view.text,
+        pinned: pinnedView.text,
+        where: pinnedWhere,
+      })
+    );
+  } else if (pinnedView) {
+    out.push(
+      t("headline.sees", {
+        what: pinnedView.text,
+        where: t("place.in", { name: pinnedWhere }),
+      })
+    );
+  } else if (view) {
     out.push(
       sent.read.spaces === "all"
         ? t("headline.seesEverywhere", { what: view.text })
@@ -1009,7 +1160,10 @@ export function draftBlockedReason(
   const t = consentT();
   if (!offer.items.some(givable)) return t("blocked.noSpace");
   const access = toAccess(draft, offer);
-  if (access.permissions.length === 0) {
+  if (
+    access.permissions.length === 0 &&
+    (access.read.pinned?.permissions.length ?? 0) === 0
+  ) {
     const onlyPicked = notEverywhere(draft, rows, offer);
     return onlyPicked.length > 0
       ? t("blocked.onlyPicked", { names: andList(onlyPicked) })
@@ -1420,6 +1574,8 @@ export function offerOfContract(
     }),
     templates: [...c.asked.templates],
     projectsOffered: true,
+    // An older pod sends none: no read is pinned (as before).
+    declaredReadSpaces: [...(c.places.read.declaredSpaceIds ?? [])],
   };
 }
 
@@ -1432,6 +1588,14 @@ export function accessOfNamed(a: NamedAppAccess): AppAccess {
       spaces: a.read.spaces === "all" ? "all" : a.read.spaces.map((s) => s.id),
       projects:
         a.read.projects === "all" ? "all" : a.read.projects.map((p) => p.id),
+      ...(a.read.pinned
+        ? {
+            pinned: {
+              permissions: [...a.read.pinned.permissions],
+              spaces: a.read.pinned.spaces.map((s) => s.id),
+            },
+          }
+        : {}),
     },
     write: {
       spaces: a.write.spaces.map((s) => s.id),
@@ -1451,6 +1615,7 @@ export function namesOfNamed(
   };
   add(a.read.spaces);
   add(a.read.projects);
+  add(a.read.pinned?.spaces ?? []);
   add(a.write.spaces);
   add(a.write.projects);
   return names;

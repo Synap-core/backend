@@ -245,7 +245,12 @@ vi.mock("../../services/app-connect.js", () => ({
   appAccessOffer: async () => ({
     asked: { permissions: [], templates: [] },
     places: {
-      read: { allSpaces: false, spaces: [], projects: [] },
+      read: {
+        allSpaces: false,
+        spaces: [],
+        projects: [],
+        declaredSpaceIds: [],
+      },
       write: { spaces: [], projects: [], suggestedSpaceIds: [] },
     },
     ceiling: {
