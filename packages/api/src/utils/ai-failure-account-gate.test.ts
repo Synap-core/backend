@@ -92,7 +92,8 @@ const CASES = [
     },
     says: /monthly AI spending limit its owner set.*Captures still save.*Raise or remove the monthly limit to continue/,
     // A credit pack does not lift a reached limit, and neither does a plan.
-    never: /Ask an admin|operator|try again|Top up credits|add credits|switch plan/i,
+    never:
+      /Ask an admin|operator|try again|Top up credits|add credits|switch plan/i,
   },
   {
     name: "member, monthly spending limit reached → ask admin",
