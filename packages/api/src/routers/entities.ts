@@ -50,6 +50,7 @@ import { facetProcs } from "./entities/facets.js";
 import { mutateProcs } from "./entities/mutate.js";
 import { adminProcs } from "./entities/admin.js";
 import { bodyProcs } from "./entities/body.js";
+import { windowProcs } from "./entities/window.js";
 
 export {
   mergeSystemData,
@@ -259,4 +260,5 @@ export const entitiesRouter = router({
   adminDelete: adminProcs.adminDelete,
   adminBatchDelete: adminProcs.adminBatchDelete,
   adminListProfiles: adminProcs.adminListProfiles,
+  window: windowProcs.window,
 });

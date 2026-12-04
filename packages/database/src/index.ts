@@ -521,6 +521,16 @@ export {
   type SetLifecycleInitialStatusResult,
 } from "./services/lifecycle/lifecycle-def-guard.js";
 export { declaredLifecycleProfilesStatement } from "./services/lifecycle/project-lifecycle-columns.js";
+export {
+  TEMPORAL_ROLES,
+  isTemporalRole,
+  type TemporalRole,
+} from "./utils/temporal-role.js";
+export {
+  declareTemporalRole,
+  backfillTemporalIndex,
+  type DeclareTemporalRoleResult,
+} from "./services/temporal/declare-temporal-role.js";
 export { expireProposalsStaleAfterMove } from "./services/lifecycle/stale-proposals.js";
 export {
   SessionStageConflictError,

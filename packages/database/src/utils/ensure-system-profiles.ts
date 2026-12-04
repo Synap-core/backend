@@ -22,6 +22,8 @@ import { PROVENANCE_VALUES } from "./provenance.js";
 import { LINKEDIN_CONNECTION_VALUES } from "./linkedin-reach-values.js";
 import { foldPropertyKey } from "../services/did-you-mean.js";
 import { WORKSPACE_MEMBERSHIP_ROLE_CATEGORY } from "./facet-visibility.js";
+import type { TemporalRole } from "./temporal-role.js";
+import { declareTemporalRole } from "../services/temporal/declare-temporal-role.js";
 import {
   ensureSystemLifecycles,
   systemLifecycleKeys,
@@ -237,6 +239,12 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
     required?: boolean;
     defaultValue?: unknown;
     displayOrder: number;
+    /**
+     * When the kind's records happen (decision 34706bfd): declared on the
+     * link, fill-only (`declareTemporalRole` with `keepExisting`), so a
+     * person's own declaration is never replaced.
+     */
+    temporalRole?: TemporalRole;
   }>;
 }> = [
   // Core
@@ -263,7 +271,12 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
         displayOrder: 1,
       },
       { slug: "priority", required: false, displayOrder: 2 },
-      { slug: "dueDate", required: false, displayOrder: 3 },
+      {
+        slug: "dueDate",
+        required: false,
+        displayOrder: 3,
+        temporalRole: "due",
+      },
       { slug: "assignee", required: false, displayOrder: 4 },
       { slug: "projectId", required: false, displayOrder: 5 },
       { slug: "tags", required: false, displayOrder: 6 },
@@ -278,8 +291,18 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
     profileSlug: "event",
     propertySlugs: [
       { slug: "title", required: true, displayOrder: 0 },
-      { slug: "startDate", required: false, displayOrder: 1 },
-      { slug: "endDate", required: false, displayOrder: 2 },
+      {
+        slug: "startDate",
+        required: false,
+        displayOrder: 1,
+        temporalRole: "start",
+      },
+      {
+        slug: "endDate",
+        required: false,
+        displayOrder: 2,
+        temporalRole: "end",
+      },
       {
         slug: "isAllDay",
         required: false,
@@ -2514,6 +2537,20 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
 
         if (!linkExists) {
           linksCreated++;
+        }
+
+        if (prop.temporalRole) {
+          const declared = await declareTemporalRole(db, {
+            profileId,
+            propertySlug: prop.slug,
+            role: prop.temporalRole,
+            keepExisting: true,
+          });
+          if (declared.status === "refused") {
+            console.warn(
+              `[ensureSystemProfiles] ${link.profileSlug}.${prop.slug} temporal role ${prop.temporalRole} refused: ${declared.reason}`
+            );
+          }
         }
       }
     }

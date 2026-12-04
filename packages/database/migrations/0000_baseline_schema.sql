@@ -5660,6 +5660,31 @@ CREATE INDEX IF NOT EXISTS "entities_profile_status_category_idx"
 CREATE INDEX IF NOT EXISTS "entity_facets_profile_status_category_idx"
   ON "entity_facets" ("profile_id", "status_category") WHERE "deleted_at" IS NULL;
 
+-- 0474: the temporal role — which date property says when a profile's records
+-- happen (at | start | end | due), one per role per profile; and the safe
+-- date cast the window read and the index backfill use.
+ALTER TABLE "profile_properties" ADD COLUMN IF NOT EXISTS "temporal_role" text;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_properties_temporal_role_check') THEN
+    ALTER TABLE "profile_properties" ADD CONSTRAINT "profile_properties_temporal_role_check"
+      CHECK ("temporal_role" IS NULL OR "temporal_role" IN ('at','start','end','due'));
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS "profile_properties_one_temporal_role_uniq"
+  ON "profile_properties" ("profile_id", "temporal_role")
+  WHERE "temporal_role" IS NOT NULL;
+CREATE OR REPLACE FUNCTION synap_try_timestamptz(v text) RETURNS timestamptz
+  LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF v IS NULL OR v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN
+    RETURN NULL;
+  END IF;
+  RETURN v::timestamptz;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END $$;
+
 -- 0323: (profile_id, status) for the board / lifecycle.list value groups, and
 -- the worker reads' focus_sessions(metadata->>'automationId') expression index.
 CREATE INDEX IF NOT EXISTS "entities_profile_status_idx"

@@ -14,6 +14,24 @@ import {
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 
+/**
+ * A stored date value as the index holds it, or null when it is not a date.
+ * Properties arrive from JSON, so a date is a STRING: handing it to the
+ * `timestamp` column as-is threw in drizzle's `toISOString()` and every date
+ * index write was dropped by the caller's catch. The same acceptance as the
+ * SQL backfill's `synap_try_timestamptz` (0474): a leading `YYYY-MM-DD`, or a
+ * `Date`.
+ */
+export function toIndexDate(value: unknown): Date | null {
+  if (value instanceof Date)
+    return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(value)) {
+    return null;
+  }
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export class EntityPropertyIndexRepository {
   constructor(private db: PostgresJsDatabase<typeof schema>) {}
 
@@ -50,7 +68,7 @@ export class EntityPropertyIndexRepository {
         indexData.valueBool = value as boolean;
         break;
       case "date":
-        indexData.valueTs = value as Date;
+        indexData.valueTs = toIndexDate(value);
         break;
       case "entity_id":
         // Store as both text and UUID for flexibility

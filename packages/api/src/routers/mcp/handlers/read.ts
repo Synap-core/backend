@@ -341,6 +341,53 @@ export const readHandlers = {
   synap_get_entities: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
+    // THE TIME WINDOW (decision 34706bfd): every record dated in [from, to)
+    // across kinds, through the one window door (`entities.window`).
+    if (args.window) {
+      if (args.profileSlug || args.type || args.facetSlug || args.filters) {
+        return ok({
+          error:
+            "window reads every kind at once: drop profileSlug, facetSlug and filters (or list one kind without window).",
+        });
+      }
+      if (!args.workspaceId && !args.projectId) {
+        return ok({
+          error:
+            "window needs a scope: workspaceId (a space), projectId (a project), or both.",
+        });
+      }
+      const from = new Date(args.window.from);
+      const to = new Date(args.window.to);
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+        return ok({
+          error: "window.from and window.to must be ISO-8601 dates.",
+        });
+      }
+      const result = await caller.entities.windowEntities({
+        userId,
+        ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}),
+        ...(args.projectId ? { projectId: args.projectId } : {}),
+        from,
+        to,
+        ...(args.window.statusCategory?.length
+          ? { statusCategory: args.window.statusCategory }
+          : {}),
+        limit: pageLimit(args.limit, 200, 1000),
+        ...(args.detail === "full" ? { detail: "full" as const } : {}),
+      });
+      return ok({
+        ...result,
+        count: result.items.length,
+        ...(result.items.length === 0
+          ? {
+              note:
+                result.temporalFields === 0
+                  ? "No kind in this scope declares when its records happen (a temporal role), so nothing can be dated: this is not proof nothing is planned."
+                  : `Nothing dated in this window across ${result.temporalFields} dated field(s).`,
+            }
+          : {}),
+      });
+    }
     const profileSlug = args.profileSlug || args.type;
     const limit = pageLimit(args.limit, 50, ENTITIES_PAGE_MAX);
     const offset = pageOffset(args.offset);
