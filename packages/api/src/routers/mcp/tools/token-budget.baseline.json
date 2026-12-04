@@ -34,7 +34,7 @@
     "synap_define_role": 2252,
     "synap_delete_entity": 1412,
     "synap_detach_facet": 1416,
-    "synap_diagnose": 4115,
+    "synap_diagnose": 4220,
     "synap_enable_worker": 2650,
     "synap_evaluate_session": 1152,
     "synap_export_project_pack": 407,
