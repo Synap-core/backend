@@ -36,6 +36,21 @@ export interface FrameLinkEnv {
    * it out through a link). The console's own confirmation, never the page's.
    */
   confirmExternal: (link: FrameExternalLink) => void;
+  /**
+   * Open the object beside the page instead (the beside panel,
+   * `app/_lib/beside`): true when it did, false when it does not open
+   * beside (switched off, a narrow window, a kind that opens as a page).
+   * Absent outside a beside host: the page opens, as before.
+   */
+  beside?: (kind: string, id: string) => boolean;
+}
+
+/** An open the console answered by showing the object beside the page. */
+export interface FrameOpenBeside {
+  action: "beside";
+  kind: string;
+  id: string;
+  href: string;
 }
 
 /**
@@ -65,16 +80,18 @@ export function handleFrameLink(
 
 /**
  * The "open this" intent (`window.synap.open(kind, id)`, `parseFrameOpen`):
- * the object's console page (`objectPage`, the one door content links use),
- * in the reader's own tab. Like a console link, it never opens while the
- * browser says the reader did not act. Null when it is not an open message
- * from THIS frame, or when the console has no page for it.
+ * beside the page when the host can (`env.beside`), else the object's
+ * console page (`objectPage`, the one door content links use) in the
+ * reader's own tab. The page names WHAT, the console decides WHERE. Like a
+ * console link, it never opens while the browser says the reader did not
+ * act. Null when it is not an open message from THIS frame, or when the
+ * console has no page for it.
  */
 export function handleFrameOpen(
   event: { source: unknown; data: unknown },
   frameWindow: unknown,
   env: FrameLinkEnv
-): FrameLinkAction | null {
+): FrameLinkAction | FrameOpenBeside | null {
   if (!frameWindow || event.source !== frameWindow) return null;
   const open = parseFrameOpen(event.data);
   if (!open) return null;
@@ -82,6 +99,10 @@ export function handleFrameOpen(
   if (!href) return null;
   if (env.activated() === false) {
     return { action: "ignore", reason: "not-activated" };
+  }
+  const { objectKind, objectId } = open.surface;
+  if (env.beside?.(objectKind, objectId)) {
+    return { action: "beside", kind: objectKind, id: objectId, href };
   }
   env.here(href);
   return { action: "here", href };

@@ -1,0 +1,168 @@
+"use client";
+
+/**
+ * The beside panel's own drawing: its head (what it holds, Open as a page,
+ * More, Close), its keys (`beside-keys.ts`) and the slot its body goes in.
+ * Kept apart from the kinds' views (`beside-panel.tsx` mounts them), so the
+ * head can be drawn and checked on its own.
+ */
+
+import {
+  useEffect,
+  useId,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import Link from "next/link";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+} from "@heroui/react";
+import { Maximize2, MoreHorizontal, X } from "lucide-react";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
+import { objectPage } from "../object/content/markdown-model";
+import type { BesideTarget } from "./beside-model";
+import { besideKeyAction, isTextEntry } from "./beside-keys";
+import { CATALOGS } from "./copy";
+
+/** Where the panel sits: in the console's row, or beside an `/open` page. */
+export type BesidePlacement = "shell" | "page";
+
+const PLACEMENT_CLASS: Record<BesidePlacement, string> = {
+  // A column of the console's row, scrolling on its own like `<main>`.
+  shell: "min-h-0 overflow-y-auto",
+  // Beside a receiver page: it stays in view while the page scrolls.
+  page: "sticky top-0 h-dvh self-start overflow-y-auto",
+};
+
+export interface BesidePanelProps {
+  target: BesideTarget;
+  placement: BesidePlacement;
+  /** The off switch: whether objects open beside for this person. */
+  on: boolean;
+  /** True once after the person opened it: focus moves to its heading. */
+  takeFocus?: () => boolean;
+  onClose: () => void;
+  onOpenPage: () => void;
+  onCopyLink: () => void;
+  onToggle: () => void;
+  children: ReactNode;
+}
+
+/** The panel itself: its head, its keys and its body. */
+export function BesidePanel({
+  target,
+  placement,
+  on,
+  takeFocus,
+  onClose,
+  onOpenPage,
+  onCopyLink,
+  onToggle,
+  children,
+}: BesidePanelProps) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const noun = resolveObjectNoun(target.kind, locale);
+  const page = objectPage(target.kind, target.id) ?? "/";
+
+  // Opened (or replaced) by the person: their focus follows the object.
+  // Opened by the address alone (a reload, a copied link): focus stays.
+  useEffect(() => {
+    if (takeFocus?.()) heading.current?.focus({ preventScroll: true });
+  }, [target.kind, target.id, takeFocus]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const action = besideKeyAction({
+      key: event.key,
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      shiftKey: event.shiftKey,
+      defaultPrevented: event.defaultPrevented,
+      isComposing: event.nativeEvent.isComposing,
+      inTextEntry: isTextEntry(event.target),
+      macLike: /Mac|iPhone|iPad/.test(navigator.platform),
+    });
+    if (!action) return;
+    event.preventDefault();
+    if (action === "close") onClose();
+    else onOpenPage();
+  };
+
+  return (
+    <aside
+      aria-labelledby={headingId}
+      onKeyDown={onKeyDown}
+      data-beside-kind={target.kind}
+      className={[
+        "beside-panel flex w-[370px] shrink-0 flex-col border-l border-foreground/[0.06]",
+        PLACEMENT_CLASS[placement],
+      ].join(" ")}
+    >
+      <div className="flex items-center gap-1 border-b border-foreground/[0.06] px-4 py-2">
+        <h2
+          id={headingId}
+          ref={heading}
+          tabIndex={-1}
+          className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        >
+          {noun}
+        </h2>
+        <Button
+          as={Link}
+          href={page}
+          isIconOnly
+          size="sm"
+          variant="light"
+          radius="full"
+          aria-label={t("panel.openPage")}
+          title={t("panel.openPage")}
+        >
+          <Maximize2 aria-hidden className="h-4 w-4" />
+        </Button>
+        <Dropdown placement="bottom-end">
+          <DropdownTrigger>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={t("panel.more")}
+              title={t("panel.more")}
+            >
+              <MoreHorizontal aria-hidden className="h-4 w-4" />
+            </Button>
+          </DropdownTrigger>
+          <DropdownMenu aria-label={t("panel.more")}>
+            <DropdownItem key="copy-link" onPress={onCopyLink}>
+              {t("panel.copyLink")}
+            </DropdownItem>
+            <DropdownItem key="switch" onPress={onToggle}>
+              {t(on ? "panel.switch.off" : "panel.switch.on")}
+            </DropdownItem>
+          </DropdownMenu>
+        </Dropdown>
+        <Button
+          isIconOnly
+          size="sm"
+          variant="light"
+          radius="full"
+          aria-label={t("panel.close")}
+          title={t("panel.close")}
+          onPress={onClose}
+        >
+          <X aria-hidden className="h-4 w-4" />
+        </Button>
+      </div>
+      <div className="flex flex-col px-4 py-5">{children}</div>
+    </aside>
+  );
+}

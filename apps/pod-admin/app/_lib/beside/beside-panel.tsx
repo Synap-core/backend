@@ -1,0 +1,133 @@
+"use client";
+
+/**
+ * The beside panel (decision f742f9cc, slice one c3e3e60b): one object
+ * open next to the page, without leaving it. Its body is the kind's own
+ * object view in `BESIDE_FRAME` (never a second drawing of the object);
+ * its head is the panel's own: what it holds, Open as a page, Close (Esc),
+ * and More (Copy link, and the off switch: "Always open in this tab").
+ *
+ * Shown when the address names an object (`?beside=`) and the window is
+ * wide enough for a page and a panel (1024 px). A narrower window shows the
+ * page alone; a phone sheet is later work. Its width is fixed in slice one.
+ */
+
+import { Suspense, useCallback, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { addToast } from "@heroui/react";
+import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
+import { EntityView } from "../../open/_views/entity-view";
+import { SessionBody } from "../object/views/session-body";
+import { GoalObject } from "../object/views/goal-object";
+import { ProcessObject } from "../object/views/process-object";
+import { objectPage } from "../object/content/markdown-model";
+import {
+  BESIDE_PARAM,
+  parseBesideParam,
+  type BesideTarget,
+} from "./beside-model";
+import { BESIDE_FRAME, BesideRetryContext } from "./beside-frame";
+import { useBeside } from "./beside-host";
+import { CATALOGS } from "./copy";
+import { BesidePanel, type BesidePlacement } from "./beside-panel-view";
+
+export type { BesidePlacement } from "./beside-panel-view";
+
+/**
+ * The panel's slot. `useSearchParams` sits under Suspense (Next renders the
+ * page without it until the address is known): nothing shows until then.
+ */
+export function BesideSlot({ placement }: { placement: BesidePlacement }) {
+  return (
+    <Suspense fallback={null}>
+      <BesideFromAddress placement={placement} />
+    </Suspense>
+  );
+}
+
+function BesideFromAddress({ placement }: { placement: BesidePlacement }) {
+  const door = useBeside();
+  const params = useSearchParams();
+  const wide = useMediaQuery(LG_UP);
+  const target = parseBesideParam(params?.get(BESIDE_PARAM));
+  if (!door || !target || !wide) return null;
+  return <LiveBesidePanel target={target} placement={placement} />;
+}
+
+function LiveBesidePanel({
+  target,
+  placement,
+}: {
+  target: BesideTarget;
+  placement: BesidePlacement;
+}) {
+  const door = useBeside()!;
+  const router = useRouter();
+  const t = useT(CATALOGS);
+  // Try again mounts the body anew: its reads, which failed, run again.
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const page = objectPage(target.kind, target.id) ?? "/";
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      addToast({ title: t("panel.linkCopied"), color: "default" });
+    } catch {
+      // A refused clipboard write never says "Copied".
+      addToast({ title: t("panel.copyFailed"), color: "danger" });
+    }
+  };
+
+  const toggle = () => {
+    const next = !door.on;
+    door.setOn(next);
+    addToast({
+      title: t(next ? "panel.switch.onDone" : "panel.switch.offDone"),
+      color: "default",
+    });
+  };
+
+  return (
+    <BesidePanel
+      target={target}
+      placement={placement}
+      on={door.on}
+      takeFocus={door.consumeFocus}
+      onClose={door.close}
+      onOpenPage={() => router.push(page)}
+      onCopyLink={() => void copyLink()}
+      onToggle={toggle}
+    >
+      <BesideRetryContext.Provider value={retry}>
+        <BesideBody
+          key={`${target.kind}:${target.id}:${attempt}`}
+          target={target}
+        />
+      </BesideRetryContext.Provider>
+    </BesidePanel>
+  );
+}
+
+/** The kind's own object view, in the panel's frame. */
+function BesideBody({ target }: { target: BesideTarget }) {
+  const role = useConsoleRole();
+  switch (target.kind) {
+    case "entity":
+      return <EntityView id={target.id} frame={BESIDE_FRAME} />;
+    case "session":
+      return <SessionBody id={target.id} frame={BESIDE_FRAME} />;
+    case "track":
+      return <GoalObject id={target.id} frame={BESIDE_FRAME} />;
+    case "playbook":
+      return (
+        <ProcessObject
+          id={target.id}
+          frame={BESIDE_FRAME}
+          viewerIsPodAdmin={role === "admin"}
+        />
+      );
+  }
+}
