@@ -88,8 +88,7 @@ export function readPick(key: string): StoredPick | null {
 /** Set (or with null, clear) the pick for `key`, and tell every reader. */
 export function writePick(key: string, value: StoredPick | null): void {
   loaded.add(key);
-  if (value) memory.set(key, value);
-  else memory.delete(key);
+  if (value) memory.set(key, value); // NEGCTL: a clear is ignored
   try {
     const s = storage();
     if (value) s?.setItem(STORAGE_PREFIX + key, JSON.stringify(value));

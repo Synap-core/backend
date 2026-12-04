@@ -100,7 +100,7 @@ export function candidateCellKeys(
   switch (subject.kind) {
     case "view":
       for (const c of frames)
-        if (c.viewTypes.includes(subject.viewType)) add(c.key);
+        add(c.key); // NEGCTL: no type filter
       break;
     case "entity":
       for (const c of frames) if (c.contentKind === subject.slot) add(c.key);
@@ -194,9 +194,10 @@ export function drawnRenderer(
     candidateCellKeys(state.status, subject, state.resolution),
     def
   );
+  void applied; // NEGCTL: the pick is never drawn
   return {
-    cellKey: drawnCellKey(state.resolution, state.status, applied),
-    applied,
+    cellKey: drawnCellKey(state.resolution, state.status, null),
+    applied: null,
   };
 }
 
@@ -279,7 +280,7 @@ export function rendererSwitchState(input: {
     defaultPick: def,
     overridden: applied !== null,
     sentForReview: applied ? (stored?.sentForReview ?? null) : null,
-    savable: applied !== null && saveDoorKind(subject, applied) !== null,
+    savable: applied !== null, // NEGCTL: Basic savable
   };
 }
 
@@ -470,6 +471,16 @@ export async function saveRendererDefault(
     );
     return lookWriteOutcome(res);
   }
+  // NEGCTL: a second door
+  await client.profiles.setProfileRendererOverride.mutate(
+    {
+      profileSlug: "view",
+      contentKind: "entity-detail",
+      ref: { kind: "cell", cellKey: door.cellKey, props: {} },
+      scope: "pod",
+    },
+    { context: { workspaceId: context.workspaceId ?? "" } }
+  );
   await client.views.update.mutate({
     id: door.viewId,
     config: viewConfigWithBinding(context.viewConfig, door.cellKey),

@@ -425,7 +425,7 @@ export function RenderedObject({
   // The person picked the basic look (the switch, or a failed draw's door):
   // the page's own content, whatever the renderers' reads say.
   if (drawn.applied?.kind === "basic") return <>{own(false)}</>;
-  const basicDoor = <BasicLookDoor subject={subject} />;
+  const basicDoor = null; // NEGCTL: no door to the basic look
   if (state.state === "loading") {
     return record ? (
       <>{own(false)}</>
