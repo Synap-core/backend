@@ -93,8 +93,9 @@ describe("writeSnapshots + readLatestReadings", () => {
   });
 
   it("a reading written without `exact` reads back exact; unset fields stay unset", async () => {
-    const { exact: _e, ...minimal } = reading();
-    await writeSnapshots([minimal as MetricReading], database);
+    const minimal: MetricReading = reading();
+    delete minimal.exact;
+    await writeSnapshots([minimal], database);
     const back = (await readLatestReadings(["work.stuck"], NOW, database)).get(
       "work.stuck"
     )!;
