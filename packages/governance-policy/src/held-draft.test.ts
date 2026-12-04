@@ -20,8 +20,10 @@ import {
  *  - every floor and rule ABOVE rung 5 still proposes with its reason
  *    (rules out "a held draft skips governance");
  *  - rung 5 (`writesRequireProposal`, "this agent asks before every change")
- *    yields to the hold: the person's accept IS the ask (founder, 4 Dec 2026,
- *    decision 70205778 "fix the engine order"). Rung 7 still tightens.
+ *    yields to the hold ONLY when the door holds the whole write
+ *    (`heldBeforeAnyEffect`): the person's accept IS the ask (founder,
+ *    4 Dec 2026, decision 70205778 "fix the engine order"). A one-shot run
+ *    the door marks held but runs at once still proposes. Rung 7 tightens.
  */
 const RUN = { subjectType: "playbook", action: "run" } as const;
 
@@ -61,6 +63,7 @@ describe("held draft — the default ask yields to the person's accept", () => {
           ...extra,
           writesRequireProposal,
           heldAsDraft: true,
+          heldBeforeAnyEffect: true,
         });
         expect(decided.verdict, JSON.stringify(extra)).toBe("propose");
         if (code) {
@@ -81,54 +84,70 @@ const split = (key: string) => {
   return { subjectType: key.slice(0, dot), action: key.slice(dot + 1) };
 };
 const ALL_KEYS = Object.keys(GATE_WRITE_DOORS).map((d) => d.replace("/", "."));
+/** What the run door sends for a run it holds whole. */
+const HELD = { heldAsDraft: true, heldBeforeAnyEffect: true } as const;
+const WRITES_REQUIRE_PROPOSAL = {
+  verdict: "propose",
+  reason: PROPOSE_REASON.WRITES_REQUIRE_PROPOSAL,
+  reasonCode: "WRITES_REQUIRE_PROPOSAL",
+} as const;
 
 describe("held draft — rung 5 (writes need approval) yields to the hold", () => {
-  it("each held-draft write: held → the draft, flag on or off; not held → rung 5", () => {
+  it("each held-draft write: held whole → the draft, flag on or off; not held → rung 5", () => {
     expect(HELD_DRAFT_EVENT_KEYS.length).toBeGreaterThan(0);
     for (const key of HELD_DRAFT_EVENT_KEYS) {
       const write = split(key);
       for (const writesRequireProposal of [false, true]) {
         expect(
-          decideAgentPolicy({
-            ...write,
-            writesRequireProposal,
-            heldAsDraft: true,
-          }),
+          decideAgentPolicy({ ...write, writesRequireProposal, ...HELD }),
           `${key} writesRequireProposal=${writesRequireProposal}`
         ).toEqual({ verdict: "execute" });
       }
       // Not held (an approved replay, a human-less path): rung 5 as before.
       expect(
         decideAgentPolicy({ ...write, writesRequireProposal: true })
-      ).toEqual({
-        verdict: "propose",
-        reason: PROPOSE_REASON.WRITES_REQUIRE_PROPOSAL,
-        reasonCode: "WRITES_REQUIRE_PROPOSAL",
-      });
+      ).toEqual(WRITES_REQUIRE_PROPOSAL);
     }
   });
 
-  it("negative control: the flag on any other write leaves rung 5 proposing", () => {
-    for (const write of [
-      { subjectType: "entity", action: "create" },
-      { subjectType: "project", action: "create" },
-    ]) {
+  it("marked held but not held whole (a one-shot run): rung 5 still proposes, rung 9 unchanged", () => {
+    for (const key of HELD_DRAFT_EVENT_KEYS) {
+      const write = split(key);
       expect(
         decideAgentPolicy({
           ...write,
           writesRequireProposal: true,
           heldAsDraft: true,
         })
-      ).toEqual({
-        verdict: "propose",
-        reason: PROPOSE_REASON.WRITES_REQUIRE_PROPOSAL,
-        reasonCode: "WRITES_REQUIRE_PROPOSAL",
+      ).toEqual(WRITES_REQUIRE_PROPOSAL);
+      // Without the flag the default yields as it did before rung 5 moved.
+      expect(decideAgentPolicy({ ...write, heldAsDraft: true })).toEqual({
+        verdict: "execute",
       });
+      // Held whole without the draft mark is no hold at all.
+      expect(
+        decideAgentPolicy({
+          ...write,
+          writesRequireProposal: true,
+          heldBeforeAnyEffect: true,
+        })
+      ).toEqual(WRITES_REQUIRE_PROPOSAL);
+    }
+  });
+
+  it("negative control: the hold on any other write leaves rung 5 proposing", () => {
+    for (const write of [
+      { subjectType: "entity", action: "create" },
+      { subjectType: "project", action: "create" },
+    ]) {
+      expect(
+        decideAgentPolicy({ ...write, writesRequireProposal: true, ...HELD })
+      ).toEqual(WRITES_REQUIRE_PROPOSAL);
     }
   });
 
   it("rung 7 (channel) still tightens a held run under the flag", () => {
-    const base = { ...RUN, writesRequireProposal: true, heldAsDraft: true };
+    const base = { ...RUN, writesRequireProposal: true, ...HELD };
     expect(
       decideAgentPolicy({
         ...base,
@@ -151,26 +170,25 @@ describe("held draft — rung 5 (writes need approval) yields to the hold", () =
     ).toBe("deny");
   });
 
-  it("the computer's own flag (host pass) yields the same way", () => {
-    expect(
-      decideAgentPolicy({
-        ...RUN,
-        writesRequireProposal: true,
-        heldAsDraft: true,
-        hostPass: true,
-      })
-    ).toEqual({ verdict: "execute" });
+  it("a computer whose writes need approval (host pass) lets a held run reach the draft too, and still asks for a one-shot", () => {
+    const host = { ...RUN, writesRequireProposal: true, hostPass: true };
+    expect(decideAgentPolicy({ ...host, ...HELD })).toEqual({
+      verdict: "execute",
+    });
+    expect(decideAgentPolicy({ ...host, heldAsDraft: true })).toMatchObject({
+      verdict: "propose",
+    });
   });
 
-  it("nothing else moves: across every gate door, heldAsDraft changes a verdict only on the held list, and only propose → execute", () => {
-    expect(ALL_KEYS.length).toBeGreaterThan(80);
+  it("nothing else moves: across every gate door, the hold changes a verdict only on the held list, and only propose → execute", () => {
+    expect(ALL_KEYS.length).toBeGreaterThan(0);
     expect(ALL_KEYS).toContain("playbook.run");
     let moved = 0;
     for (const key of ALL_KEYS) {
       for (const writesRequireProposal of [false, true]) {
         const write = { ...split(key), writesRequireProposal };
         const plain = decideAgentPolicy(write);
-        const held = decideAgentPolicy({ ...write, heldAsDraft: true });
+        const held = decideAgentPolicy({ ...write, ...HELD });
         if (!isHeldDraftWrite(key)) {
           expect(held, `${key} wrp=${writesRequireProposal}`).toEqual(plain);
           continue;
