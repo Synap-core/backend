@@ -44,19 +44,30 @@
  *                                    or activating one (D1/D2). Same guarantees
  *                                    as 2.08; the `@agent-builds-structure`
  *                                    switch yields its create / activate half.
+ *   2.09 (page) agentHtmlPage     → always propose; an agent's executable HTML
+ *                                    page through any door. No switch yields it.
+ *   2.075 HUMAN-ONLY LIFECYCLE    → always propose; a move into a person-only
+ *                                    status (a deal "won").
+ *   2.076 SESSION BIRTH REOPENS   → always propose; a session started on a
+ *                                    thing already done or lost.
+ *   2.1 forcePropose              → always propose; a scope/identity-bearing
+ *                                    write (and an own-organise claim the write
+ *                                    cannot carry), plus 2.1 (criteria) an agent
+ *                                    changing its own acceptance criteria and
+ *                                    2.1 (duplicate) a possible twin.
  *   2.5 DESTRUCTIVE_ACTIONS hard floor → always propose (delete/archive/purge/
  *                                    merge), regardless of ANY override rung
- *                                    below (ownership, explicit autoApproveFor,
- *                                     DEFAULT_AUTO_APPROVE, capability
- *                                     governance). EXCEPTION: caller opts in
- *                                     via `allowDestructiveAutoApprove` (the
- *                                     future "Crazy" mode) — see below.
+ *                                    below (ownership, rules, DEFAULT_AUTO_APPROVE,
+ *                                     capability governance). EXCEPTION: caller
+ *                                     opts in via `allowDestructiveAutoApprove`
+ *                                     (the future "Crazy" mode; no production
+ *                                     caller sets it today) — see below.
  *   2.55 UNTRUSTED ORIGIN         → propose (tighten-only): a write whose acting
  *                                    channel origin is not owner-trusted
  *                                    (EXTERNAL / bridge / `source`-produced) is
  *                                    downgraded execute→propose. Sits BELOW the
  *                                    three floors (2/2.1/2.5) and ABOVE every
- *                                    auto path (2.6/2.7/2.8/3/4/8). Never denies.
+ *                                    auto path (2.6/2.7/2.8/3/8). Never denies.
  *   2.56 DAILY WRITE CEILING      → propose (tighten-only): the acting agent has
  *                                    reached its resolved per-UTC-day
  *                                    auto-execute write limit (governance_ceilings
@@ -80,17 +91,28 @@
  *                                    rule on a move INTO done/lost applies
  *                                    only if it names the write; else 2.85
  *   2.85 lifecycle move into done/lost → propose (2.86 other moves → execute)
+ *   2.87 ORGANISE DEFAULT          → propose (an own-organise write the class
+ *                                    row did not widen, with its door's reason)
  *   2.88 NAMED_RULE_ONLY_EVENT_KEYS → propose (a capability run or a session's
  *                                    tool grant that no rule NAMING it widened
  *                                    at 2.8; ownership and the auto-approve
- *                                    lists below never execute one)
+ *                                    list below never execute one)
  *   3. isAgentOwnedWorkspace      → execute (non-destructive) / propose (destructive)
- *   4. explicit autoApproveFor    → execute (overrides writesRequireProposal)
  *   5. writesRequireProposal      → propose on non-pure-read writes
- *   6. agent-owned mode + destructive → propose
- *   7. per-channel capability gate → block / propose / (act → fall through)
+ *   7. per-channel capability gate → block / propose / (act → fall through).
+ *                                    No door passes `channelCapabilities` today
+ *                                    (permission-check / capability-gate), so
+ *                                    this rung and 2.7's channel tightening do
+ *                                    not fire in production.
  *   8. DEFAULT_AUTO_APPROVE       → execute
- *   9. default                    → propose
+ *   9. default                    → propose (or execute for the person's held
+ *                                    draft, `heldAsDraft`)
+ *
+ * The host pass (`hostPass`) runs the same ladder for the agent's computer and
+ * renames an own-setting proposal `HOST_ASKS_FIRST`. Rungs 4 (a caller-supplied
+ * `autoApproveFor` list) and 6 (`governanceMode: "agent-owned"` + destructive)
+ * were removed: no caller supplied the list since the rules store (2.8)
+ * replaced it, and 2.5 already proposes every destructive action.
  */
 
 // ---------------------------------------------------------------------------
@@ -101,9 +123,9 @@ import { GOVERNANCE_POLICY_SENTENCES } from "@synap-core/types/proposals";
 import { GRANT_ACTIONS, patternMatches } from "./grants.js";
 
 /**
- * Default whitelist: agent actions that bypass proposal review.
- * Workspaces override via `settings.aiGovernance.autoApproveFor`.
- * When `governanceMode === "agent-owned"`, destructive actions always propose.
+ * Default whitelist: agent actions that bypass proposal review (rung 8).
+ * A workspace or an agent widens or tightens it only through `governance_rules`
+ * rows (rung 2.8); destructive actions always propose (rung 2.5).
  * Format: "<subjectType>.<action>" or "<subjectType>.*" glob.
  */
 export const DEFAULT_AUTO_APPROVE: readonly string[] = [
@@ -144,13 +166,14 @@ export const DEFAULT_AUTO_APPROVE: readonly string[] = [
   //     to one click under `proposals.batchApprove`: both approve doors share
   //     `dispatchProposalApproval` (execution-registry.ts), so every registered
   //     executor — `property_def/create` included — batch-approves.
-  //   • Package/template apply does NOT go through this gate at all: the
-  //     definition engine (workspaces/definition-engine.ts:2032) and the
-  //     materializer (jobs/materializer.ts:603) call `ProfileRepository.create`
-  //     DIRECTLY, ungoverned. So an install that mints 20 profiles files ZERO
-  //     proposals — the flood path people fear is structurally absent here.
-  //     (That bypass is a SEPARATE pre-existing governance gap, untouched by
-  //     this change.)
+  //   • A package/template apply is gated ONCE, as a whole: it is filed as one
+  //     workspace write (`proposeTemplateApply` → `checkPermissionOrPropose`,
+  //     `workspace.create` / `workspace.update`, services/template-apply/
+  //     propose.ts). Once that write is allowed or approved, the definition
+  //     engine (routers/workspaces/definition-engine.ts) and the materializer
+  //     (jobs/materializer.ts) call `ProfileRepository.create` directly, so an
+  //     install that mints 20 profiles files ONE proposal, never one per
+  //     profile.
   //   • Executors already exist for every removed create key —
   //     `profile/create`, `property_def/create` — so approval materializes
   //     through the same helper as the direct-apply branch.
@@ -255,7 +278,7 @@ export {
  * action for a grant. Applied where every caller resolves a rule
  * (`resolveGovernanceRule`, @synap/database), and again in the engine: 2.8
  * skips a broad `auto` handed in for these keys, and 2.88 proposes them above
- * ownership (3) and the auto-approve lists (4, 8). A `propose` rule still
+ * ownership (3) and the default auto-approve list (8). A `propose` rule still
  * tightens.
  */
 export const NAMED_RULE_ONLY_EVENT_KEYS = [
@@ -559,7 +582,7 @@ export const ADMIN_ACTIONS_LIVE: readonly GateEventKey[] = [
   // that user's read floor across every workspace the project exposes
   // (`exposureMemberWhere`). LATENT FLOOR GAP, not a live leak — the action
   // already defaults to `propose` at rung 9 today; the defect is that without
-  // this floor a rung-2.8 governance rule or a rung-4 `autoApproveFor` entry
+  // this floor a rung-2.8 governance rule or the rung-8 default list
   // could widen it to auto-execute, which this file's own invariant forbids
   // for a scope change. No `.remove` / `.updateRole` gate exists (the
   // repository methods have zero gate call sites) — those spellings are in
@@ -578,7 +601,7 @@ export const ADMIN_ACTIONS_LIVE: readonly GateEventKey[] = [
   // `POST /shares`, and the `relations.exposeToAnchor` alias. A share exposes a
   // record to a project's guests or mints a LINK that redeems into a guest
   // membership — the same SCOPE CHANGE as `projectMember.create`. Floored HERE
-  // (rung 2, above rules 2.8 / autoApproveFor 4 / DEFAULT_AUTO_APPROVE 8) so an
+  // (rung 2, above rules 2.8 / DEFAULT_AUTO_APPROVE 8) so an
   // agent's share is ALWAYS a proposal: no `governance_rules` row (`*`,
   // `relation.*`, `entity.*`, `share.create` itself) can widen it. A human owner
   // never reaches this engine, so the owner share stays direct.
@@ -595,7 +618,7 @@ export const ADMIN_ACTIONS_LIVE: readonly GateEventKey[] = [
   // pod-wide data egress, not an ordinary content write: it can redirect every
   // future prompt (and whatever pod context the agents inject) to an arbitrary
   // host. Placing it here puts it BELOW the rung-2 ADMIN floor, so no rung-2.8
-  // governance rule and no rung-4 `autoApproveFor` entry can widen it to
+  // governance rule and no rung-8 default entry can widen it to
   // auto-execute for an agent — approval stays human, by construction.
   "aiProvider.create",
   "aiProvider.update",
@@ -687,7 +710,7 @@ export const ADMIN_ACTIONS_RESERVED: readonly string[] = [
   // (`market_publish`) is governed by the CP, not here: the CP is where an
   // official-vendor publish off the catalog door must be refused. This floor
   // becomes LOAD-BEARING the moment a POD-side publish door lands — without it
-  // a rung-2.8 `governance_rules` row or a rung-4 `autoApproveFor` entry could
+  // a rung-2.8 `governance_rules` row or a rung-8 default entry could
   // auto-execute a public, permanent write. That is the same LATENT FLOOR GAP
   // reasoning as `projectMember.create` above.
   //
@@ -884,7 +907,7 @@ type StructureDoor = Extract<
  * review before any door does.
  *
  * Sibling of rung 2.08 with the same guarantees (above rules 2.8, ownership 3,
- * autoApproveFor 4, DEFAULT_AUTO_APPROVE 8; humans never reach the engine). Its
+ * DEFAULT_AUTO_APPROVE 8; humans never reach the engine). Its
  * own `reasonCode` because the review copy differs from "a kind or role".
  *
  * CLASSIFIED, not listed: every gate door on a structure subject must appear
@@ -1525,10 +1548,6 @@ export interface AgentPolicyInput {
   agentCapabilities?: readonly string[] | null;
   /** From the agent's metadata — assistant-template agents propose on writes. */
   writesRequireProposal?: boolean;
-  /** Workspace governanceMode — "agent-owned" forces destructive → propose. */
-  governanceMode?: string | null;
-  /** Workspace override; defaults to DEFAULT_AUTO_APPROVE when undefined. */
-  autoApproveFor?: readonly string[];
   /**
    * True when the acting agent is the owner of the target workspace
    * (workspace.linkedAgentId === agentUserId && workspaceType === "agent").
@@ -1712,8 +1731,8 @@ export interface AgentPolicyInput {
   };
   /**
    * Explicit opt-in that lets a DESTRUCTIVE action (delete/archive/purge/merge)
-   * be resolved to "execute" by a downstream override rung (ownership, explicit
-   * autoApproveFor, DEFAULT_AUTO_APPROVE, capability governance). Absent/false
+   * be resolved to "execute" by a downstream override rung (ownership, a
+   * governance rule, DEFAULT_AUTO_APPROVE, capability governance). Absent/false
    * (the default) → destructive actions ALWAYS propose, mirroring the
    * ADMIN_ACTIONS hard floor. This is the raw escape hatch for a future
    * "Crazy" mode, which is not yet first-class on the agent/workspace record.
@@ -1815,7 +1834,7 @@ export interface AgentPolicyInput {
    * property into its entity's body must not change governance lane, so a
    * `document.update` on such a body is decided on the lane an `entity.update`
    * of that entity takes — see {@link governanceLaneFor}. It re-keys ONLY the
-   * lane rungs (4 explicit autoApproveFor, 8 DEFAULT_AUTO_APPROVE); every floor
+   * lane rungs (2.8 governance_rules, 8 DEFAULT_AUTO_APPROVE); every floor
    * and CBAC keep the real event key, so it can never widen past a floor.
    * Absent/false → no effect.
    */
@@ -1847,7 +1866,7 @@ export const ENTITY_BODY_LANES: Readonly<
 
 /**
  * The (subjectType, action) whose LANE decides this write — the key the
- * governance_rules store (rung 2.8) and the auto-approve lists (rungs 4/8) are
+ * governance_rules store (rung 2.8) and the default auto-approve list (rung 8) are
  * consulted under. Identity unless {@link AgentPolicyInput.bodyOfHumanOwnedEntity}
  * applies. Exported so the I/O half resolves rules on the SAME key the engine
  * uses for its lists — one mapping, never a mirror.
@@ -2007,7 +2026,7 @@ function asHostVerdict(decided: AgentPolicyVerdict): AgentPolicyVerdict {
 function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   const { subjectType, action } = input;
   const eventKey = `${subjectType}.${action}`;
-  // The LANE key (rungs 4 and 8 only). Equal to `eventKey` unless the subject
+  // The LANE key (rung 8 only). Equal to `eventKey` unless the subject
   // is a human-owned entity's body; floors and CBAC always read `eventKey`.
   const lane = governanceLaneFor(
     subjectType,
@@ -2065,7 +2084,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
 
   // 2.05 HUMAN GATES → always propose, and no rung below can ever widen them.
   // Placed immediately under ADMIN (rung 2) and ABOVE the governance_rules store
-  // (rung 2.8), ownership (3), explicit autoApproveFor (4) and DEFAULT_AUTO_APPROVE
+  // (rung 2.8), ownership (3) and DEFAULT_AUTO_APPROVE
   // (8) — which is the whole point: a `dev.plan_approval` that a trusted-lane rule
   // could flip to "auto" is a plan gate that approves its own plan.
   if (HUMAN_GATE_EVENT_KEYS.includes(eventKey)) {
@@ -2078,8 +2097,8 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
 
   // 2.06 ARBITRARY CODE EXECUTION → always propose. A shell inside the API
   // container is the superset of every other door here, so it is floored ABOVE
-  // the governance_rules store (rung 2.8), ownership (3), autoApproveFor incl.
-  // wildcards (4) and DEFAULT_AUTO_APPROVE (8). Keyed on the EVENT KEY, not the
+  // the governance_rules store (rung 2.8, wildcards included), ownership (3)
+  // and DEFAULT_AUTO_APPROVE (8). Keyed on the EVENT KEY, not the
   // bare verb: flooring `"execute"` at rung 2.5 would also catch
   // `automation.execute` / `capability.execute`, which are ordinary runs.
   if (
@@ -2096,7 +2115,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // linked onto a pod-admin-owned kind is refused at apply to anyone but a pod
   // admin, so "execute" here would only move the refusal from the gate to the
   // apply door (or to an APPROVAL_FAILED). Above the governance_rules store
-  // (2.8), ownership (3), autoApproveFor (4) and DEFAULT_AUTO_APPROVE (8), so no
+  // (2.8), ownership (3) and DEFAULT_AUTO_APPROVE (8), so no
   // rule can widen it; above 2.1 so the proposal carries THIS reason rather
   // than the generic scope/identity one.
   if (input.podAdminSchemaChange === true) {
@@ -2108,7 +2127,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   }
 
   // 2.08 AGENT-DEFINED SCHEMA → always propose; above rules (2.8), ownership (3),
-  // autoApproveFor (4) and DEFAULT_AUTO_APPROVE (8). The pod's switch yields it.
+  // and DEFAULT_AUTO_APPROVE (8). The pod's switch yields it.
   if (
     (AGENT_SCHEMA_DEFINITION_EVENT_KEYS as readonly string[]).includes(
       eventKey
@@ -2154,7 +2173,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   }
 
   // 2.075 HUMAN-ONLY LIFECYCLE OPTION → always propose; above the rules store
-  // (2.8), ownership (3), autoApproveFor (4) and DEFAULT_AUTO_APPROVE (8), so a
+  // (2.8), ownership (3) and DEFAULT_AUTO_APPROVE (8), so a
   // person-only status (a deal "won") is never entered by an agent unreviewed.
   if (input.lifecycleMove?.humanOnly === true) {
     return {
@@ -2228,11 +2247,10 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
 
   // 2.5 DESTRUCTIVE_ACTIONS hard floor — mirrors ADMIN_ACTIONS: a destructive
   // action (delete/archive/purge/merge) can NEVER be resolved to "execute" by
-  // ANY override rung below — ownership (rung 3), explicit autoApproveFor
-  // (rung 4), capability governance (rung 2.7), or DEFAULT_AUTO_APPROVE
-  // (rung 8). Without this floor, an operator whitelisting a broad pattern
-  // like "entity.*" or "*" via autoApproveFor would silently auto-approve
-  // deletes/merges (rung 4 had no destructive check, unlike rungs 3 and 6).
+  // ANY override rung below — a governance rule (rung 2.8), ownership (rung 3),
+  // capability governance (rung 2.7), or DEFAULT_AUTO_APPROVE (rung 8).
+  // Without this floor, an operator rule on a broad pattern like "entity.*"
+  // or "*" would silently auto-approve deletes/merges.
   // EXCEPTION: `allowDestructiveAutoApprove` is the raw opt-in for the future
   // "Crazy" mode. Default (absent/false) → always propose.
   // TODO: wire to a first-class Crazy mode instead of a raw boolean.
@@ -2260,7 +2278,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   //     floor closed (a floor's proposal/deny stands).
   //   • ABOVE every auto path below — 2.6 by-kind (its EXPLICIT-observation
   //     execute), 2.7 per-capability governance, 2.8 governance_rules, 3
-  //     ownership, 4 explicit autoApproveFor, 8 DEFAULT_AUTO_APPROVE — so an
+  //     ownership, 8 DEFAULT_AUTO_APPROVE — so an
   //     untrusted origin's would-be-auto write resolves to `propose` HERE before
   //     any of those can execute it (an untrusted origin therefore beats even a
   //     stored `verdict:"auto"` rule or an "auto" capability grant).
@@ -2286,7 +2304,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // PLACEMENT (same class as 2.55 — proof it never weakens a floor):
   //   • BELOW the three floors (2 ADMIN, 2.1 forcePropose, 2.5 DESTRUCTIVE),
   //     which have already returned above → can NEVER open a door a floor closed.
-  //   • ABOVE every auto path (2.6/2.7/2.8/3/4/8) → a would-be-auto write
+  //   • ABOVE every auto path (2.6/2.7/2.8/3/8) → a would-be-auto write
   //     resolves to `propose` HERE before any of them can execute it.
   // NEVER denies (over-ceiling ≠ blocked — the write is reviewed, no data loss)
   // and NEVER executes. `ceilingVerdict` is resolved LAZILY server-side — only
@@ -2383,7 +2401,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // a matching rule (`resolveGovernanceRule`, @synap/database — has `db`; this
   // engine stays pure). Sits after every floor (2 ADMIN, 2.1 forcePropose, 2.5
   // DESTRUCTIVE, 2.6 by-kind) and after 2.7 (capability governance), but BEFORE
-  // ownership (rung 3) and autoApproveFor (rungs 4/8): a stored rule is a more
+  // ownership (rung 3) and DEFAULT_AUTO_APPROVE (rung 8): a stored rule is a more
   // specific, operator-authored signal than the routing workspace's ownership
   // or blanket whitelist, so it should win over them — but it can never
   // override a floor (all four floors already returned above). A `deny` rule
@@ -2469,7 +2487,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // widen (switched off, or a person's `propose` rule outranked it — that one
   // returned at 2.8) proposes for the SAME reason its door's floor gave it
   // before the class existed: the door's own forced reason, else scope /
-  // identity. Above ownership (3) and the auto-approve lists (4, 8), so
+  // identity. Above ownership (3) and the default auto-approve list (8), so
   // `focus_session.update`'s default allowance never files a session.
   if (organise) {
     const ownReason = FORCED_WRITE_REASON[eventKey];
@@ -2488,7 +2506,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
 
   // 2.88 THE OUTWARD FLOOR (NAMED_RULE_ONLY_EVENT_KEYS). A capability run or a
   // session's tool grant that no rule naming it widened at 2.8 proposes here,
-  // above ownership (3) and the auto-approve lists (4, 8): an agent granting
+  // above ownership (3) and the default auto-approve list (8): an agent granting
   // itself a tool in its own space would write an `auto` grant the capability
   // gate then honours for every send. No reason code, as at rung 9: the same
   // proposal the write gets in any space the agent does not own, so the next
@@ -2511,16 +2529,6 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     return { verdict: "execute" };
   }
 
-  // 4. Explicit workspace autoApproveFor → execute (overrides writesRequireProposal).
-  // Only fires when the workspace has an explicit list (not undefined).
-  // DEFAULT_AUTO_APPROVE fallback is checked after writesRequireProposal (step 8).
-  if (
-    input.autoApproveFor !== undefined &&
-    isAutoApproved(laneKey, input.autoApproveFor)
-  ) {
-    return { verdict: "execute" };
-  }
-
   // 5. writesRequireProposal → propose on non-pure-read writes.
   if (
     input.writesRequireProposal === true &&
@@ -2530,17 +2538,6 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
       verdict: "propose",
       reason: PROPOSE_REASON.WRITES_REQUIRE_PROPOSAL,
       reasonCode: "WRITES_REQUIRE_PROPOSAL",
-    };
-  }
-
-  // 6. agent-owned workspace mode + destructive → propose.
-  // (Distinct from step 3: covers workspaces with governanceMode="agent-owned"
-  // where the acting agent is NOT necessarily the owner.)
-  if (input.governanceMode === "agent-owned" && isDestructiveAction(action)) {
-    return {
-      verdict: "propose",
-      reason: PROPOSE_REASON.AGENT_OWNED_DESTRUCTIVE,
-      reasonCode: "AGENT_OWNED_DESTRUCTIVE",
     };
   }
 
@@ -2563,13 +2560,11 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
         reasonCode: "CHANNEL_PROPOSE",
       };
     }
-    // decision === "act" → fall through to default autoApproveFor.
+    // decision === "act" → fall through to DEFAULT_AUTO_APPROVE.
   }
 
   // 8. DEFAULT_AUTO_APPROVE whitelist → execute.
-  // Uses DEFAULT_AUTO_APPROVE when input.autoApproveFor is undefined.
-  // Explicit list was already checked at step 4.
-  if (isAutoApproved(laneKey, input.autoApproveFor)) {
+  if (isAutoApproved(laneKey)) {
     return { verdict: "execute" };
   }
 
@@ -3509,8 +3504,8 @@ function gatePairFloorRank(
    *     member        relation/create -> propose   <-- written ungoverned
    *
    * Rung 2.8 makes it likelier, not rarer: the widen-lane scanner mints
-   * PER-ACTION rules, and `entity.create` is exactly the one it mints. Rung 4
-   * (`autoApproveFor`) and rung 2.8 both feed the real decision, so a rank that
+   * PER-ACTION rules, and `entity.create` is exactly the one it mints. Rung 2.8
+   * (the rules a workspace's list is mirrored into) feeds the real decision, so a rank that
    * reads only the constant is ranking against a policy nobody is running.
    *
    * Omit it and you get the shipped-default behaviour — correct only when the

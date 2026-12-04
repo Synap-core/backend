@@ -41,7 +41,6 @@ describe("cleanup pack — non-widenable (human gate)", () => {
       action: "cleanup_pack",
       isAgentOwnedWorkspace: true,
       writesRequireProposal: false,
-      autoApproveFor: ["*"],
       governanceRuleVerdict: "auto",
       allowDestructiveAutoApprove: true,
     });

@@ -27,6 +27,13 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 // `packages/database/src/utils/resolve-agent-governance-decision.test.ts`.
 const h = vi.hoisted(() => ({
   queue: [] as unknown[][],
+  // The engine's effective verdicts (`resolveEffectiveAgentVerdicts`) are
+  // pinned against the real dry run in @synap/database
+  // (`effective-agent-verdicts.pglite.test.ts`); here they are a fake that says
+  // `auto` exactly for `auto`'s keys, so these tests see what the view does
+  // WITH the engine's answer, and which keys it asks about.
+  auto: new Set<string>(),
+  resolveEffective: vi.fn(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -75,6 +82,7 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
   >()),
   resolveAgentGovernanceDecision: vi.fn(),
   resolveGovernanceRule: vi.fn(),
+  resolveEffectiveAgentVerdicts: h.resolveEffective,
 }));
 
 vi.mock("@synap/jobs", () => ({ broadcastNotification: vi.fn() }));
@@ -157,7 +165,22 @@ function seed(rules: unknown[], agentUsers: unknown[] = []) {
 
 beforeEach(() => {
   h.queue = [];
+  h.auto = new Set();
+  h.resolveEffective.mockReset();
+  h.resolveEffective.mockImplementation(
+    async (input: { eventKeys: string[]; agentUserId: string | null }) => ({
+      verdicts: new Map(
+        input.eventKeys.map((k) => [k, h.auto.has(k) ? "auto" : "propose"])
+      ),
+      agentUserId: input.agentUserId,
+    })
+  );
 });
+
+/** The keys the view asked the engine about. */
+function judgedKeys(): string[] {
+  return h.resolveEffective.mock.calls[0]![0].eventKeys;
+}
 
 describe("getEffectiveGovernance — agentOverrides", () => {
   it("an agent-principal verdict:'auto' rule appears in agentOverrides[] and NOT in autoApproveFor", async () => {
@@ -175,10 +198,44 @@ describe("getEffectiveGovernance — agentOverrides", () => {
       "profile.create",
     ]);
     expect(res.effective.autoApproveFor).not.toContain("profile.create");
-    // …and the baseline is otherwise untouched: still exactly the code floor.
-    expect([...res.effective.autoApproveFor].sort()).toEqual(
-      [...DEFAULT_AUTO_APPROVE].sort()
+    // The baseline is the every-agent lens: no agent is asked about.
+    expect(h.resolveEffective.mock.calls[0]![0].agentUserId).toBeNull();
+    expect(res.effective.lens.agentUserId).toBeNull();
+  });
+
+  it("autoApproveFor is what the ENGINE executes, never the rule patterns", async () => {
+    // BITE PROOF: list the `auto` rule patterns again (the pre-fix "DEFAULT ∪
+    // auto rules − exact propose" union) and "view.create" shows up here
+    // although the engine said propose for it.
+    seed([ANY_AUTO_VIEW_CREATE]);
+    h.auto = new Set(["entity.create", "search.*"]);
+
+    const res = await getEffectiveGovernance(WS);
+
+    expect(res.effective.autoApproveFor).toEqual(["entity.create", "search.*"]);
+    expect(res.effective.destructiveAlwaysPropose).toBe(true);
+    // The default list's exact keys and globs that cover no gate door
+    // (`search.*`) are judged; a glob covering gate doors (`entity.*`-like)
+    // is judged through the doors it covers.
+    const keys = judgedKeys();
+    for (const k of DEFAULT_AUTO_APPROVE) {
+      if (!k.includes("*")) expect(keys).toContain(k);
+    }
+    expect(keys).toContain("search.*");
+    expect(keys).toContain("entity.delete");
+    expect(keys).not.toContain("@reversible");
+  });
+
+  it("an agent asking reads its own lens", async () => {
+    seed(
+      [AGENT_AUTO_PROFILE_CREATE],
+      [{ id: AGENT, name: "Eve", agentType: "meta" }]
     );
+
+    const res = await getEffectiveGovernance(WS, { agentUserId: AGENT });
+
+    expect(h.resolveEffective.mock.calls[0]![0].agentUserId).toBe(AGENT);
+    expect(res.effective.lens.agentUserId).toBe(AGENT);
   });
 
   it("a principalKind:'any' rule still appears in autoApproveFor, and NOT in agentOverrides", async () => {
@@ -206,8 +263,9 @@ describe("getEffectiveGovernance — agentOverrides", () => {
 
     const res = await getEffectiveGovernance(WS);
 
-    expect(res.effective.autoApproveFor).toContain("view.create");
-    expect(res.effective.autoApproveFor).toContain("cell.create");
+    // Every exact key an any-principal rule names is judged by the engine.
+    expect(judgedKeys()).toContain("view.create");
+    expect(judgedKeys()).toContain("cell.create");
     expect(res.effective.agentOverrides).toEqual([]);
     expect(res.source).toBe("rules");
   });
@@ -218,6 +276,7 @@ describe("getEffectiveGovernance — agentOverrides", () => {
       [{ id: AGENT, name: "Eve", agentType: "meta" }]
     );
 
+    h.auto = new Set(["view.create"]);
     const res = await getEffectiveGovernance(WS);
 
     expect(res.effective.autoApproveFor).toContain("view.create");
@@ -356,15 +415,13 @@ describe("getEffectiveGovernance — agentOverrides", () => {
     expect(res.effective.autoApproveFor).not.toContain("entity.delete");
   });
 
-  it("no rules at all → agentOverrides is empty and the baseline is the code floor", async () => {
+  it("no rules at all → agentOverrides is empty and the source is the default", async () => {
     seed([]);
 
     const res = await getEffectiveGovernance(WS);
 
     expect(res.effective.agentOverrides).toEqual([]);
     expect(res.source).toBe("default");
-    expect([...res.effective.autoApproveFor].sort()).toEqual(
-      [...DEFAULT_AUTO_APPROVE].sort()
-    );
+    expect(res.defaults.autoApproveFor).toEqual(DEFAULT_AUTO_APPROVE);
   });
 });
