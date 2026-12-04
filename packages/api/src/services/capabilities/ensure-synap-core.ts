@@ -1449,6 +1449,24 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "document.generate",
+      kind: "builtin",
+      scope: "pod",
+      description:
+        "Generate a DRAFT estimate's document: render the template it pins (`estimate-template`, a brand-template whose body is the Markdown template and whose `template-config` is the schema) with the estimate's data, and write the result as the estimate's body. The template reads: title, number, version, issued_on, valid_until (YYYY-MM-DD), currency, vat_bp (basis points), lines (rows: label, quantity, unit_price in minor units), client.name, deal.name. Only a draft: any other status is refused, as are a missing or unreadable template, an empty template, a record you cannot read, a body-less estimate and a currency the template is not written for. When the template refuses the data, nothing is written and you get { status: 'not_rendered', missing, invalid, problems }. Otherwise { status: 'rendered', documentId, misses, write }: the body is replaced through the document patch door, so an agent's write is a proposal (write.status 'proposed' is success).",
+      parameters: {
+        type: "object",
+        properties: {
+          entityId: {
+            type: "string",
+            format: "uuid",
+            description: "The estimate.",
+          },
+        },
+        required: ["entityId"],
+      },
+    },
+    {
       name: "governance.recommend_tighten",
       kind: "builtin",
       scope: "pod",
