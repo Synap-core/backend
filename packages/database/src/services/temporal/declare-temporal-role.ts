@@ -120,10 +120,13 @@ export async function declareTemporalRole(
     return db.transaction(async (tx) => {
       const t = tx as unknown as Db;
       await setRole(t, input.profileId, link.propertyDefId, null);
+      const n = await reindexSubtree(t, input.profileId, link.propertyDefId);
+      // NEGCTL: the old drop — every row of the def in the subtree.
+      await t.execute(sql`DELETE FROM entity_property_index epi USING entities e WHERE epi.entity_id = e.id AND epi.property_def_id = ${link.propertyDefId}::uuid`);
       return {
         status: "cleared" as const,
         propertyDefId: link.propertyDefId,
-        indexRows: await reindexSubtree(t, input.profileId, link.propertyDefId),
+        indexRows: n,
       };
     });
   }
