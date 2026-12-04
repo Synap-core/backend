@@ -22,6 +22,7 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../../access/session-counted-spaces.js";
 import {
@@ -2490,6 +2491,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         !criteriaDiffer(existing.criteria, patch.criteria as SessionCriterion[])
       ) {
         delete patch.criteria;
+      }
+      // The same merge re-sends the whole stored deliverables list: an echo of
+      // it writes nothing, and must not make a criteria-only PATCH more.
+      if (
+        patch.expectedOutputs !== undefined &&
+        isDeepStrictEqual(patch.expectedOutputs, existing.expectedOutputs)
+      ) {
+        delete patch.expectedOutputs;
       }
 
       // Step 2a: AUTHORITY FLOOR on the slots, before the membrane: the same

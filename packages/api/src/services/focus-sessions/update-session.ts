@@ -2435,13 +2435,20 @@ async function playbookCriterionKeys(session: {
     meta[UNFOLLOWED_AT_METADATA_KEY] !== undefined ||
     runs.length > 0;
   if (!followed) return new Set();
-  const snapshots = runs
-    .map((r) => r.snapshot)
-    .filter((s): s is Record<string, unknown> => !!s && typeof s === "object");
-  if (snapshots.length === 0) return null;
+  // Every run must prove its criteria: one with no saved definition (a run
+  // from before 0198) leaves its criteria unknown, so nothing is proven.
+  const snapshots = runs.map((r) => r.snapshot);
+  if (
+    snapshots.length === 0 ||
+    snapshots.some((snap) => !snap || typeof snap !== "object")
+  ) {
+    return null;
+  }
   const keys = new Set<string>();
   for (const snap of snapshots) {
-    for (const c of collectPlaybookCriteria(snap)) keys.add(c.key);
+    for (const c of collectPlaybookCriteria(snap as Record<string, unknown>)) {
+      keys.add(c.key);
+    }
   }
   if (session.playbookId) {
     const [live] = await db
@@ -2795,6 +2802,16 @@ export async function updateFocusSession(
     params.workspaceId === (existing.workspaceId ?? null)
   ) {
     params = { ...params, workspaceId: undefined };
+  }
+  // The same for deliverables: the MCP `outcomes` merge re-sends the whole
+  // stored list, so a criteria-only declaration carried an unchanged list,
+  // which made the patch look like more than criteria (a split, a second
+  // receipt, no Undo). An echo of the stored list writes nothing.
+  if (
+    params.expectedOutputs !== undefined &&
+    isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs)
+  ) {
+    params = { ...params, expectedOutputs: undefined };
   }
   // Criteria are a CONTROL: refused whole when malformed, never half-applied,
   // and carried on as the write schema's output (an evidence check's key

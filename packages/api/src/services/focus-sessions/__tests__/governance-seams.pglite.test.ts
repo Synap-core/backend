@@ -1423,6 +1423,85 @@ describe("C6: the agent's own criteria change, keyed on who started the session"
     expect(notices[0]!.content).toContain(`/open/${criteriaReceipt!.id}`);
   });
 
+  it("an OLDER run with no saved definition leaves its criteria unknown: even an own edit proposes", async () => {
+    const sessionId = await seedRun(AGENT);
+    // A run from before saved definitions (0198), beside the newer one.
+    await q(
+      `insert into playbook_runs (id, playbook_id, session_id, created_by, status, definition_snapshot, started_at)
+       values ($1, (select playbook_id from focus_sessions where id = $2), $2, $3, 'cancelled', null, now() - interval '30 days')`,
+      [randomUUID(), sessionId, USER]
+    );
+    const res = await change(sessionId, [
+      ...FROM_PLAYBOOK,
+      { ...OWN, statement: "Release notes are written and linked" },
+    ]);
+    expect(res.status).toBe("proposed");
+    expect(
+      (await criteriaOf(sessionId)).find((c) => c.key === "notes")?.statement
+    ).toBe(OWN.statement);
+  });
+
+  it("criteria sent with only an expectedStatus guard (it writes nothing) apply, with their Undo", async () => {
+    const sessionId = await seedRun(AGENT);
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedStatus: "active",
+      criteria: [...FROM_PLAYBOOK, OWN, ADDED] as never,
+    })) as { status: string; criteriaChange?: unknown };
+    expect(res.status).toBe("updated");
+    expect(res.criteriaChange).toBeUndefined();
+    expect((await criteriaOf(sessionId)).map((c) => c.key)).toContain(
+      "neg-control"
+    );
+    const receipt = (await proposalsFor(sessionId)).find(
+      (r) => r.status === "auto_approved"
+    );
+    expect(receipt?.data.materialized?.rowPatches).toHaveLength(1);
+  });
+
+  it("an ECHO of the stored deliverables (the `outcomes` merge) is no rest: no split, one receipt with the Undo", async () => {
+    const sessionId = await seedRun(AGENT);
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        sessionId,
+        JSON.stringify([
+          {
+            key: "summary",
+            kind: "document",
+            label: "Summary",
+            status: "pending",
+          },
+        ]),
+      ]
+    );
+    const stored = (
+      await q<{ expected_outputs: unknown[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows[0]!.expected_outputs;
+    const res = (await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      criteria: [...FROM_PLAYBOOK, OWN, ADDED] as never,
+      expectedOutputs: stored as never,
+    })) as { status: string; criteriaChange?: unknown };
+    expect(res.status).toBe("updated");
+    expect(res.criteriaChange).toBeUndefined();
+    expect((await criteriaOf(sessionId)).map((c) => c.key)).toContain(
+      "neg-control"
+    );
+    const receipts = (await proposalsFor(sessionId)).filter(
+      (r) => r.status === "auto_approved"
+    );
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]!.data.materialized?.rowPatches).toHaveLength(1);
+  });
+
   it("the Hub PATCH door applies its own addition and stamps an Undo that puts the OLD criteria back", async () => {
     const { OpenAPIHono } = await import("@hono/zod-openapi");
     const { registerFocusSessionsRoutes } =

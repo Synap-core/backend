@@ -162,6 +162,24 @@ describe("Hub PATCH — an agent's own criteria change carries the C6 proof", ()
     expect(gateData().criteria).toEqual([C1, C2]);
   });
 
+  it("an expectedStatus guard (it writes nothing) does not cost the proof", async () => {
+    row({ origin: "playbook", metadata: { startedByAgentId: AGENT } });
+    await agentPatch({ criteria: [C1, C2], expectedStatus: "active" });
+    expect(h.gated[0]!.ownSessionCriteria).toBe(true);
+  });
+
+  it("an ECHO of the stored deliverables is dropped and does not cost the proof", async () => {
+    const SLOT = { key: "summary", kind: "document", label: "Summary" };
+    row({
+      origin: "playbook",
+      metadata: { startedByAgentId: AGENT },
+      expectedOutputs: [SLOT],
+    });
+    await agentPatch({ criteria: [C1, C2], expectedOutputs: [SLOT] });
+    expect(h.gated[0]!.ownSessionCriteria).toBe(true);
+    expect(gateData().expectedOutputs).toBeUndefined();
+  });
+
   it("CONTROL: another agent started it — no proof, the spine receipt", async () => {
     row({ origin: "playbook", metadata: { startedByAgentId: "agent-2" } });
     await agentPatch({ criteria: [C1, C2] });
