@@ -2437,13 +2437,11 @@ async function playbookCriterionKeys(session: {
   if (!followed) return new Set();
   // Every run must prove its criteria: one with no saved definition (a run
   // from before 0198) leaves its criteria unknown, so nothing is proven.
-  const snapshots = runs.map((r) => r.snapshot);
-  if (
-    snapshots.length === 0 ||
-    snapshots.some((snap) => !snap || typeof snap !== "object")
-  ) {
-    return null;
-  }
+  // NEGCTL-1b: the pre-fix rule (only the runs WITH a definition count).
+  const snapshots = runs
+    .map((r) => r.snapshot)
+    .filter((snap) => !!snap && typeof snap === "object");
+  if (snapshots.length === 0) return null;
   const keys = new Set<string>();
   for (const snap of snapshots) {
     for (const c of collectPlaybookCriteria(snap as Record<string, unknown>)) {
