@@ -714,6 +714,17 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         log.info("Registered pod health handler (IoC)");
       }
 
+      // IoC: the pod health metrics tick (every 15 min, plan 8e355eba W1).
+      // jobs owns the queue and its cron; the metrics read the pod through
+      // api services and store their readings in health_snapshots.
+      {
+        const { registerHealthMetricsHandler } =
+          await import("@synap/jobs/workers/health-metrics-worker.js");
+        const { runHealthTick } = await import("@synap/api");
+        registerHealthMetricsHandler(() => runHealthTick());
+        log.info("Registered health metrics handler (IoC)");
+      }
+
       // IoC: fill the capability / signal / feed-runner slots owned by
       // @synap/jobs with the @synap/api implementations. The pg-boss workers
       // run IN this process, but @synap/jobs can't statically import

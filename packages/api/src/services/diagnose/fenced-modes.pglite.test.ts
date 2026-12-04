@@ -573,6 +573,16 @@ describe("every other mode is refused with a message that names it and what the 
     ["type run", { type: "run" }, /type "run"/],
     ["type workspace", { type: "workspace" }, /type "workspace"/],
     ["type usage", { type: "usage" }, /type "usage"/],
+    [
+      "type work",
+      { type: "work" },
+      /type "work" reads pod-wide health numbers, which no grant bounds yet/,
+    ],
+    [
+      "type reactions",
+      { type: "reactions" },
+      /type "reactions" reads pod-wide health numbers, which no grant bounds yet/,
+    ],
     ["agentId", { agentId: "a1" }, /agentId/],
     ["runId", { runId: "r1", flowType: "playbook" }, /runId/],
     [
