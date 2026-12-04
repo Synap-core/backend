@@ -1296,6 +1296,87 @@ describe("a lifecycle move reads as the move", () => {
 });
 
 /*
+ * Founder, 4 Dec 2026 (request 4520800f): an AI asked Fixing → Fixed, then
+ * Fixing → Verified; the pod merged them into ONE request with its path, and
+ * the finding has since moved to Fixed. The card says where it stands and
+ * what approving now does; a path still to walk offers "Approve to Verified"
+ * (the primary) and "Stop at Fixed", and each sends what it says.
+ */
+function findingPath(movedSince?: unknown) {
+  const base = mergedMove();
+  const FIXING = { key: "fixing", label: "Fixing", category: "active" };
+  const FIXED = { key: "fixed", label: "Fixed", category: "done" };
+  const VERIFIED = { key: "verified", label: "Verified", category: "done" };
+  return {
+    ...base,
+    status: "pending",
+    landed: [],
+    targetName: "Events reads hash all of a person's sessions",
+    statusMove: {
+      property: "status",
+      from: FIXING,
+      to: VERIFIED,
+      path: [FIXED, VERIFIED],
+      ...(movedSince ? { movedSince } : {}),
+      subjectKind: "finding",
+      subjectName: "Events reads hash all of a person's sessions",
+    },
+  };
+}
+
+describe("a move asked in two steps, and a thing that moved since", () => {
+  it("draws the path and its two verbs; each sends what it says", () => {
+    state.proposal = findingPath();
+    const html = render();
+    const move = html.slice(html.indexOf("data-status-move"));
+    expect(move).toContain('data-status-via="fixed"');
+    expect(move.indexOf('data-status-key="fixing"')).toBeLessThan(
+      move.indexOf('data-status-key="fixed"')
+    );
+    expect(move.indexOf('data-status-key="fixed"')).toBeLessThan(
+      move.indexOf('data-status-key="verified"')
+    );
+    expect(html).not.toContain("data-moved-since");
+    press("Approve to Verified");
+    expect(approveCalls).toEqual([{ proposalId: ids.PROPOSAL }]);
+    approveCalls.length = 0;
+    expect(text(html)).toContain("Stop at Fixed");
+    press("stop-at:fixed");
+    expect(approveCalls).toEqual([
+      { proposalId: ids.PROPOSAL, stopAt: "fixed" },
+    ]);
+  });
+
+  it("moved forward since: says so, and the stop already passed is gone", () => {
+    state.proposal = findingPath({
+      now: { key: "fixed", label: "Fixed", category: "done" },
+      applies: true,
+      remaining: ["verified"],
+    });
+    const html = render();
+    expect(html).toContain('data-moved-since="applies"');
+    expect(text(html)).toContain(
+      "Moved since to Fixed · approving moves it Fixed → Verified"
+    );
+    expect(presses.has("stop-at:fixed")).toBe(false);
+    press(resolveActionLabel("approve"));
+    expect(approveCalls).toEqual([{ proposalId: ids.PROPOSAL }]);
+  });
+
+  it("moved back since: says it can't, and what to do", () => {
+    state.proposal = findingPath({
+      now: { key: "open", label: "Open", category: "open" },
+      applies: false,
+      refusal: "moved_back",
+    });
+    const html = render();
+    expect(html).toContain('data-moved-since="refused"');
+    expect(text(html)).toContain("Reject it, or ask for it again.");
+    expect(presses.has("stop-at:fixed")).toBe(false);
+  });
+});
+
+/*
  * Founder, 29 Nov 2026: a session update (the most common proposal) drew
  * "Criteria" and "ExpectedOutputs" as raw arrays and "Complete output:
  * pull-request". The row is a real `focus_session/update`'s shape.

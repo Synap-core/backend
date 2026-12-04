@@ -33,7 +33,10 @@ import {
   AlwaysApproveMenu,
   RejectNeverMenu,
 } from "../../proposal/[id]/AlwaysApproveMenu";
-import { alwaysRefused } from "@synap-core/types/proposals/readings";
+import {
+  alwaysRefused,
+  type StatusMoveView,
+} from "@synap-core/types/proposals/readings";
 import {
   ApproveConfirm,
   approvePressAct,
@@ -55,9 +58,16 @@ import { RefuseSheet, RefuseTrigger } from "./refuse-sheet";
 /** Where the bar stands: its verbs, Approve's named confirm, or the Reject sheet. */
 export type DecisionStep = "verbs" | "confirming" | "rejecting";
 
-/** What the decision bar offers: the verbs a twin needs, or a plain Approve. */
+/**
+ * What the decision bar offers: the verbs a twin needs, a move of several
+ * steps ("Approve to Verified" or "Stop at Fixed"), or a plain Approve.
+ */
 export type DecisionMode =
   | { kind: "plain" }
+  | {
+      kind: "path";
+      choice: NonNullable<StatusMoveView["pathChoice"]>;
+    }
   | { kind: "twin-verbs"; review: ProposalDuplicateReview }
   | {
       kind: "graph-choices";
@@ -110,6 +120,9 @@ export function DecisionBar({
   // becomes its named confirm; Reject opens its sheet.
   const [step, setStep] = useState<DecisionStep>("verbs");
   const [pickedId, setPickedId] = useState<string | null>(null);
+  // A move of several steps: the step "Stop at" chose, carried through the
+  // named confirm of an irreversible approve.
+  const [stopAt, setStopAt] = useState<string | null>(null);
   // The person's "allow without review" tick on an AI-made verb's request.
   const [allowVerb, setAllowVerb] = useState(false);
   // A rule menu decides through its own calls (approve or reject, then a
@@ -208,6 +221,9 @@ export function DecisionBar({
     mayRule && mode.kind === "plain" ? (p.allowWithoutReview ?? null) : null;
   let choice: ApproveChoice =
     verbOffer && allowVerb ? { allowWithoutReview: true } : {};
+  // A move of several steps decides like a plain one: one more verb per stop.
+  const plainish = mode.kind === "plain" || mode.kind === "path";
+  if (mode.kind === "path" && stopAt) choice = { stopAt };
   let waiting = false;
   if (mode.kind === "graph-choices") {
     const { byRef, missing } = identityResolutionByRefFor(
@@ -224,7 +240,12 @@ export function DecisionBar({
     toolEdits !== null && Object.keys(toolEdits).length > 0 && !resume;
   const verb = withEdits
     ? t("toolRun.approveWithChanges")
-    : resolveActionLabel(resume ? "resume" : "approve");
+    : mode.kind === "path" && !resume
+      ? stopAt
+        ? (mode.choice.stops.find((s) => s.key === stopAt)?.label ??
+          mode.choice.approve.label)
+        : mode.choice.approve.label
+      : resolveActionLabel(resume ? "resume" : "approve");
   const approve = () =>
     withEdits
       ? decision.approveWithChanges({ ...toolEdits }, choice)
@@ -237,22 +258,50 @@ export function DecisionBar({
         loading={decision.approving}
         disabled={busy || waiting || setupBlock !== null}
         onConfirm={approve}
-        onCancel={() => setStep("verbs")}
+        onCancel={() => {
+          setStopAt(null);
+          setStep("verbs");
+        }}
       />
     );
   }
+  // "Stop at <step>": approve only up to it (the named confirm first when
+  // approving cannot be undone).
+  const stopVerbs =
+    mode.kind === "path" && !resume
+      ? mode.choice.stops.map((stop) => (
+          <Button
+            key={stop.key}
+            data-verb={`stop-at:${stop.key}`}
+            data-stop-at={stop.key}
+            variant="bordered"
+            className="min-h-11 px-3 sm:px-4"
+            isDisabled={busy || setupBlock !== null}
+            onPress={() => {
+              if (approvePressAct(undo) === "confirm") {
+                setStopAt(stop.key);
+                setStep("confirming");
+              } else {
+                decision.approve({ stopAt: stop.key });
+              }
+            }}
+          >
+            {stop.label}
+          </Button>
+        ))
+      : null;
   /* Never widen autonomy beside the approval of something that acts on its
      own: that moment is for reading it, not for "always". */
   // A floor routed it: no rule can skip it, so "Always approve" is not
   // offered; its sentence says why (design c38564eb §3).
-  const refused = mayRule && mode.kind === "plain" ? alwaysRefused(p) : null;
+  const refused = mayRule && plainish ? alwaysRefused(p) : null;
   const mayAlways =
     mayRule &&
-    mode.kind === "plain" &&
+    plainish &&
     !refused &&
     !pageOnlyReasonActs(proposalPageOnlyReason(p));
   // "Never" narrows, so it stays beside a change that acts on its own.
-  const mayNever = mayRule && mode.kind === "plain";
+  const mayNever = mayRule && plainish;
   // A tool run's policy menus are the advanced part: behind Details, never
   // in the row (main, the tool-run card).
   const menusInDetails = reviewToolRun(p.review) !== null;
@@ -303,6 +352,7 @@ export function DecisionBar({
               <AlwaysApproveMenu {...ruleProps} className="rq-split-only" />
             ) : null}
           </ButtonGroup>
+          {stopVerbs}
           <ButtonGroup>
             {rejectButton}
             {rowNever ? (
