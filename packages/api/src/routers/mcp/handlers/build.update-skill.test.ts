@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   sets: [] as Array<Record<string, unknown>>,
   existing: null as Record<string, unknown> | null,
   suffixMatches: [] as Array<{ slug: string }>,
+  lookups: 0,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -35,7 +36,10 @@ vi.mock("@synap/database", async (importOriginal) => {
             body: h.existing.body ?? null,
           },
         ]
-      : h.suffixMatches;
+      : // the slug lookup finds nothing; the suffix query after it answers
+        ++h.lookups > 1
+        ? h.suffixMatches
+        : [];
   const db = {
     select: () => selectChain,
     update: () => ({
@@ -102,6 +106,7 @@ beforeEach(() => {
   h.permCalls.length = 0;
   h.sets.length = 0;
   h.suffixMatches = [];
+  h.lookups = 0;
   h.existing = {
     id: SKILL_ID,
     slug: "biz/house-style",
