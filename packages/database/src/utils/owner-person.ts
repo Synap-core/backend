@@ -72,6 +72,71 @@ export async function personOfOwner(
 }
 
 /**
+ * The ids read as a PERSON: a `users` row whose type is not `agent`. A person's
+ * holder set is exactly itself (the subquery below yields `{userId}` for any
+ * row that is not an agent), and a user's type never changes, so once read
+ * here `membershipHolderIds` names the person as a literal instead of the
+ * subquery. Each subquery costs Postgres planning on every statement that
+ * carries it, and the api's statements are never prepared, so nothing
+ * amortises it: the channel read floor carries 29 of them, and naming the
+ * person instead cut its planning on a live pod from 26-42 ms to 11-18 ms.
+ * An agent, an unknown id and a column keep the subquery: an agent's holders
+ * follow its live keys, which do change.
+ */
+const knownPersons = new Set<string>();
+const learning = new Set<string>();
+const KNOWN_PERSONS_MAX = 10_000;
+
+type PersonLookup = (userId: string) => Promise<boolean>;
+let lookupPerson: PersonLookup | undefined;
+
+/**
+ * Let `membershipHolderIds` learn which ids are persons, through `database`.
+ * Called once by a server process at boot; without it every holder set stays
+ * the subquery.
+ */
+export function registerPersonLookup(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any
+): void {
+  lookupPerson = async (userId) => {
+    const [row] = (await database
+      .select({ userType: users.userType })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)) as Array<{ userType: string }>;
+    return row !== undefined && row.userType !== "agent";
+  };
+}
+
+/** Forget every learned person and the lookup (tests). */
+export function resetKnownPersons(): void {
+  knownPersons.clear();
+  learning.clear();
+  lookupPerson = undefined;
+}
+
+/**
+ * Read once, in the background, whether `userId` is a person. The statement
+ * being built keeps the subquery; a later one uses the literal. A failed read
+ * learns nothing, so the subquery stays.
+ */
+function learnPerson(userId: string): void {
+  if (!lookupPerson || learning.has(userId)) return;
+  if (learning.size >= KNOWN_PERSONS_MAX) learning.clear();
+  learning.add(userId);
+  lookupPerson(userId)
+    .then((isPerson) => {
+      if (!isPerson) return;
+      if (knownPersons.size >= KNOWN_PERSONS_MAX) knownPersons.clear();
+      knownPersons.add(userId);
+    })
+    .catch(() => {
+      learning.delete(userId);
+    });
+}
+
+/**
  * Whose space and project memberships `userId` acts through, as a subquery for
  * `inArray(<member user id column>, …)`: an agent is never a member, it acts
  * FOR the persons its live keys are linked to and, with no live linked key
@@ -86,6 +151,10 @@ export async function personOfOwner(
  * names the outer row.
  */
 export function membershipHolderIds(userId: string | AnyColumn) {
+  if (typeof userId === "string") {
+    if (knownPersons.has(userId)) return sql`(${userId})`;
+    learnPerson(userId);
+  }
   return sql`(SELECT COALESCE(k.linked_user_id, u.created_by_user_id) FROM users u LEFT JOIN api_keys k ON k.user_id = u.id AND k.linked_user_id IS NOT NULL AND k.is_active AND k.revoked_at IS NULL WHERE u.id = ${userId} AND u.user_type = 'agent' UNION ALL SELECT ${userId} WHERE NOT EXISTS (SELECT 1 FROM users a WHERE a.id = ${userId} AND a.user_type = 'agent'))`;
 }
 
