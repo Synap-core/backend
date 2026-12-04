@@ -80,6 +80,8 @@ vi.mock("@synap/intelligence-client", async () => {
 
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
+    // The loader reads the package's own db, not this mock: stub the door.
+    loadAgentDisplayName: async () => "Brand reviewer",
     ChatTurnStatus: {
       RUNNING: "running",
       COMPLETED: "completed",
@@ -514,6 +516,10 @@ describe("handleA2AIResponseTrigger", () => {
       (mocks.notificationInserts[0].data as Record<string, unknown>)
         .errorMessage
     ).toContain("400");
+    // Named by the agent's name, never its type token ("meta").
+    expect(
+      (mocks.notificationInserts[0].data as Record<string, unknown>).agentName
+    ).toBe("Brand reviewer");
   });
 
   it("finishes failed when response is empty", async () => {
