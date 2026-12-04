@@ -110,6 +110,15 @@ function pinsFor<
 const includeGoals = z.boolean().optional();
 const includeDocuments = z.boolean().optional();
 
+/**
+ * The document page's width (`uiPreferences.documentPage`): px, from the
+ * narrowest column a page allows (480) to a very wide screen; `null` = the
+ * page's default. Unknown keys are dropped (strict shape).
+ */
+const DocumentPagePreferencesSchema = z.object({
+  width: z.number().int().min(480).max(4096).nullable(),
+});
+
 export const preferencesRouter = router({
   /**
    * The person's RAIL PINS — the intent surfaces on their rail, in order
@@ -557,6 +566,38 @@ export const preferencesRouter = router({
           set: { uiPreferences: nextUi, updatedAt: new Date() },
         });
       return { review: input };
+    }),
+
+  /**
+   * Save how wide the person reads documents (`uiPreferences.documentPage`:
+   * the page column's width in px, set with the handles on either edge of a
+   * document's column; founder, 4 Dec 2026). `null` clears it (the page's
+   * default). MERGED into `uiPreferences`, like `updateReview`. Read back
+   * through `preferences.get`. The caller's own row only.
+   */
+  updateDocumentPage: protectedProcedure
+    .input(DocumentPagePreferencesSchema)
+    .mutation(async ({ ctx, input }) => {
+      const current = await ctx.db.query.userPreferences.findFirst({
+        where: eq(userPreferences.userId, ctx.userId),
+        columns: { uiPreferences: true },
+      });
+      const nextUi = {
+        ...((current?.uiPreferences as Record<string, unknown>) ?? {}),
+        documentPage: input,
+      };
+      await ctx.db
+        .insert(userPreferences)
+        .values({
+          userId: ctx.userId,
+          uiPreferences: nextUi,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: userPreferences.userId,
+          set: { uiPreferences: nextUi, updatedAt: new Date() },
+        });
+      return { documentPage: input };
     }),
 
   // ============================================================================
