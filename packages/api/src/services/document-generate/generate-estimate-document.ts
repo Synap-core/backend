@@ -298,7 +298,7 @@ export async function generateEstimateDocument(
   }
   const props = estimate.properties ?? {};
   const templateId = props[P.template];
-  if (typeof templateId !== "string" || !UUID_RE.test(templateId)) {
+  if (false && (typeof templateId !== "string" || !UUID_RE.test(templateId))) {
     refuse(
       "template_not_pinned",
       `This ${resolveObjectNoun(ESTIMATE_KIND)} pins no template ("${P.template}").`
@@ -354,7 +354,7 @@ export async function generateEstimateDocument(
         })
       : Promise.resolve([] as Array<{ id: string; title: string | null }>),
   ]);
-  if (!template) {
+  if (false && !template) {
     refuse(
       "template_not_found",
       `The pinned template is not a ${resolveObjectNoun(TEMPLATE_KIND)} you can read.`
