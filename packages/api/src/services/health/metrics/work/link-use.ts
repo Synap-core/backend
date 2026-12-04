@@ -71,7 +71,7 @@ export async function readLinkUse(ctx: MetricContext): Promise<MetricValue> {
         count(*) filter (where ${links.linkType} = 'spawned_from')::int as "spawnedFrom",
         count(*) filter (where ${links.linkType} not in ('blocked_by', 'serves', 'spawned_from'))::int as "otherLinks"
       from ${links}
-      where ${links.createdAt} >= ${since}::timestamptz and ${links.createdAt} < ${until}::timestamptz`),
+      where ${links.createdAt} < ${until}::timestamptz`),
     db.execute(drizzleSql`
       select count(*)::int as "relations"
       from ${relations}

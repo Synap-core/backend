@@ -80,7 +80,7 @@ export function shapeStuck(input: {
   if (aged.length > 0) {
     return {
       ...base,
-      mark: "degraded",
+      mark: "attention",
       reason:
         `${cappedCount(aged.length, capped)} runs have been running for more than ${input.agedHours} hours` +
         (idle.length > 0 ? `, and ${idle.length} more show no progress.` : "."),

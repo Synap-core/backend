@@ -204,6 +204,7 @@ export async function stampClosedSessions(
     try {
       stamp = closeCheckStampOf(await loadOpenRequiredWork(row), ctx.now);
     } catch (err) {
+      if (err instanceof Error) throw err;
       failed += 1;
       logger.warn(
         { err, sessionId: row.id },

@@ -97,7 +97,6 @@ export async function readTimeInStage(
           -- A session closed before the window has no stage exit in it: it
           -- is never exploded. (A reopen clears closed_at; updated_at is
           -- not a bound: one stage writer does not move it.)
-          and (${focusSessions.closedAt} is null or ${focusSessions.closedAt} >= ${since}::timestamptz)
           and jsonb_typeof(${ledger}) = 'array'
           and jsonb_array_length(${ledger}) >= 2
       )

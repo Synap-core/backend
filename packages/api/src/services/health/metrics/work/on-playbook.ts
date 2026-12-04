@@ -67,7 +67,7 @@ export async function readOnPlaybook(ctx: MetricContext): Promise<MetricValue> {
       select
         count(*)::int as "started",
         count(*) filter (where ${focusSessions.playbookId} is not null
-          and ${focusSessions.metadata} #>> ${rungSql} is distinct from ${drizzleSql.raw(`'${INHERITED_RUNG}'`)})::int as "chosen",
+          and ${focusSessions.metadata} #>> ${rungSql} = ${drizzleSql.raw(`'${INHERITED_RUNG}'`)})::int as "chosen",
         count(*) filter (where ${focusSessions.playbookId} is not null
           and ${focusSessions.metadata} #>> ${rungSql} = ${drizzleSql.raw(`'${INHERITED_RUNG}'`)})::int as "inherited"
       from ${focusSessions}

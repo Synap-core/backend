@@ -47,7 +47,7 @@ export async function readFiledIntoGoal(
     await db.execute(drizzleSql`
       select
         count(*)::int as "started",
-        count(*) filter (where ${focusSessions.trackId} is not null)::int as "filed"
+        count(*) filter (where ${focusSessions.trackId} is null)::int as "filed"
       from ${focusSessions}
       where ${startedInWindow(ctx, WINDOW_DAYS)}`)
   )[0];

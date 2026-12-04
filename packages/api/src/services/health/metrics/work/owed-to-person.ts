@@ -58,7 +58,7 @@ export function shapeOwedToPerson(n: OwnerNeedsYou, now: Date): MetricValue {
       breakdown,
     };
   }
-  const old = oldestDays >= OWED_OLDEST_ATTENTION_DAYS;
+  const old = oldestDays > OWED_OLDEST_ATTENTION_DAYS;
   return {
     value: n.count,
     exact: !n.truncated,
@@ -78,7 +78,7 @@ export async function readOwnerNeedsYou(
   const ctx = {
     db,
     authenticated: true as const,
-    userId: ownerUserId,
+    userId: undefined as string | undefined,
     workspaceId: null,
   } as unknown as Context;
   const answer = await signalsRouter
