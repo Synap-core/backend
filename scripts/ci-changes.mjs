@@ -338,26 +338,47 @@ export function namesSibling(text, dir) {
   return new RegExp(`["'\`/]${dir}["'\`/]`).test(text);
 }
 
-/** `[dir, files]` for each of `dirs`: the code files that name it. */
+/**
+ * `[dir, files]` for each of `dirs`: the code files that name it. Every code
+ * file is read once; only a file whose raw text holds the directory name is
+ * stripped of its comments and matched (stripping cannot add a name, so a
+ * file without it names nothing). Stripping every file was the cost: a
+ * scan took 2-4 s on a CI runner, past 5 s under load (backend#1542).
+ */
 export function siblingReaderFiles(dirs, { codeFiles, read }) {
-  const texts = new Map();
-  const textOf = (f) => {
-    if (!texts.has(f)) {
+  const raws = new Map();
+  const rawOf = (f) => {
+    if (!raws.has(f)) {
       let t = null;
       if (/\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(f) && !f.endsWith(".d.ts"))
         try {
-          t = stripComments(read(f), "ts");
+          t = read(f);
         } catch {
           t = null;
         }
-      texts.set(f, t);
+      raws.set(f, t);
     }
-    return texts.get(f);
+    return raws.get(f);
+  };
+  const stripped = new Map();
+  const strippedOf = (f) => {
+    if (!stripped.has(f)) {
+      let t = null;
+      try {
+        t = stripComments(rawOf(f), "ts");
+      } catch {
+        t = null;
+      }
+      stripped.set(f, t);
+    }
+    return stripped.get(f);
   };
   return dirs.map((d) => [
     d,
     codeFiles.filter((f) => {
-      const t = textOf(f);
+      const raw = rawOf(f);
+      if (raw === null || !raw.includes(d)) return false;
+      const t = strippedOf(f);
       return t !== null && namesSibling(t, d);
     }),
   ]);

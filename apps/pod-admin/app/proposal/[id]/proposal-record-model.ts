@@ -57,7 +57,8 @@ import {
   type PreparedContent,
 } from "../../_lib/object/content/markdown-model";
 import type { ProposalChangeInput } from "./proposal-review-model";
-import { objectTextPath, textPairOf } from "./document-layer-model";
+import { objectTextPath } from "@synap-core/types/proposals/readings";
+import { textPairOf } from "./document-layer-model";
 
 /** An object the pod resolved from an id in the payload (`objectRefs`). */
 export interface ResolvedRef {
@@ -124,8 +125,8 @@ export interface ProposedRecord {
   bodyChange?: TextChange;
 }
 
-/** How many fields a card shows before "Show all N fields". */
-export const RECORD_FIELDS_SHOWN = 9;
+/** How many fields a card shows before "Show all N fields" (one cap, shared). */
+export { RECORD_FIELDS_SHOWN } from "@synap-core/types/proposals/readings";
 
 /**
  * What approving lets RUN or lets an agent READ, before anything else: a

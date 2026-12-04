@@ -42,6 +42,12 @@
  * you), what it owes (declared deliverables), then the facts.
  * Every section with nothing in it is OMITTED; a section whose read failed
  * says so. All doors read through the same session floor as `get`.
+ *
+ * The changes waiting ON the session (wave 7 slice 4; not the ones it
+ * proposed, which Needs you lists): "1 proposed change" under the header
+ * opens the oldest IN PLACE of the main column, the session with its step,
+ * outputs and criteria marked, decided there through the request's own body
+ * and bar (`proposed-changes.tsx`); once decided, the session is read again.
  */
 
 import { useState, type ReactNode } from "react";
@@ -97,6 +103,11 @@ import {
 } from "../object-summaries";
 import { kindIcon } from "../kind-icon";
 import { AgentMark, Pill } from "../provenance-chips";
+import {
+  ProposedChangesChip,
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../proposed/proposed-changes";
 import {
   criteriaVerdictMark,
   criterionRows,
@@ -230,6 +241,9 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const revert = trpc.focusSessions.revert.useMutation({
     onSuccess: invalidate,
   });
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+  });
 
   useReauthOnUnauthorized(
     query.error,
@@ -322,6 +336,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       breadcrumb: frame.breadcrumb?.(title),
       kind: "session",
       title,
+      provenance: <ProposedChangesChip changes={proposed} />,
       // Only the owner decides a draft, so only the owner is told how.
       summary:
         mark?.draft && owner
@@ -462,7 +477,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
         ]
       : undefined,
     children: (
-      <>
+      <ProposedChangesDoor changes={proposed} chip={false}>
         <Provenance
           starter={starter}
           parent={parent}
@@ -659,7 +674,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           }
           isPending={rerun.isPending}
         />
-      </>
+      </ProposedChangesDoor>
     ),
   });
 }

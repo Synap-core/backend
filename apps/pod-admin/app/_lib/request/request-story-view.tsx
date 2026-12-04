@@ -46,6 +46,7 @@ import {
   ChevronRight,
   RotateCw,
   UserRound,
+  Workflow,
 } from "lucide-react";
 import {
   activityActorName,
@@ -184,10 +185,11 @@ export interface StoryRequester {
  * pod did not resolve is absent, never guessed and never an id.
  */
 export interface RequestHeadParts {
-  /** Who asked: an agent, an app, a guest through a form, or a person. */
+  /** Who asked: an agent, an app, a guest through a form, a person, or a
+   *  person's automation an AI set off (the AI is then `forWhom`'s cause). */
   agent: {
     name: string;
-    role: "agent" | "app" | "guest" | "person";
+    role: "agent" | "app" | "guest" | "person" | "automation";
     door: LensDoor | null;
   } | null;
   /** For whom it acts: "for you" when it is the reader. */
@@ -248,6 +250,11 @@ export function RequestHead({
                             />
                           ) : agent.role === "guest" ? (
                             <UserRound
+                              aria-hidden
+                              className="h-3.5 w-3.5 text-foreground/70"
+                            />
+                          ) : agent.role === "automation" ? (
+                            <Workflow
                               aria-hidden
                               className="h-3.5 w-3.5 text-foreground/70"
                             />

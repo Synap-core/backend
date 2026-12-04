@@ -127,11 +127,12 @@ const FLOW_OF = NARROWED("entity", []);
  * refused for some arguments and answered for others, so the fence cannot
  * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
  * fence admits a key that reads entities, and the service narrows ITSELF to the
- * grant (`services/diagnose/fenced.ts`). For a fenced key the only mode that
- * answers is `{id}` of a workspace the grant NAMES (that space's health, from
- * the grant-aware contract read); whole-pod health, a class, an agent, a run
- * and a bare id of any other kind throw `DIAGNOSE_MODE_REFUSED` or answer as
- * an absent id, so the door never reads "Pod internals across every subject".
+ * grant, per mode (`services/diagnose/fenced-modes.ts` is the one table): the
+ * health of a space the grant names, the review queue, running sessions and the
+ * session and playbook run feeds (each read through the grant, or WITHHELD when
+ * the key does not read that subject), and a summary of those. Every mode that
+ * reads the whole pod throws a refusal naming the mode and what the key may
+ * use; a bare id of any other kind answers as an absent id.
  */
 const DIAGNOSE = NARROWED("entity", []);
 

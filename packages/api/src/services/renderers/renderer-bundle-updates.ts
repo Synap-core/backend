@@ -66,6 +66,7 @@ import {
   fetchOfficialRendererBundleMeta,
   installOfficialRendererBundle,
   RENDERER_BUNDLE_KIT_REMOVED,
+  RENDERER_BUNDLE_VERSION_GONE,
   SYNAP_RENDERERS_SLUG,
 } from "./official-renderer-bundle.js";
 import {
@@ -196,16 +197,32 @@ export async function applyRendererBundleUpdate(input: {
   userId: string;
   appliedBy: "person" | "automatic";
 }): Promise<{ receipt: PackageUpdateReceipt | null }> {
-  try {
-    const out = await installOfficialRendererBundle({
+  // The control plane keeps one row per bundle: the version this caller saw
+  // may have been replaced since. Converge on the newest instead of failing
+  // (an Undo never gets here: it restores the version kept on the pod).
+  let target = input.version;
+  const attempt = (version: string) =>
+    installOfficialRendererBundle({
       ...input,
+      version,
       holdKitRemoval: input.appliedBy === "automatic",
     });
-    return { receipt: out.receipt };
+  try {
+    try {
+      return { receipt: (await attempt(target)).receipt };
+    } catch (err) {
+      if (reasonCodeOf(err) !== RENDERER_BUNDLE_VERSION_GONE) throw err;
+      const latest = await fetchOfficialRendererBundleMeta({
+        slug: input.slug,
+      });
+      if (latest.version === target) throw err;
+      target = latest.version;
+      return { receipt: (await attempt(target)).receipt };
+    }
   } catch (err) {
     const hold = holdReasonOf(err);
     if (input.appliedBy === "automatic" || hold === "requires") {
-      await recordHold(input.slug, input.version, hold, messageOf(err));
+      await recordHold(input.slug, target, hold, messageOf(err));
     }
     throw err;
   }

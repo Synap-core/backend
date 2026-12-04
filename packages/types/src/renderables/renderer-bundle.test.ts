@@ -505,3 +505,31 @@ describe("rendererSetDigestText (what setSha256 hashes)", () => {
     );
   });
 });
+
+describe("a cell's declared inputs (frame contract v9, the proposed input)", () => {
+  const withInputs = (inputs: unknown) => {
+    const d = bundle() as unknown as { cells: Array<Record<string, unknown>> };
+    d.cells[0]!.inputs = inputs;
+    return d;
+  };
+
+  it("a cell may declare it draws a proposed state, or declare nothing", () => {
+    expect(paths(withInputs(["proposed"]))).toEqual([]);
+    expect(paths(withInputs([]))).toEqual([]);
+    expect(paths(bundle())).toEqual([]);
+  });
+
+  it("refuses a malformed declaration: not a list, an unknown input, one named twice", () => {
+    for (const inputs of [
+      "proposed",
+      { proposed: true },
+      ["proposed", "draft"],
+      [42],
+      ["proposed", "proposed"],
+    ]) {
+      expect(paths(withInputs(inputs))).toEqual(["cells[0].inputs"]);
+    }
+    const [problem] = validateRendererBundleDefinition(withInputs(["draft"]));
+    expect(problem!.message).toContain('"draft" is not an input');
+  });
+});

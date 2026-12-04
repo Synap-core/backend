@@ -57,7 +57,6 @@ vi.mock("../utils/document-edit-access.js", async (importOriginal) => {
       mimeType: h.mimeType,
       storageKey: h.storageKey,
       contentRevision: 3,
-      workingState: "AAEC//8=",
       workingStateRevision: 3,
     })),
     canEditDocument: vi.fn(async () => ({ allowed: true, reason: null })),
@@ -98,7 +97,9 @@ describe("documents.get — format", () => {
 });
 
 describe("documents.get — the row it returns", () => {
-  it("never carries the Yjs working-state dump: no reader needs it", async () => {
+  // The Yjs working-state dump is left out at the query, not stripped here:
+  // access/scoped-db-documents.test.ts pins the door.
+  it("returns the row the read floor loaded, as it did", async () => {
     const out = await caller.get({ documentId: "doc-1" });
     expect(out.document).not.toHaveProperty("workingState");
     expect(out.document).toMatchObject({ id: "doc-1", contentRevision: 3 });

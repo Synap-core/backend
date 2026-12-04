@@ -37,6 +37,11 @@
  *   status read failed   the failure with Retry, the reader under it
  *   room failed          "The live document couldn't open" + Retry, the
  *                        reader under it, read-only (`module-frame`)
+ *
+ * The changes waiting on it (wave 7 slice 4): "1 proposed change" above the
+ * body opens the oldest IN PLACE of it, the whole document with the change
+ * marked, decided there through the request's own body and bar
+ * (`proposed-changes.tsx`); once decided, the document is read again.
  */
 
 import { trpc } from "../../../lib/trpc";
@@ -63,6 +68,10 @@ import type { ObjectCrumb } from "../../_lib/object/object-header";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { OpenFailure, OpenLoading, OpenObject, openWidth } from "../open-shell";
+import {
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../../_lib/object/proposed/proposed-changes";
 import { BounceView } from "./bounce-view";
 import { openT } from "../copy";
 import { readerLayout } from "../reader-model";
@@ -103,6 +112,9 @@ export function DocumentView({
     documentType: query.data?.document.type ?? "",
   };
   const editorDraws = useDrawsCell(editorSubject, workspaceId);
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+  });
 
   if (query.isLoading) return <OpenLoading label="Loading document…" />;
   const content = documentContent(query.error, query.data);
@@ -214,29 +226,35 @@ export function DocumentView({
         ],
       }}
     >
-      {media ? (
-        <MediaView media={media} alt={mediaAlt(doc.title, null)} size="full" />
-      ) : editable ? (
-        <RenderedObject
-          subject={editorSubject}
-          workspaceId={workspaceId}
-          title={title}
-          roomDocumentId={id}
-          fill={page}
-          fallback={({ notInstalled }) => (
-            <div className="flex flex-col gap-3">
-              {notInstalled && query.data?.canEdit && (
-                <p className="text-tiny text-foreground/60">
-                  {frameT()("document.editHere")}
-                </p>
-              )}
-              {reader}
-            </div>
-          )}
-        />
-      ) : (
-        reader
-      )}
+      <ProposedChangesDoor changes={proposed}>
+        {media ? (
+          <MediaView
+            media={media}
+            alt={mediaAlt(doc.title, null)}
+            size="full"
+          />
+        ) : editable ? (
+          <RenderedObject
+            subject={editorSubject}
+            workspaceId={workspaceId}
+            title={title}
+            roomDocumentId={id}
+            fill={page}
+            fallback={({ notInstalled }) => (
+              <div className="flex flex-col gap-3">
+                {notInstalled && query.data?.canEdit && (
+                  <p className="text-tiny text-foreground/60">
+                    {frameT()("document.editHere")}
+                  </p>
+                )}
+                {reader}
+              </div>
+            )}
+          />
+        ) : (
+          reader
+        )}
+      </ProposedChangesDoor>
     </OpenObject>
   );
 }

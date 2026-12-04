@@ -775,6 +775,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/projects/create-project.ts": "validates evidence ids",
   "services/proposals/landed-read.ts":
     "the profile slug of the entities a proposal landed, by id",
+  "services/proposals/outbound.ts":
+    "a message sent outside: the one recipient its send names, by id, under the viewer's access predicate (review.outbound)",
   "services/proposals/redecide-graph-revision.ts":
     "the capture duplicate door's record scope, re-run for a revised graph (dedup)",
   "services/retrieval/grant-bounded-search-hits.ts":

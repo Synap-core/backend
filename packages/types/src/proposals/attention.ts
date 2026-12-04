@@ -24,9 +24,12 @@
  * `./intent`: a value import from the large `./proposals` barrel is what
  * crashes Hermes. It imports nothing.
  *
- * Reads fields ALREADY ON THE WIRE (`status`, `proposalType`, `targetType`),
- * so there is nothing to regenerate or backfill.
+ * Reads fields ALREADY ON THE WIRE (`status`, `proposalType`, `targetType`,
+ * `data`), so there is nothing to regenerate or backfill. Its one import is
+ * the failure-handling leaf, itself pure and React-Native-safe.
  */
+
+import { isFailureHeldOffPerson } from "./failure-handling.js";
 
 export type ProposalAttention = "decide" | "notice" | "history";
 
@@ -80,7 +83,9 @@ export function isProposalUndecided(
 /** Attention by status alone — before the bookkeeping demotion. */
 export const STATUS_ATTENTION = {
   pending: "decide",
-  // Approved, but applying it threw — still a verdict owed (retry or dismiss).
+  // Approved, but applying it threw — still a verdict owed (retry or dismiss),
+  // unless the pod handed it to the AI that filed it (`data.failure.handling`,
+  // read by `resolveProposalAttention` below).
   approval_failed: "decide",
   auto_approved: "notice",
   approved: "history",
@@ -119,6 +124,12 @@ export interface ProposalAttentionInput {
   proposalType?: string | null;
   /** The `target_type` column — the kind the write touched. */
   targetType?: string | null;
+  /**
+   * The stored envelope (`proposals.data`). Read for ONE fact: who handles a
+   * failed approval now (`data.failure.handling`, `./failure-handling.ts`).
+   * Absent, a failed approval stays the person's to decide.
+   */
+  data?: unknown;
 }
 
 /**
@@ -151,6 +162,11 @@ export function resolveProposalAttention(
   const status = input.status ?? "";
   if (!isProposalStatus(status)) return null;
   const byStatus: ProposalAttention = STATUS_ATTENTION[status];
+  // A failed approval the pod handed back to the AI that filed it (or that
+  // the pod retries itself) is out of the person's hands: still visible, out
+  // of their needs-you count (founder, 3 Dec 2026, decision A1). Only the
+  // stamp moves it; an unstamped failure is a decision, as before.
+  if (isFailureHeldOffPerson({ status, data: input.data })) return "notice";
   // Bookkeeping only DEMOTES an unseen receipt. A pending session create
   // ("Start X for Y") is still a decision.
   if (byStatus === "notice" && isSessionBookkeeping(input)) return "history";

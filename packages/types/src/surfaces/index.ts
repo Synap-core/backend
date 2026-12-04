@@ -16,6 +16,8 @@ export * from "./model.js";
 // The rules of an object's Surfaces list (listed rows, cap, body noun, the
 // anchor kinds the typed open route serves).
 export * from "./listing.js";
+// The space map's layers: the one list its hosts and its cell read.
+export * from "./space-map.js";
 
 import {
   DEPRECATED_IN_HOSTS,

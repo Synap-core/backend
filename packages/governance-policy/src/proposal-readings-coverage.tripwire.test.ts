@@ -45,16 +45,13 @@ const REMOVAL =
   "A removal: every surface reads the pod's `review.removal`; a shared reading " +
   "comes with the proposed layer on the object (plan 3.6, delete).";
 const TOOL_RUN =
-  "A tool run: pod admin reads the pod's `review.toolRun`, web and relay " +
-  "re-parse the payload. Moves into a shared reading in wave 4 (the outside " +
-  "world drawn as a flow, plan 3.7).";
+  "A `run` filed on a capability carries no projected call (`review.toolRun` " +
+  "reads `capability.run` only), so it has no flow to draw; it reads generic " +
+  "until a producer files it with one.";
 const DOCUMENT =
   "A document create or edit: each surface draws it with its own document " +
   "model (pod admin `document-update-model`, web `DocumentDiffView`, relay " +
   "`DocumentChangeReview`). Shared with the proposed layer (plan 3.6, first).";
-const DEPLOY =
-  "A deploy approval: titled by the shared `describeDevDeployProposal`; its " +
-  "body is web's own (`DevDeployApprovalPreview`). Wave 4.";
 const CONNECT =
   "An app's or agent's ask for access: titled and lined by the shared " +
   "`describeAppConnectProposal`, drawn per surface. Its body moves in a later wave.";
@@ -67,9 +64,6 @@ const TURNS_ON =
 const RULE_EDIT =
   "A rule or skill edit: generic on every surface today. Its reading is a " +
   "text diff of the body (wave 4).";
-const SENT_OUTSIDE =
-  "A message sent outside the pod: generic on every surface today, the most " +
-  "sensitive. Its reading is the outside-world flow (plan 3.7, wave 4).";
 const OWN_CARD =
   "A surface already draws it with a card of its own (web, relay or pod " +
   "admin), not shared yet: it moves into a shared reading in wave 4.";
@@ -109,7 +103,6 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "capability/attach": FIELD_DIFF,
   "capability/capability.enable": TURNS_ON,
   "capability/capability.install": FIELD_DIFF,
-  "capability/capability.run": TOOL_RUN,
   "capability/capability.update": FIELD_DIFF,
   "capability/create": FIELD_DIFF,
   "capability/renderer.set": FIELD_DIFF,
@@ -146,7 +139,6 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "facet/update": FIELD_DIFF,
   "focus_session/assign_agent": FIELD_DIFF,
   "focus_session/create": FIELD_DIFF,
-  "focus_session/dev.deploy_approval": DEPLOY,
   "focus_session/dev.plan_approval": FIELD_DIFF,
   "focus_session/grant_capability": FIELD_DIFF,
   "focus_session/orchestrate": FIELD_DIFF,
@@ -166,7 +158,6 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "link/delete": REMOVAL,
   "messaging/delete_account": FIELD_DIFF,
   "messaging/import_history": FIELD_DIFF,
-  "messaging/messaging.external.send": SENT_OUTSIDE,
   "playbook/archive": FIELD_DIFF,
   "playbook/create": FIELD_DIFF,
   "playbook/promote": FIELD_DIFF,
@@ -228,7 +219,6 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "view/create": FIELD_DIFF,
   "view/update": FIELD_DIFF,
   "view/updateContent": FIELD_DIFF,
-  "webhook/inbound_source.connect": FIELD_DIFF,
   "whiteboard/delete_shapes": FIELD_DIFF,
   "whiteboard/place": FIELD_DIFF,
   "whiteboard/update_shapes": FIELD_DIFF,
@@ -247,13 +237,11 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "workspaceMember/updateRole": FIELD_DIFF,
   "capability.enable": TURNS_ON,
   "capability.install": FIELD_DIFF,
-  "capability.run": TOOL_RUN,
-  "messaging.external.send": SENT_OUTSIDE,
   "provider.action": OUTSIDE_PRODUCER,
 };
 
 /** The ratchet: the size of the list above. It may only ever be LOWERED. */
-const GENERIC_CEILING = 165;
+const GENERIC_CEILING = 159;
 
 const LEFT: string[] = [
   ...Object.keys(GOVERNED_WRITE_DOORS),

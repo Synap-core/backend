@@ -30,6 +30,7 @@ import {
   isNotNull,
   isNull,
   documents,
+  documentReadColumns,
   documentVersions,
   documentSessions,
   normalizeDocumentType,
@@ -534,11 +535,14 @@ export const documentsRouter = router({
         content = readableMarkdown(content);
       }
 
-      // The row without `workingState`: a base64 Yjs dump (often larger than
-      // the body) that only the realtime room reads, from the database.
-      const { workingState: _workingState, ...readable } = document;
+      // `document` carries no `workingState` (a base64 Yjs dump, often larger
+      // than the body, that only the realtime room reads): the read never
+      // loads it (`scopedDb` leaves it out; scoped-db-documents.test.ts).
+      // Spread: the output type stays the row's plain shape in the generated
+      // API types (the named `DocumentRow` alias would drag the whole drizzle
+      // table type into them).
       return {
-        document: readable,
+        document: { ...document },
         content,
         canEdit,
         editReason,
@@ -650,6 +654,7 @@ export const documentsRouter = router({
       const userId = requireUserId(ctx.userId);
 
       const document = await db.query.documents.findFirst({
+        columns: { workingState: false },
         where: eq(documents.id, input.documentId),
       });
 
@@ -992,7 +997,7 @@ export const documentsRouter = router({
       }
 
       const docs = await db
-        .select()
+        .select(documentReadColumns)
         .from(documents)
         .where(and(...conditions))
         .orderBy(desc(documents.updatedAt))
@@ -1078,7 +1083,7 @@ export const documentsRouter = router({
       }
 
       const [document] = await db
-        .select()
+        .select(documentReadColumns)
         .from(documents)
         .where(
           and(
@@ -1199,7 +1204,7 @@ export const documentsRouter = router({
     .input(z.object({ documentId: z.string().uuid() }))
     .query(async ({ input }) => {
       const [document] = await db
-        .select()
+        .select(documentReadColumns)
         .from(documents)
         .where(
           and(eq(documents.id, input.documentId), isNull(documents.deletedAt))
