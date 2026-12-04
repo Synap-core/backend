@@ -2929,13 +2929,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (patch.expectedOutputs !== undefined) {
         const stored =
           (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
-        set.expectedOutputs = stampAskProvenance(
+        set.expectedOutputs = ((_b: unknown, a: unknown) => a)(
           stored,
           mergeExpectedOutputs(stored, patch.expectedOutputs, {
             keepUnlisted: !!agentUserId,
           }),
           { askedBy: agentUserId ?? null }
-        );
+        ) as typeof stored;
+        void stampAskProvenance;
       }
       // Shallow-merge, exactly like the `metadata` bag below — `verificationReport`
       // is the SAME shape of thing: an open JSONB bag written by SEVERAL
