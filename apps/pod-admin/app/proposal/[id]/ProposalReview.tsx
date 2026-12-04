@@ -12,11 +12,12 @@ import { trpc } from "../../../lib/trpc";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import {
+  documentLayerTitle,
   proposalHeading,
   proposalSubjectKind,
   proposalSubjectName,
 } from "@synap-core/types/proposals/readings";
-import { carriesObjectText, documentLayerTitle } from "./document-layer-model";
+import { carriesObjectText } from "./document-layer-model";
 import { changeBadge, landedEntityOf } from "./proposal-review-model";
 import { ProposalMark } from "./ProposalMark";
 import {

@@ -1,31 +1,43 @@
 /**
- * The "Always" sheet's model (design c38564eb, B1/B5/B6): what it offers is
- * the ONE derivation (`deriveAlwaysRuleOptions`, `@synap-core/types/
- * trust-ladder`), fed from the request as pod admin renders it and from the
- * pod's answer (`governanceRules.alwaysFor`: the kind the rule names and the
- * waiting requests each level's rule would decide). What saving does, in
- * order, is {@link saveAlways}, with the doors injected so the order is tested
- * without a pod. Pure.
+ * The "Always" sheet of a request (design c38564eb, founder-validated
+ * 3 Dec 2026, B1/B5/B6), one model for every surface (wave 7 slice 6a).
+ *
+ * WHAT it offers is never decided here: it is the ONE derivation
+ * (`deriveAlwaysRuleOptions`, `@synap-core/types/trust-ladder`), fed from the
+ * request's own fields and from the pod's answer (`governanceRules.alwaysFor`:
+ * the kind the rule names, and per level the waiting requests that rule would
+ * decide). This module is the part around it every surface shares: the
+ * derivation's input for a request, whether there is a sheet at all, the
+ * waiting count per level, and the order saving goes in ({@link saveAlways},
+ * with the doors injected so the order is tested without a pod).
+ *
+ *   - two levels, both pod-wide: this AI (first, preselected), then every AI;
+ *   - each "always" has its "never" twin on the same target;
+ *   - a request a FLOOR routed offers no "always approve" (`refused` says
+ *     which floor); its "never" stays, a deny is above every floor;
+ *   - "Also approve the N waiting like this one" is opt-in, off by default.
+ *
+ * Pure: no React, no client. Moved from pod admin (`always-sheet-model.ts`)
+ * on 4 Dec 2026.
  */
+
 import {
   deriveAlwaysRuleOptions,
+  proposalEventKey,
   type AlwaysRuleContext,
   type AlwaysRuleLevel,
   type AlwaysRuleOption,
   type AlwaysRuleOptions,
-} from "@synap-core/types/trust-ladder";
-import { resolveCapabilityTarget } from "@synap-core/types";
+} from "../../trust-ladder/index.js";
+import { resolveCapabilityTarget } from "../governance-grant-options.js";
 
-/** The subset of the proposal's own rendered fields the sheet reads. */
-export interface ProposalForRule {
+/** The fields of a request the sheet reads (a `proposals.get` row fits). */
+export interface AlwaysRuleRequest {
   id: string;
   targetType?: string | null;
-  targetId?: string | null;
   proposalType?: string | null;
   agentUserId?: string | null;
-  workspaceId?: string | null;
   request?: { data?: unknown } | null;
-  revisionHistory?: unknown;
   /** The engine's reason code: a floor offers no "always approve". */
   governanceReason?: string | null;
 }
@@ -36,6 +48,16 @@ export interface AlwaysForAnswer {
   covered: ReadonlyArray<{ level: AlwaysRuleLevel; proposalIds: string[] }>;
 }
 
+/** What the pod said that the request does not carry. */
+export interface AlwaysRuleFacts {
+  /** The AI's name as the page draws it ("Claude Code"). */
+  agentName?: string | null;
+  /** The kind the rule names (`alwaysFor.kind`). */
+  kind?: string | null;
+  /** May this tool run on its own at all (`governanceRules.actionModes`)? */
+  capabilityMayRunOnItsOwn?: boolean | null;
+}
+
 function stringField(data: unknown, key: string): string | undefined {
   if (!data || typeof data !== "object") return undefined;
   const v = (data as Record<string, unknown>)[key];
@@ -43,11 +65,12 @@ function stringField(data: unknown, key: string): string | undefined {
 }
 
 /** `<subject>.<action>`, whichever form the row stores. */
-function eventKeyOf(p: ProposalForRule): string | null {
+function eventKeyOf(p: AlwaysRuleRequest): string | null {
   if (!p.targetType || !p.proposalType) return null;
-  return p.proposalType.startsWith(`${p.targetType}.`)
-    ? p.proposalType
-    : `${p.targetType}.${p.proposalType}`;
+  return proposalEventKey({
+    targetType: p.targetType,
+    proposalType: p.proposalType,
+  });
 }
 
 /**
@@ -56,54 +79,50 @@ function eventKeyOf(p: ProposalForRule): string | null {
  * answered, the payload's own.
  */
 export function alwaysContextOf(
-  p: ProposalForRule,
-  facts: {
-    agentName?: string | null;
-    kind?: string | null;
-    capabilityMayRunOnItsOwn?: boolean | null;
-  } = {}
+  p: AlwaysRuleRequest,
+  facts: AlwaysRuleFacts = {}
 ): AlwaysRuleContext {
   return {
     proposalId: p.id,
-    agentUserId: p.agentUserId,
-    agentName: facts.agentName,
+    agentUserId: p.agentUserId ?? null,
+    agentName: facts.agentName ?? null,
     eventKey: eventKeyOf(p),
     profileSlug:
       facts.kind ?? stringField(p.request?.data, "profileSlug") ?? null,
-    governanceReason: p.governanceReason,
+    governanceReason: p.governanceReason ?? null,
     capabilityTarget: resolveCapabilityTarget(p.request?.data),
-    capabilityMayRunOnItsOwn: facts.capabilityMayRunOnItsOwn,
+    capabilityMayRunOnItsOwn: facts.capabilityMayRunOnItsOwn ?? null,
   };
 }
 
 /**
  * Is there a sheet to open at all: an AI asked, for one act (a tool, or one
- * exact write). Its kind may still be the pod's to answer, so the sheet,
- * not the bar, says when no rule fits.
+ * exact write). Its kind may still be the pod's to answer, so the sheet, not
+ * the bar, says when no rule fits.
  */
-export function alwaysOffered(p: ProposalForRule): boolean {
+export function alwaysOffered(p: AlwaysRuleRequest): boolean {
   if (!p.agentUserId) return false;
   if (resolveCapabilityTarget(p.request?.data)) return true;
   const key = eventKeyOf(p);
   return !!key && !key.includes("*") && key !== "capability.run";
 }
 
-/**
- * The floor that refuses every "always approve" on this request, or null:
- * the bar draws its sentence instead of the trigger.
- */
-export function alwaysRefused(
-  p: ProposalForRule
-): AlwaysRuleOptions["refused"] {
-  return alwaysOptionsOf(p).refused;
-}
-
 /** The sheet's options for this request. */
 export function alwaysOptionsOf(
-  p: ProposalForRule,
-  facts: Parameters<typeof alwaysContextOf>[1] = {}
+  p: AlwaysRuleRequest,
+  facts: AlwaysRuleFacts = {}
 ): AlwaysRuleOptions {
   return deriveAlwaysRuleOptions(alwaysContextOf(p, facts));
+}
+
+/**
+ * The floor that refuses every "always approve" on this request, or null:
+ * the bar draws its sentence in place of the trigger.
+ */
+export function alwaysRefused(
+  p: AlwaysRuleRequest
+): AlwaysRuleOptions["refused"] {
+  return alwaysOptionsOf(p).refused;
 }
 
 /** The waiting requests one level's rule would decide (never this one). */
@@ -114,11 +133,11 @@ export function waitingFor(
   return answer?.covered.find((c) => c.level === level)?.proposalIds ?? [];
 }
 
-/** The doors saving goes through. Each throws on a refusal. */
+/** The doors saving goes through. */
 export interface AlwaysDoors {
   /** Decide THIS request (approve or reject). `false` = it did not apply. */
   decide: () => Promise<boolean>;
-  /** Save the rule; its id, or null when the door names none. */
+  /** Save the rule; its id, or null when the door names none. Throws on a refusal. */
   saveRule: (option: AlwaysRuleOption) => Promise<string | null>;
   /** Approve the waiting ones, each through the normal approve door. */
   approveWaiting: (ids: string[]) => Promise<void>;

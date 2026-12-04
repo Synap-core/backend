@@ -36,7 +36,10 @@ import { ProposedFrame } from "./ProposedFrame";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { CodeSide, Value } from "./ProposedValue";
 import { proposalPageT } from "./copy";
-import { textIsObject, type FrameState } from "./document-layer-model";
+import {
+  textIsObject,
+  type FrameState,
+} from "@synap-core/types/proposals/readings";
 import type { PartEdge } from "./composite-parts-model";
 import type { RecordGroup } from "./record-groups";
 import type { RecordValue } from "./proposal-record-model";

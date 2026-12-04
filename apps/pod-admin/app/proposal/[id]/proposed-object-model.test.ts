@@ -1,8 +1,10 @@
 /**
  * The rules of a pending request drawn ON its object (wave 7 slice 2, design
- * fe9803a4 §2.4): field order by the kind's plan, the marks per op, the
- * unchanged fields folded past a few, drift with the value now, the read
- * floor (F7), and which capture items a person may leave out.
+ * fe9803a4 §2.4), through pod admin's binding of the shared model (its own
+ * record and value reader): field order by the kind's plan, the marks per op,
+ * the unchanged fields folded past a few, drift with the value now, the read
+ * floor (F7). The read of the object and the capture items are tested with
+ * the model, `@synap-core/types/proposals/readings` `object.test.ts`.
  */
 import { describe, expect, it } from "vitest";
 import type { EffectivePropertyDef } from "@synap-core/types/property-render";
@@ -10,10 +12,7 @@ import type { StatusMoveView } from "@synap-core/types/proposals/readings";
 import { proposedRecord } from "./proposal-record-model";
 import {
   UNCHANGED_FIELDS_SHOWN,
-  leaveOutRefs,
-  leftOutRefs,
   objectLayerOf,
-  targetReadOf,
   type TargetRead,
 } from "./proposed-object-model";
 
@@ -253,72 +252,5 @@ describe("the other ops", () => {
     expect(view.rows.map((r) => r.key).slice(0, 2)).toEqual(["step0", "step1"]);
     expect(view.rows.length + view.more.length).toBe(12);
     expect(view.more.length).toBeGreaterThan(0);
-  });
-});
-
-describe("the read of the object as it is now", () => {
-  const base = { enabled: true, isLoading: false, error: null, data: null };
-  it("refused or not found: the reader cannot open it", () => {
-    for (const code of ["FORBIDDEN", "NOT_FOUND"]) {
-      expect(targetReadOf({ ...base, error: { data: { code } } })).toEqual({
-        state: "hidden",
-      });
-    }
-  });
-  it("any other failure is a failed read; nothing read when not asked", () => {
-    expect(targetReadOf({ ...base, error: { data: null } })).toEqual({
-      state: "error",
-    });
-    expect(targetReadOf({ ...base, enabled: false })).toBeNull();
-    expect(targetReadOf({ ...base, isLoading: true })).toEqual({
-      state: "loading",
-    });
-    // Not answered yet (pending, no fetch started): not a failed read.
-    expect(targetReadOf({ ...base, data: undefined })).toEqual({
-      state: "loading",
-    });
-    // An answer with no entity in it is one.
-    expect(targetReadOf({ ...base, data: {} })).toEqual({ state: "error" });
-  });
-});
-
-describe("a capture's items", () => {
-  const items = [
-    { ref: "e0", op: "create", source: "entities" },
-    { ref: "e1", op: "create", source: "entities" },
-    { ref: "s0", op: "create", source: "skills" },
-  ];
-  const ops = [{ op: "create_entity" }, { op: "create_entity" }];
-
-  it("a new record of a pending capture of several items may be left out", () => {
-    expect([
-      ...leaveOutRefs({ pending: true, operations: ops, items }),
-    ]).toEqual(["e0", "e1"]);
-  });
-  it("never once decided, in a connected plan, or when it is the only item", () => {
-    expect(leaveOutRefs({ pending: false, operations: ops, items }).size).toBe(
-      0
-    );
-    expect(
-      leaveOutRefs({
-        pending: true,
-        operations: [...ops, { op: "create_session" }],
-        items,
-      }).size
-    ).toBe(0);
-    expect(
-      leaveOutRefs({ pending: true, operations: ops, items: [items[0]!] }).size
-    ).toBe(0);
-  });
-  it("reads what was left out from the stored dispositions", () => {
-    expect([
-      ...leftOutRefs({
-        dispositions: {
-          e0: { status: "reject" },
-          e1: { status: "accept" },
-        },
-      }),
-    ]).toEqual(["e0"]);
-    expect(leftOutRefs(null).size).toBe(0);
   });
 });

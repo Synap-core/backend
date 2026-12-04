@@ -50,18 +50,16 @@ import { openIn } from "../../../lib/open-in";
 import { proposalPageT } from "./copy";
 import { SetupHandOver } from "./SetupHandOver";
 import {
-  kindMissingLine,
+  memberRepairInput,
+  readMemberFixAnswer,
+  readMemberFixes,
   stoppedGraphReport,
-  stoppedHeader,
+  type MemberFixView,
   type StoppedGraphReport,
   type StoppedItem,
-} from "./stopped-graph-model";
-import {
-  fixButtons,
-  readMemberFixes,
-  type FixAct,
-  type MemberFixView,
-} from "./member-fix-model";
+} from "@synap-core/types/proposals/readings";
+import { kindMissingLine, stoppedHeader } from "./stopped-graph-model";
+import { fixButtons, type FixAct } from "./member-fix-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import {
   failureCauseHref,
@@ -433,8 +431,7 @@ export function FailedApproval({
   // alone is sent for approval, and the request waits.
   const fixMember = trpc.proposals.repair.useMutation({
     onSuccess: (result) => {
-      const fixed = (result as { member?: { fixed?: string } }).member?.fixed;
-      if (fixed === "sent_for_approval") {
+      if (readMemberFixAnswer(result)?.fixed === "sent_for_approval") {
         void utils.proposals.invalidate();
         addToast({ title: t("fix.sent"), color: "default" });
         return;
@@ -446,16 +443,14 @@ export function FailedApproval({
   const memberFixes = readMemberFixes(options.data);
   const onFix = (key: string, act: FixAct) => {
     if ("href" in act) return;
-    fixMember.mutate({
-      proposalId,
-      expectedRevision,
-      set: {},
-      member: {
+    fixMember.mutate(
+      memberRepairInput({
+        proposalId,
+        expectedRevision,
         key,
-        fix: act.fix,
-        ...(act.spaceId ? { spaceId: act.spaceId } : {}),
-      },
-    } as Parameters<typeof fixMember.mutate>[0]);
+        act,
+      }) as Parameters<typeof fixMember.mutate>[0]
+    );
   };
   const busy =
     repair.isPending ||

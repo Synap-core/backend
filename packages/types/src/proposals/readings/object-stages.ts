@@ -1,19 +1,21 @@
 /**
  * A pending process update drawn ON its steps (wave 7 slice 3, design
- * fe9803a4 §2.6): the process's steps in order, as its own page lists them
- * (`ProcessObject`, "1. Name"), each step the request adds, rewrites or
- * removes marked where it is, its changed fields (name, goal, description,
- * tools, lessons) before → after; unchanged steps fold to their names. PURE.
+ * fe9803a4 §2.6): the process's steps in order, as its own page lists them,
+ * each step the request adds, rewrites or removes marked where it is, its
+ * changed fields (name, goal, description, tools, lessons) before → after;
+ * unchanged steps fold to their names. PURE. No words: a surface names each
+ * field (`StageFieldKey`) from its own catalog.
  *
  * SOURCES. The after side is the request's `stages` (an update REPLACES the
  * list: `playbooks.update` writes `input.stages` whole). The before side is
  * the viewer's own read of the process (`playbooks.get`, floored like its
  * page), so a viewer who may not read it never gets a before (F7). Steps are
  * matched by KEY (decision D1), never by name or position.
+ *
+ * Moved from pod admin (`stage-layer-model.ts`) on 4 Dec 2026 (slice 6a).
  */
 
-import { humanizeToken } from "@synap-core/types/vocabulary";
-import { proposalPageT } from "./copy";
+import { humanizeToken } from "../../vocabulary/index.js";
 
 export type StageFieldKey =
   "name" | "goal" | "description" | "tools" | "lessons";
@@ -29,7 +31,6 @@ const STAGE_FIELDS: readonly StageFieldKey[] = [
 
 export interface StageFieldChange {
   key: StageFieldKey;
-  label: string;
   mark: "add" | "change" | "remove";
   before: string | null;
   after: string | null;
@@ -86,11 +87,6 @@ export function readStages(value: unknown): { key: string; stage: Obj }[] {
 const nameOf = (key: string, stage: Obj) =>
   str(stage.name) ?? humanizeToken(key);
 
-/** The step's field labels, from the page's catalog. */
-export function stageFieldLabel(key: StageFieldKey): string {
-  return proposalPageT()(`stage.${key}`);
-}
-
 /**
  * The steps as they will read, each marked against the process now. With no
  * readable before (`before` null), every step is only what the request sets:
@@ -125,7 +121,6 @@ export function stageLayer(
       if (a === b) continue;
       fields.push({
         key: f,
-        label: stageFieldLabel(f),
         mark: b === null ? "add" : a === null ? "remove" : "change",
         before: b,
         after: a,

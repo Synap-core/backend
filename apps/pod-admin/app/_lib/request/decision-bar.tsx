@@ -33,7 +33,7 @@ import {
   AlwaysApproveMenu,
   RejectNeverMenu,
 } from "../../proposal/[id]/AlwaysApproveMenu";
-import { alwaysRefused } from "../../proposal/[id]/always-sheet-model";
+import { alwaysRefused } from "@synap-core/types/proposals/readings";
 import {
   ApproveConfirm,
   approvePressAct,

@@ -86,6 +86,90 @@ export {
   type CaptureView,
 } from "./capture.js";
 
+export {
+  RECORD_FIELDS_SHOWN,
+  UNCHANGED_FIELDS_SHOWN,
+  decidedLine,
+  documentLayerTitle,
+  frameStateOf,
+  isApplied,
+  landedDocumentOf,
+  leaveOutRefs,
+  leftOutRefs,
+  readObjectLayer,
+  targetReadOf,
+  undoNeedsConfirm,
+  type DecidedBy,
+  type DecidedLine,
+  type FrameState,
+  type LayerOp,
+  type LayerRow,
+  type ObjectLayerInput,
+  type ObjectLayerOp,
+  type ObjectLayerValues,
+  type ObjectLayerView,
+  type ObjectRecord,
+  type ObjectRecordField,
+  type RowMark,
+  type TargetRead,
+} from "./object.js";
+export {
+  changeRuns,
+  fenceFrontMatter,
+  objectTextPath,
+  recordTextLayer,
+  textIsObject,
+} from "./object-text.js";
+export {
+  foldUnchangedRows,
+  isUnchanged,
+  sessionLayer,
+  sessionUpdateChanges,
+  updatedSessionId,
+  type RowFold,
+  type SessionCriterionLayerRow,
+  type SessionLayerView,
+  type SessionLike,
+  type SessionOutputLayerRow,
+  type SessionRowMark,
+} from "./object-session.js";
+export {
+  readStages,
+  stageLayer,
+  type StageFieldChange,
+  type StageFieldKey,
+  type StageLayerRow,
+  type StageLayerView,
+} from "./object-stages.js";
+export {
+  stoppedGraphReport,
+  type FailedItem,
+  type KindMissingView,
+  type StoppedGraphReport,
+  type StoppedItem,
+} from "./stopped-graph.js";
+export {
+  memberFixAct,
+  memberRepairInput,
+  readMemberFixAnswer,
+  readMemberFixes,
+  type MemberFixAct,
+  type MemberFixView,
+} from "./member-fixes.js";
+export {
+  alwaysContextOf,
+  alwaysOffered,
+  alwaysOptionsOf,
+  alwaysRefused,
+  saveAlways,
+  waitingFor,
+  type AlwaysDoors,
+  type AlwaysForAnswer,
+  type AlwaysRuleFacts,
+  type AlwaysRuleRequest,
+  type AlwaysSaved,
+} from "./always-sheet.js";
+
 /** What a reader draws in the request's middle block. Closed. */
 export type ProposalReadingBody =
   | { kind: "statusMove"; move: StatusMoveView }

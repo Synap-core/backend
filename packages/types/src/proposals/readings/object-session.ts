@@ -1,33 +1,34 @@
 /**
  * A pending session update drawn ON the session (wave 7 slice 3, design
  * fe9803a4 §2.6, §6.5): the session's own shape, its step, what counts as
- * done and what it owes, as its own page (`/open/session/:id`,
- * `SessionBody`) reads them, with each part the request changes marked in
- * place. PURE: the page only draws what this returns.
+ * done and what it owes, as its own page reads them, with each part the
+ * request changes marked in place. PURE: a surface only draws what this
+ * returns.
  *
- * SOURCES. The change is the shared reading (`sessionUpdateView`,
- * `@synap-core/types/proposals/readings`), matched to the session by KEY
- * (founder decision D1, 29 Nov 2026: the way the pod applies the patch,
- * never by label). The session is the viewer's own read of it
- * (`focusSessions.get`, the read its page makes), so a viewer who may not
- * read the session never gets here (F7: the page then shows only what the
- * request sets). Its rows are read by the session page's own readers
- * (`criterionRows`, `deliverableRows`), never a second parser.
+ * SOURCES. The change is the shared reading ({@link SessionUpdateView}),
+ * matched to the session by KEY (founder decision D1, 29 Nov 2026: the way
+ * the pod applies the patch, never by label). The session is the viewer's own
+ * read of it (`focusSessions.get`, the read its page makes), so a viewer who
+ * may not read the session never gets here (F7: the page then shows only
+ * what the request sets). Its rows are read by the session page's own
+ * readers (`criterionRows`, `deliverableRows`, `@synap-core/types/units`),
+ * never a second parser.
  *
  * FOLDS. Unchanged rows stay where they are, folded in runs ("3 unchanged"),
- * never dropped (`foldUnchanged`), the way a document's unchanged stretches
- * fold.
+ * never dropped ({@link foldUnchangedRows}).
+ *
+ * Moved from pod admin (`session-layer-model.ts`) on 4 Dec 2026 (slice 6a).
  */
 
-import { humanizeToken } from "@synap-core/types/vocabulary";
-import { isUuid } from "../../../lib/format";
-import type { SessionUpdateView } from "@synap-core/types/proposals/readings";
+import { humanizeToken } from "../../vocabulary/index.js";
+import { isUuid } from "../../property-render/index.js";
 import {
   criterionRows,
   deliverableRows,
   type CriterionVerdict,
   type DeliverableRow,
-} from "../../_lib/object/session-status";
+} from "../../units/session-rows.js";
+import type { SessionUpdateView } from "./session-update.js";
 
 /** How one row of the session reads against the request. */
 export type SessionRowMark = "same" | "add" | "change" | "remove";
@@ -270,18 +271,18 @@ export function isUnchanged(row: {
   return row.mark === "same" && !row.act;
 }
 
-export type Folded<T> = { kind: "row"; row: T } | { kind: "fold"; rows: T[] };
+export type RowFold<T> = { kind: "row"; row: T } | { kind: "fold"; rows: T[] };
 
 /**
  * The rows in place, each run of unchanged ones folded into one ("3
  * unchanged"), never dropped. A lone unchanged row between two changes
  * folds too: the eye goes to what changes.
  */
-export function foldUnchanged<T>(
+export function foldUnchangedRows<T>(
   rows: readonly T[],
   unchanged: (row: T) => boolean
-): Folded<T>[] {
-  const out: Folded<T>[] = [];
+): RowFold<T>[] {
+  const out: RowFold<T>[] = [];
   for (const row of rows) {
     if (!unchanged(row)) {
       out.push({ kind: "row", row });
