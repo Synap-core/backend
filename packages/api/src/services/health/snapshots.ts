@@ -254,7 +254,9 @@ export async function pruneSnapshots(
 ): Promise<number> {
   const thinBefore = new Date(now.getTime() - THIN_AFTER_DAYS * DAY_MS);
   const cutoff = new Date(now.getTime() - SNAPSHOT_RETENTION_DAYS * DAY_MS);
-  const doomed = drizzleSql`
+  // Parenthesised: `inArray` emits a raw SQL value as is (only a query
+  // builder gets its own parentheses).
+  const doomed = drizzleSql`(
     SELECT ranked.id FROM (
       SELECT id, at, row_number() OVER (
                PARTITION BY metric_key, (at AT TIME ZONE 'UTC')::date
@@ -264,7 +266,8 @@ export async function pruneSnapshots(
        WHERE at < ${thinBefore.toISOString()}::timestamptz
     ) ranked
     WHERE ranked.at < ${cutoff.toISOString()}::timestamptz OR ranked.rn > 1
-    LIMIT ${batch}::int`;
+    LIMIT ${batch}::int
+  )`;
   const gone = await database
     .delete(healthSnapshots)
     .where(inArray(healthSnapshots.id, doomed))
