@@ -9,6 +9,8 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
+  /** Where the subject stands now (the move door's resolution reads it). */
+  current: "won" as string | null,
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -37,7 +39,7 @@ vi.mock("@synap/database", async (importOriginal) => {
         workspaceId: null,
         facetId: null,
         role: t.role ?? null,
-        current: "won",
+        current: h.current,
         lifecycle: {
           propertySlug: "leadStage",
           propertyDefId: "def-1",
@@ -46,7 +48,9 @@ vi.mock("@synap/database", async (importOriginal) => {
           options: [
             { key: "new", category: "open" },
             { key: "qualified", label: "Sales qualified", category: "active" },
+            { key: "proposal", label: "Proposal sent", category: "active" },
             { key: "won", category: "done" },
+            { key: "lost", category: "lost" },
           ],
         },
       },
@@ -168,6 +172,7 @@ async function moveOf(r: never) {
 
 describe("statusMove — the move, named by the kind's lifecycle", () => {
   it("names property, from/to with label + category, and the subject", async () => {
+    h.current = "qualified";
     expect(
       await moveOf(moveRow(ACME, { expectedFrom: "qualified", to: "won" }))
     ).toEqual({
@@ -198,5 +203,83 @@ describe("statusMove — the move, named by the kind's lifecycle", () => {
     expect(
       await moveOf(moveRow(ACME, { to: "won" }, "entity.update"))
     ).toBeUndefined();
+  });
+});
+
+/*
+ * Forward moves (founder, 4 Dec 2026, request 4520800f): a pending move whose
+ * subject moved since says where it stands now, and whether approving still
+ * moves it from there, with the decision the approval itself takes.
+ */
+describe("statusMove — moved since, and a path", () => {
+  it("moved forward, the target still ahead: applies from now", async () => {
+    h.current = "qualified";
+    const move = (await moveOf(
+      moveRow(ACME, { expectedFrom: "new", to: "won" })
+    )) as Record<string, unknown>;
+    expect(move.movedSince).toEqual({
+      now: { key: "qualified", label: "Sales qualified", category: "active" },
+      applies: true,
+      remaining: ["won"],
+    });
+  });
+
+  it("moved back, or off the path: refused with its reason", async () => {
+    h.current = "new";
+    expect(
+      (
+        (await moveOf(
+          moveRow(ACME, { expectedFrom: "qualified", to: "won" })
+        )) as Record<string, unknown>
+      ).movedSince
+    ).toMatchObject({ applies: false, refusal: "moved_back" });
+    h.current = "lost";
+    expect(
+      (
+        (await moveOf(
+          moveRow(ACME, { expectedFrom: "qualified", to: "won" })
+        )) as Record<string, unknown>
+      ).movedSince
+    ).toMatchObject({ applies: false, refusal: "other_branch" });
+  });
+
+  it("nothing moved, or a decided row: no movedSince", async () => {
+    h.current = "qualified";
+    expect(
+      await moveOf(moveRow(ACME, { expectedFrom: "qualified", to: "won" }))
+    ).not.toHaveProperty("movedSince");
+    h.current = "won";
+    const decided = {
+      ...(moveRow(ACME, { expectedFrom: "qualified", to: "won" }) as object),
+      status: "approved",
+    } as never;
+    expect(await moveOf(decided)).not.toHaveProperty("movedSince");
+  });
+
+  it("a path: every step named; moved past a step, only the rest remains", async () => {
+    h.current = "qualified";
+    const asFiled = (await moveOf(
+      moveRow(ACME, {
+        expectedFrom: "qualified",
+        to: "won",
+        path: ["proposal", "won"],
+      })
+    )) as Record<string, unknown>;
+    expect(asFiled.path).toEqual([
+      { key: "proposal", label: "Proposal sent", category: "active" },
+      { key: "won", label: "Won", category: "done" },
+    ]);
+    h.current = "proposal";
+    const moved = (await moveOf(
+      moveRow(ACME, {
+        expectedFrom: "qualified",
+        to: "won",
+        path: ["proposal", "won"],
+      })
+    )) as Record<string, unknown>;
+    expect(moved.movedSince).toMatchObject({
+      applies: true,
+      remaining: ["won"],
+    });
   });
 });

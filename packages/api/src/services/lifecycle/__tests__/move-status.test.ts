@@ -67,6 +67,12 @@ vi.mock("@synap/database", async (importOriginal) => ({
   expireProposalsStaleAfterMove: h.expire,
 }));
 vi.mock("@synap/events", () => ({ dispatchLifecycleTransition: h.emit }));
+// Merging successive moves reads pending proposals: proven on PGlite
+// (forward-moves.pglite.test.ts); here no move is pending.
+vi.mock("../merge-pending-move.js", () => ({
+  findMergeablePendingMove: async () => null,
+  endMergedMove: vi.fn(),
+}));
 vi.mock(
   "../../../notifications/mark-proposal-notifications-actioned.js",
   () => ({

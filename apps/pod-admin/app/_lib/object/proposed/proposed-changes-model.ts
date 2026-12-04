@@ -126,7 +126,7 @@ export function overlapping(items: readonly PendingChange[]): Set<string> {
 /**
  * Whether the object page may draw the verbs for this request (F5): not
  * while it needs a choice its request page offers. A twin (which existing
- * record it means, `DecisionMode` other than plain, or a stopped approval
+ * record it means, `DecisionMode` other than plain or a path, or a stopped approval
  * that met existing records) and a tool run (the values it runs with) are
  * decided there.
  */
@@ -135,7 +135,12 @@ export function decidesOnObject(args: {
   toolRun: boolean;
   stoppedOnTwins: boolean;
 }): boolean {
-  return args.mode === "plain" && !args.toolRun && !args.stoppedOnTwins;
+  // A move of several steps: the same bar draws its Stop at verbs here too.
+  return (
+    (args.mode === "plain" || args.mode === "path") &&
+    !args.toolRun &&
+    !args.stoppedOnTwins
+  );
 }
 
 /** Which waiting change is shown: the picked one while it still waits, else the oldest. */
