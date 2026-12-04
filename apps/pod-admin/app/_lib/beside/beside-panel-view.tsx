@@ -25,10 +25,20 @@ import {
 import { Maximize2, MoreHorizontal, X } from "lucide-react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
-import { objectPage } from "../object/content/markdown-model";
-import type { BesideTarget } from "./beside-model";
+import { openPath } from "../../open/open-shell";
+import {
+  besideMenu,
+  type BesideMenuItem,
+  type BesideTarget,
+} from "./beside-model";
 import { besideKeyAction, isTextEntry } from "./beside-keys";
 import { CATALOGS } from "./copy";
+
+const MENU_WORD = {
+  "copy-link": "panel.copyLink",
+  "switch-off": "panel.switch.off",
+  "switch-on": "panel.switch.on",
+} as const satisfies Record<BesideMenuItem, keyof typeof CATALOGS.en>;
 
 /** Where the panel sits: in the console's row, or beside an `/open` page. */
 export type BesidePlacement = "shell" | "page";
@@ -45,6 +55,11 @@ export interface BesidePanelProps {
   placement: BesidePlacement;
   /** The off switch: whether objects open beside for this person. */
   on: boolean;
+  /**
+   * Offer turning the switch off: only where the person can turn it back
+   * on (`BesideDoor.canSwitchOff`). Turning it back on is always offered.
+   */
+  canSwitchOff: boolean;
   /** True once after the person opened it: focus moves to its heading. */
   takeFocus?: () => boolean;
   onClose: () => void;
@@ -59,6 +74,7 @@ export function BesidePanel({
   target,
   placement,
   on,
+  canSwitchOff,
   takeFocus,
   onClose,
   onOpenPage,
@@ -71,7 +87,7 @@ export function BesidePanel({
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const noun = resolveObjectNoun(target.kind, locale);
-  const page = objectPage(target.kind, target.id) ?? "/";
+  const page = openPath(target.kind, target.id);
 
   // Opened (or replaced) by the person: their focus follows the object.
   // Opened by the address alone (a reload, a copied link): focus stays.
@@ -142,12 +158,14 @@ export function BesidePanel({
             </Button>
           </DropdownTrigger>
           <DropdownMenu aria-label={t("panel.more")}>
-            <DropdownItem key="copy-link" onPress={onCopyLink}>
-              {t("panel.copyLink")}
-            </DropdownItem>
-            <DropdownItem key="switch" onPress={onToggle}>
-              {t(on ? "panel.switch.off" : "panel.switch.on")}
-            </DropdownItem>
+            {besideMenu(on, canSwitchOff).map((item) => (
+              <DropdownItem
+                key={item}
+                onPress={item === "copy-link" ? onCopyLink : onToggle}
+              >
+                {t(MENU_WORD[item])}
+              </DropdownItem>
+            ))}
           </DropdownMenu>
         </Dropdown>
         <Button

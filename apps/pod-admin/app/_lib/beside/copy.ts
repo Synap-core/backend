@@ -20,6 +20,10 @@ export const en = {
   "panel.switch.on": "Open beside the page again",
   "panel.switch.offDone": "Objects now open in this tab.",
   "panel.switch.onDone": "Objects now open beside the page.",
+  // The same switch in the console's side nav (pressed = on).
+  "nav.switch": "Open beside the page",
+  "nav.switch.hint":
+    "A record, a session, a goal or a process a page opens shows beside it",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -34,6 +38,9 @@ export const fr: Catalog<typeof en> = {
   "panel.switch.on": "Ouvrir de nouveau à côté de la page",
   "panel.switch.offDone": "Les éléments s’ouvrent maintenant dans cet onglet.",
   "panel.switch.onDone": "Les éléments s’ouvrent maintenant à côté de la page.",
+  "nav.switch": "Ouvrir à côté de la page",
+  "nav.switch.hint":
+    "Une fiche, une session, un objectif ou un processus qu’une page ouvre s’affiche à côté d’elle",
 };
 
 export const CATALOGS = { en, fr };

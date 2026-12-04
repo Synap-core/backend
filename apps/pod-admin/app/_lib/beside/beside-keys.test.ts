@@ -24,10 +24,12 @@ function press(over: Partial<BesideKeyPress>): BesideKeyPress {
 describe("the panel's keys", () => {
   it("Escape closes the panel", () => {
     expect(besideKeyAction(press({ key: "Escape" }))).toBe("close");
-    // Also while typing in the panel: Escape is never text.
-    expect(besideKeyAction(press({ key: "Escape", inTextEntry: true }))).toBe(
-      "close"
-    );
+  });
+
+  it("Escape in a text field is the field's (an inline edit's cancel): the panel stays open", () => {
+    expect(
+      besideKeyAction(press({ key: "Escape", inTextEntry: true }))
+    ).toBeNull();
   });
 
   it("one press closes one layer: an Escape a menu or a confirm already answered is not the panel's", () => {
@@ -82,9 +84,16 @@ describe("where focus returns on close", () => {
     type El = { isConnected: boolean; name?: string };
     const opener: El = { isConnected: true, name: "opener" };
     const page: El = { isConnected: true, name: "main" };
-    expect(focusReturnTarget(opener, page)).toBe(opener);
-    expect(focusReturnTarget({ isConnected: false }, page)).toBe(page);
-    expect(focusReturnTarget(null, page)).toBe(page);
-    expect(focusReturnTarget(null, null)).toBeNull();
+    let asked = 0;
+    const fallback = () => {
+      asked += 1;
+      return page;
+    };
+    expect(focusReturnTarget(opener, fallback)).toBe(opener);
+    // The page is not touched (made focusable) while the opener is there.
+    expect(asked).toBe(0);
+    expect(focusReturnTarget({ isConnected: false }, fallback)).toBe(page);
+    expect(focusReturnTarget(null, fallback)).toBe(page);
+    expect(focusReturnTarget(null, () => null)).toBeNull();
   });
 });

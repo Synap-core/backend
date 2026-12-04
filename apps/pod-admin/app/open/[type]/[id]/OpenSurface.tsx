@@ -84,7 +84,9 @@ export function OpenSurface({
       <ConsoleRoleProvider role={props.viewerIsPodAdmin ? "admin" : "member"}>
         {/* A frame on this page opens an object beside it, as in the
             console (`app/_lib/beside`). */}
-        <BesideHost email={identity}>
+        {/* Turning it off is offered only to a reader with the console:
+            its side nav turns it back on (the same choice, per person). */}
+        <BesideHost email={identity} canSwitchOff={canGoHome === true}>
           <div className="flex">
             <div className="min-w-0 flex-1">
               <OpenSurfaceBody {...props} />

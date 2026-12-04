@@ -14,6 +14,9 @@
  *
  * Outside a host (`useBeside()` → null) nothing opens beside: a page's
  * "open this" changes the page, as before.
+ *
+ * What it does on open and close is `createBesideActions` (pure, tested
+ * without a browser); this file only hands it the browser.
  */
 
 import {
@@ -27,21 +30,18 @@ import {
   type ReactNode,
 } from "react";
 import { LG_UP } from "../../../lib/use-media-query";
-import {
-  BESIDE_PARAM,
-  besideTarget,
-  opensBeside,
-  readBesideOn,
-  withBeside,
-  writeBesideOn,
-  type BesideTarget,
-} from "./beside-model";
-import { focusReturnTarget } from "./beside-keys";
+import { readBesideOn, writeBesideOn } from "./beside-model";
+import { createBesideActions, type BesideWindow } from "./beside-actions";
 
 export interface BesideDoor {
   /** Whether this person lets objects open beside (the off switch). */
   on: boolean;
   setOn: (next: boolean) => boolean;
+  /**
+   * Whether this page may offer turning the switch OFF: only where the
+   * person also has a way to turn it back on (the console's side nav).
+   */
+  canSwitchOff: boolean;
   /**
    * Open `kind`/`id` beside the page. False when it does not open beside
    * (switched off, a window under 1024 px, a kind that opens as a page): the
@@ -73,100 +73,95 @@ function storage(): Storage | null {
   }
 }
 
-function wideWindow(): boolean {
-  try {
-    return window.matchMedia(LG_UP).matches;
-  } catch {
-    return false;
-  }
-}
-
-function besideIsOpen(): boolean {
-  return new URL(window.location.href).searchParams.has(BESIDE_PARAM);
-}
-
-function replaceAddress(next: string): void {
-  window.history.replaceState(window.history.state, "", next);
-}
-
-/** The page's own focus target when what opened the panel is gone. */
-function pageFallback(): HTMLElement | null {
-  const main = document.querySelector<HTMLElement>("main") ?? document.body;
-  if (main && main !== document.body && !main.hasAttribute("tabindex")) {
-    main.setAttribute("tabindex", "-1");
-  }
-  return main;
-}
+/** The browser's own window, for `createBesideActions`. */
+const BROWSER: BesideWindow = {
+  href: () => window.location.href,
+  replace: (href) =>
+    window.history.replaceState(window.history.state, "", href),
+  activeElement: () => {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && active !== document.body
+      ? active
+      : null;
+  },
+  wide: () => {
+    try {
+      return window.matchMedia(LG_UP).matches;
+    } catch {
+      return false;
+    }
+  },
+  // Asked only when what opened the panel is gone: the page's `<main>`,
+  // made focusable for this one move.
+  pageFallback: () => {
+    const main = document.querySelector<HTMLElement>("main");
+    if (!main) return null;
+    if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+    return main;
+  },
+  later: (run) => {
+    requestAnimationFrame(run);
+  },
+};
 
 export function BesideHost({
   email,
+  canSwitchOff,
+  initialOn = true,
+  win = BROWSER,
   children,
 }: {
   /** The signed-in person: the off switch is remembered per person. */
   email: string | undefined;
+  /**
+   * The page has a way to turn the switch back on. The console has its side
+   * nav. An `/open` page offers turning it off only to a reader who has the
+   * console (a member or an admin): the same choice, remembered per person
+   * in this browser, comes back on from the console's side nav.
+   */
+  canSwitchOff: boolean;
+  /** For a test drawn on the server: the switch's first state. */
+  initialOn?: boolean;
+  /** For a test: the window the host acts on. */
+  win?: BesideWindow;
   children: ReactNode;
 }) {
   // On for the server and the first client paint alike (no hydration
   // mismatch); the remembered choice is read once mounted.
-  const [on, setOnState] = useState(true);
+  const [on, setOnState] = useState(initialOn);
   useEffect(() => {
     setOnState(readBesideOn(storage(), email));
   }, [email]);
 
-  const invoker = useRef<HTMLElement | null>(null);
-  const focusPending = useRef(false);
+  // Read at the moment of an open, so the actions stay one stable object.
+  const onRef = useRef(on);
+  useEffect(() => {
+    onRef.current = on;
+  }, [on]);
+  const actions = useMemo(
+    () => createBesideActions(win, () => onRef.current),
+    [win]
+  );
 
   const setOn = useCallback(
     (next: boolean) => {
+      onRef.current = next;
       setOnState(next);
       return writeBesideOn(storage(), email, next);
     },
     [email]
   );
 
-  const show = useCallback((target: BesideTarget) => {
-    // The FIRST opener is kept while the panel stays open: an open from
-    // inside the panel replaces its object, and closing still returns to
-    // where the person started.
-    if (!besideIsOpen()) {
-      const active = document.activeElement;
-      invoker.current =
-        active instanceof HTMLElement && active !== document.body
-          ? active
-          : null;
-    }
-    focusPending.current = true;
-    replaceAddress(withBeside(window.location.href, target));
-  }, []);
-
-  const consumeFocus = useCallback(() => {
-    const pending = focusPending.current;
-    focusPending.current = false;
-    return pending;
-  }, []);
-
-  const open = useCallback(
-    (kind: string, id: string) => {
-      const target = besideTarget(kind, id);
-      if (!opensBeside(target, on, wideWindow())) return false;
-      show(target);
-      return true;
-    },
-    [on, show]
-  );
-
-  const close = useCallback(() => {
-    focusPending.current = false;
-    replaceAddress(withBeside(window.location.href, null));
-    const back = focusReturnTarget(invoker.current, pageFallback());
-    invoker.current = null;
-    // After the panel leaves the page, so focus is not lost with it.
-    requestAnimationFrame(() => back?.focus({ preventScroll: true }));
-  }, []);
-
   const door = useMemo<BesideDoor>(
-    () => ({ on, setOn, open, close, consumeFocus }),
-    [on, setOn, open, close, consumeFocus]
+    () => ({
+      on,
+      setOn,
+      canSwitchOff,
+      open: actions.open,
+      close: actions.close,
+      consumeFocus: actions.consumeFocus,
+    }),
+    [on, setOn, canSwitchOff, actions]
   );
 
   return (

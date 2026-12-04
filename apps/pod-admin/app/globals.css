@@ -300,9 +300,10 @@ body {
 }
 
 /* ----------------------------------------------------------------------
- * The beside panel (`app/_lib/beside/beside-panel.tsx`) arrives with the
- * `slide-in-side` preset (motion.md §2), once, when it appears: replacing
- * its object does not play it again. Under reduced motion the movement is
+ * The beside panel (`app/_lib/beside/beside-panel.tsx`) arrives once, when
+ * it appears; replacing its object does not play it again. Its TIMING is the
+ * `slide-in-side` enter token (motion.md §2); the 8 px slide and the fade
+ * are this file's own keyframes. Under reduced motion the movement is
  * dropped and the fade stays.
  * ------------------------------------------------------------------- */
 .beside-panel {

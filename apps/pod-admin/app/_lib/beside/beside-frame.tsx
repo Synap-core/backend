@@ -21,6 +21,7 @@ import { OpenInAppLink } from "../object/open-in-app-link";
 import type { ObjectFrame } from "../object/views/object-frame";
 import type { LoadFailure } from "../object/load-failure";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { openPath } from "../../open/open-shell";
 import { CATALOGS } from "./copy";
 
 /** Read the object again: the panel mounts its body anew. Null: no retry. */
@@ -87,5 +88,5 @@ export const BESIDE_FRAME: ObjectFrame = {
   object: (props) => <BesideObject {...props} />,
   // Another object reached from the panel ("Run again", a parent session)
   // opens as its page, as from the receiver card.
-  pathFor: (kind, id) => `/open/${kind}/${encodeURIComponent(id)}`,
+  pathFor: openPath,
 };

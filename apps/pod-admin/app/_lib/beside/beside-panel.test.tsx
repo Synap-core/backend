@@ -27,6 +27,7 @@ function panel(kind: "session" | "entity" | "track" | "playbook") {
       target={{ kind, id: ID }}
       placement="shell"
       on
+      canSwitchOff
       onClose={noop}
       onOpenPage={noop}
       onCopyLink={noop}

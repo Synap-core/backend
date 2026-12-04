@@ -101,7 +101,7 @@ export function AdminShell({
               onOpenSearch={openSearch}
               onOpenNav={() => setNavOpen(true)}
             />
-            <BesideHost email={operatorEmail}>
+            <BesideHost email={operatorEmail} canSwitchOff>
               <div className="flex min-h-0 flex-1">
                 <SideNav />
                 <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BESIDE_KINDS,
   besideKey,
+  besideMenu,
   besideTarget,
   opensBeside,
   parseBesideParam,
@@ -127,5 +128,20 @@ describe("the off switch", () => {
     expect(opensBeside(target, false, true)).toBe(false);
     expect(opensBeside(target, true, false)).toBe(false);
     expect(opensBeside(besideTarget("document", ID), true, true)).toBe(false);
+  });
+});
+
+describe("the More menu offers the switch only where it can be undone", () => {
+  it("on, where the switch comes back (the console): Copy link and Always open in this tab", () => {
+    expect(besideMenu(true, true)).toEqual(["copy-link", "switch-off"]);
+  });
+
+  it("on, for a reader with no way back on (an /open guest): no off switch", () => {
+    expect(besideMenu(true, false)).toEqual(["copy-link"]);
+  });
+
+  it("off (a ?beside= link shows the panel): turning it back on is always offered", () => {
+    expect(besideMenu(false, false)).toEqual(["copy-link", "switch-on"]);
+    expect(besideMenu(false, true)).toEqual(["copy-link", "switch-on"]);
   });
 });

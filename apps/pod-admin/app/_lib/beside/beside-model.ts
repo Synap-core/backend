@@ -138,3 +138,21 @@ export function opensBeside(
 ): target is BesideTarget {
   return target !== null && on && wide;
 }
+
+/** What the panel's More menu offers. */
+export type BesideMenuItem = "copy-link" | "switch-off" | "switch-on";
+
+/**
+ * The More menu: Copy link always; the switch only where it can be undone.
+ * Turning it OFF is offered only where the person can turn it back on
+ * (`canSwitchOff`: the console, or an `/open` reader who has the console);
+ * turning it back ON is always offered (a panel shown by a `?beside=` link
+ * while the switch is off).
+ */
+export function besideMenu(
+  on: boolean,
+  canSwitchOff: boolean
+): BesideMenuItem[] {
+  if (!on) return ["copy-link", "switch-on"];
+  return canSwitchOff ? ["copy-link", "switch-off"] : ["copy-link"];
+}

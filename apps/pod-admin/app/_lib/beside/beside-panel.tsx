@@ -22,7 +22,7 @@ import { EntityView } from "../../open/_views/entity-view";
 import { SessionBody } from "../object/views/session-body";
 import { GoalObject } from "../object/views/goal-object";
 import { ProcessObject } from "../object/views/process-object";
-import { objectPage } from "../object/content/markdown-model";
+import { openPath } from "../../open/open-shell";
 import {
   BESIDE_PARAM,
   parseBesideParam,
@@ -69,7 +69,7 @@ function LiveBesidePanel({
   // Try again mounts the body anew: its reads, which failed, run again.
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const page = objectPage(target.kind, target.id) ?? "/";
+  const page = openPath(target.kind, target.id);
 
   const copyLink = async () => {
     try {
@@ -95,6 +95,7 @@ function LiveBesidePanel({
       target={target}
       placement={placement}
       on={door.on}
+      canSwitchOff={door.canSwitchOff}
       takeFocus={door.consumeFocus}
       onClose={door.close}
       onOpenPage={() => router.push(page)}

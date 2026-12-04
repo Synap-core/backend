@@ -8,6 +8,10 @@
  *   keeps it). An overlay opened from the panel (a menu, a confirm) answers
  *   its own Escape first and marks the press handled (`defaultPrevented`):
  *   the panel then stands down, so one press closes one layer.
+ * - Escape while focus is in a text field does NOT close the panel: an
+ *   inline edit or a composer may take Escape as "cancel my edit" without
+ *   marking the press handled, and closing would throw the edit away. The
+ *   person leaves the field (Tab) and presses Escape again, or uses Close.
  * - Mod+Enter opens the object as a page (⌘ on macOS, Ctrl elsewhere),
  *   except while the person types: a text field keeps its own Mod+Enter.
  *
@@ -40,7 +44,8 @@ export function besideKeyAction(press: BesideKeyPress): BesideKeyAction {
   if (press.key === "Escape") {
     const plain =
       !press.metaKey && !press.ctrlKey && !press.altKey && !press.shiftKey;
-    return plain ? "close" : null;
+    if (!plain || press.inTextEntry) return null;
+    return "close";
   }
   if (press.key === "Enter") {
     const mod = press.macLike
@@ -83,12 +88,12 @@ const NON_TEXT_INPUTS = new Set([
 /**
  * Where focus goes when the panel closes: what opened it (a button, a row,
  * or the frame a page asked from), if it is still on the page; otherwise the
- * page itself (`fallback`, the `<main>` or the page's first heading).
+ * page itself (`fallback`, the `<main>`), asked for only then.
  */
 export function focusReturnTarget<T extends { isConnected?: boolean }>(
   invoker: T | null | undefined,
-  fallback: T | null | undefined
+  fallback: () => T | null | undefined
 ): T | null {
   if (invoker && invoker.isConnected !== false) return invoker;
-  return fallback ?? null;
+  return fallback() ?? null;
 }
