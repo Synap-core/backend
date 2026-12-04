@@ -1240,6 +1240,36 @@ export async function buildWorkGraph(
   };
 }
 
+/** The graph's lists cut by their own rule in `keepWorkGraphNodes`. */
+const OWN_PARTS = new Set(["nodes", "edges", "goals", "decisions", "entities"]);
+
+/**
+ * The rows of a list that name their sessions (`sessionId`, or
+ * `sessions[].sessionId`), kept for the held sessions; a row naming several
+ * keeps only the held ones. A row that names no session is kept.
+ */
+function keepSessionRows(
+  rows: readonly unknown[],
+  held: ReadonlySet<string>
+): unknown[] {
+  return rows.flatMap((row) => {
+    if (!isRecord(row)) return [row];
+    if (typeof row.sessionId === "string") {
+      return held.has(row.sessionId) ? [row] : [];
+    }
+    if (Array.isArray(row.sessions)) {
+      const sessions = row.sessions.filter(
+        (s) =>
+          isRecord(s) &&
+          typeof s.sessionId === "string" &&
+          held.has(s.sessionId)
+      );
+      return sessions.length ? [{ ...row, sessions }] : [];
+    }
+    return [row];
+  });
+}
+
 /**
  * The graph cut to its first `keep` nodes (window nodes first, open first:
  * the read's own order), for a door whose reply has a budget (MCP). What
@@ -1283,16 +1313,18 @@ export function keepWorkGraphNodes(graph: WorkGraph, keep: number): WorkGraph {
       ? trackIds.has(e.from) && endKept(e.to, e.toKind)
       : keptFromSession.has(e)
   );
-  const pullRequests = graph.pullRequests.flatMap((pr) => {
-    const sessions = pr.sessions.filter((s) => held.has(s.sessionId));
-    return sessions.length ? [{ ...pr, sessions }] : [];
-  });
+  // Every other list names the sessions it belongs to: cut by that, so a
+  // part added to the graph later is cut by construction.
+  const parts = Object.fromEntries(
+    Object.entries(graph)
+      .filter(([key, value]) => Array.isArray(value) && !OWN_PARTS.has(key))
+      .map(([key, value]) => [key, keepSessionRows(value as unknown[], held)])
+  ) as Partial<WorkGraph>;
   return {
     ...graph,
+    ...parts,
     nodes,
     edges,
-    pullRequests,
-    holds: graph.holds.filter((h) => held.has(h.sessionId)),
     goals: graph.goals.filter((g) => trackIds.has(g.id)),
     decisions: graph.decisions.filter((d) => entityIds.has(d.id)),
     entities: graph.entities.filter((t) => entityIds.has(t.id)),
