@@ -9,6 +9,7 @@ import {
   RENDERER_BUNDLE_MAX_KIT_LAYERS,
   RENDERER_BUNDLE_MAX_MODULE_BYTES,
   RENDERER_BUNDLE_MAX_TOTAL_BYTES,
+  RENDERER_HOST_MODULES_READ_MAX,
   kitLayersImportedBy,
   rendererKitLayerOf,
   rendererSetDigestText,
@@ -353,6 +354,10 @@ describe("kit layers, the document default and declared writes (contract v6)", (
 
   it("at most 12 layers (contract 8: shared layers grouped by who uses them)", () => {
     expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBe(12);
+    // Every layer a bundle may carry fits in one hostModules read.
+    expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBeLessThanOrEqual(
+      RENDERER_HOST_MODULES_READ_MAX
+    );
     const d = layered();
     const names = "abcdefghijk".split("");
     for (const l of names) {

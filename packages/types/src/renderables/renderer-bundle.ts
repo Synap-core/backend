@@ -72,6 +72,13 @@ export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
  */
 export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 12;
 /**
+ * The most modules one `renderers.hostModules` read may name (its router's
+ * input). A host reads each kit layer by name: every layer a bundle may carry
+ * must fit in one read (`RENDERER_BUNDLE_MAX_KIT_LAYERS` is at most this,
+ * pinned by a test).
+ */
+export const RENDERER_HOST_MODULES_READ_MAX = 16;
+/**
  * The most code one bundle carries in all (host modules and cells): 16 MB,
  * the control plane's renderer-bundle publish body (CP 45771cd3,
  * `RENDERER_BUNDLE_PUBLISH_BODY_LIMIT_BYTES`). With 12 layers of up to 4 MB

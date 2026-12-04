@@ -20,6 +20,7 @@ import {
   FRAME_KIT_LAYER_EMBEDDING,
   cellModuleFrameKit,
   cellModuleHostModulesRefusal,
+  cellModuleKitLayerSource,
   cellModuleKitLayers,
   cellModuleNeedsKitWith,
   cellModuleNeedsJsxDev,
@@ -531,6 +532,38 @@ describe("kit layers embed transitively (frame contract 8)", () => {
       expect(cellModuleKitLayers(code), code).toEqual(["shared"]);
     expect(cellModuleNeedsKit('import{a}from"@synap/kit";')).toBe(true);
     expect(cellModuleNeedsKit('const name = "@synap/kit";')).toBe(false);
+  });
+
+  it("a layer named like an Object property (@synap/kit/constructor) is no source: refused by name, never embedded, never a crash", () => {
+    const code = `import { X } from "@synap/kit/constructor";\nimport { Y } from "@synap/kit/hasownproperty";\n${CELL}`;
+    expect(cellModuleKitLayers(code)).toEqual([
+      "constructor",
+      "hasownproperty",
+    ]);
+    expect(
+      cellModuleKitLayerSource(HOST.kitLayers, "constructor")
+    ).toBeUndefined();
+    expect(
+      cellModuleKitLayerSource({ x: 1 as unknown as string }, "x")
+    ).toBeUndefined();
+    expect(cellModuleFrameKit(code, HOST)).toEqual({
+      kit: false,
+      layers: ["constructor", "hasownproperty"],
+    });
+    expect(cellModuleHostModulesRefusal(code, HOST)).toMatch(
+      /@synap\/kit\/constructor, @synap\/kit\/hasownproperty/
+    );
+    const p = payload(build(code, HOST));
+    expect(Object.keys(p).filter((k) => k.startsWith("kit:"))).toEqual([]);
+    // The kit itself importing it: the same.
+    const host = {
+      ...HOST,
+      kit: `import { X } from "@synap/kit/constructor";\n${KIT}`,
+    };
+    expect(() => build(BOARD, host)).not.toThrow();
+    expect(cellModuleHostModulesRefusal(BOARD, host)).toMatch(
+      /@synap\/kit\/constructor/
+    );
   });
 
   it("a frame whose modules import no layer is byte-identical to contract 7's", () => {

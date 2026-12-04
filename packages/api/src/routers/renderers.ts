@@ -22,6 +22,7 @@
  */
 
 import { z } from "zod";
+import { RENDERER_HOST_MODULES_READ_MAX } from "@synap-core/types/renderables";
 import { router, podProcedure, podAdminProcedure } from "../trpc.js";
 import { readRendererBundleUpdateState } from "../services/renderers/renderer-bundle-updates.js";
 import {
@@ -51,7 +52,7 @@ export const renderersRouter = router({
               z.string().regex(/^(?:[A-Za-z]{1,32}|kit:[a-z][a-z0-9-]{0,31})$/)
             )
             .min(1)
-            .max(16)
+            .max(RENDERER_HOST_MODULES_READ_MAX)
             .optional(),
         })
         .optional()

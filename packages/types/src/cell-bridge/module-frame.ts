@@ -192,6 +192,22 @@ export function cellModuleKitLayers(code: string): string[] {
  */
 export const FRAME_KIT_LAYER_EMBEDDING = "transitive" as const;
 
+/**
+ * A kit layer's source, only when it is the host's OWN string: a layer name
+ * comes from code the host did not write (`@synap/kit/constructor` is a valid
+ * name), so an inherited property (`Object.prototype.constructor`) or a
+ * non-string is no source.
+ */
+export function cellModuleKitLayerSource(
+  kitLayers: Readonly<Record<string, string>> | null | undefined,
+  layer: string
+): string | undefined {
+  if (!kitLayers || !Object.prototype.hasOwnProperty.call(kitLayers, layer))
+    return undefined;
+  const source: unknown = kitLayers[layer];
+  return typeof source === "string" ? source : undefined;
+}
+
 /** The kit modules one frame embeds: the base kit or not, and its layers, sorted. */
 export interface CellModuleFrameKit {
   kit: boolean;
@@ -216,8 +232,10 @@ export function cellModuleFrameKit(
   for (;;) {
     const before = `${kit} ${layers.size}`;
     const sources = [
-      ...(kit ? [modules?.kit ?? ""] : []),
-      ...[...layers].map((layer) => modules?.kitLayers?.[layer] ?? ""),
+      ...(kit && typeof modules?.kit === "string" ? [modules.kit] : []),
+      ...[...layers].map(
+        (layer) => cellModuleKitLayerSource(modules?.kitLayers, layer) ?? ""
+      ),
     ];
     for (const source of sources) {
       if (cellModuleNeedsKit(source)) kit = true;
@@ -288,7 +306,7 @@ export function cellModuleHostModulesRefusal(
   const embedded = cellModuleFrameKit(code, modules);
   if (embedded.kit && !has("kit")) missing.push("@synap/kit");
   for (const layer of embedded.layers) {
-    const source = modules?.kitLayers?.[layer];
+    const source = cellModuleKitLayerSource(modules?.kitLayers, layer);
     if (typeof source !== "string" || source.length === 0)
       missing.push(`@synap/kit/${layer}`);
   }
@@ -337,8 +355,9 @@ export function buildCellModuleFrameSrcdoc(
     viewSdk: utf8ToBase64(SYNAP_VIEW_SDK),
   };
   if (react) {
-    const add = (key: string, source: string | undefined) => {
-      if (source) modulePayload[key] = utf8ToBase64(source);
+    const add = (key: string, source: unknown) => {
+      if (typeof source === "string" && source)
+        modulePayload[key] = utf8ToBase64(source);
     };
     add("react", hostModules.react);
     add("jsxRuntime", hostModules.jsxRuntime);
@@ -353,7 +372,10 @@ export function buildCellModuleFrameSrcdoc(
     const embedded = cellModuleFrameKit(code, hostModules);
     if (embedded.kit) add("kit", hostModules.kit);
     for (const layer of embedded.layers)
-      add(`kit:${layer}`, hostModules.kitLayers?.[layer]);
+      add(
+        `kit:${layer}`,
+        cellModuleKitLayerSource(hostModules.kitLayers, layer)
+      );
   }
 
   // reactBoot runs INSIDE the module's try-block, but the bootstrap runs in

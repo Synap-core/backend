@@ -245,6 +245,7 @@ export {
   buildCellModuleFrameSrcdoc,
   cellModuleFrameKit,
   cellModuleHostModulesRefusal,
+  cellModuleKitLayerSource,
   cellModuleKitLayers,
   cellModuleNeedsJsxDev,
   cellModuleNeedsKit,
