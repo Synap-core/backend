@@ -332,8 +332,8 @@ const VOLATILE_DEDUP_KEYS = new Set([
  * handed the gate, minus its per-attempt minted `id` and minus the install
  * clock on its package source-link (`metadata.marketSource.installedAt`). The
  * ONE rule both the dedup hash (two pending copies) and
- * `expirePendingCreatesOfLandedRecord` (a pending copy of a record that has
- * since landed) apply.
+ * `retireProposalsSatisfiedBy` (fact `record_landed`: a pending copy of a
+ * record that has since landed) apply.
  *
  * The install clock: every package install/update run stamps
  * `installedAt: new Date().toISOString()` into the source-link it writes on a
@@ -351,6 +351,28 @@ export function createdRecordIdentity(
 ): Record<string, unknown> {
   const { id: _mintedId, ...rest } = record;
   return withoutInstallClock(rest);
+}
+
+/**
+ * `record` without the `cause` a reaction stamps on the move it proposes
+ * (`TransitionCause`: the transition that set it off, its chain, its depth;
+ * `moveStatus` files it inside the `entity/transition` record). It says WHY
+ * this filing happened, not WHAT it changes: two output approvals of one stage
+ * each fired `builtin:approved-output-reaches-status`, each with its own
+ * source transition, so the same "move finding f40e7783 fixing → fixed" was
+ * filed three times in six minutes (live 2026-11-27: 523ab42c, d3b5805f,
+ * f8d92473; their payloads differed only in `cause.chainId` /
+ * `cause.transitionId` once the volatile keys were stripped). The rest of the
+ * move (the thing, its facet or role, `expectedFrom`, `to`) still tells two
+ * moves apart: a different destination is a different proposal. The first
+ * filing keeps its cause. Never mutates `record`.
+ */
+function withoutMoveCause(
+  record: Record<string, unknown>
+): Record<string, unknown> {
+  if (!("cause" in record)) return record;
+  const { cause: _filingCause, ...rest } = record;
+  return rest;
 }
 
 /** `record` without `metadata.marketSource.installedAt`, never mutating it. */
@@ -430,7 +452,9 @@ export function computeProposalDedupHash(p: {
   ) {
     payload.data = isCreate
       ? createdRecordIdentity(record)
-      : withoutInstallClock(record);
+      : withoutInstallClock(
+          action === "transition" ? withoutMoveCause(record) : record
+        );
   }
   const canonical = {
     workspaceId: p.workspaceId ?? null,
