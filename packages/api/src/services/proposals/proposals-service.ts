@@ -1403,11 +1403,16 @@ function assertReopenable(data: unknown): void {
   }
 }
 
-/** The envelope without the last attempt's failure record. */
+/**
+ * The envelope without the last attempt's failure record, nor the person's
+ * approval kept for a run without them (`auto-apply-failed.ts`): a new
+ * version needs a new approval.
+ */
 function withoutFailureRecord(data: unknown): Record<string, unknown> {
   const {
     failure: _failure,
     planFailure: _planFailure,
+    autoApply: _autoApply,
     ...rest
   } = (data ?? {}) as Record<string, unknown>;
   return rest;

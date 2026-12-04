@@ -46,7 +46,7 @@ import { GOVERNANCE_REASON_RULE_REACH } from "@synap-core/types/trust-ladder";
 import { needsYouRisk } from "@synap-core/types/needs-you";
 import { isDestructiveAction } from "@synap/governance-policy";
 import { proposalPageT } from "./copy";
-import { isApplied } from "./document-layer-model";
+import { isApplied } from "@synap-core/types/proposals/readings";
 
 /** The change a header badge draws: one glyph per shape of change. */
 export type ChangeBadgeShape =

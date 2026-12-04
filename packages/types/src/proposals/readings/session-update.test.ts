@@ -108,6 +108,30 @@ describe("sessionUpdateView", () => {
     expect(v.withdraws).toEqual(["Screenshots of the page"]);
   });
 
+  it("carries the step's and the outputs' KEYS, so a surface places them on the session by key (D1)", () => {
+    const v = sessionUpdateView(
+      {
+        currentStage: "pr-opened",
+        completeOutput: "pull-request",
+        retireOutput: "screenshots",
+      },
+      null,
+      {
+        stage: { key: "pr-opened", label: "PR opened and gated" },
+        outputs: [{ key: "pull-request", label: "Pull request on backend" }],
+      }
+    )!;
+    expect(v.stageKey).toBe("pr-opened");
+    expect(v.completeKeys).toEqual(["pull-request"]);
+    expect(v.withdrawKeys).toEqual(["screenshots"]);
+    const only = sessionUpdateView({ progress: 40 }, null)!;
+    expect([only.stageKey, only.completeKeys, only.withdrawKeys]).toEqual([
+      null,
+      [],
+      [],
+    ]);
+  });
+
   it("no declared name (an older pod, an unreadable session): the key's words", () => {
     const v = sessionUpdateView(
       { currentStage: "pr-opened", completeOutput: "pull-request" },

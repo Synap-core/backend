@@ -39,12 +39,11 @@ import { navHref } from "../../../lib/console-nav";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { proposalPageT } from "./copy";
 import {
-  cornerMarkWords,
   undoNeedsConfirm,
-  type DecidedLineView,
-  type DocumentLayerOp,
   type FrameState,
-} from "./document-layer-model";
+  type ObjectLayerOp,
+} from "@synap-core/types/proposals/readings";
+import { cornerMarkWords, type DecidedLineView } from "./document-layer-model";
 
 const FRAME_CLASS: Record<FrameState, string> = {
   proposed: "rq-proposed",
@@ -53,7 +52,7 @@ const FRAME_CLASS: Record<FrameState, string> = {
 };
 
 /** The corner mark: the change's glyph and its words, never colour alone. */
-export function CornerMark({ layer }: { layer: DocumentLayerOp }) {
+export function CornerMark({ layer }: { layer: ObjectLayerOp }) {
   const Glyph =
     layer.op === "create"
       ? Plus
@@ -81,7 +80,7 @@ export function ProposedFrame({
 }: {
   state: FrameState;
   /** What the request does: its corner mark, drawn while it is to decide. */
-  layer: DocumentLayerOp;
+  layer: ObjectLayerOp;
   /** The top row's other end: the object's door, the drift mark. */
   aside?: ReactNode;
   children: ReactNode;

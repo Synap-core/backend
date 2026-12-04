@@ -6,8 +6,11 @@
  * reads and writes it would refuse).
  *
  * Bump it, and record the new shape in its test, whenever an op gains, loses
- * or changes a param (`read-ops.ts`, `write-ops.ts`), the init context gains a
- * field a cell reads (`CellFrameInitContext`), or a message gains a field.
+ * or changes a param (`read-ops.ts`, `write-ops.ts`), an op's answer changes
+ * shape (it joins or leaves `CELL_BRIDGE_PROJECT_SPACE_OPS`, a param becomes
+ * a list), the init context gains a field a cell reads
+ * (`CellFrameInitContext`), a cell may declare a new input
+ * (`CELL_FRAME_INPUTS`), or a message gains a field.
  *
  *   1  the contract before 23 Nov 2026
  *   2  `views.execute` limit / offset, `update_entity` title (alone or with
@@ -28,5 +31,20 @@
  *      cell on a project reads `CELL_BRIDGE_PROJECT_SPACE_OPS` across them
  *      (`CellBridgeProjectAnswer`), and what a space connects to:
  *      `connections.list`, `capabilities.list` (lean answers)
+ *   8  batch reads: `flow.of` and `attention.needsYou` take `profileSlugs`,
+ *      `playbook.process` takes `playbookIds` (a list param,
+ *      `CELL_BRIDGE_LIST_PARAMS`), answered per key
+ *      (`CellBridgeBatchAnswer`); and `attention.needsYou` on a project reads
+ *      every space of it (`CELL_BRIDGE_PROJECT_SPACE_OPS`, answered per
+ *      space); each space of a project answer carries its `name`; a frame
+ *      may open a `workspace` (`FRAME_OPEN_KINDS`). From 8 the shape also
+ *      holds the project ops, the list params and the open kinds: moving an
+ *      op in or out of them changes its answer.
+ *   9  the proposed input (`proposed-input.ts`, wave 7 design fe9803a4
+ *      §2.2): a renderer bundle's cell declares `inputs: ["proposed"]`, and
+ *      only then its init carries `proposed` (the object as a pending request
+ *      would leave it: the fields the request sets, their values now and
+ *      after); while it does, every write from the frame is answered denied.
+ *      From 9 the shape also holds the declarable inputs and the proposed ops.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 7;
+export const CELL_BRIDGE_CONTRACT_VERSION = 9;

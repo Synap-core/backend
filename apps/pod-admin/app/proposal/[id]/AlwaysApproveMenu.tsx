@@ -7,7 +7,8 @@
  * change nor the AI and saved space-scoped rules that read "your AIs".
  *
  * What the sheet offers is the ONE derivation (`deriveAlwaysRuleOptions`,
- * `@synap-core/types/trust-ladder`, through `always-sheet-model.ts`):
+ * `@synap-core/types/trust-ladder`, through the shared sheet model in
+ * `@synap-core/types/proposals/readings`, `always-sheet.ts`):
  *   - two levels, the AI first and preselected ("Always let Claude Code update
  *     changes"), then every AI ("Always let your AIs update changes"), both
  *     pod-wide, no space row; a "never" writes the same target, so it refuses
@@ -83,11 +84,19 @@ import {
   alwaysOptionsOf,
   saveAlways,
   waitingFor,
-  type ProposalForRule,
-} from "./always-sheet-model";
+  type AlwaysRuleRequest,
+} from "@synap-core/types/proposals/readings";
 import { approveInput, renderedRevision } from "./use-proposal-decision";
 
-export type { ProposalForRule } from "./always-sheet-model";
+/**
+ * The request as pod admin renders it: the shared sheet's fields
+ * (`AlwaysRuleRequest`), plus what approving it from the sheet sends.
+ */
+export interface ProposalForRule extends AlwaysRuleRequest {
+  targetId?: string | null;
+  workspaceId?: string | null;
+  revisionHistory?: unknown;
+}
 // The model, for the page's tests (one import for the sheet and its order).
 export {
   alwaysOffered,
@@ -95,7 +104,7 @@ export {
   alwaysRefused,
   saveAlways,
   waitingFor,
-} from "./always-sheet-model";
+} from "@synap-core/types/proposals/readings";
 
 /** Which trigger opens the sheet: the split button's chevron, or the
  *  labelled button of the wide bar. */

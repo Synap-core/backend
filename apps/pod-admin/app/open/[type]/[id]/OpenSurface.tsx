@@ -7,8 +7,9 @@
  * (`app/_lib/object`), one file each under `../../_views/`. Every other known
  * kind is a BOUNCE: a card that names the object (from
  * `diagnose.resolveOpen`, the same user-floored resolver the desktop uses)
- * and hands it to the app. This file keeps only the parse outcome, the
- * identity frame and the routing.
+ * and hands it to the app, except a space or a project this reader sees,
+ * whose map is drawn here (`MapView`, decision 2fc8b713). This file keeps
+ * only the parse outcome, the identity frame and the routing.
  */
 
 import { ConsoleRoleProvider } from "../../../(admin)/components/side-nav-role";
@@ -23,6 +24,9 @@ import { OpenMessage } from "../../open-shell";
 import { AgentView } from "../../_views/agent-view";
 import { AutomationView } from "../../_views/automation-view";
 import { BounceView } from "../../_views/bounce-view";
+import { MapView } from "../../_views/map-view";
+import { opensOnMap } from "../../open-model";
+import type { SpaceMapLayer } from "../../../_lib/space-map/layer";
 import { CapabilityView } from "../../_views/capability-view";
 import { CellView } from "../../_views/cell-view";
 import { ChannelView } from "../../_views/channel-view";
@@ -47,6 +51,11 @@ interface SurfaceProps {
    * to the object, which the page opens on (Surfaces P3).
    */
   surface?: string | null;
+  /**
+   * `?layer=` off the link (`parseMapLayer`): the focus of a space's or a
+   * project's map.
+   */
+  layer?: SpaceMapLayer | null;
 }
 
 /**
@@ -82,6 +91,7 @@ function OpenSurfaceBody({
   flowType,
   viewerIsPodAdmin,
   surface,
+  layer = null,
 }: SurfaceProps) {
   if (
     surface &&
@@ -118,6 +128,16 @@ function OpenSurfaceBody({
         />
       );
     case "bounce":
+      if (opensOnMap(parsed)) {
+        return (
+          <MapView
+            type={parsed.type}
+            id={parsed.id}
+            layer={layer}
+            viewerIsPodAdmin={viewerIsPodAdmin}
+          />
+        );
+      }
       return (
         <BounceView
           type={parsed.type}

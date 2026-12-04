@@ -107,6 +107,8 @@ export const en = {
   "proposals.failure.sentBackUnnamed":
     "There was a problem: sent back to the AI to fix",
   "proposals.failure.retrying": "There was a problem: trying again on its own",
+  // `{when}` is `formatUntil` ("in 10m", "now").
+  "proposals.failure.retryingAttempt": "Try {attempt} of {max}, next {when}",
   "proposals.failure.needsYou.try_again": "Needs you: try it again",
   "proposals.failure.needsYou.connect":
     "Needs you: connect the account it uses",
@@ -116,6 +118,10 @@ export const en = {
   "proposals.failure.why.unreachable": "{agent} isn’t working on this anymore",
   "proposals.failure.why.unreachableUnnamed":
     "The AI isn’t working on this anymore",
+  "proposals.failure.why.retries_done":
+    "Tried {max, plural, one {once} other {# times}} on its own",
+  "proposals.failure.why.awaiting_connection":
+    "It goes ahead by itself once it is connected",
   "proposals.failure.action.try_again": "Try again",
   "proposals.failure.action.connect": "Connect",
   "proposals.failure.action.dismiss": "Dismiss",
@@ -220,6 +226,8 @@ export const fr: Catalog<typeof en> = {
     "Un problème est survenu\u00a0: renvoyé à l’IA pour correction",
   "proposals.failure.retrying":
     "Un problème est survenu\u00a0: nouvel essai automatique",
+  "proposals.failure.retryingAttempt":
+    "Essai {attempt} sur {max}, prochain {when}",
   "proposals.failure.needsYou.try_again": "À vous d’agir\u00a0: réessayez",
   "proposals.failure.needsYou.connect":
     "À vous d’agir\u00a0: connectez le compte qu’il utilise",
@@ -230,6 +238,10 @@ export const fr: Catalog<typeof en> = {
     "L’IA n’a pas réussi à le corriger, deux fois",
   "proposals.failure.why.unreachable": "{agent} ne travaille plus dessus",
   "proposals.failure.why.unreachableUnnamed": "L’IA ne travaille plus dessus",
+  "proposals.failure.why.retries_done":
+    "Essayé {max, plural, one {une fois} other {# fois}} automatiquement",
+  "proposals.failure.why.awaiting_connection":
+    "Il partira tout seul une fois le compte connecté",
   "proposals.failure.action.try_again": "Réessayer",
   "proposals.failure.action.connect": "Connecter",
   "proposals.failure.action.dismiss": "Écarter",

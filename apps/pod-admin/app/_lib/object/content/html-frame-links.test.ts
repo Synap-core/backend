@@ -171,6 +171,17 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     expect(calls).toEqual([`here /open/view/${ID}`]);
   });
 
+  it("a space map opens a space on /open/workspace (a pod admin goes on to the space's page, a member gets its map)", () => {
+    const { e, calls } = env();
+    const done = handleFrameOpen(
+      { source: FRAME, data: open("workspace") },
+      FRAME,
+      e
+    );
+    expect(done).toEqual({ action: "here", href: `/open/workspace/${ID}` });
+    expect(calls).toEqual([`here /open/workspace/${ID}`]);
+  });
+
   it("every kind a page may open has a console page (none is a dead door)", () => {
     for (const kind of FRAME_OPEN_KINDS) {
       const { e, calls } = env();

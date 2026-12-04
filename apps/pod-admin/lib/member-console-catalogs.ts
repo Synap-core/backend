@@ -24,6 +24,8 @@ export const MEMBER_CONSOLE_CATALOGS: readonly string[] = [
   "app/_lib/approval-progress/copy.ts",
   "app/proposal/[id]/copy.ts",
   "app/open/copy.ts",
+  // The changes waiting on an object, decided on its `/open` page.
+  "app/_lib/object/proposed/copy.ts",
   // The rate-limit sentence every page shows (`lib/kratos-flow`).
   "lib/copy.ts",
 ];
@@ -41,4 +43,5 @@ export const MEMBER_CONSOLE_CATALOG_ROOTS: readonly string[] = [
   "app/proposal",
   "app/open",
   "app/_lib/request",
+  "app/_lib/object/proposed",
 ];

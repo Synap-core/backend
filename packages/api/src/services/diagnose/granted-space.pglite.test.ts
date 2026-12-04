@@ -266,17 +266,6 @@ const projectOnly = {
   ],
   clientId: null,
 } as KeyGrant;
-const podWideRead = {
-  scopes: [
-    {
-      permissions: ["entity.finding.read"],
-      workspaceIds: null,
-      projectIds: null,
-      entityIds: null,
-    },
-  ],
-  clientId: null,
-} as KeyGrant;
 const star = {
   scopes: [
     {
@@ -340,9 +329,8 @@ describe("diagnose answers a fenced key the health of the space its grant names"
     expect(await diag(grantOn(WS_HID), WS_HID)).toEqual(ghostOf(WS_HID));
   });
 
-  it("a grant that names no space (project-only, pod-wide read) reads no space", async () => {
+  it("a project-only grant names no space", async () => {
     expect(await diag(projectOnly, WS)).toEqual(ghostOf(WS));
-    expect(await diag(podWideRead, WS)).toEqual(ghostOf(WS));
   });
 
   it("an id that is not a workspace answers a fenced key as an absent id", async () => {
@@ -452,6 +440,123 @@ describe("the health a fenced key gets says what it could not read", () => {
     expect(JSON.stringify(await diag(readsFinding, WS))).toContain(
       "duplicateOf"
     );
+  });
+});
+
+describe("a key of limited permissions with no pin covers every space the person reads, if it reads entities", () => {
+  const unpinned = (...permissions: string[]) =>
+    grantOf(scope(permissions, null));
+  it("an unpinned entity-read scope diagnoses any space the person can see", async () => {
+    const g = unpinned("entity.finding.read");
+    for (const space of [WS, WS_OTHER]) {
+      const r = (await diag(g, space)) as { id: string; kind: string };
+      expect([r.kind, r.id]).toEqual(["workspace", space]);
+    }
+  });
+  it("the person's floor still applies: a space the person cannot see is a ghost", async () => {
+    expect(await diag(unpinned("entity.finding.read"), WS_HID)).toEqual(
+      ghostOf(WS_HID)
+    );
+  });
+  it("an unpinned scope without entity read is a ghost (pod-wide subjects only, or documents only)", async () => {
+    expect(await diag(unpinned("proposal.read", "session.read"), WS)).toEqual(
+      ghostOf(WS)
+    );
+    expect(await diag(unpinned("document.read"), WS)).toEqual(ghostOf(WS));
+  });
+  it("an object-pinned or project-pinned scope with no space is a ghost", async () => {
+    expect(
+      await diag(
+        grantOf(scope(["entity.finding.read"], null, { entityIds: [FINDING] })),
+        WS
+      )
+    ).toEqual(ghostOf(WS));
+    expect(
+      await diag(
+        grantOf(scope(["entity.finding.read"], null, { projectIds: [P_SEEN] })),
+        WS
+      )
+    ).toEqual(ghostOf(WS));
+  });
+  it("a scope pinned to ANOTHER space does not name this one, even beside an unpinned document scope", async () => {
+    expect(
+      await diag(
+        grantOf(
+          scope(["entity.finding.read"], [WS_OTHER]),
+          scope(["document.read"], null)
+        ),
+        WS
+      )
+    ).toEqual(ghostOf(WS));
+  });
+  it("its health says what it could not read: playbooks are withheld unless the unpinned scope reads them", async () => {
+    const entityOnly = checksOf(
+      await diag(unpinned("entity.finding.read"), WS)
+    );
+    expect(entityOnly.find((x) => x.id === "playbook-budget")!.status).toBe(
+      "cannot_tell"
+    );
+    const withPlaybooks = checksOf(
+      await diag(unpinned("entity.finding.read", "playbook.read"), WS)
+    );
+    expect(
+      withPlaybooks.find((x) => x.id === "playbook-budget")!.status
+    ).not.toBe("cannot_tell");
+  });
+});
+
+describe("review of the unpinned-scope fix (empty pins, mixed grants, other shapes)", () => {
+  const unpinned = (...permissions: string[]) =>
+    grantOf(scope(permissions, null));
+  it.each([
+    ["workspaceIds", { workspaceIds: [] }],
+    ["projectIds", { projectIds: [] }],
+    ["entityIds", { entityIds: [] }],
+  ])("an EMPTY %s pins to nothing: a ghost, never a 500", async (_n, pin) => {
+    const g = {
+      scopes: [
+        {
+          permissions: ["entity.read"],
+          workspaceIds: null,
+          projectIds: null,
+          entityIds: null,
+          ...pin,
+        },
+      ],
+      clientId: null,
+    } as KeyGrant;
+    expect(await diag(g, WS)).toEqual(ghostOf(WS));
+  });
+  it("a mixed grant: unpinned entity.read beside a write scope pinned to WS names only WS", async () => {
+    const g = grantOf(
+      scope(["entity.read"], null),
+      scope(["entity.finding.update"], [WS])
+    );
+    expect(((await diag(g, WS)) as { id: string }).id).toBe(WS);
+    expect(await diag(g, WS_OTHER)).toEqual(ghostOf(WS_OTHER));
+  });
+  it("an unpinned * beside a narrower scope (not full access) names every space the person reads", async () => {
+    const g = grantOf(scope(["*"], null), scope(["entity.finding.read"], [WS]));
+    for (const space of [WS, WS_OTHER])
+      expect(((await diag(g, space)) as { id: string }).id).toBe(space);
+    expect(await diag(g, WS_HID)).toEqual(ghostOf(WS_HID));
+  });
+  it("an unpinned WRITE-only scope reads no entity: a ghost", async () => {
+    expect(await diag(unpinned("entity.finding.create"), WS)).toEqual(
+      ghostOf(WS)
+    );
+  });
+  it("a kind-limited unpinned read names the space, with the kinds limited", async () => {
+    const r = await diag(unpinned("entity.other.read"), WS);
+    expect((r as { id: string }).id).toBe(WS);
+    expect(JSON.stringify(r)).not.toContain("duplicateOf");
+  });
+  it("a grant with a client id (an app's) is read the same way", async () => {
+    const g = {
+      scopes: [scope(["entity.finding.read"], null)],
+      clientId: "app-1",
+    } as KeyGrant;
+    expect(((await diag(g, WS)) as { id: string }).id).toBe(WS);
   });
 });
 
