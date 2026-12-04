@@ -825,6 +825,8 @@ describe("markers: the written output is checked", () => {
     ["&#x5B; references", "{notes}", { notes: "&#x5B;&#x5B;x" }],
     ["&lbrack; references", "{notes}", { notes: "&lbrack;&lbrack;x" }],
     ["leading zeros and any case", "{notes}", { notes: "&#0091;&LSQB;x" }],
+    ["hex with leading zeros", "{notes}", { notes: "[&#x005B;x" }],
+    ["closing forms in a value", "{notes}", { notes: "x&#93;&#93;" }],
     [
       "a reference split across values, closed by the template's ;",
       "{notes};{plan};",
