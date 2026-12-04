@@ -328,7 +328,7 @@ export async function generateEstimateDocument(
     ...refKeys.map((k) => kindCondition(REFERENCE_KINDS[k], facetScope)),
   ]);
   const [template, refRows] = await Promise.all([
-    scoped.findFirst<{
+    ({ findFirst: (_t: unknown, o: any) => (db as any).query.entities.findFirst(o) } as any).findFirst<{
       id: string;
       documentId: string | null;
       properties: Record<string, unknown> | null;
