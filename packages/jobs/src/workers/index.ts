@@ -341,6 +341,8 @@ import {
   CONTEXT_CARD_REFRESH_QUEUE,
 } from "./context-card-refresh.js";
 
+import { applyWorkPolicy } from "./work-policy.js";
+
 const logger = createLogger({ module: "workers" });
 
 /**
@@ -652,6 +654,9 @@ export async function createAllQueues(): Promise<void> {
  */
 export async function registerAllWorkers(): Promise<void> {
   const boss = getBoss();
+  // Every `boss.work` below polls as work-policy.ts says: the hot event
+  // queues drain their backlog, schedule-only queues poll slowly (95a2b0fb).
+  applyWorkPolicy(boss);
 
   // Reconcile system-owned profile contracts on every worker deployment, not
   // just when a new workspace is created. This lets existing pods receive

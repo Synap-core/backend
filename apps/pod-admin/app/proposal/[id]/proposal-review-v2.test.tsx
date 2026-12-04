@@ -130,6 +130,19 @@ vi.mock("../../../lib/trpc", async () => ({
       },
     },
     entities: { get: { useQuery: () => ({ data: undefined }) } },
+    /* A pending session update reads the session to draw the change on it
+       (`ProposedSession`, covered in `proposed-session.test.tsx`). Here the
+       viewer may not read it, so the page draws what the request sets. */
+    focusSessions: {
+      get: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: { data: { code: "NOT_FOUND" } },
+          refetch() {},
+        }),
+      },
+    },
     // A decided (or expired) proposal's page offers the next door from
     // Review's rows: nothing waits here.
     signals: {
@@ -644,6 +657,34 @@ describe("a skill rewrite (acts on its own)", () => {
     expect(seen).not.toContain(ALWAYS);
     // A plain change keeps the split.
     state.proposal = personCreate(null);
+    expect(named(render())).toContain(ALWAYS);
+  });
+});
+
+// Design c38564eb §3: a request a floor routed offers no "Always approve"
+// (the rule would be saved and never fire); it says which floor instead,
+// and "Always reject" stays (a deny is above the floors).
+describe("a request a floor routed", () => {
+  it("offers no Always approve, says why, and keeps Always reject", () => {
+    state.proposal = {
+      ...personCreate(null),
+      proposalType: "update",
+      governanceReason: "AGENT_SET_OFF_AUTOMATION",
+    };
+    const html = render();
+    const seen = named(html);
+    expect(seen).not.toContain(ALWAYS);
+    expect(seen).toContain(NEVER);
+    expect(text(html)).toContain(
+      "No rule can skip this: An AI's change set off one of your automations"
+    );
+  });
+
+  it("a reason a rule reaches keeps Always approve", () => {
+    state.proposal = {
+      ...personCreate(null),
+      governanceReason: "WRITES_REQUIRE_PROPOSAL",
+    };
     expect(named(render())).toContain(ALWAYS);
   });
 });

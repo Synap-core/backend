@@ -93,7 +93,8 @@ const PROJECT_WRITE_ROLES = ["owner", "admin", "editor"];
  */
 const POD_WRITE_ROLES = ["owner", "admin", "member"];
 
-export type DocumentRow = typeof documents.$inferSelect;
+/** A documents row as the API reads it: never `workingState` (the live room's Y.Doc; `scopedDb` leaves it out). */
+export type DocumentRow = Omit<typeof documents.$inferSelect, "workingState">;
 type ViewRow = typeof views.$inferSelect;
 
 /**
@@ -145,6 +146,7 @@ export async function loadReadableDocument(
   ).findFirst<ViewRow>(views, { where: eq(views.documentId, documentId) });
   const owned = view
     ? await db.query.documents.findFirst({
+        columns: { workingState: false },
         where: eq(documents.id, documentId),
       })
     : undefined;

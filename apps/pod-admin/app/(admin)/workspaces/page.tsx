@@ -4,7 +4,9 @@
  * Spaces — the index over every space (workspace) on this pod.
  *
  * Clicking a row opens `/workspaces/[id]`, which pod-admin serves itself:
- * Overview, Members, API keys, Connections and Governance. This page answers
+ * the space's map, then Overview, Members, API keys, Connections and
+ * Governance ("Members, keys & governance" opens its Members tab,
+ * `spaceTabHref`). This page answers
  * "what spaces live on this pod?" and "which one do I want to open?".
  * Lifecycle verbs that only a pod admin has (create, archive/restore,
  * delete) live in the row's action menu.
@@ -48,6 +50,7 @@ import {
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { trpc } from "../../../lib/trpc";
+import { spaceTabHref } from "./[id]/_lib/space-tabs";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import { navLabel } from "../../../lib/console-nav";
@@ -435,7 +438,7 @@ function WorkspaceRowActions({
               radius="sm"
               className="justify-start text-[12.5px]"
               startContent={<Settings2 className="h-3.5 w-3.5" />}
-              onPress={() => router.push(`/workspaces/${ws.id}`)}
+              onPress={() => router.push(spaceTabHref(ws.id, "members"))}
             >
               Members, keys &amp; governance
             </Button>

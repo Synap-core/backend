@@ -52,6 +52,8 @@ const REFUSAL_BY_REASON: Readonly<Record<string, RenderersRefusal>> = {
   renderer_bundle_no_control_plane: "no_control_plane",
   renderer_bundle_insecure_control_plane: "insecure_control_plane",
   renderer_bundle_pod_not_live: "pod_not_live",
+  // No words of its own: a failed Update shows the pod's sentence (`why`).
+  renderer_bundle_version_gone: "failed",
   RENDERER_HOST_SET_TAKEN: "other_renderers",
   RENDERER_BUNDLE_REQUIRES_UNMET: "needs_newer_pod",
 };
@@ -161,6 +163,8 @@ export type RenderersLast =
       act: "update" | "undo" | "pause";
       failure: RenderersActFailure;
       detail: string;
+      /** The pod's own sentence (`typedRefusalWhyOf`), when it sent one. */
+      why?: string | null;
     }
   | null;
 
@@ -198,6 +202,11 @@ export interface RenderersCardView {
   error: {
     line: RenderersLine;
     detail: string | null;
+    /**
+     * The pod's own sentence for a failed act with no words here: it stands
+     * in for `line`, as on the Updates review page.
+     */
+    why?: string | null;
     byPassAt: string | null;
     enroll: boolean;
   } | null;
@@ -289,6 +298,7 @@ function actError(last: RenderersLast): RenderersCardView["error"] {
   return {
     line: line(key),
     detail: last.detail,
+    why: f === "failed" ? (last.why ?? null) : null,
     byPassAt: null,
     enroll: f === "pod_not_enrolled",
   };

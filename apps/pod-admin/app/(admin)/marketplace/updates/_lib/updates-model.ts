@@ -655,10 +655,24 @@ export function updateFailureOf(error: unknown): UpdateFailure {
  * other failure.
  */
 export function catalogDefinitionRefusalOf(error: unknown): string | null {
+  const data = (error as { data?: { reasonCode?: unknown } } | null)?.data;
+  return data?.reasonCode === "INVALID_CATALOG_DEFINITION"
+    ? typedRefusalWhyOf(error)
+    : null;
+}
+
+/**
+ * The pod's own sentence for a TYPED refusal (it carries a `reasonCode`):
+ * the one place that reads it, so every update surface (the review page, the
+ * Renderers card) shows the same reason the same way. `null` for an untyped
+ * failure: its message is a log line, not words for a person.
+ */
+export function typedRefusalWhyOf(error: unknown): string | null {
   if (!error || typeof error !== "object") return null;
   const data = (error as { data?: { reasonCode?: unknown } }).data;
   const message = (error as { message?: unknown }).message;
-  return data?.reasonCode === "INVALID_CATALOG_DEFINITION" &&
+  return typeof data?.reasonCode === "string" &&
+    data.reasonCode.length > 0 &&
     typeof message === "string" &&
     message.length > 0
     ? message

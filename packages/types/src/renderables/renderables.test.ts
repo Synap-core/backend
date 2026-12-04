@@ -247,6 +247,9 @@ const LEAF_OUTSIDE_FILES: Readonly<Record<string, string>> = {
   // The live room's op name, which a bundle cell declaring it must pair with
   // its editor schema (renderer-bundle check).
   "../cell-bridge/live-room.js": "../cell-bridge/live-room.ts",
+  // The inputs a cell may declare and their one parser (frame contract v9),
+  // which the renderer-bundle check applies to a cell's `inputs`.
+  "../cell-bridge/proposed-input.js": "../cell-bridge/proposed-input.ts",
 };
 const IMPORT_FROM = /^\s*(?:import|export)[^;]*?from\s+"([^"]+)"/gm;
 

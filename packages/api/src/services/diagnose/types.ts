@@ -339,6 +339,30 @@ export interface CapabilityComposition {
 }
 
 /** Today's run-feed / per-run behaviour, preserved verbatim (back-compat). */
+/**
+ * One row of a run feed a key the grant fences reads: only fields the grant
+ * bounds. No project, subject, room, replay or `where` (a computer's name),
+ * which are read beside the bounded row.
+ */
+export interface GrantedRunRow {
+  id: string;
+  flowType: FlowType;
+  flowId: string | null;
+  flowName: string;
+  status: UnifiedRun["status"];
+  startedAt: Date;
+  completedAt: Date | null;
+  lastActivityAt: Date | null;
+  workspaceId: string | null;
+}
+
+/** A run feed for a fenced key: said to be "of what the key reads", never a bare empty. */
+export interface GrantedRunFeedReport {
+  mode: "granted-run-feed";
+  scope: string;
+  runs: GrantedRunRow[];
+}
+
 export interface RunFeedReport {
   mode: "run-feed";
   runs: UnifiedRun[];
@@ -356,7 +380,20 @@ export interface DiagnoseError {
   error: string;
 }
 
+/**
+ * What a key the grant fences gets for `diagnose({})`: a summary over what its
+ * grant reads (the review queue and the running sessions), each part either
+ * counted or WITHHELD, never 0 for a part the key cannot read.
+ */
+export interface GrantedSummaryReport {
+  mode: "granted-summary";
+  summary: string;
+  detail: { proposals: ClassReport; sessions: ClassReport };
+}
+
 export type DiagnoseResult =
+  | GrantedSummaryReport
+  | GrantedRunFeedReport
   | GlobalHealthReport
   | AgentScorecard
   | ClassReport

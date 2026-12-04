@@ -42,6 +42,7 @@ import {
   AUTO_UPDATE_ANCHOR,
   UPDATE_NOW_ANCHOR,
 } from "../../../updates/_lib/updates-model";
+import { typedRefusalWhyOf } from "../../../marketplace/updates/_lib/updates-model";
 import { en, fr } from "./copy";
 import {
   SYNAP_RENDERERS_SLUG,
@@ -154,6 +155,7 @@ export function RenderersCard() {
       act: which,
       failure: renderersActFailureOf(err),
       detail: errorDetail(err),
+      why: typedRefusalWhyOf(err),
     });
 
   const updates: RenderersUpdatesRead =
@@ -313,7 +315,7 @@ function ReadyRow({
             </p>
           )}
           <ErrorNote
-            message={say(view.error.line)}
+            message={view.error.why ?? say(view.error.line)}
             detail={view.error.detail}
           />
           {view.error.enroll && <CommandLine command={ENROLL_COMMAND} />}

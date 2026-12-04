@@ -238,21 +238,6 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
   { door: "bento/arrange", reason: SEVERED },
   { door: "context/link", reason: SEVERED },
   {
-    door: "entity/capture.graph",
-    reason:
-      "JUSTIFIED KEEP, not a severance — apply-approval.ts branch B0 applies it. " +
-      "That branch keys on the PAYLOAD SHAPE (`isCompositeProposalData`: an " +
-      "`operations[]` array of create_entity/create_relation/... ops) and runs " +
-      "at line ~495, long before `dispatchProposalApproval` at ~1553, so it " +
-      "materializes the whole graph through the real entity/relation callers. " +
-      "A proposalType-keyed scan structurally cannot see a payload predicate — " +
-      "the same payload-predicate blind spot (`document/user_edit` had it until " +
-      "the W4b patch executor gave it a registered approval half). " +
-      "Teaching the parser to treat a payload predicate as coverage would score " +
-      "every future composite-shaped door as wired, so this is acknowledged " +
-      "instead of widening the detector.",
-  },
-  {
     door: "entity/import.graph",
     reason:
       "JUSTIFIED KEEP, not a severance — apply-approval.ts branch B0 applies it. " +
@@ -276,7 +261,7 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
  * LOWERED. Raising it is how this contract would quietly erode, so any PR that
  * raises it is doing the thing this file exists to prevent.
  */
-const GAP_CEILING = 7;
+const GAP_CEILING = 6;
 
 // ── Load the sources ─────────────────────────────────────────────────────────
 

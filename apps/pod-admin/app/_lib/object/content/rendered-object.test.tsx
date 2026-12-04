@@ -399,3 +399,67 @@ describe("RendererNotice", () => {
     expect(out).toContain("DOOR");
   });
 });
+
+describe("a proposed state (frame contract v9): only a cell that declared it draws it", () => {
+  const PROPOSED = {
+    op: "update" as const,
+    fields: [
+      {
+        path: "properties.website",
+        op: "change" as const,
+        before: "https://old.example",
+        after: "https://acme.example",
+        drift: "unchanged" as const,
+      },
+    ],
+  };
+  const bound = () => {
+    reads.effective = {
+      data: {
+        "entity-detail": { kind: "cell", cellKey: BOARD, props: {} },
+        sources: { "entity-detail": "profile" },
+      },
+    };
+  };
+  const drawProposed = () =>
+    html(
+      <RenderedObject
+        subject={detail}
+        workspaceId="ws-1"
+        title="Acme"
+        fallback={FALLBACK}
+        proposed={PROPOSED}
+      />
+    );
+
+  it("a cell that did not declare it is never mounted: the page's own drawing", () => {
+    bound();
+    const out = drawProposed();
+    // The page's own drawing, in the resolved cell's place; no frame at all.
+    expect(out).toContain("<p>IDENTITY-CARD</p>");
+    expect(iframes(out)).toHaveLength(0);
+    expect(out).not.toContain('aria-busy="true"');
+    // A declaration anywhere but its stored config does not count.
+    reads.cell = { data: { ...CELL, inputs: ["proposed"] } };
+    expect(iframes(drawProposed())).toHaveLength(0);
+    reads.cell = {
+      data: { ...CELL, defaultConfig: { inputs: ["proposed", "draft"] } },
+    };
+    expect(iframes(drawProposed())).toHaveLength(0);
+  });
+
+  it("a cell that declared it runs, under the page's own drawing until ready", () => {
+    bound();
+    reads.cell = {
+      data: { ...CELL, defaultConfig: { inputs: ["proposed"] } },
+    };
+    const out = drawProposed();
+    expect(iframes(out)).toHaveLength(1);
+    expect(out).toContain("IDENTITY-CARD");
+  });
+
+  it("the same cell draws the object as it is when no proposed state is asked", () => {
+    bound();
+    expect(iframes(drawRecord())).toHaveLength(1);
+  });
+});

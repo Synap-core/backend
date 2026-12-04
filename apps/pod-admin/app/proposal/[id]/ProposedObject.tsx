@@ -36,7 +36,10 @@ import { ProposedFrame } from "./ProposedFrame";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { CodeSide, Value } from "./ProposedValue";
 import { proposalPageT } from "./copy";
-import { textIsObject, type FrameState } from "./document-layer-model";
+import {
+  textIsObject,
+  type FrameState,
+} from "@synap-core/types/proposals/readings";
 import type { PartEdge } from "./composite-parts-model";
 import type { RecordGroup } from "./record-groups";
 import type { RecordValue } from "./proposal-record-model";
@@ -46,9 +49,11 @@ import type { LayerRow, ObjectLayerView } from "./proposed-object-model";
 const ROWS_CLASS =
   "grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-[minmax(6rem,11rem)_1fr]";
 
-const INS_CLASS =
+/** An added or rewritten value: underlined (never colour alone). */
+export const INS_CLASS =
   "rounded-sm bg-status-healthy/20 underline decoration-status-healthy decoration-2 underline-offset-2";
-const DEL_CLASS =
+/** A removed or replaced value: struck. */
+export const DEL_CLASS =
   "rounded-sm bg-status-down/15 text-foreground/70 line-through decoration-status-down/60";
 
 function Empty() {

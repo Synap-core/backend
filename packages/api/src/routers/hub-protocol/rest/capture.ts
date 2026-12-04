@@ -804,6 +804,9 @@ export function registerCaptureRoutes(app: HubHono): void {
           ...(graph.relationsFailed
             ? { relationsFailed: graph.relationsFailed }
             : {}),
+          // Part of an applied capture landed: what did, each member that
+          // needs a fix, and what waits (the same answer synap_capture gives).
+          ...(graph.partial ? { partial: graph.partial } : {}),
           ...(graph.unmodeledProperties
             ? { unmodeledProperties: graph.unmodeledProperties }
             : {}),

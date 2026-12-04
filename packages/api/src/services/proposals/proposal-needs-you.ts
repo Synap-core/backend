@@ -48,6 +48,7 @@ import {
 } from "./proposal-waits.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { cannotApplyYet } from "@synap-core/types/proposals/cannot-apply";
+import { resolveProposalAttention } from "@synap-core/types/proposals/attention";
 import {
   sessionIdsBlockingOpenPr,
   type OpenPrBlockingRead,
@@ -57,7 +58,13 @@ export interface ProposalNeedsYouRow extends ProposalWaitsRow {
   createdAt: Date | string;
 }
 
-/** id → class, for every PENDING row (a decided row has no class). */
+/**
+ * id → class, for every PENDING row (a decided row has no class), and for a
+ * failed approval the pod handed back to the AI that filed it (decision A1,
+ * `data.failure.handling`): `working`, out of the headline, read by the ONE
+ * attention rule. A failed approval the person holds keeps no class, as
+ * before (the door counts it in the headline).
+ */
 export async function classifyPendingProposals(
   rows: readonly ProposalNeedsYouRow[],
   reader: SessionReader,
@@ -77,6 +84,15 @@ export async function classifyPendingProposals(
 ): Promise<Map<string, NeedsYouProposalClass>> {
   const pending = rows.filter((r) => r.status === "pending");
   const out = new Map<string, NeedsYouProposalClass>();
+  for (const row of rows) {
+    if (
+      row.status === "approval_failed" &&
+      resolveProposalAttention({ status: row.status, data: row.data }) ===
+        "notice"
+    ) {
+      out.set(row.id, "working");
+    }
+  }
   if (pending.length === 0) return out;
   const sessionIds = [
     ...new Set(

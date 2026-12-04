@@ -18,6 +18,10 @@ import {
   htmlByteLength,
 } from "../cell-bridge/frame-size.js";
 import { FRAME_ROOM_OP } from "../cell-bridge/live-room.js";
+import {
+  parseCellFrameInputs,
+  type CellFrameInput,
+} from "../cell-bridge/proposed-input.js";
 import { checkCellSource } from "./cell-source-checks.js";
 
 /** The bundle API this version of the contract reads. */
@@ -176,6 +180,13 @@ export interface RendererBundleCell {
    * `document.room`.
    */
   editorSchema?: number;
+  /**
+   * The inputs it draws beyond the object itself (frame contract v9,
+   * `cell-bridge/proposed-input.ts`): `"proposed"` = it draws the object as
+   * a pending request would leave it (`CellFrameInitContext.proposed`). A
+   * host passes an input ONLY to a cell that declares it. Absent: none.
+   */
+  inputs?: CellFrameInput[];
 }
 
 /**
@@ -509,6 +520,10 @@ export function validateRendererBundleDefinition(
           `${path}.editorSchema`,
           `A cell that declares ${FRAME_ROOM_OP} names the editor schema it writes.`
         );
+      if (cell.inputs !== undefined) {
+        const inputs = parseCellFrameInputs(cell.inputs);
+        if (!inputs.ok) add(`${path}.inputs`, inputs.error);
+      }
       if (!text(cell.code)) {
         add(`${path}.code`, "The cell has no code.");
         return;

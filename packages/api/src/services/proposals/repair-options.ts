@@ -41,6 +41,7 @@ import {
   type PropertyIssue,
 } from "@synap/database";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
+import { memberRepairsOf, type ProposalMemberRepair } from "./member-fixes.js";
 import {
   describeSetupRepair,
   type ProposalRepairSetup,
@@ -93,6 +94,14 @@ export interface ProposalRepair {
    * Absent for a proposal that takes no input.
    */
   setup?: ProposalRepairSetup;
+  /**
+   * A capture that applied part of itself: each member that could not be
+   * filed, with the fixes a person can press (make the kind usable here,
+   * file it where the kind exists, create the kind, connect a service) and
+   * the links that wait on it (`member-fixes.ts`). Acted on through
+   * `proposals.repair` `member`. Absent when no member is waiting on a fix.
+   */
+  members?: ProposalMemberRepair[];
 }
 
 interface RepairSource {
@@ -225,6 +234,12 @@ export async function describeProposalRepair(
     fields: [],
   };
   if (!isRepairableKind(source)) {
+    // A capture that applied part of itself (founder, 3 Dec 2026): what each
+    // member that could not be filed needs. `repairable` stays about fields.
+    const members = isProposalUndecided(source.status)
+      ? memberRepairsOf(source.data)
+      : [];
+    if (members.length > 0) return { ...none, members };
     // A proposal that needs an input (finding 91a3bfd3): its setup rows.
     const setup = await describeSetupRepair(source, userId);
     // An unreadable setup is shown (the pod says it cannot tell what is

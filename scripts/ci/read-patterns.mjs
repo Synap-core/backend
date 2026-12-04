@@ -22,6 +22,24 @@
  *    A single-row read (`.limit(1)`, `findFirst`, `eq(proposals.id, …)`) is
  *    not a list read and is not counted.
  *
+ * 4. `document-working-state`: a read that loads the whole `documents` row.
+ *    `documents.working_state` is the live Y.Doc of the document's room as
+ *    base64 text (rewritten every 10 s by the realtime server), so it can be
+ *    megabytes; a whole-row read drags it through the API's event loop for
+ *    callers that never look at it (`documents.get` loaded it, then stripped
+ *    it). A read names its columns (`.select({ id: documents.id, … })`,
+ *    `documentReadColumns`) or leaves it out (`columns: { workingState: false }`).
+ *    Seen: `.select()` / `select({ x: documents })` / `...getTableColumns(
+ *    documents)` from or joining `documents`, `query.documents.findFirst|
+ *    findMany` with no `columns` that leaves `workingState` out, a bare
+ *    `.returning()` on an update/delete of `documents` (an insert's row is
+ *    new: its state is null), and
+ *    `SELECT * FROM documents`. The ONE code that needs the value (the
+ *    realtime room load) carries `// read-guard: <reason>`.
+ *    Not seen: `scopedDb(…).findFirst|findMany(documents, …)`, which leaves
+ *    the column out itself (`withDefaultColumns`, unit-tested), and a
+ *    relational `with: { document: … }`.
+ *
  * Static analysis on the TypeScript AST (drizzle builder chains, the
  * relational `db.query.<table>.findMany` API, and SQL text in template and
  * string literals). Regex is used only on SQL TEXT, never to find the code
@@ -62,6 +80,7 @@ export const PATTERNS = /** @type {const} */ ([
   "events-unbounded",
   "key-cast-to-text",
   "proposal-data-whole",
+  "document-working-state",
 ]);
 
 export const MARKER = "read-guard:";
@@ -392,6 +411,7 @@ export function findReadPatternSites(fileName, text) {
   const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const ev = tableBindings(sf, "events");
   const pr = tableBindings(sf, "proposals");
+  const doc = tableBindings(sf, "documents");
   const imported = importedNames(sf);
   let builders;
   const getBuilders = () => (builders ??= sameFileBuilders(sf));
@@ -507,6 +527,70 @@ export function findReadPatternSites(fileName, text) {
         }
       }
     }
+    // ── documents: a whole row loads working_state ────────────────────────
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      FROM_METHODS.has(n.expression.name.text) &&
+      n.arguments.length >= 1 &&
+      doc.isRef(n.arguments[0])
+    ) {
+      const root = chainOf(n)[0];
+      if (SELECT_ROOTS.has(methodOf(root))) {
+        const line = lineOf(n.expression.name.getStart(sf));
+        const sel =
+          methodOf(root) === "selectDistinctOn"
+            ? root.arguments[1]
+            : root.arguments[0];
+        const isWholeTable = (e) =>
+          doc.isRef(e) ||
+          (ts.isCallExpression(e) &&
+            e.expression.getText(sf) === "getTableColumns" &&
+            e.arguments[0] &&
+            doc.isRef(e.arguments[0]));
+        if (!sel) add("document-working-state", line, ".select() of documents");
+        else if (isWholeTable(sel))
+          add(
+            "document-working-state",
+            line,
+            "select(getTableColumns(documents))"
+          );
+        else {
+          let obj = sel;
+          if (ts.isIdentifier(sel)) obj = findConstObject(sf, sel.text) ?? sel;
+          if (ts.isObjectLiteralExpression(obj))
+            for (const prop of obj.properties) {
+              if (ts.isPropertyAssignment(prop) && doc.isRef(prop.initializer))
+                add(
+                  "document-working-state",
+                  lineOf(prop.getStart(sf)),
+                  `${prop.name.getText(sf)}: documents`
+                );
+              if (ts.isSpreadAssignment(prop) && isWholeTable(prop.expression))
+                add(
+                  "document-working-state",
+                  lineOf(prop.getStart(sf)),
+                  "...getTableColumns(documents)"
+                );
+            }
+        }
+      }
+    }
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      ["update", "delete"].includes(n.expression.name.text) &&
+      n.arguments.length >= 1 &&
+      doc.isRef(n.arguments[0])
+    ) {
+      for (const c of chainOf(n))
+        if (methodOf(c) === "returning" && c.arguments.length === 0)
+          add(
+            "document-working-state",
+            lineOf(c.expression.name.getStart(sf)),
+            `${n.expression.name.text}(documents).returning()`
+          );
+    }
     // ── relational API: <db>.query.<table>.findMany(…) ────────────────────
     if (
       ts.isCallExpression(n) &&
@@ -527,6 +611,29 @@ export function findReadPatternSites(fileName, text) {
         !drizzleEvBound(argText)
       )
         add("events-unbounded", line, `query.events.${method}`);
+      if (
+        table === "documents" &&
+        (method === "findMany" || method === "findFirst")
+      ) {
+        const cols =
+          arg && ts.isObjectLiteralExpression(arg)
+            ? arg.properties.find(
+                (p) =>
+                  ts.isPropertyAssignment(p) && p.name.getText(sf) === "columns"
+              )
+            : undefined;
+        let whole = true;
+        if (cols && ts.isObjectLiteralExpression(cols.initializer)) {
+          const entries = cols.initializer.properties
+            .filter(ts.isPropertyAssignment)
+            .map((p) => [p.name.getText(sf), p.initializer.getText(sf)]);
+          const ws = entries.find(([k]) => k === "workingState");
+          const inclusive = entries.some(([, v]) => v === "true");
+          whole = ws ? ws[1] === "true" : !inclusive;
+        }
+        if (whole)
+          add("document-working-state", line, `query.documents.${method}`);
+      }
       if (table === "proposals" && method === "findMany") {
         const cols =
           arg && ts.isObjectLiteralExpression(arg)
@@ -568,6 +675,12 @@ export function findReadPatternSites(fileName, text) {
           add("key-cast-to-text", line, "pk::text compared with a value");
         if (/\bSELECT\s+\*\s+FROM\s+"?proposals"?(?![\w."])/i.test(sqlText))
           add("proposal-data-whole", line, "SELECT * FROM proposals");
+        if (
+          /\bSELECT\s+(?:\w+\.)?\*\s+FROM\s+(?:public\.)?"?documents"?(?![\w."])/i.test(
+            sqlText
+          )
+        )
+          add("document-working-state", line, "SELECT * FROM documents");
         // `eq(sql`${t.id}::text`, value)`: the template is the whole operand.
         const p = n.parent;
         if (
@@ -663,10 +776,10 @@ export function mayHoldSite(text) {
   return (
     text.includes(MARKER) ||
     /::\s*text\b|\bAS\s+text\b/i.test(text) ||
-    /\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:public\.)?"?(?:events|proposals)"?(?![\w."])/i.test(
+    /\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:public\.)?"?(?:events|proposals|documents)"?(?![\w."])/i.test(
       text
     ) ||
-    (/\b(?:events|proposals)\b/.test(text) &&
+    (/\b(?:events|proposals|documents)\b/.test(text) &&
       (/["'][^"'\n]*(?:database|schema)[^"'\n]*["']/.test(text) ||
         /\bpgTable\(/.test(text)))
   );
