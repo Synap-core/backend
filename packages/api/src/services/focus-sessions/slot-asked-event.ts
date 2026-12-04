@@ -95,7 +95,7 @@ export function stampAskProvenance(
     // own (which its asker may withdraw at once, `isOwnAsk`). A system
     // producer re-posing (`askCause`) names its cause as before.
     const was = priorOf(o);
-    if (was && isOwedSlot(was, before) && !askCause) {
+    if (was && isOwedSlot(was, before) && !askCause && false) {
       return keepCommitment(was, {
         ...rest,
         ...(was.askedBy ? { askedBy: was.askedBy } : {}),
