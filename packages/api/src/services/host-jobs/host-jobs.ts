@@ -34,7 +34,8 @@
  * self-heal ladder files the person ONE "try again" card, an installation
  * request they approve in one tap (`installations/self-heal-notice`).
  * Reports and finishes store what the runner OBSERVED
- * (health, verify, version, os, arch). Health (ok, degraded, drifted, stale,
+ * (health, verify, version, os, arch, the tool's own state). Health (ok,
+ * degraded, drifted, stale,
  * unknown, failed) is a READ verdict ({@link installationHealth}), never
  * stored.
  */
@@ -69,10 +70,15 @@ import {
 import type {
   HostJobFile,
   HostLog,
+  HostToolState,
   HostVerify,
   LeasedHostJob,
 } from "@synap-core/types/host-jobs";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
+import {
+  settingsDeclarationOf,
+  settingsVersion,
+} from "@synap-core/types/capability-manifest";
 import { boxStatusForVerdict, capLog } from "../box-runs/box-runs.js";
 import { redactSecrets } from "../../utils/redact-secrets.js";
 import { askToTryAgainIfStopped } from "../installations/self-heal-notice.js";
@@ -608,6 +614,13 @@ export async function leaseHostJob(
       desiredVersion: inst?.desiredVersion ?? null,
       manifest: inst?.manifest ?? {},
       digests: inst?.digests ?? {},
+      // Read with the manifest they were checked against, so the two match
+      // even when the settings changed after the job was queued.
+      settings: inst?.settings ?? {},
+      settingsVersion: (() => {
+        const decl = settingsDeclarationOf(inst?.manifest ?? {});
+        return decl ? settingsVersion(decl) : null;
+      })(),
     },
     bindingId: job.bindingId,
     skillId: job.skillId,
@@ -762,6 +775,8 @@ export interface HostObserved {
   os?: string;
   arch?: string;
   verify?: HostVerify;
+  /** What the tool says about itself (`TOOL_STATES`). */
+  toolState?: HostToolState;
 }
 
 /** The verify excerpt as stored: masked again, whatever the runner did. */
@@ -804,11 +819,25 @@ function observedColumns(
     out.observedVersion = input.observedVersion;
   if (input.os !== undefined) out.observedOs = input.os;
   if (input.arch !== undefined) out.observedArch = input.arch;
-  if (input.health || input.verify) {
+  if (input.health || input.verify || input.toolState) {
     out.health = {
       ...(previous ?? {}),
       ...(input.health ?? {}),
       ...(input.verify ? { verify: storedVerify(input.verify) } : {}),
+      ...(input.toolState
+        ? {
+            tool: {
+              state: input.toolState.state,
+              ...(input.toolState.reason
+                ? { reason: redactSecrets(input.toolState.reason) }
+                : {}),
+              ...(input.toolState.since
+                ? { since: input.toolState.since }
+                : {}),
+              reportedAt: new Date().toISOString(),
+            },
+          }
+        : {}),
     };
     out.lastReportAt = new Date();
   }
@@ -1176,7 +1205,8 @@ function reverifySeconds(manifest: Record<string, unknown>): number {
  *               {@link INSTALLATION_REPORT_WINDOW_SECONDS}, or a tool was
  *               never verified;
  *   - failed    a tool's last verify did not pass;
- *   - degraded  a service reported a service not healthy;
+ *   - degraded  a service reported a service not healthy, or the tool said
+ *               it stopped (`health.tool.state: "stopped"`, its reason);
  *   - drifted   the observed version is not the approved one;
  *   - stale     a tool's last verify is older than its `reverifyEvery`;
  *   - ok        otherwise.
@@ -1251,6 +1281,14 @@ export function installationHealth(
           : `The last check failed (exit code ${row.health.verify.exitCode}).`
       );
     }
+  }
+  if (row.health?.tool?.state === "stopped") {
+    return verdict(
+      "degraded",
+      row.health.tool.reason
+        ? `It stopped: ${row.health.tool.reason}`
+        : "It stopped and gave no reason."
+    );
   }
   if (
     row.desiredVersion &&

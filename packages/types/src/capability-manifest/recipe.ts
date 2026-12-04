@@ -17,8 +17,10 @@
  *
  * Placeholders in `args` are `{name}` (the agent-wake grammar): a declared param,
  * `{workdir}` (the run's scratch folder), `{script:<file>}` (the path the runner
- * wrote that script to) or `{bin:<program>}` (a pinned program's path, so a
- * helper script runs the same ffmpeg the steps do). `renderRecipe` is the ONE way a recipe becomes argv;
+ * wrote that script to), `{bin:<program>}` (a pinned program's path, so a
+ * helper script runs the same ffmpeg the steps do) or `{setting:<key>}` (the
+ * installation's value of a scalar setting, `settings.ts`; which keys exist is
+ * the capability's, checked by `CapabilityComputerSpecSchema`). `renderRecipe` is the ONE way a recipe becomes argv;
  * the runner and the catalog test both go through it.
  */
 
@@ -213,6 +215,7 @@ export const recipeSchema = z
             continue;
           }
           if (ref.startsWith("bin:")) continue; // pinned per OS: checked by the capability (`capability.ts`)
+          if (ref.startsWith("setting:")) continue; // the capability's settings: checked by `CapabilityComputerSpecSchema`
           if ((RECIPE_RESERVED as readonly string[]).includes(ref)) continue;
           const param = r.params[ref];
           if (!param) {
@@ -324,6 +327,8 @@ export interface RecipeRunContext {
   scripts?: Record<string, string>;
   /** Pinned programs (`install.<os>.bins`); a program not listed is run by name. */
   bins?: Record<string, string>;
+  /** The installation's settings (`installations.settings`), for `{setting:<key>}`. */
+  settings?: Record<string, unknown>;
 }
 
 export interface RenderedStep {
@@ -358,6 +363,20 @@ export function renderRecipe(
     if (ref === "workdir") return run.workdir;
     if (ref.startsWith("bin:"))
       return run.bins?.[ref.slice("bin:".length)] ?? ref.slice("bin:".length);
+    if (ref.startsWith("setting:")) {
+      const key = ref.slice("setting:".length);
+      const value = run.settings?.[key];
+      if (value === undefined || value === null || typeof value === "object")
+        throw new Error(
+          `recipe ${recipe.name}: the installation has no value for the setting ${key}`
+        );
+      const text = String(value);
+      if (!whole && EMBEDDED_UNSAFE.test(text))
+        throw new Error(
+          `recipe ${recipe.name}: the setting ${key} (${JSON.stringify(text)}) is spliced into a larger argument, so it cannot hold spaces, quotes or : , ; = [ ] \\.`
+        );
+      return text;
+    }
     if (ref.startsWith("script:")) {
       const path = run.scripts?.[ref.slice("script:".length)];
       if (!path)

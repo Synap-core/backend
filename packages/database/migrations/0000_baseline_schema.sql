@@ -6222,6 +6222,7 @@ CREATE TABLE IF NOT EXISTS "installations" (
   "proposal_id"        uuid,
   "manifest"           jsonb       NOT NULL DEFAULT '{}'::jsonb,
   "digests"            jsonb       NOT NULL DEFAULT '{}'::jsonb,
+  "settings"           jsonb       NOT NULL DEFAULT '{}'::jsonb,
   "desired_state"      text        NOT NULL DEFAULT 'installed',
   "desired_version"    text,
   "approved_at"        timestamptz,

@@ -14,6 +14,13 @@
  *   licence      an SPDX expression; REQUIRED when runsOn includes computer
  *   services     containers by digest (a `service`); with install.<os> it would
  *                be a `tool` too, which is refused (`installKind`)
+ *   loginItem    per OS (darwin, linux): ONE user-level program started at
+ *                login (a macOS LaunchAgent, a systemd user unit), pinned to
+ *                a bin of install.<os>.bins. Never root: there is no key to
+ *                ask for it, so `elevation: never` holds (decision 8023c577)
+ *   postInstall  per OS: at most 7 steps the PERSON does once the tool is
+ *                installed (allow Screen Recording), and the page they start on
+ *   settings     what the person enters for this computer (`settings.ts`)
  *
  * Platform values are Node's `process.platform` / `process.arch`: what each
  * computer reports at enrolment. The UI says Mac, Linux, Windows. Windows may
@@ -26,6 +33,7 @@
  */
 
 import { z } from "zod";
+import { settingRefProblem, type SettingsDeclaration } from "./settings.js";
 
 export const COMPUTER_OSES = ["darwin", "linux", "win32"] as const;
 export type ComputerOs = (typeof COMPUTER_OSES)[number];
@@ -48,7 +56,8 @@ export const INSTALL_ELEVATIONS = ["never"] as const;
  * person's home), `{brewPrefix}` (`brew --prefix`), `{tools}` (the folder Synap
  * keeps this capability's tool files in), `{models}` (its model cache),
  * `{workdir}` (one run's scratch folder), `{fixture}` (a sample file the runner
- * ships for a smoke run). Anything else in braces is a typo.
+ * ships for a smoke run). Anything else in braces is a typo, except
+ * `{setting:<key>}` where `SETTING_PLACEHOLDER_SITES` allows it (`settings.ts`).
  */
 export const COMPUTER_PLACEHOLDERS = [
   "home",
@@ -69,6 +78,9 @@ export const COMPUTER_CAPABILITY_FIELDS = [
   "permissions",
   "licence",
   "services",
+  "loginItem",
+  "postInstall",
+  "settings",
 ] as const;
 
 /**
@@ -500,6 +512,73 @@ export const hostServiceSchema = z
   .strict();
 export const servicesSchema = z.array(hostServiceSchema).min(1).max(16);
 
+/** The systems a login item can be declared for (a LaunchAgent, a systemd user unit). */
+export const LOGIN_ITEM_OSES = ["darwin", "linux"] as const;
+/**
+ * A login item's name: reverse-DNS in lowercase (`live.synap.recorder`), a
+ * valid launchd label and a valid systemd unit name alike.
+ */
+export const LOGIN_ITEM_NAME = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+$/;
+export const LOGIN_ITEM_RESTARTS = ["never", "on-failure", "always"] as const;
+
+const osLoginItemSchema = z
+  .object({
+    /** The LaunchAgent label / the systemd user unit name (without `.service`). */
+    name: z
+      .string()
+      .max(128)
+      .regex(
+        LOGIN_ITEM_NAME,
+        "a login item name is reverse-DNS in lowercase (live.synap.recorder)"
+      ),
+    /** A bin this OS's install pins (`install.<os>.bins`): never a bare PATH lookup. */
+    program: nonEmpty.regex(
+      /^[A-Za-z0-9._-]+$/,
+      "a login item's program is a bin name of install.<os>.bins"
+    ),
+    /** Its argv after the program (`{placeholder}` and `{setting:<key>}` allowed). */
+    args: z.array(z.string().max(1024)).max(32).optional(),
+    /** Started again when it stops: never, on a failure (default), always. */
+    restart: z.enum(LOGIN_ITEM_RESTARTS).optional(),
+  })
+  .strict();
+
+export const loginItemSchema = z
+  .object({
+    darwin: osLoginItemSchema.optional(),
+    linux: osLoginItemSchema.optional(),
+  })
+  .strict()
+  .refine((v) => !!v.darwin || !!v.linux, {
+    message: "a login item is declared for darwin, linux or both",
+  });
+
+/** The act ask's bounds: at most 7 steps of at most 200 characters, an https page. */
+export const POST_INSTALL_MAX_STEPS = 7;
+export const POST_INSTALL_STEP_MAX = 200;
+
+const osPostInstallSchema = z
+  .object({
+    steps: z
+      .array(z.string().trim().min(1).max(POST_INSTALL_STEP_MAX))
+      .min(1)
+      .max(POST_INSTALL_MAX_STEPS),
+    url: z
+      .string()
+      .max(2048)
+      .regex(/^https:\/\/\S+$/, "a post-install url is https")
+      .optional(),
+  })
+  .strict();
+
+export const postInstallSchema = z
+  .object(perOs(osPostInstallSchema))
+  .strict()
+  .refine((v) => COMPUTER_OSES.some((os) => v[os]), {
+    message: "postInstall names at least one system (darwin, linux, win32)",
+  });
+export type PostInstall = z.infer<typeof osPostInstallSchema>;
+
 export const licenceSchema = z
   .string()
   .regex(
@@ -515,7 +594,21 @@ type ComputerFields = {
   uninstall?: z.infer<typeof uninstallSchema>;
   licence?: string;
   services?: z.infer<typeof servicesSchema>;
+  loginItem?: z.infer<typeof loginItemSchema>;
+  postInstall?: z.infer<typeof postInstallSchema>;
+  settings?: SettingsDeclaration;
 };
+
+/** The post-install steps a computer block declares for this system, or null. */
+export function postInstallFor(
+  manifest: Record<string, unknown> | null | undefined,
+  os: string | null | undefined
+): PostInstall | null {
+  if (!os || !manifest?.postInstall) return null;
+  const parsed = postInstallSchema.safeParse(manifest.postInstall);
+  if (!parsed.success) return null;
+  return (parsed.data as Record<string, PostInstall | undefined>)[os] ?? null;
+}
 
 /** `service`, `tool`, or null for a capability that installs nothing (it runs on the pod). */
 export function installKind(spec: ComputerFields): InstallKind | null {
@@ -537,7 +630,11 @@ export function computerOses(spec: ComputerFields): ComputerOs[] {
  *  - install / verify / uninstall belong to a computer capability only;
  *  - a computer capability has a licence, and install + verify for every OS it lists;
  *  - install / verify for an OS it does not list is refused (it would never run);
- *  - a GPL tool is never bundled (decision 4).
+ *  - a GPL tool is never bundled (decision 4);
+ *  - a login item is a tool's, on a system it lists, running a bin it pins;
+ *  - post-install steps are for a system it lists;
+ *  - `{setting:<key>}` stands only where `SETTING_PLACEHOLDER_SITES` says,
+ *    naming a declared setting (a folder one in a filesystem path).
  */
 export function computerPlacementProblems(
   spec: ComputerFields
@@ -545,7 +642,15 @@ export function computerPlacementProblems(
   const out: Array<[Array<string | number>, string]> = [];
   const onComputer = spec.placement?.runsOn.includes("computer") ?? false;
   if (!onComputer) {
-    for (const key of ["install", "verify", "uninstall", "services"] as const)
+    for (const key of [
+      "install",
+      "verify",
+      "uninstall",
+      "services",
+      "loginItem",
+      "postInstall",
+      "settings",
+    ] as const)
       if (spec[key])
         out.push([
           [key],
@@ -565,6 +670,11 @@ export function computerPlacementProblems(
           [key],
           `a capability is a tool (install.<os>) or a service (services), never both: drop ${key} or services`,
         ]);
+    if (spec.loginItem)
+      out.push([
+        ["loginItem"],
+        "a login item starts a tool's program at login: a service runs in containers, drop loginItem",
+      ]);
     const platforms = spec.placement?.platforms;
     if (!platforms || platforms.some((p) => p.os !== "linux"))
       out.push([
@@ -616,20 +726,69 @@ export function computerPlacementProblems(
           [key, os],
           `${key}.${os} is never used: placement.platforms does not list ${os}`,
         ]);
+  for (const key of ["loginItem", "postInstall"] as const)
+    for (const os of COMPUTER_OSES)
+      if ((spec[key] as Record<string, unknown> | undefined)?.[os] && !oses.includes(os))
+        out.push([
+          [key, os],
+          `${key}.${os} is never used: placement.platforms does not list ${os}`,
+        ]);
+  for (const os of LOGIN_ITEM_OSES) {
+    const item = spec.loginItem?.[os];
+    if (!item) continue;
+    if (!spec.install?.[os]?.bins?.[item.program])
+      out.push([
+        ["loginItem", os, "program"],
+        `the login item runs ${item.program}: pin it in install.${os}.bins`,
+      ]);
+  }
+  /** `{setting:<key>}` may stand here (`SETTING_PLACEHOLDER_SITES`): null, or "folder" for a path. */
+  const settingSite = (
+    path: Array<string | number>
+  ): "any" | "folder" | null => {
+    if (path[0] === "loginItem" && path[2] === "args") return "any";
+    if (
+      path[0] === "permissions" &&
+      path[1] === "filesystem" &&
+      path[3] === "path"
+    )
+      return "folder";
+    return null;
+  };
   const walk = (v: unknown, path: Array<string | number>): void => {
     if (typeof v === "string") {
-      for (const m of v.matchAll(PLACEHOLDER))
-        if (!(COMPUTER_PLACEHOLDERS as readonly string[]).includes(m[1]!))
+      for (const m of v.matchAll(PLACEHOLDER)) {
+        const ref = m[1]!;
+        if (ref.startsWith("setting:")) {
+          const site = settingSite(path);
+          const bad = site
+            ? settingRefProblem(
+                spec.settings,
+                ref.slice("setting:".length),
+                site === "folder"
+              )
+            : `{${ref}} cannot stand here: a setting fills only a login item's args, a permissions.filesystem path or a recipe's args`;
+          if (bad) out.push([path, bad]);
+          continue;
+        }
+        if (!(COMPUTER_PLACEHOLDERS as readonly string[]).includes(ref))
           out.push([
             path,
-            `{${m[1]}} is not a placeholder a computer fills (${COMPUTER_PLACEHOLDERS.map((p) => `{${p}}`).join(", ")})`,
+            `{${ref}} is not a placeholder a computer fills (${COMPUTER_PLACEHOLDERS.map((p) => `{${p}}`).join(", ")}, or {setting:<key>} where a setting may stand)`,
           ]);
+      }
     } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, [...path, i]));
     else if (v && typeof v === "object")
       for (const [k, x] of Object.entries(v))
         if (k !== "source" && k !== "expect") walk(x, [...path, k]);
   };
-  for (const key of ["install", "verify", "uninstall", "permissions"] as const)
+  for (const key of [
+    "install",
+    "verify",
+    "uninstall",
+    "permissions",
+    "loginItem",
+  ] as const)
     walk((spec as Record<string, unknown>)[key], [key]);
   for (const os of COMPUTER_OSES) {
     const inst = spec.install?.[os];

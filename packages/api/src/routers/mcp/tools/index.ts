@@ -7312,6 +7312,12 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe("For update: the version to move to."),
+        settings: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "Install/update: the tool's settings by key (market.search `settings`)."
+          ),
       }),
     }),
     defineTool({

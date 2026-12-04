@@ -20,8 +20,10 @@
  *
  * ONE wire for both installation kinds (installer reconciliation f75fbb48
  * §3.2): a `service` reports its services' health, a `tool` its verify result
- * and the version, OS and arch it observed. The pod derives health and drift
- * from them; the runner never says "healthy" or "drifted".
+ * and the version, OS and arch it observed, and the state the tool reports
+ * about itself (`toolState`, decision 8023c577: "stopped: only 2.8 GB free").
+ * The pod derives health and drift from them; the runner never says
+ * "healthy" or "drifted".
  *
  * Logs never leave the computer unasked: the heartbeat answers
  * `logsRequested`, and the runner sends the masked log in its next report.
@@ -147,12 +149,41 @@ export const HostVerifySchema = z.object({
 });
 export type HostVerify = z.output<typeof HostVerifySchema>;
 
+/**
+ * What a running tool says about ITSELF (decision 8023c577), read by the
+ * runner from the file the tool keeps, `{tools}/<capability>/state.json`,
+ * and sent with a report or a lifecycle finish:
+ *
+ *   running   it is doing its job
+ *   paused    the person paused it: nothing is wrong
+ *   stopped   it stopped itself and needs the person (`reason` says why, in
+ *             words a person reads: "only 2.8 GB free", "no destination")
+ *
+ * The pod keeps it on `installations.health.tool`; an installed tool whose
+ * last state is `stopped` reads `degraded`, with its reason.
+ */
+export const TOOL_STATES = ["running", "paused", "stopped"] as const;
+export type ToolState = (typeof TOOL_STATES)[number];
+export const TOOL_STATE_REASON_MAX = 300;
+
+export const HostToolStateSchema = z
+  .object({
+    state: z.enum(TOOL_STATES),
+    reason: z.string().trim().min(1).max(TOOL_STATE_REASON_MAX).optional(),
+    /** When the tool entered this state (ISO 8601), as it says. */
+    since: z.string().max(64).optional(),
+  })
+  .strict();
+export type HostToolState = z.output<typeof HostToolStateSchema>;
+
 /** What the runner observed on the computer (a tool; a service may send it). */
 const ObservedFields = {
   observedVersion: z.string().max(128).nullable().optional(),
   os: z.string().min(1).max(32).optional(),
   arch: z.string().min(1).max(32).optional(),
   verify: HostVerifySchema.optional(),
+  /** The tool's own state (`TOOL_STATES`), when it keeps one. */
+  toolState: HostToolStateSchema.optional(),
 };
 
 /** One service's health as the runner checked it (127.0.0.1 only). */
@@ -201,9 +232,13 @@ export const HostJobReportBodySchema = z
   })
   .refine(
     (b) =>
-      b.health !== undefined || b.log !== undefined || b.verify !== undefined,
+      b.health !== undefined ||
+      b.log !== undefined ||
+      b.verify !== undefined ||
+      b.toolState !== undefined,
     {
-      message: "a report carries health, a verify result, a log, or several",
+      message:
+        "a report carries health, a verify result, a tool state, a log, or several",
       path: ["health"],
     }
   );
@@ -309,6 +344,17 @@ export interface LeasedHostJob {
     manifest: Record<string, unknown>;
     /** Service id → image digest. */
     digests: Record<string, string>;
+    /**
+     * The installation's settings AS APPROVED (`installations.settings`), read
+     * at the lease with the manifest they were checked against, so the two
+     * always match. `{}` when it declares none. The runner writes
+     * `{ version: settingsVersion, values: settings }` to
+     * `{tools}/<capability>/settings.json` on install, update and verify, and
+     * fills `{setting:<key>}` from them.
+     */
+    settings: Record<string, unknown>;
+    /** `manifest.settings.version` (1 when unstated); null when it declares no settings. */
+    settingsVersion: number | null;
   };
   bindingId: string | null;
   skillId: string | null;

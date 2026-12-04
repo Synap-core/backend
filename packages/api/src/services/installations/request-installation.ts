@@ -35,7 +35,12 @@ import { capabilities } from "@synap/database/schema";
 import {
   CapabilityComputerSpecSchema,
   installKind,
+  loginItemSchema,
   pickComputerSpec,
+  resolveSettings,
+  settingsDeclarationOf,
+  type SettingsDeclaration,
+  type SettingsProblem,
 } from "@synap-core/types/capability-manifest";
 import { platformLabel } from "@synap-core/types/computers";
 import {
@@ -374,6 +379,12 @@ export interface CatalogPlacement {
   systems?: string[];
   licence?: string | null;
   computers?: ComputerChoice[];
+  /**
+   * The settings a person (or an agent's ask) gives when it installs
+   * (`manifest.settings`): each field's key, label, type, default and
+   * choices. Absent when it declares none.
+   */
+  settings?: SettingsDeclaration;
 }
 
 /**
@@ -381,7 +392,8 @@ export interface CatalogPlacement {
  * `market.search` and `synap_find`'s marketplace arm add to each capability
  * entry, so the two reads can never disagree. A capability that runs on a
  * computer adds its systems, its licence and the person's computers, each
- * with `canInstall` or `why` not (`computerChoices`). The person's computers
+ * with `canInstall` or `why` not (`computerChoices`), and the settings it
+ * asks for (`settings`). The person's computers
  * are read once per reader, only when an entry runs on a computer.
  */
 export function catalogPlacementReader(
@@ -404,10 +416,12 @@ export function catalogPlacementReader(
     );
     if (!p.runsOn.includes("computer")) return { runsOn: p.runsOn };
     computers ??= listPersonsComputers(personId);
+    const settings = settingsDeclarationOf(p.installable?.manifest ?? null);
     return {
       runsOn: p.runsOn,
       systems: p.platforms,
       licence: p.licence,
+      ...(settings ? { settings } : {}),
       computers: computerChoices(
         await computers,
         p.installable?.manifest ?? null
@@ -443,11 +457,14 @@ export type InstallationAsk =
         | "NOT_IN_CATALOG"
         | "NOT_INSTALLED"
         | "CANNOT_INSTALL"
+        | "INVALID_SETTINGS"
         | "DENIED";
       /** For CANNOT_INSTALL: which check refused it. */
       reason?: CannotInstallReason;
       error: string;
-      httpStatus: 403 | 404 | 409;
+      httpStatus: 400 | 403 | 404 | 409;
+      /** For INVALID_SETTINGS: each problem, by setting key. */
+      problems?: SettingsProblem[];
       /** The computer blocks it was checked against, for `computerChoices`. */
       manifest?: Record<string, unknown>;
     };
@@ -455,7 +472,7 @@ export type InstallationAsk =
 type Refused = Extract<InstallationAsk, { status: "refused" }>;
 
 function refused(
-  httpStatus: 403 | 404 | 409,
+  httpStatus: 400 | 403 | 404 | 409,
   code: Refused["code"],
   error: string,
   reason?: CannotInstallReason,
@@ -481,6 +498,13 @@ export interface InstallationAskInput {
   sessionId?: string;
   /** The asker's own WHY, appended to the card's sentence. */
   reasoning?: string;
+  /**
+   * Settings for this tool on this computer (`manifest.settings`), for an
+   * install or an update: merged over the ones kept, then the defaults, and
+   * checked strictly (`resolveSettings`). Absent: the ones kept, else the
+   * defaults. A key `null` clears it.
+   */
+  settings?: Record<string, unknown>;
   /**
    * The pod does not have the capability yet: check it against Synap's
    * catalog definition, and add it from the catalog when the install is
@@ -525,17 +549,84 @@ function readsClause(reads: readonly string[]): string {
   return ` ${reads.length === 1 ? "Its read-only recipe" : "Its read-only recipes"} ${reads.join(", ")} will run when an agent asks, without asking you.`;
 }
 
+/** A setting's value as the card shows it: short, never a raw object. */
+function shownValue(value: unknown): string {
+  const text = Array.isArray(value)
+    ? value
+        .map((v) => (typeof v === "string" ? v : JSON.stringify(v)))
+        .join(", ")
+    : typeof value === "boolean"
+      ? value
+        ? "yes"
+        : "no"
+      : typeof value === "string"
+        ? value
+        : JSON.stringify(value);
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+}
+
+/**
+ * The card's word on the settings this ask applies: every value of a first
+ * install, the changed ones of an update. Approving them is approving what
+ * the tool will do (which apps it records, where it stores), so they are
+ * said, never implied.
+ */
+export function settingsClause(
+  decl: SettingsDeclaration | null,
+  values: Record<string, unknown> | null,
+  previous: Record<string, unknown> | null
+): string {
+  if (!decl || !values) return "";
+  const lines: string[] = [];
+  for (const f of decl.fields) {
+    const now = values[f.key];
+    const before = previous?.[f.key];
+    if (previous && JSON.stringify(now) === JSON.stringify(before)) continue;
+    if (now === undefined && before === undefined) continue;
+    lines.push(
+      previous && before !== undefined
+        ? `${f.label}: ${shownValue(before)} → ${now === undefined ? "none" : shownValue(now)}`
+        : `${f.label}: ${now === undefined ? "none" : shownValue(now)}`
+    );
+  }
+  if (lines.length === 0) return "";
+  return ` ${previous ? "Settings change" : "Settings"}: ${lines.join("; ")}.`;
+}
+
+/**
+ * The card's word on a login item this ask adds (`loginItem.<os>`): a
+ * program that starts at every sign-in is named in the consent (design
+ * a634cc30 D3), never implied.
+ */
+export function loginItemClause(
+  manifest: Record<string, unknown>,
+  before: Record<string, unknown> | null,
+  os: string | null
+): string {
+  const nameOn = (m: Record<string, unknown> | null): string | null => {
+    if (!m?.loginItem || !os) return null;
+    const parsed = loginItemSchema.safeParse(m.loginItem);
+    if (!parsed.success) return null;
+    return (parsed.data as Record<string, { name: string } | undefined>)[os]
+      ?.name ?? null;
+  };
+  const name = nameOn(manifest);
+  if (!name || nameOn(before) === name) return "";
+  return ` It adds a login item, ${name}: a program of yours that starts when you sign in (never as administrator).`;
+}
+
 /** The sentence the approval card shows. */
 function reasoningFor(
   input: InstallationAskInput,
   live: boolean,
   addition: CatalogAddition | null,
   change: DefinitionChange | null = null,
-  reads: readonly string[] = []
+  reads: readonly string[] = [],
+  extra = ""
 ): string {
   return (
     reasoningSentence(input, live, addition, change) +
-    (input.action === "remove" ? "" : readsClause(reads))
+    (input.action === "remove" ? "" : readsClause(reads) + extra)
   );
 }
 
@@ -660,6 +751,40 @@ export async function requestInstallation(
 
   const live = capability ? await loadLiveInstallation(computer.id, key) : null;
 
+  // Settings change with an install or an update; a check or a removal
+  // takes none.
+  const decl = settingsDeclarationOf(manifest);
+  let settings: Record<string, unknown> | undefined;
+  if (input.action === "verify" || input.action === "remove") {
+    if (input.settings && Object.keys(input.settings).length > 0)
+      return refused(
+        400,
+        "INVALID_SETTINGS",
+        `Settings change with an install or an update, not a ${input.action === "verify" ? "check" : "removal"}.`
+      );
+  } else {
+    const resolved = resolveSettings(
+      decl,
+      input.settings ?? null,
+      live?.settings ?? null
+    );
+    if (!resolved.ok)
+      return {
+        ...refused(
+          400,
+          "INVALID_SETTINGS",
+          `The settings for ${key} are not valid: ${resolved.problems.map((p) => p.message).join("; ")}.`
+        ),
+        problems: resolved.problems,
+      };
+    settings = resolved.values;
+  }
+  // What the card adds to its sentence: the settings this ask applies, and a
+  // login item it starts.
+  const extra =
+    settingsClause(decl, settings ?? null, live ? (live.settings ?? {}) : null) +
+    loginItemClause(manifest, live?.manifest ?? null, computer.os);
+
   if (input.action === "verify") {
     if (!live || live.status !== "installed")
       return refused(
@@ -706,7 +831,11 @@ export async function requestInstallation(
   if (
     live &&
     !input.filedByPod &&
-    !requestNeedsApproval(live, input, capability?.manifest)
+    !requestNeedsApproval(
+      live,
+      { action: input.action, version: input.version, settings },
+      capability?.manifest
+    )
   ) {
     const jobId = await reconcileInstallation(live, {
       kind: repairKindFor(live),
@@ -736,12 +865,12 @@ export async function requestInstallation(
     // The pod's own sentence; a marketplace addition still says so.
     reasoning: input.filedByPod
       ? addition
-        ? `${input.filedByPod.reasoning} ${reasoningFor(input, !!live, addition, change, newReads)}`
+        ? `${input.filedByPod.reasoning} ${reasoningFor(input, !!live, addition, change, newReads, extra)}`
         : input.filedByPod.reasoning +
-          (input.action === "remove" ? "" : readsClause(newReads))
+          (input.action === "remove" ? "" : readsClause(newReads) + extra)
       : input.reasoning
-        ? `${reasoningFor(input, !!live, addition, change, newReads)} Why: ${input.reasoning}`
-        : reasoningFor(input, !!live, addition, change, newReads),
+        ? `${reasoningFor(input, !!live, addition, change, newReads, extra)} Why: ${input.reasoning}`
+        : reasoningFor(input, !!live, addition, change, newReads, extra),
     data: {
       id: computer.id,
       computerId: computer.id,
@@ -750,6 +879,9 @@ export async function requestInstallation(
       kind,
       action: input.action,
       ...(input.version ? { version: input.version } : {}),
+      // The settings the card showed, resolved: approving checks them again
+      // against the definition it applies, and stores exactly these.
+      ...(settings !== undefined ? { settings } : {}),
       // The definition the card showed: approving refuses another one.
       ...(change && capability
         ? {
@@ -799,6 +931,7 @@ export async function requestInstallation(
       action: input.action,
       version: input.version ?? null,
       approverId: input.userId,
+      ...(settings !== undefined ? { settings } : {}),
     });
     return {
       status: "approved",

@@ -1,0 +1,97 @@
+{
+  "placement": { "runsOn": ["computer"], "platforms": [{ "os": "darwin" }] },
+  "licence": "LicenseRef-Synap",
+  "install": {
+    "darwin": {
+      "steps": [
+        {
+          "kind": "download",
+          "what": "archive",
+          "url": "https://example.com/SynapRecorder.zip",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "dest": "{tools}/recorder"
+        }
+      ],
+      "bins": {
+        "recorder": "{tools}/recorder/SynapRecorder.app/Contents/MacOS/SynapRecorder"
+      }
+    }
+  },
+  "verify": {
+    "darwin": {
+      "command": [
+        "{tools}/recorder/SynapRecorder.app/Contents/MacOS/SynapRecorder",
+        "--version"
+      ],
+      "expect": { "exitCode": 0 }
+    }
+  },
+  "permissions": {
+    "filesystem": [{ "path": "{setting:storage}", "access": "rw" }],
+    "devices": ["screen"]
+  },
+  "loginItem": {
+    "darwin": {
+      "name": "live.synap.recorder",
+      "program": "recorder",
+      "args": ["--spool", "{setting:storage}", "--mode", "{setting:mode}"]
+    }
+  },
+  "postInstall": {
+    "darwin": {
+      "steps": [
+        "Open System Settings, then Privacy & Security, then Screen Recording.",
+        "Turn on Synap Recorder."
+      ],
+      "url": "https://synap.live/help/screen-recording"
+    }
+  },
+  "settings": {
+    "version": 2,
+    "fields": [
+      {
+        "key": "apps",
+        "label": "Apps to record",
+        "type": "list",
+        "items": { "type": "choice" },
+        "choicesFrom": { "recipe": "list-apps" }
+      },
+      {
+        "key": "storage",
+        "label": "Storage folder",
+        "type": "folder",
+        "required": true
+      },
+      {
+        "key": "mode",
+        "label": "Mode",
+        "type": "choice",
+        "options": [
+          { "value": "all", "label": "Record everything" },
+          { "value": "buffer", "label": "Keep a rolling buffer" }
+        ],
+        "default": "all"
+      },
+      {
+        "key": "spoolLimitMb",
+        "label": "Local spool limit (MB)",
+        "type": "number",
+        "integer": true,
+        "min": 500,
+        "max": 100000,
+        "default": 5000
+      }
+    ]
+  },
+  "recipes": [
+    {
+      "name": "list-apps",
+      "description": "Lists the apps installed on this Mac, as JSON.",
+      "params": {},
+      "steps": [{ "program": "recorder", "args": ["--list-apps"] }],
+      "gotchas": ["Only the apps in /Applications and ~/Applications."],
+      "effect": "read",
+      "answer": "json"
+    }
+  ]
+}

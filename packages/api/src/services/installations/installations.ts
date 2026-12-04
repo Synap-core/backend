@@ -50,8 +50,10 @@ import {
   installKind,
   CapabilityComputerSpecSchema,
   placementRefusal,
+  postInstallFor,
   recipeEffect,
   recipeSchema,
+  type PostInstall,
 } from "@synap-core/types/capability-manifest";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
@@ -240,6 +242,18 @@ export interface InstallationView {
   /** Derived at read, never stored; null while the lifecycle has not run. */
   health: InstallationHealthVerdict | null;
   healthDetail: string | null;
+  /**
+   * What the person entered for this tool on this computer, as approved
+   * (`installations.settings`, checked against `manifest.settings`). `{}`
+   * when it declares none.
+   */
+  settings: Record<string, unknown>;
+  /**
+   * The steps the person does once it is installed (`manifest.postInstall`),
+   * for this computer's system (observed, else as the computer reported it);
+   * null when it declares none for that system.
+   */
+  postInstall: PostInstall | null;
   updatedAt: string;
 }
 
@@ -248,7 +262,8 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null);
 export function toInstallationView(
   row: InstallationRow,
   computerName: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  computerOs: string | null = null
 ): InstallationView {
   const health = installationHealth(row, now);
   return {
@@ -268,11 +283,16 @@ export function toInstallationView(
     verifiedAt: iso(row.verifiedAt),
     health: health.health,
     healthDetail: health.detail,
+    settings: row.settings ?? {},
+    postInstall: postInstallFor(row.manifest, row.observedOs ?? computerOs),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-async function namesOf(ids: readonly string[]): Promise<Map<string, string>> {
+/** Each computer's name and the system it reported (`agent_metadata.platform`). */
+async function namesOf(
+  ids: readonly string[]
+): Promise<Map<string, { name: string; os: string | null }>> {
   if (ids.length === 0) return new Map();
   const rows = await db
     .select({
@@ -282,7 +302,19 @@ async function namesOf(ids: readonly string[]): Promise<Map<string, string>> {
     })
     .from(users)
     .where(inArray(users.id, [...ids]));
-  return new Map(rows.map((r) => [r.id, machineName(r)]));
+  return new Map(
+    rows.map((r) => {
+      const platform = (r.agentMetadata as { platform?: unknown } | null)
+        ?.platform;
+      return [
+        r.id,
+        {
+          name: machineName(r),
+          os: typeof platform === "string" ? platform : null,
+        },
+      ];
+    })
+  );
 }
 
 /**
@@ -424,9 +456,15 @@ async function toViews(rows: InstallationRow[]): Promise<InstallationView[]> {
   );
   const names = await namesOf([...new Set(rows.map((r) => r.machineUserId))]);
   const now = new Date();
-  return rows.map((r) =>
-    toInstallationView(r, names.get(r.machineUserId) ?? r.machineUserId, now)
-  );
+  return rows.map((r) => {
+    const computer = names.get(r.machineUserId);
+    return toInstallationView(
+      r,
+      computer?.name ?? r.machineUserId,
+      now,
+      computer?.os ?? null
+    );
+  });
 }
 
 // ── The manifest a request installs ────────────────────────────────────────
@@ -604,16 +642,23 @@ export function definitionChange(
  * does an UPDATE when the pod's capability has a newer definition than the
  * installation's snapshot (`current`): it widens what runs on the computer
  * (founder decision 2: upgrades ask). An update to the definition already
- * approved is a repair.
+ * approved is a repair. Settings that differ from the ones kept
+ * (`req.settings`, resolved) are a change the person approves too.
  */
 export function requestNeedsApproval(
   row: InstallationRow | null,
-  req: { action: InstallationRequestAction; version?: string | null },
+  req: {
+    action: InstallationRequestAction;
+    version?: string | null;
+    settings?: Record<string, unknown> | null;
+  },
   current?: Record<string, unknown> | null
 ): boolean {
   if (req.action === "verify") return false;
   if (req.action === "remove") return true;
   if (!row || !row.approvedAt || row.desiredState !== "installed") return true;
+  if (req.settings && !deepEqual(req.settings, row.settings ?? {}))
+    return true;
   if (
     req.action === "update" &&
     !req.version &&
@@ -627,9 +672,12 @@ export function requestNeedsApproval(
 /**
  * Write what the person approved (directly, or by approving an agent's
  * ask), then reconcile. A first install creates the live row with the
- * manifest AS APPROVED; a new version updates the asked half and the
- * snapshot; a removal sets the desired state. Returns the installation and
- * the job it queued, if any.
+ * manifest AS APPROVED and its settings; a new version or new settings
+ * update the asked half and the snapshot (an installed tool whose settings
+ * changed runs an `update`); a removal sets the desired state. `settings`
+ * are already resolved against `capability.manifest` (`resolveSettings`);
+ * absent, the row keeps its own. Returns the installation and the job it
+ * queued, if any.
  */
 export async function applyInstallationRequest(input: {
   computer: ComputerRef;
@@ -638,6 +686,7 @@ export async function applyInstallationRequest(input: {
   version?: string | null;
   approverId: string;
   proposalId?: string | null;
+  settings?: Record<string, unknown>;
 }): Promise<{ installation: InstallationRow; jobId: string | null }> {
   const now = new Date();
   const live = await loadLiveInstallation(
@@ -671,6 +720,7 @@ export async function applyInstallationRequest(input: {
         capabilityKey: input.capability.capabilityKey,
         machineUserId: input.computer.id,
         manifest: input.capability.manifest,
+        settings: input.settings ?? {},
         capabilityVersion: input.capability.version,
         desiredState: "installed",
         desiredVersion: input.version ?? null,
@@ -692,12 +742,19 @@ export async function applyInstallationRequest(input: {
     const upgrade =
       live.status === "installed" &&
       (input.version ?? null) !== (live.desiredVersion ?? null);
+    // New settings reach an installed tool by an update: the runner writes
+    // them and restarts what reads them (its login item).
+    const resettle =
+      live.status === "installed" &&
+      input.settings !== undefined &&
+      !deepEqual(input.settings, live.settings ?? {});
     [row] = (await db
       .update(installations)
       .set({
         desiredState: "installed",
         desiredVersion: input.version ?? live.desiredVersion,
         manifest: input.capability.manifest,
+        ...(input.settings !== undefined ? { settings: input.settings } : {}),
         capabilityVersion: input.capability.version,
         capabilityId: input.capability.capabilityId,
         approvedAt: now,
@@ -707,7 +764,7 @@ export async function applyInstallationRequest(input: {
       })
       .where(eq(installations.id, live.id))
       .returning()) as [InstallationRow];
-    if (upgrade || input.action === "update") kindHint = "update";
+    if (upgrade || resettle || input.action === "update") kindHint = "update";
     // The person approved a repair (their own ask, or the pod's "try
     // again" card): it runs now, whatever the self-heal ladder says.
     else if (input.action === "install") kindHint = repairKindFor(live);

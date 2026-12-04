@@ -96,6 +96,20 @@ const InstallationSchema = z
       .enum(["ok", "degraded", "drifted", "stale", "unknown", "failed"])
       .nullable(),
     healthDetail: z.string().nullable(),
+    settings: z
+      .record(z.string(), z.unknown())
+      .describe(
+        "What the person entered for this tool on this computer, as approved (`{}` when it declares none)"
+      ),
+    postInstall: z
+      .object({
+        steps: z.array(z.string()),
+        url: z.string().optional(),
+      })
+      .nullable()
+      .describe(
+        "The steps the person does once it is installed, for this computer's system; null when it declares none"
+      ),
     updatedAt: z.string(),
   })
   .openapi("Installation");
@@ -108,6 +122,12 @@ export const InstallationRequestBodySchema = z
     computer: z.string().min(1).max(200).optional(),
     version: z.string().min(1).max(128).optional(),
     sessionId: z.string().uuid().optional(),
+    /**
+     * Install or update: settings for this tool on this computer
+     * (`manifest.settings`), merged over the ones kept, then the defaults.
+     * A key `null` clears it. A bad value is a 400 `INVALID_SETTINGS`.
+     */
+    settings: z.record(z.string(), z.unknown()).optional(),
   })
   .strict()
   .openapi("InstallationRequest");
@@ -282,12 +302,17 @@ export function registerInstallationsRoutes(app: HubHono): void {
           action: req.action,
           version: req.version ?? null,
           ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+          ...(req.settings ? { settings: req.settings } : {}),
         });
         if (out.status === "refused")
           return c.json(
             out.code === "DENIED"
               ? { error: out.error }
-              : { code: out.code, error: out.error },
+              : {
+                  code: out.code,
+                  error: out.error,
+                  ...(out.problems ? { problems: out.problems } : {}),
+                },
             out.httpStatus
           ) as never;
         if (out.status === "proposed")

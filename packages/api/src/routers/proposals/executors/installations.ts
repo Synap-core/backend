@@ -26,11 +26,16 @@ import { TRPCError } from "@trpc/server";
 import { db, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import {
+  resolveSettings,
+  settingsDeclarationOf,
+} from "@synap-core/types/capability-manifest";
+import {
   applyInstallationRequest,
   INSTALLATION_REQUEST_ACTIONS,
   installRefusal,
   isInstallationRequestApproved,
   loadInstallableCapability,
+  loadLiveInstallation,
   loadPersonsComputer,
   whyNotPersonsComputer,
 } from "../../../services/installations/installations.js";
@@ -154,6 +159,25 @@ export function registerInstallationExecutors(): void {
           `Couldn't apply — ${capabilityKey} changed on the pod since this update was asked for. Nothing was asked of the computer: ask for the update again.`
         );
       }
+      // The settings the card showed, checked again against the definition
+      // this approval applies (a catalog definition may have changed since
+      // the ask): a value it no longer accepts is refused, never dropped.
+      let settings: Record<string, unknown> | undefined;
+      if (action !== "remove") {
+        const live = await loadLiveInstallation(computer.id, capabilityKey);
+        const resolved = resolveSettings(
+          settingsDeclarationOf(capability.manifest),
+          data.settings && typeof data.settings === "object"
+            ? (data.settings as Record<string, unknown>)
+            : null,
+          live?.settings ?? null
+        );
+        if (!resolved.ok)
+          throw cannotApply(
+            `Couldn't apply — the settings asked for ${capabilityKey} are not valid any more: ${resolved.problems.map((p) => p.message).join("; ")}. Nothing was asked of the computer: ask again.`
+          );
+        settings = resolved.values;
+      }
       const out = await applyInstallationRequest({
         computer,
         capability,
@@ -161,6 +185,7 @@ export function registerInstallationExecutors(): void {
         version: typeof data.version === "string" ? data.version : null,
         approverId: userId,
         proposalId: input.proposalId,
+        ...(settings !== undefined ? { settings } : {}),
       });
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
