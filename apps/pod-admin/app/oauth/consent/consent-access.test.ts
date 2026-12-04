@@ -823,6 +823,34 @@ describe("the W3d consent contract (be6caecc v1)", () => {
         new Set(["entity.task.read", "track.read"])
       );
     });
+
+    it("what the connection holds names its own pinned spaces, never a declared space made since", () => {
+      // Builder is now made from the app's template too.
+      const later = {
+        ...contract,
+        places: {
+          ...contract.places,
+          read: { ...contract.places.read, declaredSpaceIds: ["w-b", "w-c"] },
+        },
+      };
+      const offer = offerOfContract(later);
+      const held = toAccess(
+        contractDraft(both, offerOfContract(both)),
+        offerOfContract(both)
+      );
+      const d = draftOf(held);
+      expect(toAccess(d, offer).read.pinned).toEqual({
+        permissions: ["track.read"],
+        spaces: ["w-c"],
+      });
+      expect(draftHeadline(d, offer, canRows(offer, "person"), names)).toMatch(
+        /goals only in Content OS\./
+      );
+      // A first consent offers every declared space.
+      expect(
+        toAccess(contractDraft(later, offer), offer).read.pinned?.spaces
+      ).toEqual(["w-b", "w-c"]);
+    });
   });
 });
 
@@ -972,6 +1000,7 @@ describe("review fixes (#1198 review, C3–C10, U2, U8)", () => {
           allSpaces: false,
           spaces: [sp("a", "A"), sp("b", "B")],
           projects: [],
+          declaredSpaceIds: [],
         },
         write: { spaces: [], projects: [], suggestedSpaceIds: [] },
       },

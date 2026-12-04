@@ -250,6 +250,13 @@ export interface ConsentDraft {
   permissions: ReadonlySet<string>;
   read: { spaces: AccessAllOrIds; projects: AccessAllOrIds };
   write: { spaces: readonly string[]; projects: readonly string[] };
+  /**
+   * The spaces its pinned reads hold in, as the connection HOLDS them (the
+   * app page, a re-consent): never the app's declared spaces of today, so
+   * a space made from its template later is not shown, or sent, as held.
+   * Absent: a first consent, which offers the declared spaces.
+   */
+  pinnedSpaces?: readonly string[];
 }
 
 /** The template spaces among these, or null when the app declared none here. */
@@ -311,6 +318,7 @@ export function draftOf(access: AppAccess): ConsentDraft {
   // The reads pinned to declared spaces are on too: "All spaces" carries them.
   const pinned = access.read.spaces === "all" ? access.read.pinned : undefined;
   return {
+    ...(pinned ? { pinnedSpaces: [...pinned.spaces] } : {}),
     permissions: new Set([
       ...access.permissions,
       ...(pinned?.permissions ?? []),
@@ -339,13 +347,25 @@ export function declaredReadSpaces(offer: ConsentOffer): string[] {
 }
 
 /**
+ * Where this draft's pinned reads hold: the app's declared spaces on offer,
+ * and, when the connection already holds pinned reads, only those of them
+ * it holds (never wider than either).
+ */
+function pinnedSpacesOf(draft: ConsentDraft, offer: ConsentOffer): string[] {
+  const declared = declaredReadSpaces(offer);
+  return draft.pinnedSpaces
+    ? declared.filter((id) => draft.pinnedSpaces!.includes(id))
+    : declared;
+}
+
+/**
  * The reads that stay in the app's declared spaces under "All spaces": on,
  * with no pod-wide form, and offered in every declared space. None when
  * the draft is not on "All spaces" or the app declared no space.
  */
 function pinnedItems(draft: ConsentDraft, offer: ConsentOffer): OfferItem[] {
   if (draft.read.spaces !== "all" || !readChoices(offer).everywhere) return [];
-  const spaces = declaredReadSpaces(offer);
+  const spaces = pinnedSpacesOf(draft, offer);
   if (spaces.length === 0) return [];
   return offer.items.filter(
     (i) =>
@@ -406,7 +426,12 @@ export function toAccess(draft: ConsentDraft, offer: ConsentOffer): AppAccess {
       spaces: readSpaces,
       projects: readProjects,
       ...(readSpaces === "all" && pinned.length > 0
-        ? { pinned: { permissions: pinned, spaces: declaredReadSpaces(offer) } }
+        ? {
+            pinned: {
+              permissions: pinned,
+              spaces: pinnedSpacesOf(draft, offer),
+            },
+          }
         : {}),
     },
     write: writesSent
@@ -1043,7 +1068,7 @@ export function pinnedUnderAll(
   }
   return {
     reads,
-    spaces: declaredReadSpaces(offer).map((id) =>
+    spaces: pinnedSpacesOf(draft, offer).map((id) =>
       partOf("workspace", id, names)
     ),
   };
