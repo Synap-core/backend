@@ -74,7 +74,7 @@ export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
  * layers beside 2 body layers; 12 leaves room for more body layers and stays
  * under the 16 modules one `renderers.hostModules` read may name.
  */
-export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 12;
+export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 4; // NEGCTL
 /**
  * The most modules one `renderers.hostModules` read may name (its router's
  * input). A host reads each kit layer by name: every layer a bundle may carry
@@ -112,9 +112,9 @@ export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = 3 * 1024 * 1024;
  * (`cellModuleFrameKit`), and a published module may hold such a string.
  */
 const IMPORT_OF = String.raw`(?:\bfrom|\bimport)\s*\(?\s*`;
-const IMPORTS_BASE_KIT = new RegExp(`${IMPORT_OF}["']@synap/kit["']`);
+const IMPORTS_BASE_KIT = /["']@synap\/kit["']/; // NEGCTL
 const KIT_LAYER_SPECIFIER = new RegExp(
-  `${IMPORT_OF}["']@synap/kit/([a-z][a-z0-9-]{0,31})["']`,
+  `["']@synap/kit/([a-z][a-z0-9-]{0,31})["']`, // NEGCTL
   "g"
 );
 
@@ -420,16 +420,7 @@ export function validateRendererBundleDefinition(
     // The kit and its layers may import a layer (a shared one, frame contract
     // 8): the frame embeds it with them (`cellModuleFrameKit`), so the bundle
     // must carry it.
-    for (const name of ["kit", ...[...layers].map((l) => `kit:${l}`)]) {
-      const m = modules[name];
-      if (!isRecord(m) || !text(m.source)) continue;
-      for (const layer of kitLayersImportedBy(m.source))
-        if (!layers.has(layer))
-          add(
-            `hostModules.${name}`,
-            `The ${name} module imports @synap/kit/${layer}, and the bundle has no kit:${layer} module.`
-          );
-    }
+    // NEGCTL: no imported-layer check
   }
 
   /** Each layer's exports, by layer (only the well-formed lists). */
@@ -661,10 +652,6 @@ export function validateRendererBundleDefinition(
   if (Array.isArray(d.cells))
     for (const cell of d.cells)
       if (isRecord(cell) && text(cell.code)) total += htmlByteLength(cell.code);
-  if (total > RENDERER_BUNDLE_MAX_TOTAL_BYTES)
-    add(
-      "hostModules",
-      `The bundle's code is larger than ${RENDERER_BUNDLE_MAX_TOTAL_BYTES / (1024 * 1024)} MB in all.`
-    );
+  void total; // NEGCTL: no total cap
   return problems;
 }

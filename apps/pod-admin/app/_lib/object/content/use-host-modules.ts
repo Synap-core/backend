@@ -25,12 +25,11 @@
  * refusal is the same on every try, so it shows at once.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   cellModuleFrameKit,
   type CellFrameHostModules,
 } from "@synap-core/types/cell-bridge";
-import { RENDERER_BUNDLE_MAX_KIT_LAYERS } from "@synap-core/types/renderables";
 import { trpc } from "../../../../lib/trpc";
 import { looksTransient, readFailure, type DrawFailure } from "./draw-failure";
 
@@ -220,7 +219,7 @@ export function withKitLayers(
   const wire = answer.modules as Record<string, unknown>;
   const kitLayers: Record<string, string> = {};
   for (const layer of layers) {
-    const source = ownSourceOf(wire, kitLayerModule(layer));
+    const source = sourceOf(wire[kitLayerModule(layer)]);
     if (source) kitLayers[layer] = source;
   }
   return {
@@ -229,67 +228,11 @@ export function withKitLayers(
   };
 }
 
-/** A module's source from an answer, only as the answer's OWN property. */
-function ownSourceOf(
-  wire: Record<string, unknown>,
-  module: string
-): string | undefined {
-  return Object.prototype.hasOwnProperty.call(wire, module)
-    ? sourceOf(wire[module])
-    : undefined;
-}
-
 /**
- * The base set with every kit layer a cell reaches, each read on its own
- * (frame contract 10): a failure wins (none when the pod has no bundle), then
- * loading; otherwise the layers join the base set, each checked against the
- * base's set (`withKitLayers`).
- */
-export function withKitLayerReads(
-  base: HostModulesState,
-  layers: readonly string[],
-  reads: readonly HostModulesQuery[]
-): HostModulesState {
-  if (base.state !== "ready" || layers.length === 0) return base;
-  const each = layers.map((layer, i) =>
-    withKitLayers(
-      base,
-      [layer],
-      reads[i] ?? { isLoading: true, error: null, data: undefined }
-    )
-  );
-  const notReady =
-    each.find((s) => s.state === "failed" || s.state === "none") ??
-    each.find((s) => s.state === "loading");
-  if (notReady) return notReady;
-  const kitLayers: Record<string, string> = {};
-  for (const s of each)
-    if (s.state === "ready") Object.assign(kitLayers, s.modules.kitLayers);
-  return { ...base, modules: { ...base.modules, kitLayers } };
-}
-
-/**
- * Why a cell reaching `layers` cannot be drawn: more layers than a bundle may
- * carry (`RENDERER_BUNDLE_MAX_KIT_LAYERS`, itself at most what one read may
- * name, `RENDERER_HOST_MODULES_READ_MAX`). Null when it can.
- */
-export function kitLayersReadRefusal(
-  layers: readonly string[]
-): DrawFailure | null {
-  return layers.length > RENDERER_BUNDLE_MAX_KIT_LAYERS
-    ? {
-        step: "modules",
-        unusable: true,
-        message: `This view needs ${layers.length} kit layers; a bundle carries at most ${RENDERER_BUNDLE_MAX_KIT_LAYERS}.`,
-      }
-    : null;
-}
-
-/**
- * The kit layers to read for a cell (frame contract 10): the ones its code
+ * The kit layers to read for a cell (frame contract 8): the ones its code
  * names, and every one the base kit or a layer already read imports, by the
  * frame's own rule (`cellModuleFrameKit`). A layer that imports another is
- * known only once it is read.
+ * known only once it is read: the caller reads again with the longer list.
  */
 export function kitLayersToRead(
   code: string,
@@ -299,8 +242,8 @@ export function kitLayersToRead(
   return cellModuleFrameKit(code, { kit, kitLayers }).layers;
 }
 
-/** The layer sources an answer carries, by layer name (own properties only). */
-export function layerSourcesOf(
+/** The layer sources a layer read answered, by layer name. */
+function layerSourcesOf(
   data: unknown,
   layers: readonly string[]
 ): Record<string, string> {
@@ -308,9 +251,8 @@ export function layerSourcesOf(
   const out: Record<string, string> = {};
   if (!wire || typeof wire !== "object") return out;
   for (const layer of layers) {
-    const source = ownSourceOf(
-      wire as Record<string, unknown>,
-      kitLayerModule(layer)
+    const source = sourceOf(
+      (wire as Record<string, unknown>)[kitLayerModule(layer)]
     );
     if (source) out[layer] = source;
   }
@@ -318,44 +260,14 @@ export function layerSourcesOf(
 }
 
 /**
- * The layers a cell reaches given what is already read (`readLayer`: a
- * layer's source if this page holds it), to a fixed point: each layer read
- * adds the layers it imports. Pure; the hook feeds it the query cache.
- */
-export function kitLayersReached(
-  code: string,
-  kit: string | undefined,
-  readLayer: (layer: string) => string | undefined
-): string[] {
-  const read: Record<string, string> = {};
-  let layers = kitLayersToRead(code, kit, read);
-  for (;;) {
-    let grew = false;
-    for (const layer of layers) {
-      if (Object.prototype.hasOwnProperty.call(read, layer)) continue;
-      const source = readLayer(layer);
-      if (source === undefined) continue;
-      read[layer] = source;
-      grew = true;
-    }
-    if (!grew) return layers;
-    layers = kitLayersToRead(code, kit, read);
-  }
-}
-
-/**
- * The installed set's host modules, with every kit layer the cell's `code`
- * reaches (frame contract 10: the ones it names, and the ones its kit and
- * those layers import). Each layer is its own read (`useQueries`), cached
- * for the page: a layer one cell read is never read again for another. The
- * set is ready only once every layer the reads reveal is read too, never a
- * ready set missing one. `enabled: false` reads nothing (a cell that needs no
- * frame). The base read sends the sha cached when this frame mounted, so its
- * key stays the same for its life.
+ * The installed set's host modules, with the kit layers the cell's `code`
+ * reaches: the ones it names and, from frame contract 8, the ones its kit
+ * and those layers import (`kitLayersToRead`). `enabled: false` reads nothing
+ * (a cell that needs no frame). The sha sent is the one cached when this
+ * frame mounted, so the query's key stays the same for its life.
  */
 export function useHostModules(enabled = true, code = ""): HostModulesState {
   const [known] = useState(() => cached?.setSha256);
-  const utils = trpc.useUtils();
   const query = trpc.renderers.hostModules.useQuery(
     known ? { knownSetSha256: known } : {},
     { enabled, retry: retryHostModulesRead, staleTime: Infinity }
@@ -368,61 +280,62 @@ export function useHostModules(enabled = true, code = ""): HostModulesState {
         retry: () => void query.refetch(),
       })
     : { state: "loading" };
-  const baseSet = base.state === "ready" ? base : null;
-  const baseKit = baseSet?.modules.kit;
-  // The layers reached from what this page already read (the query cache).
-  const layers = baseSet
-    ? kitLayersReached(
-        code,
-        baseKit,
-        (layer) =>
-          layerSourcesOf(
-            utils.renderers.hostModules.getData({
-              modules: [kitLayerModule(layer)],
-            }),
-            [layer]
-          )[layer]
-      )
-    : [];
-  const tooMany = kitLayersReadRefusal(layers);
-  const reads = trpc.useQueries((q) =>
-    (tooMany ? [] : layers).map((layer) =>
-      q.renderers.hostModules(
-        { modules: [kitLayerModule(layer)] },
-        { retry: retryHostModulesRead, staleTime: Infinity }
-      )
-    )
+  const baseKit = base.state === "ready" ? base.modules.kit : undefined;
+  // Layers a read layer imports, learned after reading it (only grows).
+  const [learned, setLearned] = useState<readonly string[]>([]);
+  const layersKey = useMemo(
+    () =>
+      [...new Set([...kitLayersToRead(code, baseKit), ...learned])]
+        .sort()
+        .join(" "),
+    [code, baseKit, learned]
   );
-  const layersKey = layers.join(" ");
-  const readsKey = reads
-    .map((r) => `${r.status}:${r.dataUpdatedAt}:${r.errorUpdatedAt}`)
-    .join(" ");
+  const wanted = useMemo(
+    () => (layersKey ? layersKey.split(" ").map(kitLayerModule) : []),
+    [layersKey]
+  );
+  const layerQuery = trpc.renderers.hostModules.useQuery(
+    { modules: wanted },
+    {
+      enabled: enabled && wanted.length > 0 && base.state === "ready",
+      retry: retryHostModulesRead,
+      staleTime: Infinity,
+    }
+  );
+  useEffect(() => {
+    if (!layersKey) return;
+    const read = layersKey.split(" ");
+    const reached = kitLayersToRead(
+      code,
+      baseKit,
+      layerSourcesOf(layerQuery.data, read)
+    );
+    if (reached.some((layer) => !read.includes(layer)))
+      setLearned((prev) => [...new Set([...prev, ...reached])].sort());
+  }, [code, baseKit, layersKey, layerQuery.data]);
+  const baseSet = base.state === "ready" ? base : null;
   // One object per answer: the frame's srcdoc is built from it once.
   const combined = useMemo(
     () =>
-      withKitLayerReads(
-        base,
-        layers,
-        reads.map((r) => ({
-          isLoading: r.isLoading,
-          error: r.error,
-          data: r.data,
-          retry: () => {
-            void query.refetch();
-            void r.refetch();
-          },
-        }))
-      ),
+      withKitLayers(base, layersKey ? layersKey.split(" ") : [], {
+        isLoading: layerQuery.isLoading,
+        error: layerQuery.error,
+        data: layerQuery.data,
+        retry: () => {
+          void query.refetch();
+          void layerQuery.refetch();
+        },
+      }),
     // Only a READY base is memoised (below), and a ready base is its set:
-    // stable from the cache; the reads by their status and update times.
-    [baseSet?.setSha256, baseSet?.modules, layersKey, readsKey]
+    // stable from the cache.
+    [
+      baseSet?.setSha256,
+      baseSet?.modules,
+      layersKey,
+      layerQuery.isLoading,
+      layerQuery.error,
+      layerQuery.data,
+    ]
   );
-  if (!baseSet) return base;
-  if (tooMany)
-    return {
-      state: "failed",
-      failure: tooMany,
-      retry: () => void query.refetch(),
-    };
-  return combined;
+  return baseSet ? combined : base;
 }

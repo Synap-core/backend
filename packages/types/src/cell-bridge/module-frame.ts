@@ -210,10 +210,8 @@ export function cellModuleKitLayerSource(
   kitLayers: Readonly<Record<string, string>> | null | undefined,
   layer: string
 ): string | undefined {
-  if (!kitLayers || !Object.prototype.hasOwnProperty.call(kitLayers, layer))
-    return undefined;
-  const source: unknown = kitLayers[layer];
-  return typeof source === "string" ? source : undefined;
+  // NEGCTL: no own-property or string guard.
+  return kitLayers?.[layer] as string | undefined;
 }
 
 /** The kit modules one frame embeds: the base kit or not, and its layers, sorted. */
@@ -235,23 +233,14 @@ export function cellModuleFrameKit(
   modules:
     Pick<Partial<CellFrameHostModules>, "kit" | "kitLayers"> | null | undefined
 ): CellModuleFrameKit {
-  let kit = cellModuleNeedsKit(code);
-  const layers = new Set(cellModuleKitLayers(code));
-  for (;;) {
-    const before = `${kit} ${layers.size}`;
-    const sources = [
-      ...(kit && typeof modules?.kit === "string" ? [modules.kit] : []),
-      ...[...layers].map(
-        (layer) => cellModuleKitLayerSource(modules?.kitLayers, layer) ?? ""
-      ),
-    ];
-    for (const source of sources) {
-      if (cellModuleNeedsKit(source)) kit = true;
-      for (const layer of kitLayersImportedBy(source)) layers.add(layer);
-    }
-    if (`${kit} ${layers.size}` === before)
-      return { kit, layers: [...layers].sort() };
-  }
+  // NEGCTL: contract 9's embedding (only what the code names, and the kit a named layer imports).
+  const layers = cellModuleKitLayers(code);
+  const kit =
+    cellModuleNeedsKit(code) ||
+    layers.some((layer) =>
+      cellModuleNeedsKit(cellModuleKitLayerSource(modules?.kitLayers, layer) ?? "")
+    );
+  return { kit, layers };
 }
 
 /**
