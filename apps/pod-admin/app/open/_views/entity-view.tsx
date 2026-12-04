@@ -25,7 +25,13 @@ import {
   ProposedChangesDoor,
   useProposedChanges,
 } from "../../_lib/object/proposed/proposed-changes";
-import { EntityBody, entityPageOf, useEntityRead } from "./entity-body";
+import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
+import {
+  EntityBody,
+  entityDetailSubject,
+  entityPageOf,
+  useEntityRead,
+} from "./entity-body";
 
 export function EntityView({ id }: { id: string }) {
   const { query, data, next } = useEntityRead(id);
@@ -62,6 +68,14 @@ export function EntityView({ id }: { id: string }) {
         title,
         summary: summaryShownBelow ? null : summary.text,
         primaryAction: <OpenInAppLink type="entity" id={id} />,
+        // The renderer drawing its page, and the door to pick another or
+        // its fields (absent when no renderer can draw it here).
+        secondaryActions: (
+          <RendererSwitch
+            subject={entityDetailSubject(id, profileSlug, entity)}
+            workspaceId={entity.workspaceId ?? null}
+          />
+        ),
         // Its history, on the header's provenance line (it says "Updated …
         // by …", so the Updated fact it replaces is not drawn twice).
         provenance: (

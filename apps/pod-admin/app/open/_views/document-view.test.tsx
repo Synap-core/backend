@@ -38,7 +38,11 @@ vi.mock("../../../lib/trpc", () => ({
     },
     profiles: { getEffectiveRenderers: { useQuery: () => loading() } },
     // The editor cell's source: still loading (the frame is not run here).
-    widgetDefinitions: { get: { useQuery: () => loading() } },
+    widgetDefinitions: {
+      get: { useQuery: () => loading() },
+      // The header's renderer switch: the cells' names.
+      listMeta: { useQuery: () => ({ data: [] }) },
+    },
     documents: {
       get: {
         useQuery: () => ({

@@ -40,7 +40,10 @@ vi.mock("../../../lib/trpc", () => ({
         () => renderers.cell,
         () => renderers.cellError
       ),
+      // The header's renderer switch: the cells' names.
+      listMeta: answered(() => []),
     },
+    workspaces: { list: answered(() => []) },
     profiles: { getEffectiveRenderers: answered(() => undefined) },
     views: {
       get: {
