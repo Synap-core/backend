@@ -79,6 +79,20 @@ const WORKER_SIDE = ["all", "worker"] as const;
 export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
   // ── boot phase ─────────────────────────────────────────────────────────────
   {
+    key: "person-lookup",
+    runsIn: ALL_ROLES,
+    phase: "boot",
+    why: "access floors are built in both processes (requests and jobs)",
+    // Lets every access floor name a person's membership holder as a literal
+    // once read, instead of a subquery Postgres plans on every statement
+    // (`membershipHolderIds`, owner-person.ts). Until it runs, floors keep the
+    // subquery.
+    async start() {
+      const { db, registerPersonLookup } = await import("@synap/database");
+      registerPersonLookup(db);
+    },
+  },
+  {
     key: "event-loop-watch",
     runsIn: ALL_ROLES,
     phase: "boot",
