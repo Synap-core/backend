@@ -3188,6 +3188,7 @@ export async function updateFocusSession(
     const own = await Promise.all(
       namedHumanSlots.map(async (slot) => {
         if (!isOwnAsk(slot, agentUserId)) return false;
+        if (slot) return true;
         try {
           return !(await slotKeepsPersonsStep({
             sessionId,
