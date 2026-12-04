@@ -55,7 +55,7 @@ import {
   type LifecycleCategory,
   type TemporalRole,
 } from "@synap/database";
-import { entities, entityFacets } from "@synap/database/schema";
+import { entities } from "@synap/database/schema";
 import type { SQL } from "drizzle-orm";
 import {
   entityLensWhere,
