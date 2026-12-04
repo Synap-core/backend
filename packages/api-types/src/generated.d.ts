@@ -10846,6 +10846,13 @@ export type RendererRef = {
 	kind: "source-app";
 	title?: string;
 };
+declare const TEMPORAL_ROLES: readonly [
+	"at",
+	"start",
+	"end",
+	"due"
+];
+export type TemporalRole = (typeof TEMPORAL_ROLES)[number];
 export interface EffectiveProperty extends PropertyDef {
 	required: boolean;
 	defaultValue: unknown;
@@ -10856,6 +10863,14 @@ export interface EffectiveProperty extends PropertyDef {
 	 * (`nearestLifecycleLink`). Read it; never guess from a select's name.
 	 */
 	isLifecycle: boolean;
+	/**
+	 * When this DATE property says the profile's records happen
+	 * (`at | start | end | due`, `utils/temporal-role.ts`), from the link that
+	 * declares it — the NEAREST profile in the hierarchy wins, as for the
+	 * lifecycle. Null = no role. Optional only so hand-built fixtures keep
+	 * compiling; `getEffectiveProperties` always sets it.
+	 */
+	temporalRole?: TemporalRole | null;
 }
 /**
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
@@ -17356,6 +17371,42 @@ export type UndoPromotePropertyToBodyResult = {
 	reason: UndoPromoteToBodyRefusal;
 	status: "refused";
 };
+export interface TimeWindowMatch {
+	/** ISO-8601 instant. */
+	at: string;
+	/** The property slug that matched. */
+	field: string;
+	role: TemporalRole;
+	/** `kind`: the record's own date; `role`: a date on one of its facets. */
+	via: "kind" | "role";
+	/** With `via: "role"`: which role, which facet, and that facet's status. */
+	roleSlug?: string;
+	facetId?: string;
+	status?: string | null;
+	statusCategory?: string | null;
+}
+export interface TimeWindowItem {
+	id: string;
+	title: string | null;
+	kind: string;
+	workspaceId: string | null;
+	status: string | null;
+	statusCategory: string | null;
+	/** Earliest first. */
+	matched: TimeWindowMatch[];
+	properties?: Record<string, unknown>;
+	createdAt?: string;
+	updatedAt?: string;
+}
+export interface TimeWindowResult {
+	from: string;
+	to: string;
+	items: TimeWindowItem[];
+	/** More matches exist past `limit`: narrow the window or raise `limit`. */
+	truncated: boolean;
+	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
+	temporalFields: number;
+}
 /**
  * @synap/playbooks — Playbooks & Capability Substrate contracts
  *
@@ -44089,6 +44140,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: UpdateEntitiesResult;
 		}>;
+		window: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				detail?: "full" | "lean" | undefined;
+				from: unknown;
+				limit?: number | undefined;
+				projectId?: string | undefined;
+				statusCategory?: string[] | undefined;
+				to: unknown;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: TimeWindowResult;
+		}>;
 	}>>;
 	events: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
@@ -58215,6 +58279,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
 		}>;
@@ -58245,6 +58310,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
 		}>;
