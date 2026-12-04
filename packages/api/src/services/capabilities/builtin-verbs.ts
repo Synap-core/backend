@@ -5048,12 +5048,36 @@ const libraryAddHandler: BuiltinVerbHandler = async (params, ctx) => {
 };
 
 /**
+ * The refusals an agent's `library.add` gets when it is FILED: CONFIGURATION
+ * facts no approval changes and the agent can act on (a call of the wrong
+ * shape, no such library or item, a provider library, no engine or location,
+ * an add recipe that is not a write or sends no answer, not installed or not
+ * on that computer, values that do not fill it). Each maps to a configuration
+ * class (`LIBRARY_ADD_REFUSAL_CLASS`, `RECIPE_REFUSAL_CLASS`), so the filing
+ * refusal carries no enable-link (`capability-refusal-carries-enable-link`).
+ * Every other refusal files as before, and the run decides it: a library the
+ * person may not edit (`NOT_EDITABLE`, a permission), a computer not ready.
+ */
+const LIBRARY_ADD_REFUSED_AT_FILING: ReadonlySet<string> = new Set([
+  "INVALID",
+  "NO_LIBRARY",
+  "NO_ITEM",
+  "PROVIDER_LIBRARY",
+  "NO_ENGINE",
+  "BAD_LOCATION",
+  "NOT_A_WRITE",
+  "NO_JSON_ANSWER",
+  "NOT_INSTALLED",
+  "UNKNOWN_RECIPE",
+  "BAD_PARAMS",
+]);
+
+/**
  * The filing check of `library.add` (the one filing check's `capability.run`
  * entry, `can-apply.ts`): the SAME checks its run makes (`libraryAddRefusal`
- * → `prepareAdd`), read-only, so an agent cannot file an add that can only
- * fail (a library it may not edit, a provider library, no engine or location,
- * a recipe that is not a write, not installed there, a bad path). `null` =
- * file it. A read that fails THROWS: the filing door files as before.
+ * → `prepareAdd`), read-only, refusing only with the configuration codes of
+ * `LIBRARY_ADD_REFUSED_AT_FILING`. `null` = file it. A read that fails
+ * THROWS: the filing door files as before.
  */
 export async function libraryAddRefusalAtFiling(
   params: Record<string, unknown>,
@@ -5064,7 +5088,8 @@ export async function libraryAddRefusalAtFiling(
   if (!parsed.success) return null;
   const { libraryAddRefusal } = await import("../libraries/add.js");
   const refusal = await libraryAddRefusal(libraryAddInput(parsed.data, ctx));
-  return refusal ? { reasonCode: refusal.code, message: refusal.error } : null;
+  if (!refusal || !LIBRARY_ADD_REFUSED_AT_FILING.has(refusal.code)) return null;
+  return { reasonCode: refusal.code, message: refusal.error };
 }
 
 const libraryAddStatusParams = z

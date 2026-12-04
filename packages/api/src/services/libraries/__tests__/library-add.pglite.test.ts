@@ -733,19 +733,21 @@ describe("library.add on other libraries", () => {
 describe("the write floor, the handle's owner, the filing check", () => {
   const memberCtx = { ...ctx, userId: MEMBER };
 
-  it("a member who can read the library but not edit it is refused: nothing queued, no count moved", async () => {
+  it("a member who can read the library but not edit it is refused at the run: nothing queued, no count moved", async () => {
     const before = (await facetOf(SPACE_SOUNDS)).itemCount;
     await expect(
       add({ library: SPACE_SOUNDS, path: "doors/a.wav" }, memberCtx)
     ).rejects.toMatchObject(
       refusal("NOT_EDITABLE", "permission", /can read .* but not add to it/)
     );
+    // At filing it is not refused: a permission is the run's to decide (an
+    // "Enable" link would name the wrong fix), and the run refuses it above.
     expect(
       await libraryAddRefusalAtFiling(
         { library: SPACE_SOUNDS, path: "doors/a.wav" },
         memberCtx as never
       )
-    ).toMatchObject({ reasonCode: "NOT_EDITABLE" });
+    ).toBeNull();
     expect(await jobs()).toEqual([]);
     expect((await facetOf(SPACE_SOUNDS)).itemCount).toBe(before);
     // CONTROL: the space's owner adds to it.
