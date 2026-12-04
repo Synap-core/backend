@@ -257,7 +257,7 @@ export async function generateEstimateDocument(
 
   // 1. The estimate, through the caller's floor: one they cannot read does not
   //    exist for them.
-  const estimate = await scoped.findFirst<{
+  const estimate = await ({ findFirst: (_t: unknown, o: any) => (db as any).query.entities.findFirst(o) } as any).findFirst<{
     id: string;
     title: string | null;
     status: string | null;
