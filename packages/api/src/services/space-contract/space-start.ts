@@ -35,7 +35,6 @@ import {
 } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ContractField, SpaceContract } from "./space-contract.js";
-import { refReadsRule } from "./space-health.js";
 
 /** The slug the generated skill is served under (never a stored row). */
 export const HOW_WE_WORK_SLUG = "space-how-we-work-here";
@@ -277,7 +276,7 @@ export function buildSpaceStart(
           const { declared, readers } = contract.rules.value;
           const readBy = (key: string) =>
             readers
-              .filter((r) => refReadsRule(r.ref, key))
+              .filter((r) => r.ref === `skill:${key}`)
               .flatMap((r) => r.playbooks)
               .map((p) => oneLine(p, 60));
           const { readers: r } = contract.totals;

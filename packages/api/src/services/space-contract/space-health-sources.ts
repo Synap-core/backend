@@ -204,7 +204,7 @@ export function spaceHealthSources(
             // `constraints.targetProfileSlug` (or the in-memory
             // `uiHints.linkedProfileSlug`); the constraint, then the hint, then
             // the FK decides.
-            drizzleSql`coalesce(${propertyDefs.constraints}->>'targetProfileSlug', ${propertyDefs.uiHints}->>'linkedProfileSlug', (select p.slug from profiles p where p.id = ${propertyDefs.targetProfileId})) is distinct from 'file'`
+            drizzleSql`coalesce(${propertyDefs.constraints}->>'targetProfileSlug', ${propertyDefs.uiHints}->>'linkedProfileSlug') is distinct from 'file'`
           )
         )
         .orderBy(profiles.slug, propertyDefs.slug)

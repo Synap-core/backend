@@ -563,7 +563,7 @@ function ownerless(i: SpaceHealthInputs): Partial_ {
           key: `status-without-owner:${k.profileSlug}`,
           // Every kind the space handles but a helper is a main kind (a space may
           // declare several in `intent.produces`; `primary` is optional).
-          tier: k.role !== "helper" ? "warn" : "info",
+          tier: k.role === "main" ? "warn" : "info",
           what: `${unowned.length} status(es) of "${k.profileSlug}" are moved by nobody declared (no stage enters or reaches them, and they are not human-only): ${unowned.map((s) => s.key).join(", ")}.`,
           evidence: unowned.map((s) => ({
             kind: "status" as const,
