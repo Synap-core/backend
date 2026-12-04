@@ -56,13 +56,74 @@ vi.mock("../../../lib/trpc", () => ({
   },
 }));
 
+/**
+ * The page's mode state (`useState<DocumentMode>("read")`, the only state
+ * born "read"): a test may force what it shows (`forcedMode`), and every
+ * change asked of it is recorded (`modeAsks`). Every other state is React's.
+ */
+let forcedMode: string | null = null;
+const modeAsks: unknown[] = [];
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return {
+    ...actual,
+    useState: (init: unknown) => {
+      const [value, set] = actual.useState(init);
+      if (init !== "read") return [value, set];
+      return [
+        forcedMode ?? value,
+        (next: unknown) => {
+          modeAsks.push(next);
+          set(next);
+        },
+      ];
+    },
+  };
+});
+
+import type { ReactElement, ReactNode } from "react";
+import { CELL_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
 import { DocumentView } from "./document-view";
+import { DocumentContentSection } from "../../_lib/object/content/content-block";
+import { HtmlPageBody } from "../../_lib/object/content/html-frame";
 
 // No bundle unless a test installs one, whatever the test before it did.
 beforeEach(() => {
   renderers = { bundle: null, defaults: {}, installed: [] };
   waiting = [];
+  forcedMode = null;
+  modeAsks.length = 0;
 });
+
+/** The element tree `DocumentView` returns (rendered inside a probe, so its hooks run). */
+function documentTree(): ReactNode {
+  let tree: ReactNode = null;
+  function Probe() {
+    tree = DocumentView({ id: "d1" });
+    return null;
+  }
+  renderToStaticMarkup(<Probe />);
+  return tree;
+}
+
+/** The first element of `type` in a tree, through children and element props. */
+function findElement(node: unknown, type: unknown): ReactElement | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = findElement(child, type);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (!node || typeof node !== "object" || !("props" in node)) return null;
+  const el = node as ReactElement<Record<string, unknown>>;
+  if (el.type === type) return el;
+  for (const value of Object.values(el.props)) {
+    const hit = findElement(value, type);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 const doc = (content: string, canEdit: boolean) => ({
   document: {
@@ -189,7 +250,7 @@ describe("/open/document: a text document and Synap's editor", () => {
     expect(out).not.toMatch(HINT);
   });
 
-  it("a bundle with the document cell: no sentence about access in the header, Read · Source on the bar", () => {
+  it("a bundle with the document cell: no sentence about access, and no Source (its edits go live, this page read the text once)", () => {
     renderers = {
       bundle: {
         slug: "synap",
@@ -212,8 +273,9 @@ describe("/open/document: a text document and Synap's editor", () => {
       const out = renderToStaticMarkup(<DocumentView id="d1" />);
       expect(out, String(canEdit)).not.toMatch(HINT);
       expect(out, String(canEdit)).toContain('data-reader="fill"');
-      const bar = out.slice(0, out.indexOf("</header>"));
-      expect(bar, String(canEdit)).toContain('role="radiogroup"');
+      // Source would show the text as the page first read it, after edits.
+      expect(out, String(canEdit)).not.toContain('role="radiogroup"');
+      expect(out, String(canEdit)).not.toContain("data-document-source");
     }
   });
 });
@@ -302,6 +364,63 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     } finally {
       setAmbientCatalogLocale("en");
     }
+  });
+
+  it("Source shows the stored source, and Read stays mounted under it, hidden (the page keeps its state)", () => {
+    answer = page(PAGE);
+    forcedMode = "source";
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(radios(out)).toEqual([
+      ["Read", false],
+      ["Source", true],
+    ]);
+    // The source, escaped, as text.
+    const src = out.indexOf("data-document-source");
+    expect(src).toBeGreaterThan(-1);
+    expect(out.slice(src)).toContain("&lt;h1&gt;Q3 report&lt;/h1&gt;");
+    // The running page is still there, in the hidden Read body.
+    const read = out.indexOf('<div hidden="" data-document-read="">');
+    expect(read).toBeGreaterThan(-1);
+    const frame = out.indexOf("<iframe");
+    expect(frame).toBeGreaterThan(read);
+    expect(frame).toBeLessThan(src);
+    // Read: the body is shown, the source is not drawn.
+    forcedMode = null;
+    const reading = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(reading).toContain('<div data-document-read="">');
+    expect(reading).not.toContain("data-document-source");
+  });
+
+  it("the bar's switch asks for the mode it names", () => {
+    answer = page(PAGE);
+    // The page returns its shell (`OpenObject`) with the bar's modes.
+    const shell = documentTree() as ReactElement<{
+      modes?: { onSelect: (k: string) => void } | null;
+    }>;
+    expect(shell.props.modes).toBeTruthy();
+    shell.props.modes!.onSelect("source");
+    shell.props.modes!.onSelect("read");
+    expect(modeAsks).toEqual(["source", "read"]);
+  });
+
+  it("'View source' on a page too large to run flips the bar's switch to Source", () => {
+    const big = `<p>${"x".repeat(CELL_FRAME_MAX_BYTES + 1)}</p>`;
+    answer = page(big);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out).toContain("View source");
+    expect(out.match(/<iframe\b/g) ?? []).toHaveLength(0);
+    // Through the real chain: the page's body → the page body → its button.
+    const section = findElement(documentTree(), DocumentContentSection);
+    expect(section).not.toBeNull();
+    const body = DocumentContentSection(
+      section!.props as Parameters<typeof DocumentContentSection>[0]
+    ) as ReactElement;
+    expect(body.type).toBe(HtmlPageBody);
+    const notRun = HtmlPageBody(
+      body.props as Parameters<typeof HtmlPageBody>[0]
+    ) as ReactElement<{ action: ReactElement<{ onPress: () => void }> }>;
+    notRun.props.action.props.onPress();
+    expect(modeAsks).toEqual(["source"]);
   });
 });
 

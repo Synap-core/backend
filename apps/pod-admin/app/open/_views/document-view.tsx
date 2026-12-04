@@ -163,7 +163,8 @@ export function DocumentView({
     (content.kind === "content" || content.kind === "empty");
   // A body that reads here (text, a stored HTML page, an image, the live
   // editor) opens in the full-window reader; an empty, linked or failed body
-  // keeps the card, where its one sentence reads (`readerLayout`).
+  // keeps the card, where its state reads ("Nothing written here yet", the
+  // link, the failure with Retry: `readerLayout`).
   const drawn =
     Boolean(media) ||
     content.kind === "page" ||
@@ -177,8 +178,11 @@ export function DocumentView({
   const page = editorPage || content.kind === "page";
   const title = doc.title?.trim() || "Untitled document";
   // Read · Source on the title row, only where there is a source to show
-  // (a stored page's HTML, a text's Markdown): Read is the default.
-  const source = documentSource(content);
+  // (a stored page's HTML, a text's Markdown): Read is the default. Never
+  // under Synap's editor: its edits go through the live room and this page
+  // reads the document once, so its Source would show the text as it was
+  // when the page opened, as if it were current.
+  const source = editorPage ? null : documentSource(content);
   const showing: DocumentMode = source ? mode : "read";
   const modes = source
     ? {

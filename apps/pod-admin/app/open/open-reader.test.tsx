@@ -120,6 +120,29 @@ describe("OpenObject: the card or the reader", () => {
     }
   });
 
+  it("at a phone's width the title gives way, never to nothing: it truncates at a minimum, keeps its whole text, and the state mark folds into ⋯", () => {
+    const out = renderToStaticMarkup(
+      <OpenObject
+        reader="fill"
+        header={{
+          ...header,
+          kind: "document",
+          status: { kind: "healthy", label: "Live" },
+        }}
+      >
+        <p>page</p>
+      </OpenObject>
+    );
+    const bar = out.slice(0, out.indexOf("</header>"));
+    expect(bar).toMatch(
+      /<h1 title="Roadmap board" class="min-w-16 truncate[^"]*">Roadmap board<\/h1>/
+    );
+    // The mark shows from `sm` only; below it, it is in ⋯ (mounted when opened).
+    expect(bar).toMatch(
+      /<span class="hidden shrink-0 sm:inline-flex">[^]*?Live/
+    );
+  });
+
   it("the page's modes sit on the title row as one radio group, after the title, before Copy link", () => {
     let chosen = "";
     const out = renderToStaticMarkup(

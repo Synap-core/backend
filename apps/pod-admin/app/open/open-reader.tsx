@@ -101,6 +101,14 @@ export function OpenReader({
         {header.secondaryActions}
       </>
     ) : null;
+  const statusPill = header.status ? (
+    <StatusPill
+      kind={header.status.kind}
+      label={header.status.label}
+      icon={header.status.icon}
+      className="shrink-0"
+    />
+  ) : null;
   const copyLink = (
     <CopyButton
       text={href}
@@ -148,7 +156,13 @@ export function OpenReader({
               ))}
             </nav>
           )}
-          <h1 className="min-w-0 truncate text-[14px] font-medium text-foreground">
+          {/* The title is the part that gives way: it truncates, never below
+              a readable minimum, and keeps its whole text for assistive
+              technology (truncation is visual) and on hover. */}
+          <h1
+            title={header.title}
+            className="min-w-16 truncate text-[14px] font-medium text-foreground"
+          >
             {header.title}
           </h1>
           {header.title !== noun && (
@@ -156,13 +170,10 @@ export function OpenReader({
               {noun}
             </span>
           )}
-          {header.status && (
-            <StatusPill
-              kind={header.status.kind}
-              label={header.status.label}
-              icon={header.status.icon}
-              className="shrink-0"
-            />
+          {/* Below `sm` the state mark folds into ⋯ (with Copy link and the
+              doors), so a phone's bar keeps the title and the modes. */}
+          {statusPill && (
+            <span className="hidden shrink-0 sm:inline-flex">{statusPill}</span>
           )}
           {modes && (
             <SegmentedChoice
@@ -195,6 +206,7 @@ export function OpenReader({
           <PopoverContent className="min-w-[260px] max-w-[min(92vw,420px)] p-0">
             <div className="flex w-full flex-col gap-4 p-4">
               <div className="flex flex-wrap items-center gap-2 sm:hidden">
+                {statusPill}
                 {copyLink}
                 {doors}
               </div>

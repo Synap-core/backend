@@ -28,7 +28,13 @@ const FILL_BOTTOM_GAP = 96;
  */
 export const FillBottomGapContext = createContext(FILL_BOTTOM_GAP);
 
-/** A filling frame takes the height left under it in the window. */
+/**
+ * A filling frame takes the height left under it in the window. Measured on
+ * mount, on a window resize, and when the box itself is shown again (a page
+ * whose Read body was hidden under Source): a hidden box has no layout, so
+ * it is never measured, and a resize while it was hidden is caught up the
+ * moment it shows.
+ */
 export function useFillHeight(
   ref: RefObject<HTMLElement | null>,
   fill: boolean
@@ -39,13 +45,21 @@ export function useFillHeight(
     if (!fill) return;
     const measure = () => {
       const el = ref.current;
-      if (!el) return;
+      if (!el || el.getClientRects().length === 0) return;
       const top = el.getBoundingClientRect().top + window.scrollY;
       setHeight(Math.max(FILL_MIN_HEIGHT, window.innerHeight - top - gap));
     };
     measure();
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    // Shown again (display none → laid out): its size changes from nothing.
+    const Observer = globalThis.ResizeObserver;
+    const observer =
+      Observer && ref.current ? new Observer(() => measure()) : null;
+    if (observer && ref.current) observer.observe(ref.current);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
   }, [fill, ref, gap]);
   return fill ? (height ?? FILL_MIN_HEIGHT) : undefined;
 }

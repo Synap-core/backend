@@ -59,11 +59,9 @@ export function isReaderObject(type: string, object: ReaderSubject): boolean {
 }
 
 /*
- * These two layouts are the document page's DEFAULT width: what a person's
- * stored page width resolves to while it is `null` (`preferences
- * .updateDocumentPage`, `uiPreferences.documentPage.width`, backend #1589).
- * A stored width, once the page reads it, narrows the body from here; this
- * module stays the one place the default is decided.
+ * These classes are the document page's DEFAULT width, the one place it is
+ * decided. The page reads no stored width yet (`uiPreferences.documentPage
+ * .width`, backend #1589, `null` = this default).
  */
 
 /**

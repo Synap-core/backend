@@ -227,9 +227,7 @@ export function DocumentContentSection({
         bytes={content.bytes}
         tooLarge={content.tooLarge}
         workspaceId={content.workspaceId}
-        source={content.source}
         title={frameTitle ?? ""}
-        sourceBody={(prepared) => <ContentBody prepared={prepared} />}
         onShowSource={onShowSource}
         anchor={
           content.documentId

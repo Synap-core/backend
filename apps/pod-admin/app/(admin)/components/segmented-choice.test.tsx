@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SegmentedChoice, radioKeyTarget } from "./segmented-choice";
 
@@ -48,6 +49,47 @@ describe("SegmentedChoice", () => {
     // The colour change does not animate under reduced motion.
     expect(out).toContain("motion-reduce:transition-none");
     expect(out).toContain("focus-visible:ring-2");
+  });
+
+  it("radio: the keys are answered ON the segments (arrows choose, other keys pass)", () => {
+    const asks: string[] = [];
+    const tree = (radio: boolean) => {
+      const held: { out?: ReactElement<{ children: ReactElement[] }> } = {};
+      function Probe() {
+        held.out = SegmentedChoice({
+          radio,
+          options: OPTIONS,
+          active: "read",
+          onSelect: (k) => asks.push(k),
+          ariaLabel: "Mode",
+        }) as ReactElement<{ children: ReactElement[] }>;
+        return null;
+      }
+      renderToStaticMarkup(<Probe />);
+      return held.out!.props.children as ReactElement<{
+        onKeyDown?: (e: { key: string; preventDefault: () => void }) => void;
+      }>[];
+    };
+    const segments = tree(true);
+    let prevented = 0;
+    const press = (i: number, key: string) =>
+      segments[i]!.props.onKeyDown?.({
+        key,
+        preventDefault: () => {
+          prevented += 1;
+        },
+      });
+    press(0, "ArrowRight");
+    press(1, "ArrowLeft");
+    press(0, "End");
+    press(0, "Enter");
+    expect(asks).toEqual(["source", "read", "source"]);
+    // A key it answers is the group's; Enter is left to the button.
+    expect(prevented).toBe(3);
+    // Pressed buttons answer no arrow keys.
+    expect(tree(false).every((b) => b.props.onKeyDown === undefined)).toBe(
+      true
+    );
   });
 
   it("radio keys: arrows move and wrap, Home and End jump, other keys do nothing", () => {

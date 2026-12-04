@@ -231,7 +231,6 @@ export function HtmlFrame({
     },
     [fullSizeBox]
   );
-  const fillHeight = useFillHeight(boxRef, fill && !fullSize?.isFull);
   const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
@@ -274,6 +273,12 @@ export function HtmlFrame({
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
   const waiting = context.state === "loading";
+  // Measured once the box is drawn (not while the context loads, the page
+  // left or it is refused: then there is no box), so its first measure sees it.
+  const fillHeight = useFillHeight(
+    boxRef,
+    fill && !fullSize?.isFull && !waiting && !left && !refusal
+  );
   // A new srcdoc replaces the document in this same iframe: forget the old
   // document's reply port (it dies with it) in the commit that sets the new
   // one, before the new document can say hello, so no answer is posted down
@@ -450,16 +455,25 @@ export function HtmlPageBody({
   bridge,
   anchor,
   surface,
-}: {
-  view: HtmlPageView;
+}: (
+  | {
+      view: "source";
+      source: PreparedContent;
+      /** How the console draws escaped source (`ContentBody`). */
+      sourceBody: (prepared: PreparedContent) => ReactNode;
+    }
+  | {
+      /** The page: it needs no source (its "View source" asks the host). */
+      view: "page";
+      source?: PreparedContent;
+      sourceBody?: (prepared: PreparedContent) => ReactNode;
+    }
+) & {
   html: string;
   bytes: number;
   tooLarge: boolean;
   workspaceId: string | null;
-  source: PreparedContent;
   title: string;
-  /** How the console draws escaped source (`ContentBody`). */
-  sourceBody: (prepared: PreparedContent) => ReactNode;
   onShowSource?: () => void;
   fullSize?: FullSize;
   /** `HtmlFrame`'s `fill`: the page is its own page's body, full size. */
