@@ -13,6 +13,7 @@ import { projectSessionRecall } from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
   stepDateRefusal,
+  stepTimeOf,
   stepTimePatch,
 } from "@synap-core/types/units";
 import { readRunCost } from "../../../services/runs/run-cost.js";
@@ -1261,6 +1262,12 @@ export const sessionHandlers = {
               projectId: r.projectId,
               workspaceId: r.workspaceId,
               updatedAt: r.updatedAt,
+              // The step's time (B5), only when the session has one.
+              ...Object.fromEntries(
+                Object.entries(stepTimeOf(r.metadata)).filter(
+                  ([, v]) => v !== null
+                )
+              ),
               ...Object.fromEntries(
                 extra.map((f) => [f, (r as Record<string, unknown>)[f]])
               ),
