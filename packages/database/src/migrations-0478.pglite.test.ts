@@ -4,7 +4,8 @@
  *   - adds `installations.settings` jsonb NOT NULL DEFAULT '{}', and a row
  *     from before reads `{}`;
  *   - runs twice to the same table (idempotent);
- *   - the drizzle schema, the baseline and the boot coherence list all name it.
+ *   - the drizzle schema, the baseline (an ALTER after the CREATE) and the
+ *     boot coherence list all name it.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -63,12 +64,10 @@ describe("migration 0478 — installations.settings", () => {
     expect(getTableConfig(installations).columns.map((c) => c.name)).toContain(
       "settings"
     );
-    const table = /CREATE TABLE IF NOT EXISTS "installations" \(([\s\S]*?)\n\);/.exec(
-      BASELINE
-    );
-    expect(table, "the baseline creates installations").not.toBeNull();
-    expect(table![1]).toMatch(
-      /"settings"\s+jsonb\s+NOT NULL DEFAULT '\{\}'::jsonb/
+    // As every later column of a table the baseline creates: an ALTER after
+    // the CREATE, which keeps 0409's CREATE verbatim in it.
+    expect(BASELINE).toContain(
+      `ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "settings" jsonb NOT NULL DEFAULT '{}'::jsonb;`
     );
     expect(
       REQUIRED_COLUMNS.filter(

@@ -6222,7 +6222,6 @@ CREATE TABLE IF NOT EXISTS "installations" (
   "proposal_id"        uuid,
   "manifest"           jsonb       NOT NULL DEFAULT '{}'::jsonb,
   "digests"            jsonb       NOT NULL DEFAULT '{}'::jsonb,
-  "settings"           jsonb       NOT NULL DEFAULT '{}'::jsonb,
   "desired_state"      text        NOT NULL DEFAULT 'installed',
   "desired_version"    text,
   "approved_at"        timestamptz,
@@ -6276,6 +6275,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_installations_live_per_machine"
 CREATE INDEX IF NOT EXISTS "idx_installations_capability"
   ON "installations" ("capability_id")
   WHERE "capability_id" IS NOT NULL;
+
+-- 0478: what the person entered for this tool on this computer, checked
+-- against the manifest's settings declaration; `{}` when it declares none.
+ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "settings" jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS "installation_bindings" (
   "id"                     uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
