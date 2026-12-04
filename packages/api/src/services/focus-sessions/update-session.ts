@@ -99,7 +99,12 @@ import {
   isIdenticalReaskOfDecline,
   type ReaskSlotLite,
 } from "./declined-reask.js";
-import { carrySlotKeys, declaredSlotKey, deriveSlotKeys } from "./slot-keys.js";
+import {
+  carrySlotKeys,
+  declaredSlotKey,
+  deriveSlotKeys,
+  storedTwins,
+} from "./slot-keys.js";
 import {
   dedupedQuestionWarning,
   isOpenQuestionSlot,
@@ -1471,45 +1476,6 @@ export function keepUnlistedSlots(
 }
 
 /**
- * The stored twin of an incoming slot — by KEY first (stored or derived, the
- * same identity `findSlotIndex` resolves), then by the casefolded label — and
- * each stored slot's effective key. ONE matcher for the merge and the
- * authority detector, so the two cannot disagree about which stored slot a
- * patch item is talking about.
- */
-function storedTwins(outputs: OutputItem[]): {
-  twinOf: (item: OutputItem | undefined) => OutputItem | undefined;
-  keyOf: Map<OutputItem, string>;
-} {
-  const keys = deriveSlotKeys(outputs);
-  const byKey = new Map<string, OutputItem>();
-  const byLabel = new Map<string, OutputItem>();
-  const keyOf = new Map<OutputItem, string>();
-  outputs.forEach((o, i) => {
-    const key = keys[i];
-    if (key && o) {
-      keyOf.set(o, key);
-      if (!byKey.has(key)) byKey.set(key, o);
-    }
-    const label = normalizeExpectedLabel(o?.label);
-    // First wins: two slots sharing a label are already ambiguous everywhere
-    // else (the delegation and satisfy doors both take the first match), so
-    // this resolves it the same way rather than inventing a second answer.
-    if (label && !byLabel.has(label)) byLabel.set(label, o);
-  });
-  return {
-    twinOf: (item) => {
-      const key = typeof item?.key === "string" ? item.key.trim() : "";
-      const byItsKey = key ? byKey.get(key) : undefined;
-      if (byItsKey) return byItsKey;
-      const label = normalizeExpectedLabel(item?.label);
-      return label ? byLabel.get(label) : undefined;
-    },
-    keyOf,
-  };
-}
-
-/**
  * WHAT A CLIENT MAY AUTHOR AT DECLARATION TIME — the CREATE half of the write
  * authority floor that {@link mergeExpectedOutputs} enforces on every update.
  *
@@ -2183,9 +2149,9 @@ export function humanSlotsNamed(
  * may take back without asking the person? Read from the STORED slot:
  * `askedBy` names the agent that handed it to the person (server-stamped,
  * kept when its ask is re-posed, `stampAskProvenance`), and a list that
- * changes it is refused at filing. Not when the pod raised it (`askCause`)
- * or the person's relayed answer waits for their tap. The steps only the
- * person may take are the relay door's rule, read by the door
+ * changes it is refused at filing. Not when the pod raised it (`askCause`),
+ * the person's relayed answer waits for their tap, or it is a grade. The
+ * steps only the person may take are the relay door's rule, read by the door
  * (`slotKeepsPersonsStep`). Pure.
  */
 export function isOwnAsk(
@@ -2196,7 +2162,11 @@ export function isOwnAsk(
     !!actingAgentUserId &&
     slot.askedBy === actingAgentUserId &&
     slot.askCause == null &&
-    slot.pendingRelay == null
+    slot.pendingRelay == null &&
+    // A grade: the relay door's rule reads only `kind`, which a declarer
+    // writes; `criterionKey` is server-stamped (`deliverable.ts` reads it
+    // as its own grade signal too).
+    !slot.criterionKey
   );
 }
 

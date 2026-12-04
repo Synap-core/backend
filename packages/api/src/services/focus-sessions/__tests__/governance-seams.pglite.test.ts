@@ -742,6 +742,52 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     });
   }
 
+  // RENAMED: the merge finds the stored slot by its KEY, so the stamp must
+  // too, or a new label reads as a new question posed by this agent.
+  for (const [name, extra, ask] of [
+    [
+      "a question the pod raised",
+      { askCause: { kind: "gate" } },
+      { mode: "confirm", prompt: "Call it Borealis?" },
+    ],
+    [
+      "another agent's question",
+      { askedBy: randomUUID() },
+      { mode: "confirm", prompt: "Call it Borealis?" },
+    ],
+    [
+      "its own commitment (stakes omitted)",
+      { askedBy: AGENT, ask: { ...QUESTION.ask, stakes: "commitment" } },
+      { mode: "confirm", prompt: "Call it Borealis?" },
+    ],
+  ] as const) {
+    it(`${name}, renamed then withdrawn by key, still proposes`, async () => {
+      const sessionId = await seedQuestion(extra);
+      const renamed = await updateFocusSession({
+        sessionId,
+        userId: USER,
+        agentUserId: AGENT,
+        expectedOutputs: [
+          {
+            key: QUESTION.key,
+            kind: QUESTION.kind,
+            label: "Pick the release codename",
+            owner: "human",
+            ask,
+          },
+        ] as never,
+      });
+      expect(renamed.status).toBe("updated");
+      expect((await slot(sessionId, "pick-name")).label).toBe(
+        "Pick the release codename"
+      );
+      const res = await retire(sessionId);
+      expect(res.status).toBe("proposed");
+      expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+      expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+    });
+  }
+
   it("CONTROL: its own routine question, reworded then withdrawn, applies", async () => {
     const sessionId = await seedQuestion({ askedBy: AGENT });
     const reworded = await updateFocusSession({

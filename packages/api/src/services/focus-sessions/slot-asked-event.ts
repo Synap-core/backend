@@ -27,6 +27,7 @@ import {
 import { logEvent } from "../../lib/event-helpers.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
+import { storedTwins } from "./slot-keys.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE,
@@ -73,8 +74,10 @@ export interface AskProvenance {
  *
  * The ONE stamp for every door that hands a slot to the person
  * (`blockExpectedOutput`, `applyOutputMutations`, the room question, the
- * system producers), so the asker the card names is the agent the event
- * records.
+ * system producers). The slot matches its stored twin like the merge does
+ * (`storedTwins`: key first, then label), so a renamed slot is a re-pose too.
+ * The card names who handed the slot over; the `slot_asked` event records
+ * who posed each wording, which after a re-pose can be another agent.
  */
 export function stampAskProvenance(
   before: readonly ExpectedOutput[],
@@ -82,7 +85,7 @@ export function stampAskProvenance(
   provenance: AskProvenance
 ): ExpectedOutput[] {
   const posedNow = posedBy(before, after);
-  const priorOf = twinIn(before);
+  const priorOf = storedTwins(before).twinOf;
   const askedBy = provenance.askedBy?.trim() || undefined;
   const askCause = provenance.askCause ?? undefined;
   return after.map((o) => {
@@ -110,22 +113,12 @@ export function stampAskProvenance(
   });
 }
 
-/** The slot of `list` with the same (normalized) label, first wins. Pure. */
-function twinIn(
-  list: readonly ExpectedOutput[]
-): (o: ExpectedOutput | null | undefined) => ExpectedOutput | undefined {
-  const byLabel = new Map<string, ExpectedOutput>();
-  for (const o of list) {
-    const key = normalizeExpectedLabel(o?.label);
-    if (key && !byLabel.has(key)) byLabel.set(key, o);
-  }
-  return (o) => byLabel.get(normalizeExpectedLabel(o?.label) ?? "");
-}
-
 /**
  * `next` with its ask still a commitment when `was` asked one: an agent may
  * only raise the stakes (`effectiveAskStakes`). A re-pose that clears the ask
- * keeps the old one. Pure.
+ * keeps the old one. The forced value is always valid: `stakes` is a field of
+ * every mode of `AskSchema` (`stakesField`), and its one refinement reads only
+ * `recommended`. Pure.
  */
 function keepCommitment(
   was: ExpectedOutput,
@@ -150,7 +143,7 @@ function posedBy(
   before: readonly ExpectedOutput[],
   after: readonly ExpectedOutput[]
 ): (o: ExpectedOutput | null | undefined) => o is ExpectedOutput {
-  const priorOf = twinIn(before);
+  const priorOf = storedTwins(before).twinOf;
   return (o): o is ExpectedOutput => {
     if (!o || typeof o !== "object" || !isOwedSlot(o, after)) return false;
     const was = priorOf(o);
