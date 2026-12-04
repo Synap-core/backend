@@ -8,8 +8,9 @@
  * other spaces than the estimate; a lens would hide what the person may read):
  *   1. the estimate (kind `estimate`, through the polymorphic kind door);
  *   2. together: the template it pins (`estimate-template`, kind
- *      `brand-template`), and the titles of the client and the deal it
- *      references (ONE read for both);
+ *      `brand-template`), and the titles of the client (`client`, a kind or a
+ *      worn role) and the deal (`deal`) it references, ONE read for both, each
+ *      held to its kind: a reference to any other record is refused;
  *   3. the template's body document, through the document read floor
  *      (`loadReadableDocument`), then its bytes.
  * Then `renderDocumentTemplate` (`@synap-core/types/document-template`, the
@@ -37,10 +38,9 @@ import {
   db,
   and,
   eq,
-  inArray,
+  or,
   isNull,
   entities,
-  getActingAgentUserId,
   profileSlugScopeConditionFromRows,
 } from "@synap/database";
 import { storage } from "@synap/storage";
@@ -108,6 +108,7 @@ export const DOCUMENT_GENERATE_REFUSALS = {
   template_config_invalid: "validation",
   reference_unreadable: "target_missing",
   currency_mismatch: "validation",
+  body_write_refused: "permission",
 } as const satisfies Record<string, FailureErrorClass>;
 
 export type DocumentGenerateRefusal = keyof typeof DOCUMENT_GENERATE_REFUSALS;
@@ -217,8 +218,16 @@ function readTemplateSchema(raw: unknown): DocumentTemplateSchema {
   return parsed as DocumentTemplateSchema;
 }
 
+/** The kind expected behind each reference (scope doc §2). */
+export const REFERENCE_KINDS = {
+  client: "client",
+  deal: "deal",
+} as const;
+
+type FacetScope = Awaited<ReturnType<typeof resolveFacetVisibilityScope>>;
+
 /** The kind condition of the polymorphic door (kind OR worn role). */
-async function kindCondition(userId: string, slug: string) {
+async function kindCondition(slug: string, facetScope: FacetScope) {
   const rows = await assertKnownProfileSlug(db, slug).catch((err: unknown) => {
     if (err instanceof UnknownProfileSlugError) {
       refuse(
@@ -228,18 +237,22 @@ async function kindCondition(userId: string, slug: string) {
     }
     throw err;
   });
-  return profileSlugScopeConditionFromRows(
-    db,
-    slug,
-    rows,
-    await resolveFacetVisibilityScope(userId, undefined)
-  );
+  return profileSlugScopeConditionFromRows(db, slug, rows, facetScope);
+}
+
+/** The template's currency code, when the schema states one as text. */
+function schemaCurrencyCode(schema: DocumentTemplateSchema): string | null {
+  const currency: unknown = schema.currency;
+  if (typeof currency !== "object" || currency === null) return null;
+  const code = (currency as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
 }
 
 export async function generateEstimateDocument(
   input: GenerateEstimateDocumentInput
 ): Promise<GenerateEstimateDocumentResult> {
   const scoped = scopedDb(AccessContext.operator({ userId: input.userId }));
+  const facetScope = await resolveFacetVisibilityScope(input.userId, undefined);
   const P = ESTIMATE_PROPERTIES;
 
   // 1. The estimate, through the caller's floor: one they cannot read does not
@@ -254,7 +267,7 @@ export async function generateEstimateDocument(
     where: and(
       eq(entities.id, input.entityId),
       isNull(entities.deletedAt),
-      await kindCondition(input.userId, ESTIMATE_KIND)
+      await kindCondition(ESTIMATE_KIND, facetScope)
     ),
     columns: {
       id: true,
@@ -292,8 +305,8 @@ export async function generateEstimateDocument(
     );
   }
 
-  // 3. Independent reads together: the template, and the referenced titles
-  //    (one read for both references).
+  // 3. Independent reads together: the template, and the referenced records
+  //    (ONE read for both, each held to its own kind).
   const refIds: Record<"client" | "deal", string | undefined> = {
     client: undefined,
     deal: undefined,
@@ -309,27 +322,33 @@ export async function generateEstimateDocument(
     }
     refIds[key] = raw;
   }
-  const wantedRefs = [...new Set(Object.values(refIds).filter(Boolean))];
+  const refKeys = (["client", "deal"] as const).filter((k) => refIds[k]);
+  const [templateKind, ...refKinds] = await Promise.all([
+    kindCondition(TEMPLATE_KIND, facetScope),
+    ...refKeys.map((k) => kindCondition(REFERENCE_KINDS[k], facetScope)),
+  ]);
   const [template, refRows] = await Promise.all([
-    kindCondition(input.userId, TEMPLATE_KIND).then((templateKind) =>
-      scoped.findFirst<{
-        id: string;
-        documentId: string | null;
-        properties: Record<string, unknown> | null;
-      }>(entities, {
-        where: and(
-          eq(entities.id, templateId),
-          isNull(entities.deletedAt),
-          templateKind
-        ),
-        columns: { id: true, documentId: true, properties: true },
-      })
-    ),
-    wantedRefs.length > 0
+    scoped.findFirst<{
+      id: string;
+      documentId: string | null;
+      properties: Record<string, unknown> | null;
+    }>(entities, {
+      where: and(
+        eq(entities.id, templateId),
+        isNull(entities.deletedAt),
+        templateKind
+      ),
+      columns: { id: true, documentId: true, properties: true },
+    }),
+    refKeys.length > 0
       ? scoped.findMany<{ id: string; title: string | null }>(entities, {
           where: and(
-            inArray(entities.id, wantedRefs as string[]),
-            isNull(entities.deletedAt)
+            isNull(entities.deletedAt),
+            or(
+              ...refKeys.map((k, i) =>
+                and(eq(entities.id, refIds[k]!), refKinds[i]!)
+              )
+            )
           ),
           columns: { id: true, title: true },
         })
@@ -341,15 +360,17 @@ export async function generateEstimateDocument(
       `The pinned template is not a ${resolveObjectNoun(TEMPLATE_KIND)} you can read.`
     );
   }
+  // A row comes back when its id matched under SOME reference's kind: when
+  // the client and the deal name the same record, it must hold both kinds.
   const titleById = new Map(refRows.map((r) => [r.id, r.title ?? ""]));
   const refs: { client?: string; deal?: string } = {};
-  for (const key of ["client", "deal"] as const) {
-    const id = refIds[key];
-    if (!id) continue;
-    if (!titleById.has(id)) {
+  for (const key of refKeys) {
+    const id = refIds[key]!;
+    const other = refKeys.find((k) => k !== key && refIds[k] === id);
+    if (!titleById.has(id) || other !== undefined) {
       refuse(
         "reference_unreadable",
-        `The record "${P[key]}" names is not one you can read.`
+        `"${P[key]}" does not name a ${resolveObjectNoun(REFERENCE_KINDS[key])} you can read.`
       );
     }
     refs[key] = titleById.get(id)!;
@@ -358,16 +379,19 @@ export async function generateEstimateDocument(
   const schema = readTemplateSchema(
     (template.properties ?? {})[TEMPLATE_CONFIG_PROPERTY]
   );
+  // Compared only when the schema states a code as text: a malformed currency
+  // is the core's to report (`bad-currency`, below), never a crash here.
+  const templateCurrency = schemaCurrencyCode(schema);
   const currency = props[P.currency];
   if (
-    schema.currency &&
+    templateCurrency !== null &&
     typeof currency === "string" &&
     currency !== "" &&
-    currency.toUpperCase() !== schema.currency.code.toUpperCase()
+    currency.toUpperCase() !== templateCurrency.toUpperCase()
   ) {
     refuse(
       "currency_mismatch",
-      `The ${resolveObjectNoun(ESTIMATE_KIND)} is in ${currency}; its template is written for ${schema.currency.code}.`
+      `The ${resolveObjectNoun(ESTIMATE_KIND)} is in ${currency}; its template is written for ${templateCurrency}.`
     );
   }
 
@@ -407,12 +431,25 @@ export async function generateEstimateDocument(
     );
   }
 
-  // 5. Render. A refused render is returned, and nothing is written.
-  const rendered = renderDocumentTemplate(
-    templateText,
-    schema,
-    estimateTemplateData({ title: estimate.title, properties: props }, refs)
-  );
+  // 5. Render. A refused render is returned, and nothing is written. The core
+  //    reports a malformed schema as problems; a shape it cannot even walk
+  //    (a null where an object belongs) is a named refusal, not a crash.
+  let rendered: ReturnType<typeof renderDocumentTemplate>;
+  try {
+    rendered = renderDocumentTemplate(
+      templateText,
+      schema,
+      estimateTemplateData({ title: estimate.title, properties: props }, refs)
+    );
+  } catch (err) {
+    if (err instanceof TypeError) {
+      refuse(
+        "template_config_invalid",
+        `The template's "${TEMPLATE_CONFIG_PROPERTY}" cannot be read as a document template schema (${err.message}).`
+      );
+    }
+    throw err;
+  }
   if (!rendered.ok) {
     return {
       status: "not_rendered",
@@ -422,8 +459,10 @@ export async function generateEstimateDocument(
     };
   }
 
-  // 6. The write: ONE replace_all through the governed patch door.
-  const agentUserId = input.agentUserId ?? getActingAgentUserId() ?? null;
+  // 6. The write: ONE replace_all through the governed patch door. Its
+  //    FORBIDDEN (no edit right, a person's section, an embed, a denied
+  //    write) is a named refusal carrying the door's own sentence.
+  const agentUserId = input.agentUserId ?? null;
   const base = await loadPatchDocument(estimate.documentId);
   const write = await applyDocumentPatch({
     userId: input.userId,
@@ -434,6 +473,14 @@ export async function generateEstimateDocument(
     ops: [{ op: "replace_all", content: rendered.markdown }],
     provenanceSessionId: input.sessionId ?? null,
     ambientSessionId: input.ambientSessionId ?? null,
+  }).catch((err: unknown) => {
+    if ((err as { code?: string }).code === "FORBIDDEN") {
+      refuse(
+        "body_write_refused",
+        `The ${resolveObjectNoun(ESTIMATE_KIND)}'s body cannot be replaced: ${(err as Error).message}`
+      );
+    }
+    throw err;
   });
   return {
     status: "rendered",
