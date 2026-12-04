@@ -1,6 +1,6 @@
 /**
  * The temporal role (decision 34706bfd, option A), on PGlite through the real
- * doors and migration 0474's function and indexes:
+ * doors and migration 0477's function and indexes:
  *   - `declareTemporalRole`: declares a role on a DATE property linked to the
  *     profile, backfills `entity_property_index` for the profile and its
  *     descendants (a value that is not a date and a deleted record are left
@@ -54,8 +54,8 @@ import { PropertyIndexService } from "../property-index-service.js";
 import { PropertyMergingService } from "../property-merging-service.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const M0474 = readFileSync(
-  resolve(HERE, "../../../migrations/0474_temporal_role.sql"),
+const M0477 = readFileSync(
+  resolve(HERE, "../../../migrations/0477_temporal_role.sql"),
   "utf8"
 );
 
@@ -147,7 +147,7 @@ beforeAll(async () => {
     create unique index if not exists entity_property_index_pk
       on entity_property_index (entity_id, property_def_id);
   `);
-  await h.client!.exec(M0474);
+  await h.client!.exec(M0477);
 
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, parent_profile_id) values

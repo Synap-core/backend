@@ -28,7 +28,7 @@ import type { TemporalRole } from "../utils/temporal-role.js";
  *
  * Dates are NOT named here any more. The hard-coded `dueDate` / `startTime` /
  * `endTime` entries were replaced by the kind's declared TEMPORAL ROLE
- * (decision 34706bfd, migration 0474): a date property is indexed when its
+ * (decision 34706bfd, migration 0477): a date property is indexed when its
  * kind says it is when the record happens.
  */
 export const INDEXED_PROPERTY_SLUGS: readonly string[] = [

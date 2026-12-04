@@ -9,7 +9,7 @@
  *
  * WHAT IS "DATED". A record is in the window when one of its DATE properties
  * that carries a TEMPORAL ROLE (`at | start | end | due`, declared once per
- * kind on `profile_properties.temporal_role`, migration 0474) falls in
+ * kind on `profile_properties.temporal_role`, migration 0477) falls in
  * `[from, to)`. A date without a role (a history date: decidedAt, checked-at)
  * never puts a record in the window. Each row says WHICH field matched and
  * its role; an event whose start and end both fall in the window carries both.

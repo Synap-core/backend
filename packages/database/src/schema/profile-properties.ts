@@ -46,7 +46,7 @@ export const profileProperties = pgTable(
     // `constraints.enumOptions` (`utils/property-enum.ts`, the one mapper).
     isLifecycle: boolean("is_lifecycle").default(false).notNull(),
 
-    // TEMPORAL ROLE (0474, decision 34706bfd): this DATE property says when
+    // TEMPORAL ROLE (0477, decision 34706bfd): this DATE property says when
     // the profile's records happen — `at | start | end | due`
     // (`utils/temporal-role.ts`). Null = no role (a history date, or not a
     // date). At most one property per role per profile —

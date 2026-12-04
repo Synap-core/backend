@@ -2270,12 +2270,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "is_lifecycle",
     addedBy: "0319_lifecycle_columns.sql",
   },
-  // The temporal role (0474). Absence 500s every effective-property read
+  // The temporal role (0477). Absence 500s every effective-property read
   // (the link is selected whole) and the window read.
   {
     table: "profile_properties",
     column: "temporal_role",
-    addedBy: "0474_temporal_role.sql",
+    addedBy: "0477_temporal_role.sql",
   },
   // The transition outbox (0324, D8). Absence means every status move fails:
   // `applyStatusMove` inserts its owed event here inside the CAS transaction.

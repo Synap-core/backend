@@ -19,7 +19,7 @@ import type * as schema from "../schema/index.js";
  * Properties arrive from JSON, so a date is a STRING: handing it to the
  * `timestamp` column as-is threw in drizzle's `toISOString()` and every date
  * index write was dropped by the caller's catch. The same acceptance as the
- * SQL backfill's `synap_try_timestamptz` (0474): a leading `YYYY-MM-DD`, or a
+ * SQL backfill's `synap_try_timestamptz` (0477): a leading `YYYY-MM-DD`, or a
  * `Date`.
  */
 export function toIndexDate(value: unknown): Date | null {

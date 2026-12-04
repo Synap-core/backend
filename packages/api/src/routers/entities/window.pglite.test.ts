@@ -1,12 +1,12 @@
 /**
  * `entities.window` — the cross-kind time window (decision 34706bfd), on
  * PGlite through the REAL procedure, the real read floor, the real project
- * lens, migration 0474 (its seed and backfill) and the real declaration door.
+ * lens, migration 0477 (its seed and backfill) and the real declaration door.
  * Nothing hand-built between the rows and the answer.
  *
  *   A is a member of spaces WS and WO and owns project P. B is another user
  *   whose pod-personal task, dated in the window, A must never see.
- *   Kinds: task (dueDate — seeded `due` by 0474), event (startDate / endDate —
+ *   Kinds: task (dueDate — seeded `due` by 0477), event (startDate / endDate —
  *   seeded `start` / `end`), decision (decidedAt — a history date, no role),
  *   sprint (`sprint-start`, declared `start` through the door mid-test),
  *   company with the ROLE `lead` (`nextFollowUpAt`, declared `at`).
@@ -14,7 +14,7 @@
  * What this CANNOT see: production Postgres (DDL is generated from the
  * Drizzle tables; the plan test turns sequential scans off because the
  * fixture is a handful of rows — it proves the index CAN serve the read's
- * predicate shape, not the costs on a live pod), and key grants (none).
+ * predicate shape, not the costs on a live pod).
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -54,14 +54,21 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { sql as drizzleSql } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
-import { declareTemporalRole } from "@synap/database";
+import {
+  declareTemporalRole,
+  grantOfScope,
+  runWithGrant,
+} from "@synap/database";
+// Registers the grant read provider the floors call (as the API does at
+// load): without it a scoped grant reads deny-all, not narrowed.
+import "../../access/grant-read.js";
 import { router } from "../../trpc.js";
 import { windowProcs } from "./window.js";
 import { timeWindowKindSql } from "../../services/time-window/read-time-window.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const M0474 = readFileSync(
-  resolve(HERE, "../../../../database/migrations/0474_temporal_role.sql"),
+const M0477 = readFileSync(
+  resolve(HERE, "../../../../database/migrations/0477_temporal_role.sql"),
   "utf8"
 );
 
@@ -266,7 +273,7 @@ beforeAll(async () => {
 
   // The migration on a pod that already holds these records: it seeds the
   // roles the names meant (task, event) and backfills the index from them.
-  await h.client!.exec(M0474);
+  await h.client!.exec(M0477);
 }, 120_000);
 
 const window = (input: Record<string, unknown>) =>
@@ -361,6 +368,14 @@ describe("entities.window — every record dated in a window, across kinds", () 
       T2,
       C1,
     ]);
+  });
+
+  it("a key granted one space reads only that space's records (the floor carries the grant)", async () => {
+    const scoped = await runWithGrant(
+      grantOfScope({ permissions: ["entity.*.read"], workspaceIds: [WO] }),
+      () => window({ projectId: P })
+    );
+    expect(ids(scoped)).toEqual([E1]);
   });
 
   it("statusCategory keeps only records (or a role's facets) in those categories", async () => {

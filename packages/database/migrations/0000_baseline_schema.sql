@@ -5660,7 +5660,7 @@ CREATE INDEX IF NOT EXISTS "entities_profile_status_category_idx"
 CREATE INDEX IF NOT EXISTS "entity_facets_profile_status_category_idx"
   ON "entity_facets" ("profile_id", "status_category") WHERE "deleted_at" IS NULL;
 
--- 0474: the temporal role — which date property says when a profile's records
+-- 0477: the temporal role — which date property says when a profile's records
 -- happen (at | start | end | due), one per role per profile; and the safe
 -- date cast the window read and the index backfill use.
 ALTER TABLE "profile_properties" ADD COLUMN IF NOT EXISTS "temporal_role" text;

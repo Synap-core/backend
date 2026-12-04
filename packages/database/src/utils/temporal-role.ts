@@ -8,7 +8,7 @@
  *   due    it must be done by then (a task, a deadline)
  *
  * Declared ONCE per kind, on the profile → property link
- * (`profile_properties.temporal_role`, migration 0474), next to
+ * (`profile_properties.temporal_role`, migration 0477), next to
  * `is_lifecycle`. A history date (when a decision was made, when a check ran)
  * carries no role: it says when something was RECORDED, not when the record
  * happens. At most one property per role per profile (a partial unique index).

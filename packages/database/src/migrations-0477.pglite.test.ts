@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0474 — the temporal role:
+ * REAL-POSTGRES (PGlite) test for migration 0477 — the temporal role:
  *   - adds `profile_properties.temporal_role` with its CHECK and one property
  *     per role per profile; the baseline carries the same, and the boot
  *     coherence list names the column;
@@ -24,7 +24,7 @@ import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
-const M0474 = read("0474_temporal_role.sql");
+const M0477 = read("0477_temporal_role.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const PRE = `
@@ -100,8 +100,8 @@ beforeAll(async () => {
   await pg.exec(PRE);
   await pg.exec(PRE_ROLE);
   await pg.exec(ENTITIES);
-  await pg.exec(M0474);
-  await pg.exec(M0474);
+  await pg.exec(M0477);
+  await pg.exec(M0477);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
@@ -136,7 +136,7 @@ const indexed = async () =>
       `${r.entity_id.slice(-2)}:${r.property_def_id.slice(-2)}:${new Date(r.value_ts).toISOString()}`
   );
 
-describe("migration 0474 — the temporal role", () => {
+describe("migration 0477 — the temporal role", () => {
   it("seeds the role the old names meant, fill-only, and nothing else", async () => {
     expect(await roles()).toEqual([
       "a1:d1:due", // task.dueDate
@@ -192,7 +192,7 @@ describe("migration 0474 — the temporal role", () => {
   });
 
   it("the baseline carries the column, the index and the function; boot coherence names the column", async () => {
-    const from = BASELINE.indexOf("-- 0474:");
+    const from = BASELINE.indexOf("-- 0477:");
     expect(from).toBeGreaterThan(0);
     const end = BASELINE.indexOf(
       "END $$;",
@@ -220,7 +220,7 @@ describe("migration 0474 — the temporal role", () => {
         (c) =>
           c.table === "profile_properties" &&
           c.column === "temporal_role" &&
-          c.addedBy === "0474_temporal_role.sql"
+          c.addedBy === "0477_temporal_role.sql"
       )
     ).toBe(true);
   });

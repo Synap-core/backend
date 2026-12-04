@@ -1,4 +1,4 @@
--- Migration: 0474_temporal_role.sql
+-- Migration: 0477_temporal_role.sql
 --
 -- TEMPORAL ROLE (decision 34706bfd, option A, founder 2026-12-04): a kind
 -- declares ONCE which of its date properties say when its records happen —

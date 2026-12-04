@@ -241,7 +241,7 @@ function affectedRows(res: unknown): number {
  * Index rows for one temporal def, from the records' own `properties` (the
  * index is a projection of them), for the profile's subtree. An overlay def
  * only covers records in its own workspace — the lens the writer indexes
- * through. A value that is not a date (`synap_try_timestamptz`, 0474) is left
+ * through. A value that is not a date (`synap_try_timestamptz`, 0477) is left
  * out, as the writer leaves it out.
  */
 export async function backfillTemporalIndex(
@@ -249,6 +249,16 @@ export async function backfillTemporalIndex(
   profileId: string,
   propertyDefId: string
 ): Promise<number> {
+  // A kind with no record yet (a fresh pod's boot declaration) has nothing
+  // to backfill: answer without the INSERT.
+  const found = await db.execute(sql`${subtreeOf(profileId)}
+    SELECT 1 AS one FROM entities
+     WHERE profile_id IN (SELECT id FROM subtree) AND deleted_at IS NULL
+     LIMIT 1`);
+  const anyRows = Array.isArray(found)
+    ? found
+    : (found as { rows?: unknown[] }).rows;
+  if (!anyRows || anyRows.length === 0) return 0;
   const res = await db.execute(sql`${subtreeOf(profileId)}
     INSERT INTO entity_property_index (entity_id, property_def_id, value_ts)
     SELECT e.id, pd.id, synap_try_timestamptz(e.properties ->> pd.slug)
