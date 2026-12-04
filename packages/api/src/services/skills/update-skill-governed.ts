@@ -120,8 +120,9 @@ export async function updateSkillGoverned(input: {
         )
       )
       .limit(3);
-    return near.length > 0
-      ? { status: "not_found", didYouMean: near.map((n) => n.slug) }
+    const slugs = near.flatMap((n) => (n.slug ? [n.slug] : []));
+    return slugs.length > 0
+      ? { status: "not_found", didYouMean: slugs }
       : { status: "not_found" };
   }
 
