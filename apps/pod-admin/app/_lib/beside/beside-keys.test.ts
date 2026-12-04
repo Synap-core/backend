@@ -79,8 +79,9 @@ describe("what takes typed text", () => {
 
 describe("where focus returns on close", () => {
   it("to what opened the panel while it is on the page, else to the page", () => {
-    const opener = { isConnected: true, name: "opener" };
-    const page = { isConnected: true, name: "main" };
+    type El = { isConnected: boolean; name?: string };
+    const opener: El = { isConnected: true, name: "opener" };
+    const page: El = { isConnected: true, name: "main" };
     expect(focusReturnTarget(opener, page)).toBe(opener);
     expect(focusReturnTarget({ isConnected: false }, page)).toBe(page);
     expect(focusReturnTarget(null, page)).toBe(page);

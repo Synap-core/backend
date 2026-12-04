@@ -13,6 +13,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { BesidePanel } from "./beside-panel-view";
 import { BesideObject } from "./beside-frame";
 import { en } from "./copy";
@@ -47,8 +48,9 @@ describe("the beside panel's head", () => {
     const id = aside![1]!;
     const heading = html.match(new RegExp(`<h2[^>]*id="${id}"[^>]*>([^<]*)<`));
     expect(heading, "the label points at the panel's heading").not.toBeNull();
-    // The kind's noun, through the vocabulary door.
-    expect(heading![1]).toBe("Session");
+    // The kind's noun, through the vocabulary door (never a local word).
+    expect(heading![1]).toBe(resolveObjectNoun("session", "en"));
+    expect(heading![1]).not.toBe("");
   });
 
   it("its Open as a page is a door to the object's page", () => {
