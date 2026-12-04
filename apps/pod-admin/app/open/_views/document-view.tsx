@@ -251,7 +251,7 @@ export function DocumentView({
             body stays mounted (hidden), so a running page or the editor
             keeps its state and its own scroll when the reader comes back. */}
         <div hidden={showing === "source"} data-document-read="">
-          {media ? (
+          {showing === "source" ? null : media ? (
             <MediaView
               media={media}
               alt={mediaAlt(doc.title, null)}
