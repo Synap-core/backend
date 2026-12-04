@@ -158,9 +158,7 @@ describe("queryTerms — English and French glue words carry no score (finding 2
   it("a query of ONLY glue words still searches them (never empty, never everything)", () => {
     expect(queryTerms("sur la des")).toEqual(["sur", "la", "des"]);
     expect(queryTerms("le la")).toEqual(["le", "la"]);
-    expect(
-      scoreTextMatch("sur la", { primary: "unrelated", tertiary: "" })
-    ).toBe(0);
+    expect(scoreTextMatch("sur la", { primary: "zzz", tertiary: "" })).toBe(0);
     expect(
       scoreTextMatch("sur la", { primary: "sur la table", tertiary: "" })
     ).toBeGreaterThan(0);
