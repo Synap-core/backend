@@ -65,6 +65,7 @@ vi.mock(
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { buildHandlers } from "../../routers/mcp/handlers/build.js";
+import { parseToolArgs } from "../../routers/mcp/define-tool.js";
 import type { McpToolContext } from "../../routers/mcp/handlers/shared.js";
 import { runsDigestReadableByGrant } from "../../access/grant-door-fence.js";
 import { RUNS_DIGEST_STALL_DAYS } from "./runs-digest.js";
@@ -279,9 +280,14 @@ describe("synap_list_playbooks runs:'digest' (MCP door, real SQL)", () => {
 
   it("runs without a playbookId, or another value, is refused", async () => {
     expect((await call({ runs: "digest" })).isError).toBe(true);
+    // `runs` is the tool's enum: another value is refused at the door
+    // (define-tool's input check) before the handler runs.
     expect(
-      (await call({ playbookId: h.playbookId, runs: "all" })).isError
-    ).toBe(true);
+      parseToolArgs("synap_list_playbooks", {
+        playbookId: h.playbookId,
+        runs: "all",
+      }).ok
+    ).toBe(false);
   });
 
   it("a failed read is an error, never a digest of zero runs", async () => {
