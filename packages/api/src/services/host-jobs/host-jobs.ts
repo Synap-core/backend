@@ -1037,6 +1037,15 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
       .from(users)
       .where(eq(users.id, job.machineUserId))
       .limit(1);
+    // An add to a library (`library.add`) is counted on that library here,
+    // once: this close holds the lease, so it runs once per job, and before
+    // the waiting add wakes (it reads the new count). Awaited inline: the
+    // runner's finish answers a few ms later (two small writes), and in
+    // return the add's answer never shows a stale count. It never throws.
+    if ((closed.spec as { libraryAdd?: unknown }).libraryAdd) {
+      const { recordLibraryAdd } = await import("../libraries/add.js");
+      await recordLibraryAdd(closed);
+    }
     // Closed and its files named: a waiting read has its answer now, before
     // the room hears it.
     signalHostJobFinished(job.id);
