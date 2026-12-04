@@ -109,10 +109,7 @@
  *                                    draft, `heldAsDraft`)
  *
  * The host pass (`hostPass`) runs the same ladder for the agent's computer and
- * renames an own-setting proposal `HOST_ASKS_FIRST`. Rungs 4 (a caller-supplied
- * `autoApproveFor` list) and 6 (`governanceMode: "agent-owned"` + destructive)
- * were removed: no caller supplied the list since the rules store (2.8)
- * replaced it, and 2.5 already proposes every destructive action.
+ * renames an own-setting proposal `HOST_ASKS_FIRST`.
  */
 
 // ---------------------------------------------------------------------------
@@ -492,14 +489,11 @@ export function classifySettingSensitivity(input: {
 }
 
 /**
- * The ONE canonical reader of `workspaces.settings.governanceMode`. Both
- * `resolveAgentGovernanceDecision` (@synap/database) and
- * `getEffectiveGovernance` (@synap/api's permission-check.ts) used to read
- * this field with their own inline cast — this collapses them to one typed
- * accessor. Structurally typed (not `WorkspaceSettings`) so this
- * dependency-free package never has to import a database schema type.
- * Unrecognized/absent values normalize to "standard" (the canonical default),
- * matching both callers' prior behavior.
+ * The ONE canonical reader of `workspaces.settings.governanceMode`, for
+ * display (`getEffectiveGovernance`); no rung of the ladder reads the mode.
+ * Structurally typed (not `WorkspaceSettings`) so this dependency-free package
+ * never has to import a database schema type. Unrecognized/absent values
+ * normalize to "standard" (the canonical default).
  */
 export function getWorkspaceGovernanceMode(
   settings: { governanceMode?: unknown } | null | undefined

@@ -4,7 +4,7 @@
  * resolver and engine) on EVERY key it judges, on real Postgres.
  *
  * The key set is DERIVED: every gate door (`GATE_WRITE_DOORS`) and every entry
- * of `DEFAULT_AUTO_APPROVE` (its globs read as keys), so a new door joins by
+ * of `DEFAULT_AUTO_APPROVE` (a glob through a probe action), so a new door joins by
  * existing. Each fixture is a pod state where the view this replaced ("DEFAULT
  * ∪ auto rule patterns − exact propose patterns") and the engine DISAGREE, and
  * each names the key that rules the old view out:
@@ -12,6 +12,7 @@
  *   - a broad `propose` glob outranked by an exact `auto` in the space
  *     (`entity.*` vs `entity.create`), so `entity.update` asks;
  *   - the `@reversible` pod default (a class, never a literal key);
+ *   - a bare `*` rule (the catch-all) and `*.*` (which matches nothing);
  *   - a person's "Never" (`deny`);
  *   - an agent whose writes require a proposal (rung 5);
  *   - an agent's own rule, and its computer (the host step);
@@ -45,9 +46,13 @@ const AGENT = "33333333-3333-4333-8333-333333333333";
 const HOST = "44444444-4444-4444-8444-444444444444";
 const WS = "55555555-5555-4555-8555-555555555555";
 
+// A default glob is judged as the view judges it: through one action of its
+// subject that no rule names (`getEffectiveGovernance`'s probe).
 const KEYS = [
   ...Object.keys(GATE_WRITE_DOORS).map((door) => door.replace("/", ".")),
-  ...DEFAULT_AUTO_APPROVE,
+  ...DEFAULT_AUTO_APPROVE.map((p) =>
+    p.endsWith(".*") ? `${p.slice(0, -2)}.__any_action__` : p
+  ),
 ];
 
 let pg: PGlite;
@@ -165,7 +170,7 @@ async function agreeing(agentUserId: string | null) {
     db,
     workspaceId: WS,
     agentUserId,
-    eventKeys: KEYS,
+    eventKeys: () => KEYS,
   });
   expect(verdicts.size).toBe(new Set(KEYS).size);
   if (agentUserId) {
@@ -232,6 +237,17 @@ describe("effective view ↔ dry run", () => {
     expect([...every.entries()].filter(([, v]) => v === "auto").length).toBe(
       [...verdicts.entries()].filter(([, v]) => v === "auto").length
     );
+  });
+
+  it("a bare `*` rule is the catch-all; `*.*` matches nothing (the gate's matcher)", async () => {
+    await rule({ pattern: "*", verdict: "auto" });
+    let verdicts = await agreeing(AGENT);
+    expect(verdicts.get("property_def.create")).toBe("auto");
+    expect(verdicts.get("profile.create")).toBe("propose");
+    await pg.exec(`DELETE FROM governance_rules;`);
+    await rule({ pattern: "*.*", verdict: "auto" });
+    verdicts = await agreeing(AGENT);
+    expect(verdicts.get("property_def.create")).toBe("propose");
   });
 
   it("a person's Never is a deny", async () => {

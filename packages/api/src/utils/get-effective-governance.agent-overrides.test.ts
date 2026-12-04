@@ -16,12 +16,12 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 // ── fake db ───────────────────────────────────────────────────────────────
-// A queue of query RESULTS consumed in call order. `getEffectiveGovernance`
-// issues, in this fixed order:
-//   1. workspaces row      (`.where(...).limit(1)`)
-//   2. governance_rules    (`.where(...)` awaited directly — the "any" baseline)
-//   3. governance_rules    (`.where(...)` awaited — agent overrides)
-//   4. users               (`.where(inArray(...))` awaited — agent labels)
+// A queue of query RESULTS consumed in call order. `getEffectiveGovernance`'s
+// own db reads are the agent overrides (`listAgentGovernanceOverrides`):
+//   1. governance_rules    (`.where(...)` awaited — agent overrides)
+//   2. users               (`.where(inArray(...))` awaited — agent labels)
+// The space and the lens's rules come from `resolveEffectiveAgentVerdicts`
+// (faked below, fed the SAME rule set).
 // The `.where()` result is BOTH awaitable and `.limit()`-able so one fake
 // serves every call shape. Mirrors the fake in
 // `packages/database/src/utils/resolve-agent-governance-decision.test.ts`.
@@ -33,6 +33,8 @@ const h = vi.hoisted(() => ({
   // `auto` exactly for `auto`'s keys, so these tests see what the view does
   // WITH the engine's answer, and which keys it asks about.
   auto: new Set<string>(),
+  rules: [] as unknown[],
+  keys: [] as string[],
   resolveEffective: vi.fn(),
 }));
 
@@ -155,10 +157,9 @@ const ANY_AUTO_VIEW_CREATE = ruleRow({
 });
 
 function seed(rules: unknown[], agentUsers: unknown[] = []) {
+  h.rules = rules; // the lens's rules (SAME set — see ruleRow docstring)
   h.queue = [
-    [{ settings: {} }], // workspaces row
-    rules, // baseline query
-    rules, // agent-override query (SAME set — see ruleRow docstring)
+    rules, // agent-override query
     agentUsers, // agent-label lookup
   ];
 }
@@ -166,38 +167,58 @@ function seed(rules: unknown[], agentUsers: unknown[] = []) {
 beforeEach(() => {
   h.queue = [];
   h.auto = new Set();
+  h.rules = [];
+  h.keys = [];
   h.resolveEffective.mockReset();
   h.resolveEffective.mockImplementation(
-    async (input: { eventKeys: string[]; agentUserId: string | null }) => ({
-      verdicts: new Map(
-        input.eventKeys.map((k) => [k, h.auto.has(k) ? "auto" : "propose"])
-      ),
-      agentUserId: input.agentUserId,
-    })
+    async (input: {
+      eventKeys: (rules: unknown[]) => string[];
+      agentUserId: string | null;
+    }) => {
+      h.keys = [...input.eventKeys(h.rules)];
+      return {
+        verdicts: new Map(
+          h.keys.map((k) => [k, h.auto.has(k) ? "auto" : "propose"])
+        ),
+        agentUserId: input.agentUserId,
+        rules: h.rules,
+        settings: {},
+      };
+    }
   );
 });
 
 /** The keys the view asked the engine about. */
 function judgedKeys(): string[] {
-  return h.resolveEffective.mock.calls[0]![0].eventKeys;
+  return h.keys;
 }
 
 describe("getEffectiveGovernance — agentOverrides", () => {
-  it("an agent-principal verdict:'auto' rule appears in agentOverrides[] and NOT in autoApproveFor", async () => {
-    // BITE PROOF: drop the `anyPrincipalRows` filter in permission-check.ts
-    // (the pre-fix behaviour of merging whatever the query returned) and
-    // "profile.create" leaks into autoApproveFor → the second expect fails.
+  it("an agent-principal rule appears in agentOverrides[], never as a rule for every agent", async () => {
+    // BITE PROOF: drop the `principalKind === "any"` filter of
+    // `everyAgentRows` in permission-check.ts and the agent's `propose` rule
+    // shows in `alwaysProposeFor`, and `source` reads "rules".
     seed(
-      [AGENT_AUTO_PROFILE_CREATE],
+      [
+        AGENT_AUTO_PROFILE_CREATE,
+        ruleRow({
+          id: "rule-agent-propose",
+          principalKind: "agent",
+          agentUserId: AGENT,
+          targetPattern: "entity.update",
+          verdict: "propose",
+        }),
+      ],
       [{ id: AGENT, name: "Eve", agentType: "meta" }]
     );
 
     const res = await getEffectiveGovernance(WS);
 
-    expect(res.effective.agentOverrides.map((o) => o.targetPattern)).toEqual([
-      "profile.create",
-    ]);
-    expect(res.effective.autoApproveFor).not.toContain("profile.create");
+    expect(
+      res.effective.agentOverrides.map((o) => o.targetPattern).sort()
+    ).toEqual(["entity.update", "profile.create"]);
+    expect(res.effective.alwaysProposeFor).toEqual([]);
+    expect(res.source).toBe("default");
     // The baseline is the every-agent lens: no agent is asked about.
     expect(h.resolveEffective.mock.calls[0]![0].agentUserId).toBeNull();
     expect(res.effective.lens.agentUserId).toBeNull();
@@ -208,22 +229,53 @@ describe("getEffectiveGovernance — agentOverrides", () => {
     // auto rules − exact propose" union) and "view.create" shows up here
     // although the engine said propose for it.
     seed([ANY_AUTO_VIEW_CREATE]);
-    h.auto = new Set(["entity.create", "search.*"]);
+    h.auto = new Set(["entity.create", "search.__any_action__"]);
 
     const res = await getEffectiveGovernance(WS);
 
+    // A glob is shown as itself when its probe action executes.
     expect(res.effective.autoApproveFor).toEqual(["entity.create", "search.*"]);
     expect(res.effective.destructiveAlwaysPropose).toBe(true);
-    // The default list's exact keys and globs that cover no gate door
-    // (`search.*`) are judged; a glob covering gate doors (`entity.*`-like)
-    // is judged through the doors it covers.
+    // The default list's exact keys are judged; a glob that covers no gate
+    // door (`search.*`) is judged through a probe action no rule names; a glob
+    // covering gate doors (`context.*`) is judged through the doors it covers.
     const keys = judgedKeys();
     for (const k of DEFAULT_AUTO_APPROVE) {
       if (!k.includes("*")) expect(keys).toContain(k);
     }
-    expect(keys).toContain("search.*");
+    expect(keys).toContain("search.__any_action__");
+    expect(keys).not.toContain("search.*");
+    expect(keys).toContain("context.link");
+    expect(keys).not.toContain("context.__any_action__");
     expect(keys).toContain("entity.delete");
     expect(keys).not.toContain("@reversible");
+  });
+
+  it("`*.*` and `*` name no subject: never judged as keys, never listed", async () => {
+    // BITE PROOF: judge every pattern ending in `.*` as a key (the first cut
+    // did) and `*.*` is judged as the literal key `*.*`, which a rule naming
+    // it exactly says `auto` for: listed although the gate's matcher matches
+    // nothing with it.
+    seed([
+      ruleRow({
+        id: "r-star-dot",
+        principalKind: "any",
+        targetPattern: "*.*",
+        verdict: "auto",
+      }),
+      ruleRow({
+        id: "r-star",
+        principalKind: "any",
+        targetPattern: "*",
+        verdict: "auto",
+      }),
+    ]);
+    h.auto = new Set(["*.*", "*", "*.__any_action__"]);
+
+    const res = await getEffectiveGovernance(WS);
+
+    expect(judgedKeys().filter((k) => k.startsWith("*"))).toEqual([]);
+    expect(res.effective.autoApproveFor).toEqual([]);
   });
 
   it("an agent asking reads its own lens", async () => {
@@ -279,8 +331,9 @@ describe("getEffectiveGovernance — agentOverrides", () => {
     h.auto = new Set(["view.create"]);
     const res = await getEffectiveGovernance(WS);
 
-    expect(res.effective.autoApproveFor).toContain("view.create");
-    expect(res.effective.autoApproveFor).not.toContain("profile.create");
+    // Exactly the engine's answer: the agent's `auto` rule on profile.create
+    // is a per-agent override, never listed for every agent.
+    expect(res.effective.autoApproveFor).toEqual(["view.create"]);
     expect(res.effective.agentOverrides).toHaveLength(1);
     expect(res.effective.agentOverrides[0]?.ruleId).toBe("rule-agent-auto");
   });
@@ -412,7 +465,7 @@ describe("getEffectiveGovernance — agentOverrides", () => {
     const res = await getEffectiveGovernance(WS);
 
     expect(res.effective.agentOverrides).toEqual([]);
-    expect(res.effective.autoApproveFor).not.toContain("entity.delete");
+    expect(res.source).toBe("default");
   });
 
   it("no rules at all → agentOverrides is empty and the source is the default", async () => {

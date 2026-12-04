@@ -32,9 +32,6 @@ import {
   proposals,
   eq,
   and,
-  or,
-  isNull,
-  gt,
   desc,
   drizzleSql,
   entities,
@@ -81,7 +78,6 @@ import {
 import {
   users,
   workspaces,
-  governanceRules,
   channelMembers,
   messages,
   focusSessions,
@@ -752,38 +748,19 @@ type EntityPreviousData = {
 // @synap/governance-policy (imported + re-exported above for back-compat).
 
 /**
- * Resolve the effective governance policy for a workspace.
+ * Resolve the effective governance policy for a workspace: what
+ * `synap_governance` and GET /api/hub/workspaces/:id/governance show.
  *
- * Used by:
- *   - GET /api/hub/workspaces/:id/governance (client-facing introspection)
- *   - `synap_governance` (to tell an agent what will be auto-approved vs
- *     proposed)
- *
- * WHAT THE ENGINE DECIDES (decision 70205778): `effective.autoApproveFor` is
- * the list of event keys the ladder EXECUTES for a write with no per-write
- * fact, read through `resolveEffectiveAgentVerdicts` (@synap/database): the
- * same engine, the same rule ranking (specificity, globs, `deny`, classes such
- * as `@reversible`), the same floors and floor switches as the gate. The keys
- * judged are every gate door (`GATE_WRITE_DOORS`), the default list's exact
- * keys and every exact key a rule names; a glob of the default list or of an
- * `auto` rule that covers no such key (`search.*`) is judged as a key. A floored
- * key (a delete, `profile.create`) is therefore never listed, whatever a rule
- * says. Before this, the list was "DEFAULT ∪ auto rule patterns − exact propose
- * patterns", which ignored ranking, globs and floors and listed `@reversible`
- * as a literal.
- *
- * THE LENS: with `agentUserId` (an agent asking about itself), its own and its
- * class's rules, its flags (capabilities, writes-require-proposal), its own
- * space and its computer count, as at the chat door. Without it, the lens is
- * every AI agent with no rule, flag, space or computer of its own
- * (`principal_kind = "any"` rules only); the per-agent rules then stay in
- * `effective.agentOverrides[]`, never merged into the list. Not in either: the
- * daily write ceiling, a rule narrowed to a kind or one object, an untrusted
- * channel (`effective.lens.excludes`); `verdict` (the dry run) answers for one
- * write with those facts.
- *
- * `effective.settingsAutoApproveFor` stays in the response shape for back-compat
- * and is always null (the JSONB sub-key is retired). A read only.
+ * `effective.autoApproveFor` is the list of keys the engine executes in a lens
+ * (`resolveEffectiveAgentVerdicts`), judged over every gate door, the default
+ * list's exact keys and every exact key a rule of the lens names; a
+ * `<subject>.*` glob that covers none of those keys is judged through one
+ * action no rule names. The lens: with `agentUserId`, that agent's (its rules,
+ * flags, space and computer); without, every AI agent with nothing of its own,
+ * whose per-agent rules stay apart in `effective.agentOverrides`. Neither lens
+ * sees the facts in `lens.excludes`; the dry run (`verdict`) does, for one
+ * write. `effective.settingsAutoApproveFor` is always null (the JSONB sub-key
+ * is retired). A read only.
  */
 export async function getEffectiveGovernance(
   workspaceId: string,
@@ -795,9 +772,9 @@ export async function getEffectiveGovernance(
     autoApproveFor: readonly string[];
     /** RETIRED back-compat field — always null (the JSONB sub-key is no longer read or written). */
     settingsAutoApproveFor: readonly string[] | null;
-    /** Actions a `verdict:"propose"` rule pins back to review (rules-derived). */
+    /** Actions a `verdict:"propose"` rule for every agent pins back to review. */
     alwaysProposeFor: readonly string[];
-    /** True when the displayed `autoApproveFor` is derived from the engine and the rules store. */
+    /** True: `autoApproveFor` is derived from the engine and the rules store. */
     rulesDerived: boolean;
     /**
      * ACTIVE `principal_kind = "agent"` rules in this lens — per-agent grants
@@ -814,7 +791,7 @@ export async function getEffectiveGovernance(
     };
     governanceMode: "default" | "agent-owned";
     proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
-    /** Always true: a destructive action proposes whatever the mode or a rule (rung 2.5). */
+    /** Always true: rung 2.5 proposes every destructive action, in every mode. */
     destructiveAlwaysPropose: boolean;
     destructiveActions: readonly string[];
     navigationPermissions: {
@@ -829,13 +806,51 @@ export async function getEffectiveGovernance(
     autoApproveFor: readonly string[];
   };
 }> {
-  const [ws] = await db
-    .select({ settings: workspaces.settings })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
+  // The probe a covering-nothing glob is judged through: an action of its
+  // subject that no rule names exactly, so only globs and the default list
+  // can match it, as for any real write under that subject.
+  const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
+  const globProbes = new Map<string, string>();
 
-  const settings = ws?.settings as WorkspaceSettings | undefined;
+  const [effective, agentOverrides] = await Promise.all([
+    resolveEffectiveAgentVerdicts({
+      db,
+      workspaceId,
+      agentUserId: opts.agentUserId ?? null,
+      eventKeys: (rules) => {
+        const ruleTargets = rules
+          .filter((r) => r.targetKind === "action" && !r.targetSubjectId)
+          .map((r) => r.targetPattern);
+        const isExactKey = (p: string) =>
+          p.includes(".") && !p.includes("*") && !p.startsWith("@");
+        const keys = new Set<string>([
+          ...Object.keys(GATE_WRITE_DOORS).map((door) =>
+            door.replace("/", ".")
+          ),
+          ...DEFAULT_AUTO_APPROVE.filter(isExactKey),
+          ...ruleTargets.filter(isExactKey),
+        ]);
+        const covered = [...keys];
+        for (const glob of [...DEFAULT_AUTO_APPROVE, ...ruleTargets]) {
+          // Only `<subject>.*` is a glob the gate's matcher honours (`*.*`
+          // and `*` name no subject: `*.*` matches nothing, `*` is ranked as
+          // a catch-all on the keys above).
+          if (
+            /^[^*.]+\.\*$/.test(glob) &&
+            !covered.some((key) => matchesActionPattern(key, [glob]))
+          ) {
+            globProbes.set(probeOf(glob), glob);
+          }
+        }
+        return [...keys, ...globProbes.keys()];
+      },
+    }),
+    // Agent-principal rules — the SEPARATE field, read through the shared
+    // `governance-rule-reads` module (the Rules editor's predicate and lens).
+    listAgentGovernanceOverrides(workspaceId),
+  ]);
+
+  const settings = effective.settings;
   const governanceMode =
     getWorkspaceGovernanceMode(settings) === "agent-owned"
       ? "agent-owned"
@@ -843,95 +858,24 @@ export async function getEffectiveGovernance(
   const proposalApprovalPolicy =
     settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
 
-  // Rules-store read (same store enforcement uses at rung 2.8). Workspace
-  // BASELINE = principal "any" (agent-scoped rules are per-agent overrides, not
-  // part of the workspace's displayed baseline), action-target, pod ∪ this
-  // workspace, active only.
-  const ruleRows = await db
-    .select({
-      principalKind: governanceRules.principalKind,
-      targetPattern: governanceRules.targetPattern,
-      verdict: governanceRules.verdict,
-    })
-    .from(governanceRules)
-    .where(
-      and(
-        isNull(governanceRules.revokedAt),
-        or(
-          isNull(governanceRules.expiresAt),
-          gt(governanceRules.expiresAt, new Date())
-        ),
-        eq(governanceRules.principalKind, "any"),
-        eq(governanceRules.targetKind, "action"),
-        // A rule naming ONE object (0420) allows that object only: it is
-        // never the space's baseline for the whole action.
-        isNull(governanceRules.targetSubjectId),
-        or(
-          eq(governanceRules.scopeKind, "pod"),
-          and(
-            eq(governanceRules.scopeKind, "workspace"),
-            eq(governanceRules.workspaceId, workspaceId)
-          )
-        )
-      )
-    );
-
-  // Defence-in-depth: the SQL above already floors on `principal_kind = "any"`;
-  // this re-check means a query change can never let an AGENT-scoped rule leak
-  // into `alwaysProposeFor` or `source`.
-  const anyPrincipalRows = ruleRows.filter((r) => r.principalKind === "any");
+  // The rules every agent gets: never an agent- or class-scoped row, never a
+  // rule naming one object (0420).
+  const everyAgentRows = effective.rules.filter(
+    (r) =>
+      r.principalKind === "any" &&
+      r.targetKind === "action" &&
+      !r.targetSubjectId
+  );
   const proposeRulePatterns = new Set(
-    anyPrincipalRows
+    everyAgentRows
       .filter((r) => r.verdict === "propose")
       .map((r) => r.targetPattern)
   );
 
-  // Agent-principal rules — the SEPARATE field. Read through the shared
-  // `governance-rule-reads` module (same active predicate + same pod ∪
-  // workspace lens the Rules editor uses).
-  const agentOverrides = await listAgentGovernanceOverrides(workspaceId);
-
-  // The keys to judge: every gate door, the default list's exact keys, every
-  // exact key an action rule names (the asking agent's too). A glob that
-  // covers none of them is judged as a key; one that covers some is shown
-  // through the keys it covers, each with its own verdict.
-  const ruleTargets = [
-    ...anyPrincipalRows.map((r) => r.targetPattern),
-    ...agentOverrides
-      .filter(
-        (o) => o.targetKind === "action" && o.agentUserId === opts.agentUserId
-      )
-      .map((o) => o.targetPattern),
-  ];
-  const isExactKey = (p: string) =>
-    p.includes(".") && !p.includes("*") && !p.startsWith("@");
-  const keys = new Set<string>([
-    ...Object.keys(GATE_WRITE_DOORS).map((door) => door.replace("/", ".")),
-    ...DEFAULT_AUTO_APPROVE.filter(isExactKey),
-    ...ruleTargets.filter(isExactKey),
-  ]);
-  const covered = [...keys];
-  for (const glob of [...DEFAULT_AUTO_APPROVE, ...ruleTargets]) {
-    if (
-      glob.endsWith(".*") &&
-      !covered.some((key) => matchesActionPattern(key, [glob]))
-    ) {
-      keys.add(glob);
-    }
-  }
-  const { verdicts, agentUserId: lensAgentUserId } =
-    await resolveEffectiveAgentVerdicts({
-      db,
-      workspaceId,
-      agentUserId: opts.agentUserId ?? null,
-      eventKeys: [...keys],
-    });
-  const effectiveAutoApproveFor = [...verdicts]
+  const effectiveAutoApproveFor = [...effective.verdicts]
     .filter(([, verdict]) => verdict === "auto")
-    .map(([key]) => key)
+    .map(([key]) => globProbes.get(key) ?? key)
     .sort();
-
-  const hasContributingRules = anyPrincipalRows.length > 0;
 
   return {
     workspaceId,
@@ -942,7 +886,7 @@ export async function getEffectiveGovernance(
       rulesDerived: true,
       agentOverrides,
       lens: {
-        agentUserId: lensAgentUserId,
+        agentUserId: effective.agentUserId,
         excludes: [
           "the daily write ceiling",
           "a rule narrowed to one kind or one object",
@@ -952,8 +896,9 @@ export async function getEffectiveGovernance(
       },
       governanceMode,
       proposalApprovalPolicy,
-      // Rung 2.5 proposes every destructive action in every mode; the only
-      // opt-out (`allowDestructiveAutoApprove`) is set by no caller.
+      // Rung 2.5 proposes every destructive action in every mode; its only
+      // opt-out (`allowDestructiveAutoApprove`) is set by no caller
+      // (`allow-destructive-never-set.tripwire.test.ts`).
       destructiveAlwaysPropose: true,
       destructiveActions: DESTRUCTIVE_ACTIONS,
       navigationPermissions: settings?.aiGovernance?.navigationPermissions ?? {
@@ -961,7 +906,7 @@ export async function getEffectiveGovernance(
         allowedResourceTypes: ["entity", "view", "doc", "cell", "channel"],
       },
     },
-    source: hasContributingRules ? "rules" : "default",
+    source: everyAgentRows.length > 0 ? "rules" : "default",
     defaults: {
       autoApproveFor: DEFAULT_AUTO_APPROVE,
     },

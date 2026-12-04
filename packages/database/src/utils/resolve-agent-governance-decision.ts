@@ -2302,13 +2302,18 @@ type PrincipalInput = ResolveAgentGovernanceInput & {
   hostPass?: boolean;
 };
 
-async function resolveForPrincipal(input: PrincipalInput): Promise<{
-  resolution: AgentGovernanceResolution;
+/**
+ * The acting principal as the ladder reads it: `null` when it is not an agent
+ * user. `hostUserId` is the computer it runs on (never itself). Shared by
+ * `resolveForPrincipal` and {@link resolveEffectiveAgentVerdicts}.
+ */
+async function loadAgentPrincipal(
+  db: DbHandle,
+  agentUserId: string
+): Promise<{
+  agentMetadata: AgentMetadata | null;
   hostUserId: string | null;
-}> {
-  const { db, agentUserId, workspaceId, subjectType, action } = input;
-
-  // (b) Confirm the actor is an agent user (defence-in-depth) + load metadata.
+} | null> {
   const [agentUser] = await db
     .select({
       userType: users.userType,
@@ -2318,33 +2323,70 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     .from(users)
     .where(eq(users.id, agentUserId))
     .limit(1);
+  if (agentUser?.userType !== "agent") return null;
+  return {
+    agentMetadata: agentUser.agentMetadata as AgentMetadata | null,
+    hostUserId:
+      agentUser.hostUserId && agentUser.hostUserId !== agentUserId
+        ? agentUser.hostUserId
+        : null,
+  };
+}
 
-  if (agentUser?.userType !== "agent") {
+/** The space as the ladder reads it; `undefined` at pod scope or when absent. */
+async function loadGovernedWorkspace(
+  db: DbHandle,
+  workspaceId: string | null | undefined
+): Promise<
+  | { settings: WorkspaceSettings | undefined; workspaceType: string | null }
+  | undefined
+> {
+  if (!workspaceId) return undefined;
+  const [ws] = await db
+    .select({
+      settings: workspaces.settings,
+      workspaceType: workspaces.workspaceType,
+    })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  return ws
+    ? {
+        settings: ws.settings as WorkspaceSettings | undefined,
+        workspaceType: ws.workspaceType,
+      }
+    : undefined;
+}
+
+/** Rung 3's fact: the agent owns this space (its linked agent workspace). */
+function ownsWorkspace(
+  ws:
+    | { settings: WorkspaceSettings | undefined; workspaceType: string | null }
+    | undefined,
+  agentUserId: string
+): boolean {
+  return (
+    ws?.workspaceType === "agent" && ws.settings?.linkedAgentId === agentUserId
+  );
+}
+
+async function resolveForPrincipal(input: PrincipalInput): Promise<{
+  resolution: AgentGovernanceResolution;
+  hostUserId: string | null;
+}> {
+  const { db, agentUserId, workspaceId, subjectType, action } = input;
+
+  // (b) Confirm the actor is an agent user (defence-in-depth) + load metadata.
+  const principal = await loadAgentPrincipal(db, agentUserId);
+  if (!principal) {
     return { resolution: { decision: "not-agent" }, hostUserId: null };
   }
-  const hostUserId =
-    agentUser.hostUserId && agentUser.hostUserId !== agentUserId
-      ? agentUser.hostUserId
-      : null;
+  const { hostUserId, agentMetadata } = principal;
 
   // (c) Load workspace settings + compute agent-owned-workspace. At pod scope
   // (no workspace) there is no override source; both fall back to absent.
-  const [ws] = workspaceId
-    ? await db
-        .select({
-          settings: workspaces.settings,
-          workspaceType: workspaces.workspaceType,
-        })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1)
-    : [undefined];
-
-  const settings = ws?.settings as WorkspaceSettings | undefined;
-  const isAgentOwnedWorkspace =
-    ws?.workspaceType === "agent" && settings?.linkedAgentId === agentUserId;
-
-  const agentMetadata = agentUser.agentMetadata as AgentMetadata | null;
+  const ws = await loadGovernedWorkspace(db, workspaceId);
+  const isAgentOwnedWorkspace = ownsWorkspace(ws, agentUserId);
 
   // (c.5) Rung 2.8's I/O half — resolve the governance_rules store's verdict
   // for this (principal, scope, target) tuple. Pure query; the engine
@@ -2413,7 +2455,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
   // additive auto-approve signal above the DEFAULT_AUTO_APPROVE code floor
   // (rung 8). For a pod that ran the Phase B backfill, every JSONB entry has an
   // equivalent ACTIVE row, so rung 2.8 resolves the verdict the JSONB list
-  // used to give. The engine's old list rung (4) is gone.
+  // used to give.
   const subjectKind = await capabilityKind({
     db,
     subjectType,
@@ -2546,6 +2588,15 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
 /** One key's verdict in the effective view. */
 export type EffectiveAgentVerdict = "auto" | "propose" | "deny";
 
+/** A rule row as the effective view's caller reads it (the lens's rows). */
+export interface EffectiveRuleRow {
+  principalKind: "agent" | "any" | "class";
+  targetKind: "action" | "profile" | "capability" | "connection";
+  targetPattern: string;
+  targetSubjectId: string | null;
+  verdict: GovernanceRuleVerdict;
+}
+
 export interface ResolveEffectiveAgentVerdictsInput {
   db: DbHandle;
   workspaceId?: string | null;
@@ -2556,18 +2607,23 @@ export interface ResolveEffectiveAgentVerdictsInput {
    * 'any'` rows).
    */
   agentUserId?: string | null;
-  /** Full event keys (`entity.create`); a glob (`search.*`) is read as a key. */
-  eventKeys: readonly string[];
+  /**
+   * The keys to judge, given the rule rows of the lens (so a caller can judge
+   * every key a rule names without reading the rules again). Full event keys
+   * (`entity.create`).
+   */
+  eventKeys: (rules: readonly EffectiveRuleRow[]) => readonly string[];
 }
 
 /**
  * The verdict the ladder gives each key for a write that carries no per-write
  * fact (no kind, subject, channel, lifecycle move, forced review or batch):
  * the effective view `synap_governance` shows. The SAME engine
- * (`decideAgentPolicy`), the SAME rule ranking as the gate
- * (`rankGovernanceRuleCandidates` over `selectGovernanceRuleCandidates`), the
- * pod's floor switches and the host step (the stricter of the agent and its
- * computer). One read of the rules for every key, not one per key.
+ * (`decideAgentPolicy`), the SAME rule read and ranking as the gate
+ * (`selectGovernanceRuleCandidates`, `rankGovernanceRuleCandidates`), the
+ * same principal and space loaders as `resolveForPrincipal`, the pod's floor
+ * switches and the host step (the stricter of the agent and its computer).
+ * One read of each for every key.
  *
  * NOT SEEN, by construction: the daily write ceiling (a count that moves with
  * each write), a rule narrowed to a kind or naming one object, a document
@@ -2581,59 +2637,53 @@ export async function resolveEffectiveAgentVerdicts(
   verdicts: Map<string, EffectiveAgentVerdict>;
   /** Whose lens was read: the agent asked for, or null (every AI agent) when none was asked for or it is not an agent. */
   agentUserId: string | null;
+  /** The rule rows of that lens (pod and this space, active). */
+  rules: readonly EffectiveRuleRow[];
+  /** The space's settings, read once for the caller. */
+  settings: WorkspaceSettings | undefined;
 }> {
-  const { db, workspaceId, eventKeys } = input;
-  const [ws] = workspaceId
-    ? await db
-        .select({
-          settings: workspaces.settings,
-          workspaceType: workspaces.workspaceType,
-        })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1)
-    : [undefined];
-  const settings = ws?.settings as WorkspaceSettings | undefined;
-  const floorsYield = await readPodFloorsYield(db);
+  const { db, workspaceId } = input;
 
   // One principal's pass, as `resolveForPrincipal` builds it for a write with
-  // no per-write facts. `null` = not an agent (the gate then does not apply
-  // the agent ladder; the caller reads the every-agent lens instead).
-  const judge = async (
-    principalId: string | null,
-    hostPass: boolean
-  ): Promise<{
-    verdicts: Map<string, EffectiveAgentVerdict>;
+  // no per-write facts; `null` when it is not an agent.
+  type Pass = {
+    principalId: string | null;
+    agentMetadata: AgentMetadata | null;
     hostUserId: string | null;
-  } | null> => {
-    let agentMetadata: AgentMetadata | null = null;
-    let hostUserId: string | null = null;
-    if (principalId) {
-      const [agentUser] = await db
-        .select({
-          userType: users.userType,
-          agentMetadata: users.agentMetadata,
-          hostUserId: users.hostUserId,
-        })
-        .from(users)
-        .where(eq(users.id, principalId))
-        .limit(1);
-      if (agentUser?.userType !== "agent") return null;
-      agentMetadata = agentUser.agentMetadata as AgentMetadata | null;
-      hostUserId =
-        agentUser.hostUserId && agentUser.hostUserId !== principalId
-          ? agentUser.hostUserId
-          : null;
-    }
-    const candidates = await selectGovernanceRuleCandidates(db, {
-      agentUserId: principalId,
-      includeAgentPrincipal: true,
-      workspaceId,
-    });
+    candidates: GovernanceRuleCandidate[];
+  };
+  const loadPass = async (principalId: string | null): Promise<Pass | null> => {
+    const [principal, candidates] = await Promise.all([
+      principalId ? loadAgentPrincipal(db, principalId) : null,
+      selectGovernanceRuleCandidates(db, {
+        agentUserId: principalId,
+        includeAgentPrincipal: true,
+        workspaceId,
+      }),
+    ]);
+    if (principalId && !principal) return null;
+    return {
+      principalId,
+      agentMetadata: principal?.agentMetadata ?? null,
+      hostUserId: principal?.hostUserId ?? null,
+      candidates,
+    };
+  };
+
+  const [ws, floorsYield, asAgent] = await Promise.all([
+    loadGovernedWorkspace(db, workspaceId),
+    readPodFloorsYield(db),
+    input.agentUserId ? loadPass(input.agentUserId) : null,
+  ]);
+  const own = asAgent ?? (await loadPass(null))!;
+  const host = own.hostUserId ? await loadPass(own.hostUserId) : null;
+  const eventKeys = input.eventKeys(own.candidates);
+
+  const judge = (pass: Pass, hostPass: boolean) => {
     const verdicts = new Map<string, EffectiveAgentVerdict>();
     for (const key of eventKeys) {
       const { subjectType, action } = splitGovernanceEventKey(null, key);
-      const ruleMatch = rankGovernanceRuleCandidates(candidates, {
+      const ruleMatch = rankGovernanceRuleCandidates(pass.candidates, {
         eventKey: `${subjectType}.${action}`,
         // Every lens is an attributed agent's: the `@reversible` default
         // applies to it (an anonymous write is not an agent's view).
@@ -2645,12 +2695,11 @@ export async function resolveEffectiveAgentVerdicts(
       const decision = decideAgentPolicy({
         subjectType,
         action,
-        agentCapabilities: agentMetadata?.capabilities,
-        writesRequireProposal: agentMetadata?.writesRequireProposal === true,
+        agentCapabilities: pass.agentMetadata?.capabilities,
+        writesRequireProposal:
+          pass.agentMetadata?.writesRequireProposal === true,
         isAgentOwnedWorkspace:
-          !!principalId &&
-          ws?.workspaceType === "agent" &&
-          settings?.linkedAgentId === principalId,
+          !!pass.principalId && ownsWorkspace(ws, pass.principalId),
         floorsYield,
         governanceRuleVerdict: ruleMatch?.verdict,
         governanceRuleId: ruleMatch?.ruleId,
@@ -2664,29 +2713,28 @@ export async function resolveEffectiveAgentVerdicts(
         decision.verdict === "execute" ? "auto" : decision.verdict
       );
     }
-    return { verdicts, hostUserId };
+    return verdicts;
   };
 
-  const asAgent = input.agentUserId
-    ? await judge(input.agentUserId, false)
-    : null;
-  const own = asAgent ?? (await judge(null, false))!;
-  const lens = asAgent ? input.agentUserId! : null;
-  if (!own.hostUserId) return { verdicts: own.verdicts, agentUserId: lens };
-  const host = await judge(own.hostUserId, true);
-  if (!host) return { verdicts: own.verdicts, agentUserId: lens };
+  const ownVerdicts = judge(own, false);
+  const hostVerdicts = host ? judge(host, true) : null;
   // The host step: the stricter of the agent and its computer, per key.
-  const out = new Map<string, EffectiveAgentVerdict>();
-  for (const [key, verdict] of own.verdicts) {
-    const hostVerdict = host.verdicts.get(key) ?? verdict;
-    out.set(
+  const verdicts = new Map<string, EffectiveAgentVerdict>();
+  for (const [key, verdict] of ownVerdicts) {
+    const hostVerdict = hostVerdicts?.get(key) ?? verdict;
+    verdicts.set(
       key,
       verdictStrictness(hostVerdict) > verdictStrictness(verdict)
         ? hostVerdict
         : verdict
     );
   }
-  return { verdicts: out, agentUserId: lens };
+  return {
+    verdicts,
+    agentUserId: asAgent ? input.agentUserId! : null,
+    rules: own.candidates,
+    settings: ws?.settings,
+  };
 }
 
 // ---------------------------------------------------------------------------
