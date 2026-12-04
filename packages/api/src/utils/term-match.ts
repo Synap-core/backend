@@ -22,7 +22,7 @@
  * and nearly every name — non-ASCII case folding may differ at the margin.
  */
 import { drizzleSql, type SQL } from "@synap/database";
-import { isGlueWord } from "../services/discover/space-intents.js";
+import { folded, isGlueWord } from "./glue-words.js";
 
 /** Bounds the generated SQL; a query past this many terms is not a search. */
 export const MAX_QUERY_TERMS = 8;
@@ -41,17 +41,40 @@ function stem(word: string): string {
 }
 
 /**
- * The search terms for `q`. A query made only of stopwords ("how to") still
- * searches those words rather than silently matching everything; a query made
- * only of punctuation searches it literally. Terms never contain whitespace.
+ * Extra words this scorer drops that the declared-intent pass keeps: "use" and
+ * "using" are English glue for a catalog search but real words of a request, so
+ * they are NOT in the shared list (it would change the intents pass), and as
+ * terms they hit by substring ("use" in user, because, reuse).
+ */
+const SCORER_ONLY_GLUE: ReadonlySet<string> = new Set(["use", "using"]);
+
+/** French clitics that hang on a verb by a hyphen ("rédige-moi"): glue, not part of the word. */
+const GLUE_CLITIC = /^(.+)-(moi|toi|nous|vous|le|la)$/;
+
+/** "rédige-moi" is the word "rédige" and a clitic: the word, accents folded for the clitic. */
+function withoutClitic(word: string): string {
+  const m = GLUE_CLITIC.exec(folded(word));
+  return m ? word.slice(0, m[1]!.length) : word;
+}
+
+/**
+ * The search terms for `q`. English and French glue words (the ONE list,
+ * `utils/glue-words.ts`) and French hyphen clitics carry neither score nor term
+ * coverage ("sur", "des", "la", "un", "-moi" add nothing). A query made only
+ * of glue words ("how to", "sur la") still searches those words rather than
+ * silently matching everything; a query made only of punctuation searches it
+ * literally. Terms never contain whitespace.
  */
 export function queryTerms(q: string): string[] {
   const trimmed = q.trim().toLowerCase();
   if (!trimmed) return [];
-  const words = trimmed.split(/[\s,.;:!?()"'`[\]{}]+/).filter(Boolean);
-  // English and French glue words (the ONE list, `isGlueWord`): "sur", "des",
-  // "la", "un" add neither score nor term coverage.
-  const meaningful = words.filter((w) => !isGlueWord(w));
+  const words = trimmed
+    .split(/[\s,.;:!?()"'`[\]{}]+/)
+    .filter(Boolean)
+    .map(withoutClitic);
+  const meaningful = words.filter(
+    (w) => !isGlueWord(w) && !SCORER_ONLY_GLUE.has(w)
+  );
   const chosen = meaningful.length > 0 ? meaningful : words;
   const terms =
     chosen.length > 0 ? chosen.map(stem) : [trimmed.replace(/\s+/g, "")];

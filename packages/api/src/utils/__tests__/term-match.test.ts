@@ -122,9 +122,36 @@ describe("queryTerms — English and French glue words carry no score (finding 2
     const terms = queryTerms(SENTENCE);
     for (const glue of ["un", "sur", "la", "des"])
       expect(terms, glue).not.toContain(glue);
-    expect(terms).toEqual(
-      expect.arrayContaining(["post", "linkedin", "souveraineté", "données"])
-    );
+    // The hyphen clitic "-moi" goes too: "rédige" is the word, so the sentence
+    // can reach FULL term coverage (`of` = 5).
+    expect(terms).toEqual([
+      "rédige",
+      "post",
+      "linkedin",
+      "souveraineté",
+      "données",
+    ]);
+  });
+  it("splits off the French clitics -moi -toi -nous -vous -le -la, accents folded", () => {
+    expect(queryTerms("Dis-moi")).toEqual(["dis"]);
+    expect(queryTerms("Écris-le Dis-nous")).toEqual(["écris", "dis"]);
+    expect(queryTerms("rédige-vous")).toEqual(["rédige"]);
+  });
+  it("'use' and 'using' are dropped by this scorer only (they hit by substring: user, because)", () => {
+    expect(queryTerms("use the skill")).toEqual(["skill"]);
+    expect(queryTerms("using a view")).toEqual(["view"]);
+    // ...yet a query of nothing else still searches them.
+    expect(queryTerms("how to use")).toEqual(["how", "to", "use"]);
+  });
+  it("a single catalog word that is also close to glue still finds its target ('ci', 'need')", () => {
+    expect(queryTerms("ci")).toEqual(["ci"]);
+    expect(queryTerms("need")).toEqual(["need"]);
+    expect(
+      scoreTextMatch("ci", { primary: "ci", tertiary: "" })
+    ).toBeGreaterThan(0);
+    expect(
+      scoreTextMatch("need", { primary: "need", tertiary: "" })
+    ).toBeGreaterThan(0);
   });
   it("a candidate that only holds glue words scores 0 for that sentence; one holding a content word scores", () => {
     const glueOnly: MatchableText = {
@@ -150,11 +177,16 @@ describe("queryTerms — English and French glue words carry no score (finding 2
     );
     expect(ranked.map((r) => r.item.name)).toEqual(["linkedin"]);
   });
+  // Passes on the OLD English-only list too: it pins that a content word is
+  // not dropped by the new one (not a regression guard for the glue words).
   it("a content word still scores, with its own stem", () => {
     expect(
       scoreTextMatch("créer un projet", { primary: "créer", tertiary: "" })
     ).toBeGreaterThan(0);
   });
+  // The first expectations pass on the old list too ("sur", "la" were never
+  // in it, but a glue-only query falls back to its words either way); the
+  // scoring ones below are the new behaviour's floor.
   it("a query of ONLY glue words still searches them (never empty, never everything)", () => {
     expect(queryTerms("sur la des")).toEqual(["sur", "la", "des"]);
     expect(queryTerms("le la")).toEqual(["le", "la"]);
