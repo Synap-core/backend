@@ -654,6 +654,16 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // ANDed, the filters), with no row read — it counts only what the list door
   // above would return to this key.
   /^\/entities\/counts\/?$/,
+  // The time window (`entities.windowEntities` → `entities.window`,
+  // services/time-window/read-time-window.ts): every row it returns is an
+  // entity read through the list's floor (`entityLensWhere` /
+  // `entityReadVisibleWhere`, the grant ANDed by `userVisibleWhere`, then
+  // `projectLensWhere` and `listableEntityWhere`); a role's date is read only
+  // on a facet under `facetVisibilityConditions` with the request's
+  // `grantSpaces`. It also reads which properties declare a temporal role
+  // (schema, as the list reads a kind's slug). Pinned with a scoped grant in
+  // entities/window.pglite.test.ts.
+  /^\/entities\/window\/?$/,
   // `GET /search` (`search.search`): the same floor as the list door's `q`. Typesense ranks what the PERSON may see, then
   // for a fenced grant the page's entity hits are re-read through the entity read floor and EVERY other hit (documents,
   // views, channels, agents) is dropped (`withinGrantSearchHits`, finding cce86e6b), so a scoped key gets only entity

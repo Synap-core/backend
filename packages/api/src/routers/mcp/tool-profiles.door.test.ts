@@ -173,6 +173,36 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
       expect(l.slice(l.indexOf(": ") + 2).length).toBeLessThanOrEqual(140);
     }
     expect(out).not.toMatch(/reconnect|next conversation/i);
+    // The entry tools' grouped inputs, named once on one line.
+    expect(out).toMatch(
+      /Tools you already have take more inputs from now on: [^\n]*synap_capture \([^)]*sessions[^)]*kinds/
+    );
+  });
+
+  it("a group's unlock carries the grouped inputs of the entry tools, with their schemas", async () => {
+    access.loadKeyToolAccess.mockResolvedValue({
+      profile: "entry",
+      groups: [],
+    });
+    access.unlockKeyToolGroups.mockImplementation(
+      async (_k: string, g: string[]) => g
+    );
+    const out = text(await exec("tools:tracks", { keyId: "key-1" }));
+    const block = out.split("take more inputs from now on:")[1];
+    expect(block, out).toBeDefined();
+    const json = JSON.parse(
+      block!.split("```json\n")[1]!.split("\n```")[0]!
+    ) as Array<{
+      name: string;
+      inputs: Record<string, { type?: string }>;
+    }>;
+    const capture = json.find((t) => t.name === "synap_capture");
+    expect(Object.keys(capture!.inputs)).toEqual(
+      expect.arrayContaining(["projects", "sessions", "links"])
+    );
+    expect(capture!.inputs.sessions!.type).toBe("array");
+    // Only this group's: the build lanes wait for tools:build.
+    expect(capture!.inputs).not.toHaveProperty("kinds");
   });
 
   it("an already-unlocked group changes nothing and does not ping", async () => {

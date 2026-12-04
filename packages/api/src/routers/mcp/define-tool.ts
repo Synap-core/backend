@@ -32,7 +32,7 @@ import type { McpToolGroupName } from "@synap-core/types/agents";
 import { z } from "zod";
 import { toolDefinitions } from "./tools/index.js";
 import { toolError } from "./tool-errors.js";
-import { wireInputSchema } from "./tool-input.js";
+import { inputGroup, wireInputSchema } from "./tool-input.js";
 import type { McpToolDoor } from "../../access/grant-door-fence.js";
 
 /** Where a tool is listed: the entry surface, or the group that unlocks it. */
@@ -205,6 +205,11 @@ interface RegisteredTool {
   validator: ToolInput;
   /** The `tools/list` entry, without per-session teaching. */
   wire: Tool;
+  /**
+   * Its inputs an entry key sees only once it unlocked their group
+   * (`groupedInput`), each with that group. Empty for most tools.
+   */
+  inputGroups: Readonly<Record<string, McpToolGroupName>>;
 }
 
 interface RegisteredAlias {
@@ -316,10 +321,12 @@ function reg(): Registry {
       throw new Error(`MCP tool ${def.name} is defined twice`);
     }
     const input = fullInput(def);
+    const wire = wireTool(def, input);
     const tool = {
       def,
       validator: input.loose(),
-      wire: wireTool(def, input),
+      wire,
+      inputGroups: groupedInputsOf(def, wire),
     };
     byName.set(def.name, tool);
     for (const alias of def.aliases ?? []) {
@@ -348,7 +355,76 @@ function reg(): Registry {
   return registry;
 }
 
+/**
+ * A definition's grouped inputs (`groupedInput`). Only an ENTRY tool may have
+ * them (a group tool is listed whole once its group is unlocked), and never a
+ * required one (an entry key could not see what it must send).
+ */
+function groupedInputsOf(
+  def: ToolDefinition,
+  wire: Tool
+): Record<string, McpToolGroupName> {
+  const out: Record<string, McpToolGroupName> = {};
+  for (const [key, schema] of Object.entries(def.input.shape)) {
+    const group = inputGroup(schema as object);
+    if (!group) continue;
+    if (def.group !== "entry") {
+      throw new Error(
+        `MCP tool ${def.name} is listed in group ${def.group}: its input ${key} cannot be grouped (only an entry tool's inputs are)`
+      );
+    }
+    if (wire.inputSchema.required?.includes(key)) {
+      throw new Error(
+        `MCP tool ${def.name}: required input ${key} cannot be grouped`
+      );
+    }
+    out[key] = group;
+  }
+  return out;
+}
+
 const registered = (name: string) => reg().byName.get(canonicalToolName(name));
+
+/** A tool's grouped inputs (`groupedInput`), each with its group. */
+export function toolInputGroups(
+  name: string
+): Readonly<Record<string, McpToolGroupName>> {
+  return registered(name)?.inputGroups ?? {};
+}
+
+/**
+ * A `tools/list` entry as a key with these unlocked groups sees it (`null`:
+ * every group, a key that lists every tool): an ENTRY tool's grouped inputs
+ * of the other groups are left out of its schema, and one sentence names the
+ * `load_skill` refs that list them. The tool still takes them (its validator
+ * is the full input). Any other entry is returned as it is.
+ */
+export function wireForGroups<
+  T extends {
+    name: string;
+    description?: string;
+    inputSchema?: Tool["inputSchema"];
+  },
+>(tool: T, unlocked: ReadonlySet<string> | null): T {
+  // By the listed name only: an old name is never listed with its tool's cut.
+  const groups = reg().byName.get(tool.name)?.inputGroups ?? {};
+  const hidden = Object.entries(groups).filter(([, g]) => !unlocked?.has(g));
+  if (unlocked === null || hidden.length === 0) return tool;
+  const byGroup = new Map<string, string[]>();
+  for (const [key, g] of hidden) {
+    byGroup.set(g, [...(byGroup.get(g) ?? []), key]);
+  }
+  const props = { ...(tool.inputSchema?.properties ?? {}) };
+  for (const [key] of hidden) delete props[key];
+  const more = [...byGroup]
+    .map(([g, keys]) => `"tools:${g}" (${keys.join(", ")})`)
+    .join("; ");
+  return {
+    ...tool,
+    description: `${tool.description ?? ""}\n\nMore inputs, listed once you load their group with synap_load_skill: ${more}. Taken whether listed or not.`,
+    inputSchema: { type: "object", ...tool.inputSchema, properties: props },
+  } as T;
+}
 
 /** The tool a name answers as: itself, or the tool an alias names. */
 export function canonicalToolName(name: string): string {
@@ -472,13 +548,24 @@ export function toolNameOnDoor(
  * connector exposes it: the manifest's `exposure`, which the control plane
  * derives its surface from instead of curating it by hand.
  */
-export function toolExposure(): Record<string, Record<string, string>> {
+export interface ToolExposure {
+  group: ToolPlacement;
+  /** An entry tool's inputs listed only once their group is unlocked. */
+  inputGroups?: Readonly<Record<string, McpToolGroupName>>;
+  hidden?: string;
+  cpOmit?: string;
+  aliasOf?: string;
+  reason?: string;
+}
+
+export function toolExposure(): Record<string, ToolExposure> {
   return Object.fromEntries(
-    [...reg().byName.values()].flatMap(({ def: d }) => [
+    [...reg().byName.values()].flatMap(({ def: d, inputGroups }) => [
       [
         d.name,
         {
           group: d.group,
+          ...(Object.keys(inputGroups).length > 0 ? { inputGroups } : {}),
           ...(d.hidden ? { hidden: d.hidden } : {}),
           ...(d.cpOmit ? { cpOmit: d.cpOmit } : {}),
         },

@@ -30,6 +30,7 @@ import {
   handleFrameOpen,
 } from "./html-frame-links";
 import { frameT } from "./frame-copy";
+import { useBeside } from "../../beside/beside-host";
 
 /**
  * Listens to the frame's link messages while `live`, and returns the
@@ -41,7 +42,17 @@ export function useFrameLinkDoor(
   run: number
 ): ReactNode {
   const [asking, setAsking] = useState<FrameExternalLink | null>(null);
-  const env = useMemo(() => browserFrameLinkEnv(setAsking), []);
+  // Inside a beside host, an object the page opens goes beside the page
+  // (`handleFrameOpen` asks it first); outside one, the page changes.
+  const beside = useBeside();
+  const besideOpen = beside?.open;
+  const env = useMemo(
+    () => ({
+      ...browserFrameLinkEnv(setAsking),
+      ...(besideOpen ? { beside: besideOpen } : {}),
+    }),
+    [besideOpen]
+  );
 
   useEffect(() => {
     if (!live) return;
