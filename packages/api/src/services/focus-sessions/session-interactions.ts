@@ -108,6 +108,7 @@ export async function readSessionInteractions(
   // index is probed instead, for the named events only.
   const triggerEventText = drizzleSql<string>`coalesce(${automationRuns.triggerEventId}::text, ${focusSessions.metadata}->'automationChainContext'->>'triggerEventId')`;
   const triggerEvent = uuidFromTextSql(triggerEventText);
+  const runIdText = drizzleSql<string>`${focusSessions.metadata}->>'automationRunId'`;
   const triggered = (async () => {
     const runs = await database
       .select({
@@ -117,12 +118,7 @@ export async function readSessionInteractions(
       .from(focusSessions)
       .leftJoin(
         automationRuns,
-        eq(
-          automationRuns.id,
-          uuidFromTextSql(
-            drizzleSql`${focusSessions.metadata}->>'automationRunId'`
-          )
-        )
+        eq(automationRuns.id, uuidFromTextSql(runIdText))
       )
       .where(
         and(

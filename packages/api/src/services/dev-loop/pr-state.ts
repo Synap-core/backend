@@ -360,7 +360,7 @@ async function readStates(
     (min, row) => Math.min(min, new Date(row.timestamp).getTime()),
     Infinity
   );
-  const since = new Date(firstFactAt - FOLLOW_UP_LEAD_MS);
+  const followUpSince = new Date(firstFactAt - FOLLOW_UP_LEAD_MS);
   // The live build is measured only when a merge can carry the mark: a PR of
   // the repo the image names, or, when it names none (a build from source),
   // any merge: the measure that saw this very sha then names the repo.
@@ -380,7 +380,9 @@ async function readStates(
     database
       .select(FACT_SELECT)
       .from(events)
-      .where(and(gte(events.timestamp, since), or(...followUps), visible)),
+      .where(
+        and(gte(events.timestamp, followUpSince), or(...followUps), visible)
+      ),
     measureBy
       ? readLiveBuild(measureBy, visible, now, database)
       : Promise.resolve(null),
