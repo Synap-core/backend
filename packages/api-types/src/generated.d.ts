@@ -57371,6 +57371,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		updateDocumentPage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				width: number | null;
+			};
+			meta: object;
+			output: {
+				documentPage: {
+					width: number | null;
+				};
+			};
+		}>;
 		updateReview: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				groupBy: "agent" | "package" | "time" | "work";
