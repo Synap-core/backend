@@ -162,7 +162,11 @@ import {
 } from "@synap-core/types/units";
 import { getTrack, toTrackView } from "../tracks/tracks-service.js";
 import { loadTrackGoalFacts } from "../tracks/goal-content.js";
-import { pullRequestKey, readPullRequestStates } from "../dev-loop/pr-state.js";
+import {
+  prFactsSinceFor,
+  pullRequestKey,
+  readPullRequestStates,
+} from "../dev-loop/pr-state.js";
 import {
   assessRerunAvailability,
   type RerunAvailability,
@@ -1994,10 +1998,25 @@ export async function readAllWorkUnits(
 export async function withPullRequestStates(
   units: PacketSection<PacketWorkUnitItem>,
   reader: SessionReader,
-  database: typeof db = db
+  database: typeof db = db,
+  opts: WorkUnitStatesReadOpts = {}
 ): Promise<PacketSection<PacketWorkUnitItem>> {
-  const [one] = await withPullRequestStatesFor([units], reader, database);
+  const [one] = await withPullRequestStatesFor([units], reader, database, opts);
   return one!;
+}
+
+/** How a work-unit state read is bounded (`readPullRequestStates`' `since`). */
+export interface WorkUnitStatesReadOpts {
+  /**
+   * The earliest moment a fact of these PRs can be recorded: the sessions'
+   * own `prFactsSinceFor(createdAt)`. Absent: read from the first event.
+   */
+  since?: Date;
+  /**
+   * Or the starts of the sessions that recorded these units: the bound is
+   * then derived from them (`prFactsSinceFor`). Ignored when `since` is set.
+   */
+  sessionsCreatedAt?: ReadonlyArray<Date | string | null | undefined>;
 }
 
 /**
@@ -2008,7 +2027,8 @@ export async function withPullRequestStates(
 export async function withPullRequestStatesFor(
   sections: ReadonlyArray<PacketSection<PacketWorkUnitItem>>,
   reader: SessionReader,
-  database: typeof db = db
+  database: typeof db = db,
+  opts: WorkUnitStatesReadOpts = {}
 ): Promise<Array<PacketSection<PacketWorkUnitItem>>> {
   const refsOf = sections.map((units) => {
     const refs = new Map<number, PullRequestRef>();
@@ -2021,6 +2041,11 @@ export async function withPullRequestStatesFor(
   });
   const all = refsOf.flatMap((refs) => [...refs.values()]);
   if (all.length === 0) return [...sections];
+  const since =
+    opts.since ??
+    (opts.sessionsCreatedAt
+      ? prFactsSinceFor(opts.sessionsCreatedAt)
+      : undefined);
   let states: Map<string, PullRequestStateFacts>;
   try {
     // The session reader's own floor: roster only when it honours one
@@ -2032,7 +2057,8 @@ export async function withPullRequestStatesFor(
         roster: reader.roster ?? false,
         lens: reader.lens,
       },
-      database
+      database,
+      { since }
     );
   } catch (err) {
     logger.warn(

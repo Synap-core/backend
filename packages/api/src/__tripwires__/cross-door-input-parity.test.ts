@@ -973,6 +973,21 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "NO API KEY EXISTS ON THIS TRANSPORT. `boundWorkspaceId` is the workspace binding of the key a call authenticated with (`keyWorkspaceId`, set by the hub auth middleware and the MCP adapter). `protectedProcedure` authenticates a PERSON through the Kratos session, and `context.ts` carries no key, no key type and no binding (`keyWorkspaceId` has ZERO occurrences in it), so there is nothing server-side to forward. A body field would be self-declared confinement: a client could only narrow its own far ends, never be held to a binding it does not have. The Hub REST and MCP doors forward it from the key. If tRPC ever gains an API-key path, this entry becomes false and must be removed.",
   },
+  // ── Window ceiling: the MCP door's reply budget, not a caller's choice ──
+  {
+    service: "work-graph",
+    param: "ceiling",
+    door: "routers/focus-sessions.ts:graph",
+    reason:
+      "A DOOR'S OWN BUDGET, NOT A CALLER INPUT. `ceiling` narrows the window BEFORE the graph is built for a door whose reply is capped: the MCP door sets it to `MCP_WORK_GRAPH_CEILING` (its 16,000-character reply cap, finding 912b545f). The tRPC door has no reply cap and reads the default ceiling (`WORK_GRAPH_CEILING`, 500), as it did before the input existed; a client narrows the window with `trackId`, `rootSessionId`, `playbookId`, `subjectEntityId` or a lens. If tRPC ever caps its reply, this entry becomes false.",
+  },
+  {
+    service: "work-graph",
+    param: "ceiling",
+    door: "routers/hub-protocol/rest/focus-sessions.ts:/focus-sessions/graph",
+    reason:
+      "A DOOR'S OWN BUDGET, NOT A CALLER INPUT. `ceiling` narrows the window BEFORE the graph is built for a door whose reply is capped: the MCP door sets it to `MCP_WORK_GRAPH_CEILING` (its 16,000-character reply cap, finding 912b545f). Hub REST has no reply cap and reads the default ceiling (`WORK_GRAPH_CEILING`, 500), as it did before the input existed; a client narrows the window with `trackId`, `rootSessionId`, `playbookId`, `subjectEntityId` or a lens. If Hub REST ever caps its reply, this entry becomes false.",
+  },
   // ── Grant reach: derived from the key's grant, and only Hub REST narrows ──
   {
     service: "work-graph",
