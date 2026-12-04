@@ -391,6 +391,11 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
   // ── hosted verbs: the door every computer recipe runs through ───────────
   "computer.run_recipe":
     "The generic door that runs ANY recipe of a tool installed on a computer. What it does is the recipe's (cut, normalise, transcribe, …), so one intent on the door would be a false claim for every other recipe: discovery names each installed recipe under its own intent, and its run is this door.",
+  // ── libraries: the write door and its handle ───────────────────────────
+  "library.add":
+    "Adds one item to a library (a file on the library's computer, or a pod entity). No member of the intent vocabulary means adding to a library: search_library is the read, and an intent of its own is a vocabulary change on the pod and the control plane, deferred (intent: null, L2 of the library-recording wave).",
+  "library.add_status":
+    "Reads an add that library.add already started and handed back as a hostJobId. It is reached from that answer, never by an intent: nothing is asked of the world.",
   "connector.health_check":
     "Probes an EXISTING connection and nudges a human to repair it. connect_account establishes a NEW authorization; this verb never does.",
   "inbound_source.connect":

@@ -71,6 +71,7 @@ export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "focus-session-reaper",
   "frame-read-log-retention",
   "governance.tighten-scan",
+  "health-metrics-tick",
   "inbound-delivery-sweeper",
   "intake.prompt-quality-scan",
   "intelligence-health-check",

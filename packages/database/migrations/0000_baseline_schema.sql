@@ -6690,3 +6690,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS "personalities_person_slug_uidx"
   ON "personalities" ("owner_user_id", "slug") WHERE "scope" = 'person';
 CREATE INDEX IF NOT EXISTS "personalities_owner_idx"
   ON "personalities" ("owner_user_id");
+
+-- 0476: pod health snapshots — one stored reading per health metric per tick
+-- (plan 8e355eba, W1). Written by the health tick, read by diagnose
+-- `work` / `reactions`.
+CREATE TABLE IF NOT EXISTS "health_snapshots" (
+  "id"          uuid             PRIMARY KEY DEFAULT gen_random_uuid(),
+  "metric_key"  text             NOT NULL,
+  "section"     text             NOT NULL,
+  "value"       double precision,
+  "numerator"   bigint,
+  "denominator" bigint,
+  "exact"       boolean          NOT NULL DEFAULT true,
+  "mark"        text             NOT NULL,
+  "reason"      text             NOT NULL,
+  "detail"      jsonb            NOT NULL DEFAULT '{}',
+  "at"          timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "health_snapshots_mark_check"
+    CHECK ("mark" IN ('ok', 'attention', 'degraded', 'neutral'))
+);
+
+CREATE INDEX IF NOT EXISTS "health_snapshots_key_at_idx"
+  ON "health_snapshots" ("metric_key", "at" DESC);
+CREATE INDEX IF NOT EXISTS "health_snapshots_at_idx"
+  ON "health_snapshots" ("at");

@@ -30,6 +30,7 @@ export * from "./services/property-reconciliation.js";
 export * from "./services/property-index-service.js";
 export * from "./services/view-filter-compiler.js";
 export * from "./services/property-merging-service.js";
+export { loadAgentDisplayName } from "./services/agent-display-name.js";
 export * from "./services/view-default-columns-service.js";
 export * from "./services/encryption-service.js";
 export * from "./services/entity-upsert-service.js";

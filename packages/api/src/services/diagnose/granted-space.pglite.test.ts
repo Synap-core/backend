@@ -567,6 +567,8 @@ describe("every other diagnose mode stays refused for a fenced key", () => {
   it.each([
     ["the workspace landscape", { type: "workspace" as const }],
     ["usage", { type: "usage" as const }],
+    ["pod health: work", { type: "work" as const }],
+    ["pod health: reactions", { type: "reactions" as const }],
     ["an agent", { agentId: "agent-1" }],
     ["a run", { runId: "r1", flowType: "playbook" as const }],
     ["a run feed of an unbounded ledger", { flowType: "automation" as const }],

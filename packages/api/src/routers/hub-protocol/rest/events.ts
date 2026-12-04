@@ -17,6 +17,7 @@ import {
   and,
   eq,
   gte,
+  loadAgentDisplayName,
   type EventRecord,
 } from "@synap/database";
 
@@ -634,13 +635,24 @@ export function registerEventsRoutes(app: HubHono): void {
           )
           .limit(1);
         if (!recent) {
+          // The agent's NAME, never its type token ("meta encountered an error").
+          // A failed lookup must not drop the alert: fall back to the type.
+          let agentName = b.agentType;
+          try {
+            agentName = await loadAgentDisplayName({
+              agentUserId: b.agentUserId,
+              agentType: b.agentType,
+            });
+          } catch {
+            // a failed name lookup must not drop the alert
+          }
           const notifyBase = {
             type: "agent.task_failed",
             sourceType: "agent" as const,
             sourceId: runId,
             groupKey,
             data: {
-              agentName: b.agentType,
+              agentName,
               errorMessage: b.errorMessage ?? "The agent run failed.",
             },
           };

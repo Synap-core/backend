@@ -86,6 +86,8 @@ export interface LibraryRow {
   location: string | null;
   engine: string;
   searchVerb: string | null;
+  /** The WRITE recipe that adds a file to a computer library (`addVerb`). */
+  addVerb: string | null;
   filterFields: string[];
   licence: string | null;
   licensee: string | null;
@@ -119,6 +121,7 @@ export function libraryFacts(
   | "location"
   | "engine"
   | "searchVerb"
+  | "addVerb"
   | "filterFields"
   | "licence"
   | "licensee"
@@ -144,6 +147,7 @@ export function libraryFacts(
       str(props.engine) ??
       (storage === "pod" ? LIBRARY_DEFAULT_POD_ENGINE : "unknown"),
     searchVerb: str(props.searchVerb),
+    addVerb: str(props.addVerb),
     filterFields: Array.isArray(props.filterFields)
       ? props.filterFields.filter(
           (f): f is string => typeof f === "string" && f.trim() !== ""
