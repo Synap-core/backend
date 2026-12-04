@@ -147,6 +147,11 @@ export function openWidth(props: {
   return props.rail || objectReadsWide(props.header?.kind) ? "lg" : undefined;
 }
 
+/** An object's receiver page: `/open/<kind>/<id>`. */
+export function openPath(kind: string, id: string): string {
+  return `/open/${kind}/${encodeURIComponent(id)}`;
+}
+
 /** The receiver card as an object page's frame — every hosted kind draws in it. */
 export const OPEN_FRAME: ObjectFrame = {
   loading: (label) => <OpenLoading label={label} />,
@@ -154,5 +159,5 @@ export const OPEN_FRAME: ObjectFrame = {
     <OpenFailure kind={kind} id={id} failure={failure} />
   ),
   object: (props) => <OpenObject width={openWidth(props)} {...props} />,
-  pathFor: (kind, id) => `/open/${kind}/${encodeURIComponent(id)}`,
+  pathFor: openPath,
 };
