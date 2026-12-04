@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { entryToolNames } from "../define-tool.js";
+import { entryToolNames, wireForGroups } from "../define-tool.js";
 
 /**
  * TOKEN BUDGET RATCHET — a tool definition may shrink, never grow.
@@ -13,7 +13,10 @@ import { entryToolNames } from "../define-tool.js";
  * measured ~49K tokens, 84% of it five tools (finding 3a849acf). This test
  * pins each tool and the entry profile to `token-budget.baseline.json`, read
  * from the committed manifest (the wire form), and fails when any of them
- * grows past its baseline plus a small slack.
+ * grows past its baseline plus a small slack. The entry profile is measured
+ * as an entry key with nothing unlocked is sent it (`wireForGroups`: the
+ * grouped inputs of the entry tools left out, the sentence that points at
+ * them in); each tool alone is measured whole.
  *
  * TARGET, not a ceiling: 2,000 tokens per tool definition (8,000 chars). The
  * target is lowered over time (founder, 7 Nov 2026); a tool above it passes as
@@ -35,7 +38,7 @@ const ENTRY_SLACK_CHARS = 400;
 interface WireTool {
   name: string;
   description: string;
-  inputSchema: unknown;
+  inputSchema: { type: "object"; properties?: Record<string, object> };
 }
 interface Baseline {
   entryChars: number;
@@ -46,18 +49,20 @@ function measure(): { tools: Record<string, number>; entryChars: number } {
   const manifest = JSON.parse(
     readFileSync(resolve(DIR, "mcp-tools.manifest.json"), "utf8")
   ) as { tools: WireTool[] };
-  const tools: Record<string, number> = {};
-  for (const t of manifest.tools) {
-    tools[t.name] = JSON.stringify({
+  const size = (t: WireTool) =>
+    JSON.stringify({
       name: t.name,
       description: t.description,
       inputSchema: t.inputSchema,
     }).length;
-  }
-  const entryChars = entryToolNames().reduce(
-    (n, name) => n + (tools[name] ?? 0),
-    0
-  );
+  const tools: Record<string, number> = {};
+  for (const t of manifest.tools) tools[t.name] = size(t);
+  const byName = new Map(manifest.tools.map((t) => [t.name, t]));
+  const nothingUnlocked = new Set<string>();
+  const entryChars = entryToolNames().reduce((n, name) => {
+    const t = byName.get(name);
+    return n + (t ? size(wireForGroups(t, nothingUnlocked)) : 0);
+  }, 0);
   return { tools, entryChars };
 }
 

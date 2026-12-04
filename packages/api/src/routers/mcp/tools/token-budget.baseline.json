@@ -1,5 +1,5 @@
 {
-  "entryChars": 94643,
+  "entryChars": 77797,
   "tools": {
     "synap_add_track_stage": 1495,
     "synap_advance_track": 1779,
@@ -10,7 +10,7 @@
     "synap_attach_facet": 1835,
     "synap_attach_surface": 1888,
     "synap_call_tool": 684,
-    "synap_capture": 18845,
+    "synap_capture": 18009,
     "synap_change_kind_scope": 1666,
     "synap_change_lifecycle_options": 1959,
     "synap_complete_session": 4911,
@@ -34,7 +34,7 @@
     "synap_define_role": 2252,
     "synap_delete_entity": 1412,
     "synap_detach_facet": 1416,
-    "synap_diagnose": 4115,
+    "synap_diagnose": 4220,
     "synap_enable_worker": 2650,
     "synap_evaluate_session": 1152,
     "synap_export_project_pack": 407,
