@@ -585,7 +585,10 @@ describe("a completed turn never completes a staged run with stages left", () =>
     });
     expect(h.triggers).toHaveLength(2);
     expect((await runRow(runId)).status).toBe("failed");
-    expect(await owed(sessionId)).toHaveLength(0);
+    // Nobody asked: no "Keep the run going" slot was added.
+    expect(
+      (await sessionRow(sessionId)).expected_outputs.map((s) => s.label)
+    ).toEqual([SCRIPT_APPROVAL.label]);
   });
 
   it("the person answered NO to keeping it going: the completed turn completes the run (they stopped it)", async () => {
