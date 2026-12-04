@@ -197,7 +197,12 @@ export function spaceHealthSources(
               eq(propertyDefs.workspaceId, workspaceId)
             ),
             eq(propertyDefs.valueType, PropertyValueType.ENTITY_ID),
-            isNull(propertyDefs.relationDefId)
+            isNull(propertyDefs.relationDefId),
+            // A property that points at a FILE is an attachment, not a
+            // relation (audit 26160d8a, principle 5): exempt. The target kind
+            // is stored as `constraints.targetProfileSlug` (or the older
+            // `uiHints.linkedProfileSlug`).
+            drizzleSql`coalesce(${propertyDefs.constraints}->>'targetProfileSlug', ${propertyDefs.uiHints}->>'linkedProfileSlug') is distinct from 'file'`
           )
         )
         .orderBy(profiles.slug, propertyDefs.slug)

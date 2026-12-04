@@ -130,17 +130,21 @@ async function prop(o: {
   type?: string;
   relationDefId?: string | null;
   workspaceId?: string | null;
+  constraints?: Record<string, unknown>;
+  uiHints?: Record<string, unknown>;
 }) {
   const id = (
     await q<{ id: string }>(
       `insert into property_defs (id, slug, profile_id, workspace_id, value_type, constraints, ui_hints, relation_def_id, created_at, updated_at)
-       values (gen_random_uuid(),$1,$2,$3,$4,'{}','{}',$5,now(),now()) returning id`,
+       values (gen_random_uuid(),$1,$2,$3,$4,$6::jsonb,$7::jsonb,$5,now(),now()) returning id`,
       [
         o.slug,
         o.profile,
         o.workspaceId ?? null,
         o.type ?? "entity_id",
         o.relationDefId ?? null,
+        JSON.stringify(o.constraints ?? {}),
+        JSON.stringify(o.uiHints ?? {}),
       ]
     )
   ).rows[0]!.id;
@@ -234,6 +238,24 @@ beforeAll(async () => {
   });
   DUP_ID = await prop({ slug: "duplicateOf", profile: FINDING });
   await prop({ slug: "parent", profile: FINDING, relationDefId: REL });
+  // A property that points at a FILE is an attachment, not a relation: exempt
+  // (the target kind is `constraints.targetProfileSlug`, or the older
+  // `uiHints.linkedProfileSlug`). One that points at a person is not.
+  await prop({
+    slug: "attachment",
+    profile: FINDING,
+    constraints: { targetProfileSlug: "file" },
+  });
+  await prop({
+    slug: "attachmentOld",
+    profile: FINDING,
+    uiHints: { linkedProfileSlug: "file" },
+  });
+  await prop({
+    slug: "owner",
+    profile: FINDING,
+    constraints: { targetProfileSlug: "person" },
+  });
   await prop({ slug: "title2", profile: FINDING, type: "string" });
   await prop({ slug: "elsewhere", profile: FINDING, workspaceId: WS_OTHER });
   await prop({ slug: "link", profile: OTHER_KIND });
@@ -258,8 +280,11 @@ describe("readSpaceHealth on a seeded space", () => {
   it("lists exactly the entity-id properties that hold no relation, of the contract's kinds, in this space", async () => {
     const hl = await readSpaceHealth(reader, WS);
     const f = hl.checks.find((c) => c.id === "relation-as-property")!.findings;
-    expect(f.map((x) => x.key)).toEqual([
+    // `owner` (target: person) is a gap; `attachment` and `attachmentOld`
+    // (target: file) are exempt; `parent` holds a relation.
+    expect(f.map((x) => x.key).sort()).toEqual([
       "relation-as-property:finding.duplicateOf",
+      "relation-as-property:finding.owner",
     ]);
     expect(f[0]!.evidence[0]!.id).toBe(DUP_ID);
   });

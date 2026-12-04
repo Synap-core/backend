@@ -280,6 +280,47 @@ describe("space contract: a space with no lifecycle", () => {
       expect(f.status).toBe("missing");
   });
 
+  it("the 'no output kind' answer tells the author the one-line fix: `intent.produces` (a list), `primary` optional", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: null,
+          produces: [],
+          helpers: [],
+        }),
+      })
+    );
+    if (c.objects.status !== "missing") throw new Error("objects");
+    expect(c.objects.reason).toContain("`intent.produces`");
+    expect(c.objects.reason).toContain("`intent.primary` is optional");
+    // It no longer claims a main object is what is missing.
+    expect(c.objects.reason).not.toContain("no main object");
+    if (c.automations.status !== "missing") throw new Error("automations");
+    expect(c.automations.reason).toContain("`intent.produces`");
+  });
+
+  it("several kinds in `produces` and no `primary` are derived: the contract needs no single main kind to answer objects", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: null,
+          produces: ["post", "campaign"],
+          helpers: [],
+        }),
+      })
+    );
+    expect(c.objects.status).toBe("derived");
+    if (c.objects.status !== "derived") throw new Error("objects");
+    expect(c.objects.value.map((o) => o.profileSlug).sort()).toEqual([
+      "campaign",
+      "post",
+    ]);
+  });
+
   it("a library (declares outputs, none main) has no governance to show", async () => {
     const c = await assembleSpaceContract(
       WS,

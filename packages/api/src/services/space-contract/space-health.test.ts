@@ -350,6 +350,46 @@ describe("3 a rule with no reader", () => {
       findings: [],
     });
   });
+  it("a guidance ref of any type whose slug names the rule counts: kind:, skill:, a namespaced slug", () => {
+    for (const ref of ["kind:tone", "skill:tone", "skill:rules/tone"]) {
+      const h = run({ c: rules(["tone"], [ref], 1, 1) });
+      expect(check(h, "rule-without-reader"), ref).toMatchObject({
+        status: "ok",
+        findings: [],
+      });
+    }
+    // ...and none at all is a finding.
+    const none = run({ c: rules(["tone"], ["kind:voice"], 1, 1) });
+    expect(check(none, "rule-without-reader").findings).toHaveLength(1);
+  });
+  it("an entity ref that is the rule's OWN row counts exactly: no finding, no doubt", () => {
+    const ROW = "11111111-1111-4111-8111-111111111111";
+    const c = rules(["tone"], [`entity:${ROW}`], 1, 1);
+    if (c.rules.status !== "derived") throw new Error("rules");
+    c.rules.value.ruleIds = { tone: ROW };
+    expect(check(run({ c }), "rule-without-reader")).toMatchObject({
+      status: "ok",
+      findings: [],
+    });
+    // Another entity ref names a different row: it may still be this rule
+    // (the contract does not carry that entity), so the doubt stays (info).
+    const other = rules(["tone"], [`entity:${ROW}`], 1, 1);
+    if (other.rules.status !== "derived") throw new Error("rules");
+    other.rules.value.ruleIds = {
+      tone: "22222222-2222-4222-8222-222222222222",
+    };
+    expect(
+      check(run({ c: other }), "rule-without-reader").findings[0]
+    ).toMatchObject({ tier: "info" });
+  });
+  it("the fix text names every way to read a rule", () => {
+    const f = check(
+      run({ c: rules(["tone"], [], 0, 0) }),
+      "rule-without-reader"
+    ).findings[0]!;
+    for (const way of ["skill:<slug", "kind:", "entity:<"])
+      expect(f.fix).toContain(way);
+  });
   it("no declared rule is missing, not ok", () => {
     expect(check(run({}), "rule-without-reader").status).toBe("missing");
   });
@@ -414,6 +454,25 @@ describe("5 a status with no owner", () => {
     const r = check(run({ c }), "status-without-owner");
     expect(r.findings).toEqual([]);
     expect(r.notes.join()).toContain("moved by hand");
+  });
+  it("every kind a space handles but a helper is a main kind: an `output` kind's unowned statuses warn too (several in `produces`, no `primary`)", () => {
+    const c = contract();
+    if (c.objects.status !== "derived") throw new Error("x");
+    c.objects.value[0]!.role = "output";
+    const f = check(run({ c }), "status-without-owner").findings;
+    expect(f[0]!.tier).toBe("warn");
+  });
+  it("no check needs a `primary`: a space whose kinds are all outputs gets every check evaluated, none `missing` for want of a main kind", () => {
+    const c = contract();
+    if (c.objects.status !== "derived") throw new Error("x");
+    c.objects.value[0]!.role = "output";
+    const h = run({ c });
+    for (const id of [
+      "status-without-owner",
+      "playbook-undeclared-status",
+      "items-stuck",
+    ])
+      expect(check(h, id).status, id).not.toBe("missing");
   });
   it("a helper kind's is only info", () => {
     const c = contract();

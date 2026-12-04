@@ -89,6 +89,8 @@ export interface ContractSpaceRow {
   purpose: string | null;
   persona: string | null;
   rules: string[];
+  /** The installed rule row of each declared rule key, once the pod created it (`brief.rules[].ruleId`). */
+  ruleIds?: Record<string, string>;
   skills: Array<{ slug: string; mode: string; when?: string }>;
   /** The requests the space declares it takes (`brief.intents`, capped by THE reader). */
   intents: SpaceBriefIntent[];
@@ -242,6 +244,8 @@ export interface SpaceContract {
   /** Rules the space declares, and the playbooks that read each (`guidance`). */
   rules: ContractField<{
     declared: string[];
+    /** The rule row of each declared key (an `entity:<id>` guidance ref names it exactly). */
+    ruleIds?: Record<string, string>;
     readers: Array<{ ref: string; playbooks: string[] }>;
   }>;
   skills: ContractField<Array<{ slug: string; mode: string; when?: string }>>;
@@ -499,7 +503,7 @@ export async function assembleSpaceContract(
     objects = derived(["space intent", "flow.of"], []);
   else if (!flows || flows.length === 0)
     objects = missing(
-      "The space declares no output kind (no main object, no supporting object)."
+      "The space declares no output kind: it lists the kinds it handles in `intent.produces` (a list; `intent.primary` is optional). Add them to the space's intent."
     );
   else
     objects = derived(
@@ -561,7 +565,9 @@ export async function assembleSpaceContract(
   if (!row) automations = spaceFail(["flow.of"]);
   else if (light) automations = unavailable(["flow.of"], NOT_READ);
   else if (!flows || flows.length === 0)
-    automations = missing("The space declares no output kind.");
+    automations = missing(
+      "The space declares no output kind (`intent.produces` lists the kinds it handles)."
+    );
   else {
     const failed = flows.find(([, , r]) => !r.ok);
     const withheld = flows
@@ -637,6 +643,9 @@ export async function assembleSpaceContract(
             ? missing("No rule declared and no playbook reads one.")
             : derived(["space brief", "playbook guidance"], {
                 declared: row.rules,
+                ...(row.ruleIds && Object.keys(row.ruleIds).length > 0
+                  ? { ruleIds: row.ruleIds }
+                  : {}),
                 readers: c.items,
               });
         })();
