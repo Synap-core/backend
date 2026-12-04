@@ -2496,7 +2496,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // it writes nothing, and must not make a criteria-only PATCH more.
       if (
         patch.expectedOutputs !== undefined &&
-        isDeepStrictEqual(patch.expectedOutputs, existing.expectedOutputs)
+        isDeepStrictEqual(patch.expectedOutputs, existing.expectedOutputs) &&
+        false /* NEGCTL-3 */
       ) {
         delete patch.expectedOutputs;
       }

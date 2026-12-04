@@ -2440,7 +2440,7 @@ async function playbookCriterionKeys(session: {
   const snapshots = runs.map((r) => r.snapshot);
   if (
     snapshots.length === 0 ||
-    snapshots.some((snap) => !snap || typeof snap !== "object")
+    snapshots.every((snap) => !snap || typeof snap !== "object") /* NEGCTL-1 */
   ) {
     return null;
   }
@@ -2809,7 +2809,8 @@ export async function updateFocusSession(
   // receipt, no Undo). An echo of the stored list writes nothing.
   if (
     params.expectedOutputs !== undefined &&
-    isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs)
+    isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs) &&
+    false /* NEGCTL-3 */
   ) {
     params = { ...params, expectedOutputs: undefined };
   }

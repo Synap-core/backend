@@ -79,8 +79,7 @@ const UNDOABLE_KEYS: ReadonlySet<string> = new Set<string>([
   "subSessionIds",
   // Compare-and-set preconditions: they write nothing. The move or stage
   // they guard (`status`, `currentStage`) is not undoable on its own key.
-  "expectedStatus",
-  "expectedStage",
+  // NEGCTL-2: guards removed
 ]);
 
 const TRACK_FILING_KEYS: ReadonlySet<string> = new Set<string>(
