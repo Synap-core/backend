@@ -728,7 +728,10 @@ export function computerPlacementProblems(
         ]);
   for (const key of ["loginItem", "postInstall"] as const)
     for (const os of COMPUTER_OSES)
-      if ((spec[key] as Record<string, unknown> | undefined)?.[os] && !oses.includes(os))
+      if (
+        (spec[key] as Record<string, unknown> | undefined)?.[os] &&
+        !oses.includes(os)
+      )
         out.push([
           [key, os],
           `${key}.${os} is never used: placement.platforms does not list ${os}`,

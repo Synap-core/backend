@@ -657,8 +657,7 @@ export function requestNeedsApproval(
   if (req.action === "verify") return false;
   if (req.action === "remove") return true;
   if (!row || !row.approvedAt || row.desiredState !== "installed") return true;
-  if (req.settings && !deepEqual(req.settings, row.settings ?? {}))
-    return true;
+  if (req.settings && !deepEqual(req.settings, row.settings ?? {})) return true;
   if (
     req.action === "update" &&
     !req.version &&

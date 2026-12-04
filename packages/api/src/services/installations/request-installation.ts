@@ -607,8 +607,10 @@ export function loginItemClause(
     if (!m?.loginItem || !os) return null;
     const parsed = loginItemSchema.safeParse(m.loginItem);
     if (!parsed.success) return null;
-    return (parsed.data as Record<string, { name: string } | undefined>)[os]
-      ?.name ?? null;
+    return (
+      (parsed.data as Record<string, { name: string } | undefined>)[os]?.name ??
+      null
+    );
   };
   const name = nameOn(manifest);
   if (!name || nameOn(before) === name) return "";
@@ -782,8 +784,11 @@ export async function requestInstallation(
   // What the card adds to its sentence: the settings this ask applies, and a
   // login item it starts.
   const extra =
-    settingsClause(decl, settings ?? null, live ? (live.settings ?? {}) : null) +
-    loginItemClause(manifest, live?.manifest ?? null, computer.os);
+    settingsClause(
+      decl,
+      settings ?? null,
+      live ? (live.settings ?? {}) : null
+    ) + loginItemClause(manifest, live?.manifest ?? null, computer.os);
 
   if (input.action === "verify") {
     if (!live || live.status !== "installed")

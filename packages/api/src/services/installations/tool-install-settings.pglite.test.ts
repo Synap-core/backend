@@ -106,7 +106,11 @@ beforeAll(async () => {
       PERSON,
       MAC,
       AGENT,
-      JSON.stringify({ platform: "darwin", arch: "arm64", hostsServices: true }),
+      JSON.stringify({
+        platform: "darwin",
+        arch: "arm64",
+        hostsServices: true,
+      }),
     ]
   );
   // On the pod as the applier stores it: the computer blocks under
@@ -167,31 +171,33 @@ async function approveLastAsk() {
      VALUES ($1, 'installation', $2, 'request', $3::jsonb, 'pending', '[]'::jsonb, now(), now())`,
     [proposalId, MAC, JSON.stringify(data)]
   );
-  await proposalExecRegistry.resolve("installation/request", "request")!.execute({
-    proposal: {
-      id: proposalId,
-      targetType: "installation",
-      targetId: MAC,
-      proposalType: "request",
-      workspaceId: null,
-      sessionId: null,
-      projectId: null,
-      agentUserId: AGENT,
-      sourceMessageId: null,
-      data,
-    },
-    payload: data,
-    userId: PERSON,
-    input: { proposalId },
-    ctx: {} as ProposalExecutorArgs["ctx"],
-    deps: {
-      db: null,
-      emitProposalReviewed: () => {},
-      reportProposalOutcome: () => {},
-      stampProjectMembership: async () => {},
-      resolveMessagingAccountForPlatform: async () => null,
-    },
-  } as unknown as ProposalExecutorArgs);
+  await proposalExecRegistry
+    .resolve("installation/request", "request")!
+    .execute({
+      proposal: {
+        id: proposalId,
+        targetType: "installation",
+        targetId: MAC,
+        proposalType: "request",
+        workspaceId: null,
+        sessionId: null,
+        projectId: null,
+        agentUserId: AGENT,
+        sourceMessageId: null,
+        data,
+      },
+      payload: data,
+      userId: PERSON,
+      input: { proposalId },
+      ctx: {} as ProposalExecutorArgs["ctx"],
+      deps: {
+        db: null,
+        emitProposalReviewed: () => {},
+        reportProposalOutcome: () => {},
+        stampProjectMembership: async () => {},
+        resolveMessagingAccountForPlatform: async () => null,
+      },
+    } as unknown as ProposalExecutorArgs);
 }
 
 async function installation() {
@@ -319,9 +325,7 @@ describe("a person's install applies at once; the computer leases the settings",
     });
     expect(job.installation.settingsVersion).toBe(2);
     expect(job.installation.manifest.loginItem).toEqual(RECORDER.loginItem);
-    expect(job.installation.manifest.postInstall).toEqual(
-      RECORDER.postInstall
-    );
+    expect(job.installation.manifest.postInstall).toEqual(RECORDER.postInstall);
   });
 
   it("a check or a removal takes no settings", async () => {

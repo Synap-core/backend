@@ -194,8 +194,7 @@ type Problem = [Array<string | number>, string];
 function choiceField(f: SettingField | SettingObjectSubField): boolean {
   return (
     f.type === "choice" ||
-    (f.type === "list" &&
-      (f as SettingField).items?.type === "choice")
+    (f.type === "list" && (f as SettingField).items?.type === "choice")
   );
 }
 
@@ -238,7 +237,10 @@ function fieldShapeProblems(
     full.items.fields.forEach((sub, i) => {
       const subPath = [...path, "items", "fields", i];
       if (keys.has(sub.key))
-        out.push([[...subPath, "key"], `the key "${sub.key}" is declared twice`]);
+        out.push([
+          [...subPath, "key"],
+          `the key "${sub.key}" is declared twice`,
+        ]);
       keys.add(sub.key);
       out.push(...fieldShapeProblems(sub, subPath, true));
       if (sub.default !== undefined) {
@@ -341,7 +343,8 @@ function objectProblem(
   item: Record<string, unknown>
 ): string | null {
   for (const k of Object.keys(item))
-    if (!fields.some((f) => f.key === k)) return `${k} is not one of its fields`;
+    if (!fields.some((f) => f.key === k))
+      return `${k} is not one of its fields`;
   for (const f of fields) {
     const v = item[f.key] ?? f.default;
     if (v === undefined) {
@@ -396,7 +399,10 @@ export function resolveSettings(
   const problems: SettingsProblem[] = [];
   for (const key of Object.keys(asked))
     if (!decl.fields.some((f) => f.key === key))
-      problems.push({ key, message: `${key} is not a setting of this capability` });
+      problems.push({
+        key,
+        message: `${key} is not a setting of this capability`,
+      });
   const values: Record<string, unknown> = {};
   for (const f of decl.fields) {
     const v =

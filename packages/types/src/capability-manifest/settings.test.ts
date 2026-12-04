@@ -23,7 +23,10 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RECORDER = JSON.parse(
-  readFileSync(resolve(HERE, "__fixtures__/screen-recorder.computer.json"), "utf8")
+  readFileSync(
+    resolve(HERE, "__fixtures__/screen-recorder.computer.json"),
+    "utf8"
+  )
 ) as Record<string, any>;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -265,7 +268,10 @@ describe("post-install steps keep the act ask's bounds", () => {
     [
       "eight steps",
       (m) =>
-        (m.postInstall.darwin.steps = Array.from({ length: 8 }, (_, i) => `Step ${i}`)),
+        (m.postInstall.darwin.steps = Array.from(
+          { length: 8 },
+          (_, i) => `Step ${i}`
+        )),
       /7/,
     ],
     [
@@ -364,7 +370,12 @@ describe("resolveSettings: the values an installation keeps", () => {
             type: "object",
             fields: [
               { key: "app", label: "App", type: "text", required: true },
-              { key: "keepDays", label: "Keep days", type: "number", default: 7 },
+              {
+                key: "keepDays",
+                label: "Keep days",
+                type: "number",
+                default: 7,
+              },
             ],
           },
         })

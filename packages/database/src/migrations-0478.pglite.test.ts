@@ -52,7 +52,10 @@ describe("migration 0478 — installations.settings", () => {
        WHERE table_name = 'installations' AND column_name = 'settings'`
     );
     expect(col.rows).toHaveLength(1);
-    expect(col.rows[0]).toMatchObject({ data_type: "jsonb", is_nullable: "NO" });
+    expect(col.rows[0]).toMatchObject({
+      data_type: "jsonb",
+      is_nullable: "NO",
+    });
     expect(col.rows[0]!.column_default).toMatch(/'\{\}'::jsonb/);
     const row = await pg.query<{ settings: unknown }>(
       `SELECT settings FROM installations`
