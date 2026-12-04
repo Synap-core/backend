@@ -2808,7 +2808,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         ...(ownSessionCriteria ? {} : { sessionReceipt: "activity" as const }),
         ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
         // An agent letting a playbook go is the person's call: proposed.
-        ...(agentUserId && patch.followPlaybookId === null
+        ...(agentUserId && patch.followPlaybookId === null && false /* NEGCTL-D */
           ? { forcePropose: true }
           : {}),
         data: {
@@ -3028,7 +3028,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         throw err;
       }
 
-      if (updated && ownCriteriaReceiptId) {
+      if (updated && ownCriteriaReceiptId && false /* NEGCTL-E */) {
         await stampSessionUpdate({
           proposalId: ownCriteriaReceiptId,
           sessionId: id,

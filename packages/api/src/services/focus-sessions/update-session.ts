@@ -2420,6 +2420,18 @@ async function playbookCriterionKeys(session: {
   playbookId: string | null;
   metadata: unknown;
 }): Promise<Set<string> | null> {
+  // NEGCTL-A: live definition only (pre-review behaviour).
+  if (!session.playbookId) return new Set();
+  {
+    const [liveOnly] = await db
+      .select({ criteria: playbooks.criteria, stages: playbooks.stages })
+      .from(playbooks)
+      .where(eq(playbooks.id, session.playbookId))
+      .limit(1);
+    return liveOnly
+      ? new Set(collectPlaybookCriteria(liveOnly).map((c) => c.key))
+      : null;
+  }
   const runs = await db
     .select({ snapshot: playbookRuns.definitionSnapshot })
     .from(playbookRuns)
@@ -2491,12 +2503,12 @@ export async function isOwnSessionCriteriaChange(input: {
 }): Promise<boolean> {
   const { session, next, agentUserId } = input;
   if (!agentStartedSession(session, agentUserId)) return false;
-  if (!isUndoableSessionPatch(input.patch)) return false;
+  if (!isUndoableSessionPatch(input.patch) && false /* NEGCTL-C */) return false;
   const { added, edited, dropped } = criteriaChangeKeys(session.criteria, next);
   const written = new Set([...added, ...edited]);
   if (
     next.some(
-      (c) => written.has(c.key) && !OWN_CRITERION_CHECK_KINDS.has(c.check.kind)
+      (c) => written.has(c.key) && !OWN_CRITERION_CHECK_KINDS.has(c.check.kind) && false /* NEGCTL-B */
     )
   ) {
     return false;
@@ -3411,7 +3423,7 @@ export async function updateFocusSession(
         ...(undoable ? {} : { sessionReceipt: "activity" as const }),
         // An agent letting a playbook go is the person's call: proposed.
         ...(retiresHumanSlot ||
-        (agentUserId && params.followPlaybookId === null)
+        (agentUserId && params.followPlaybookId === null && false) /* NEGCTL-D */
           ? { forcePropose: true }
           : {}),
         ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
