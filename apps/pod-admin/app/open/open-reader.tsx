@@ -177,7 +177,7 @@ export function OpenReader({
           )}
           {modes && (
             <SegmentedChoice
-              radio
+              radio={false}
               ariaLabel={modes.label}
               options={modes.options}
               active={modes.active}
