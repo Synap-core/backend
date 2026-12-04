@@ -160,7 +160,11 @@ export type HostVerify = z.output<typeof HostVerifySchema>;
  *             words a person reads: "only 2.8 GB free", "no destination")
  *
  * The pod keeps it on `installations.health.tool`; an installed tool whose
- * last state is `stopped` reads `degraded`, with its reason.
+ * last state is `stopped` reads `degraded`, with its reason. A lifecycle
+ * finish (install, update, remove) that carries no tool state clears it (the
+ * tool was replaced or removed), and a state older than the tool's check
+ * window (`verify.reverifyEvery`, default 7 days) is not read: the verdict
+ * falls back to what the checks say.
  */
 export const TOOL_STATES = ["running", "paused", "stopped"] as const;
 export type ToolState = (typeof TOOL_STATES)[number];
@@ -170,8 +174,8 @@ export const HostToolStateSchema = z
   .object({
     state: z.enum(TOOL_STATES),
     reason: z.string().trim().min(1).max(TOOL_STATE_REASON_MAX).optional(),
-    /** When the tool entered this state (ISO 8601), as it says. */
-    since: z.string().max(64).optional(),
+    /** When the tool entered this state, as it says: an ISO 8601 date-time. */
+    since: z.string().max(64).datetime({ offset: true }).optional(),
   })
   .strict();
 export type HostToolState = z.output<typeof HostToolStateSchema>;

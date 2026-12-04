@@ -108,7 +108,13 @@ const InstallationSchema = z
       })
       .nullable()
       .describe(
-        "The steps the person does once it is installed, for this computer's system; null when it declares none"
+        "The steps the person does once it is installed, for this computer's system; null when it declares none (or its block is broken: see postInstallProblem)"
+      ),
+    postInstallProblem: z
+      .string()
+      .nullable()
+      .describe(
+        "The approved snapshot's post-install block no longer passes the computer contract: why. Null when it is fine"
       ),
     updatedAt: z.string(),
   })
@@ -224,9 +230,36 @@ export function registerInstallationsRoutes(app: HubHono): void {
             },
           },
         },
+        400: {
+          description:
+            "The settings are not valid (`code: INVALID_SETTINGS`): each problem by setting key in `problems` (`key: null` = the whole set), or settings sent with a check or a removal",
+          content: {
+            "application/json": {
+              schema: z
+                .object({
+                  code: z.literal("INVALID_SETTINGS"),
+                  error: z.string(),
+                  problems: z
+                    .array(
+                      z.object({
+                        key: z
+                          .string()
+                          .nullable()
+                          .describe(
+                            "The setting's key; null when the problem is with the whole set"
+                          ),
+                        message: z.string(),
+                      })
+                    )
+                    .optional(),
+                })
+                .openapi("InstallationSettingsInvalid"),
+            },
+          },
+        },
         409: {
           description:
-            'The computer cannot take it ("Installs from the pod" is off, or its placement refuses it), or nothing is installed to check or remove. On the pod (`computer: "pod"`): an action other than install, or a capability that runs only on a computer (`code: CANNOT_INSTALL`)',
+            'The computer cannot take it ("Installs from the pod" is off, or its placement refuses it), or nothing is installed to check or remove. A capability whose stored computer blocks (settings, login item, post-install) no longer pass the contract (`code: BROKEN_DEFINITION`). On the pod (`computer: "pod"`): an action other than install, or a capability that runs only on a computer (`code: CANNOT_INSTALL`)',
           content: { "application/json": { schema: ErrorSchema } },
         },
       },

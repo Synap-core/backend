@@ -28,7 +28,16 @@
  *                            recipe of the same capability (effect read,
  *                            answer json) run on the target computer; it
  *                            prints a JSON array of strings or of
- *                            `{ value, label? }`
+ *                            `{ value, label? }`. The choices come from the
+ *                            computer ONCE THE TOOL IS INSTALLED (a recipe
+ *                            runs only on an installed tool,
+ *                            `computer.run_recipe`): on the first install the
+ *                            field takes a typed value or its default, and
+ *                            the surface offers the computer's choices on
+ *                            the next settings edit. So a choicesFrom field
+ *                            is optional or has a default, never required
+ *                            with none; a value is any string of at most 200
+ *                            characters (the computer knows the rest)
  *               min / max    number: bounds; `integer` for whole numbers
  *               items        list: `{ type: "choice" }` (with options or
  *                            choicesFrom on the field) or `{ type: "object",
@@ -37,13 +46,25 @@
  *               maxItems     list: at most this many items (default 100)
  *
  * A `folder` is a path on the target computer: absolute, `~/…` or
- * `{home}/…`, never with a `..` segment. The pod checks the shape; the
- * computer checks the folder (exists, writable, free space).
+ * `{home}/…`, never with a `..` segment, never a whole root or home
+ * (`/`, `~`, `{home}`, `/Users`, `/home`: too broad for a read-write grant).
+ * The pod checks the shape; the computer checks the folder (exists,
+ * writable, free space). `~` and `{home}` are expanded in ONE place,
+ * `settingArgument` (through `fillComputerText` and `renderRecipe`).
  *
- * Pure (zod only): no database, no Node API.
+ * What a value can never hold, whatever its type (they reach a program's
+ * argv, a LaunchAgent plist or a systemd unit): a control character
+ * (U+0000-U+001F, U+007F), so no newline ever opens a second unit line; and,
+ * for a setting a `{setting:<key>}` placeholder names, a leading `-`, so a
+ * value never reads as an option of the pinned program. A setting is never a
+ * secret: a key or label named like a credential is refused
+ * (`isCredentialFieldName`).
+ *
+ * Pure (zod and the ask vocabulary): no database, no Node API.
  */
 
 import { z } from "zod";
+import { isCredentialFieldName } from "../ask/index.js";
 
 export const SETTING_TYPES = [
   "text",
@@ -78,35 +99,75 @@ export const SETTING_LIST_MAX_ITEMS = 100;
 export const SETTING_OPTIONS_MAX = 100;
 export const SETTING_TEXT_MAX = 2000;
 export const SETTING_FOLDER_MAX = 1024;
+/** A choice's value, from options or from the computer (`choicesFrom`). */
+export const SETTING_CHOICE_MAX = 200;
 
 /** A setting key: an identifier, so `{setting:<key>}` reads cleanly. */
 export const SETTING_KEY = /^[a-z][a-zA-Z0-9_]{0,63}$/;
-/** `{setting:<key>}` in a string. */
-export const SETTING_PLACEHOLDER = /\{setting:([^{}]*)\}/g;
+/** Does a string hold `{setting:<key>}`? Not global: safe for `.test`. */
+export const SETTING_PLACEHOLDER = /\{setting:([^{}]*)\}/;
+/** A fresh global `{setting:<key>}` pattern, for `matchAll` / `replace`. */
+export function settingPlaceholderPattern(): RegExp {
+  return /\{setting:([^{}]*)\}/g;
+}
+/**
+ * A control character (U+0000-U+001F, U+007F): never in a setting's value.
+ * A newline in a value written into a systemd unit opens a new directive
+ * (`ExecStartPre=`); in a plist it hides what the card showed.
+ */
+// eslint-disable-next-line no-control-regex
+export const SETTING_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /**
  * A folder path as a person or a default gives it: absolute (`/Volumes/x`,
  * `C:\x`), in the home folder (`~/x`, `{home}/x`). No `..` segment, no
- * control character.
+ * control character, never a whole root or home folder
+ * ({@link TOO_BROAD_FOLDERS}).
  */
 const FOLDER_PATH = /^(\/|~(\/|$)|\{home\}(\/|$)|[A-Za-z]:\\)/;
+/**
+ * Folders too broad for a tool's read-write grant: the root, a home folder
+ * as a whole, the folder that holds every home, a drive's root.
+ */
+export const TOO_BROAD_FOLDERS = [
+  "/",
+  "~",
+  "{home}",
+  "/Users",
+  "/home",
+] as const;
 export function folderPathProblem(value: unknown): string | null {
   if (typeof value !== "string" || value.length === 0) return "a folder path";
   if (value.length > SETTING_FOLDER_MAX)
     return `a folder path of at most ${SETTING_FOLDER_MAX} characters`;
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f]/.test(value))
+  if (SETTING_CONTROL_CHARS.test(value))
     return "a folder path with no control characters";
   if (!FOLDER_PATH.test(value))
     return "an absolute folder path (/…, ~/… or {home}/…)";
   if (value.split(/[\\/]/).includes(".."))
     return "a folder path with no .. segment";
+  const bare = value.length > 1 ? value.replace(/[\\/]+$/, "") : value;
+  if (
+    (TOO_BROAD_FOLDERS as readonly string[]).includes(bare || "/") ||
+    /^[A-Za-z]:\\?$/.test(bare)
+  )
+    return "a folder inside your home or a disk, not the whole of it (the tool may read and write there)";
   return null;
 }
 
+/** Text with no control character (a declaration's option value, a login item arg). */
+export const noControlText = (min: number, max: number) =>
+  z
+    .string()
+    .min(min)
+    .max(max)
+    .refine((v) => !SETTING_CONTROL_CHARS.test(v), {
+      message: "no control characters (no newline, no tab)",
+    });
+
 const optionSchema = z
   .object({
-    value: z.string().min(1).max(200),
+    value: noControlText(1, SETTING_CHOICE_MAX),
     label: z.string().min(1).max(200).optional(),
   })
   .strict();
@@ -198,13 +259,28 @@ function choiceField(f: SettingField | SettingObjectSubField): boolean {
   );
 }
 
+/** A setting is never a secret: its key or label named like a credential is refused. */
+function credentialProblem(
+  f: SettingField | SettingObjectSubField,
+  path: Array<string | number>
+): Problem[] {
+  return isCredentialFieldName(f.key) || isCredentialFieldName(f.label)
+    ? [
+        [
+          path,
+          `${f.key} is named like a credential: a setting is never a secret (a credential is a capability param, kept in the vault)`,
+        ],
+      ]
+    : [];
+}
+
 /** The rules between a field's keys, as `[path, message]` pairs. */
 function fieldShapeProblems(
   f: SettingField | SettingObjectSubField,
   path: Array<string | number>,
   sub = false
 ): Problem[] {
-  const out: Problem[] = [];
+  const out: Problem[] = [...credentialProblem(f, path)];
   const full = f as SettingField;
   const hasOptions = !!f.options;
   const hasFrom = !!full.choicesFrom;
@@ -222,6 +298,13 @@ function fieldShapeProblems(
     if (hasFrom)
       out.push([[...path, "choicesFrom"], "choicesFrom is for a choice"]);
   }
+  // The computer lists the choices only once the tool is installed: the
+  // first install takes a typed value or the default.
+  if (hasFrom && f.required && f.default === undefined)
+    out.push([
+      [...path, "choicesFrom"],
+      "a choice from choicesFrom is listed by the computer only once the tool is installed: give it a default or make it optional",
+    ]);
   if (f.type !== "number" && (f.min !== undefined || f.max !== undefined))
     out.push([path, "min and max are for a number"]);
   if (f.type !== "number" && f.integer !== undefined)
@@ -274,9 +357,20 @@ export function settingsDeclarationProblems(
   return out;
 }
 
+/** Why `value` is not a choice: a string of 1..200 with no control character. */
+function choiceProblem(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0) return "a choice";
+  if (value.length > SETTING_CHOICE_MAX)
+    return `a choice of at most ${SETTING_CHOICE_MAX} characters`;
+  if (SETTING_CONTROL_CHARS.test(value))
+    return "a choice with no control characters";
+  return null;
+}
+
 /**
  * Why `value` is not a value of this field, or null. A choice from a recipe
- * is checked for its type only (its values are known on the computer).
+ * is checked for its type and length only (its values are known on the
+ * computer).
  */
 function valueProblem(
   f: SettingField | SettingObjectSubField,
@@ -286,9 +380,13 @@ function valueProblem(
   const optionValues = f.options?.map((o) => o.value);
   switch (f.type) {
     case "text":
-      return typeof value === "string" && value.length <= SETTING_TEXT_MAX
-        ? null
-        : `a text of at most ${SETTING_TEXT_MAX} characters`;
+      if (typeof value !== "string" || value.length > SETTING_TEXT_MAX)
+        return `a text of at most ${SETTING_TEXT_MAX} characters`;
+      if (SETTING_CONTROL_CHARS.test(value))
+        return "a text with no control characters (no newline, no tab)";
+      if (f.required && value.trim().length === 0)
+        return "filled in (it is required)";
+      return null;
     case "number": {
       if (typeof value !== "number" || !Number.isFinite(value))
         return "a number";
@@ -299,11 +397,13 @@ function valueProblem(
     }
     case "boolean":
       return typeof value === "boolean" ? null : "true or false";
-    case "choice":
-      if (typeof value !== "string" || value.length === 0) return "a choice";
-      return optionValues && !optionValues.includes(value)
+    case "choice": {
+      const bad = choiceProblem(value);
+      if (bad) return bad;
+      return optionValues && !optionValues.includes(value as string)
         ? `one of ${optionValues.join(", ")}`
         : null;
+    }
     case "folder":
       return folderPathProblem(value);
     case "list": {
@@ -312,9 +412,8 @@ function valueProblem(
       if (value.length > max) return `a list of at most ${max} items`;
       if (full.items?.type === "choice") {
         for (const item of value) {
-          if (typeof item !== "string" || item.length === 0)
-            return "a list of choices";
-          if (optionValues && !optionValues.includes(item))
+          if (choiceProblem(item)) return "a list of choices";
+          if (optionValues && !optionValues.includes(item as string))
             return `a list of: ${optionValues.join(", ")}`;
         }
         if (new Set(value).size !== value.length)
@@ -346,8 +445,8 @@ function objectProblem(
     if (!fields.some((f) => f.key === k))
       return `${k} is not one of its fields`;
   for (const f of fields) {
-    const v = item[f.key] ?? f.default;
-    if (v === undefined) {
+    const v = Object.hasOwn(item, f.key) ? item[f.key] : f.default;
+    if (v === undefined || v === null) {
       if (f.required) return `${f.key} is required`;
       continue;
     }
@@ -355,6 +454,28 @@ function objectProblem(
     if (bad) return `${f.key} must be ${bad}`;
   }
   return null;
+}
+
+/** A list of objects with each item's sub-field defaults filled, like a top-level field's. */
+function withSubDefaults(f: SettingField, value: unknown): unknown {
+  if (f.items?.type !== "object" || !Array.isArray(value)) return value;
+  const fields = f.items.fields;
+  return value.map((item: unknown) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    const out: Record<string, unknown> = {};
+    for (const sub of fields) {
+      const own = item as Record<string, unknown>;
+      const v =
+        Object.hasOwn(own, sub.key) && own[sub.key] !== null
+          ? own[sub.key]
+          : sub.default;
+      if (v !== undefined) out[sub.key] = v;
+    }
+    // Keys it does not declare stay, so `objectProblem` names them.
+    for (const [k, v] of Object.entries(item as Record<string, unknown>))
+      if (!fields.some((s) => s.key === k)) out[k] = v;
+    return out;
+  });
 }
 
 /** One problem with a set of values, by setting key (`null` = the whole set). */
@@ -369,17 +490,24 @@ export type ResolvedSettings =
 
 /**
  * The values an installation keeps, from what is asked now (`given`) over
- * what it kept before (`previous`, an update) over each field's default.
- * Strict: a key the declaration does not have, a value of the wrong type or
- * a required field with no value is a problem, each named. A key given as
- * `null` clears it (then its default, if any, applies). Keys the declaration
- * no longer has are dropped from `previous` (a new definition removed them).
- * With no declaration, any value given is a problem and the values are `{}`.
+ * what it kept before (`previous`, an update) over each field's default
+ * (a list of objects: each item's sub-field defaults too). Strict: a key the
+ * declaration does not have, a value of the wrong type or a required field
+ * with no value is a problem, each named. A key given as `null` clears it
+ * (then its default, if any, applies). Keys the declaration no longer has
+ * are dropped from `previous` (a new definition removed them). With no
+ * declaration, any value given is a problem and the values are `{}`.
+ *
+ * `placeholderKeys`: the settings a `{setting:<key>}` placeholder names
+ * (`settingPlaceholderKeys`); such a value may not start with `-` (it fills
+ * an argument of a program, where it would read as an option). Use
+ * {@link resolveSettingsFor}, which reads both from the manifest.
  */
 export function resolveSettings(
   decl: SettingsDeclaration | null | undefined,
   given: Record<string, unknown> | null | undefined,
-  previous: Record<string, unknown> | null | undefined = null
+  previous: Record<string, unknown> | null | undefined = null,
+  placeholderKeys: ReadonlySet<string> = new Set()
 ): ResolvedSettings {
   const asked = given ?? {};
   if (!decl) {
@@ -405,20 +533,29 @@ export function resolveSettings(
       });
   const values: Record<string, unknown> = {};
   for (const f of decl.fields) {
-    const v =
-      f.key in asked
-        ? asked[f.key] === null
-          ? f.default
-          : asked[f.key]
-        : (previous?.[f.key] ?? f.default);
-    if (v === undefined || v === null) {
+    const kept =
+      previous && Object.hasOwn(previous, f.key) ? previous[f.key] : undefined;
+    const raw = Object.hasOwn(asked, f.key)
+      ? asked[f.key] === null
+        ? f.default
+        : asked[f.key]
+      : (kept ?? f.default);
+    if (raw === undefined || raw === null) {
       if (f.required)
         problems.push({ key: f.key, message: `${f.label} is required` });
       continue;
     }
+    const v = withSubDefaults(f, raw);
     const bad = valueProblem(f, v);
     if (bad) {
       problems.push({ key: f.key, message: `${f.label} must be ${bad}` });
+      continue;
+    }
+    if (placeholderKeys.has(f.key) && settingText(v).startsWith("-")) {
+      problems.push({
+        key: f.key,
+        message: `${f.label} cannot start with "-": it is passed to the tool's program, where it would read as an option`,
+      });
       continue;
     }
     values[f.key] = v;
@@ -426,19 +563,111 @@ export function resolveSettings(
   return problems.length > 0 ? { ok: false, problems } : { ok: true, values };
 }
 
-/** The settings declaration a computer block carries, when valid; null otherwise. */
+/**
+ * A computer block stored on a capability (or an installation's approved
+ * snapshot) that does not pass its schema: a LOUD refusal, never "none".
+ * The schema may have tightened since the block was stored; an ask, an
+ * approval or a card that read it as absent would wipe the person's
+ * settings or hide a login item.
+ */
+export class ComputerBlockError extends Error {
+  constructor(
+    readonly block: "settings" | "postInstall" | "loginItem",
+    readonly problems: string[]
+  ) {
+    super(
+      `its ${block} block does not pass the computer contract any more (${problems.join("; ")}): the capability's definition must be fixed`
+    );
+    this.name = "ComputerBlockError";
+  }
+}
+
+/** The zod issues of a failed parse, one line each. */
+export function issueLines(error: z.ZodError): string[] {
+  return error.issues.map((i) =>
+    i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message
+  );
+}
+
+/**
+ * The settings declaration a computer block carries; null when it declares
+ * none. Throws {@link ComputerBlockError} when it declares one that does not
+ * pass the schema.
+ */
 export function settingsDeclarationOf(
   manifest: Record<string, unknown> | null | undefined
 ): SettingsDeclaration | null {
   const raw = manifest?.settings;
-  if (raw === undefined) return null;
+  if (raw === undefined || raw === null) return null;
   const parsed = settingsDeclarationSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success)
+    throw new ComputerBlockError("settings", issueLines(parsed.error));
+  return parsed.data;
+}
+
+/**
+ * The declaration's version as the computer receives it, read without the
+ * schema (the lease never fails on a block): `settings.version`, 1 when it
+ * states none, null when there is no `settings` block.
+ */
+export function rawSettingsVersion(
+  manifest: Record<string, unknown> | null | undefined
+): number | null {
+  const raw = manifest?.settings;
+  if (!raw || typeof raw !== "object") return null;
+  const v = (raw as { version?: unknown }).version;
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : 1;
 }
 
 /** The setting keys a string names (`{setting:<key>}`), in order. */
 export function settingRefs(text: string): string[] {
-  return [...text.matchAll(SETTING_PLACEHOLDER)].map((m) => m[1]!);
+  return [...text.matchAll(settingPlaceholderPattern())].map((m) => m[1]!);
+}
+
+/**
+ * Every setting a `{setting:<key>}` placeholder names in these computer
+ * blocks, at the sites `SETTING_PLACEHOLDER_SITES` allows (login item args,
+ * filesystem paths, recipe args). Read without the schema.
+ */
+export function settingPlaceholderKeys(
+  manifest: Record<string, unknown> | null | undefined
+): Set<string> {
+  const keys = new Set<string>();
+  const add = (text: unknown) => {
+    if (typeof text === "string") settingRefs(text).forEach((k) => keys.add(k));
+  };
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const field = (v: unknown, k: string): unknown =>
+    v && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined;
+  const m = manifest ?? {};
+  const loginItem = field(m, "loginItem");
+  if (loginItem && typeof loginItem === "object")
+    for (const item of Object.values(loginItem))
+      list(field(item, "args")).forEach(add);
+  for (const entry of list(field(field(m, "permissions"), "filesystem")))
+    add(field(entry, "path"));
+  for (const recipe of list(field(m, "recipes")))
+    for (const step of list(field(recipe, "steps")))
+      list(field(step, "args")).forEach(add);
+  return keys;
+}
+
+/**
+ * THE resolution an ask and an approval use: the manifest's declaration
+ * (a broken one throws {@link ComputerBlockError}) and the settings its
+ * placeholders name, then {@link resolveSettings}.
+ */
+export function resolveSettingsFor(
+  manifest: Record<string, unknown> | null | undefined,
+  given: Record<string, unknown> | null | undefined,
+  previous: Record<string, unknown> | null | undefined = null
+): ResolvedSettings {
+  return resolveSettings(
+    settingsDeclarationOf(manifest),
+    given,
+    previous,
+    settingPlaceholderKeys(manifest)
+  );
 }
 
 /**
@@ -451,7 +680,9 @@ export function settingRefs(text: string): string[] {
  *
  * Never in install, verify or uninstall: what is installed and how it is
  * checked do not change with a person's settings, so a settings change never
- * changes what runs as the install, and a pinned script keeps its argv.
+ * changes what runs as the install, and a pinned script keeps its argv. The
+ * setting it names is required or has a default: a placeholder always has a
+ * value to fill.
  */
 export const SETTING_PLACEHOLDER_SITES = [
   "permissions.filesystem[].path",
@@ -474,10 +705,72 @@ export function settingRefProblem(
     return `{setting:${key}} is a ${f.type}: only a folder setting can name a path here`;
   if (!(SCALAR_SETTING_TYPES as readonly string[]).includes(f.type))
     return `{setting:${key}} is a list: a placeholder names a single value`;
+  if (!f.required && f.default === undefined)
+    return `{setting:${key}} names an optional setting with no default: make it required or give it a default, so the placeholder always has a value`;
   return null;
 }
 
-/** A setting's value as it fills a `{setting:<key>}` placeholder. */
+/** A setting's value as text, before it fills a placeholder (no expansion). */
 export function settingText(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/**
+ * `~`, `~/…`, `{home}` and `{home}/…` with the computer's home folder; any
+ * other path as it is. The ONE expansion of a folder setting
+ * ({@link settingArgument}).
+ */
+export function expandHome(path: string, home: string): string {
+  const base = home.replace(/\/+$/, "") || "/";
+  const m = /^(~|\{home\})(\/.*)?$/.exec(path);
+  if (!m) return path;
+  return m[2] ? `${base === "/" ? "" : base}${m[2]}` : base;
+}
+
+/** What filling a `{setting:<key>}` needs on the computer. */
+export interface SettingFillContext {
+  /** `manifest.settings` of the approved snapshot (`settingsDeclarationOf`). */
+  declaration: SettingsDeclaration | null;
+  /** `installation.settings` as leased. */
+  values: Record<string, unknown>;
+  /** The person's home folder on this computer, to expand a folder value. */
+  home?: string;
+}
+
+/**
+ * THE text a `{setting:<key>}` fills, on the computer: its value (else its
+ * default) as text; a folder with `~` / `{home}` expanded
+ * ({@link expandHome}). Throws, naming the key, when it is not a declared
+ * scalar, has no value, holds a control character, or starts with `-`
+ * (it would read as an option of the program). Used by `renderRecipe`
+ * (recipe args) and `fillComputerText` (login item args, filesystem
+ * paths), so the runner has one way to fill a setting and cannot skip a
+ * check.
+ */
+export function settingArgument(key: string, ctx: SettingFillContext): string {
+  const f = ctx.declaration?.fields.find((x) => x.key === key);
+  if (!f) throw new Error(`the setting ${key} is not declared`);
+  if (!(SCALAR_SETTING_TYPES as readonly string[]).includes(f.type))
+    throw new Error(`the setting ${key} is a list: it fills no placeholder`);
+  const own = Object.hasOwn(ctx.values, key) ? ctx.values[key] : undefined;
+  const value = own ?? f.default;
+  if (value === undefined || value === null || typeof value === "object")
+    throw new Error(`the installation has no value for the setting ${key}`);
+  let text = settingText(value);
+  if (f.type === "folder") {
+    if (/^(~|\{home\})(\/|$)/.test(text)) {
+      if (!ctx.home)
+        throw new Error(
+          `the setting ${key} is in the home folder (${text}): the runner gives its home to expand it`
+        );
+      text = expandHome(text, ctx.home);
+    }
+  }
+  if (SETTING_CONTROL_CHARS.test(text))
+    throw new Error(`the setting ${key} holds a control character`);
+  if (text.startsWith("-"))
+    throw new Error(
+      `the setting ${key} (${JSON.stringify(text)}) starts with "-": it would read as an option`
+    );
+  return text;
 }

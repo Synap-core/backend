@@ -34,10 +34,13 @@ import { db, eq } from "@synap/database";
 import { capabilities } from "@synap/database/schema";
 import {
   CapabilityComputerSpecSchema,
+  ComputerBlockError,
   installKind,
-  loginItemSchema,
+  loginItemFor,
+  loginItemName,
   pickComputerSpec,
-  resolveSettings,
+  resolveSettingsFor,
+  settingRefs,
   settingsDeclarationOf,
   type SettingsDeclaration,
   type SettingsProblem,
@@ -48,6 +51,7 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { listMachines } from "../machine-roster.js";
+import { deepEqual } from "../capabilities/market-source.js";
 import {
   applyInstallationRequest,
   computerRefOf,
@@ -382,9 +386,17 @@ export interface CatalogPlacement {
   /**
    * The settings a person (or an agent's ask) gives when it installs
    * (`manifest.settings`): each field's key, label, type, default and
-   * choices. Absent when it declares none.
+   * choices. Absent when it declares none. A `choicesFrom` field's choices
+   * come from the computer once the tool is installed: on a first install it
+   * takes a typed value or its default.
    */
   settings?: SettingsDeclaration;
+  /**
+   * The capability's `settings` block does not pass the computer contract:
+   * why (it cannot be installed until its definition is fixed). Never read
+   * as "it declares none".
+   */
+  settingsProblem?: string;
 }
 
 /**
@@ -416,12 +428,20 @@ export function catalogPlacementReader(
     );
     if (!p.runsOn.includes("computer")) return { runsOn: p.runsOn };
     computers ??= listPersonsComputers(personId);
-    const settings = settingsDeclarationOf(p.installable?.manifest ?? null);
+    let settings: SettingsDeclaration | null = null;
+    let settingsProblem: string | null = null;
+    try {
+      settings = settingsDeclarationOf(p.installable?.manifest ?? null);
+    } catch (err) {
+      if (!(err instanceof ComputerBlockError)) throw err;
+      settingsProblem = `${entry.slug}: ${err.message}`;
+    }
     return {
       runsOn: p.runsOn,
       systems: p.platforms,
       licence: p.licence,
       ...(settings ? { settings } : {}),
+      ...(settingsProblem ? { settingsProblem } : {}),
       computers: computerChoices(
         await computers,
         p.installable?.manifest ?? null
@@ -458,6 +478,7 @@ export type InstallationAsk =
         | "NOT_INSTALLED"
         | "CANNOT_INSTALL"
         | "INVALID_SETTINGS"
+        | "BROKEN_DEFINITION"
         | "DENIED";
       /** For CANNOT_INSTALL: which check refused it. */
       reason?: CannotInstallReason;
@@ -549,44 +570,87 @@ function readsClause(reads: readonly string[]): string {
   return ` ${reads.length === 1 ? "Its read-only recipe" : "Its read-only recipes"} ${reads.join(", ")} will run when an agent asks, without asking you.`;
 }
 
-/** A setting's value as the card shows it: short, never a raw object. */
-function shownValue(value: unknown): string {
-  const text = Array.isArray(value)
-    ? value
-        .map((v) => (typeof v === "string" ? v : JSON.stringify(v)))
-        .join(", ")
-    : typeof value === "boolean"
-      ? value
-        ? "yes"
-        : "no"
-      : typeof value === "string"
-        ? value
-        : JSON.stringify(value);
-  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+/** Text values longer than this are cut on the card, with how much more there is. */
+const SHOWN_TEXT_MAX = 120;
+
+/**
+ * A setting's value as the card shows it, never a raw object: a folder in
+ * full (what the tool may write to is never cut), a choice by its option's
+ * label, a long text cut with the count of what is not shown.
+ */
+function shownValue(
+  field: SettingsDeclaration["fields"][number],
+  value: unknown
+): string {
+  const labelOf = (v: unknown) => {
+    const opt = field.options?.find((o) => o.value === v);
+    return opt?.label ? `${opt.label} (${String(v)})` : String(v);
+  };
+  if (Array.isArray(value))
+    return value
+      .map((v) => (typeof v === "string" ? labelOf(v) : JSON.stringify(v)))
+      .join(", ");
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (field.type === "folder") return String(value);
+  if (field.type === "choice") return labelOf(value);
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text.length > SHOWN_TEXT_MAX
+    ? `${text.slice(0, SHOWN_TEXT_MAX - 1)}… (${text.length - SHOWN_TEXT_MAX + 1} more characters)`
+    : text;
+}
+
+/**
+ * What the tool may do in the folder a setting names, from
+ * `permissions.filesystem` (`{setting:<key>}` in a path): read and write,
+ * read, or nothing declared.
+ */
+function folderAccess(
+  manifest: Record<string, unknown> | null,
+  key: string
+): "rw" | "r" | null {
+  const fs = (manifest?.permissions as { filesystem?: unknown } | undefined)
+    ?.filesystem;
+  let access: "rw" | "r" | null = null;
+  for (const entry of Array.isArray(fs) ? fs : []) {
+    const e = entry as { path?: unknown; access?: unknown };
+    if (typeof e.path !== "string" || !settingRefs(e.path).includes(key))
+      continue;
+    if (e.access === "rw") return "rw";
+    access = "r";
+  }
+  return access;
 }
 
 /**
  * The card's word on the settings this ask applies: every value of a first
  * install, the changed ones of an update. Approving them is approving what
  * the tool will do (which apps it records, where it stores), so they are
- * said, never implied.
+ * said, never implied: a folder in full, with what the tool may do there.
  */
 export function settingsClause(
   decl: SettingsDeclaration | null,
   values: Record<string, unknown> | null,
-  previous: Record<string, unknown> | null
+  previous: Record<string, unknown> | null,
+  manifest: Record<string, unknown> | null = null
 ): string {
   if (!decl || !values) return "";
   const lines: string[] = [];
   for (const f of decl.fields) {
     const now = values[f.key];
     const before = previous?.[f.key];
-    if (previous && JSON.stringify(now) === JSON.stringify(before)) continue;
+    if (previous && deepEqual(now ?? null, before ?? null)) continue;
     if (now === undefined && before === undefined) continue;
+    const access = f.type === "folder" ? folderAccess(manifest, f.key) : null;
+    const where =
+      now === undefined || !access
+        ? ""
+        : access === "rw"
+          ? " (the tool may read and write there)"
+          : " (the tool may read there)";
     lines.push(
       previous && before !== undefined
-        ? `${f.label}: ${shownValue(before)} → ${now === undefined ? "none" : shownValue(now)}`
-        : `${f.label}: ${now === undefined ? "none" : shownValue(now)}`
+        ? `${f.label}: ${shownValue(f, before)} → ${now === undefined ? "none" : shownValue(f, now)}${where}`
+        : `${f.label}: ${now === undefined ? "none" : shownValue(f, now)}${where}`
     );
   }
   if (lines.length === 0) return "";
@@ -594,26 +658,27 @@ export function settingsClause(
 }
 
 /**
- * The card's word on a login item this ask adds (`loginItem.<os>`): a
- * program that starts at every sign-in is named in the consent (design
- * a634cc30 D3), never implied.
+ * The card's word on a login item this ask adds (`loginItem.<os>`), by its
+ * name (`live.synap.tool.<capabilityKey>`): a program that starts at every
+ * sign-in is named in the consent (design a634cc30 D3), never implied.
+ * Throws `ComputerBlockError` on a block that does not pass the contract.
  */
 export function loginItemClause(
   manifest: Record<string, unknown>,
   before: Record<string, unknown> | null,
-  os: string | null
+  os: string | null,
+  capabilityKey: string
 ): string {
-  const nameOn = (m: Record<string, unknown> | null): string | null => {
-    if (!m?.loginItem || !os) return null;
-    const parsed = loginItemSchema.safeParse(m.loginItem);
-    if (!parsed.success) return null;
-    return (
-      (parsed.data as Record<string, { name: string } | undefined>)[os]?.name ??
-      null
-    );
-  };
-  const name = nameOn(manifest);
-  if (!name || nameOn(before) === name) return "";
+  if (!loginItemFor(manifest, os)) return "";
+  // Already on the computer with the approved snapshot: not announced again.
+  let had = false;
+  try {
+    had = !!loginItemFor(before, os);
+  } catch (err) {
+    if (!(err instanceof ComputerBlockError)) throw err;
+  }
+  if (had) return "";
+  const name = loginItemName(capabilityKey);
   return ` It adds a login item, ${name}: a program of yours that starts when you sign in (never as administrator).`;
 }
 
@@ -755,8 +820,11 @@ export async function requestInstallation(
 
   // Settings change with an install or an update; a check or a removal
   // takes none.
-  const decl = settingsDeclarationOf(manifest);
+  let decl: SettingsDeclaration | null = null;
   let settings: Record<string, unknown> | undefined;
+  // What the card adds to its sentence: the settings this ask applies, and a
+  // login item it starts.
+  let extra = "";
   if (input.action === "verify" || input.action === "remove") {
     if (input.settings && Object.keys(input.settings).length > 0)
       return refused(
@@ -765,30 +833,56 @@ export async function requestInstallation(
         `Settings change with an install or an update, not a ${input.action === "verify" ? "check" : "removal"}.`
       );
   } else {
-    const resolved = resolveSettings(
-      decl,
-      input.settings ?? null,
-      live?.settings ?? null
-    );
-    if (!resolved.ok)
-      return {
-        ...refused(
-          400,
-          "INVALID_SETTINGS",
-          `The settings for ${key} are not valid: ${resolved.problems.map((p) => p.message).join("; ")}.`
-        ),
-        problems: resolved.problems,
-      };
-    settings = resolved.values;
+    try {
+      decl = settingsDeclarationOf(manifest);
+      const resolved = resolveSettingsFor(
+        manifest,
+        input.settings ?? null,
+        live?.settings ?? null
+      );
+      if (!resolved.ok)
+        return {
+          ...refused(
+            400,
+            "INVALID_SETTINGS",
+            input.filedByPod
+              ? // The pod files for the person, who has not given them yet:
+                // say what to fill, so the refusal can reach them.
+                `${key} needs settings before it can be installed on ${computer.name}: ${resolved.problems.map((p) => p.message).join("; ")}. Install it from ${computer.name}'s page with its settings.`
+              : `The settings for ${key} are not valid: ${resolved.problems.map((p) => p.message).join("; ")}.`
+          ),
+          problems: resolved.problems,
+        };
+      settings = resolved.values;
+      extra =
+        settingsClause(
+          decl,
+          settings,
+          live ? (live.settings ?? {}) : null,
+          manifest
+        ) +
+        loginItemClause(manifest, live?.manifest ?? null, computer.os, key);
+    } catch (err) {
+      if (!(err instanceof ComputerBlockError)) throw err;
+      // A stored block that no longer passes the contract is a refusal,
+      // never read as "no settings" (which would wipe the person's).
+      return refused(
+        409,
+        "BROKEN_DEFINITION",
+        `${key} cannot be installed or updated: ${err.message}.`,
+        undefined,
+        manifest
+      );
+    }
+    if (manifest.loginItem && loginItemName(key) === null)
+      return refused(
+        409,
+        "BROKEN_DEFINITION",
+        `${key} cannot be installed: its key cannot name a login item (${key}).`,
+        undefined,
+        manifest
+      );
   }
-  // What the card adds to its sentence: the settings this ask applies, and a
-  // login item it starts.
-  const extra =
-    settingsClause(
-      decl,
-      settings ?? null,
-      live ? (live.settings ?? {}) : null
-    ) + loginItemClause(manifest, live?.manifest ?? null, computer.os);
 
   if (input.action === "verify") {
     if (!live || live.status !== "installed")
@@ -884,9 +978,18 @@ export async function requestInstallation(
       kind,
       action: input.action,
       ...(input.version ? { version: input.version } : {}),
-      // The settings the card showed, resolved: approving checks them again
-      // against the definition it applies, and stores exactly these.
-      ...(settings !== undefined ? { settings } : {}),
+      // The settings THIS ask changes (the keys it was given, as given) and
+      // the installation's settings it was made against. Approving refuses
+      // when the person changed one of those keys since, re-checks them
+      // against the definition it applies, and applies only these keys over
+      // the live settings, so a change the person made meanwhile to another
+      // key is kept.
+      ...(settings !== undefined
+        ? {
+            settingsAsked: input.settings ?? {},
+            settingsBase: live?.settings ?? {},
+          }
+        : {}),
       // The definition the card showed: approving refuses another one.
       ...(change && capability
         ? {

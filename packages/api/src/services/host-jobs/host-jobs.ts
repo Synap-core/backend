@@ -75,10 +75,7 @@ import type {
   LeasedHostJob,
 } from "@synap-core/types/host-jobs";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
-import {
-  settingsDeclarationOf,
-  settingsVersion,
-} from "@synap-core/types/capability-manifest";
+import { rawSettingsVersion } from "@synap-core/types/capability-manifest";
 import { boxStatusForVerdict, capLog } from "../box-runs/box-runs.js";
 import { redactSecrets } from "../../utils/redact-secrets.js";
 import { askToTryAgainIfStopped } from "../installations/self-heal-notice.js";
@@ -617,10 +614,9 @@ export async function leaseHostJob(
       // Read with the manifest they were checked against, so the two match
       // even when the settings changed after the job was queued.
       settings: inst?.settings ?? {},
-      settingsVersion: (() => {
-        const decl = settingsDeclarationOf(inst?.manifest ?? {});
-        return decl ? settingsVersion(decl) : null;
-      })(),
+      // Read without the schema: a lease never fails on a block (the runner
+      // parses the manifest itself and refuses what it cannot run).
+      settingsVersion: rawSettingsVersion(inst?.manifest ?? {}),
     },
     bindingId: job.bindingId,
     skillId: job.skillId,
@@ -809,19 +805,26 @@ function storedVerify(
 /**
  * The installation columns a report or finish writes from what the runner
  * observed. Only the fields it sent: a report with no verify keeps the last.
+ * `clearTool`: a lifecycle finish (install, update, remove) that sent no
+ * tool state drops the last one: the tool it described was replaced or
+ * removed, so a `stopped` never outlives it.
  */
 function observedColumns(
   previous: InstallationHealth | null,
-  input: HostObserved & { health?: InstallationHealth }
+  input: HostObserved & { health?: InstallationHealth },
+  clearTool = false
 ): Partial<InstallationRow> {
   const out: Partial<InstallationRow> = {};
   if (input.observedVersion !== undefined)
     out.observedVersion = input.observedVersion;
   if (input.os !== undefined) out.observedOs = input.os;
   if (input.arch !== undefined) out.observedArch = input.arch;
-  if (input.health || input.verify || input.toolState) {
+  const dropTool = clearTool && !input.toolState && !!previous?.tool;
+  if (input.health || input.verify || input.toolState || dropTool) {
+    const { tool: _lastTool, ...withoutTool } =
+      previous ?? ({} as InstallationHealth);
     out.health = {
-      ...(previous ?? {}),
+      ...(dropTool ? withoutTool : (previous ?? {})),
       ...(input.health ?? {}),
       ...(input.verify ? { verify: storedVerify(input.verify) } : {}),
       ...(input.toolState
@@ -839,7 +842,8 @@ function observedColumns(
           }
         : {}),
     };
-    out.lastReportAt = new Date();
+    if (input.health || input.verify || input.toolState)
+      out.lastReportAt = new Date();
   }
   if (input.verify || input.health?.services) out.verifiedAt = new Date();
   return out;
@@ -847,14 +851,15 @@ function observedColumns(
 
 async function writeObserved(
   installationId: string,
-  input: HostObserved & { health?: InstallationHealth }
+  input: HostObserved & { health?: InstallationHealth },
+  clearTool = false
 ): Promise<void> {
   const [row] = await db
     .select({ health: installations.health })
     .from(installations)
     .where(eq(installations.id, installationId))
     .limit(1);
-  const columns = observedColumns(row?.health ?? null, input);
+  const columns = observedColumns(row?.health ?? null, input, clearTool);
   if (Object.keys(columns).length === 0) return;
   await db
     .update(installations)
@@ -984,10 +989,13 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
 
   // What the runner observed lands whatever the verdict: a failed verify is
   // what the reconciler repairs from.
-  if (input.observed) {
-    await writeObserved(job.installationId, input.observed);
-    await recordComputerSystem(input.runner, input.observed);
-  }
+  // A lifecycle finish with no tool state clears the last one (the tool was
+  // replaced or removed): a `stopped` never outlives the tool it described.
+  const lifecycle =
+    job.kind === "install" || job.kind === "update" || job.kind === "remove";
+  if (input.observed || lifecycle)
+    await writeObserved(job.installationId, input.observed ?? {}, lifecycle);
+  if (input.observed) await recordComputerSystem(input.runner, input.observed);
 
   const ok = status === "done";
   // A job that finished done is the truth even when the installation was
@@ -1198,6 +1206,22 @@ function reverifySeconds(manifest: Record<string, unknown>): number {
 }
 
 /**
+ * Is a tool state recent enough to be read? Older than the tool's check
+ * window (`verify.reverifyEvery`, default {@link TOOL_REVERIFY_DEFAULT_SECONDS})
+ * it is unknown: the verdict falls back to what the checks say, so a
+ * `stopped` the tool never took back does not read degraded forever.
+ */
+export function toolStateFresh(
+  reportedAt: string | undefined,
+  manifest: Record<string, unknown>,
+  now: Date
+): boolean {
+  const at = reportedAt ? Date.parse(reportedAt) : NaN;
+  if (Number.isNaN(at)) return false;
+  return (now.getTime() - at) / 1000 <= reverifySeconds(manifest);
+}
+
+/**
  * An installation's health, derived at read time and never stored
  * (reconciliation f75fbb48 §3.1). Only a lifecycle that ran has a health:
  * `failed` reads failed; `installed` reads, first match wins:
@@ -1206,7 +1230,8 @@ function reverifySeconds(manifest: Record<string, unknown>): number {
  *               never verified;
  *   - failed    a tool's last verify did not pass;
  *   - degraded  a service reported a service not healthy, or the tool said
- *               it stopped (`health.tool.state: "stopped"`, its reason);
+ *               it stopped (`health.tool.state: "stopped"`, its reason),
+ *               within its check window ({@link toolStateFresh});
  *   - drifted   the observed version is not the approved one;
  *   - stale     a tool's last verify is older than its `reverifyEvery`;
  *   - ok        otherwise.
@@ -1282,7 +1307,10 @@ export function installationHealth(
       );
     }
   }
-  if (row.health?.tool?.state === "stopped") {
+  if (
+    row.health?.tool?.state === "stopped" &&
+    toolStateFresh(row.health.tool.reportedAt, row.manifest, now)
+  ) {
     return verdict(
       "degraded",
       row.health.tool.reason

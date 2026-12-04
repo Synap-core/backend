@@ -20,11 +20,13 @@
  * wrote that script to), `{bin:<program>}` (a pinned program's path, so a
  * helper script runs the same ffmpeg the steps do) or `{setting:<key>}` (the
  * installation's value of a scalar setting, `settings.ts`; which keys exist is
- * the capability's, checked by `CapabilityComputerSpecSchema`). `renderRecipe` is the ONE way a recipe becomes argv;
+ * the capability's, checked by `CapabilityComputerSpecSchema`; filled through
+ * `settingArgument`, so it needs `settingsDeclaration` and `home`). `renderRecipe` is the ONE way a recipe becomes argv;
  * the runner and the catalog test both go through it.
  */
 
 import { z } from "zod";
+import { settingArgument, type SettingsDeclaration } from "./settings.js";
 
 export const RECIPE_PARAM_TYPES = [
   "file",
@@ -329,6 +331,13 @@ export interface RecipeRunContext {
   bins?: Record<string, string>;
   /** The installation's settings (`installations.settings`), for `{setting:<key>}`. */
   settings?: Record<string, unknown>;
+  /**
+   * `manifest.settings` of the approved snapshot: which settings exist and
+   * which are folders. A `{setting:<key>}` it does not declare throws.
+   */
+  settingsDeclaration?: SettingsDeclaration | null;
+  /** The person's home folder: a folder setting's `~` / `{home}` is expanded with it. */
+  home?: string;
 }
 
 export interface RenderedStep {
@@ -365,12 +374,18 @@ export function renderRecipe(
       return run.bins?.[ref.slice("bin:".length)] ?? ref.slice("bin:".length);
     if (ref.startsWith("setting:")) {
       const key = ref.slice("setting:".length);
-      const value = run.settings?.[key];
-      if (value === undefined || value === null || typeof value === "object")
-        throw new Error(
-          `recipe ${recipe.name}: the installation has no value for the setting ${key}`
-        );
-      const text = String(value);
+      // THE fill of a setting (`settings.ts`): folder expanded, no control
+      // character, no leading "-".
+      let text: string;
+      try {
+        text = settingArgument(key, {
+          declaration: run.settingsDeclaration ?? null,
+          values: run.settings ?? {},
+          ...(run.home !== undefined ? { home: run.home } : {}),
+        });
+      } catch (err) {
+        throw new Error(`recipe ${recipe.name}: ${(err as Error).message}`);
+      }
       if (!whole && EMBEDDED_UNSAFE.test(text))
         throw new Error(
           `recipe ${recipe.name}: the setting ${key} (${JSON.stringify(text)}) is spliced into a larger argument, so it cannot hold spaces, quotes or : , ; = [ ] \\.`

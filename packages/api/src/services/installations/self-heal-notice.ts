@@ -19,6 +19,13 @@
  *
  * The proposer is the computer (its machine agent), the author the pod
  * (`system:installation-self-heal`); the person decides.
+ *
+ * An ask the pod cannot file because the tool needs settings nobody gave
+ * (a required setting with no default, decision 8023c577) or because its
+ * definition no longer passes the computer contract is never silent: the
+ * refusal, which names what to fill, is written on the installation the
+ * person looks at (`statusDetail`, read on the computer page), see
+ * {@link noteUnaskable}.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -51,6 +58,27 @@ const defaultDeps: SelfHealAskDeps = {
 async function computerOf(row: InstallationRow) {
   const { loadPersonsComputer } = await import("./installations.js");
   return loadPersonsComputer(row.userId, row.machineUserId);
+}
+
+/** Refusals the person must hear about: what is missing is theirs to give. */
+const PERSON_MUST_KNOW = new Set(["INVALID_SETTINGS", "BROKEN_DEFINITION"]);
+
+/**
+ * The pod could not file the ask for a reason the person must act on: say
+ * so on the installation they look at, never only in a log.
+ */
+async function noteUnaskable(
+  installationId: string,
+  ask: InstallationAsk,
+  sentence: (error: string) => string
+): Promise<boolean> {
+  if (ask.status !== "refused" || !PERSON_MUST_KNOW.has(ask.code))
+    return false;
+  await db
+    .update(installations)
+    .set({ statusDetail: sentence(ask.error), updatedAt: new Date() })
+    .where(eq(installations.id, installationId));
+  return true;
 }
 
 /** A failure sentence a person reads: the stored one, never a raw blank. */
@@ -121,11 +149,18 @@ export async function askToTryAgainIfStopped(
         ),
       },
     });
-    if (ask.status !== "proposed")
+    if (ask.status !== "proposed") {
       logger.warn(
         { installationId, status: ask.status },
         "Self-heal try-again ask was not filed as a proposal"
       );
+      await noteUnaskable(
+        installationId,
+        ask,
+        (error) =>
+          `${plainError(row)} The pod could not ask you to try again: ${error}`
+      );
+    }
     return ask.status === "proposed";
   } catch (err) {
     logger.warn(
@@ -164,11 +199,18 @@ export async function askForPrerequisites(
         },
       });
       if (ask.status === "proposed") filed += 1;
-      else
+      else {
         logger.warn(
           { installationId: row.id, prerequisite: key, status: ask.status },
           "Prerequisite ask was not filed as a proposal"
         );
+        await noteUnaskable(
+          row.id,
+          ask,
+          (error) =>
+            `It waits for ${key}, which the pod could not ask you for: ${error}`
+        );
+      }
     }
   } catch (err) {
     logger.warn(

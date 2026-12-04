@@ -32,7 +32,6 @@
   },
   "loginItem": {
     "darwin": {
-      "name": "live.synap.recorder",
       "program": "recorder",
       "args": ["--spool", "{setting:storage}", "--mode", "{setting:mode}"]
     }

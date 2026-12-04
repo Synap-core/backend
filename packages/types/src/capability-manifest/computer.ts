@@ -16,8 +16,11 @@
  *                be a `tool` too, which is refused (`installKind`)
  *   loginItem    per OS (darwin, linux): ONE user-level program started at
  *                login (a macOS LaunchAgent, a systemd user unit), pinned to
- *                a bin of install.<os>.bins. Never root: there is no key to
- *                ask for it, so `elevation: never` holds (decision 8023c577)
+ *                a bin of install.<os>.bins, named
+ *                `live.synap.tool.<capabilityKey>` (never declared). Never
+ *                root: there is no key to ask for it, so `elevation: never`
+ *                holds (decision 8023c577). How the runner writes it:
+ *                `loginItemSchema`
  *   postInstall  per OS: at most 7 steps the PERSON does once the tool is
  *                installed (allow Screen Recording), and the page they start on
  *   settings     what the person enters for this computer (`settings.ts`)
@@ -33,7 +36,15 @@
  */
 
 import { z } from "zod";
-import { settingRefProblem, type SettingsDeclaration } from "./settings.js";
+import {
+  ComputerBlockError,
+  issueLines,
+  noControlText,
+  settingArgument,
+  settingRefProblem,
+  type SettingFillContext,
+  type SettingsDeclaration,
+} from "./settings.js";
 
 export const COMPUTER_OSES = ["darwin", "linux", "win32"] as const;
 export type ComputerOs = (typeof COMPUTER_OSES)[number];
@@ -515,34 +526,93 @@ export const servicesSchema = z.array(hostServiceSchema).min(1).max(16);
 /** The systems a login item can be declared for (a LaunchAgent, a systemd user unit). */
 export const LOGIN_ITEM_OSES = ["darwin", "linux"] as const;
 /**
- * A login item's name: reverse-DNS in lowercase (`live.synap.recorder`), a
- * valid launchd label and a valid systemd unit name alike.
+ * What a login item's name must be: reverse-DNS in lowercase, a valid
+ * launchd label and a valid systemd unit name alike.
  */
 export const LOGIN_ITEM_NAME = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+$/;
+/**
+ * Every login item Synap writes is named `live.synap.tool.<capabilityKey>`
+ * ({@link loginItemName}): the capability does NOT declare a name, so it can
+ * never take the name of another program's LaunchAgent or unit
+ * (`com.apple.…`, another capability's).
+ */
+export const LOGIN_ITEM_PREFIX = "live.synap.tool.";
 export const LOGIN_ITEM_RESTARTS = ["never", "on-failure", "always"] as const;
+/**
+ * The placeholders a login item's args may NOT use: `{workdir}` and
+ * `{fixture}` exist only while one job runs, and a login item outlives it.
+ */
+export const LOGIN_ITEM_REFUSED_PLACEHOLDERS = ["workdir", "fixture"] as const;
+
+/**
+ * The login item of a capability: `live.synap.tool.<capabilityKey>`, or null
+ * when the key cannot make a valid launchd label / systemd unit name.
+ */
+export function loginItemName(capabilityKey: string): string | null {
+  const name = `${LOGIN_ITEM_PREFIX}${capabilityKey}`;
+  return name.length <= 128 && LOGIN_ITEM_NAME.test(name) ? name : null;
+}
 
 const osLoginItemSchema = z
   .object({
-    /** The LaunchAgent label / the systemd user unit name (without `.service`). */
+    /**
+     * Not declared: the name is derived ({@link loginItemName}). A `name`
+     * is refused, so a manifest cannot point the runner at a LaunchAgent or
+     * a unit file it did not write.
+     */
     name: z
-      .string()
-      .max(128)
-      .regex(
-        LOGIN_ITEM_NAME,
-        "a login item name is reverse-DNS in lowercase (live.synap.recorder)"
-      ),
+      .custom<never>(() => false, {
+        message: `a login item's name is not declared: it is ${LOGIN_ITEM_PREFIX}<capabilityKey> (loginItemName)`,
+      })
+      .optional(),
     /** A bin this OS's install pins (`install.<os>.bins`): never a bare PATH lookup. */
     program: nonEmpty.regex(
       /^[A-Za-z0-9._-]+$/,
       "a login item's program is a bin name of install.<os>.bins"
     ),
-    /** Its argv after the program (`{placeholder}` and `{setting:<key>}` allowed). */
-    args: z.array(z.string().max(1024)).max(32).optional(),
+    /**
+     * Its argv after the program (`{placeholder}` and `{setting:<key>}`
+     * allowed, except `{workdir}` and `{fixture}`). Each arg is ONE argv
+     * item: never joined into a shell line.
+     */
+    args: z.array(noControlText(0, 1024)).max(32).optional(),
     /** Started again when it stops: never, on a failure (default), always. */
     restart: z.enum(LOGIN_ITEM_RESTARTS).optional(),
   })
   .strict();
+export type OsLoginItem = Omit<z.infer<typeof osLoginItemSchema>, "name">;
 
+/**
+ * A capability's login item: ONE user-level program the computer starts at
+ * sign-in. What the runner MUST do with it (the contract the runner lane
+ * implements; decision 8023c577, review of PR #1592):
+ *
+ *   Name       `live.synap.tool.<capabilityKey>` ({@link loginItemName}),
+ *              never declared. The runner refuses to write over a
+ *              LaunchAgent plist or a systemd unit file it did not write: it
+ *              writes a marker (the plist key `SynapManaged` = true; the
+ *              unit comment line `# synap-managed: <capabilityKey>`) and
+ *              replaces or removes only a file that carries it.
+ *   Argv       the pinned bin (`install.<os>.bins[program]`), then each arg
+ *              with its placeholders filled in ONE pass by
+ *              {@link fillComputerText} (a filled value is never scanned
+ *              again; `~` / `{home}` in a folder setting expanded there).
+ *              Every arg stays ONE argv item, never a shell string.
+ *   macOS      `~/Library/LaunchAgents/<name>.plist`: `Label` = name,
+ *              `ProgramArguments` = the argv as an ARRAY of `<string>` items,
+ *              each XML-escaped (`&` `<` `>` `"` `'`); never
+ *              `/bin/sh -c`. `KeepAlive` per `restart`. Loaded with
+ *              `launchctl bootstrap gui/<uid>`.
+ *   Linux      `~/.config/systemd/user/<name>.service`: `ExecStart=` is the
+ *              argv with each item double-quoted (C-style escapes for `"`
+ *              and `\`), every `%` written `%%` (specifier) and every `$`
+ *              written `$$` (variable expansion); `Restart=` per `restart`.
+ *              `systemctl --user enable --now`. A value never holds a
+ *              control character (the pod refuses one, and
+ *              {@link fillComputerText} throws on one), so no value opens a
+ *              second unit line.
+ *   Never root, never a system-wide location.
+ */
 export const loginItemSchema = z
   .object({
     darwin: osLoginItemSchema.optional(),
@@ -552,6 +622,59 @@ export const loginItemSchema = z
   .refine((v) => !!v.darwin || !!v.linux, {
     message: "a login item is declared for darwin, linux or both",
   });
+
+/**
+ * The login item a computer block declares for this system, or null. Throws
+ * {@link ComputerBlockError} when the block does not pass the schema.
+ */
+export function loginItemFor(
+  manifest: Record<string, unknown> | null | undefined,
+  os: string | null | undefined
+): OsLoginItem | null {
+  if (!manifest?.loginItem) return null;
+  const parsed = loginItemSchema.safeParse(manifest.loginItem);
+  if (!parsed.success)
+    throw new ComputerBlockError("loginItem", issueLines(parsed.error));
+  if (!os) return null;
+  return (
+    (parsed.data as Record<string, OsLoginItem | undefined>)[os] ?? null
+  );
+}
+
+/** What filling a computer path or argv needs: the computer's placeholders and the settings. */
+export interface ComputerFillContext {
+  /** `{home}`, `{tools}`, … as this computer resolves them. */
+  placeholders: Partial<Record<(typeof COMPUTER_PLACEHOLDERS)[number], string>>;
+  /** The installation's settings; `home` defaults to `placeholders.home`. */
+  settings?: Omit<SettingFillContext, "home"> & { home?: string };
+}
+
+/**
+ * THE fill of a login item arg or a `permissions.filesystem` path on the
+ * computer: every `{name}` (a computer placeholder) and `{setting:<key>}`
+ * ({@link settingArgument}: folder `~` / `{home}` expanded, no control
+ * character, no leading `-`) replaced in ONE pass, so a filled value is
+ * never read as a placeholder. Throws on a placeholder it cannot fill.
+ */
+export function fillComputerText(
+  text: string,
+  ctx: ComputerFillContext
+): string {
+  return text.replace(PLACEHOLDER, (_m, ref: string) => {
+    if (ref.startsWith("setting:")) {
+      if (!ctx.settings)
+        throw new Error(`${text}: no settings to fill {${ref}}`);
+      return settingArgument(ref.slice("setting:".length), {
+        ...ctx.settings,
+        home: ctx.settings.home ?? ctx.placeholders.home,
+      });
+    }
+    const value = (ctx.placeholders as Record<string, string | undefined>)[ref];
+    if (value === undefined)
+      throw new Error(`${text}: the computer has no value for {${ref}}`);
+    return value;
+  });
+}
 
 /** The act ask's bounds: at most 7 steps of at most 200 characters, an https page. */
 export const POST_INSTALL_MAX_STEPS = 7;
@@ -599,14 +722,20 @@ type ComputerFields = {
   settings?: SettingsDeclaration;
 };
 
-/** The post-install steps a computer block declares for this system, or null. */
+/**
+ * The post-install steps a computer block declares for this system, or null
+ * when it declares none for it. Throws {@link ComputerBlockError} when the
+ * block does not pass the schema.
+ */
 export function postInstallFor(
   manifest: Record<string, unknown> | null | undefined,
   os: string | null | undefined
 ): PostInstall | null {
-  if (!os || !manifest?.postInstall) return null;
+  if (!manifest?.postInstall) return null;
   const parsed = postInstallSchema.safeParse(manifest.postInstall);
-  if (!parsed.success) return null;
+  if (!parsed.success)
+    throw new ComputerBlockError("postInstall", issueLines(parsed.error));
+  if (!os) return null;
   return (parsed.data as Record<string, PostInstall | undefined>)[os] ?? null;
 }
 
@@ -772,6 +901,16 @@ export function computerPlacementProblems(
               )
             : `{${ref}} cannot stand here: a setting fills only a login item's args, a permissions.filesystem path or a recipe's args`;
           if (bad) out.push([path, bad]);
+          continue;
+        }
+        if (
+          settingSite(path) === "any" &&
+          (LOGIN_ITEM_REFUSED_PLACEHOLDERS as readonly string[]).includes(ref)
+        ) {
+          out.push([
+            path,
+            `{${ref}} exists only while one job runs: a login item outlives it`,
+          ]);
           continue;
         }
         if (!(COMPUTER_PLACEHOLDERS as readonly string[]).includes(ref))

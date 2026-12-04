@@ -12,14 +12,25 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   CapabilityComputerSpecSchema,
+  ComputerBlockError,
+  expandHome,
+  fillComputerText,
+  loginItemFor,
+  loginItemName,
   pickComputerSpec,
   postInstallFor,
+  rawSettingsVersion,
   renderRecipe,
   resolveSettings,
+  resolveSettingsFor,
+  SETTING_PLACEHOLDER,
+  settingPlaceholderKeys,
+  settingPlaceholderPattern,
   settingsDeclarationOf,
   settingsVersion,
   type Recipe,
 } from "./index.js";
+import { HostToolStateSchema } from "../host-jobs/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RECORDER = JSON.parse(
@@ -195,15 +206,51 @@ describe("{setting:<key>} stands only where a setting may fill it", () => {
     const recipe = withChange((m) =>
       m.recipes[0].steps[0].args.push("--root", "{setting:storage}")
     ).recipes[0] as Recipe;
+    const settingsDeclaration = settingsDeclarationOf(RECORDER);
     const steps = renderRecipe(
       recipe,
       {},
-      { workdir: "/tmp/w", settings: { storage: "/Volumes/Rec" } }
+      {
+        workdir: "/tmp/w",
+        settings: { storage: "/Volumes/Rec" },
+        settingsDeclaration,
+      }
     );
     expect(steps[0]!.args).toEqual(["--list-apps", "--root", "/Volumes/Rec"]);
-    expect(() => renderRecipe(recipe, {}, { workdir: "/tmp/w" })).toThrow(
-      /no value for the setting storage/
+    expect(() =>
+      renderRecipe(recipe, {}, { workdir: "/tmp/w", settingsDeclaration })
+    ).toThrow(/no value for the setting storage/);
+    // The declaration is how the runner knows a folder: without it, refused.
+    expect(() =>
+      renderRecipe(
+        recipe,
+        {},
+        { workdir: "/tmp/w", settings: { storage: "/Volumes/Rec" } }
+      )
+    ).toThrow(/the setting storage is not declared/);
+  });
+
+  it("renderRecipe expands a folder in the home folder with the runner's home, in the same pass", () => {
+    const recipe = withChange((m) =>
+      m.recipes[0].steps[0].args.push("{setting:storage}")
+    ).recipes[0] as Recipe;
+    const run = (storage: string, home?: string) =>
+      renderRecipe(
+        recipe,
+        {},
+        {
+          workdir: "/tmp/w",
+          settings: { storage },
+          settingsDeclaration: settingsDeclarationOf(RECORDER),
+          ...(home ? { home } : {}),
+        }
+      )[0]!.args.at(-1);
+    expect(run("~/Movies/Rec", "/Users/ada")).toBe("/Users/ada/Movies/Rec");
+    expect(run("{home}/Movies/Rec", "/Users/ada")).toBe(
+      "/Users/ada/Movies/Rec"
     );
+    expect(run("/Volumes/Rec")).toBe("/Volumes/Rec");
+    expect(() => run("~/Movies/Rec")).toThrow(/the runner gives its home/);
   });
 });
 
@@ -215,9 +262,24 @@ describe("a login item is user-level, pinned, and declared where it runs", () =>
       /pin it in install.darwin.bins/,
     ],
     [
-      "a name that is not reverse-DNS",
-      (m) => (m.loginItem.darwin.name = "Synap Recorder"),
-      /reverse-DNS/,
+      "a declared name (another program's LaunchAgent)",
+      (m) => (m.loginItem.darwin.name = "com.apple.Finder"),
+      /name is not declared: it is live\.synap\.tool\.<capabilityKey>/,
+    ],
+    [
+      "{workdir} in its args (a login item outlives one job)",
+      (m) => m.loginItem.darwin.args.push("{workdir}/spool"),
+      /exists only while one job runs/,
+    ],
+    [
+      "{fixture} in its args",
+      (m) => m.loginItem.darwin.args.push("{fixture}"),
+      /exists only while one job runs/,
+    ],
+    [
+      "a control character in a declared arg",
+      (m) => m.loginItem.darwin.args.push("--x\nExecStartPre=/bin/sh"),
+      /control characters/,
     ],
     [
       "a key asking for root (strict)",
@@ -391,5 +453,306 @@ describe("resolveSettings: the values an installation keeps", () => {
     expect(bad.ok).toBe(false);
     if (!bad.ok)
       expect(bad.problems[0]!.message).toMatch(/item 1: app is required/);
+  });
+});
+
+describe("a setting's value never carries a newline, never reads as an option", () => {
+  const decl = settingsDeclarationOf(RECORDER)!;
+  /** The recorder with a free-text setting its login item passes on. */
+  const tagged = withChange((m) => {
+    m.settings.fields.push({
+      key: "tag",
+      label: "Tag",
+      type: "text",
+      default: "main",
+    });
+    m.settings.fields.push({ key: "note", label: "Note", type: "text" });
+    m.loginItem.darwin.args.push("--tag", "{setting:tag}");
+  });
+
+  it("a control character is refused in every scalar: text, choice from the computer, folder, list item, sub-field", () => {
+    const objects = settingsDeclarationOf(
+      withChange((m) =>
+        m.settings.fields.push({
+          key: "rules",
+          label: "Rules",
+          type: "list",
+          items: {
+            type: "object",
+            fields: [{ key: "app", label: "App", type: "text" }],
+          },
+        })
+      )
+    )!;
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ storage: "/Volumes/a\nb" }, "storage"],
+      [{ storage: "/Volumes/a\u007fb" }, "storage"],
+      [{ storage: "/x", apps: ["Safari\nExecStartPre=/bin/sh"] }, "apps"],
+      [{ storage: "/x", rules: [{ app: "a\tb" }] }, "rules"],
+    ];
+    for (const [given, key] of cases) {
+      const out = resolveSettings(objects, given);
+      expect(out.ok, JSON.stringify(given)).toBe(false);
+      if (!out.ok) expect(out.problems.map((p) => p.key)).toEqual([key]);
+    }
+    const text = resolveSettingsFor(tagged, {
+      storage: "/x",
+      note: "line\nExecStartPre=/bin/sh",
+    });
+    expect(text.ok).toBe(false);
+    if (!text.ok) expect(text.problems[0]!.message).toMatch(/control/);
+  });
+
+  it("a choice from the computer is a string of at most 200 characters", () => {
+    expect(resolveSettings(decl, { storage: "/x", apps: ["a".repeat(200)] }).ok).toBe(true);
+    expect(resolveSettings(decl, { storage: "/x", apps: ["a".repeat(201)] }).ok).toBe(false);
+  });
+
+  it('a value a placeholder names may not start with "-"; one no placeholder names may', () => {
+    expect([...settingPlaceholderKeys(tagged)].sort()).toEqual(
+      ["mode", "storage", "tag"].sort()
+    );
+    const dash = resolveSettingsFor(tagged, { storage: "/x", tag: "--evil" });
+    expect(dash.ok).toBe(false);
+    if (!dash.ok)
+      expect(dash.problems).toEqual([
+        { key: "tag", message: expect.stringMatching(/cannot start with "-"/) },
+      ]);
+    expect(
+      resolveSettingsFor(tagged, { storage: "/x", note: "-not an argument" }).ok
+    ).toBe(true);
+  });
+
+  it("the computer's fill refuses them too, whatever reached it", () => {
+    const settings = {
+      declaration: settingsDeclarationOf(tagged),
+      values: { storage: "~/Rec", mode: "all", tag: "-x" },
+    };
+    expect(() =>
+      fillComputerText("{setting:tag}", {
+        placeholders: { home: "/Users/ada" },
+        settings,
+      })
+    ).toThrow(/starts with "-"/);
+    expect(() =>
+      fillComputerText("{setting:tag}", {
+        placeholders: { home: "/Users/ada" },
+        settings: { ...settings, values: { tag: "a\nb" } },
+      })
+    ).toThrow(/control character/);
+  });
+
+  it("a required text refuses an empty value", () => {
+    const req = settingsDeclarationOf(
+      withChange((m) =>
+        m.settings.fields.push({
+          key: "label",
+          label: "Label",
+          type: "text",
+          required: true,
+        })
+      )
+    )!;
+    expect(resolveSettings(req, { storage: "/x", label: "" }).ok).toBe(false);
+    expect(resolveSettings(req, { storage: "/x", label: "  " }).ok).toBe(false);
+    expect(resolveSettings(req, { storage: "/x", label: "Desk" }).ok).toBe(true);
+  });
+
+  it("a folder too broad for a read-write grant is refused", () => {
+    for (const storage of ["/", "~", "~/", "{home}", "/Users", "/Users/", "/home", "C:\\"])
+      expect(resolveSettings(decl, { storage }).ok, storage).toBe(false);
+    for (const storage of ["/Users/ada/Rec", "~/Rec", "/home/ada/rec"])
+      expect(resolveSettings(decl, { storage }).ok, storage).toBe(true);
+  });
+});
+
+describe("a setting is never a secret, and a placeholder always has a value", () => {
+  const cases: Array<[string, (m: Record<string, any>) => void, RegExp]> = [
+    [
+      "a key named like a credential",
+      (m) =>
+        m.settings.fields.push({ key: "apiToken", label: "Token", type: "text" }),
+      /named like a credential/,
+    ],
+    [
+      "a label named like a credential",
+      (m) =>
+        m.settings.fields.push({ key: "login", label: "Password", type: "text" }),
+      /named like a credential/,
+    ],
+    [
+      "a sub-field named like a credential",
+      (m) =>
+        m.settings.fields.push({
+          key: "accounts",
+          label: "Accounts",
+          type: "list",
+          items: {
+            type: "object",
+            fields: [{ key: "secret", label: "Secret", type: "text" }],
+          },
+        }),
+      /named like a credential/,
+    ],
+    [
+      "a required choice from the computer with no default",
+      (m) => (m.settings.fields[0].required = true),
+      /listed by the computer only once the tool is installed/,
+    ],
+    [
+      "a placeholder naming an optional setting with no default",
+      (m) => {
+        m.settings.fields[1].required = false;
+      },
+      /names an optional setting with no default/,
+    ],
+  ];
+  it.each(cases)("%s is refused", (_name, change, want) => {
+    expect(problems(withChange(change)).join("\n")).toMatch(want);
+  });
+
+  it("a required choice from the computer WITH a default, or an optional one, is accepted", () => {
+    expect(
+      problems(
+        withChange((m) => {
+          m.settings.fields[0].required = true;
+          m.settings.fields[0].default = ["Safari"];
+        })
+      )
+    ).toEqual([]);
+  });
+});
+
+describe("resolveSettings reads only the keys it was given", () => {
+  it("a key named like an Object method is not 'given' by the prototype", () => {
+    const decl = settingsDeclarationOf(
+      withChange((m) =>
+        m.settings.fields.push({
+          key: "toString",
+          label: "Shown as",
+          type: "text",
+          default: "plain",
+        })
+      )
+    )!;
+    expect(resolveSettings(decl, { storage: "/x" })).toMatchObject({
+      ok: true,
+      values: { toString: "plain" },
+    });
+  });
+
+  it("fills a list of objects' sub-field defaults, like a top-level field's", () => {
+    const decl = settingsDeclarationOf(
+      withChange((m) =>
+        m.settings.fields.push({
+          key: "rules",
+          label: "Rules",
+          type: "list",
+          items: {
+            type: "object",
+            fields: [
+              { key: "app", label: "App", type: "text", required: true },
+              { key: "keepDays", label: "Keep days", type: "number", default: 7 },
+            ],
+          },
+        })
+      )
+    )!;
+    expect(
+      resolveSettings(decl, { storage: "/x", rules: [{ app: "Safari" }] })
+    ).toMatchObject({
+      ok: true,
+      values: { rules: [{ app: "Safari", keepDays: 7 }] },
+    });
+  });
+});
+
+describe("a stored block that fails the contract is a loud refusal, never 'none'", () => {
+  const broken = withChange((m) => {
+    m.settings.fields[1].key = "storage-folder";
+    m.postInstall.darwin.steps = [];
+    m.loginItem.darwin.restart = "sometimes";
+  });
+  it("settings", () => {
+    expect(() => settingsDeclarationOf(broken)).toThrow(ComputerBlockError);
+    expect(() => resolveSettingsFor(broken, {})).toThrow(/settings block/);
+  });
+  it("post-install", () => {
+    expect(() => postInstallFor(broken, "darwin")).toThrow(/postInstall block/);
+  });
+  it("login item", () => {
+    expect(() => loginItemFor(broken, "darwin")).toThrow(/loginItem block/);
+  });
+  it("absent is still none", () => {
+    const none = withChange((m) => {
+      delete m.settings;
+      delete m.postInstall;
+      delete m.loginItem;
+    });
+    expect(settingsDeclarationOf(none)).toBeNull();
+    expect(postInstallFor(none, "darwin")).toBeNull();
+    expect(loginItemFor(none, "darwin")).toBeNull();
+    expect(rawSettingsVersion(none)).toBeNull();
+    expect(rawSettingsVersion(broken)).toBe(2);
+  });
+});
+
+describe("the login item's name is the capability's, and its args are filled in one pass", () => {
+  it("is live.synap.tool.<capabilityKey>, or nothing when the key cannot name one", () => {
+    expect(loginItemName("screen-recorder")).toBe(
+      "live.synap.tool.screen-recorder"
+    );
+    expect(loginItemName("Screen Recorder")).toBeNull();
+    expect(loginItemName("-x")).toBeNull();
+  });
+
+  it("fills settings and computer placeholders together: a value's braces are never read again", () => {
+    const item = loginItemFor(RECORDER, "darwin")!;
+    const ctx = {
+      placeholders: { home: "/Users/ada", tools: "/Users/ada/.synap/tools" },
+      settings: {
+        declaration: settingsDeclarationOf(RECORDER),
+        values: { storage: "~/Rec", mode: "all" },
+      },
+    };
+    expect(item.args!.map((a) => fillComputerText(a, ctx))).toEqual([
+      "--spool",
+      "/Users/ada/Rec",
+      "--mode",
+      "all",
+    ]);
+    expect(fillComputerText("{setting:storage}/spool", ctx)).toBe(
+      "/Users/ada/Rec/spool"
+    );
+    expect(() => fillComputerText("{nope}", ctx)).toThrow(/no value for \{nope\}/);
+  });
+
+  it("expandHome replaces only the home forms", () => {
+    expect(expandHome("~", "/Users/ada")).toBe("/Users/ada");
+    expect(expandHome("{home}/x", "/Users/ada/")).toBe("/Users/ada/x");
+    expect(expandHome("/Volumes/~x", "/Users/ada")).toBe("/Volumes/~x");
+    expect(expandHome("~ada/x", "/Users/ada")).toBe("~ada/x");
+  });
+});
+
+describe("helpers that must not trip their callers", () => {
+  it("SETTING_PLACEHOLDER is safe for .test (not global); the pattern factory is fresh", () => {
+    expect(SETTING_PLACEHOLDER.global).toBe(false);
+    expect(SETTING_PLACEHOLDER.test("{setting:x}")).toBe(true);
+    expect(SETTING_PLACEHOLDER.test("{setting:x}")).toBe(true);
+    expect(settingPlaceholderPattern()).not.toBe(settingPlaceholderPattern());
+  });
+
+  it("a tool state's since is an ISO date-time", () => {
+    expect(
+      HostToolStateSchema.safeParse({ state: "stopped", since: "yesterday" })
+        .success
+    ).toBe(false);
+    expect(
+      HostToolStateSchema.safeParse({
+        state: "stopped",
+        since: "2026-12-04T10:00:00Z",
+      }).success
+    ).toBe(true);
   });
 });

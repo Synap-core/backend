@@ -49,6 +49,7 @@ import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   installKind,
   CapabilityComputerSpecSchema,
+  ComputerBlockError,
   placementRefusal,
   postInstallFor,
   recipeEffect,
@@ -251,9 +252,12 @@ export interface InstallationView {
   /**
    * The steps the person does once it is installed (`manifest.postInstall`),
    * for this computer's system (observed, else as the computer reported it);
-   * null when it declares none for that system.
+   * null when it declares none for that system (or its block is broken:
+   * `postInstallProblem` then says why, never read as "none").
    */
   postInstall: PostInstall | null;
+  /** The approved snapshot's `postInstall` block does not pass the contract: why. */
+  postInstallProblem: string | null;
   updatedAt: string;
 }
 
@@ -266,6 +270,14 @@ export function toInstallationView(
   computerOs: string | null = null
 ): InstallationView {
   const health = installationHealth(row, now);
+  let postInstall: PostInstall | null = null;
+  let postInstallProblem: string | null = null;
+  try {
+    postInstall = postInstallFor(row.manifest, row.observedOs ?? computerOs);
+  } catch (err) {
+    if (!(err instanceof ComputerBlockError)) throw err;
+    postInstallProblem = err.message;
+  }
   return {
     id: row.id,
     computerId: row.machineUserId,
@@ -284,7 +296,8 @@ export function toInstallationView(
     health: health.health,
     healthDetail: health.detail,
     settings: row.settings ?? {},
-    postInstall: postInstallFor(row.manifest, row.observedOs ?? computerOs),
+    postInstall,
+    postInstallProblem,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
