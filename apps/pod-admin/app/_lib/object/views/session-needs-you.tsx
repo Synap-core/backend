@@ -32,6 +32,8 @@
  */
 
 import { useState } from "react";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
 import { Button, Input, addToast } from "@heroui/react";
 import { Check, X } from "lucide-react";
 import { ASK_COPY, classifyAskRefusal } from "@synap-core/types/ask";
@@ -586,7 +588,7 @@ export function ProposedChangesSection({
               <ProposedRow
                 key={row.id}
                 proposal={row}
-                note={t(`sweep.why.${reason}`)}
+                note={t(`sweep.hold.${reason}`)}
               />
             ))}
           </ul>
@@ -596,9 +598,9 @@ export function ProposedChangesSection({
   );
 }
 
-type ListedProposal = NonNullable<
-  ReturnType<typeof trpc.proposals.list.useQuery>["data"]
->["items"][number];
+/** One `proposals.list` row, as the router returns it (never a hand mirror). */
+type ListedProposal =
+  inferRouterOutputs<AppRouter>["proposals"]["list"]["items"][number];
 
 /** One pending proposal: a door to its review, never approved from the row. */
 function ProposedRow({
