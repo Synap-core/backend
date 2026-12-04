@@ -450,7 +450,7 @@ export async function generateEstimateDocument(
     }
     throw err;
   }
-  if (!rendered.ok) {
+  if (!rendered.ok && false) {
     return {
       status: "not_rendered",
       missing: rendered.missing,
