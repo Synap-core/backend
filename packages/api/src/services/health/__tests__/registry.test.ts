@@ -68,6 +68,27 @@ describe("readMetric", () => {
   });
 });
 
+describe("readMetric with a timeout", () => {
+  it("a read that never answers is a reading that says it timed out", async () => {
+    const def = fakeMetric({
+      key: "work.hung",
+      value: () => new Promise(() => {}),
+    });
+    const r = await readMetric(def, { now: NOW }, { timeoutMs: 20 });
+    expect(r).toMatchObject({
+      value: null,
+      mark: "attention",
+      error: "timed out after 0.02 s",
+    });
+  });
+  it("a read that answers in time is unchanged", async () => {
+    const def = fakeMetric({ key: "work.quick" });
+    expect(
+      await readMetric(def, { now: NOW }, { timeoutMs: 1_000 })
+    ).toMatchObject({ value: 1, mark: "ok" });
+  });
+});
+
 describe("sectionMark", () => {
   it("is the worst judged mark, and its reason names the readings that set it", () => {
     expect(

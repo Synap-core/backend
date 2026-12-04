@@ -35,13 +35,40 @@ export function metricByKey(key: string): MetricDefinition | undefined {
 }
 
 /**
- * Read one metric. A read that throws becomes a reading that says so
- * (`error`, value null, mark attention): one failed metric never hides the
- * others and never reads as healthy.
+ * `work` settled within `timeoutMs`, or a rejection "timed out after N s".
+ * The work itself is not cancelled (a query cannot be, from here): the
+ * caller stops waiting for it, so one hung read never holds a tick or a
+ * diagnose call.
+ */
+export async function withTimeout<T>(
+  work: Promise<T>,
+  timeoutMs: number | undefined
+): Promise<T> {
+  if (timeoutMs === undefined) return work;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`timed out after ${timeoutMs / 1000} s`)),
+      timeoutMs
+    );
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Read one metric. A read that throws, or does not answer within
+ * `opts.timeoutMs`, becomes a reading that says so (`error`, value null,
+ * mark attention): one failed metric never hides the others and never reads
+ * as healthy.
  */
 export async function readMetric(
   def: MetricDefinition,
-  ctx: MetricContext
+  ctx: MetricContext,
+  opts: { timeoutMs?: number } = {}
 ): Promise<MetricReading> {
   const base = {
     key: def.key,
@@ -52,7 +79,7 @@ export async function readMetric(
     at: ctx.now.toISOString(),
   };
   try {
-    const v = await def.read(ctx);
+    const v = await withTimeout(def.read(ctx), opts.timeoutMs);
     return { ...base, ...v };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

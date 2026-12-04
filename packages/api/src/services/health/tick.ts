@@ -9,18 +9,20 @@
  * counts the worker logs. Due:
  *   - `cadence: "live"`: every tick;
  *   - `cadence: "daily"`: when its newest stored reading is older than
- *     `DAILY_DUE_AFTER_HOURS` (or there is none).
+ *     `DAILY_DUE_AFTER_HOURS` (or there is none, or it FAILED: a failed
+ *     reading is retried at the next tick).
  * For each due metric, `prepare` (its bounded background write) runs first;
  * a failed prepare is logged and the read still runs (the read then says
- * what it sees). `readMetric` turns a failed read into a reading that says
- * so (value null, mark attention, `error`), and that reading is STORED: a
- * metric that cannot be read shows as such, never as its last good value.
- * At most `TICK_CONCURRENCY` reads run at once.
+ * what it sees). `readMetric` turns a failed read, or one that has not
+ * answered after `TICK_READ_TIMEOUT_MS`, into a reading that says so (value
+ * null, mark attention, `error`), and that reading is STORED: a metric that
+ * cannot be read shows as such, never as its last good value. The tick
+ * always finishes. At most `TICK_CONCURRENCY` reads run at once.
  */
 
 import { createLogger } from "@synap-core/core";
 import { db as defaultDb } from "@synap/database";
-import { HEALTH_METRICS, readMetric } from "./metrics/registry.js";
+import { HEALTH_METRICS, readMetric, withTimeout } from "./metrics/registry.js";
 import type { MetricDefinition, MetricReading } from "./metrics/types.js";
 import {
   pruneSnapshots,
@@ -36,6 +38,12 @@ type Database = typeof defaultDb;
 export const DAILY_DUE_AFTER_HOURS = 23;
 /** At most this many metric reads at once (each is one bounded query). */
 export const TICK_CONCURRENCY = 4;
+/**
+ * A read (or a prepare) that has not answered after this is given up: its
+ * reading says "timed out after 60 s" and the tick goes on. A default
+ * (INFER): the slowest W1 read is one grouped query.
+ */
+export const TICK_READ_TIMEOUT_MS = 60_000;
 
 export interface HealthTickResult {
   /** Metrics read this tick (the due ones). */
@@ -52,9 +60,15 @@ export interface HealthTickOptions {
   now?: Date;
   metrics?: readonly MetricDefinition[];
   database?: Database;
+  /** Default `TICK_READ_TIMEOUT_MS`. */
+  readTimeoutMs?: number;
 }
 
-/** PURE: is this metric due, given its newest stored reading? */
+/**
+ * PURE: is this metric due, given its newest stored reading? A reading that
+ * FAILED (`error`) makes it due again at the next tick, whatever its cadence:
+ * a daily metric is not left unread for a day by one failed read.
+ */
 export function isDue(
   def: MetricDefinition,
   latest: MetricReading | undefined,
@@ -62,6 +76,7 @@ export function isDue(
 ): boolean {
   if (def.cadence === "live") return true;
   if (!latest) return true;
+  if (latest.error !== undefined) return true;
   const ageMs = now.getTime() - new Date(latest.at).getTime();
   return ageMs >= DAILY_DUE_AFTER_HOURS * 3_600_000;
 }
@@ -88,11 +103,12 @@ async function pooled<T, R>(
 
 async function evaluate(
   def: MetricDefinition,
-  now: Date
+  now: Date,
+  timeoutMs: number
 ): Promise<MetricReading> {
   if (def.prepare) {
     try {
-      await def.prepare({ now });
+      await withTimeout(def.prepare({ now }), timeoutMs);
     } catch (err) {
       logger.warn(
         { err, metric: def.key },
@@ -100,7 +116,7 @@ async function evaluate(
       );
     }
   }
-  return readMetric(def, { now });
+  return readMetric(def, { now }, { timeoutMs });
 }
 
 /**
@@ -115,6 +131,7 @@ export async function runHealthTick(
   const now = opts.now ?? new Date();
   const metrics = opts.metrics ?? HEALTH_METRICS;
   const database = opts.database ?? defaultDb;
+  const timeoutMs = opts.readTimeoutMs ?? TICK_READ_TIMEOUT_MS;
 
   const latest = await readLatestReadings(
     metrics.map((m) => m.key),
@@ -122,7 +139,9 @@ export async function runHealthTick(
     database
   );
   const due = metrics.filter((m) => isDue(m, latest.get(m.key), now));
-  const readings = await pooled(due, TICK_CONCURRENCY, (m) => evaluate(m, now));
+  const readings = await pooled(due, TICK_CONCURRENCY, (m) =>
+    evaluate(m, now, timeoutMs)
+  );
   const written = await writeSnapshots(readings, database);
   const pruned = await pruneSnapshots(now, database);
   const failed = readings.filter((r) => r.error !== undefined).length;

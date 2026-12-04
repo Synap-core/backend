@@ -69,6 +69,63 @@ describe("runHealthTick", () => {
     ]);
   });
 
+  it("a daily metric whose reading FAILED is read again at the next tick", async () => {
+    let fail = true;
+    const daily = fakeMetric({
+      key: "work.daily-flaky",
+      cadence: "daily",
+      value: async () => {
+        if (fail) throw new Error("connection reset");
+        return { value: 3, mark: "ok", reason: "Three." };
+      },
+    });
+    expect(
+      await runHealthTick({ now: NOW, metrics: [daily], database })
+    ).toMatchObject({ evaluated: 1, failed: 1 });
+    fail = false;
+    const next = later(15 * 60_000);
+    expect(
+      await runHealthTick({ now: next, metrics: [daily], database })
+    ).toMatchObject({ evaluated: 1, failed: 0 });
+    // Good now: not due again before 23 h.
+    expect(
+      (
+        await runHealthTick({
+          now: later(30 * 60_000),
+          metrics: [daily],
+          database,
+        })
+      ).evaluated
+    ).toBe(0);
+    expect(daily.reads).toEqual([NOW, next]);
+  });
+
+  it("a read that never answers is stored as timed out, and the tick finishes", async () => {
+    const hung = fakeMetric({
+      key: "reactions.hung",
+      value: () => new Promise(() => {}),
+    });
+    const ok = fakeMetric({ key: "reactions.fine" });
+    const r = await runHealthTick({
+      now: NOW,
+      metrics: [hung, ok],
+      database,
+      readTimeoutMs: 50,
+    });
+    expect(r).toMatchObject({ evaluated: 2, written: 2, failed: 1 });
+    const latest = await readLatestReadings(
+      ["reactions.hung", "reactions.fine"],
+      NOW,
+      database
+    );
+    expect(latest.get("reactions.hung")).toMatchObject({
+      value: null,
+      mark: "attention",
+      error: "timed out after 0.05 s",
+    });
+    expect(latest.get("reactions.fine")).toMatchObject({ value: 1 });
+  });
+
   it("prepare runs before the read; a failed prepare still reads", async () => {
     const order: string[] = [];
     const prepared = fakeMetric({

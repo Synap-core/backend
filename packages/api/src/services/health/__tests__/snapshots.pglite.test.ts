@@ -12,6 +12,7 @@ import type { MetricReading } from "../metrics/types.js";
 import {
   LATEST_LOOKBACK_DAYS,
   SNAPSHOT_RETENTION_DAYS,
+  THIN_AFTER_DAYS,
   pruneSnapshots,
   readLatestReadings,
   readTrends,
@@ -149,7 +150,7 @@ describe("readTrends", () => {
         // 2026-12-03: 23:59 UTC is still the 3rd.
         reading({ at: "2026-12-03T08:00:00.000Z", value: 5 }),
         reading({ at: "2026-12-03T23:59:00.000Z", value: 6, mark: "degraded" }),
-        // A failed read on the 2nd: value null.
+        // An unmeasured reading on the 2nd (no population): value null.
         reading({ at: "2026-12-02T10:00:00.000Z", value: null }),
         // Outside 3 days.
         reading({ at: "2026-11-30T10:00:00.000Z", value: 99 }),
@@ -179,7 +180,69 @@ describe("readTrends", () => {
   });
 });
 
+describe("readTrends ignores failed readings", () => {
+  it("a good reading then a failed one keeps the good value; a day of only failures has no point", async () => {
+    const failed = { value: null, error: "relation does not exist" };
+    await writeSnapshots(
+      [
+        reading({ at: "2026-12-04T08:00:00.000Z", value: 4, mark: "ok" }),
+        reading({ at: "2026-12-04T11:00:00.000Z", ...failed }),
+        reading({ at: "2026-12-03T11:00:00.000Z", ...failed }),
+      ],
+      database
+    );
+    expect(
+      (await readTrends(["work.stuck"], NOW, 3, database)).get("work.stuck")
+    ).toEqual([{ day: "2026-12-04", value: 4, mark: "ok" }]);
+  });
+});
+
 describe("pruneSnapshots", () => {
+  it("keeps every row for 14 days; older, only the last of each metric's UTC day", async () => {
+    const day = (n: number, hour: number) => {
+      const d = new Date(NOW.getTime() - n * D);
+      d.setUTCHours(hour, 0, 0, 0);
+      return d.toISOString();
+    };
+    await writeSnapshots(
+      [
+        // Within 14 days: all kept.
+        reading({ at: day(5, 1), value: 1 }),
+        reading({ at: day(5, 23), value: 2 }),
+        // 20 days ago: three on one UTC day, the 23:00 one stays.
+        reading({ at: day(20, 1), value: 3 }),
+        reading({ at: day(20, 10), value: 4 }),
+        reading({ at: day(20, 23), value: 5 }),
+        // 30 days ago: per metric, not per day.
+        reading({ at: day(30, 2), value: 6 }),
+        reading({ at: day(30, 9), value: 7 }),
+        reading({ key: "work.other", at: day(30, 3), value: 8 }),
+        // Past retention: gone.
+        reading({ at: day(SNAPSHOT_RETENTION_DAYS + 1, 12), value: 9 }),
+      ],
+      database
+    );
+    expect(THIN_AFTER_DAYS).toBe(14);
+    let gone = 0;
+    for (let i = 0; i < 10; i++) {
+      const n = await pruneSnapshots(NOW, database, 1);
+      expect(n).toBeLessThanOrEqual(1);
+      gone += n;
+      if (n === 0) break;
+    }
+    expect(gone).toBe(4);
+    const left = await client.query<{ metric_key: string; value: number }>(
+      `SELECT metric_key, value FROM health_snapshots ORDER BY value`
+    );
+    expect(left.rows.map((r) => `${r.metric_key}:${r.value}`)).toEqual([
+      "work.stuck:1",
+      "work.stuck:2",
+      "work.stuck:5",
+      "work.stuck:7",
+      "work.other:8",
+    ]);
+  });
+
   it("deletes only what is past retention, at most a batch per call", async () => {
     const old = SNAPSHOT_RETENTION_DAYS * D + H;
     await writeSnapshots(

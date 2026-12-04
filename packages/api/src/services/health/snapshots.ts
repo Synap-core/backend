@@ -12,6 +12,10 @@
  * `(metric_key, at DESC)` index (rules/read-performance): the latest read
  * looks back `LATEST_LOOKBACK_DAYS`, a trend `days`. A metric whose newest
  * reading is older than the lookback reads as "no stored reading".
+ *
+ * Retention: every row for `THIN_AFTER_DAYS`; older, only the last row of
+ * each metric's UTC day (what a trend reads); older than
+ * `SNAPSHOT_RETENTION_DAYS`, nothing.
  */
 
 import {
@@ -21,12 +25,12 @@ import {
   drizzleSql,
   gte,
   inArray,
-  lt,
   healthSnapshots,
   type HealthSnapshotRow,
 } from "@synap/database";
 import type {
   HealthSectionKey,
+  MetricCadence,
   MetricReading,
   MetricSampleRef,
   MetricTrendPoint,
@@ -43,6 +47,29 @@ export const LATEST_LOOKBACK_DAYS = 3;
 export const TREND_DAYS = 14;
 /** Snapshots older than this are pruned (a year and a month of trend). */
 export const SNAPSHOT_RETENTION_DAYS = 400;
+/** Older than this, only the last snapshot of each metric's UTC day is kept. */
+export const THIN_AFTER_DAYS = 14;
+/**
+ * How old a stored reading may be and still be served as the metric's value
+ * (defaults, INFER): a live metric is read every 15 min, so 45 min is three
+ * missed ticks; a daily one every 23 h, so 26 h. Older, diagnose reads it
+ * live: a tick that stopped never shows as a fresh number.
+ */
+export const STORED_FRESH_MS: Record<MetricCadence, number> = {
+  live: 45 * 60_000,
+  daily: 26 * 3_600_000,
+};
+
+/** PURE: may this stored reading still be served for a metric of `cadence`? */
+export function isFresh(
+  cadence: MetricCadence,
+  reading: MetricReading,
+  now: Date
+): boolean {
+  return (
+    now.getTime() - new Date(reading.at).getTime() <= STORED_FRESH_MS[cadence]
+  );
+}
 /** At most this many rows deleted per prune call (one tick). */
 export const PRUNE_BATCH = 5_000;
 
@@ -172,7 +199,10 @@ export async function readLatestReadings(
 
 /**
  * Each key's trend: the LAST reading of each UTC day within the last `days`
- * before `now`, oldest day first. A key with no reading has no entry.
+ * before `now`, oldest day first. A FAILED reading (`detail.error`) is not a
+ * point: a day with a good reading then a failed one keeps the good value,
+ * and a day with only failures has no point. A key with no reading has no
+ * entry.
  */
 export async function readTrends(
   keys: readonly string[],
@@ -195,7 +225,8 @@ export async function readTrends(
     .where(
       and(
         inArray(healthSnapshots.metricKey, [...keys]),
-        gte(healthSnapshots.at, since)
+        gte(healthSnapshots.at, since),
+        drizzleSql`${healthSnapshots.detail} ->> 'error' IS NULL`
       )
     )
     .orderBy(healthSnapshots.metricKey, day, desc(healthSnapshots.at));
@@ -208,21 +239,32 @@ export async function readTrends(
 }
 
 /**
- * Delete snapshots older than `SNAPSHOT_RETENTION_DAYS`, at most
- * `PRUNE_BATCH` per call (the tick calls it every 15 min, so a backlog drains
- * over a few ticks without one long delete). Returns how many went.
+ * Thin and expire, at most `batch` rows per call (the tick calls it every
+ * 15 min, so a backlog drains over a few ticks without one long delete):
+ *   - younger than `THIN_AFTER_DAYS`: every row is kept;
+ *   - older: only the last row of each metric's UTC day is kept (the point a
+ *     trend reads);
+ *   - older than `SNAPSHOT_RETENTION_DAYS`: deleted.
+ * Returns how many rows went.
  */
 export async function pruneSnapshots(
   now: Date,
   database: Database = defaultDb,
   batch: number = PRUNE_BATCH
 ): Promise<number> {
+  const thinBefore = new Date(now.getTime() - THIN_AFTER_DAYS * DAY_MS);
   const cutoff = new Date(now.getTime() - SNAPSHOT_RETENTION_DAYS * DAY_MS);
-  const doomed = database
-    .select({ id: healthSnapshots.id })
-    .from(healthSnapshots)
-    .where(lt(healthSnapshots.at, cutoff))
-    .limit(batch);
+  const doomed = drizzleSql`
+    SELECT ranked.id FROM (
+      SELECT id, at, row_number() OVER (
+               PARTITION BY metric_key, (at AT TIME ZONE 'UTC')::date
+               ORDER BY at DESC
+             ) AS rn
+        FROM health_snapshots
+       WHERE at < ${thinBefore.toISOString()}::timestamptz
+    ) ranked
+    WHERE ranked.at < ${cutoff.toISOString()}::timestamptz OR ranked.rn > 1
+    LIMIT ${batch}::int`;
   const gone = await database
     .delete(healthSnapshots)
     .where(inArray(healthSnapshots.id, doomed))

@@ -77,6 +77,7 @@ const ADMIN = "user-admin";
 const MEMBER = "user-member";
 const NOW = new Date("2026-12-04T12:00:00.000Z");
 const H = 3_600_000;
+const MIN = 60_000;
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 
 beforeAll(() => {
@@ -95,7 +96,7 @@ const stored = (over: Partial<MetricReading>): MetricReading => ({
   label: "A",
   unit: "count",
   windowDays: 7,
-  at: ago(H),
+  at: ago(10 * MIN),
   value: 1,
   exact: true,
   mark: "ok",
@@ -121,11 +122,11 @@ describe("diagnoseHealthSection", () => {
     await writeSnapshots(
       [
         stored({ key: "work.a", at: ago(30 * H), value: 4, mark: "ok" }),
-        stored({ key: "work.a", at: ago(H), value: 5, mark: "ok" }),
+        stored({ key: "work.a", at: ago(10 * MIN), value: 5, mark: "ok" }),
         stored({
           key: "work.b",
           label: "B",
-          at: ago(2 * H),
+          at: ago(20 * MIN),
           value: 9,
           mark: "attention",
           reason: "Nine sessions have not moved in a week.",
@@ -147,7 +148,7 @@ describe("diagnoseHealthSection", () => {
       section: "work",
       status: "attention",
       source: "stored",
-      checkedAt: ago(H),
+      checkedAt: ago(10 * MIN),
     });
     expect(d.metrics.map((m) => [m.key, m.value])).toEqual([
       ["work.a", 5],
@@ -185,6 +186,37 @@ describe("diagnoseHealthSection", () => {
     expect(fresh.reads).toEqual([NOW]);
     expect((r as ClassReport).summary).toBe("Work: act now. Nothing closed.");
     expect(await count()).toBe(1);
+  });
+
+  it("a stale stored reading is read live (the tick stopped); a daily one is fresh for 26 h", async () => {
+    const live = fakeMetric({
+      key: "work.live",
+      value: { value: 7, mark: "attention", reason: "Seven now." },
+    });
+    const daily = fakeMetric({ key: "work.daily", cadence: "daily" });
+    await writeSnapshots(
+      [
+        stored({ key: "work.live", at: ago(3 * H), value: 1 }),
+        stored({ key: "work.daily", at: ago(3 * H), value: 2 }),
+      ],
+      db
+    );
+    const r = await diagnoseHealthSection(ADMIN, "work", {
+      metrics: [live, daily],
+      now: NOW,
+    });
+    const d = detailOf(r);
+    expect(d.source).toBe("live");
+    expect(d.metrics.map((m) => [m.key, m.value, m.at])).toEqual([
+      ["work.live", 7, NOW.toISOString()],
+      ["work.daily", 2, ago(3 * H)],
+    ]);
+    expect([live.reads, daily.reads]).toEqual([[NOW], []]);
+    // The trend still shows the stored day; the live read is not stored.
+    expect(d.metrics[0]!.trend).toEqual([
+      { day: "2026-12-04", value: 1, mark: "ok" },
+    ]);
+    expect(await count()).toBe(2);
   });
 
   it("an empty section is worth a look, never all good", async () => {

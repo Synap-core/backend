@@ -8,9 +8,11 @@
  *
  * Readings come from `health_snapshots`, written by the 15-min health tick.
  * A metric with no stored reading yet (a fresh pod, a metric added since the
- * last tick) is read LIVE here through `readMetric`, never stored by this
- * read, and the report says `source: "live"`. Its `prepare` is never called
- * (a read path writes nothing).
+ * last tick), or whose newest one is STALE (older than `STORED_FRESH_MS` of
+ * its cadence: the tick stopped), is read LIVE here through `readMetric`,
+ * never stored by this read, and the report says `source: "live"`. Its
+ * `prepare` is never called (a read path writes nothing). A live read that
+ * has not answered after `LIVE_READ_TIMEOUT_MS` says so.
  *
  * Pod health is pod-wide: only the pod's owner and admins read it (plan Q4,
  * the same floor as type `usage`). A key the grant fences is refused before
@@ -31,6 +33,7 @@ import type {
   MetricReading,
 } from "../health/metrics/types.js";
 import {
+  isFresh,
   readLatestReadings,
   readTrends,
   TREND_DAYS,
@@ -38,6 +41,9 @@ import {
 import type { ClassReport, HealthStatus } from "./types.js";
 
 type Database = typeof defaultDb;
+
+/** A live read on this door gives up after this (a default, INFER). */
+export const LIVE_READ_TIMEOUT_MS = 20_000;
 
 export const HEALTH_FORBIDDEN_MESSAGE =
   "Pod health is pod-wide: only the pod's owner and admins can read it.";
@@ -95,15 +101,22 @@ export async function diagnoseHealthSection(
     readLatestReadings(keys, now, database),
     readTrends(keys, now, TREND_DAYS, database),
   ]);
-  const missing = metrics.filter((m) => !latest.has(m.key));
+  // No stored reading, or a stale one: read it live.
+  const missing = metrics.filter((m) => {
+    const stored = latest.get(m.key);
+    return !stored || !isFresh(m.cadence, stored, now);
+  });
   const live = new Map<string, MetricReading>(
-    (await Promise.all(missing.map((m) => readMetric(m, { now })))).map((r) => [
-      r.key,
-      r,
-    ])
+    (
+      await Promise.all(
+        missing.map((m) =>
+          readMetric(m, { now }, { timeoutMs: LIVE_READ_TIMEOUT_MS })
+        )
+      )
+    ).map((r) => [r.key, r])
   );
 
-  const readings = metrics.map((m) => latest.get(m.key) ?? live.get(m.key)!);
+  const readings = metrics.map((m) => live.get(m.key) ?? latest.get(m.key)!);
   const { status, reason } = sectionMark(readings);
   const checkedAt = readings.reduce<string | null>(
     (newest, r) => (newest === null || r.at > newest ? r.at : newest),
