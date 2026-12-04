@@ -28,6 +28,7 @@ import {
   type BrandKitSourceEntity,
   type BrandResolution,
 } from "@synap-core/types/brand-kit";
+import { isUuid } from "@synap-core/types/property-render";
 
 import { getAgentFocusProjectId } from "../agent-identity-service.js";
 import { readLibraries } from "../libraries/read.js";
@@ -51,9 +52,6 @@ const SONIC_PATH_MAX = 300;
 /** The sonic logo line when the paths would break the cap. */
 export const SONIC_POINTER =
   "Sonic logo: its paths are in the kit's dtcg (sound.sonic-logo)";
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** One line, clipped with "…": every value here reaches a prompt. */
 function oneLine(v: unknown, max: number): string {
@@ -249,10 +247,10 @@ export async function brandCardProject(args: {
   sessionId?: string | null;
   agentUserId?: string | null;
 }): Promise<{ projectId: string; from: BrandCardProjectSource } | null> {
-  if (args.projectId && UUID_RE.test(args.projectId)) {
+  if (args.projectId && isUuid(args.projectId)) {
     return { projectId: args.projectId, from: "orient" };
   }
-  if (args.sessionId && UUID_RE.test(args.sessionId)) {
+  if (args.sessionId && isUuid(args.sessionId)) {
     const [row] = await db
       .select({ projectId: focusSessions.projectId })
       .from(focusSessions)
@@ -267,8 +265,7 @@ export async function brandCardProject(args: {
   }
   if (args.agentUserId) {
     const focus = await getAgentFocusProjectId(args.agentUserId);
-    if (focus && UUID_RE.test(focus))
-      return { projectId: focus, from: "focus" };
+    if (focus && isUuid(focus)) return { projectId: focus, from: "focus" };
   }
   return null;
 }
