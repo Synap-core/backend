@@ -21,7 +21,9 @@
  *     review at `/proposal/<id>`. Never approved from a row: the review page
  *     is where a twin or a removal is shown before anyone decides. The one
  *     exception is the section's "Approve all N" (founder, 3 Dec 2026), which
- *     asks to confirm first.
+ *     asks to confirm first and takes only what the shared sweep rule takes
+ *     (`proposed-sweep.ts`); every other row is listed apart. The same
+ *     section draws a review set an agent handed over (`/review?ids=`).
  *
  * Both are OMITTED when nothing waits; a read that failed says so, with a
  * retry, and is never drawn as "nothing waits". A poll that fails after a
@@ -30,7 +32,6 @@
  */
 
 import { useState } from "react";
-import { PROPOSAL_BATCH_MAX } from "@synap-core/types/proposals";
 import { Button, Input, addToast } from "@heroui/react";
 import { Check, X } from "lucide-react";
 import { ASK_COPY, classifyAskRefusal } from "@synap-core/types/ask";
@@ -47,7 +48,10 @@ import { trpc } from "../../../../lib/trpc";
 import { formatRelative } from "../../../../lib/format";
 import { ExitLink } from "../../../../lib/exit-link";
 import { SectionCard } from "../../../(admin)/components/section-card";
-import { ResourceRowError } from "../../../(admin)/components/resource-row";
+import {
+  ResourceRowEmpty,
+  ResourceRowError,
+} from "../../../(admin)/components/resource-row";
 import {
   AskAnswer,
   refreshAfterAnswer,
@@ -63,6 +67,7 @@ import {
   exitOf,
   liveAskSlot,
   reviewRows,
+  summarizeBatch,
   type ReviewRow,
 } from "../../../(admin)/review/_lib/review-rows";
 import {
@@ -82,6 +87,14 @@ import {
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { RequestRowLines } from "../../request/request-row-lines";
 import { reviewRowView } from "../../../(admin)/review/_lib/review-row-view";
+import { usePodSensitivity } from "../../presence/use-sensitivity";
+import { objectViewsT } from "./copy";
+import {
+  runSweep,
+  sweepPlan,
+  type SweepPlan,
+  type SweepRow,
+} from "./proposed-sweep";
 
 /** The most rows one needs-you read returns (Review's page size). */
 const NEEDS_YOU_LIMIT = 100;
@@ -422,134 +435,242 @@ function OwedRow({ row, sessionId }: { row: ReviewRow; sessionId: string }) {
   );
 }
 
+/**
+ * What the section lists: a session's pending proposals, or a review set an
+ * agent handed over (`/review?ids=`, at most `REVIEW_SET_MAX_IDS`). The set
+ * only narrows the read: `proposals.list` still applies every visibility
+ * floor, so an id the reader may not see is simply not listed.
+ */
+type ProposedScope =
+  | { sessionId: string; proposalIds?: undefined }
+  | { proposalIds: readonly string[]; sessionId?: undefined };
+
+type FailedItem = { title: string; error: string };
+
 export function ProposedChangesSection({
-  sessionId,
   drawnAbove,
-}: {
-  sessionId: string;
+  ...scope
+}: ProposedScope & {
   /**
    * Proposals the page already draws as their own card (a stage gate in
    * "Where it stands", decided there): listed once, never twice.
    */
   drawnAbove?: ReadonlySet<string> | "pending";
 }) {
+  const set = scope.proposalIds;
   const list = trpc.proposals.list.useQuery(
-    { sessionId, status: "pending", limit: PROPOSALS_LIMIT },
+    set
+      ? { proposalIds: [...set], status: "pending", limit: PROPOSALS_LIMIT }
+      : {
+          sessionId: scope.sessionId,
+          status: "pending",
+          limit: PROPOSALS_LIMIT,
+        },
     { staleTime: 15_000, retry: false }
   );
+  const sensitivity = usePodSensitivity();
   const utils = trpc.useUtils();
   const [all, setAll] = useState(false);
+  const [failures, setFailures] = useState<FailedItem[]>([]);
   useReauthOnUnauthorized(list.error);
+  const t = objectViewsT();
+  const title = set ? t("set.heading") : "Proposed changes";
 
   // Waits for the work read too, so a gate it draws never flashes here first.
   if (list.isLoading || drawnAbove === "pending") return null;
   const failure = list.error ? (
     <ResourceRowError
-      message="The changes this session proposed couldn’t be read."
+      message={
+        set
+          ? t("set.failedRead")
+          : "The changes this session proposed couldn’t be read."
+      }
       onRetry={() => void list.refetch()}
     />
   ) : null;
   const items = (list.data?.items ?? []).filter((p) => !drawnAbove?.has(p.id));
+  // Named in the set but not listed: decided since, or not the reader's to see.
+  const gone = set && list.data ? set.length - items.length : 0;
+  const goneLine =
+    gone > 0 ? (
+      <p className="text-[12.5px] text-foreground/65">
+        {t("sweep.gone", { n: gone })}
+      </p>
+    ) : null;
   if (items.length === 0) {
-    return failure ? (
-      <SectionCard variant="flat" title="Proposed changes">
-        {failure}
+    if (failure)
+      return (
+        <SectionCard variant="flat" title={title}>
+          {failure}
+        </SectionCard>
+      );
+    // A set whose every request was settled: the good outcome, said.
+    return set && list.data ? (
+      <SectionCard variant="flat" title={title}>
+        <ResourceRowEmpty message={t("set.clear")} />
+        {goneLine}
       </SectionCard>
     ) : null;
   }
   const more = list.data?.pagination.hasMore ? "+" : "";
-  const shown = all ? items : items.slice(0, PROPOSALS_SHOWN);
+  const plan = sweepPlan(items, sensitivity);
+  const apart = new Set(plan.apart.map((a) => a.row.id));
+  const sweepable = items.filter((p) => !apart.has(p.id));
+  const shown = all ? sweepable : sweepable.slice(0, PROPOSALS_SHOWN);
+  const headingOf = new Map(
+    items.map((p) => [
+      p.id,
+      proposalHeading(p, p.request?.data ?? p.data).heading,
+    ])
+  );
 
   return (
     <SectionCard
       variant="flat"
-      title="Proposed changes"
+      title={title}
       hint={`${items.length}${more} waiting for review`}
       actions={
-        <ApproveAllButton
-          ids={items.map((p) => p.id)}
-          onDone={() => {
-            void list.refetch();
-            void utils.proposals.invalidate();
-            void utils.signals.invalidate();
-          }}
-        />
+        plan.sweep.length > 0 && (
+          <ApproveAllButton
+            plan={plan}
+            titleOf={(id) => headingOf.get(id) ?? id}
+            onDone={(failed) => {
+              setFailures(failed);
+              void list.refetch();
+              void utils.proposals.invalidate();
+              void utils.signals.invalidate();
+            }}
+          />
+        )
       }
     >
       {failure}
-      <ul className="flex flex-col">
-        {shown.map((p) => {
-          const payload = p.request?.data ?? p.data;
-          const { heading } = proposalHeading(p, payload);
-          const kind = proposalSubjectKind(p, payload);
-          const Icon = kindIcon(kind);
-          const href = objectPage("proposal", p.id);
-          // `pending` reads both waiting and approved-but-failed-to-apply.
-          const failed = p.status !== "pending";
-          return (
-            <li
-              key={p.id}
-              className="flex items-start gap-3 border-b border-foreground/[0.05] py-2 last:border-b-0"
-            >
-              <Icon
-                aria-hidden
-                className="mt-0.5 h-4 w-4 shrink-0 text-foreground/55"
-              />
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                {href ? (
-                  <Link
-                    href={href}
-                    className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    {heading}
-                  </Link>
-                ) : (
-                  <span className="break-words text-[13px] text-foreground/85">
-                    {heading}
-                  </span>
-                )}
-                <span className="text-[12px] text-foreground/65">
-                  {[
-                    kindLabel(kind),
-                    proposalRequester(p),
-                    formatRelative(p.createdAt, { empty: "" }),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </div>
-              {failed && (
-                <span className="shrink-0 text-[12px] text-warning">
-                  {resolveStatusLabel(p.status)}
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {!all && items.length > PROPOSALS_SHOWN && (
+      {goneLine}
+      {failures.length > 0 && (
+        <div role="alert" className="flex flex-col gap-1">
+          <span className="text-[12.5px] font-medium text-foreground">
+            {t("sweep.failed")}
+          </span>
+          <ul className="flex flex-col gap-0.5">
+            {failures.map((f, i) => (
+              <li key={i} className="text-[12px] text-status-down">
+                {f.title}: {f.error}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {sweepable.length > 0 && (
+        <ul className="flex flex-col">
+          {shown.map((p) => (
+            <ProposedRow key={p.id} proposal={p} />
+          ))}
+        </ul>
+      )}
+      {!all && sweepable.length > PROPOSALS_SHOWN && (
         <button type="button" onClick={() => setAll(true)} className={DOOR}>
-          Show all {items.length}
+          Show all {sweepable.length}
           {more}
         </button>
+      )}
+      {plan.apart.length > 0 && (
+        <SectionCard
+          variant="flat"
+          className="mt-2"
+          title={t("sweep.apart")}
+          count={plan.apart.length}
+          hint={t("sweep.apartHint")}
+        >
+          <ul className="flex flex-col">
+            {plan.apart.map(({ row, reason }) => (
+              <ProposedRow
+                key={row.id}
+                proposal={row}
+                note={t(`sweep.why.${reason}`)}
+              />
+            ))}
+          </ul>
+        </SectionCard>
       )}
     </SectionCard>
   );
 }
 
+type ListedProposal = NonNullable<
+  ReturnType<typeof trpc.proposals.list.useQuery>["data"]
+>["items"][number];
+
+/** One pending proposal: a door to its review, never approved from the row. */
+function ProposedRow({
+  proposal: p,
+  note,
+}: {
+  proposal: ListedProposal;
+  /** Why it is not in Approve all. */
+  note?: string;
+}) {
+  const payload = p.request?.data ?? p.data;
+  const { heading } = proposalHeading(p, payload);
+  const kind = proposalSubjectKind(p, payload);
+  const Icon = kindIcon(kind);
+  const href = objectPage("proposal", p.id);
+  // `pending` reads both waiting and approved-but-failed-to-apply.
+  const failed = p.status !== "pending";
+  return (
+    <li className="flex items-start gap-3 border-b border-foreground/[0.05] py-2 last:border-b-0">
+      <Icon
+        aria-hidden
+        className="mt-0.5 h-4 w-4 shrink-0 text-foreground/55"
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {href ? (
+          <Link
+            href={href}
+            className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {heading}
+          </Link>
+        ) : (
+          <span className="break-words text-[13px] text-foreground/85">
+            {heading}
+          </span>
+        )}
+        <span className="text-[12px] text-foreground/65">
+          {[
+            kindLabel(kind),
+            proposalRequester(p),
+            formatRelative(p.createdAt, { empty: "" }),
+            note,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      </div>
+      {failed && (
+        <span className="shrink-0 text-[12px] text-warning">
+          {resolveStatusLabel(p.status)}
+        </span>
+      )}
+    </li>
+  );
+}
+
 /**
- * Approve every change listed in one go, through the SAME door Review's batch
- * approve uses (`useBatchApproveProposals`: proof of presence per sensitive
- * item, items the pod refuses fail alone). A mass decision with no Undo, so
- * the first press only asks "Approve N?"; the second sends it. The receipt
- * counts what the pod answered, never the click.
+ * Approve, in one press, what the shared sweep rule takes (`sweepPlan`):
+ * structure first, each bound to the revision shown, through the SAME door
+ * Review's batch approve uses (`useBatchApproveProposals`), never
+ * `approveSession`. A mass decision with no Undo, so the first press only
+ * asks "Approve N?"; the second sends it. Each refused item is named; the
+ * receipt counts what the pod answered, never the click.
  */
 function ApproveAllButton({
-  ids,
+  plan,
+  titleOf,
   onDone,
 }: {
-  ids: readonly string[];
-  onDone: () => void;
+  plan: SweepPlan<SweepRow>;
+  titleOf: (id: string) => string;
+  onDone: (failures: FailedItem[]) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const batch = useBatchApproveProposals({
@@ -558,29 +679,24 @@ function ApproveAllButton({
       showReceipt(batchFailureReceipt("approve", err));
     },
   });
+  const n = plan.sweep.length;
 
   async function approveAll() {
-    let approved = 0;
-    let failed = 0;
-    // The pod takes at most PROPOSAL_BATCH_MAX per call.
-    for (let i = 0; i < ids.length; i += PROPOSAL_BATCH_MAX) {
-      const chunk = ids.slice(i, i + PROPOSAL_BATCH_MAX);
-      try {
-        const res = await batch.mutateAsync({ proposalIds: chunk });
-        const ok = new Set(
-          res.results.filter((r) => r.success).map((r) => r.proposalId)
-        );
-        approved += chunk.filter((id) => ok.has(id)).length;
-        failed += chunk.filter((id) => !ok.has(id)).length;
-      } catch {
-        failed += chunk.length; // `onError` said why.
-      }
-    }
+    const results = await runSweep(plan, (input) => batch.mutateAsync(input));
+    const outcome = summarizeBatch(
+      plan.sweep.map((r) => ({ title: titleOf(r.id), batchIds: [r.id] })),
+      results
+    );
     setConfirming(false);
-    if (approved > 0 || failed === 0) {
-      showReceipt(batchApproveReceipt({ approved, failed }));
+    if (outcome.approved > 0 || outcome.failures.length === 0) {
+      showReceipt(
+        batchApproveReceipt({
+          approved: outcome.approved,
+          failed: outcome.failures.length,
+        })
+      );
     }
-    onDone();
+    onDone(outcome.failures);
   }
 
   if (!confirming) {
@@ -593,7 +709,7 @@ function ApproveAllButton({
         isDisabled={batch.isPending}
         onPress={() => setConfirming(true)}
       >
-        Approve all {ids.length}
+        Approve all {n}
       </Button>
     );
   }
@@ -606,7 +722,7 @@ function ApproveAllButton({
         isLoading={batch.isPending}
         onPress={() => void approveAll()}
       >
-        Approve {ids.length} changes
+        Approve {n} changes
       </Button>
       <Button
         size="sm"

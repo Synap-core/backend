@@ -20,6 +20,7 @@ import {
   reviewRows,
   reviewRowMembers,
   reviewSessionOf,
+  reviewSetOf,
   rowsInView,
   rejectedRows,
   summarizeBatch,
@@ -879,5 +880,28 @@ describe("Review by package (founder B-1)", () => {
       ])
     );
     expect(bookkeepingSuggestion(notMine)).toBeNull();
+  });
+});
+
+describe("reviewSetOf — the set a review link names (`?ids=`)", () => {
+  const id = (n: number) =>
+    `7a000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
+
+  it("keeps the uuids once each, and counts what it left out", () => {
+    expect(
+      reviewSetOf(`${id(1)},${id(2)},not-an-id,${id(1)},${id(3)}`)
+    ).toEqual({ ids: [id(1), id(2), id(3)], ignored: 1 });
+  });
+
+  it("reads at most the set's bound; the rest is counted, never dropped silently", () => {
+    const raw = Array.from({ length: 102 }, (_, i) => id(i + 1)).join(",");
+    const set = reviewSetOf(raw);
+    expect(set?.ids).toHaveLength(100);
+    expect(set?.ignored).toBe(2);
+  });
+
+  it("no ids param is no set; an empty one is a set naming nothing", () => {
+    expect(reviewSetOf(null)).toBeNull();
+    expect(reviewSetOf("")).toEqual({ ids: [], ignored: 0 });
   });
 });

@@ -57,6 +57,8 @@ export * from "./requester.js";
 export * from "./landed.js";
 // The order a whole session's proposals are approved in (`approveSession`).
 export * from "./session-approval.js";
+// Which proposals one "Approve all" press may sweep in (`bulkEligibility`).
+export * from "./bulk-eligibility.js";
 export type {
   ProposalToolRun,
   ProposalToolRunParameter,
