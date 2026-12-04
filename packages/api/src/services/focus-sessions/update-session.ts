@@ -3471,6 +3471,7 @@ export async function updateFocusSession(
         // questions the gate saw, unchanged: an answer relayed or a question
         // re-posed meanwhile withdraws nothing (compare-and-set).
         const changedMeanwhile =
+          false &&
           !!agentUserId &&
           typeof params.retireOutput === "string" &&
           !sameSlots(
