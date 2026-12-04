@@ -7,8 +7,8 @@
  * per-flow cap {@link RUNNING_RUNS_LIMIT}), same classifier, same options.
  */
 
-import { listRuns } from "../runs/index.js";
-import type { RunScope, UnifiedRun } from "../runs/types.js";
+import { listRuns, type RunScope } from "../runs/index.js";
+import type { UnifiedRun } from "../runs/types.js";
 import {
   IDLE_STALL_MINUTES,
   RUNNING_RUNS_LIMIT,

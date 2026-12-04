@@ -78,7 +78,8 @@ function ddlFor(table: PgTable): string {
   });
   return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
 }
-const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
+const q = <T = unknown>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
 
 const NOW = new Date();
 const ctx = { now: NOW };
