@@ -84,7 +84,7 @@ const isAbsent = (v: unknown): boolean =>
  */
 function markerPairs(text: string): { open: number; close: number } {
   const read = text.replace(
-    /\\([!-/:-@[-`{-~])|&(?:#0*(?:91|93)|#x0*5[bd]|lbrack|lsqb|rbrack|rsqb);/gi,
+    /\\([!-/:-@[-`{-~])|&(?:#0*91|#x0*5b|lbrack|lsqb);/gi,
     (m, escaped: string | undefined) =>
       escaped ?? (/^&(?:#0*91|#x0*5b|lbrack|lsqb);$/i.test(m) ? "[" : "]")
   );
