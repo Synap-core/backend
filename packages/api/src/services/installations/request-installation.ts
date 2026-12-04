@@ -857,11 +857,10 @@ export async function requestInstallation(
       extra =
         settingsClause(
           decl,
-          settings,
+          resolved.values,
           live ? (live.settings ?? {}) : null,
           manifest
-        ) +
-        loginItemClause(manifest, live?.manifest ?? null, computer.os, key);
+        ) + loginItemClause(manifest, live?.manifest ?? null, computer.os, key);
     } catch (err) {
       if (!(err instanceof ComputerBlockError)) throw err;
       // A stored block that no longer passes the contract is a refusal,

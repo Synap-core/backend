@@ -636,9 +636,7 @@ export function loginItemFor(
   if (!parsed.success)
     throw new ComputerBlockError("loginItem", issueLines(parsed.error));
   if (!os) return null;
-  return (
-    (parsed.data as Record<string, OsLoginItem | undefined>)[os] ?? null
-  );
+  return (parsed.data as Record<string, OsLoginItem | undefined>)[os] ?? null;
 }
 
 /** What filling a computer path or argv needs: the computer's placeholders and the settings. */

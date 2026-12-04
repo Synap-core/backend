@@ -504,8 +504,12 @@ describe("a setting's value never carries a newline, never reads as an option", 
   });
 
   it("a choice from the computer is a string of at most 200 characters", () => {
-    expect(resolveSettings(decl, { storage: "/x", apps: ["a".repeat(200)] }).ok).toBe(true);
-    expect(resolveSettings(decl, { storage: "/x", apps: ["a".repeat(201)] }).ok).toBe(false);
+    expect(
+      resolveSettings(decl, { storage: "/x", apps: ["a".repeat(200)] }).ok
+    ).toBe(true);
+    expect(
+      resolveSettings(decl, { storage: "/x", apps: ["a".repeat(201)] }).ok
+    ).toBe(false);
   });
 
   it('a value a placeholder names may not start with "-"; one no placeholder names may', () => {
@@ -555,11 +559,22 @@ describe("a setting's value never carries a newline, never reads as an option", 
     )!;
     expect(resolveSettings(req, { storage: "/x", label: "" }).ok).toBe(false);
     expect(resolveSettings(req, { storage: "/x", label: "  " }).ok).toBe(false);
-    expect(resolveSettings(req, { storage: "/x", label: "Desk" }).ok).toBe(true);
+    expect(resolveSettings(req, { storage: "/x", label: "Desk" }).ok).toBe(
+      true
+    );
   });
 
   it("a folder too broad for a read-write grant is refused", () => {
-    for (const storage of ["/", "~", "~/", "{home}", "/Users", "/Users/", "/home", "C:\\"])
+    for (const storage of [
+      "/",
+      "~",
+      "~/",
+      "{home}",
+      "/Users",
+      "/Users/",
+      "/home",
+      "C:\\",
+    ])
       expect(resolveSettings(decl, { storage }).ok, storage).toBe(false);
     for (const storage of ["/Users/ada/Rec", "~/Rec", "/home/ada/rec"])
       expect(resolveSettings(decl, { storage }).ok, storage).toBe(true);
@@ -571,13 +586,21 @@ describe("a setting is never a secret, and a placeholder always has a value", ()
     [
       "a key named like a credential",
       (m) =>
-        m.settings.fields.push({ key: "apiToken", label: "Token", type: "text" }),
+        m.settings.fields.push({
+          key: "apiToken",
+          label: "Token",
+          type: "text",
+        }),
       /named like a credential/,
     ],
     [
       "a label named like a credential",
       (m) =>
-        m.settings.fields.push({ key: "login", label: "Password", type: "text" }),
+        m.settings.fields.push({
+          key: "login",
+          label: "Password",
+          type: "text",
+        }),
       /named like a credential/,
     ],
     [
@@ -652,7 +675,12 @@ describe("resolveSettings reads only the keys it was given", () => {
             type: "object",
             fields: [
               { key: "app", label: "App", type: "text", required: true },
-              { key: "keepDays", label: "Keep days", type: "number", default: 7 },
+              {
+                key: "keepDays",
+                label: "Keep days",
+                type: "number",
+                default: 7,
+              },
             ],
           },
         })
@@ -724,7 +752,9 @@ describe("the login item's name is the capability's, and its args are filled in 
     expect(fillComputerText("{setting:storage}/spool", ctx)).toBe(
       "/Users/ada/Rec/spool"
     );
-    expect(() => fillComputerText("{nope}", ctx)).toThrow(/no value for \{nope\}/);
+    expect(() => fillComputerText("{nope}", ctx)).toThrow(
+      /no value for \{nope\}/
+    );
   });
 
   it("expandHome replaces only the home forms", () => {

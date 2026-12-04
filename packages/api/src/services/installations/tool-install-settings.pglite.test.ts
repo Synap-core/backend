@@ -706,9 +706,7 @@ describe("the tool's own state reaches the installation's health, and does not o
     const leased = await post("/host-jobs/lease", {});
     const { job } = (await leased.json()) as { job: LeasedHostJob };
     expect(job.kind).toBe("verify");
-    expect(job.installation.settings).toEqual(
-      (await installation())!.settings
-    );
+    expect(job.installation.settings).toEqual((await installation())!.settings);
     expect(job.installation.settingsVersion).toBe(2);
 
     const stopped = await post(`/host-jobs/${job.id}/report`, {

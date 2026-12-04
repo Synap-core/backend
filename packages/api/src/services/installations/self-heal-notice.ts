@@ -72,8 +72,7 @@ async function noteUnaskable(
   ask: InstallationAsk,
   sentence: (error: string) => string
 ): Promise<boolean> {
-  if (ask.status !== "refused" || !PERSON_MUST_KNOW.has(ask.code))
-    return false;
+  if (ask.status !== "refused" || !PERSON_MUST_KNOW.has(ask.code)) return false;
   await db
     .update(installations)
     .set({ statusDetail: sentence(ask.error), updatedAt: new Date() })
