@@ -13,7 +13,6 @@ import {
   relations,
   ProfileResolutionService,
   mergeEntities,
-  PropertyIndexService,
   type MergeMaterializedStamp,
   type PropertyDecisionMap,
   type LinkEndpointType,
@@ -1123,28 +1122,8 @@ export function registerEntityExecutors(): void {
         });
       }
 
-      // Winner properties may have grown (fill-null) — reindex hot props
-      // (email etc.) so identity/filter paths stay correct.
-      if (winnerRow.profileId) {
-        try {
-          const indexService = new PropertyIndexService(db);
-          const winnerAfter = await db.query.entities.findFirst({
-            where: eq(entities.id, result.winnerId),
-            columns: { properties: true, profileId: true, workspaceId: true },
-          });
-          if (winnerAfter?.profileId) {
-            await indexService.reindexEntity(
-              result.winnerId,
-              (winnerAfter.properties as Record<string, unknown>) ?? {},
-              winnerAfter.profileId,
-              winnerAfter.workspaceId
-            );
-          }
-        } catch (err) {
-          // Best-effort — merge already committed; search side-effects still run.
-          void err;
-        }
-      }
+      // The winner's grown properties reach the property index by
+      // themselves: the database keeps it on every entity write (0479).
 
       // Invertibility stamp for full unmerge (mirrors MergeMaterializedStamp).
       const m = result.materialized;

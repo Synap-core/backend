@@ -1025,6 +1025,10 @@ export function toolDefinitions() {
             statusCategory: z
               .array(z.enum(["open", "active", "paused", "done", "lost"]))
               .optional(),
+            timeZone: z
+              .string()
+              .optional()
+              .describe("IANA zone for all-day dates; default UTC."),
           })
           .optional()
           .describe(

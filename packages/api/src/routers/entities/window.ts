@@ -11,7 +11,12 @@
  */
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { LIFECYCLE_CATEGORIES } from "@synap/database";
+import { LIFECYCLE_CATEGORIES, getRequestGrant } from "@synap/database";
+import {
+  entityListOutsideGrant,
+  entityListOutsideMessage,
+  isFencedGrant,
+} from "../../access/grant-door-fence.js";
 import { podProcedure } from "../../trpc.js";
 import { validateWorkspaceAccess } from "../../utils/workspace-membership.js";
 import {
@@ -34,6 +39,11 @@ export const entityWindowInput = z.object({
     .array(z.enum(LIFECYCLE_CATEGORIES as unknown as [string, ...string[]]))
     .max(5)
     .optional(),
+  /**
+   * The IANA zone an all-day date ("2026-12-12", no time) is read in: it is
+   * in the window when that day, in this zone, overlaps it. Default UTC.
+   */
+  timeZone: z.string().min(1).max(64).optional(),
   limit: z.number().int().min(1).max(TIME_WINDOW_MAX_LIMIT).optional(),
   detail: z.enum(["lean", "full"]).optional(),
 });
@@ -53,6 +63,21 @@ export const windowProcs = {
           });
         }
       }
+      // A key whose grant reads no record there is refused, as the list door
+      // refuses it (`entityListOutsideGrant`): an empty window would read as
+      // "nothing is dated" where the truth is "not allowed".
+      const grant = getRequestGrant();
+      if (isFencedGrant(grant)) {
+        const refusal = entityListOutsideGrant(grant!, {
+          workspaceId: input.workspaceId ?? null,
+        });
+        if (refusal) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: entityListOutsideMessage(refusal),
+          });
+        }
+      }
       try {
         return await readTimeWindow({
           userId: ctx.userId,
@@ -67,6 +92,7 @@ export const windowProcs = {
                 >[0]["statusCategories"],
               }
             : {}),
+          ...(input.timeZone ? { timeZone: input.timeZone } : {}),
           ...(input.limit ? { limit: input.limit } : {}),
           ...(input.detail ? { detail: input.detail } : {}),
         });

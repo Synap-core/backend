@@ -2295,6 +2295,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "temporal_role",
     addedBy: "0477_temporal_role.sql",
   },
+  // The day of an all-day date (0479): the index trigger writes it on every
+  // entity write; absence fails every entity write.
+  {
+    table: "entity_property_index",
+    column: "value_day",
+    addedBy: "0479_property_index_by_database.sql",
+  },
   // The transition outbox (0324, D8). Absence means every status move fails:
   // `applyStatusMove` inserts its owed event here inside the CAS transaction.
   {
@@ -3435,6 +3442,23 @@ export async function validateSchemaCoherence(): Promise<void> {
       "SCHEMA COHERENCE CHECK FAILED — firewall trigger " +
         "'trg_channels_branch_purpose_immutable' is missing (migration 0169). " +
         "The client-comms immutability floor is down; the pod refuses to start."
+    );
+  }
+
+  // Index floor (0479): the database keeps entity_property_index. Without
+  // these triggers every write leaves the index stale and no error says so
+  // (dates in the time window and in indexed view filters stop moving).
+  const indexTriggers = await sql<Array<{ tgname: string }>>`
+    SELECT tgname FROM pg_trigger
+     WHERE tgname IN (${"entities_property_index_insert"}, ${"entities_property_index_update"})
+       AND NOT tgisinternal
+  `;
+  if (indexTriggers.length < 2) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the property index triggers " +
+        "'entities_property_index_insert' / 'entities_property_index_update' " +
+        "are missing (migration 0479_property_index_by_database.sql). Every " +
+        "entity write would leave entity_property_index stale; the pod refuses to start."
     );
   }
 
