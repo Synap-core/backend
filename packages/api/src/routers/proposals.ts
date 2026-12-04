@@ -449,6 +449,30 @@ function pageOnlyFailureFields(error: unknown): {
   return isPresenceCode(code) ? { reasonCode: code } : {};
 }
 
+/** One item of `batchReject`, settled alone (additive beside `rejectedIds`). */
+type RejectManyItem = {
+  proposalId: string;
+  success: boolean;
+  outcome: "rejected" | "skipped" | "failed";
+  error?: string;
+  errorCode?: TRPCError["code"];
+};
+
+function notFoundError(): TRPCError {
+  return new TRPCError({ code: "NOT_FOUND", message: "Not found" });
+}
+
+function rejectItemFailure(proposalId: string, error: unknown): RejectManyItem {
+  return {
+    proposalId,
+    success: false,
+    outcome: "failed",
+    error: error instanceof Error ? error.message : "Could not reject",
+    errorCode:
+      error instanceof TRPCError ? error.code : "INTERNAL_SERVER_ERROR",
+  };
+}
+
 /** Rows a `package` filter on `list` scans (the `groups` default scan). */
 const PACKAGE_SCAN_LIMIT = 1000;
 
@@ -2848,13 +2872,15 @@ export const proposalsRouter = router({
       });
       // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
       if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // An id that matches nothing is a refusal, never `{ success: true }`.
+      if (!proposal) throw notFoundError();
 
       // Authority — SAME ladder `approve`/`revert` enforce. Without this a
       // rejection was gated only by `requireUserId` (any member could reject
       // any proposal by id). Pod-wide (no workspace) proposals are gated TOO,
       // by approve's own owner / agent-owner / pod-admin predicate — they used
       // to short-circuit to an unconditional allow.
-      if (proposal) {
+      {
         await assertCanReviewProposal({
           proposal: {
             workspaceId: proposal.workspaceId,
@@ -4404,6 +4430,7 @@ export const proposalsRouter = router({
       /** Proposals this call actually moved to REJECTED — see the batched
        *  `markProposalNotificationsActioned` after the loop. */
       const actionedIds: string[] = [];
+      const results: RejectManyItem[] = [];
 
       for (const proposalId of input.proposalIds) {
         // Authority — SAME ladder `approve`/`revert`/`reject` enforce, per
@@ -4440,24 +4467,35 @@ export const proposalsRouter = router({
             projectId: true,
           },
         });
-        // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-        if (target) assertNotForeignLibraryProposal(target, userId);
-        if (!target) continue;
-        await assertCanReviewProposal({
-          proposal: {
-            workspaceId: target.workspaceId,
-            projectId: target.projectId,
-            data: target.data,
-            agentUserId: target.agentUserId,
-            targetType: target.targetType,
-            targetId: target.targetId,
-            sessionId: target.sessionId,
-            proposalType: target.proposalType,
-          },
-          userId,
-          action: "reject",
-          roster: rosterReadFor(ctx),
-        });
+        // Each item settles alone: a refusal (missing, foreign Library,
+        // authority) is that item's result, never the whole call's, so the
+        // rows after it are still rejected.
+        if (!target) {
+          results.push(rejectItemFailure(proposalId, notFoundError()));
+          continue;
+        }
+        try {
+          // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
+          assertNotForeignLibraryProposal(target, userId);
+          await assertCanReviewProposal({
+            proposal: {
+              workspaceId: target.workspaceId,
+              projectId: target.projectId,
+              data: target.data,
+              agentUserId: target.agentUserId,
+              targetType: target.targetType,
+              targetId: target.targetId,
+              sessionId: target.sessionId,
+              proposalType: target.proposalType,
+            },
+            userId,
+            action: "reject",
+            roster: rosterReadFor(ctx),
+          });
+        } catch (error) {
+          results.push(rejectItemFailure(proposalId, error));
+          continue;
+        }
 
         const [updated] = await transitionProposal(db, {
           to: ProposalStatus.REJECTED,
@@ -4488,6 +4526,7 @@ export const proposalsRouter = router({
           // cleared the bell for rows this call did NOT reject (already
           // decided, so someone else's decision was silently un-badged).
           actionedIds.push(proposalId);
+          results.push({ proposalId, success: true, outcome: "rejected" });
 
           // Parity with the single `reject` door — a staged source blob a
           // refused proposal was holding is discarded here too. Guarded by the
@@ -4559,6 +4598,15 @@ export const proposalsRouter = router({
             decision: "rejected",
             note: input.reason,
           });
+        } else {
+          // Decided meanwhile (or no longer pending): not rejected by this call.
+          results.push({
+            proposalId,
+            success: false,
+            outcome: "skipped",
+            errorCode: "PRECONDITION_FAILED",
+            error: "Not pending, so it was not rejected.",
+          });
         }
       }
 
@@ -4575,6 +4623,8 @@ export const proposalsRouter = router({
         success: true,
         rejected: actionedIds.length,
         rejectedIds: actionedIds,
+        /** Per item, in the order sent: why each row not rejected was not. */
+        results,
       };
     }),
 
