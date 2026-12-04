@@ -115,6 +115,58 @@ describe("queryTerms", () => {
   });
 });
 
+describe("queryTerms — English and French glue words carry no score (finding 2ad12d95)", () => {
+  const SENTENCE =
+    "Rédige-moi un post LinkedIn sur la souveraineté des données";
+  it("drops 'un', 'sur', 'la', 'des' and keeps the content words", () => {
+    const terms = queryTerms(SENTENCE);
+    for (const glue of ["un", "sur", "la", "des"])
+      expect(terms, glue).not.toContain(glue);
+    expect(terms).toEqual(
+      expect.arrayContaining(["post", "linkedin", "souveraineté", "données"])
+    );
+  });
+  it("a candidate that only holds glue words scores 0 for that sentence; one holding a content word scores", () => {
+    const glueOnly: MatchableText = {
+      primary: "des la un sur",
+      tertiary: "la gestion des clients sur un tableau",
+    };
+    expect(scoreTextMatch(SENTENCE, glueOnly)).toBe(0);
+    expect(
+      scoreTextMatch(SENTENCE, {
+        primary: "linkedin posts",
+        tertiary: "la gestion des posts",
+      })
+    ).toBeGreaterThan(0);
+  });
+  it("ranks by the content word, not by how many glue words a candidate repeats", () => {
+    const ranked = rankByTerms(
+      SENTENCE,
+      [
+        { name: "des la un sur", description: "la des un sur la des" },
+        { name: "linkedin", description: "" },
+      ] satisfies Cap[],
+      fields
+    );
+    expect(ranked.map((r) => r.item.name)).toEqual(["linkedin"]);
+  });
+  it("a content word still scores, with its own stem", () => {
+    expect(
+      scoreTextMatch("créer un projet", { primary: "créer", tertiary: "" })
+    ).toBeGreaterThan(0);
+  });
+  it("a query of ONLY glue words still searches them (never empty, never everything)", () => {
+    expect(queryTerms("sur la des")).toEqual(["sur", "la", "des"]);
+    expect(queryTerms("le la")).toEqual(["le", "la"]);
+    expect(
+      scoreTextMatch("sur la", { primary: "unrelated", tertiary: "" })
+    ).toBe(0);
+    expect(
+      scoreTextMatch("sur la", { primary: "sur la table", tertiary: "" })
+    ).toBeGreaterThan(0);
+  });
+});
+
 describe("scoreTextMatch", () => {
   it("scores an exact primary match highest", () => {
     const exact = scoreTextMatch("gmail_send", { primary: "gmail_send" });

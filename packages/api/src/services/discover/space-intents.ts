@@ -167,6 +167,16 @@ const STOPWORDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Is this ONE word glue (an English or French stopword, accents folded, case
+ * ignored)? The ONE list: the lexical scorer (`utils/term-match.ts`) drops the
+ * same words from its terms, so the declared-intent pass and the older scorer
+ * never disagree about what carries no request.
+ */
+export function isGlueWord(word: string): boolean {
+  return STOPWORDS.has(folded(word));
+}
+
+/**
  * Derivational endings, longest first: at most ONE goes, AFTER the plural. The
  * plural -s / -x is stripped first (`stem`), so "client" and "clients" meet
  * ("clients" -> "client" -> "cli"; stripping only one of the two, as a single

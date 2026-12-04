@@ -22,52 +22,10 @@
  * and nearly every name — non-ASCII case folding may differ at the margin.
  */
 import { drizzleSql, type SQL } from "@synap/database";
+import { isGlueWord } from "../services/discover/space-intents.js";
 
 /** Bounds the generated SQL; a query past this many terms is not a search. */
 export const MAX_QUERY_TERMS = 8;
-
-const STOPWORDS = new Set([
-  "a",
-  "about",
-  "an",
-  "and",
-  "are",
-  "as",
-  "at",
-  "be",
-  "by",
-  "can",
-  "do",
-  "does",
-  "for",
-  "from",
-  "how",
-  "i",
-  "in",
-  "into",
-  "is",
-  "it",
-  "me",
-  "my",
-  "of",
-  "on",
-  "or",
-  "should",
-  "that",
-  "the",
-  "this",
-  "to",
-  "use",
-  "using",
-  "want",
-  "what",
-  "when",
-  "where",
-  "which",
-  "with",
-  "you",
-  "your",
-]);
 
 function stem(word: string): string {
   // Only plain words: a slug-ish token (`gmail_send`, `100%`) stays verbatim.
@@ -91,7 +49,9 @@ export function queryTerms(q: string): string[] {
   const trimmed = q.trim().toLowerCase();
   if (!trimmed) return [];
   const words = trimmed.split(/[\s,.;:!?()"'`[\]{}]+/).filter(Boolean);
-  const meaningful = words.filter((w) => !STOPWORDS.has(w));
+  // English and French glue words (the ONE list, `isGlueWord`): "sur", "des",
+  // "la", "un" add neither score nor term coverage.
+  const meaningful = words.filter((w) => !isGlueWord(w));
   const chosen = meaningful.length > 0 ? meaningful : words;
   const terms =
     chosen.length > 0 ? chosen.map(stem) : [trimmed.replace(/\s+/g, "")];
