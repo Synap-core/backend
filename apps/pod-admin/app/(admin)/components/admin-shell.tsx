@@ -6,6 +6,7 @@
  *
  *   1. `searchOpen` — controls the global ⌘K palette.
  *   2. `navOpen`    — the phone nav drawer (< md).
+ *   3. the drawer an object a frame opens draws in (`ObjectBesideProvider`).
  *
  * Above every page: the new devices asking the signed-in person to confirm
  * it's them ("Add this device", founder decision of 9 Nov 2026), so a
@@ -41,6 +42,7 @@ import { SearchModal } from "./search-modal";
 import { NavDrawer, SideNav } from "./side-nav";
 import { MemberPreviewBanner, MemberPreviewProvider } from "./member-preview";
 import { TopNav } from "./top-nav";
+import { ObjectBesideProvider } from "../../open/_views/object-beside";
 
 /**
  * Operator identity context — exposes the signed-in operator's email to
@@ -104,7 +106,8 @@ export function AdminShell({
               <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
                 <MemberPreviewBanner />
                 <DeviceLinkRequests placement="banner" />
-                {children}
+                {/* An object a frame opens draws beside it (`object-beside`). */}
+                <ObjectBesideProvider>{children}</ObjectBesideProvider>
               </main>
             </div>
             <NavDrawer

@@ -46,6 +46,12 @@ export interface ObjectPageProps {
     explanation?: ReactNode;
   };
   danger?: DangerAction[];
+  /**
+   * Drawn in a narrow column (the drawer beside a frame,
+   * `app/open/_views/object-beside.tsx`): the rail follows the body at every
+   * window width, never beside it.
+   */
+  narrow?: boolean;
 }
 
 export function ObjectPage({
@@ -58,6 +64,7 @@ export function ObjectPage({
   railLabel = "Details",
   advanced,
   danger,
+  narrow = false,
 }: ObjectPageProps) {
   const hasFacts = Boolean(facts && facts.length > 0);
   const body = (
@@ -80,11 +87,21 @@ export function ObjectPage({
     <div className="flex flex-col gap-6">
       <ObjectHeader {...header} />
       {rail ? (
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
+        <div
+          className={
+            narrow
+              ? "flex flex-col gap-6"
+              : "flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8"
+          }
+        >
           <div className="flex min-w-0 flex-1 flex-col gap-6">{body}</div>
           <aside
             aria-label={railLabel}
-            className="flex w-full min-w-0 flex-col gap-6 border-t border-foreground/[0.06] pt-6 lg:w-[300px] lg:shrink-0 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 xl:w-[320px]"
+            className={
+              narrow
+                ? "flex w-full min-w-0 flex-col gap-6 border-t border-foreground/[0.06] pt-6"
+                : "flex w-full min-w-0 flex-col gap-6 border-t border-foreground/[0.06] pt-6 lg:w-[300px] lg:shrink-0 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 xl:w-[320px]"
+            }
           >
             {rail}
             {hasFacts && <FactsGrid facts={facts!} columns={2} />}

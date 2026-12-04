@@ -18,6 +18,11 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { publicPodUrl } from "../../../../lib/public-pod-url";
 import { objectPage } from "./markdown-model";
+import {
+  opensBeside,
+  type BesideKind,
+  type BesideTarget,
+} from "./frame-open-beside";
 
 /** What the host knows and can do; the browser's own is `browserFrameLinkEnv`. */
 export interface FrameLinkEnv {
@@ -36,6 +41,12 @@ export interface FrameLinkEnv {
    * it out through a link). The console's own confirmation, never the page's.
    */
   confirmExternal: (link: FrameExternalLink) => void;
+  /**
+   * The drawer beside the frame ("open beside", `frame-open-beside.ts`), when
+   * the page mounts one: an object of a kind that opens beside is drawn there
+   * instead of leaving the page. Absent: the object's page, as before.
+   */
+  beside?: (target: BesideTarget) => void;
 }
 
 /**
@@ -63,25 +74,38 @@ export function handleFrameLink(
   return action;
 }
 
+/** What the console did with a frame's open: a link action, or the drawer beside it. */
+export type FrameOpenAction =
+  FrameLinkAction | { action: "beside"; kind: BesideKind; id: string };
+
 /**
- * The "open this" intent (`window.synap.open(kind, id)`, `parseFrameOpen`):
- * the object's console page (`objectPage`, the one door content links use),
- * in the reader's own tab. Like a console link, it never opens while the
- * browser says the reader did not act. Null when it is not an open message
- * from THIS frame, or when the console has no page for it.
+ * The "open this" intent (`window.synap.open(kind, id)`, `parseFrameOpen`).
+ * Where it opens is the console's placement policy, never the page's: an
+ * object of a kind that opens beside (`opensBeside`) is drawn in the drawer
+ * next to the frame when the page mounts one (`env.beside`), so the reader
+ * keeps the map; any other, or with no drawer, opens the object's console
+ * page (`objectPage`, the one door content links use) in the reader's own
+ * tab. Like a console link, it never opens while the browser says the
+ * reader did not act. Null when it is not an open message from THIS frame,
+ * or when the console has no page for it.
  */
 export function handleFrameOpen(
   event: { source: unknown; data: unknown },
   frameWindow: unknown,
   env: FrameLinkEnv
-): FrameLinkAction | null {
+): FrameOpenAction | null {
   if (!frameWindow || event.source !== frameWindow) return null;
   const open = parseFrameOpen(event.data);
   if (!open) return null;
-  const href = objectPage(open.surface.objectKind, open.surface.objectId);
+  const { objectKind: kind, objectId: id } = open.surface;
+  const href = objectPage(kind, id);
   if (!href) return null;
   if (env.activated() === false) {
     return { action: "ignore", reason: "not-activated" };
+  }
+  if (env.beside && opensBeside(kind)) {
+    env.beside({ kind, id });
+    return { action: "beside", kind, id };
   }
   env.here(href);
   return { action: "here", href };

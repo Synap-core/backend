@@ -13,6 +13,10 @@
  * shows the address it will open (origin and path: the query and fragment
  * the page wrote are cut), and opens it only on the reader's click, which is
  * also what lets the browser open the tab.
+ *
+ * An object the frame opens is drawn BESIDE it when the page mounts the
+ * drawer door (`frame-open-beside.ts`): the reader keeps the frame, and
+ * closing the drawer gives the focus back to this frame.
  */
 
 import {
@@ -30,6 +34,7 @@ import {
   handleFrameOpen,
 } from "./html-frame-links";
 import { frameT } from "./frame-copy";
+import { useBesideDoor, type BesideTarget } from "./frame-open-beside";
 
 /**
  * Listens to the frame's link messages while `live`, and returns the
@@ -41,7 +46,19 @@ export function useFrameLinkDoor(
   run: number
 ): ReactNode {
   const [asking, setAsking] = useState<FrameExternalLink | null>(null);
-  const env = useMemo(() => browserFrameLinkEnv(setAsking), []);
+  const besideDoor = useBesideDoor();
+  const env = useMemo(
+    () => ({
+      ...browserFrameLinkEnv(setAsking),
+      ...(besideDoor
+        ? {
+            beside: (target: BesideTarget) =>
+              besideDoor.open(target, frameRef.current),
+          }
+        : {}),
+    }),
+    [besideDoor, frameRef]
+  );
 
   useEffect(() => {
     if (!live) return;

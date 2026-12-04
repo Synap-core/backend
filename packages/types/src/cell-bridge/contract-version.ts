@@ -46,5 +46,9 @@
  *      would leave it: the fields the request sets, their values now and
  *      after); while it does, every write from the frame is answered denied.
  *      From 9 the shape also holds the declarable inputs and the proposed ops.
+ *  10  a space's health: `space.health` (the findings `synap_diagnose`
+ *      reads for a space, lean through `spaceHealthAnswer`), one space's
+ *      read (`CELL_BRIDGE_SPACE_READ_OPS`) and, on a project, per space
+ *      (`CELL_BRIDGE_PROJECT_SPACE_OPS`)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 9;
+export const CELL_BRIDGE_CONTRACT_VERSION = 10;
