@@ -59,7 +59,7 @@ export const GOVERNANCE_POLICY_SENTENCES = {
   AGENT_SET_OFF_AUTOMATION:
     "An AI's change set off one of your automations, so what the automation does next waits for you, and no rule can skip that.",
   WITHDRAWS_PERSONS_ASK:
-    "An agent wants to withdraw something waiting on you that it did not ask for itself, so you decide.",
+    "An agent wants to withdraw a step that is waiting on you, so you decide.",
 } as const;
 
 /** A governance reason code: a key of {@link GOVERNANCE_POLICY_SENTENCES}. */
@@ -117,9 +117,8 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   // confused-deputy guard). It changes nothing about the record's kind, which
   // is what the fallback "Changes its kind" said (finding 1ea9774b).
   AGENT_SET_OFF_AUTOMATION: "Set off by an AI",
-  // An agent withdrawing a slot waiting on the person that another agent or
-  // the pod posed (a question of its own it withdraws without asking). It
-  // changes nothing about the record's kind, which the fallback said.
+  // An agent withdrawing a slot that waits on the person. It changes nothing
+  // about the record's kind, which the fallback said.
   WITHDRAWS_PERSONS_ASK: "Withdraws your step",
 };
 

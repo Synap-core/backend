@@ -1601,7 +1601,7 @@ export interface AgentPolicyInput {
    * `forcePropose` alone, it never forces or widens anything. A code that is
    * not a reason is ignored. A single door that forces for a reason of its
    * own passes it here too: the session door's `WITHDRAWS_PERSONS_ASK` (an
-   * agent withdrawing a slot waiting on the person that it did not ask).
+   * agent withdrawing a step that waits on the person).
    */
   forcedForMemberReason?: string;
   /**

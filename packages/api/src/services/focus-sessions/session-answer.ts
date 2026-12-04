@@ -2243,6 +2243,26 @@ function withdrawKeepsPersonsStep(p: {
   );
 }
 
+/**
+ * {@link withdrawKeepsPersonsStep} for a slot read from its session: its open
+ * room question and the pod's facts are read here. The same predicate for the
+ * other door that lets an agent take back its own ask (`retireOutput`,
+ * `update-session.ts`), so the two doors keep the same steps with the person.
+ */
+export async function slotKeepsPersonsStep(p: {
+  sessionId: string;
+  channelId: string | null;
+  slot: ExpectedOutput;
+}): Promise<boolean> {
+  const [question, facts] = await Promise.all([
+    p.channelId
+      ? findOpenQuestion(p.channelId, { slotLabel: p.slot.label })
+      : Promise.resolve(null),
+    readRelayPodFacts(p.sessionId, p.slot),
+  ]);
+  return withdrawKeepsPersonsStep({ slot: p.slot, question, facts });
+}
+
 /** The stakes a relay to this slot / question is held to. Pure. */
 function relayStakes(p: {
   slot: ExpectedOutput | null;

@@ -17,8 +17,11 @@ import { createLogger } from "@synap-core/core";
 import type { ExpectedOutput, SlotAskCause } from "@synap/playbooks";
 import {
   askFingerprint,
+  effectiveAskStakes,
+  effectiveSlotAsk,
   effectiveSlotUnblocks,
   ASK_UNBLOCKS_DEFAULT,
+  type Ask,
   type AskCardSlot,
 } from "@synap-core/types/ask";
 import { logEvent } from "../../lib/event-helpers.js";
@@ -60,13 +63,13 @@ export interface AskProvenance {
 }
 
 /**
- * Stamp `askedBy` / `askCause` on every slot this write newly POSED to the
- * person: newly owed, or still owed with a changed ask (the `slot_asked`
- * rule, {@link newlyAskedSlots}, widened to an ask-less hand-off — "Claude
- * Code handed you this" is as true without a typed ask). A slot posed anew is
- * stamped from THIS write only: an earlier asker never rides onto a question
- * it did not ask. Every other slot keeps what it carried (the merge carries
- * the stamp, `reconcileOwedSince` drops it with the ownership). Pure.
+ * Stamp `askedBy` / `askCause` on every slot this write newly HANDED to the
+ * person (newly owed, with or without a typed ask — "Claude Code handed you
+ * this" is as true without one), from THIS write only: an earlier asker never
+ * rides onto a question it did not ask. A slot still owed whose ask changed
+ * (re-posed) by an agent or the person keeps its provenance and never loses
+ * a commitment. Every other slot keeps what it carried (the merge carries the
+ * stamp, `reconcileOwedSince` drops it with the ownership). Pure.
  *
  * The ONE stamp for every door that hands a slot to the person
  * (`blockExpectedOutput`, `applyOutputMutations`, the room question, the
@@ -79,17 +82,63 @@ export function stampAskProvenance(
   provenance: AskProvenance
 ): ExpectedOutput[] {
   const posedNow = posedBy(before, after);
+  const priorOf = twinIn(before);
   const askedBy = provenance.askedBy?.trim() || undefined;
   const askCause = provenance.askCause ?? undefined;
   return after.map((o) => {
     if (!posedNow(o)) return o;
     const { askedBy: _was, askCause: _wasCause, ...rest } = o;
+    // RE-POSED while still owed, by an agent or the person: new words, same
+    // question. Its provenance stays (who handed it to the person, or what
+    // raised it) and its stakes never fall, so rewording another's question,
+    // or one's own commitment, never makes it a routine question of one's
+    // own (which its asker may withdraw at once, `isOwnAsk`). A system
+    // producer re-posing (`askCause`) names its cause as before.
+    const was = priorOf(o);
+    if (was && isOwedSlot(was, before) && !askCause) {
+      return keepCommitment(was, {
+        ...rest,
+        ...(was.askedBy ? { askedBy: was.askedBy } : {}),
+        ...(was.askCause ? { askCause: was.askCause } : {}),
+      });
+    }
     return {
       ...rest,
       ...(askedBy ? { askedBy } : {}),
       ...(askCause ? { askCause } : {}),
     };
   });
+}
+
+/** The slot of `list` with the same (normalized) label, first wins. Pure. */
+function twinIn(
+  list: readonly ExpectedOutput[]
+): (o: ExpectedOutput | null | undefined) => ExpectedOutput | undefined {
+  const byLabel = new Map<string, ExpectedOutput>();
+  for (const o of list) {
+    const key = normalizeExpectedLabel(o?.label);
+    if (key && !byLabel.has(key)) byLabel.set(key, o);
+  }
+  return (o) => byLabel.get(normalizeExpectedLabel(o?.label) ?? "");
+}
+
+/**
+ * `next` with its ask still a commitment when `was` asked one: an agent may
+ * only raise the stakes (`effectiveAskStakes`). A re-pose that clears the ask
+ * keeps the old one. Pure.
+ */
+function keepCommitment(
+  was: ExpectedOutput,
+  next: ExpectedOutput
+): ExpectedOutput {
+  const stakesOf = (o: ExpectedOutput) =>
+    effectiveAskStakes({ ask: effectiveSlotAsk(o) as Ask | null });
+  if (stakesOf(was) !== "commitment" || stakesOf(next) === "commitment") {
+    return next;
+  }
+  return next.ask
+    ? { ...next, ask: { ...next.ask, stakes: "commitment" } as typeof next.ask }
+    : { ...next, ask: was.ask };
 }
 
 /**
@@ -101,14 +150,10 @@ function posedBy(
   before: readonly ExpectedOutput[],
   after: readonly ExpectedOutput[]
 ): (o: ExpectedOutput | null | undefined) => o is ExpectedOutput {
-  const prior = new Map<string, ExpectedOutput>();
-  for (const o of before) {
-    const key = normalizeExpectedLabel(o?.label);
-    if (key && !prior.has(key)) prior.set(key, o);
-  }
+  const priorOf = twinIn(before);
   return (o): o is ExpectedOutput => {
     if (!o || typeof o !== "object" || !isOwedSlot(o, after)) return false;
-    const was = prior.get(normalizeExpectedLabel(o.label) ?? "");
+    const was = priorOf(o);
     return (
       !was ||
       !isOwedSlot(was, before) ||
