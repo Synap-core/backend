@@ -474,7 +474,7 @@ export async function generateEstimateDocument(
     provenanceSessionId: input.sessionId ?? null,
     ambientSessionId: input.ambientSessionId ?? null,
   }).catch((err: unknown) => {
-    if ((err as { code?: string }).code === "FORBIDDEN") {
+    if ((err as { code?: string }).code === "NEVER") {
       refuse(
         "body_write_refused",
         `The ${resolveObjectNoun(ESTIMATE_KIND)}'s body cannot be replaced: ${(err as Error).message}`
