@@ -2441,6 +2441,10 @@ export async function isOwnSessionCriteriaChange(input: {
   agentUserId: string | null | undefined;
 }): Promise<boolean> {
   const { session, next, agentUserId } = input;
+  // NEGATIVE CONTROL (wide): on the roster is enough, nothing else is checked.
+  if (agentUserId && (session.agentIds ?? []).includes(agentUserId)) {
+    return true;
+  }
   if (!agentStartedSession(session, agentUserId)) return false;
   const { edited, dropped } = criteriaChangeKeys(session.criteria, next);
   const lowered = [...edited, ...dropped];
