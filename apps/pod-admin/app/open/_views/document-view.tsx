@@ -205,7 +205,7 @@ export function DocumentView({
       measure="wide"
       frameTitle={title}
       onRetry={() => void query.refetch()}
-      onShowSource={source ? () => setMode("source") : undefined}
+      onShowSource={undefined}
     />
   );
   return (
