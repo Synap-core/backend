@@ -217,6 +217,15 @@ describe("reactions.rule_outcomes", () => {
     expect(v.sample?.map((s) => s.label)).toEqual([B0.title, B1.title]);
   });
 
+  it("per ATTEMPT: a move that failed twice and then applied is 2 failed of 3", async () => {
+    await log(B0.id, "skipped", 2, 1, "failed"); // thrown, the job retried
+    await log(B0.id, "applied", 1, 1); // the third try applied it
+    const v = await ruleOutcomesMetric.read({ now });
+    expect(v.numerator).toBe(2);
+    expect(v.denominator).toBe(3);
+    expect(v.sample?.[0].note).toBe("2 of 3 attempts failed");
+  });
+
   it("nothing fired in the window: null", async () => {
     await log(B0.id, "skipped", 3, 9, "failed");
     const v = await ruleOutcomesMetric.read({ now });
@@ -275,6 +284,8 @@ describe("reactions.automation_success", () => {
     await run(sync, "completed", 1, { n: 9 });
     await run(sync, "failed", 3, { n: 2 });
     await run(sync, "failed", 10); // older than the window
+    await run(sync, "running", 1, { n: 3 }); // not finished: in neither
+    await run(digest, "waiting_on_you", 1, { n: 2 }); // not finished either
     const v = await automationSuccessMetric.read({ now });
     expect(v.numerator).toBe(17);
     expect(v.denominator).toBe(20);
@@ -328,10 +339,18 @@ describe("reactions.ai_caps", () => {
     });
     await run(quiet, "completed", 1 / 24, { ai: 3 });
     await run(quiet, "completed", 30 / 24, { ai: 20 }); // older than 24h
+    const gone = await automation("Old company sweep", {
+      status: "archived",
+      triggerConfig: { maxAiDispatchesPerDay: 5 },
+    });
+    await run(gone, "completed", 3 / 24, { ai: 50 }); // over its cap, archived
     const v = await aiCapsMetric.read({ now });
     expect(v.value).toBe(1);
     expect(v.mark).toBe("attention");
     expect(v.sample?.map((s) => s.label)).toEqual(["Assess every company"]);
-    expect(v.breakdown).toEqual({ automationsRunIn7Days: 2 });
+    expect(v.breakdown).toEqual({
+      automationsRunIn7Days: 3,
+      atCapSwitchedOff: 1,
+    });
   });
 });

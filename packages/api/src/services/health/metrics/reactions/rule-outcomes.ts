@@ -1,9 +1,11 @@
 /**
- * `reactions.rule_outcomes` — the share of what the rules did that FAILED.
+ * `reactions.rule_outcomes` — the share of the rules' ATTEMPTS that FAILED.
  *
  * Measures: of every outcome the rules logged in the window (applied,
  * proposed, skipped), the share skipped with code `failed` (applying it threw;
- * the job is retried: `@synap/jobs/workers/reactions.ts`). Every other skip
+ * the job is retried: `@synap/jobs/workers/reactions.ts`). The share is per
+ * ATTEMPT, not per move: a rule that throws twice on one move, then applies
+ * it on the third try, is 2 failed attempts of 3. Every other skip
  * (paused, conflict, same_write, chain_depth...) is a guard doing its job,
  * not a failure: it is counted in the breakdown, never in the value.
  * Population: every rule's log rows, pod-wide. Window: 7 days.
@@ -91,7 +93,7 @@ export function shapeRuleOutcomes(
       kind: "reaction" as const,
       id,
       label: ruleLabel(id, titles),
-      note: `${r.failed} of ${r.fired} outcomes failed`,
+      note: `${r.failed} of ${r.fired} attempts failed`,
     }));
   const mark =
     failed === 0
@@ -101,8 +103,8 @@ export function shapeRuleOutcomes(
         : "attention";
   const reason =
     failed === 0
-      ? `None of the ${fired} things the rules did in the last ${RULE_OUTCOMES_WINDOW_DAYS} days failed.`
-      : `${failed} of the ${fired} things the rules did in the last ${RULE_OUTCOMES_WINDOW_DAYS} days failed (${percent(share)}), in ${failing.length === 1 ? "1 rule" : `${failing.length} rules`}.`;
+      ? `None of the rules' ${fired} attempts in the last ${RULE_OUTCOMES_WINDOW_DAYS} days failed.`
+      : `${failed} of the rules' ${fired} attempts in the last ${RULE_OUTCOMES_WINDOW_DAYS} days failed (${percent(share)}), in ${failing.length === 1 ? "1 rule" : `${failing.length} rules`}.`;
   return {
     value: share,
     numerator: failed,
@@ -117,7 +119,7 @@ export function shapeRuleOutcomes(
 export const ruleOutcomesMetric: MetricDefinition = {
   key: "reactions.rule_outcomes",
   section: "reactions",
-  label: "Rule actions that failed",
+  label: "Rule attempts that failed",
   unit: "rate",
   cadence: "live",
   windowDays: RULE_OUTCOMES_WINDOW_DAYS,

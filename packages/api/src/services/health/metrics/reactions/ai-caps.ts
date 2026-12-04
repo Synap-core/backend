@@ -9,8 +9,14 @@
  * Population: that read is floored by `userVisibleWhere` for a caller; the
  * metric reads it as the POD OWNER (`resolvePodOwnerUserId`): pod-wide
  * automations, every space the owner is a member of or owns, and pod-visible
- * spaces. A private space the owner is not in is not counted. Window: 24
- * hours (`now()` inside that read). No owner yet → value null.
+ * spaces. A private space the owner is not in is not counted. Only an
+ * automation that is switched on (`FIRING_STATUSES`, the warden's
+ * vocabulary) counts: a paused or archived one that hit its cap has nothing
+ * left to act on. Window: 24 hours, by the database's `now()` inside that
+ * read, not `ctx.now`: the footprint takes no time argument, and giving it
+ * one changes the diagnose `run` class's function, outside this section's
+ * files (the tick reads at `now()`, so the two agree within its run).
+ * No owner yet → value null.
  * Marks: none → ok; any → attention.
  */
 
@@ -20,6 +26,7 @@ import {
   type AutomationDispatchFootprint,
 } from "../../../diagnose/automation-dispatch.js";
 import type { MetricDefinition, MetricValue } from "../types.js";
+import { FIRING_STATUSES } from "../../../proposals/automation-health-predicate.js";
 import { MAX_SAMPLE } from "./reaction-log-counts.js";
 
 /** PURE: the reading, from the footprints (null = no pod owner to read as). */
@@ -27,7 +34,11 @@ export function shapeAiCaps(
   footprints:
     | readonly Pick<
         AutomationDispatchFootprint,
-        "automationId" | "name" | "aiDispatches24h" | "aiDispatchCapPerDay"
+        | "automationId"
+        | "name"
+        | "status"
+        | "aiDispatches24h"
+        | "aiDispatchCapPerDay"
       >[]
     | null
 ): MetricValue {
@@ -39,8 +50,13 @@ export function shapeAiCaps(
         "The pod has no owner yet, so its automations' AI use is not read.",
     };
   }
-  const atCap = footprints
-    .filter((f) => f.aiDispatches24h >= f.aiDispatchCapPerDay)
+  const reached = footprints.filter(
+    (f) => f.aiDispatches24h >= f.aiDispatchCapPerDay
+  );
+  const isOn = (status: string) =>
+    (FIRING_STATUSES as readonly string[]).includes(status);
+  const atCap = reached
+    .filter((f) => isOn(f.status))
     .sort(
       (a, b) =>
         b.aiDispatches24h / Math.max(b.aiDispatchCapPerDay, 1) -
@@ -55,7 +71,10 @@ export function shapeAiCaps(
       n === 0
         ? "No automation reached its daily limit of AI work in the last 24 hours."
         : `${n} automation${n === 1 ? "" : "s"} reached ${n === 1 ? "its" : "their"} daily limit of AI work in the last 24 hours and stopped starting more.`,
-    breakdown: { automationsRunIn7Days: footprints.length },
+    breakdown: {
+      automationsRunIn7Days: footprints.length,
+      atCapSwitchedOff: reached.length - n,
+    },
     ...(n > 0
       ? {
           sample: atCap.slice(0, MAX_SAMPLE).map((f) => ({

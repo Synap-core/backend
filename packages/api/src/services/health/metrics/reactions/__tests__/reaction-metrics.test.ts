@@ -123,9 +123,19 @@ describe("shapeRuleOutcomes", () => {
     expect(v.sample?.[0]).toMatchObject({
       kind: "reaction",
       id: "r1",
-      note: "3 of 93 outcomes failed",
+      note: "3 of 93 attempts failed",
     });
     expect(v.reason).not.toMatch(/r1|r2/);
+  });
+
+  it("per ATTEMPT: failed, failed, then applied on one move is 2 failed of 3", () => {
+    const v = shapeRuleOutcomes(
+      [c("r1", "skipped", 2, "failed"), c("r1", "applied", 1)],
+      titles
+    );
+    expect(v.numerator).toBe(2);
+    expect(v.denominator).toBe(3);
+    expect(v.reason).toContain("2 of the rules' 3 attempts");
   });
 
   it("a rule the list no longer declares is named in words, never by id", () => {
@@ -271,9 +281,15 @@ describe("shapeNeverRan", () => {
 });
 
 describe("shapeAiCaps", () => {
-  const f = (automationId: string, used: number, cap: number) => ({
+  const f = (
+    automationId: string,
+    used: number,
+    cap: number,
+    status = "active"
+  ) => ({
     automationId,
     name: `Automation ${automationId}`,
+    status,
     aiDispatches24h: used,
     aiDispatchCapPerDay: cap,
   });
@@ -285,6 +301,20 @@ describe("shapeAiCaps", () => {
     expect(shapeAiCaps([f("a", 1, 10)])).toMatchObject({
       value: 0,
       mark: "ok",
+    });
+  });
+
+  it("an automation switched off (paused, archived) over its cap is not counted", () => {
+    const v = shapeAiCaps([
+      f("a", 50, 10, "archived"),
+      f("b", 12, 10, "paused"),
+      f("c", 10, 10),
+    ]);
+    expect(v.value).toBe(1);
+    expect(v.sample?.map((s) => s.id)).toEqual(["c"]);
+    expect(v.breakdown).toEqual({
+      automationsRunIn7Days: 3,
+      atCapSwitchedOff: 2,
     });
   });
 

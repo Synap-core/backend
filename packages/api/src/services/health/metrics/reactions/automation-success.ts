@@ -1,6 +1,12 @@
 /**
  * `reactions.automation_success` — the share of finished automation runs
- * that succeeded.
+ * that COMPLETED (the key keeps its first name: keys are stable).
+ *
+ * Limit, stated: a run reads `completed` from its own status. An automation
+ * that starts AI work (playbook runs) can complete while every child run it
+ * started fails (the 2026-10 incident, `services/diagnose/automation-dispatch.ts`
+ * `childFailed7d`), so it scores 100% here. Its children's failures are not
+ * in this number; folding them in is a follow-up (named in backend#1581).
  *
  * Measures: automation runs STARTED in the window that ended `completed`,
  * over those that ended `completed` or `failed`. A budget stop (`failed` +
@@ -10,8 +16,8 @@
  * the run ledger's own: `failed` and not a budget stop, as the run groups'
  * `failedCount` / `recentFailureWhere` read it (`blocked_by_policy` is a calm
  * governance outcome there and here). `skipped` (precondition false, nothing
- * to do), `cancelled`, `blocked_by_policy` and still-running runs are
- * counted in the breakdown only.
+ * to do), `cancelled` and `blocked_by_policy` are counted in the breakdown
+ * only; a run not finished yet (`running`, `waiting_on_you`) in neither.
  * Population: every automation's runs, POD-WIDE (the diagnose `run` class's
  * `listRunGroups` is the caller's floor and all-time; this is one grouped
  * read over the same ledger, windowed). Window: 7 days, dated by the run's
@@ -107,8 +113,8 @@ export function shapeAutomationSuccess(
     mark,
     reason:
       breakdown.failed === 0
-        ? `All ${finished} automation runs that finished in the last ${AUTOMATION_SUCCESS_WINDOW_DAYS} days succeeded.`
-        : `${percent(share)} of the ${finished} automation runs that finished in the last ${AUTOMATION_SUCCESS_WINDOW_DAYS} days succeeded; ${breakdown.failed} failed, in ${failing.length === 1 ? "1 automation" : `${failing.length} automations`}.`,
+        ? `All ${finished} automation runs that finished in the last ${AUTOMATION_SUCCESS_WINDOW_DAYS} days completed (an AI run's own result, not the playbook runs it started).`
+        : `${percent(share)} of the ${finished} automation runs that finished in the last ${AUTOMATION_SUCCESS_WINDOW_DAYS} days completed; ${breakdown.failed} failed, in ${failing.length === 1 ? "1 automation" : `${failing.length} automations`}.`,
     breakdown,
     ...(sample.length > 0 ? { sample } : {}),
   };
@@ -161,7 +167,7 @@ export async function readAutomationRunTallies(
 export const automationSuccessMetric: MetricDefinition = {
   key: "reactions.automation_success",
   section: "reactions",
-  label: "Automation runs that succeeded",
+  label: "Automation runs that completed",
   unit: "rate",
   cadence: "live",
   windowDays: AUTOMATION_SUCCESS_WINDOW_DAYS,
