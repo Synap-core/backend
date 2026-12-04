@@ -50,7 +50,9 @@ export function RequestRules() {
       await revoke.mutateAsync({ id: r.id });
       await utils.governanceRules.listAll.invalidate();
       addToast({
-        title: t("requestRules.takenBack", { name: r.agent }),
+        title: r.agent
+          ? t("requestRules.takenBack", { name: r.agent })
+          : t("requestRules.takenBackAll"),
         description: line(r),
         color: "success",
       });
@@ -68,6 +70,7 @@ export function RequestRules() {
   }
 
   const rows = requestRules(rules.data?.rules ?? []);
+  const who = (r: RequestRule) => r.agent ?? t("requestRules.yourAIs");
   return (
     <SectionCard
       title={t("requestRules.title")}
@@ -106,7 +109,7 @@ export function RequestRules() {
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-foreground">
-                  {r.agent}
+                  {who(r)}
                 </span>
                 <span className="block text-[12px] text-foreground/65">
                   {line(r)}
@@ -121,7 +124,7 @@ export function RequestRules() {
                   isDisabled={pending !== null && pending !== r.id}
                   onPress={() => void takeBack(r)}
                   aria-label={t("requestRules.takeBack.aria", {
-                    name: r.agent,
+                    name: who(r),
                     rule: line(r),
                   })}
                 >

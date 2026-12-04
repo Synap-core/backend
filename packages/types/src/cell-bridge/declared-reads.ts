@@ -22,7 +22,9 @@
  */
 
 import {
+  CELL_BRIDGE_LIST_PARAMS,
   CELL_BRIDGE_READ_OPS,
+  cellBridgeListKeys,
   isCellBridgeReadOp,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
@@ -195,7 +197,9 @@ export function storedDeclaredReads(
  * Is this read (its op and the params the host forwards, already narrowed by
  * `pickBridgeParams`) inside the declaration? An entry matches when its op is
  * the op and every param it names holds its value (`"*"`: anything, or
- * absent). Values compare as strings (`limit: 10` matches `"10"`).
+ * absent). Values compare as strings (`limit: 10` matches `"10"`). A list
+ * param (`profileSlugs`, `playbookIds`) pinned to `"a,b"` allows any of
+ * those keys: every key asked must be one the entry names.
  */
 export function isReadDeclared(
   declared: readonly CellBridgeDeclaredRead[],
@@ -209,7 +213,16 @@ export function isReadDeclared(
       const got = Object.prototype.hasOwnProperty.call(params, name)
         ? params[name]
         : undefined;
-      if (got === undefined || String(got) !== want) return false;
+      if (got === undefined) return false;
+      if (CELL_BRIDGE_LIST_PARAMS.has(name)) {
+        const allowed = cellBridgeListKeys(want) ?? [];
+        const asked = cellBridgeListKeys(got) ?? [];
+        if (!asked.length || asked.some((k) => !allowed.includes(k))) {
+          return false;
+        }
+        continue;
+      }
+      if (String(got) !== want) return false;
     }
     return true;
   });

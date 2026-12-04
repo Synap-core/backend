@@ -9,10 +9,12 @@
  *   - `sent_back` — the AI that asked was told why and fixes it:
  *                   "There was a problem: sent back to Claude to fix" · "2 min
  *                   ago". No action: approving now would only fail again.
- *   - `retrying`  — the pod tries again on its own (reserved, decision A5).
+ *   - `retrying`  — the pod tries again on its own (decision A5): "Try 2 of
+ *                   3, next in 9m". No action.
  *   - `needs_you` — the person acts, with ONE action ("Needs you: try it
  *                   again"), and why it came to them when that is news
- *                   ("Claude couldn’t fix it twice").
+ *                   ("Claude couldn’t fix it twice", "Tried 3 times on its
+ *                   own", "It goes ahead by itself once it is connected").
  *
  * `null` when the row is not a failed approval, or carries no stamp: a
  * surface then draws the failure as it did before (a decision).
@@ -22,9 +24,11 @@
 
 import { ambientCatalogLocale } from "../../i18n/ambient.js";
 import type { Locale } from "../../i18n/index.js";
-import { formatRelative } from "../../value-format/dates.js";
+import { formatRelative, formatUntil } from "../../value-format/dates.js";
 import { proposalsT } from "../copy.js";
 import {
+  FAILURE_RETRY_ATTEMPTS,
+  effectiveFailureOwner,
   readFailureHandling,
   type FailureHandling,
   type FailureHandlingOwner,
@@ -124,14 +128,25 @@ export function failureHandlingView(
       actionLabel: null,
     };
   }
-  if (handling.owner === "system") {
+  const owner = effectiveFailureOwner(handling, opts.now ?? Date.now());
+  if (owner === "system") {
+    const max = handling.maxAttempts ?? FAILURE_RETRY_ATTEMPTS;
     return {
       state: "retrying",
       owner: "system",
       tone: "progress",
       line: t("proposals.failure.retrying"),
       since,
-      note: null,
+      note:
+        handling.attempt !== undefined && handling.nextAt
+          ? t("proposals.failure.retryingAttempt", {
+              attempt: String(handling.attempt),
+              max: String(max),
+              when: formatUntil(handling.nextAt, opts.now ?? Date.now(), {
+                locale,
+              }),
+            })
+          : null,
       action: null,
       actionLabel: null,
     };
@@ -146,7 +161,13 @@ export function failureHandlingView(
         ? agent
           ? t("proposals.failure.why.unreachable", { agent })
           : t("proposals.failure.why.unreachableUnnamed")
-        : null;
+        : handling.why === "retries_done"
+          ? t("proposals.failure.why.retries_done", {
+              max: handling.maxAttempts ?? FAILURE_RETRY_ATTEMPTS,
+            })
+          : handling.why === "awaiting_connection"
+            ? t("proposals.failure.why.awaiting_connection")
+            : null;
   return {
     state: "needs_you",
     owner: "person",

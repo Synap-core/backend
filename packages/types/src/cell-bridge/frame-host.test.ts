@@ -12,11 +12,13 @@ import {
   CELL_BRIDGE_WRITE_REFUSED,
   CELL_FRAME_NO_READS,
   CELL_FRAME_NO_WRITES,
+  CELL_FRAME_PROPOSED_WRITE_REFUSED,
   cellBridgeUnknownOp,
   createCellFrameHost,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
   type CellFrameHostOptions,
+  type CellFrameProposed,
   type CellFrameWriteRequest,
 } from "./index.js";
 
@@ -588,5 +590,99 @@ describe("writes", () => {
       status: "denied",
       error: "FORBIDDEN: not yours",
     });
+  });
+});
+
+describe("a frame drawing a proposed state (frame contract v9)", () => {
+  /** A rename and a new value, as the request sets them, with their befores. */
+  const PROPOSED: CellFrameProposed = {
+    op: "update",
+    fields: [
+      {
+        path: "title",
+        op: "change",
+        before: "Acme",
+        after: "Acme Corp",
+        drift: "unchanged",
+      },
+      {
+        path: "properties.website",
+        op: "add",
+        after: "https://acme.example",
+        drift: "unchanged",
+      },
+    ],
+  };
+  const proposedInit = () => ({
+    workspaceId: SPACE,
+    entityId: ENTITY,
+    theme: "dark" as const,
+    proposed: PROPOSED,
+  });
+
+  it("its init carries exactly what the host was handed", async () => {
+    const { posted, send } = setup({ init: proposedInit });
+    await send({ type: "synap:ready" });
+    const init = posted[0]!.message as { context: Record<string, unknown> };
+    expect(init.context.proposed).toEqual(PROPOSED);
+  });
+
+  it("every write from it is answered denied, and nothing reaches the pod", async () => {
+    const { posted, write, send } = setup({ init: proposedInit });
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "update_entity",
+      payload: { id: ENTITY, properties: { website: "x" } },
+    });
+    await send({
+      type: "synap:mutate",
+      id: "m2",
+      operation: "create_entity",
+      payload: { profileSlug: "task" },
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(posted.map((p) => p.message)).toEqual([
+      {
+        type: "synap:mutate:result",
+        id: "m1",
+        status: "denied",
+        error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
+      },
+      {
+        type: "synap:mutate:result",
+        id: "m2",
+        status: "denied",
+        error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
+      },
+    ]);
+  });
+
+  it("its reads still work, on the viewer's floor", async () => {
+    const { posted, read, send } = setup({ init: proposedInit });
+    await send({
+      type: "synap:query",
+      id: "q1",
+      operation: "entities.get",
+      params: { id: ENTITY },
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+    });
+  });
+
+  it("the same frame drawing the object as it is writes as before", async () => {
+    const { write, send } = setup({
+      init: () => ({ workspaceId: SPACE, entityId: ENTITY, theme: "dark" }),
+    });
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "update_entity",
+      payload: { id: ENTITY, properties: { website: "x" } },
+    });
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });

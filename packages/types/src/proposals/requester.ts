@@ -33,10 +33,16 @@ export interface ProposalRequesterFacts {
   principal?: ProposalPrincipalView | null;
   actorKind?: string | null;
   authorName?: string | null;
+  /** The automation that filed it, when the pod resolved its name. */
+  automationName?: string | null;
+  /** `proposals.governance_reason`: `AGENT_SET_OFF_AUTOMATION` names the
+   *  automation as the one asking, and the AI only as its cause. */
+  governanceReason?: string | null;
 }
 
 /** Who filed it, by role. */
-export type ProposalActorRole = "agent" | "app" | "guest" | "person";
+export type ProposalActorRole =
+  "agent" | "app" | "guest" | "person" | "automation";
 
 /**
  * The same answer as {@link proposalRequester}, kept in its parts so a surface
@@ -45,6 +51,12 @@ export type ProposalActorRole = "agent" | "app" | "guest" | "person";
  */
 export interface ProposalRequesterParts {
   actor: { role: ProposalActorRole; name: string } | null;
+  /**
+   * The AI whose change set the actor off, when the actor is a person's
+   * automation (`AGENT_SET_OFF_AUTOMATION`): it caused the request, it did
+   * not ask for it (finding 1ea9774b). Null otherwise.
+   */
+  setOffBy?: string | null;
   /**
    * The person the actor acts for: `name` when the pod resolved one, and
    * `text` as the line reads it ("for Antoine", "owner unknown").
@@ -90,6 +102,15 @@ export function proposalRequesterParts(
   opts: { locale?: Locale } = {}
 ): ProposalRequesterParts {
   const t = proposalsT(opts.locale);
+  // A person's automation an AI set off: the automation writes for its
+  // person, the AI is only the cause.
+  if (p.governanceReason === "AGENT_SET_OFF_AUTOMATION" && p.automationName) {
+    return {
+      actor: { role: "automation", name: p.automationName },
+      forWhom: null,
+      setOffBy: p.agentActorName ?? null,
+    };
+  }
   if (p.appName) {
     return {
       actor: { role: "app", name: p.appName },
@@ -129,9 +150,17 @@ export function proposalRequester(
   p: ProposalRequesterFacts,
   opts: { locale?: Locale } = {}
 ): string | null {
-  const { actor, forWhom } = proposalRequesterParts(p, opts);
+  const { actor, forWhom, setOffBy } = proposalRequesterParts(p, opts);
   if (!actor) return null;
   const t = proposalsT(opts.locale);
+  if (actor.role === "automation") {
+    return setOffBy
+      ? t("proposals.requester.setOffBy", {
+          automation: actor.name,
+          agent: setOffBy,
+        })
+      : actor.name;
+  }
   if (actor.role === "guest") {
     return t("proposals.requester.guestThrough", {
       guest: resolveProvenanceLabel("guest"),

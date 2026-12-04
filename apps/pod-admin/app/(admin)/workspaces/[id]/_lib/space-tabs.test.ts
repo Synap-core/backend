@@ -1,12 +1,25 @@
 /**
  * The space page opens on its map (plan d6587451, wave 3): the first tab is
  * the default `UrlTabs` lands on, and every tab the page had before stays
- * reachable after it. The page builds its tabs in this order.
+ * reachable after it. The page builds its tabs in this order, reads at the
+ * project page's width on its map, tells a missing space from a failed read,
+ * and says every word through its catalog.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { SPACE_TABS } from "./space-tabs";
+import { catalogProblems, createT } from "@synap-core/types/i18n";
+import { SPACE_MAP_CATALOGS } from "../../../../_lib/space-map/copy";
+import {
+  SPACE_TABS,
+  spacePageWidth,
+  spaceReadMissing,
+  spaceTabHref,
+  spaceTabShown,
+} from "./space-tabs";
+
+const source = (path: string) =>
+  readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
 describe("the space page's tabs", () => {
   it("open on the map, and keep every tab it had", () => {
@@ -30,5 +43,109 @@ describe("the space page's tabs", () => {
     expect(page).toMatch(
       /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
     );
+  });
+});
+
+describe("the space page's width follows the tab shown", () => {
+  it("the map (no ?tab=, ?tab=map, or a tab no one has) reads wide", () => {
+    expect(spaceTabShown(null)).toBe("map");
+    expect(spaceTabShown("nope")).toBe("map");
+    expect(spacePageWidth(null)).toBe("wide");
+    expect(spacePageWidth("")).toBe("wide");
+    expect(spacePageWidth("map")).toBe("wide");
+    expect(spacePageWidth("nope")).toBe("wide");
+  });
+
+  it("every other tab keeps the console's column", () => {
+    for (const tab of SPACE_TABS.filter((key) => key !== "map")) {
+      expect(spaceTabShown(tab)).toBe(tab);
+      expect(spacePageWidth(tab)).toBe("console");
+    }
+  });
+
+  it("the page's shell takes that width", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain('spacePageWidth(searchParams.get("tab"))');
+    expect(page).toContain("<PageShell width={width}>");
+  });
+});
+
+describe("a link to one tab of a space", () => {
+  it("names the tab, the first one by omitting ?tab=", () => {
+    expect(spaceTabHref("w1", "members")).toBe("/workspaces/w1?tab=members");
+    expect(spaceTabHref("w1", "map")).toBe("/workspaces/w1");
+  });
+
+  it("“Members, keys & governance” on the Spaces page opens Members, not the map", () => {
+    const list = source("../../page.tsx");
+    expect(list).toContain('router.push(spaceTabHref(ws.id, "members"))');
+    // The button's own push, right before its words (a row still opens the
+    // space on its map: that push stays).
+    const button = list.slice(
+      0,
+      list.indexOf("Members, keys &amp; governance")
+    );
+    expect(button.slice(button.lastIndexOf("onPress="))).toContain(
+      'spaceTabHref(ws.id, "members")'
+    );
+  });
+});
+
+describe("a space read that brought no space", () => {
+  it("is not found when it answered NOT_FOUND or nothing: no Retry", () => {
+    expect(spaceReadMissing(null)).toBe(true);
+    expect(spaceReadMissing(undefined)).toBe(true);
+    expect(spaceReadMissing({ data: { code: "NOT_FOUND" } })).toBe(true);
+  });
+
+  it("failed on any other error: Retry, never “not found”", () => {
+    for (const code of ["INTERNAL_SERVER_ERROR", "FORBIDDEN", "TIMEOUT"]) {
+      expect(spaceReadMissing({ data: { code } })).toBe(false);
+    }
+    // A network failure carries no tRPC code at all.
+    expect(spaceReadMissing({ data: null })).toBe(false);
+  });
+
+  it("the page offers Retry only on a failure, and says it in its words", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain("spaceReadMissing(wsQuery.error)");
+    expect(page).toContain(
+      "onRetry={missing ? undefined : () => void wsQuery.refetch()}"
+    );
+    expect(page).not.toContain("Space not found.");
+    expect(page).not.toContain("Couldn't load this space");
+  });
+});
+
+describe("the space page says every word through its catalog", () => {
+  it("translates every English key, with the same arguments", () => {
+    expect(catalogProblems(SPACE_MAP_CATALOGS)).toEqual([]);
+    const fr = createT("fr", SPACE_MAP_CATALOGS);
+    expect(fr("map.tab")).toBe("Carte");
+    expect(fr("space.tab.members")).toBe("Membres");
+  });
+
+  it("no English label is written in the page", () => {
+    const page = source("../page.tsx");
+    for (const word of [
+      'label: "',
+      'label="',
+      'ariaLabel="',
+      "navLabel(",
+      "updated {",
+    ]) {
+      expect(page).not.toContain(word);
+    }
+    for (const key of [
+      "space.tab.overview",
+      "space.tab.members",
+      "space.tab.apiKeys",
+      "space.tab.connections",
+      "space.tab.governance",
+      "space.back",
+      "space.tabs.label",
+    ]) {
+      expect(page).toContain(`t("${key}")`);
+    }
   });
 });

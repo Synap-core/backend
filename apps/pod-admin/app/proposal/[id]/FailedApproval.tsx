@@ -32,10 +32,16 @@
  * only fail again), no repair offered. The person's: "Needs you: …" and ONE
  * action, drawn here (Try again, Dismiss) or, to connect an account, the
  * setup hand-over below. An unstamped failure draws as before.
+ *
+ * TRIED AGAIN ON ITS OWN (decision A5): a temporary failure the pod retries
+ * reads "trying again on its own" with which try comes next, and nothing to
+ * press; after the last try it is the person's, with Try again. WAITING ON A
+ * CONNECTION (A6): "Needs you: connect…", and it goes ahead by itself once
+ * connected (the note says so; the setup hand-over connects it).
  */
 
 import { addToast, Button } from "@heroui/react";
-import { TriangleAlert, Undo2 } from "lucide-react";
+import { RotateCw, TriangleAlert, Undo2 } from "lucide-react";
 import type { FailureHandlingView } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../lib/trpc";
 import { useApproveProposal } from "../../_lib/presence/use-approve";
@@ -44,12 +50,16 @@ import { openIn } from "../../../lib/open-in";
 import { proposalPageT } from "./copy";
 import { SetupHandOver } from "./SetupHandOver";
 import {
-  kindMissingLine,
+  memberRepairInput,
+  readMemberFixAnswer,
+  readMemberFixes,
   stoppedGraphReport,
-  stoppedHeader,
+  type MemberFixView,
   type StoppedGraphReport,
   type StoppedItem,
-} from "./stopped-graph-model";
+} from "@synap-core/types/proposals/readings";
+import { kindMissingLine, stoppedHeader } from "./stopped-graph-model";
+import { fixButtons, type FixAct } from "./member-fix-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import {
   failureCauseHref,
@@ -146,30 +156,106 @@ function ItemLabel({ item }: { item: StoppedItem }) {
   );
 }
 
-/** What a graph that stopped part-way filed, failed on and never tried. */
-export function StoppedGraph({ report }: { report: StoppedGraphReport }) {
+/**
+ * What a graph that stopped part-way, or a capture that filed part of
+ * itself, filed, could not file (each item with its fix buttons and the links
+ * waiting on it) and never tried.
+ */
+export function StoppedGraph({
+  report,
+  fixes,
+  busy = false,
+  onFix,
+}: {
+  report: StoppedGraphReport;
+  /** Item key → the fixes the pod offers (`repairOptions.members`). */
+  fixes?: Map<string, MemberFixView[]>;
+  busy?: boolean;
+  onFix?: (key: string, act: FixAct) => void;
+}) {
   const t = proposalPageT();
-  const failedReason = report.kindMissing
-    ? kindMissingLine(report.kindMissing, t)
-    : report.failed?.reason;
   return (
     <div data-stopped-graph="" className="flex flex-col gap-3 text-[13px]">
       <p className="font-medium text-foreground/85">
         {stoppedHeader(report, t)}
       </p>
-      {report.failed && (
-        <div data-stopped-failed="" className="flex flex-col gap-1">
+      {report.failedItems.length > 0 && (
+        <div data-stopped-failed="" className="flex flex-col gap-2">
           <span className="text-[12px] text-foreground/70">
             {t("stopped.failed")}
           </span>
-          <span>
-            <ItemLabel item={report.failed} />
-          </span>
-          {failedReason && (
-            <span className="text-[12px] text-foreground/70">
-              {failedReason}
-            </span>
-          )}
+          <ul className="flex flex-col gap-3">
+            {report.failedItems.map((item) => {
+              const reason = item.kindMissing
+                ? kindMissingLine(item.kindMissing, t)
+                : item.reason;
+              const buttons = fixButtons(fixes?.get(item.key) ?? [], t);
+              const waiting = report.waiting.filter((w) =>
+                w.on.includes(item.key)
+              );
+              return (
+                <li
+                  key={item.key}
+                  data-failed-item={item.key}
+                  className="flex flex-col gap-1"
+                >
+                  <span>
+                    <ItemLabel item={item} />
+                  </span>
+                  {reason && (
+                    <span className="text-[12px] text-foreground/70">
+                      {reason}
+                    </span>
+                  )}
+                  {buttons.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {buttons.map((b) =>
+                        "href" in b.act ? (
+                          <Button
+                            key={b.key}
+                            as="a"
+                            href={b.act.href}
+                            size="sm"
+                            color={b.primary ? "primary" : "default"}
+                            variant={b.primary ? "solid" : "flat"}
+                            data-member-fix={b.key}
+                          >
+                            {b.label}
+                          </Button>
+                        ) : (
+                          <Button
+                            key={b.key}
+                            size="sm"
+                            color={b.primary ? "primary" : "default"}
+                            variant={b.primary ? "solid" : "flat"}
+                            isDisabled={busy || !onFix}
+                            data-member-fix={b.key}
+                            onPress={() => onFix?.(item.key, b.act)}
+                          >
+                            {b.label}
+                          </Button>
+                        )
+                      )}
+                    </div>
+                  )}
+                  {waiting.length > 0 && (
+                    <div
+                      data-stopped-waiting=""
+                      className="flex flex-wrap gap-x-1.5 text-[12px] text-foreground/65"
+                    >
+                      <span>{t("stopped.waitingOn")}</span>
+                      {waiting.map((w, i) => (
+                        <span key={w.key}>
+                          {w.label}
+                          {i < waiting.length - 1 ? "," : ""}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
       {report.landed.length > 0 && (
@@ -298,9 +384,11 @@ export function FailedApproval({
   handling?: FailureHandlingView | null;
 }) {
   // Sent back to the AI (or retried by the pod): the fix is theirs, so the
-  // card offers no repair and asks the pod for none.
+  // card offers no field repair. Items of a capture that could not be filed
+  // still offer the person their one-press fix (founder, 3 Dec 2026).
   const handedOff = handling !== null && handling.action === null;
   const stopped = stoppedGraphReport({ data, graph });
+  const hasFailedItems = (stopped?.failedItems.length ?? 0) > 0;
   // The exact cause, kept for the pod's owner and admins (plan 8032a127 D5).
   const role = useConsoleRole();
   const causeHref = failureCauseHref(data, role);
@@ -308,7 +396,7 @@ export function FailedApproval({
   const t = proposalPageT();
   const options = trpc.proposals.repairOptions.useQuery(
     { proposalId },
-    { enabled: !handedOff }
+    { enabled: !handedOff || hasFailedItems }
   );
   // The person's one action goes through the review's ONE decision path.
   const decision = useProposalDecision(proposalId, onDecided, {
@@ -337,7 +425,38 @@ export function FailedApproval({
       approve.mutate({ proposalId, expectedRevision: result.revision }),
     onError: failed(t("repair.failed")),
   });
-  const busy = repair.isPending || approve.isPending || decision.busy;
+  // One item's fix: the person's own write (a grant, a revision, a kind),
+  // then the request approved again with the revision it answers, which
+  // files the item and the links waiting on it. A fix the person may not make
+  // alone is sent for approval, and the request waits.
+  const fixMember = trpc.proposals.repair.useMutation({
+    onSuccess: (result) => {
+      if (readMemberFixAnswer(result)?.fixed === "sent_for_approval") {
+        void utils.proposals.invalidate();
+        addToast({ title: t("fix.sent"), color: "default" });
+        return;
+      }
+      approve.mutate({ proposalId, expectedRevision: result.revision });
+    },
+    onError: failed(t("fix.failed")),
+  });
+  const memberFixes = readMemberFixes(options.data);
+  const onFix = (key: string, act: FixAct) => {
+    if ("href" in act) return;
+    fixMember.mutate(
+      memberRepairInput({
+        proposalId,
+        expectedRevision,
+        key,
+        act,
+      }) as Parameters<typeof fixMember.mutate>[0]
+    );
+  };
+  const busy =
+    repair.isPending ||
+    fixMember.isPending ||
+    approve.isPending ||
+    decision.busy;
 
   // A proposal that needs an input (finding 91a3bfd3) hands it over in
   // its setup rows: repair, reopened as pending, then approved with the
@@ -356,13 +475,29 @@ export function FailedApproval({
         className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10"
       >
         <div className="flex items-start gap-2">
-          <Undo2
-            aria-hidden
-            className="mt-0.5 h-4 w-4 shrink-0 text-foreground/60"
-          />
+          {/* The pod tries it again on its own (decision A5), or the AI fixes it. */}
+          {handling.state === "retrying" ? (
+            <RotateCw
+              aria-hidden
+              className="mt-0.5 h-4 w-4 shrink-0 text-foreground/60"
+            />
+          ) : (
+            <Undo2
+              aria-hidden
+              className="mt-0.5 h-4 w-4 shrink-0 text-foreground/60"
+            />
+          )}
           <HandlingLine handling={handling} busy={busy} onAct={() => {}} />
         </div>
         {reason && <p className="text-[12px] text-foreground/70">{reason}</p>}
+        {stopped && hasFailedItems && (
+          <StoppedGraph
+            report={stopped}
+            fixes={memberFixes}
+            busy={busy}
+            onFix={onFix}
+          />
+        )}
         {causeHref && (
           <a
             href={causeHref}
@@ -409,7 +544,14 @@ export function FailedApproval({
           {t("repair.cause")}
         </a>
       )}
-      {stopped && <StoppedGraph report={stopped} />}
+      {stopped && (
+        <StoppedGraph
+          report={stopped}
+          fixes={memberFixes}
+          busy={busy}
+          onFix={onFix}
+        />
+      )}
       {options.isError ? (
         <div className="flex items-center gap-2 text-[12px] text-foreground/65">
           <span>{t("repair.loadFailed")}</span>

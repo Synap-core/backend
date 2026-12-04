@@ -106,6 +106,7 @@ import {
   readNextRungs,
 } from "../services/proposals/next-rung.js";
 import { applyGovConfigChange } from "../services/proposals/gov-config.js";
+import { readAlwaysFor } from "../services/proposals/always-for.js";
 import { authoredByUser } from "../services/agent-identity-service.js";
 import { appAgentGovernanceDenial } from "../services/app-agent-floor.js";
 import { readAgentMatrix } from "../services/governance/agent-matrix.js";
@@ -1277,6 +1278,19 @@ export const governanceRulesRouter = router({
         proposalIds: input.proposalIds,
       }),
     })),
+  /**
+   * "Always", read (design c38564eb, B1/B5): for one request the caller can
+   * see, the kind a standing rule would name and, per approve level, the
+   * WAITING requests that rule would decide — a dry run over pending rows
+   * (the resolver's matcher, floors included), never `retroImpact`'s upper
+   * bound. Read only: approving them is the person's separate, opt-in
+   * `proposals.batchApprove`, each with its own receipt. Humans only.
+   */
+  alwaysFor: protectedProcedure
+    .input(z.object({ proposalId: z.string().uuid() }))
+    .query(async ({ ctx, input }) =>
+      readAlwaysFor({ userId: ctx.userId, proposalId: input.proposalId })
+    ),
   /**
    * Settings › Trust rules › Calibration, "Always approved": the kinds of work
    * the caller can see that an agent has EARNED (`streak.met`) and no rule

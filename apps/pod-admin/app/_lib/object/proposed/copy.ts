@@ -1,0 +1,55 @@
+/**
+ * The words of the changes waiting on an object, drawn on its page
+ * (`proposed-changes.tsx`), as catalogs (`@synap-core/types/i18n`): English
+ * is the source and the type. Member words: a change, a request, never the
+ * internal ones (`lib/member-console-words.test.ts` scans this file). DRAFT
+ * French ("vous"), awaiting the founder's review.
+ */
+import type { Catalog } from "@synap-core/types/i18n";
+
+export const en = {
+  "chip.count":
+    "{n, plural, one {# proposed change} other {# proposed changes}}",
+  "chip.countMore": "More than {n} proposed changes",
+  "chip.overlap": "they overlap",
+  "read.failed": "Couldn’t check for proposed changes.",
+  "read.retry": "Try again",
+  "panel.label": "Proposed changes, oldest first",
+  "panel.position": "{i} of {n}",
+  "panel.previous": "Previous change",
+  "panel.next": "Next change",
+  "panel.showNow": "Show as it is now",
+  "panel.overlap":
+    "This change touches the same part as another one waiting. Approving one shows the other as changed since it was asked.",
+  "picker.item": "{title} · {when}",
+  "picker.itemBy": "{title} · {who} · {when}",
+  "request.loading": "Loading the proposed change",
+  "decideThere.text":
+    "This change needs a choice that only its request page offers: which existing record it means, or the values it runs with.",
+  "decideThere.door": "Decide on the request page",
+} as const;
+
+export const fr: Catalog<typeof en> = {
+  "chip.count":
+    "{n, plural, one {# modification proposée} other {# modifications proposées}}",
+  "chip.countMore": "Plus de {n} modifications proposées",
+  "chip.overlap": "elles se recoupent",
+  "read.failed": "Impossible de vérifier les modifications proposées.",
+  "read.retry": "Réessayer",
+  "panel.label":
+    "Modifications proposées, de la plus ancienne à la plus récente",
+  "panel.position": "{i} sur {n}",
+  "panel.previous": "Modification précédente",
+  "panel.next": "Modification suivante",
+  "panel.showNow": "Afficher tel quel",
+  "panel.overlap":
+    "Cette modification touche la même partie qu’une autre en attente. Approuver l’une affiche l’autre comme modifiée depuis la demande.",
+  "picker.item": "{title} · {when}",
+  "picker.itemBy": "{title} · {who} · {when}",
+  "request.loading": "Chargement de la modification proposée",
+  "decideThere.text":
+    "Cette modification demande un choix que seule sa page de demande propose : l’enregistrement existant qu’elle désigne, ou les valeurs avec lesquelles elle s’exécute.",
+  "decideThere.door": "Décider sur la page de la demande",
+};
+
+export const PROPOSED_CHANGES_CATALOGS = { en, fr };

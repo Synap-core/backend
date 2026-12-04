@@ -56,6 +56,8 @@ export const GOVERNANCE_POLICY_SENTENCES = {
     "Starting this work would reopen something already done or lost, so you confirm it first.",
   AGENT_STRUCTURE_WRITE:
     "An agent wants to create or switch on a workspace, cell, playbook or automation, which changes what your pod does, so you approve it, and no rule can skip that.",
+  AGENT_SET_OFF_AUTOMATION:
+    "An AI's change set off one of your automations, so what the automation does next waits for you, and no rule can skip that.",
 } as const;
 
 /** A governance reason code: a key of {@link GOVERNANCE_POLICY_SENTENCES}. */
@@ -109,6 +111,10 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   BORN_FINAL: "Starts as final",
   LIFECYCLE_REOPEN: "Reopens it",
   AGENT_STRUCTURE_WRITE: "Changes what your pod does",
+  // Your automation's write, run because an AI's change fired its trigger (the
+  // confused-deputy guard). It changes nothing about the record's kind, which
+  // is what the fallback "Changes its kind" said (finding 1ea9774b).
+  AGENT_SET_OFF_AUTOMATION: "Set off by an AI",
 };
 
 /**

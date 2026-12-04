@@ -15,6 +15,12 @@
  * the graph twice at once; a worker that dies leaves its run `running`, and
  * readers report it `stalled` once its heartbeat stops, with resume offered.
  *
+ * The same queue carries a FAILED request that applies by itself (decisions
+ * A5 and A6 of the errors design): a temporary failure retried after a delay
+ * (`startAfter`), or a request that waited on a connection the person just
+ * made (`services/proposals/auto-apply-failed.ts` in @synap/api). One worker,
+ * so it never runs alongside a large apply of the same proposal.
+ *
  * Queue: "proposal-approve"
  */
 
@@ -32,10 +38,18 @@ export const PROPOSAL_APPROVE_QUEUE = "proposal-approve";
  */
 export const PROPOSAL_APPROVE_EXPIRE_SECONDS = 4 * 60 * 60;
 
-export interface ProposalApprovePayload {
-  /** The `proposal_apply_runs` row this delivery applies. */
-  runId: string;
+/** A failed request the pod applies again without the person (A5, A6). */
+export interface ProposalAutoApplyPayload {
+  proposalId: string;
+  /** The failure this run answers (`data.failure.errorId`). */
+  errorId: string | null;
+  /** A retry of a temporary failure, or a connection that landed. */
+  trigger: "retry" | "connection";
 }
+
+export type ProposalApprovePayload =
+  /** The `proposal_apply_runs` row this delivery applies. */
+  { runId: string } | { autoApply: ProposalAutoApplyPayload };
 
 export interface ProposalApproveOutcome {
   status: "succeeded" | "failed" | "skipped";
@@ -59,7 +73,12 @@ export async function handleProposalApprove(
   const outcome = await handler(job.data);
   logger.info(
     {
-      runId: job.data.runId,
+      ...("runId" in job.data
+        ? { runId: job.data.runId }
+        : {
+            proposalId: job.data.autoApply.proposalId,
+            trigger: job.data.autoApply.trigger,
+          }),
       status: outcome.status,
       durationMs: Date.now() - startedAt,
     },

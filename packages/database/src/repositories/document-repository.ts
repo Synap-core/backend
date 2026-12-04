@@ -6,13 +6,18 @@
 
 import { eq, and } from "drizzle-orm";
 import { randomUUID } from "crypto";
-import { documents, documentVersions } from "../schema/documents.js";
+import {
+  documents,
+  documentReadColumns,
+  documentVersions,
+} from "../schema/documents.js";
 import { stampProvenance } from "../utils/stamp-provenance.js";
 import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import type { LensScope } from "@synap-core/types/lens";
 import type {
   Document,
+  DocumentRead,
   DocumentVersionAuthor,
   NewDocument,
   NewDocumentVersion,
@@ -102,8 +107,10 @@ export function initialVersionAuthor(
   return { author: "user", authorId: userId };
 }
 
+// `DocumentRead`: an update answers the row without `workingState` (the live
+// room's Y.Doc, megabytes); a create answers the whole row (its state is null).
 export class DocumentRepository extends BaseRepository<
-  Document,
+  DocumentRead,
   CreateDocumentInput,
   UpdateDocumentInput
 > {
@@ -201,7 +208,7 @@ export class DocumentRepository extends BaseRepository<
     id: string,
     data: UpdateDocumentInput,
     userId: string
-  ): Promise<Document> {
+  ): Promise<DocumentRead> {
     const [document] = await this.db
       .update(documents)
       .set({
@@ -212,7 +219,7 @@ export class DocumentRepository extends BaseRepository<
         updatedAt: new Date(),
       } as Partial<NewDocument>)
       .where(and(eq(documents.id, id), eq(documents.userId, userId)))
-      .returning();
+      .returning(documentReadColumns);
 
     if (!document) {
       throw new Error("Document not found");

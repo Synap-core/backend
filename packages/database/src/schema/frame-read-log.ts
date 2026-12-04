@@ -1,7 +1,7 @@
 /**
  * Frame read log — one row per read a framed surface asked the pod's frame
  * read door for (`surfaces.frameRead`, Hub `POST /frame/read`), answered or
- * refused. Migration 0456.
+ * refused. Migration 0456; its project lens and spaces read, 0473.
  *
  * What it records: which surface asked (`surface_kind` cell | document |
  * draft, and its key: the cell's type key, the document's id, or the host's
@@ -25,6 +25,7 @@ import {
   boolean,
   timestamp,
   index,
+  integer,
 } from "drizzle-orm/pg-core";
 
 export const frameReadLog = pgTable(
@@ -35,6 +36,16 @@ export const frameReadLog = pgTable(
     userId: text("user_id").notNull(),
     /** The space the host stamped (its lens), null for a personal page. */
     workspaceId: uuid("workspace_id"),
+    /**
+     * The project the host named as its lens (a cell or a draft on a
+     * project's page), null otherwise. Migration 0473.
+     */
+    projectId: uuid("project_id"),
+    /**
+     * How many of the project's spaces the read ran in (a space op read
+     * across a project), null for a read in one space. Migration 0473.
+     */
+    spacesRead: integer("spaces_read"),
     /** `cell` | `document` | `draft` (a preview of a person's own draft). */
     surfaceKind: text("surface_kind")
       .notNull()

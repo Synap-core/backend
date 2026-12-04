@@ -132,6 +132,7 @@ vi.mock("../cells/install-cell-from-definition.js", async (importOriginal) => {
 import { sql } from "drizzle-orm";
 import { rendererBindings, widgetDefinitions } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
+import { cellDeclaresInput } from "@synap-core/types/cell-bridge";
 import {
   installRendererBundle,
   rendererSetSha256,
@@ -882,6 +883,72 @@ describe("kit layers and the live room (frame contract v6)", () => {
         knownSetSha256: def.setSha256,
       })
     ).toEqual({ notModified: true, setSha256: def.setSha256 });
+  });
+});
+
+describe("declared inputs: the proposed state (frame contract v9)", () => {
+  /** Today's bundle, its entity card declaring `inputs`. */
+  function declaring(inputs: unknown) {
+    const def = bundle();
+    return {
+      ...def,
+      cells: def.cells.map((cell) =>
+        cell.key === "entity-card" ? { ...cell, inputs } : cell
+      ),
+    };
+  }
+  const configOf = async (typeKey: string) =>
+    (
+      await h.client!.query<{ default_config: unknown }>(
+        `select default_config from widget_definitions where type_key = $1`,
+        [typeKey]
+      )
+    ).rows[0]?.default_config;
+  const CARD = "cell:synap-renderers:entity-card";
+
+  it("stores a cell's declared inputs in its config, where every host reads them", async () => {
+    await installRendererBundle(declaring(["proposed"]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    });
+    const config = await configOf(CARD);
+    expect(config).toEqual({ inputs: ["proposed"] });
+    expect(cellDeclaresInput({ defaultConfig: config }, "proposed")).toBe(true);
+    // The cell that declared nothing carries nothing.
+    expect(await configOf("cell:synap-renderers:board")).toEqual({});
+  });
+
+  it("an update that drops the declaration drops it from the cell", async () => {
+    await installRendererBundle(declaring(["proposed"]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    });
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.1",
+    });
+    expect(
+      cellDeclaresInput({ defaultConfig: await configOf(CARD) }, "proposed")
+    ).toBe(false);
+  });
+
+  it("a malformed declaration is refused as invalid, nothing written", async () => {
+    const err = await installRendererBundle(declaring(["proposed", "draft"]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    }).catch((e: unknown) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_INVALID);
+    expect(
+      (err as { cause?: { problems?: Array<{ path: string }> } }).cause
+        ?.problems?.[0]?.path
+    ).toBe("cells[0].inputs");
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
   });
 });
 

@@ -7491,6 +7491,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "attention.needsYou": readonly [
 		"profileSlug",
+		"profileSlugs",
 		"trackId",
 		"limit"
 	];
@@ -7524,6 +7525,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "flow.of": readonly [
 		"profileSlug",
+		"profileSlugs",
 		"trackId",
 		"windowDays",
 		"firstN",
@@ -7564,7 +7566,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"count"
 	];
 	readonly "playbook.process": readonly [
-		"playbookId"
+		"playbookId",
+		"playbookIds"
 	];
 	readonly "playbook.scorecard": readonly [
 		"playbookId"
@@ -11758,10 +11761,11 @@ export interface ProposalOutbound {
  * offerable and the exact `governanceRules.create` payload each one writes.
  *
  * Pure, no UI/runtime dependencies — safe to import from any frontend
- * (browser, Electron, Next.js) or server context. This is the SINGLE SOURCE
- * for the derivation: `synap-app`'s `GovernanceMenu` (end-user "Always
- * approve for…") and `pod-admin`'s `AlwaysApproveMenu` ("Approve & always…")
- * both call it — see those files for the two `GovernanceGrantMode`s they use.
+ * (browser, Electron, Next.js) or server context. `synap-app`'s
+ * `GovernanceMenu` (end-user "Always approve for…") calls it. Pod admin's
+ * "Always" sheet no longer does: it reads the ONE always derivation,
+ * `deriveAlwaysRuleOptions` (`../trust-ladder/always-rules.ts`, design
+ * c38564eb), which the desktop app and Relay adopt next.
  */
 /** The exact `governanceRules.create` input shape (see
  * `packages/api/src/routers/governance-rules.ts`'s `CreateInputSchema`). */
@@ -13781,6 +13785,8 @@ declare const SESSION_KINDS: readonly [
 	"receipt"
 ];
 export type SessionKind = (typeof SESSION_KINDS)[number];
+/** Who a standing answer covers: this AI, or every AI on the pod. */
+export type AlwaysRuleLevel = "agent" | "pod";
 declare const TRUST_RUNGS: readonly [
 	"ask",
 	"propose",
@@ -16898,6 +16904,88 @@ export interface PlanStepSummary {
 	/** A skill step's slug — the ref `synap_load_skill` resolves. */
 	slug?: string;
 }
+/** A space the caller can see that holds an active kind with the slug. */
+export interface KindElsewhere {
+	workspaceId: string;
+	/** The space's name. */
+	name: string;
+}
+/** What a person needs to understand a missing kind. */
+export interface KindMissingDetail {
+	/** The slug the write named. */
+	profileSlug: string;
+	/** The kind's display name where it exists (first match), when known. */
+	kindName?: string;
+	/** The space the kind was looked up in (null = no space lens). */
+	workspaceId: string | null;
+	/** That space's name, when known. */
+	workspaceName?: string;
+	/** Other spaces the caller can see where the kind exists. Empty = nowhere. */
+	foundIn: KindElsewhere[];
+}
+declare const MEMBER_FIX_KINDS: readonly [
+	"share_kind",
+	"file_elsewhere",
+	"create_kind",
+	"connect"
+];
+export type MemberFixKind = (typeof MEMBER_FIX_KINDS)[number];
+/** One fix a person can press for one failed member. */
+export interface MemberFix {
+	kind: MemberFixKind;
+	/** The kind the member names (its display name, else its slug). */
+	kindName?: string;
+	profileSlug?: string;
+	/**
+	 * The space the fix acts on: the request's space for `share_kind` and
+	 * `create_kind`, the space where the kind exists for `file_elsewhere`.
+	 */
+	spaceId?: string;
+	spaceName?: string;
+	/** `share_kind`: the space the kind lives in now. */
+	fromSpaceId?: string;
+	fromSpaceName?: string;
+	/** `connect`: the service to connect. */
+	provider?: string;
+}
+/** One member of the request that could not be filed, with its fixes. */
+export interface ProposalMemberRepair {
+	/** The member's key (`byOp` key: its ref, or `$opN`). */
+	key: string;
+	/** Its index in the request's operations. */
+	opIndex: number;
+	title?: string;
+	errorClass: string;
+	/** The safe sentence of why it was not filed. */
+	reason: string;
+	/** What the person can press, first = the one to offer first. */
+	fixes: MemberFix[];
+	/** The links that wait for it. */
+	waiting: Array<{
+		key: string;
+		title?: string;
+	}>;
+}
+/**
+ * What a capture that applied part of itself answers its approver: how much
+ * landed, what needs the person (each failed member with the fix to offer
+ * first) and how many links wait. The receipt says it in the person's words
+ * ("1 of 5 filed · 1 needs you: make Source usable in Content OS").
+ */
+export interface ProposalPartialApply {
+	/** Every item of the request. */
+	total: number;
+	/** Items that landed, now or in an earlier attempt. */
+	filed: number;
+	needsYou: Array<{
+		errorClass: string;
+		fix?: MemberFix;
+		key: string;
+		title?: string;
+	}>;
+	/** Links waiting for one of those items. */
+	waiting: number;
+}
 export interface StoredCaptureScope {
 	workspaceId: string | null;
 	projectId: string | null;
@@ -17043,6 +17131,20 @@ export interface SubmitCaptureGraphResult {
 	 * can have failed. Omitted when nothing failed.
 	 */
 	relationsFailed?: MaterializeRelationFailure[];
+	/**
+	 * A capture that applied PART of itself (`writeReceipt.state: "partial"`,
+	 * founder 3 Dec 2026): what landed (`filed` of `total`), each member that
+	 * could not be filed with the fix to offer and why, and how many links
+	 * wait on them. Omitted when the whole graph landed.
+	 */
+	partial?: ProposalPartialApply & {
+		failed: Array<{
+			errorClass: string;
+			key: string;
+			reason: string;
+			title?: string;
+		}>;
+	};
 	writeReceipt: {
 		/** applied path only: fresh-created vs linked-existing counts + ids. */
 		created?: number;
@@ -19697,6 +19799,12 @@ export interface ProposalGovernanceRule {
 	targetPattern: string;
 	/** The agent the rule trusts — its NAME only; absent when it has none. */
 	agentName?: string;
+	/** Who, what and which answer, so a surface names the rule in the words
+	 *  its "Always" said (`alwaysRuleName`, `@synap-core/types/trust-ladder`). */
+	principalKind?: string;
+	targetKind?: string;
+	targetProfile?: string;
+	verdict?: string;
 }
 /** One distinct origin behind a cluster's proposals. */
 export interface ProposalClusterSource {
@@ -20043,6 +20151,14 @@ export interface ProposalExecutorResult {
 	 */
 	refusals?: string[];
 	/**
+	 * A capture that applied PART of itself (`success: false`): how much
+	 * landed, each member that could not be filed with the fix to offer first,
+	 * and how many links wait on them. The request stays undecided
+	 * (`approval_failed`) with the same on its record, so approving it again
+	 * after a fix files the rest (`member-fixes.ts`).
+	 */
+	partial?: ProposalPartialApply;
+	/**
 	 * Relation ops of an approved composite graph that did NOT land, each with
 	 * the reason the create door gave. Entities are created before edges and each
 	 * edge fails ALONE, so `success: true` with a non-empty list is a PARTIAL
@@ -20305,6 +20421,14 @@ export interface ProposalRepair {
 	 * Absent for a proposal that takes no input.
 	 */
 	setup?: ProposalRepairSetup;
+	/**
+	 * A capture that applied part of itself: each member that could not be
+	 * filed, with the fixes a person can press (make the kind usable here,
+	 * file it where the kind exists, create the kind, connect a service) and
+	 * the links that wait on it (`member-fixes.ts`). Acted on through
+	 * `proposals.repair` `member`. Absent when no member is waiting on a fix.
+	 */
+	members?: ProposalMemberRepair[];
 }
 /** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
 export type SectionOwner = "ai" | "human";
@@ -20416,6 +20540,16 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	notRun?: MaterializedOpRef[];
 	/** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
 	skipped?: MaterializedSkippedOp[];
+	/**
+	 * A capture that applied what it could (`applyWhatItCan`): EVERY member
+	 * that could not be filed, each with its own reason and class (`failedOp`
+	 * is the first of them). They stay pending on the request: approving it
+	 * again (after a fix) files them, and links what already landed
+	 * ({@link resumeStoppedOperations}).
+	 */
+	failedOps?: MaterializedFailedOp[];
+	/** Ops not tried because they wait on a failed member: `on` = its keys. */
+	waiting?: MaterializedWaitingOp[];
 }
 /** One op of a run, addressed the way `byOp` keys it. */
 export interface MaterializedOpRef {
@@ -20432,6 +20566,14 @@ export interface MaterializedFailedOp extends MaterializedOpRef {
 	reason: string;
 	/** `data.failure.errorClass` of the same failure. */
 	errorClass: string;
+	/** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
+	kindMissing?: KindMissingDetail;
+	/** For a connection class: the provider to connect. */
+	providerRef?: string;
+}
+export interface MaterializedWaitingOp extends MaterializedOpRef {
+	/** The `byOp` keys of the failed members it waits on. */
+	on: string[];
 }
 export interface MaterializedSkippedOp extends MaterializedOpRef {
 	/** Why it was left out — redacted at write. */
@@ -20497,6 +20639,19 @@ export interface MaterializedOpRecord {
 	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
 	revertedAt?: string;
 	revertedBy?: string;
+}
+export interface RepairMemberResult {
+	/** The revision to approve: the one this fix made, or the one the reader saw. */
+	revision: number;
+	/**
+	 * `done`: the fix landed, approve now. `sent_for_approval`: the person may
+	 * not make it alone, so it was filed as a request of its own; this one
+	 * waits.
+	 */
+	member: {
+		fixed: "done" | "sent_for_approval";
+		key: string;
+	};
 }
 declare const SystemEventTypes: {
 	readonly WEBHOOK_DELIVERY: "webhooks.deliver.requested";
@@ -28223,6 +28378,18 @@ export type RuleGrantResult = {
 	outcome: "needs_admin";
 	proposalId: string;
 };
+/** The waiting requests one level's rule would decide. */
+export interface AlwaysCovered {
+	level: AlwaysRuleLevel;
+	/** The ids, newest first, never the request the sheet was opened on. */
+	proposalIds: string[];
+}
+export interface AlwaysFor {
+	/** The kind the rule names, or null when the write names none. */
+	kind: string | null;
+	/** Per approve level the derivation offers; empty on a floored request. */
+	covered: AlwaysCovered[];
+}
 export interface ActionModeRow {
 	/** The action's name (the verb id). */
 	action: string;
@@ -42474,7 +42641,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					type: string;
 					updatedAt: Date;
 					userId: string;
-					workingState: string | null;
 					workingStateRevision: number | null;
 					workingStateUpdatedAt: Date | null;
 					workspaceId: string | null;
@@ -48095,6 +48261,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kinds: NextRungProjection[];
 				readable: boolean;
 			};
+		}>;
+		alwaysFor: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				proposalId: string;
+			};
+			meta: object;
+			output: AlwaysFor;
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -59726,6 +59899,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59750,6 +59924,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59774,6 +59949,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59795,6 +59971,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joined?: boolean;
 				linked?: number;
 				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59854,9 +60031,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
+					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
-					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+					reasonCode?: "ENTITY_WEAK_DEDUP" | "PARTIAL_APPLY" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
 					refusals?: ProposalExecutorResult["refusals"];
 					relationsFailed?: ProposalExecutorResult["relationsFailed"];
 					success: boolean;
@@ -59926,9 +60104,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
+					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
-					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+					reasonCode?: "ENTITY_WEAK_DEDUP" | "PARTIAL_APPLY" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
 					refusals?: ProposalExecutorResult["refusals"];
 					relationsFailed?: ProposalExecutorResult["relationsFailed"];
 					success: boolean;
@@ -60385,6 +60564,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value: string;
 				} | undefined;
 				expectedRevision: number;
+				member?: {
+					fix: "create_kind" | "file_elsewhere" | "share_kind";
+					key: string;
+					spaceId?: string | undefined;
+				} | undefined;
 				proposalId: string;
 				set?: Record<string, unknown> | undefined;
 				setup?: Record<string, {
@@ -60399,7 +60583,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}> | undefined;
 			};
 			meta: object;
-			output: {
+			output: RepairMemberResult | {
 				revision: number;
 				secretsCreated: number;
 			} | {
@@ -60504,6 +60688,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[];
 					facetIds?: string[];
 					failedOp?: MaterializedFailedOp;
+					failedOps?: MaterializedFailedOp[];
 					linkIds?: string[];
 					merge?: {
 						deletedRelationIds?: string[];
@@ -60540,6 +60725,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					stampedAt?: string;
 					trackIds?: string[];
 					viewIds?: string[];
+					waiting?: MaterializedWaitingOp[];
 					workspaceIds?: string[];
 				};
 				revertedAt?: undefined;

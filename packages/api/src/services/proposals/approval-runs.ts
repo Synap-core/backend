@@ -72,6 +72,7 @@ import {
   PROPOSAL_APPROVE_EXPIRE_SECONDS,
   PROPOSAL_APPROVE_QUEUE,
   type ProposalApproveOutcome,
+  type ProposalApprovePayload,
 } from "@synap/jobs/workers/proposal-approve-worker.js";
 import type { Context } from "../../context.js";
 import type { MaterializeProgress } from "../../utils/materialize-composite.js";
@@ -571,11 +572,16 @@ function twinsOf(err: unknown): ApprovalRunTwin[] | null {
 /**
  * The job: claim the run, re-read the proposal, apply it through the approval
  * door after its gates, and record how it ended. Registered as the
- * `proposal-approve` handler at api boot.
+ * `proposal-approve` handler at api boot. The same queue carries a failed
+ * request the pod applies again by itself (`auto-apply-failed.ts`).
  */
-export async function runApprovalJob(payload: {
-  runId: string;
-}): Promise<ProposalApproveOutcome> {
+export async function runApprovalJob(
+  payload: ProposalApprovePayload
+): Promise<ProposalApproveOutcome> {
+  if ("autoApply" in payload) {
+    const { runAutoApplyJob } = await import("./auto-apply-failed.js");
+    return runAutoApplyJob(payload.autoApply);
+  }
   const startedAt = new Date();
   const [run] = await db
     .update(proposalApplyRuns)
@@ -676,7 +682,11 @@ export async function runApprovalJob(payload: {
     if (!result.success) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: "The approval did not apply.",
+        // A capture that applied part of itself says so: what landed stays,
+        // and its request names what needs a fix (`member-fixes.ts`).
+        message: result.partial
+          ? `${result.partial.filed} of ${result.partial.total} items were filed. The rest needs a fix: open the request.`
+          : "The approval did not apply.",
       });
     }
     const finishedAt = new Date();
