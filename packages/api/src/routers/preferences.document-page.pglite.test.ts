@@ -78,7 +78,6 @@ beforeAll(async () => {
   await as(U).updateViewMode({ context: "entities", mode: "table" });
 });
 
-
 describe("preferences.updateDocumentPage", () => {
   it("saves the page width and keeps everything else in uiPreferences", async () => {
     await as(U).updateDocumentPage({ width: 960 });
