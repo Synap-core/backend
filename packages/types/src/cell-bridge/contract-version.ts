@@ -9,7 +9,8 @@
  * or changes a param (`read-ops.ts`, `write-ops.ts`), an op's answer changes
  * shape (it joins or leaves `CELL_BRIDGE_PROJECT_SPACE_OPS`, a param becomes
  * a list), the init context gains a field a cell reads
- * (`CellFrameInitContext`), or a message gains a field.
+ * (`CellFrameInitContext`), a cell may declare a new input
+ * (`CELL_FRAME_INPUTS`), or a message gains a field.
  *
  *   1  the contract before 23 Nov 2026
  *   2  `views.execute` limit / offset, `update_entity` title (alone or with
@@ -39,5 +40,11 @@
  *      may open a `workspace` (`FRAME_OPEN_KINDS`). From 8 the shape also
  *      holds the project ops, the list params and the open kinds: moving an
  *      op in or out of them changes its answer.
+ *   9  the proposed input (`proposed-input.ts`, wave 7 design fe9803a4
+ *      §2.2): a renderer bundle's cell declares `inputs: ["proposed"]`, and
+ *      only then its init carries `proposed` (the object as a pending request
+ *      would leave it: the fields the request sets, their values now and
+ *      after); while it does, every write from the frame is answered denied.
+ *      From 9 the shape also holds the declarable inputs and the proposed ops.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 8;
+export const CELL_BRIDGE_CONTRACT_VERSION = 9;

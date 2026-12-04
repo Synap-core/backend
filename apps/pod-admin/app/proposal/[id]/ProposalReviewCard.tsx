@@ -110,10 +110,12 @@ import {
   ProposedObject,
   RecordGroupList,
 } from "./ProposedObject";
+import { ProposedRendered } from "./ProposedRendered";
 import {
   leaveOutRefs,
   leftOutRefs,
   objectLayerOf,
+  proposedFrameState,
 } from "./proposed-object-model";
 import type { RequestStory } from "@synap-core/types/needs-you";
 import {
@@ -1252,6 +1254,30 @@ export function ProposalReviewBody({
       target: entityTarget ? target : null,
     });
   };
+  /* The entity's own renderer draws the change when its cell declared it
+     draws a proposed state (frame contract v9): only the fields the request
+     sets, read on the reader's floor; else the field list with its marks. */
+  const rendered = (op: "update" | "delete" | "move" | "create") =>
+    entityFramed
+      ? proposedFrameState({
+          changes: (p.review as { changes?: readonly ProposalChangeInput[] })
+            .changes,
+          op,
+          move,
+          target,
+        })
+      : null;
+  const drawnBy = (proposed: ReturnType<typeof rendered>, own: ReactNode) => (
+    <ProposedRendered
+      entityId={p.targetType === "entity" ? (p.targetId ?? null) : null}
+      profileSlug={defs.targetKind}
+      workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+      title={p.targetName ? String(p.targetName) : ""}
+      proposed={proposed}
+    >
+      {own}
+    </ProposedRendered>
+  );
   /* The object's door sits on its frame while it is to decide. */
   const aboutDoor = objectDoor ? (
     <UpdatedDoor
@@ -1498,21 +1524,24 @@ export function ProposalReviewBody({
               layer={{ op: "move" }}
               aside={aboutDoor}
             >
-              <ProposedObject
-                view={objectLayerOf({
-                  record: null,
-                  move,
-                  name: p.targetName ? String(p.targetName) : null,
-                  kind: defs.targetKind,
-                  entity: true,
-                  definitions: defs.definitions,
-                  target,
-                })}
-                inline
-                framed
-                why={moveSays?.sentence ?? null}
-                onRetry={defs.retryTarget}
-              />
+              {drawnBy(
+                rendered("move"),
+                <ProposedObject
+                  view={objectLayerOf({
+                    record: null,
+                    move,
+                    name: p.targetName ? String(p.targetName) : null,
+                    kind: defs.targetKind,
+                    entity: true,
+                    definitions: defs.definitions,
+                    target,
+                  })}
+                  inline
+                  framed
+                  why={moveSays?.sentence ?? null}
+                  onRetry={defs.retryTarget}
+                />
+              )}
             </ProposedFrame>
           ) : move ? (
             <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
@@ -1625,7 +1654,7 @@ export function ProposalReviewBody({
                             layer={view.corner}
                             aside={aboutDoor}
                           >
-                            {object(false)}
+                            {drawnBy(rendered(view.op), object(false))}
                           </ProposedFrame>
                         );
                       }
