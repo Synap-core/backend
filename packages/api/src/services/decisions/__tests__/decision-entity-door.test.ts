@@ -6,7 +6,9 @@
  * against the ambient context the real gate reads, so a create the calling
  * key's grant does not allow throws here exactly as it did on the pod
  * (3 Dec, 15:15 UTC: "This key's grant does not allow
- * \"entity.decision.create\"", 8 answers from Synap Chat).
+ * \"entity.decision.create\"", 8 answers from Synap Chat). A write the
+ * caller names an agent on and forces to review (`agentUserId` +
+ * `forcePropose`, rung 2.1) comes back `proposed`, as the real gate files it.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
@@ -15,6 +17,8 @@ const h = vi.hoisted(() => ({
   ctx: null as Record<string, unknown> | null,
   input: null as Record<string, unknown> | null,
   result: { status: "created", id: "d1" } as Record<string, unknown>,
+  /** A gate that lets a forced review land (it never should). */
+  ignoreForcePropose: false,
   /** The ambient context the write gate would read, seen inside the write. */
   seen: null as null | { grant: unknown; agent: unknown; probe: boolean },
 }));
@@ -27,6 +31,13 @@ vi.mock("../../access-requests/refusals.js", () => ({
 }));
 vi.mock("../../../routers/entities.js", async () => {
   const dbm = await import("@synap/database");
+  /** Rung 2.1: an agent's write forced to review is a proposal. */
+  const forcedReview = (input: Record<string, unknown>) =>
+    input.forcePropose === true &&
+    typeof input.agentUserId === "string" &&
+    !h.ignoreForcePropose
+      ? { status: "proposed", proposalId: "p1" }
+      : null;
   const { grantWriteDenial } =
     await import("../../../utils/grant-write-check.js");
   const see = () => {
@@ -51,12 +62,12 @@ vi.mock("../../../routers/entities.js", async () => {
               data: { profileSlug: input.profileSlug },
             });
             if (denial) throw new Error(denial);
-            return h.result;
+            return forcedReview(input) ?? h.result;
           },
           update: async (input: Record<string, unknown>) => {
             h.input = input;
             see();
-            return h.result;
+            return forcedReview(input) ?? h.result;
           },
         };
       },
@@ -73,6 +84,7 @@ import {
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import {
   createDecisionEntity,
+  proposeRelayedDecision,
   updateDecisionEntity,
 } from "../decision-entity-door.js";
 
@@ -85,11 +97,14 @@ const APP_GRANT: KeyGrant = {
 const AS_THE_PERSON = { grant: undefined, agent: undefined, probe: false };
 
 const scope = { userId: "u1", workspaceId: "w1", sessionId: "s1" };
+/** The agent that relayed the person's words (`answer.relayedBy`). */
+const RELAYER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 describe("the decision entity door", () => {
   beforeEach(() => {
     h.result = { status: "created", id: "d1" };
     h.seen = null;
+    h.ignoreForcePropose = false;
   });
 
   it("creates a `decision` through entities.create AS THE PERSON, in the session", async () => {
@@ -164,7 +179,7 @@ describe("the decision entity door", () => {
     expect(h.seen).toEqual(AS_THE_PERSON);
   });
 
-  it("an acting agent (a relayed answer) never governs it: no proposal", async () => {
+  it("an acting agent in the request never governs the person's own answer: no proposal", async () => {
     await runWithActingAgent("agent-1", () =>
       createDecisionEntity(scope, { title: "t", properties: {} })
     );
@@ -178,5 +193,63 @@ describe("the decision entity door", () => {
       )
     );
     expect(h.seen).toEqual({ ...AS_THE_PERSON, probe: true });
+  });
+
+  // ── A RELAYED answer is a proposal (founder, 4 Dec 2026) ─────────────────
+
+  it("a RELAYED answer's decision is PROPOSED by the relaying agent, never filed as the person", async () => {
+    const proposalId = await runWithGrant(APP_GRANT, () =>
+      proposeRelayedDecision(scope, RELAYER, {
+        op: "create",
+        title: "Which account?",
+        properties: { chosenOption: "eu", answeredVia: "relayed" },
+        projectId: "p1",
+      })
+    );
+    expect(proposalId).toBe("p1");
+    // Attributed to the agent that relayed it, and forced to review.
+    expect(h.input).toMatchObject({
+      profileSlug: "decision",
+      title: "Which account?",
+      properties: { chosenOption: "eu", answeredVia: "relayed" },
+      targetWorkspaceId: "w1",
+      projectId: "p1",
+      agentUserId: RELAYER,
+      forcePropose: true,
+    });
+    // Filed for the person (they approve it), in the session; the relaying
+    // key's grant is not what decides it: the answer door already checked it.
+    expect(h.ctx).toMatchObject({ userId: "u1", sessionId: "s1" });
+    expect(h.seen).toEqual(AS_THE_PERSON);
+  });
+
+  it("a RELAYED answer to a slot opened for a decision proposes the UPDATE", async () => {
+    h.result = { status: "updated" };
+    const proposalId = await proposeRelayedDecision(scope, RELAYER, {
+      op: "update",
+      id: "d1",
+      properties: { decisionStatus: "accepted" },
+      deleteProperties: ["relayQuote"],
+    });
+    expect(proposalId).toBe("p1");
+    expect(h.input).toEqual({
+      id: "d1",
+      properties: { decisionStatus: "accepted" },
+      deleteProperties: ["relayQuote"],
+      agentUserId: RELAYER,
+      forcePropose: true,
+      source: "system",
+    });
+  });
+
+  it("a relayed decision that LANDED instead of being proposed THROWS", async () => {
+    h.ignoreForcePropose = true;
+    await expect(
+      proposeRelayedDecision(scope, RELAYER, {
+        op: "create",
+        title: "t",
+        properties: {},
+      })
+    ).rejects.toThrow(/was not proposed \(status: created\)/);
   });
 });

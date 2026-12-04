@@ -30233,6 +30233,10 @@ export type DecisionFilingOutcome = {
 	decisionId: string;
 	status: "updated";
 } | {
+	decisionId?: string;
+	proposalId: string;
+	status: "proposed";
+} | {
 	reason: string;
 	status: "failed";
 };

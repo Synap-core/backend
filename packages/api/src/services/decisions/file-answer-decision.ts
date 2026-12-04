@@ -11,6 +11,12 @@
  *   - otherwise ⇒ CREATE a `decision`, link it to what the agent looked at,
  *     and stamp `decisionId` on the slot.
  *
+ * A RELAYED answer (an agent carried the person's words, `via: 'relayed'`,
+ * not yet confirmed by their tap) files neither: the same create or update is
+ * PROPOSED by the relaying agent for the person to confirm (founder, 4 Dec
+ * 2026) and returned as `{status: 'proposed'}`, which is success. Nothing is
+ * linked or stamped on the slot: no decision exists until they approve it.
+ *
  * NOT IN THE ANSWER'S TRANSACTION, deliberately: the decision goes through the
  * canonical entity door (`decision-entity-door.ts`), which owns its own writes
  * and side effects. So a failure here can never lose the answer — and it is
@@ -30,6 +36,7 @@ import {
 } from "./decision-from-answer.js";
 import {
   createDecisionEntity,
+  proposeRelayedDecision,
   updateDecisionEntity,
 } from "./decision-entity-door.js";
 
@@ -38,6 +45,7 @@ const logger = createLogger({ module: "file-answer-decision" });
 export type DecisionFilingOutcome =
   | { status: "filed"; decisionId: string; slotStamped: boolean }
   | { status: "updated"; decisionId: string }
+  | { status: "proposed"; proposalId: string; decisionId?: string }
   | { status: "failed"; reason: string };
 
 /** `lookedAt` kinds that are link endpoints (`view` is not one). */
@@ -93,6 +101,11 @@ export async function fileAnswerDecision(p: {
     workspaceId: p.session.workspaceId,
     sessionId: p.session.id,
   };
+  // An agent relayed it and the person has not confirmed it: a proposal.
+  const relayedBy =
+    p.answer.via === "relayed" && !p.answer.confirmedAt
+      ? (p.answer.relayedBy ?? null)
+      : null;
 
   if (p.slot.decisionId) {
     try {
@@ -115,20 +128,49 @@ export async function fileAnswerDecision(p: {
           })
         : null;
       const existing = (row.properties ?? {}) as Record<string, unknown>;
+      const properties = decisionUpdateFromAnswer({
+        draft,
+        previous,
+        existing,
+        answer: p.answer,
+      });
+      const deleteProperties = staleRelayFields(existing, p.answer);
+      if (relayedBy) {
+        const proposalId = await proposeRelayedDecision(scope, relayedBy, {
+          op: "update",
+          id: p.slot.decisionId,
+          properties,
+          deleteProperties,
+        });
+        return {
+          status: "proposed",
+          proposalId,
+          decisionId: p.slot.decisionId,
+        };
+      }
       await updateDecisionEntity(
         scope,
         p.slot.decisionId,
-        decisionUpdateFromAnswer({
-          draft,
-          previous,
-          existing,
-          answer: p.answer,
-        }),
-        staleRelayFields(existing, p.answer)
+        properties,
+        deleteProperties
       );
       return { status: "updated", decisionId: p.slot.decisionId };
     } catch (err) {
       return failed(err, p, "update");
+    }
+  }
+
+  if (relayedBy) {
+    try {
+      const proposalId = await proposeRelayedDecision(scope, relayedBy, {
+        op: "create",
+        title: draft.title,
+        properties: draft.properties,
+        projectId: p.session.projectId,
+      });
+      return { status: "proposed", proposalId };
+    } catch (err) {
+      return failed(err, p, "create");
     }
   }
 

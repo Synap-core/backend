@@ -535,17 +535,21 @@ export const sessionHandlers: McpHandlerMap = {
           };
         }
       }
+      // A relayed answer's decision is PROPOSED for the person to confirm
+      // (founder, 4 Dec 2026): success, never "failed".
+      const decisionProposed =
+        decision?.status === "filed_for_review" ||
+        decision?.status === "proposed";
       return ok({
         ...result,
         ...(decision ? { decision } : {}),
-        next:
-          decision?.status === "filed_for_review"
-            ? "Recorded as the person's answer, marked relayed by you. Decision was filed for review as a proposal — it is pending approval. Go on with the answer; the decision will take effect once approved."
-            : result.status === "awaiting_tap"
-              ? "Recorded as waiting for the person's tap: it is a commitment. Do not act on it yet — synap_wait_for_answer until they confirm."
-              : result.status === "relayed"
-                ? "Recorded as the person's answer, marked relayed by you. Go on with it."
-                : "Withdrawn. The slot, if any, is yours again.",
+        next: decisionProposed
+          ? "Recorded as the person's answer, marked relayed by you. Decision was filed for review as a proposal — it is pending approval. Go on with the answer; the decision will take effect once approved."
+          : result.status === "awaiting_tap"
+            ? "Recorded as waiting for the person's tap: it is a commitment. Do not act on it yet — synap_wait_for_answer until they confirm."
+            : result.status === "relayed"
+              ? "Recorded as the person's answer, marked relayed by you. Go on with it."
+              : "Withdrawn. The slot, if any, is yours again.",
       });
     }
     return ok({

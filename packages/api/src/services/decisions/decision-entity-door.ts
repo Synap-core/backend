@@ -3,7 +3,8 @@
  * canonical `entities.create` / `entities.update` procedures, called AS THE
  * PERSON (never an agent principal: a decision filed from a person's answer
  * is their own act, so it is not a proposal and not `checkPermissionOrPropose`
- * — that gate is for AI mutations).
+ * — that gate is for AI mutations). The one exception is an answer an agent
+ * relayed: see "A RELAYED ANSWER IS A PROPOSAL" below.
  *
  * Calling the router rather than `EntityRepository` keeps every create-door
  * behaviour: profile validation, workspace placement, `projectId` filing
@@ -26,8 +27,20 @@
  * is still bounded by its grant: only this door, fed by a person's act, steps
  * out.
  *
+ * A RELAYED ANSWER IS A PROPOSAL (founder, 4 Dec 2026, on #1555): an answer
+ * an agent RELAYS (`via: 'relayed'`, `relaySessionAnswer`) stays a proposal for
+ * the person to confirm; it never files as the person. Only an answer the
+ * person gives themselves (a tap, or their Confirm of a relay) files as them.
+ * `proposeRelayedDecision` is that path: the same create / update, attributed
+ * to the relaying agent and forced to a proposal (`forcePropose`), so nothing
+ * lands until the person approves it. It also runs outside the request's
+ * context: the relaying key passed the answer door's grant, and a proposal
+ * widens nothing, so a key whose grant lacks `entity.decision.create` still
+ * files the proposal rather than failing.
+ *
  * NEVER SILENT: anything but a created/updated row throws, so the caller can
  * log it and say "failed" — a proposal or a dedup-hit is not a filed decision.
+ * On the relay path, anything but a proposal throws the same way.
  */
 
 import {
@@ -59,8 +72,12 @@ async function caller(scope: DecisionDoorScope) {
   return entitiesRouter.createCaller(ctx as unknown as Context);
 }
 
-/** Run `fn` as the person: no calling key's grant, no acting agent. */
-function asThePerson<T>(fn: () => Promise<T>): Promise<T> {
+/**
+ * Run `fn` outside the request's context: no calling key's grant, no acting
+ * agent (the relay path names its agent on the write itself). The request's
+ * probe marking is kept.
+ */
+function outsideTheRequest<T>(fn: () => Promise<T>): Promise<T> {
   const probe = isProbeWriteContext();
   return runOutsideRequestContext(() => runWithProbeWrites(probe, fn));
 }
@@ -74,7 +91,7 @@ export async function createDecisionEntity(
   }
 ): Promise<string> {
   const c = await caller(scope);
-  const res = (await asThePerson(() =>
+  const res = (await outsideTheRequest(() =>
     c.create({
       profileSlug: "decision",
       title: input.title,
@@ -102,7 +119,7 @@ export async function updateDecisionEntity(
   deleteProperties: string[] = []
 ): Promise<void> {
   const c = await caller(scope);
-  const res = (await asThePerson(() =>
+  const res = (await outsideTheRequest(() =>
     c.update({
       id,
       properties,
@@ -114,4 +131,65 @@ export async function updateDecisionEntity(
   if (res && res.status && res.status !== "updated") {
     throw new Error(`decision update did not land (status: ${res.status})`);
   }
+}
+
+/** What a relayed answer's decision becomes: a create or an update of one. */
+export type RelayedDecisionWrite =
+  | {
+      op: "create";
+      title: string;
+      properties: Record<string, unknown>;
+      projectId?: string | null;
+    }
+  | {
+      op: "update";
+      id: string;
+      properties: Record<string, unknown>;
+      deleteProperties?: string[];
+    };
+
+/**
+ * A RELAYED answer's decision, as a PROPOSAL by the relaying agent for the
+ * person to confirm (founder, 4 Dec 2026): never filed as the person. Returns
+ * the proposal's id; anything but a proposal throws.
+ */
+export async function proposeRelayedDecision(
+  scope: DecisionDoorScope,
+  /** The relaying agent's user id (`answer.relayedBy`). */
+  relayedBy: string,
+  write: RelayedDecisionWrite
+): Promise<string> {
+  const c = await caller(scope);
+  const governance = {
+    agentUserId: relayedBy,
+    forcePropose: true,
+    source: "system",
+  };
+  const res = (await outsideTheRequest(() =>
+    write.op === "create"
+      ? c.create({
+          profileSlug: "decision",
+          title: write.title,
+          properties: write.properties,
+          ...(scope.workspaceId
+            ? { targetWorkspaceId: scope.workspaceId }
+            : {}),
+          ...(write.projectId ? { projectId: write.projectId } : {}),
+          ...governance,
+        } as never)
+      : c.update({
+          id: write.id,
+          properties: write.properties,
+          ...(write.deleteProperties && write.deleteProperties.length > 0
+            ? { deleteProperties: write.deleteProperties }
+            : {}),
+          ...governance,
+        } as never)
+  )) as { status?: string; proposalId?: string };
+  if (res?.status !== "proposed" || !res.proposalId) {
+    throw new Error(
+      `relayed decision ${write.op} was not proposed (status: ${res?.status ?? "none"})`
+    );
+  }
+  return res.proposalId;
 }
