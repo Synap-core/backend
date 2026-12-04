@@ -96,3 +96,87 @@ describe("Hub PATCH — criteria reach the membrane only when they change", () =
     expect(gateData().criteria).toEqual(changed);
   });
 });
+
+/**
+ * C6 parity (decision 70205778): this door asks the SAME predicate as
+ * `updateFocusSession` (`isOwnSessionCriteriaChange`) and hands the gate its
+ * `ownSessionCriteria` proof, with a proposals receipt (its Undo) instead of
+ * the spine-only one. It used to never compute it, so an agent's own criteria
+ * change through the Hub was always proposed. The predicate reads the LOADED
+ * row: a `startedByAgentId` sent in the body is dropped (server-owned) and
+ * proves nothing.
+ */
+describe("Hub PATCH — an agent's own criteria change carries the C6 proof", () => {
+  const AGENT = "agent-1";
+  const C2 = {
+    key: "notes",
+    statement: "Notes exist",
+    check: { kind: "human" },
+  };
+  let findFirstSpy: ReturnType<typeof vi.spyOn>;
+
+  function agentApp(): HubHono {
+    const a: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    a.use("/*", async (c, next) => {
+      c.set("userId", USER_ID);
+      c.set("agentUserId", AGENT);
+      c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      await next();
+    });
+    registerFocusSessionsRoutes(a);
+    return a;
+  }
+  const agentPatch = (body: unknown) =>
+    agentApp().request(`/focus-sessions/${SESSION_ID}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const row = (over: Record<string, unknown>) =>
+    findFirstSpy.mockResolvedValue({
+      id: SESSION_ID,
+      userId: USER_ID,
+      workspaceId: null,
+      goal: "g",
+      status: "active",
+      criteria: [C1],
+      expectedOutputs: [],
+      agentIds: [AGENT],
+      playbookId: null,
+      ...over,
+    } as never);
+
+  beforeEach(() => {
+    h.gated = [];
+    findFirstSpy = vi.spyOn(db.query.focusSessions, "findFirst");
+  });
+  afterEach(() => findFirstSpy.mockRestore());
+
+  it("an addition on a playbook run the agent started: proven own, with an undoable receipt", async () => {
+    row({ origin: "playbook", metadata: { startedByAgentId: AGENT } });
+    await agentPatch({ criteria: [C1, C2] });
+    expect(h.gated).toHaveLength(1);
+    expect(h.gated[0]!.agentUserId).toBe(AGENT);
+    expect(h.gated[0]!.ownSessionCriteria).toBe(true);
+    expect(h.gated[0]!.sessionReceipt).toBeUndefined();
+    expect(gateData().criteria).toEqual([C1, C2]);
+  });
+
+  it("CONTROL: another agent started it — no proof, the spine receipt", async () => {
+    row({ origin: "playbook", metadata: { startedByAgentId: "agent-2" } });
+    await agentPatch({ criteria: [C1, C2] });
+    expect(h.gated[0]!.ownSessionCriteria).toBeUndefined();
+    expect(h.gated[0]!.sessionReceipt).toBe("activity");
+  });
+
+  it("a FORGED startedByAgentId in the body is dropped and proves nothing", async () => {
+    row({ origin: "human", metadata: {} });
+    await agentPatch({
+      metadata: { startedByAgentId: AGENT },
+      criteria: [C1, C2],
+    });
+    expect(h.gated[0]!.ownSessionCriteria).toBeUndefined();
+    expect(h.gated[0]!.sessionReceipt).toBe("activity");
+    expect(gateData().metadata).toBeUndefined();
+  });
+});

@@ -188,7 +188,14 @@ import {
   outputKeyWarnings,
   criteriaDiffer,
   dedupeOpenQuestions,
+  isOwnSessionCriteriaChange,
+  postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
+import { isUndoableSessionPatch } from "../../../services/focus-sessions/session-undo.js";
+import {
+  readSessionUndoSnapshot,
+  stampSessionUpdate,
+} from "../../../services/proposals/stamp-materialized.js";
 import {
   dedupedQuestionWarning,
   type DedupedQuestion,
@@ -2756,6 +2763,22 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         }
       }
 
+      // C6 (decision 70205778): a criteria change that is the agent's OWN to
+      // make applies directly — the SAME predicate `updateFocusSession` asks,
+      // read from the loaded row (a body `metadata` never reaches it: its
+      // server-owned keys were dropped above). Its receipt carries the Undo
+      // when every change in the patch is one an Undo restores.
+      const ownSessionCriteria =
+        !!agentUserId &&
+        patch.criteria !== undefined &&
+        (await isOwnSessionCriteriaChange({
+          session: existing,
+          next: patch.criteria as SessionCriterion[],
+          agentUserId,
+        }));
+      const ownCriteriaUndoable =
+        ownSessionCriteria && isUndoableSessionPatch(patch);
+
       // Gate data: every field being patched so focus_session/update can
       // materialize on approve. The goal rides ONLY when it changes; the session
       // is named by the display-only `sessionName` (`session-update-goal.ts`).
@@ -2781,8 +2804,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         reasoning: patch.reasoning,
         // This door stamps no Undo on its receipt, so nothing reads the row:
         // an auto-approved update's receipt is an event on the session's spine
-        // (`session-bookkeeping-receipt.ts`, plan 527996fa 0.7).
-        sessionReceipt: "activity",
+        // (`session-bookkeeping-receipt.ts`, plan 527996fa 0.7). The one
+        // exception: an own criteria change it can undo keeps its proposals
+        // receipt, stamped below.
+        ...(ownCriteriaUndoable ? {} : { sessionReceipt: "activity" as const }),
+        ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
         data: {
           id,
           ...sessionGoalPayload(existing, patch.goal),
@@ -2973,6 +2999,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         set.metadata = drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(metadataPatch)}::jsonb`;
       }
 
+      // UNDO RECORD for an own criteria change (C6), as `updateFocusSession`
+      // stamps it: the before-state read right before the write.
+      const ownCriteriaReceiptId =
+        ownCriteriaUndoable && "granted" in perm
+          ? perm.autoApprovedProposalId
+          : undefined;
+      const undoBefore = ownCriteriaReceiptId
+        ? await readSessionUndoSnapshot(db, id)
+        : null;
+
       let updated: typeof focusSessions.$inferSelect | undefined;
       try {
         [updated] = await writeSessionPatch(db, {
@@ -2990,12 +3026,31 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         throw err;
       }
 
+      if (updated && ownCriteriaReceiptId) {
+        await stampSessionUpdate({
+          proposalId: ownCriteriaReceiptId,
+          sessionId: id,
+          before: undoBefore,
+          after: updated,
+        });
+      }
+
       // GRADES DECLARED UP FRONT (W5): a written criteria change keeps the
       // grade slots in step, as every criteria door does. Never throws.
       if (updated && patch.criteria !== undefined) {
         const { fileDeclaredGradeSlots } =
           await import("../../../services/focus-sessions/evaluations/record.js");
         await fileDeclaredGradeSlots(id);
+      }
+      // C6: the own criteria change says so in the room, with its Undo.
+      if (updated && ownSessionCriteria && patch.criteria !== undefined) {
+        await postOwnCriteriaChangeNotice({
+          sessionId: id,
+          before: existing.criteria,
+          after: patch.criteria as SessionCriterion[],
+          receiptId: ownCriteriaReceiptId,
+          updatedAt: updated.updatedAt ?? null,
+        });
       }
 
       // The TARGETS, after the row write, through THE writer every door uses.
