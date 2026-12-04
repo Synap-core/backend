@@ -35,6 +35,7 @@ import { DEFAULT_AI_POSTURES } from "../utils/ai-posture-defaults.js";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import { isUuid } from "@synap-core/types/property-render";
+import type { TemporalRole } from "../utils/temporal-role.js";
 
 export interface EffectiveProperty extends PropertyDef {
   required: boolean;
@@ -46,6 +47,14 @@ export interface EffectiveProperty extends PropertyDef {
    * (`nearestLifecycleLink`). Read it; never guess from a select's name.
    */
   isLifecycle: boolean;
+  /**
+   * When this DATE property says the profile's records happen
+   * (`at | start | end | due`, `utils/temporal-role.ts`), from the link that
+   * declares it — the NEAREST profile in the hierarchy wins, as for the
+   * lifecycle. Null = no role. Optional only so hand-built fixtures keep
+   * compiling; `getEffectiveProperties` always sets it.
+   */
+  temporalRole?: TemporalRole | null;
 }
 
 /**
@@ -793,6 +802,7 @@ export class ProfileResolutionService {
             defaultValue: profileProperty.defaultValue,
             displayOrder: profileProperty.displayOrder,
             isLifecycle: propertyDef.slug === lifecycleSlug,
+            temporalRole: profileProperty.temporalRole ?? null,
           });
         } else {
           // Child overrides: required can only go up; child default + order take precedence
@@ -805,6 +815,8 @@ export class ProfileResolutionService {
                 ? profileProperty.defaultValue
                 : existing.defaultValue,
             displayOrder: profileProperty.displayOrder,
+            // Nearest declaration wins (leaf over ancestor), as the lifecycle.
+            temporalRole: profileProperty.temporalRole ?? existing.temporalRole,
           });
         }
       }
