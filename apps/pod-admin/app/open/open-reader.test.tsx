@@ -116,7 +116,7 @@ describe("OpenObject: the card or the reader", () => {
     );
   });
 
-  it("a filled document (Synap's editor draws its page) keeps its sentence in sight too; a view's stays in ⋯", () => {
+  it("a filled document (Synap's editor draws its page) keeps its sentence in sight, in the bar; a view's stays in ⋯", () => {
     const doc = renderToStaticMarkup(
       <OpenObject
         reader="fill"
@@ -130,10 +130,11 @@ describe("OpenObject: the card or the reader", () => {
       </OpenObject>
     );
     expect(doc).toContain('data-reader="fill"');
-    expect(doc).toContain("You can edit it here.");
-    expect(doc.indexOf("You can edit it here.")).toBeLessThan(
-      doc.indexOf("<p>page</p>")
-    );
+    // In the bar, after the title: never a line floating over the page.
+    const bar = doc.slice(0, doc.indexOf("</header>"));
+    expect(bar).toContain("You can edit it here.");
+    const body = doc.slice(doc.indexOf("<main"));
+    expect(body).not.toContain("You can edit it here.");
     const view = renderToStaticMarkup(
       <OpenObject
         reader="fill"
