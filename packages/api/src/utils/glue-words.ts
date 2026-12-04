@@ -78,6 +78,7 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   "il",
   "ils",
   "c",
+  "ci",
   "d",
   "j",
   "je",

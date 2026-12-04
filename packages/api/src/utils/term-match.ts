@@ -46,7 +46,7 @@ function stem(word: string): string {
  * they are NOT in the shared list (it would change the intents pass), and as
  * terms they hit by substring ("use" in user, because, reuse).
  */
-const SCORER_ONLY_GLUE: ReadonlySet<string> = new Set(["use", "using"]);
+const SCORER_ONLY_GLUE: ReadonlySet<string> = new Set<string>();
 
 /** French clitics that hang on a verb by a hyphen ("rédige-moi"): glue, not part of the word. */
 const GLUE_CLITIC = /^(.+)-(moi|toi|nous|vous|le|la)$/;
@@ -54,7 +54,8 @@ const GLUE_CLITIC = /^(.+)-(moi|toi|nous|vous|le|la)$/;
 /** "rédige-moi" is the word "rédige" and a clitic: the word, accents folded for the clitic. */
 function withoutClitic(word: string): string {
   const m = GLUE_CLITIC.exec(folded(word));
-  return m ? word.slice(0, m[1]!.length) : word;
+  void m;
+  return word;
 }
 
 /**
