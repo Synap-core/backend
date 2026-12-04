@@ -250,6 +250,59 @@ export const PROPOSAL_GET = READS("proposal", "entity");
 export const LOAD_SKILL = READS();
 
 /**
+ * THE AI TURN'S SKILLS READ (`GET /agent-skills/executable` and
+ * `/agent-skills/executable/:id`, hub `skills.getSkills` / `getSkill`): what
+ * the AI service's skill loader reads at the start of every turn, the
+ * person's runnable code skills (wrapped as tools) and instruction skills and
+ * rules (put in the prompt). Admitted when one live scope grants
+ * `skill.read`, pinned or not (founder decision 88c51839 #1); the hub door
+ * then keeps only the rows that scope's place reaches
+ * ({@link skillReadableByGrant}): an unpinned scope (or an app's pod-wide
+ * read) reads every skill on the person's floor, a scope pinned to spaces
+ * reads the skills stored in those spaces, never a pod-wide or personal one,
+ * nor a skill shared into the space from elsewhere (fail closed), and a
+ * project or object pin reads none. Asked for a place no scope reaches, the
+ * door refuses, naming 'skill.read', never an empty list.
+ *
+ * Reading a CODE skill under `skill.read` widens nothing: the door returns
+ * the row (its code and declared parameters), the same text `skill.read`
+ * already lets this key read; it runs nothing. When the AI service runs it,
+ * it runs in a V8 isolate (isolated-vm: memory and time caps, no host access
+ * beyond its bridges), and every pod read or write its bridges make goes out
+ * on the SAME turn's delegation (`bindRequestCustomerContext`), so it meets
+ * this fence and the write gate under the same grant. The loader asks for
+ * approved skills only (`approved=true`), so what runs is what the person
+ * approved.
+ */
+const EXECUTABLE_SKILLS = NARROWED("skill", []);
+
+/**
+ * May this request's key read a skill stored in `workspaceId` (`null`: a
+ * pod-wide or personal skill, in no space) through EXECUTABLE_SKILLS? Every
+ * unfenced caller may; a fenced key when one scope grants `skill.read` and
+ * its place reaches there (`grantReadsInSpace`).
+ */
+export function skillReadableByGrant(
+  grant: KeyGrant | null | undefined,
+  workspaceId: string | null
+): boolean {
+  return (
+    !isFencedGrant(grant) || grantReadsInSpace(grant!, ["skill"], workspaceId)
+  );
+}
+
+/**
+ * The refusal of a skills list whose asked place no `skill.read` scope
+ * reaches: a refusal naming the permission, never an empty list.
+ */
+export function skillsOutsideGrantMessage(workspaceId: string | null): string {
+  const where = workspaceId
+    ? ` in space ${workspaceId}`
+    : " outside a space (pod-wide and personal skills)";
+  return `This key's grant does not let it read skills${where}: it needs 'skill.read' there. Nothing was read: this is a refusal, not an empty list. The person can widen this access in pod admin.`;
+}
+
+/**
  * Recall the person's remembered facts (`knowledge_facts`, owner-pinned):
  * `POST /memory/search` (by embedding) and its full-text twin `GET /memory`
  * (`knowledgeRepository.searchFacts`), which the Raycast extension's recall
@@ -1394,6 +1447,9 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // the path undecoded (`decodeURI` leaves `%2F`), so one segment.
   [/^\/agent-skills\/by-slug\/[^/]+\/?$/, LOAD_SKILL],
   [route("/agent-skills/:id"), LOAD_SKILL],
+  // The AI turn's skills: the rows `skill.read` reaches (EXECUTABLE_SKILLS).
+  [/^\/agent-skills\/executable\/?$/, EXECUTABLE_SKILLS],
+  [route("/agent-skills/executable/:id"), EXECUTABLE_SKILLS],
   // The pod's stored cell sources (finding 7da9c21f). `GET /cells` and
   // `GET /cells/:typeKey` read the active frame / iframe `widget_definitions`
   // of one space (person's membership checked) or pod-wide, THROUGH the

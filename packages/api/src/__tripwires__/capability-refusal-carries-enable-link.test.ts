@@ -24,10 +24,11 @@
  * reviewable. So is the run refused at filing by the one filing check
  * (`can-apply.ts`, mapped by `filingRefusalOf`): its reason is opaque here, so
  * it is exempt only while the check's `capability.run` entry PROVES it refuses
- * through `recipeRunRefusalAtFiling` alone, and builtin-verbs.ts PROVES those
- * codes are configuration codes (`recipeFilingExemption`); a code that reads
- * approval-class, maps to a governance failure class, or an entry that refuses
- * any other way puts it back in scope.
+ * through the proven filing checks alone (`recipeRunRefusalAtFiling`, and
+ * `libraryAddRefusalAtFiling` for `library.add`), and builtin-verbs.ts PROVES
+ * each one refuses only with configuration codes (`recipeFilingExemption`); a
+ * code that reads approval-class, maps to a governance failure class, or an
+ * entry that refuses any other way puts it back in scope.
  *
  * What it does NOT cover: the recipe refusal's message TEXT is not classified
  * (an UNKNOWN_RECIPE sentence may say "approved version", which is accurate:
@@ -139,40 +140,84 @@ function isRecipeFilingRefusal(
 }
 
 /**
- * Proves, from builtin-verbs.ts's own source, that `recipeRunRefusalAtFiling`
- * only refuses with configuration codes: it returns `null` for any code not in
- * `RECIPE_REFUSED_AT_FILING`, and every member of that set (a) has no
- * approval, grant or enablement word and (b) maps, in `RECIPE_REFUSAL_CLASS`,
- * to a configuration class. Any failed proof drops the exemption, so the deny
- * falls back in scope and the enable-link assertion goes red.
+ * The filing checks the one filing check's `capability.run` entry may refuse
+ * through, each with the set it gates on and the variable it refuses with.
+ */
+const FILING_CHECKS = [
+  {
+    fn: "recipeRunRefusalAtFiling",
+    set: "RECIPE_REFUSED_AT_FILING",
+    refusal: "planned",
+  },
+  {
+    fn: "libraryAddRefusalAtFiling",
+    set: "LIBRARY_ADD_REFUSED_AT_FILING",
+    refusal: "refusal",
+  },
+] as const;
+
+/**
+ * Proves, from builtin-verbs.ts's own source, that each filing check of
+ * {@link FILING_CHECKS} only refuses with configuration codes: it returns
+ * `null` for any code not in its set, and every member of that set (a) has no
+ * approval, grant or enablement word and (b) maps, in `RECIPE_REFUSAL_CLASS`
+ * or `LIBRARY_ADD_REFUSAL_CLASS`, to a configuration class. Any failed proof
+ * drops the exemption, so the deny falls back in scope and the enable-link
+ * assertion goes red.
  */
 function recipeFilingExemption(): { ok: boolean; problems: string[] } {
   const src = readFileSync(BUILTIN_VERBS, "utf-8");
   const problems: string[] = [];
-  const set =
-    /const RECIPE_REFUSED_AT_FILING: ReadonlySet<string> = new Set\(\[([^\]]*)\]\)/.exec(
-      src
-    );
-  const codes = [...(set?.[1] ?? "").matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
-  if (codes.length === 0)
-    problems.push("RECIPE_REFUSED_AT_FILING not found or empty");
-  const map =
-    /const RECIPE_REFUSAL_CLASS: Record<string, FailureErrorClass> = \{([^}]*)\}/.exec(
-      src
-    );
-  if (!map) problems.push("RECIPE_REFUSAL_CLASS not found");
-  const classOf = new Map(
-    [...(map?.[1] ?? "").matchAll(/(\w+):\s*"(\w+)"/g)].map((m) => [m[1], m[2]])
-  );
-  for (const code of codes) {
-    if (APPROVAL_CLASS.test(code.replace(/_/g, " ")))
-      problems.push(`${code} reads approval-class`);
-    const cls = classOf.get(code);
-    if (!cls || !CONFIGURATION_CLASSES.has(cls))
-      problems.push(`${code} maps to ${cls ?? "no class"}`);
+  const classOf = new Map<string, string>();
+  for (const name of ["RECIPE_REFUSAL_CLASS", "LIBRARY_ADD_REFUSAL_CLASS"]) {
+    const map = new RegExp(
+      `const ${name}: Record<string, FailureErrorClass> = \\{([^}]*)\\}`
+    ).exec(src);
+    if (!map) problems.push(`${name} not found`);
+    for (const m of (map?.[1] ?? "").matchAll(/(\w+):\s*"(\w+)"/g))
+      if (!classOf.has(m[1]!)) classOf.set(m[1]!, m[2]!);
   }
-  // The one filing check's `capability.run` entry refuses ONLY with what
-  // `recipeRunRefusalAtFiling` returns: its one refusing return is that call.
+  for (const check of FILING_CHECKS) {
+    const set = new RegExp(
+      `const ${check.set}: ReadonlySet<string> = new Set\\(\\[([^\\]]*)\\]\\)`
+    ).exec(src);
+    const codes = [...(set?.[1] ?? "").matchAll(/"([A-Z_]+)"/g)].map(
+      (m) => m[1]!
+    );
+    if (codes.length === 0) problems.push(`${check.set} not found or empty`);
+    for (const code of codes) {
+      if (APPROVAL_CLASS.test(code.replace(/_/g, " ")))
+        problems.push(`${code} reads approval-class`);
+      const cls = classOf.get(code);
+      if (!cls || !CONFIGURATION_CLASSES.has(cls))
+        problems.push(`${code} maps to ${cls ?? "no class"}`);
+    }
+    const fn = new RegExp(
+      `export async function ${check.fn}\\([\\s\\S]*?\\n\\}\\n`
+    ).exec(src);
+    if (!fn) {
+      problems.push(`${check.fn} not found`);
+      continue;
+    }
+    if (
+      !new RegExp(`!${check.set}\\.has\\(${check.refusal}\\.code\\)`).test(
+        fn[0]
+      )
+    )
+      problems.push(`${check.fn} does not gate on the set`);
+    const returns = [...fn[0].matchAll(/return \{([^}]*)\}/g)];
+    if (
+      returns.length !== 1 ||
+      !new RegExp(`reasonCode:\\s*${check.refusal}\\.code\\b`).test(
+        returns[0]![1]!
+      )
+    )
+      problems.push(
+        `${check.fn} must refuse once, with reasonCode: ${check.refusal}.code`
+      );
+  }
+  // The one filing check's `capability.run` entry refuses ONLY with what a
+  // proven filing check returns: each refusing return is one of those calls.
   const entry = /"capability\.run": async \([\s\S]*?\n {2}\},\n/.exec(
     readFileSync(CAN_APPLY, "utf-8")
   );
@@ -182,27 +227,11 @@ function recipeFilingExemption(): { ok: boolean; problems: string[] } {
       m[1]!.trim()
     );
     const refusing = returns.filter((r) => r !== "null");
-    if (
-      refusing.length !== 1 ||
-      !/^recipeRunRefusalAtFiling\(/.test(refusing[0]!)
-    )
+    const proven = (r: string) =>
+      FILING_CHECKS.some((c) => r.startsWith(`${c.fn}(`));
+    if (refusing.length === 0 || !refusing.every(proven))
       problems.push(
-        `capability.run entry must refuse only through recipeRunRefusalAtFiling (returns: ${returns.join(" | ")})`
-      );
-  }
-  const fn =
-    /export async function recipeRunRefusalAtFiling\([\s\S]*?\n\}\n/.exec(src);
-  if (!fn) problems.push("recipeRunRefusalAtFiling not found");
-  else {
-    if (!/!RECIPE_REFUSED_AT_FILING\.has\(planned\.code\)/.test(fn[0]))
-      problems.push("recipeRunRefusalAtFiling does not gate on the set");
-    const returns = [...fn[0].matchAll(/return \{([^}]*)\}/g)];
-    if (
-      returns.length !== 1 ||
-      !/reasonCode:\s*planned\.code\b/.test(returns[0][1])
-    )
-      problems.push(
-        "recipeRunRefusalAtFiling must refuse once, with reasonCode: planned.code"
+        `capability.run entry must refuse only through ${FILING_CHECKS.map((c) => c.fn).join(" or ")} (returns: ${returns.join(" | ")})`
       );
   }
   return { ok: problems.length === 0, problems };

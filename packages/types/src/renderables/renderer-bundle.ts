@@ -75,11 +75,24 @@ export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 4;
  * Raised from 2 MiB on 2 Dec 2026, on the measured build (devbox metafile):
  * the editor as a self-contained `kit:editor` layer is 2,814,113 bytes
  * (lucide-react 595 KiB, react-aria 261, highlight.js 187, the markdown
- * engine 160, ...), the `kit:whiteboard` layer about 1,364 KiB. 3 MiB keeps
- * about 0.3 MiB of headroom over the editor and 1 MiB under the ceiling.
- * Raise it on purpose, with the new measure, never to make a build pass.
+ * engine 160, ...), the `kit:whiteboard` layer about 1,364 KiB.
+ *
+ * Raised from 3 MiB to 3.9 MiB on 3 Dec 2026 (lead's decision, option A of
+ * the whiteboard-parity lane, plan d8266f89 W3): pod admin's whiteboard frame
+ * draws the browser's branded canvas (founder: "we still have the simple
+ * whiteboard & not our branded one"). Measured at app-bases 049a5819 (devbox,
+ * RENDERER_BUNDLE_SIZE_REPORT): the `kit:whiteboard` layer with the canvas is
+ * 3,964,650 bytes (lucide-react 595 KiB for icons by name, tldraw's inlined
+ * fonts 504, tldraw 391 + editor 256, @synap-core/types 242, highlight.js
+ * 167, react-aria 158, ...). 3.9 MiB is the kit's rule: the most headroom
+ * that stays installable under the 4 MiB ceiling every pod's install check
+ * holds. Per-module delivery (plan fcd104ef: lucide as one shared module) is
+ * how the size comes back down. Raise it on purpose, with the new measure,
+ * never to make a build pass.
  */
-export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = 3 * 1024 * 1024;
+export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = Math.floor(
+  3.9 * 1024 * 1024
+);
 
 /** The base kit's specifier, read as `cellModuleNeedsKit` reads it. */
 const IMPORTS_BASE_KIT = /["']@synap\/kit["']/;

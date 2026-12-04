@@ -664,7 +664,7 @@ function actionLine(
         ? "Update the payment method to keep it running."
         : "Update the payment method to continue.";
     case "raise_limit":
-      return "Raise the monthly limit, add credits or switch plan to continue.";
+      return "Raise or remove the monthly limit to continue.";
     case "ask_admin": {
       const what = switchedOff ? "turn AI back on" : ASK_ADMIN_TO[kind];
       return what ? `Ask an admin to ${what}.` : null;

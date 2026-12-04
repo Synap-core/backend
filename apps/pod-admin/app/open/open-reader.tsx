@@ -16,11 +16,14 @@
  *   ⋯     what the card showed around the content: its facts, who is signed
  *         in and on which pod, and Advanced; a view's sentence too. Below `sm`
  *         it also holds Share and the doors, which leave the bar to the title.
- *         A document's sentence stays in sight, one quiet line above its
- *         body, in either layout (a document Synap's editor draws fills):
- *         it says whether this is the document or a copy of a live one
- *         (founder Q8, 3 Nov 2026), and what the reader may do there, which
- *         a reader must not have to dig for.
+ *         A document's sentence stays in sight: it says whether this is the
+ *         document or a copy of a live one (founder Q8, 3 Nov 2026), and
+ *         what the reader may do there, which a reader must not have to dig
+ *         for. Over a page that fills the window (a document Synap's editor
+ *         draws, its own title and column), it sits in the bar after the
+ *         kind (founder, 4 Dec 2026: never a line floating over the page),
+ *         and in the ⋯ below `md`; over the document frame, one quiet line
+ *         above the body.
  *   body  the rest of the window, owning its scroll: no card, no box inside a
  *         box, no second scrollbar. A view fills the width; a document reads
  *         at the document frame (page grammar §2).
@@ -69,8 +72,10 @@ export function OpenReader({
 }) {
   const t = openT();
   const { podHost, identity, canGoHome } = useReceiverIdentity();
-  // A document's sentence reads in sight (above its body), never in the ⋯.
+  // A document's sentence reads in sight, never only in the ⋯: in the bar
+  // over a filling page, above the body at the document frame.
   const sentenceInSight = layout === "document" || header.kind === "document";
+  const sentenceInBar = layout === "fill" && header.kind === "document";
   const href = usePageHref();
   const noun = header.noun ?? kindLabel(header.kind);
   // The trail's last crumb is this page (its title is the h1).
@@ -137,6 +142,11 @@ export function OpenReader({
               {noun}
             </span>
           )}
+          {header.summary && sentenceInBar && (
+            <span className="hidden min-w-0 shrink truncate text-[12.5px] text-foreground/50 md:inline">
+              {header.summary}
+            </span>
+          )}
           {header.status && (
             <StatusPill
               kind={header.status.kind}
@@ -169,8 +179,10 @@ export function OpenReader({
                 {share}
                 {doors}
               </div>
-              {header.summary && !sentenceInSight && (
-                <p className="text-[13px] leading-relaxed text-foreground/70">
+              {header.summary && (!sentenceInSight || sentenceInBar) && (
+                <p
+                  className={`text-[13px] leading-relaxed text-foreground/70${sentenceInBar ? " md:hidden" : ""}`}
+                >
                   {header.summary}
                 </p>
               )}
@@ -200,11 +212,6 @@ export function OpenReader({
         <div className={readerBodyClass(layout)}>
           {layout === "fill" ? (
             <FillBottomGapContext.Provider value={READER_FILL_BOTTOM_GAP}>
-              {header.summary && sentenceInSight && (
-                <p className="mb-2 px-1 text-[13px] leading-relaxed text-foreground/65">
-                  {header.summary}
-                </p>
-              )}
               {children}
             </FillBottomGapContext.Provider>
           ) : (

@@ -1421,6 +1421,10 @@ describe("Hub REST GET routes are classified (derived from the served routes)", 
     expect(getRouteClassified("/errors/:requestId")).toBe(true); // REFUSED
     expect(getRouteClassified("/calendar/feed")).toBe(true); // owner-wide
     expect(getRouteClassified("/zz-not-a-route")).toBe(false);
-    expect(getRouteClassified("/agent-skills/executable")).toBe(false);
+    // A served route still in the baseline (derived: a fixed sample went
+    // stale the day its door was classified, as /agent-skills/executable).
+    const sample = UNCLASSIFIED_READ_ROUTES.find((k) => !k.includes(":"));
+    expect(sample).toBeDefined();
+    expect(getRouteClassified(sample!.replace(/^GET /, ""))).toBe(false);
   });
 });

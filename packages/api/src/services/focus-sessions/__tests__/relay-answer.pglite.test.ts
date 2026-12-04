@@ -5,7 +5,9 @@
  *   - an agent relays the person's chat words to the EXACT question it asked
  *     (`POST /focus-sessions/:id/answers/relay`): a ROUTINE ask is answered,
  *     stamped `via: 'relayed'` + `relayedBy` + `quote` on the slot AND the
- *     room question, its decision filed with the relay recorded, nobody woken;
+ *     room question, its decision PROPOSED by the relaying agent with the
+ *     relay recorded (never filed as the person: founder, 4 Dec 2026), nobody
+ *     woken;
  *   - a COMMITMENT is not answered: `pendingRelay` on the slot and the
  *     question, the slot still owed (and its needs-you row carries the relay),
  *     no event, no decision, no wake;
@@ -23,7 +25,7 @@
  *     may take, and always leaves its note on the record;
  *   - the pod forces the tap for a session stopped at its gate and for a
  *     slot about a pending human-only status move, and pushes for it;
- *   - "Not what I said" re-opens the decision the relay decided, and never
+ *   - "Not what I said" re-opens the decision the relay answered, and never
  *     re-asks an ended session.
  *
  * Stubbed, and why — the same seams as `answer-loop.pglite.test.ts`: transport
@@ -59,6 +61,8 @@ const h = vi.hoisted(() => ({
     properties: Record<string, unknown>;
     deleteProperties?: string[];
   }>,
+  /** Decisions a relay PROPOSED (`proposeRelayedDecision`). */
+  proposals: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -149,6 +153,14 @@ vi.mock("../../decisions/decision-entity-door.js", () => ({
     deleteProperties?: string[]
   ) => {
     h.decisionUpdates.push({ id, properties, deleteProperties });
+  },
+  proposeRelayedDecision: async (
+    _scope: unknown,
+    relayedBy: string,
+    write: Record<string, unknown>
+  ) => {
+    h.proposals.push({ relayedBy, ...write });
+    return "pppppppp-pppp-4ppp-8ppp-pppppppppppp";
   },
 }));
 
@@ -368,9 +380,10 @@ describe("the relay door", () => {
     h.triggers.length = 0;
     h.decisions.length = 0;
     h.decisionUpdates.length = 0;
+    h.proposals.length = 0;
   });
 
-  it("ROUTINE: answers the slot and its question, marked relayed; files the decision with the relay; wakes nobody", async () => {
+  it("ROUTINE: answers the slot and its question, marked relayed; PROPOSES the decision, never files it as the person; wakes nobody", async () => {
     const { sessionId, channelId } = await seed();
     const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
     const res = await relay(sessionId, {
@@ -387,6 +400,11 @@ describe("the relay door", () => {
       stakes: "routine",
       questionId: qid,
       expectedLabel: LABEL,
+      // Proposed is success: the decision waits for the person's approval.
+      decision: {
+        status: "proposed",
+        proposalId: "pppppppp-pppp-4ppp-8ppp-pppppppppppp",
+      },
     });
 
     const s = await slot(sessionId);
@@ -411,14 +429,23 @@ describe("the relay door", () => {
       via: "relayed",
       relayedBy: AGENT,
     });
-    // The decision door is reached with the relay recorded.
-    expect(h.decisions).toHaveLength(1);
-    expect(h.decisions[0]!.properties).toMatchObject({
-      chosenOption: "eu",
-      answeredVia: "relayed",
+    // A relayed answer stays a proposal for the person to confirm: nothing
+    // is filed as them (founder, 4 Dec 2026). The proposal is the relaying
+    // agent's, with the relay recorded.
+    expect(h.decisions).toHaveLength(0);
+    expect(h.proposals).toHaveLength(1);
+    expect(h.proposals[0]).toMatchObject({
       relayedBy: AGENT,
-      relayQuote: "the EU one obviously",
+      op: "create",
+      properties: {
+        chosenOption: "eu",
+        answeredVia: "relayed",
+        relayedBy: AGENT,
+        relayQuote: "the EU one obviously",
+      },
     });
+    // No decision exists yet, so none is stamped on the slot.
+    expect(s.decisionId).toBeUndefined();
     expect(h.triggers).toHaveLength(0);
   });
 
@@ -1142,8 +1169,28 @@ describe("the relay door", () => {
 
   // ── "Not what I said" ──────────────────────────────────────────────────────
 
-  it("NOT WHAT I SAID re-opens the decision the relay decided, without its pick or its words", async () => {
-    const { sessionId, channelId } = await seed();
+  it("NOT WHAT I SAID re-opens the decision the relay answered, without its pick or its words", async () => {
+    // A slot opened for a decision (the decision-ask reactor's): the relay
+    // PROPOSES its update, never applies it as the person.
+    const decisionId = randomUUID();
+    await q(
+      `insert into entities (id, title, properties) values ($1, $2, $3::jsonb)`,
+      [
+        decisionId,
+        "Which Stripe account?",
+        JSON.stringify({ decisionStatus: "proposed" }),
+      ]
+    );
+    const { sessionId, channelId } = await seed({
+      outputs: [
+        {
+          kind: "document",
+          label: LABEL,
+          unblocks: "The billing switch-over",
+          decisionId,
+        },
+      ],
+    });
     await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
     await relay(sessionId, {
       disposition: "answered",
@@ -1151,7 +1198,15 @@ describe("the relay door", () => {
       quote: "the EU one",
       value: EU,
     });
-    expect((await slot(sessionId)).decisionId).toBeTruthy();
+    expect((await slot(sessionId)).decisionId).toBe(decisionId);
+    expect(h.proposals).toHaveLength(1);
+    expect(h.proposals[0]).toMatchObject({
+      relayedBy: AGENT,
+      op: "update",
+      id: decisionId,
+      properties: { chosenOption: "eu", answeredVia: "relayed" },
+    });
+    expect(h.decisionUpdates).toHaveLength(0);
     const res = await personAnswer(sessionId, {
       expectedLabel: LABEL,
       rejectRelayed: true,
