@@ -1622,6 +1622,10 @@
                         "enum": ["kind", "role"],
                         "description": "kind = the record's own date; role = a date on one of its role facets."
                       },
+                      "day": {
+                        "type": "string",
+                        "description": "An all-day date: its day (YYYY-MM-DD); place it by day."
+                      },
                       "roleSlug": { "type": "string" },
                       "facetId": { "type": "string" },
                       "status": { "type": ["string", "null"] },
@@ -1629,6 +1633,31 @@
                     },
                     "required": ["at", "field", "role", "via"]
                   }
+                },
+                "span": {
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "object",
+                      "properties": {
+                        "at": { "type": "string" },
+                        "day": { "type": "string" },
+                        "field": { "type": "string" }
+                      },
+                      "required": ["at", "field"]
+                    },
+                    "end": {
+                      "type": "object",
+                      "properties": {
+                        "at": { "type": "string" },
+                        "day": { "type": "string" },
+                        "field": { "type": "string" }
+                      },
+                      "required": ["at", "field"]
+                    }
+                  },
+                  "required": ["start", "end"],
+                  "description": "The record's start → end span when it covers the whole window (neither date inside)."
                 },
                 "properties": { "type": "object", "additionalProperties": {} },
                 "createdAt": { "type": "string" },
@@ -11284,6 +11313,16 @@
             "required": false,
             "description": "Comma-separated lifecycle categories (open, active, paused, done, lost).",
             "name": "statusCategory",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "IANA zone an all-day date is read in (default UTC): it is in the window when its day, there, overlaps it."
+            },
+            "required": false,
+            "description": "IANA zone an all-day date is read in (default UTC): it is in the window when its day, there, overlaps it.",
+            "name": "timeZone",
             "in": "query"
           },
           {
@@ -55071,6 +55110,10 @@
                     "resolvedVia": {
                       "type": "string",
                       "enum": ["project", "default-flag", "only-brand"]
+                    },
+                    "card": {
+                      "type": ["string", "null"],
+                      "description": "The brand card agents see at session start: a few lines naming the brand, its grounds and primary colour, fonts, sonic logo and where to read more. Only for a project's own brand (`resolvedVia: project`); null otherwise."
                     }
                   },
                   "required": [
@@ -55080,7 +55123,8 @@
                     "brandWorkspaceId",
                     "brandIdentityId",
                     "projectId",
-                    "resolvedVia"
+                    "resolvedVia",
+                    "card"
                   ]
                 }
               }

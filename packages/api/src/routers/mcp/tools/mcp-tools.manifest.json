@@ -142,6 +142,10 @@
                   "type": "string",
                   "enum": ["open", "active", "paused", "done", "lost"]
                 }
+              },
+              "timeZone": {
+                "description": "IANA zone for all-day dates; default UTC.",
+                "type": "string"
               }
             },
             "required": ["from", "to"]
