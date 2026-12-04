@@ -354,6 +354,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "A pod-internal removal. The vocabulary has no member for deletion, and mapping it to entity.update (enrich_entity) would describe a materially different act.",
   // ── documents: local reads and local edits ─────────────────────────────
   "document.read": "Reads a document already in the pod.",
+  "document.generate":
+    "Renders an estimate's pinned template from pod records into that estimate's own body document. Considered and rejected: capture_into_pod (nothing is brought in from outside; template and data are pod rows), generate_media (no image, video or audio artifact) and manage_file (no external storage). Pod-local, a governed edit of one document.",
   "document.update":
     "Edits a document already in the pod. capture_into_pod means bringing one IN, which this does not do.",
   "document.freeze_charts":
