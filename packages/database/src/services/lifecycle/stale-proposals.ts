@@ -58,7 +58,15 @@ export async function expireProposalsStaleAfterMove(
   if (lifecycle) {
     // The candidates, then the ones whose move no longer applies from here.
     const candidates = await db
-      .select({ id: proposals.id, data: proposals.data })
+      .select({
+        id: proposals.id,
+        // Only the keys `stillAppliesFrom` reads (read-patterns
+        // `proposal-data-whole`): the envelope's `data`, else the flat payload.
+        data: sql<unknown>`(select jsonb_build_object('data', jsonb_build_object(
+          'to', m -> 'to', 'expectedFrom', m -> 'expectedFrom', 'path', m -> 'path'))
+          from (select case when jsonb_typeof(${proposals.data} -> 'data') = 'object'
+            then ${proposals.data} -> 'data' else ${proposals.data} end as m) as move)`,
+      })
       .from(proposals)
       .where(and(stale, eq(proposals.status, ProposalStatus.PENDING)));
     const expire = candidates
