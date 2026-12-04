@@ -240,7 +240,20 @@ describe("start block: honest about what the space does not declare", () => {
       })
     );
     expect(start.path).toMatchObject({ status: "missing" });
+    // No kind at all: the objects answer (a library declares none).
     expect(start.path).toMatchObject({
+      reason: expect.stringContaining("a library declares none on purpose"),
+    });
+  });
+
+  it("kinds declared but no primary: the path says no primary kind is declared, not that the space is broken", async () => {
+    const start = buildSpaceStart(
+      await contractOf({
+        space: async () => ({ ...SPACE, primaryOutput: null }),
+      })
+    );
+    expect(start.path).toMatchObject({
+      status: "missing",
       reason: expect.stringContaining("No primary kind is declared"),
     });
   });
