@@ -16,6 +16,7 @@ import {
   handleBulkIndex,
   handleFullReindex,
   enqueueSearchReindexIfBehind,
+  seedSearchMissTracking,
 } from "./search-worker.js";
 import { handleWorkspaceInit } from "./workspace-init.js";
 import { handleCrossChannelNotify } from "./cross-channel-notifier.js";
@@ -340,6 +341,8 @@ import {
   CONTEXT_CARD_REFRESH_QUEUE,
 } from "./context-card-refresh.js";
 
+import { applyWorkPolicy } from "./work-policy.js";
+
 const logger = createLogger({ module: "workers" });
 
 /**
@@ -651,6 +654,9 @@ export async function createAllQueues(): Promise<void> {
  */
 export async function registerAllWorkers(): Promise<void> {
   const boss = getBoss();
+  // Every `boss.work` below polls as work-policy.ts says: the hot event
+  // queues drain their backlog, schedule-only queues poll slowly (95a2b0fb).
+  applyWorkPolicy(boss);
 
   // Reconcile system-owned profile contracts on every worker deployment, not
   // just when a new workspace is created. This lets existing pods receive
@@ -730,12 +736,20 @@ export async function registerAllWorkers(): Promise<void> {
       "Typesense collection init failed — search unavailable until Typesense is reachable"
     );
   }
+  // Writes missed before misses were tracked durably: mark every collection
+  // once (a DB write; it needs no Typesense), and the search-bulk-index cron
+  // reindexes them when search is ready.
+  try {
+    await seedSearchMissTracking();
+  } catch (err) {
+    logger.warn({ err }, "Search miss tracking seed failed (non-fatal)");
+  }
 
   // Search indexing
   await boss.work("search-index", async ([job]: any[]) =>
     handleSearchIndex(job)
   );
-  await boss.work("search-bulk-index", async () => handleBulkIndex());
+  await boss.work("search-bulk-index", async () => handleBulkIndex(boss));
   logger.info("Registered worker: search-index, search-bulk-index");
 
   // Workspace initialization (default project, views, commands)

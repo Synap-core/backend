@@ -49,6 +49,7 @@ import {
   type CellFrameHostModules,
   type CellFrameInitContext,
   type CellFrameLens,
+  type CellFrameProposed,
   type CellFrameStatus,
   type CellFrameWorkspaceScope,
   type CellFrameWriteRequest,
@@ -137,6 +138,12 @@ export function createModuleFrameHost(options: {
   /** `page` refuses every write (a stored HTML page's rule). Default `module`. */
   mechanism?: "module" | "page";
   /**
+   * The object as a pending request would leave it (frame contract v9), for
+   * a cell that DECLARED the `proposed` input (its cell read checks it): it
+   * rides `synap:init`, and every write from the frame is answered denied.
+   */
+  proposed?: CellFrameProposed | null;
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -178,6 +185,7 @@ export function createModuleFrameHost(options: {
       ...(options.context?.value
         ? surfaceContextInitFields(options.context.value)
         : {}),
+      ...(options.proposed ? { proposed: options.proposed } : {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
     // THE frame read door, as this cell's type in the host's lens.
@@ -696,6 +704,7 @@ export function ModuleSandbox({
   onLoad,
   height,
   full = false,
+  bare = false,
   hidden = false,
 }: {
   srcDoc: string;
@@ -705,6 +714,11 @@ export function ModuleSandbox({
   height?: number;
   /** Shown full size: it fills the box the browser made full screen. */
   full?: boolean;
+  /**
+   * The frame IS the page's body (a filling frame on the reader): no ring and
+   * no rounded box around it, never a box inside a box.
+   */
+  bare?: boolean;
   /** Starting: laid out but unseen, under its cover, until the cell is ready. */
   hidden?: boolean;
 }) {
@@ -722,7 +736,7 @@ export function ModuleSandbox({
         ...(full ? {} : { height: height ?? FRAME_INITIAL_HEIGHT }),
         transition: "opacity var(--synap-transition-fade-enter)",
       }}
-      className={`block w-full ${full ? "h-full" : "rounded-lg ring-1 ring-inset ring-foreground/10"} ${hidden ? "invisible absolute inset-x-0 top-0 opacity-0" : "visible opacity-100"}`}
+      className={`block w-full ${full ? "h-full" : bare ? "" : "rounded-lg ring-1 ring-inset ring-foreground/10"} ${hidden ? "invisible absolute inset-x-0 top-0 opacity-0" : "visible opacity-100"}`}
     />
   );
 }
@@ -749,6 +763,7 @@ export function ModuleFrame({
   notDrawn,
   failedContent,
   room,
+  proposed,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -780,6 +795,11 @@ export function ModuleFrame({
    * the frame. Absent: the frame's room messages go unanswered.
    */
   room?: FrameRoomTarget | null;
+  /**
+   * The object as a pending request would leave it (frame contract v9): only
+   * for a cell that declared the `proposed` input. Its frame writes nothing.
+   */
+  proposed?: CellFrameProposed | null;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -831,6 +851,9 @@ export function ModuleFrame({
   // Keyed by value: a caller that hands a new but equal array must not
   // rebuild the srcdoc, which would reload (and so tear down) the frame.
   const depsKey = JSON.stringify(deps ?? {});
+  // The proposed state rides init, which a frame reads once: another state
+  // is another frame load (it rebuilds the srcdoc below); an equal one is not.
+  const proposedKey = proposed ? JSON.stringify(proposed) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
   const refusal = useMemo(
     () => moduleFrameRefusal(code, hostModules, JSON.parse(depsKey)),
@@ -855,7 +878,17 @@ export function ModuleFrame({
               brandCss,
             }),
     // The theme is read through its ref: a change is posted, not rebuilt.
-    [code, hostsKey, hostModules, refusal, run, near, contextWaits, brandCss]
+    [
+      code,
+      hostsKey,
+      hostModules,
+      refusal,
+      run,
+      near,
+      contextWaits,
+      brandCss,
+      proposedKey,
+    ]
   );
 
   const lens = frameLensFor(anchor, workspaceId, frameContext);
@@ -881,6 +914,9 @@ export function ModuleFrame({
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       identity: frameIdentity,
+      ...(proposedKey
+        ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
+        : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       context: {
@@ -936,6 +972,7 @@ export function ModuleFrame({
     live,
     run,
     frameContext,
+    proposedKey,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.
@@ -1077,6 +1114,7 @@ export function ModuleFrame({
               srcDoc={srcDoc}
               height={fill ? fillHeight : height}
               full={fullSize.isFull}
+              bare={fill}
               hidden={starting}
               onLoad={() => {
                 // The srcdoc's own load is the first; a later one is the

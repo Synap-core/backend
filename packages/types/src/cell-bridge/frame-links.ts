@@ -174,7 +174,10 @@ export const FRAME_SURFACE_OPEN_TYPE = "synap:surface:open" as const;
  * a kind of the pod's typed `/open` route (`TYPED_OPEN_KINDS`, pinned by a
  * test there). A `view` is how a frame that draws several views (a dashboard)
  * gives a tile it cannot draw its door: the host opens the view on its own
- * page (pod admin `/open/view/<id>`).
+ * page (pod admin `/open/view/<id>`). A `workspace` is how a space map
+ * (frame contract 8) opens one of the spaces it draws: pod admin sends a pod
+ * admin to the space's page and draws the map for a member
+ * (`/open/workspace/<id>`).
  */
 export const FRAME_OPEN_KINDS = [
   "entity",
@@ -184,6 +187,7 @@ export const FRAME_OPEN_KINDS = [
   "playbook",
   "track",
   "proposal",
+  "workspace",
 ] as const;
 export type FrameOpenKind = (typeof FRAME_OPEN_KINDS)[number];
 

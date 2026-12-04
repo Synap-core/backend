@@ -41,6 +41,10 @@ import {
   workspaces,
 } from "@synap/database";
 import { AccessContext } from "../../access/context.js";
+import {
+  requestGrantEntityKindsIn,
+  requestGrantReadsWhole,
+} from "../../utils/grant-spaces.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { playbookScheduleOf } from "@synap-core/types/workers";
 import { listEnabledWorkers } from "../playbooks/workers.js";
@@ -77,6 +81,8 @@ function settle<T>(read: () => Promise<T>): Promise<Read<T>> {
 
 export interface SpaceHealthSources {
   now: () => Date;
+  /** Why the key's grant withholds the playbooks (see `SpaceHealthInputs`). */
+  playbooksWithheld?: string | null;
   contract: () => Promise<SpaceContract>;
   playbooks: () => Promise<{
     rows: HealthPlaybook[];
@@ -94,9 +100,18 @@ export function spaceHealthSources(
   workspaceId: string
 ): SpaceHealthSources {
   const access = AccessContext.from(reader).withLens(workspaceId);
+  // A key the grant fences reads only what its scopes cover: the playbooks
+  // when one scope reads them whole, the entity kinds it names.
+  const readableKinds = requestGrantEntityKindsIn(workspaceId);
+  const playbooksWithheld = requestGrantReadsWhole(workspaceId, "playbook")
+    ? null
+    : "this key's grant does not read this space's playbooks whole";
   return {
     now: () => new Date(),
-    contract: () => readSpaceContractShared(reader, workspaceId),
+    playbooksWithheld,
+    // A health check after a fix must show the fix: never a kept read.
+    contract: () =>
+      readSpaceContractShared(reader, workspaceId, { fresh: true }),
 
     playbooks: async () => {
       const rows = await db
@@ -149,7 +164,13 @@ export function spaceHealthSources(
       return { rows: mapped, truncated, schedulesUnread };
     },
 
-    relationProperties: async (kinds) => {
+    relationProperties: async (allKinds) => {
+      // Property definitions are pod schema, but a kind the key cannot read is
+      // not named to it: only the readable kinds.
+      const kinds =
+        readableKinds === null || readableKinds === "all"
+          ? allKinds
+          : allKinds.filter((k) => readableKinds.includes(k));
       if (kinds.length === 0) return { rows: [], truncated: false };
       const rows = await db
         .select({
@@ -239,6 +260,7 @@ export async function readSpaceHealthFrom(
       playbooks: playbooksRead,
       relationProperties,
       ignores,
+      playbooksWithheld: src.playbooksWithheld ?? null,
     })
   );
 }

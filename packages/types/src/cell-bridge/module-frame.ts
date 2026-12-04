@@ -31,6 +31,7 @@ import {
   kitLayersImportedBy,
 } from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
+import type { CellFrameProposed } from "./proposed-input.js";
 import {
   frameTokensWithBrand,
   type SurfaceContextAnchor,
@@ -71,7 +72,7 @@ export type CellFrameHostModules = {
   /**
    * Kit LAYERS by layer name (`editor` → its source), each imported as
    * `@synap/kit/<layer>` (frame contract v6). A frame embeds only the layers
-   * its code imports and, from contract 8, the layers those modules import
+   * its code imports and, from contract 10, the layers those modules import
    * (`cellModuleFrameKit`), so a host may pass every layer it holds, or only
    * the ones it read for this frame.
    */
@@ -138,6 +139,13 @@ export interface CellFrameInitContext {
   filters?: Record<string, unknown>;
   /** The project's brand; its CSS is already in the frame's tokens. */
   brand?: SurfaceContextBrand | null;
+  /**
+   * Frame contract v9 (`proposed-input.ts`): the object as a pending request
+   * would leave it, only the fields the request sets. Sent ONLY to a cell
+   * that declared the `proposed` input; while it is set, every write from
+   * the frame is answered denied. Absent: the frame draws the object as it is.
+   */
+  proposed?: CellFrameProposed;
 }
 
 const BASE64 =
@@ -185,7 +193,7 @@ export function cellModuleKitLayers(code: string): string[] {
 }
 
 /**
- * How a frame finds the kit modules it embeds (frame contract 8): its code's
+ * How a frame finds the kit modules it embeds (frame contract 10): its code's
  * imports, then what THOSE modules import, to a fixed point. A library the
  * kit and the layers share is one layer they all import (a bundle's
  * `kit:shared`), so a cell that names only `@synap/kit` still gets it.
@@ -215,10 +223,10 @@ export interface CellModuleFrameKit {
 }
 
 /**
- * The kit modules a frame embeds (frame contract 8): the base kit when its
+ * The kit modules a frame embeds (frame contract 10): the base kit when its
  * code imports it, the layers its code imports, and every layer or kit THOSE
  * import, read from the sources the host holds, to a fixed point. A source the
- * host does not hold adds nothing (the refusal names it). Before contract 8 a
+ * host does not hold adds nothing (the refusal names it). Before contract 10 a
  * frame embedded only what its own code named: the kit a layer imports, never
  * a layer the kit imports.
  */

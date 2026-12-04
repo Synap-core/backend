@@ -84,6 +84,8 @@ export {
   unmetRendererBundleRequirements,
 } from "./bundle-requirements.js";
 export {
+  CELL_BRIDGE_BATCH_MAX,
+  CELL_BRIDGE_LIST_PARAMS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_READ_OP_NAMES,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
@@ -91,6 +93,7 @@ export {
   CELL_BRIDGE_SPACE_READ_OPS,
   CELL_BRIDGE_VIEW_OFFSET_MAX,
   CELL_BRIDGE_VIEW_PAGE_MAX,
+  cellBridgeListKeys,
   cellBridgeReadRefusal,
   cellBridgeViewPage,
   isCellBridgeReadOp,
@@ -105,6 +108,8 @@ export {
   capabilitiesListAnswer,
   type AutomationFrameRow,
   type CapabilitiesListAnswer,
+  type CellBridgeBatchAnswer,
+  type CellBridgeBatchItem,
   type CellBridgeProjectAnswer,
   type CellBridgeProjectSpaceAnswer,
   type ConnectionsListAnswer,
@@ -260,6 +265,18 @@ export {
   type CellModuleFrameInput,
   type CellModuleFrameKit,
 } from "./module-frame.js";
+export {
+  CELL_FRAME_INPUTS,
+  CELL_FRAME_INPUTS_CONFIG_KEY,
+  CELL_FRAME_PROPOSED_OPS,
+  CELL_FRAME_PROPOSED_WRITE_REFUSED,
+  cellDeclaresInput,
+  parseCellFrameInputs,
+  type CellFrameInput,
+  type CellFrameProposed,
+  type CellFrameProposedField,
+  type CellFrameProposedOp,
+} from "./proposed-input.js";
 export {
   CELL_FRAME_ERROR_REASONS,
   CELL_FRAME_MAX_ERROR_CHARS,

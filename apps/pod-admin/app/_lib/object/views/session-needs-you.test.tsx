@@ -155,6 +155,13 @@ const {
   };
 });
 
+vi.mock("../../presence/use-approve", () => ({
+  useBatchApproveProposals: () => ({
+    mutateAsync: async () => ({ results: [] }),
+    isPending: false,
+  }),
+}));
+
 vi.mock("next/navigation", () => ({
   usePathname: () => `/sessions/${SESSION_ID}`,
   useRouter: () => ({ replace() {}, push() {} }),
@@ -462,8 +469,11 @@ describe("Proposed changes — this session's pending proposals", () => {
     expect(html).toContain(`href="/proposal/${proposalHere.id}"`);
     expect(seenText).not.toContain("Another session's task");
     expect(html).not.toContain(proposalElsewhere.id);
-    // Decided on its review page, never from the row.
-    expect(seenText).not.toMatch(/\bApprove\b/);
+    // A row is decided on its review page, never from the row itself: the
+    // only approve on the section is its ONE "Approve all N" (founder, 3 Dec
+    // 2026), which asks to confirm before it sends.
+    expect(seenText.match(/\bApprove\b/g)).toHaveLength(1);
+    expect(seenText).toContain("Approve all 1");
   });
 
   it('names an entity proposal by its kind, not the generic "Entity"', () => {

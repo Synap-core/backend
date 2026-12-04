@@ -365,6 +365,9 @@ function alertSentence(
       return crit
         ? t("state.postgresConnections.critical", { time })
         : t("state.postgresConnections.warning", { time });
+    case "search":
+      // Search raises critical only (a yes/no reading: down or not).
+      return t("state.search.critical", { time });
     case "readings":
       return view.hostState === "unreadable"
         ? t("state.readings.unreadable")
@@ -415,6 +418,7 @@ function readingName(t: T, r: Reading): string {
     case "databaseSize":
     case "eventLoop":
     case "backup":
+    case "search":
       return t(`reading.${r.kind}`);
     default:
       return humanizeToken(r.kind);
@@ -500,6 +504,11 @@ function readingDetail(
     }
     case "eventLoop":
       return r.value !== null ? t("detail.eventLoop") : null;
+    case "search": {
+      const status = str(d.status);
+      if (status === "ready") return t("detail.search.ready");
+      return status === "not_ready" ? t("detail.search.notReady") : null;
+    }
     case "backup": {
       const status = str(d.status);
       if (status === "never" || !status) return t("detail.backup.never");

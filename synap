@@ -4743,13 +4743,50 @@ _ue_source_build_allowed() { # [quiet] — cwd = deploy dir; quiet: decide only 
 # unit allows 90 min in all) stops the client: TERM, then KILL 60 s later.
 # BuildKit cancels a build whose client has gone. The caller then resets the
 # build cache, as after any failed build. Without coreutils `timeout` (a macOS
-# dev install) the build runs unbounded, as before.
+# dev install) the build runs unbounded in time, as before.
+#
+# It is also bounded in DISK: the free space checked before the build
+# (SYNAP_UPDATE_MIN_FREE_SOURCE_MB) is not what the build ends with. On 1 Dec
+# 2026 a build that passed that check filled the pod's disk to 0 bytes; the
+# search engine's snapshot failed at that minute and search stayed down for two
+# days (finding 31554d20); Postgres writes to the same disk. While the build
+# runs, every SYNAP_BUILD_DISK_POLL_SEC (5 s) the free space of every place the
+# update writes is read; under SYNAP_BUILD_MIN_FREE_MB (default 3072; 0 = off)
+# the build is stopped (TERM to the client, KILL 30 s later) and fails like any
+# failed build: the caller resets the build cache, which gives the space back.
 _ue_docker_build() { # <label> <docker build args...>
-    local label="$1" t="${SYNAP_BUILD_TIMEOUT_SEC:-2400}" rc=0
+    local label="$1" t="${SYNAP_BUILD_TIMEOUT_SEC:-2400}" rc=0 pid killer=""
+    local reserve="${SYNAP_BUILD_MIN_FREE_MB:-3072}" poll="${SYNAP_BUILD_DISK_POLL_SEC:-5}" low=""
     shift
     [[ "$t" =~ ^[1-9][0-9]*$ ]] || t=2400
-    if ! command -v timeout >/dev/null 2>&1; then docker build "$@"; return; fi
-    timeout --kill-after=60 "$t" docker build "$@" || rc=$?
+    [[ "$reserve" =~ ^[0-9]+$ ]] || reserve=3072
+    [[ "$poll" =~ ^[1-9][0-9]*$ ]] || poll=5
+    if command -v timeout >/dev/null 2>&1; then
+        timeout --kill-after=60 "$t" docker build "$@" &
+    else
+        docker build "$@" &
+    fi
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$reserve" -gt 0 ]; then
+            low="$(_ue_disk_short "$reserve")"
+            if [ -n "$low" ]; then
+                # The client and, under `timeout`, its child: BuildKit cancels a
+                # build whose client has gone.
+                pkill -TERM -P "$pid" 2>/dev/null || true; kill -TERM "$pid" 2>/dev/null || true
+                ( sleep 30; pkill -KILL -P "$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null; true ) & killer=$!
+                break
+            fi
+        fi
+        sleep "$poll"
+    done
+    wait "$pid" || rc=$?
+    if [ -n "$killer" ]; then kill "$killer" 2>/dev/null || true; fi
+    if [ -n "$low" ]; then
+        _ue_err "the ${label} image build was stopped: only ${low%% *} MB were left on ${low#* } (SYNAP_BUILD_MIN_FREE_MB=${reserve}). A full disk stops the pod's database and search. Free space, or take the published release: synap update --release <main-<sha7>|fast|stable>"
+        _ue_disk_consumers >&2
+        return 1
+    fi
     if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
         _ue_err "the ${label} image build did not finish within ${t} s (SYNAP_BUILD_TIMEOUT_SEC) and was stopped."
     fi
@@ -7402,15 +7439,41 @@ _heal_units_converge() {
 # (perso, 27 Nov 2026). Never another stack's image, never a volume, never a
 # scheduled dump (the backup service keeps its own retention) nor a file a
 # person put in backups/. Recorded as a `pod.clean` event, action `hygiene`.
+# LOW DISK runs it early: under SYNAP_DISK_LOW_MB (default 5120, the pod's
+# critical disk alert) free where the pod writes, it runs at most every
+# SYNAP_DISK_LOW_HYGIENE_SEC (default 1800) instead of once a day (finding
+# 31554d20: a full disk wedged search for two days, 1 Dec 2026).
+# "<free-MB> <dir>" of the first place the pod writes (deploy dir, Docker
+# root) with under <min> MB free; empty when none. Every call bounded, like
+# the rest of the heal tick (a hung Docker must never hold it).
+_heal_disk_low() { # <min-MB>
+    local root dir kb
+    root="$(_res_timeout 10 docker info --format '{{.DockerRootDir}}' 2>/dev/null </dev/null || true)"
+    for dir in "$(pwd)" "$root"; do
+        [ -n "$dir" ] && [ -d "$dir" ] || continue
+        kb="$(_res_timeout 10 df -Pk "$dir" 2>/dev/null </dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }')"
+        [ -n "$kb" ] || continue
+        if [ $(( kb / 1024 )) -lt "$1" ]; then echo "$(( kb / 1024 )) $dir"; return 0; fi
+    done
+}
+
 _heal_disk_hygiene() { # cwd = deploy dir
     local every="${SYNAP_DISK_HYGIENE_INTERVAL_SEC:-$(_ue_env_get SYNAP_DISK_HYGIENE_INTERVAL_SEC)}" stamp=state/heal/last-disk-hygiene now last
+    local low="${SYNAP_DISK_LOW_MB:-5120}" low_every="${SYNAP_DISK_LOW_HYGIENE_SEC:-1800}" why="daily" short=""
     every="${every:-86400}"
     case "$every" in ''|*[!0-9]*) every=86400 ;; esac
+    case "$low" in ''|*[!0-9]*) low=5120 ;; esac
+    case "$low_every" in ''|*[!0-9]*) low_every=1800 ;; esac
     [ "$every" -gt 0 ] || return 0
+    command -v docker >/dev/null 2>&1 || return 0
     now="$(date +%s)"; last="$(cat "$stamp" 2>/dev/null || true)"
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
-    [ $(( now - last )) -ge "$every" ] || return 0
-    command -v docker >/dev/null 2>&1 || return 0
+    if [ $(( now - last )) -lt "$every" ]; then
+        [ "$low" -gt 0 ] && [ $(( now - last )) -ge "$low_every" ] || return 0
+        short="$(_heal_disk_low "$low")"
+        [ -n "$short" ] || return 0
+        why="low disk: ${short%% *} MB free on ${short#* }"
+    fi
     # A subshell: the lock (flock fd or mkdir dir) is released when it ends, so
     # the restarts below take it again on their own.
     (
@@ -7425,9 +7488,9 @@ _heal_disk_hygiene() { # cwd = deploy dir
         after="$(_clean_avail "$root")"
         if [ -n "$before" ] && [ -n "$after" ]; then freed=$(( after > before ? after - before : 0 )); fi
         echo "$now" > "$stamp"
-        _synap_event "$(jq -cn --arg f "$freed" \
+        _synap_event "$(jq -cn --arg f "$freed" --arg why "$why" \
             '{kind: "pod.clean", status: "done", action: "hygiene",
-              detail: "daily disk hygiene: old release images, dangling first-party images, build cache capped at 2 GB, pre-update dumps beyond the newest 2"}
+              detail: ("disk hygiene (" + $why + "): old release images, dangling first-party images, build cache capped at 2 GB, pre-update dumps beyond the newest 2")}
              + (if $f == "" then {} else {freedBytes: ($f | tonumber)} end)')" 0 >/dev/null
     ) || echo "synap heal: disk hygiene failed (the next tick retries)" >&2
     return 0

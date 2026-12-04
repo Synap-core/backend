@@ -1620,6 +1620,8 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     // A batch member's reason comes from the AGENT's member verdict
     // (`capture.execute` asks it only for an attributed agent).
     forcedForMemberReason: undefined,
+    // The confused-deputy guard is the automation door's (`@synap/jobs`).
+    setOffAutomation: undefined,
   };
   return input;
 }

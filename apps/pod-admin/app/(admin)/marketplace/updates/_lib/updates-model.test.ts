@@ -21,6 +21,7 @@ import {
   resultOf,
   stateCounts,
   catalogDefinitionRefusalOf,
+  typedRefusalWhyOf,
   updateFailureOf,
   updateGroupOf,
   updatesNeedingNothing,
@@ -410,6 +411,22 @@ describe("catalogDefinitionRefusalOf — the pod's reason, not 'didn't apply'", 
     ).toBeNull();
     expect(catalogDefinitionRefusalOf(new Error("network"))).toBeNull();
     expect(catalogDefinitionRefusalOf(null)).toBeNull();
+  });
+});
+
+describe("typedRefusalWhyOf — one reading of the pod's sentence", () => {
+  it("reads the message of any typed refusal, never an untyped one", () => {
+    expect(
+      typedRefusalWhyOf({
+        message: "Version h-1 is no longer at the control plane.",
+        data: { code: "NOT_FOUND", reasonCode: "renderer_bundle_version_gone" },
+      })
+    ).toBe("Version h-1 is no longer at the control plane.");
+    expect(
+      typedRefusalWhyOf({ message: "boom", data: { code: "NOT_FOUND" } })
+    ).toBeNull();
+    expect(typedRefusalWhyOf(new Error("network"))).toBeNull();
+    expect(typedRefusalWhyOf(null)).toBeNull();
   });
 });
 

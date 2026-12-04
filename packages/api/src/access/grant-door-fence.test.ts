@@ -26,7 +26,9 @@ import {
   ownerWideDoorAllowed,
   packagePreflightReadable,
   restDoorAllowed,
+  restDoorRefusal,
   runDetailReadable,
+  skillReadableByGrant,
   statusOfReach,
   sessionPacketReadable,
   TRPC_KEY_MUTATION_DOORS,
@@ -228,6 +230,74 @@ describe("GET /workers: admitted to a key that reads playbooks, a worker shown w
         "w1"
       )
     ).toBe(true);
+  });
+});
+
+describe("GET /agent-skills/executable: an AI turn reads the skills its skill.read reaches (decision 88c51839 #1)", () => {
+  const LIST = "/agent-skills/executable";
+  const ONE = `/agent-skills/executable/${U}`;
+  it("admits a key holding skill.read, pinned or not: the hub door narrows the rows", () => {
+    for (const grant of [
+      key({ permissions: ["skill.read"] }),
+      key({ permissions: ["skill.read"], workspaceIds: ["w1"] }),
+      // The Synap AI ceiling is held as an app (`clientId: synap-ai`).
+      { scopes: [{ permissions: ["skill.read"] }], clientId: "synap-ai" },
+    ] as never[]) {
+      expect(restDoorAllowed("GET", LIST, grant)).toBe(true);
+      expect(restDoorAllowed("GET", ONE, grant)).toBe(true);
+    }
+  });
+  it("refuses a key without skill.read, naming it; a deny-all key too", () => {
+    for (const path of [LIST, ONE]) {
+      expect(restDoorAllowed("GET", path, DOC_ONLY)).toBe(false);
+      expect(restDoorAllowed("GET", path, key({ permissions: [] }))).toBe(
+        false
+      );
+      expect(restDoorRefusal("GET", path, DOC_ONLY).missing).toEqual([
+        "skill.read",
+      ]);
+    }
+  });
+  it("only a uuid: a static sibling is not admitted by the :id declaration", () => {
+    expect(
+      restDoorAllowed(
+        "GET",
+        "/agent-skills/executable/abc",
+        key({ permissions: ["skill.read"] })
+      )
+    ).toBe(false);
+  });
+  it("skillReadableByGrant: a row in the scope's space, or any row for an unpinned scope", () => {
+    const inW1 = key({ permissions: ["skill.read"], workspaceIds: ["w1"] });
+    expect(skillReadableByGrant(null, "w2")).toBe(true); // a person
+    expect(skillReadableByGrant(key({ permissions: ["*"] }), null)).toBe(true);
+    expect(
+      skillReadableByGrant(key({ permissions: ["skill.read"] }), "w2")
+    ).toBe(true);
+    expect(
+      skillReadableByGrant(key({ permissions: ["skill.read"] }), null)
+    ).toBe(true);
+    expect(skillReadableByGrant(inW1, "w1")).toBe(true);
+    expect(skillReadableByGrant(inW1, "w2")).toBe(false);
+    // A pod-wide or personal skill is in no space: a space pin never reads it.
+    expect(skillReadableByGrant(inW1, null)).toBe(false);
+    // skill.read must be held IN that place, not anywhere.
+    expect(
+      skillReadableByGrant(
+        key(
+          { permissions: ["skill.read"], workspaceIds: ["w1"] },
+          { permissions: ["entity.*.read"], workspaceIds: ["w2"] }
+        ),
+        "w2"
+      )
+    ).toBe(false);
+    expect(
+      skillReadableByGrant(
+        key({ permissions: ["skill.read"], projectIds: ["p1"] }),
+        "w1"
+      )
+    ).toBe(false);
+    expect(skillReadableByGrant(DOC_ONLY, null)).toBe(false);
   });
 });
 
@@ -577,7 +647,10 @@ describe("mcpToolAllowed", () => {
         key({ permissions: ai, workspaceIds: ["w1"] }, { permissions: ai })
       )
     ).toBe(true);
-    expect(mcpToolAllowed("synap_diagnose", true, AI)).toBe(false);
+    // The diagnose door is NARROWED (the service narrows itself): admitted for
+    // a key that reads entities, refused for one that does not.
+    expect(mcpToolAllowed("synap_diagnose", true, AI)).toBe(true);
+    expect(mcpToolAllowed("synap_diagnose", true, DOC_ONLY)).toBe(false);
   });
   it("a deny-all key passes no declared door, even one that reads no subject", () => {
     const denyAll = key({ permissions: [] });
@@ -590,7 +663,8 @@ describe("mcpToolAllowed", () => {
   it("hub POST reads follow the same declaration", () => {
     expect(restDoorAllowed("POST", "/knowledge/ask", AI)).toBe(true);
     expect(restDoorAllowed("POST", "/knowledge/ask", DOC_ONLY)).toBe(false);
-    expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(false);
+    expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(true);
+    expect(restDoorAllowed("POST", "/diagnose", DOC_ONLY)).toBe(false);
     expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(false);
   });
 });
@@ -1345,14 +1419,27 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
       expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
     }
   );
-  it("the skill doors open no code skill and no deeper path", () => {
+  it("the skill doors open no deeper path; code skills only on skill.read (EXECUTABLE_SKILLS)", () => {
     for (const path of [
-      "/agent-skills/executable",
-      `/agent-skills/executable/${U}`,
       "/agent-skills/by-slug/rules/start-here",
       "/agent-skills/not-a-uuid",
     ])
       expect(restDoorAllowed("GET", path, COMPUTER), path).toBe(false);
+    // LOAD_SKILL (any live key) never opens the code skills: the same key
+    // without skill.read is refused them (decision 88c51839 #1).
+    const withoutSkill = aiDefaultCapabilities().filter(
+      (p) => !p.startsWith("skill.")
+    );
+    // Non-vacuity: the AI preset does hold a skill permission to take away.
+    expect(withoutSkill.length).toBeLessThan(aiDefaultCapabilities().length);
+    const noSkillRead = key({ permissions: withoutSkill });
+    for (const path of [
+      "/agent-skills/executable",
+      `/agent-skills/executable/${U}`,
+    ]) {
+      expect(restDoorAllowed("GET", path, COMPUTER), path).toBe(true);
+      expect(restDoorAllowed("GET", path, noSkillRead), path).toBe(false);
+    }
   });
   it("GET /import/units-job/:id: polled by a key that can start an import", () => {
     const path = `/import/units-job/${U}`;

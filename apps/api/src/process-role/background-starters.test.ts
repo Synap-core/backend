@@ -51,6 +51,7 @@ afterEach(() => {
 describe("all = the one process as it ran before the split", () => {
   it("boot phase: what index.ts started after serve(), in order", () => {
     expect(keys("all", "boot")).toEqual([
+      "person-lookup",
       "event-loop-watch",
       "kratos-cors-probe",
       "control-plane-issuer-probe",
@@ -103,6 +104,7 @@ describe("api: the request side, no background work", () => {
       "event-stream-relay-listener",
       "side-effect-reactors",
       "jobs-ioc-slots",
+      "person-lookup",
     ]) {
       expect(api(), k).toContain(k);
     }
@@ -149,6 +151,7 @@ describe("worker: the background side, no request side", () => {
       "side-effect-reactors",
       "jobs-ioc-slots",
       "event-loop-watch",
+      "person-lookup",
     ]) {
       expect(worker(), k).toContain(k);
     }

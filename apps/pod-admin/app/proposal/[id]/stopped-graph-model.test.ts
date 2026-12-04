@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { proposalPageT } from "./copy";
-import {
-  kindMissingLine,
-  stoppedGraphReport,
-  stoppedHeader,
-} from "./stopped-graph-model";
+import { stoppedGraphReport } from "@synap-core/types/proposals/readings";
+import { kindMissingLine, stoppedHeader } from "./stopped-graph-model";
 
 /**
  * The pod's record of a graph that stopped part-way, in the shape
@@ -64,7 +61,7 @@ const GRAPH = {
   entities: [{ ref: "aud", title: "BYOA technical operators" }],
 };
 
-describe("stoppedGraphReport", () => {
+describe("the stopped graph, in the page's words", () => {
   const t = proposalPageT();
 
   it("says how many items were filed, could not be, and were never tried", () => {
@@ -73,31 +70,6 @@ describe("stoppedGraphReport", () => {
     expect(stoppedHeader(report, t)).toBe(
       "4 of 6 items filed · 1 could not be filed · 1 not tried"
     );
-  });
-
-  it("lists the filed records by title, linkable, the linked one by its real title", () => {
-    const report = stoppedGraphReport({ data: DATA, graph: GRAPH })!;
-    expect(report.landed).toEqual([
-      {
-        key: "aud",
-        label: "BYOA technical operators",
-        entityId: "a-1",
-        linked: true,
-      },
-      { key: "p1", label: "Stale facts kept", entityId: "e-1" },
-      { key: "p2", label: "Deletes leak", entityId: "e-2" },
-      { key: "p3", label: "No portable memory", entityId: "e-3" },
-    ]);
-    expect(report.failed).toMatchObject({
-      key: "t",
-      label: "Users demand deletion",
-    });
-    expect(report.notRun).toEqual([
-      {
-        key: "p1->aud:relates_to",
-        label: "Stale facts kept → BYOA technical operators",
-      },
-    ]);
   });
 
   it("names the kind, the space and where it exists", () => {
@@ -120,13 +92,5 @@ describe("stoppedGraphReport", () => {
     expect(kindMissingLine({ kind: "trend", elsewhere: [] }, t)).toBe(
       "Kind “trend” isn’t available in this space. No other space you can see has it either."
     );
-  });
-
-  it("is absent for a failure that is not a stopped graph", () => {
-    // The placeholder a receipt is inserted with, and an older failed row.
-    expect(
-      stoppedGraphReport({ data: { materialized: { entityIds: [] } } })
-    ).toBeNull();
-    expect(stoppedGraphReport({ data: null })).toBeNull();
   });
 });

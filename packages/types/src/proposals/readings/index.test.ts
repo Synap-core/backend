@@ -22,6 +22,24 @@ const MOVE = {
 
 const CAPTURE = { operations: [], graphSource: "capture" };
 
+const SEND = {
+  body: "Hi Léa, here is the pilot plan.",
+  provider: "whatsapp",
+  channelId: "c1",
+};
+const OUTBOUND = {
+  serviceId: "whatsapp",
+  name: null,
+  host: null,
+  account: { label: "Antoine" },
+  recipient: { name: "Léa Martin", ref: null },
+};
+const TOOL_RUN = {
+  action: "Create server",
+  tool: "Hetzner",
+  parameters: [{ key: "name", label: "Name", value: "web-1" }],
+};
+
 /** One real-shaped row per reading kind: a new kind must bring its own. */
 const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
   statusMove: {
@@ -72,13 +90,77 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       },
     },
   },
+  outbound: {
+    targetType: "messaging",
+    targetId: "c1",
+    proposalType: "messaging.external.send",
+    agentActorName: "Sales AI",
+    data: SEND,
+    review: { outbound: OUTBOUND },
+  },
+};
+
+/** A kind read under several keys: one real-shaped row per extra key. */
+const KEYED: Record<string, ProposalReadingRow> = {
+  "messaging.external.send": {
+    ...FIXTURES.outbound,
+    targetType: "channel",
+  },
+  "capability/capability.run": {
+    targetType: "capability",
+    proposalType: "capability.run",
+    data: { skillId: "s1", verbId: "hcloud_create_server", parameters: {} },
+    review: {
+      toolRun: TOOL_RUN,
+      outbound: {
+        ...OUTBOUND,
+        serviceId: "hetzner",
+        account: null,
+        recipient: null,
+      },
+    },
+  },
+  "capability.run": {
+    targetType: "skill",
+    proposalType: "capability.run",
+    data: { skillId: "s1", verbId: "hcloud_create_server", parameters: {} },
+    review: {
+      toolRun: TOOL_RUN,
+      outbound: {
+        ...OUTBOUND,
+        serviceId: "hetzner",
+        account: null,
+        recipient: null,
+      },
+    },
+  },
+  "webhook/inbound_source.connect": {
+    targetType: "webhook",
+    proposalType: "inbound_source.connect",
+    data: {
+      preview: {
+        source: { name: "site-deploys" },
+        host: { kind: "vercel", projectName: "landing" },
+      },
+    },
+  },
+  "focus_session/dev.deploy_approval": {
+    targetType: "focus_session",
+    proposalType: "dev.deploy_approval",
+    data: {
+      repo: "Synap-core/backend",
+      branch: "main",
+      commitSha: "0123456789abcdef",
+      targetHost: "pod-prod (eve)",
+    },
+  },
 };
 
 describe("the registry and the readers agree", () => {
   it("every registered key reads its kind on a real-shaped row", () => {
     expect(Object.keys(PROPOSAL_READINGS).length).toBeGreaterThan(0);
     for (const [key, kind] of Object.entries(PROPOSAL_READINGS)) {
-      const fixture = FIXTURES[kind];
+      const fixture = KEYED[key] ?? FIXTURES[kind];
       expect(readingKeyOf(fixture), kind).toBe(key);
       expect(readProposal(fixture).body.kind, key).toBe(kind);
     }

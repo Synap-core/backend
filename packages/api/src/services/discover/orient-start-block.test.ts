@@ -185,18 +185,37 @@ describe("orient: the start block", () => {
     expect(out.contract).toBeUndefined();
     expect(Object.keys(out).slice(0, 2)).toEqual(["startHere", "start"]);
     expect(shared.read.mock.calls[0]![2]).toMatchObject({
-      fresh: false,
+      scope: "start",
       timeoutMs: 2_500,
     });
   });
 
-  it("a full orient carries both, from ONE fresh read", async () => {
+  it("a full orient carries both: start from the start-scope read, contract from the full-scope read", async () => {
     shared.read.mockResolvedValue(await contractWithStatus("brainstorm"));
     const out = await run({ workspaceId: "ws-a", detail: "full" });
     expect(out.start).toMatchObject({ name: "A" });
     expect(out.contract).toMatchObject({ workspaceId: "ws-a" });
-    expect(shared.read).toHaveBeenCalledTimes(1);
-    expect(shared.read.mock.calls[0]![2]).toMatchObject({ fresh: true });
+    const scopes = shared.read.mock.calls.map((c) => c[2].scope).sort();
+    expect(scopes).toEqual(["full", "start"]);
+    for (const c of shared.read.mock.calls)
+      expect(c[2]).toMatchObject({ accessChecked: true, timeoutMs: 2_500 });
+  });
+
+  it("a full orient still returns a start when the full contract read is slow or fails", async () => {
+    const good = await contractWithStatus("brainstorm");
+    shared.read.mockImplementation(
+      async (_r: unknown, _w: unknown, o: { scope: string }) => {
+        if (o.scope === "full")
+          throw new Error("the space contract could not be read yet: retry");
+        return good;
+      }
+    );
+    const out = await run({ workspaceId: "ws-a", detail: "full" });
+    expect(out.start).toMatchObject({
+      name: "A",
+      ageSeconds: expect.any(Number),
+    });
+    expect(out.contract).toMatchObject({ status: "unavailable" });
   });
 
   it("an unpinned orient reads no contract and has no start", async () => {

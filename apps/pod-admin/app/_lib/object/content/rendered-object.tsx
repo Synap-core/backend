@@ -31,10 +31,21 @@
  *                  (`ModuleFrame`'s own state)
  *   not drawn      the cell says it does not draw this object: the page's
  *                  own content, as with no renderer, never a failure
+ *
+ * A PROPOSED state (frame contract v9, `proposed`): the object as a pending
+ * request would leave it. Only a cell that DECLARED the `proposed` input
+ * (`cellDeclaresInput`, its installed config) is mounted with it; any other
+ * cell is never mounted for it, the page's own content is drawn instead: it
+ * would draw the request's values as the object's real ones, or the object
+ * as it is where the change belongs.
  */
 
 import { useMemo, type ReactNode } from "react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
+import {
+  cellDeclaresInput,
+  type CellFrameProposed,
+} from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
@@ -134,6 +145,7 @@ export function ModuleCell({
   notDrawn,
   failedContent,
   room,
+  proposed,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -152,9 +164,11 @@ export function ModuleCell({
   failedContent?: ReactNode;
   /** The page's live room, when the cell declares one (`roomTargetFor`). */
   room?: FrameRoomTarget | null;
+  /** A proposed state, for a cell that declared it (`CellByKey` checks). */
+  proposed?: CellFrameProposed | null;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
-  // kit and layers import: frame contract 8), read on demand.
+  // kit and layers import: frame contract 10), read on demand.
   const modules = useHostModules(true, source.code);
   switch (modules.state) {
     case "loading":
@@ -190,6 +204,7 @@ export function ModuleCell({
           notDrawn={notDrawn}
           failedContent={failedContent}
           room={room}
+          proposed={proposed}
         />
       );
   }
@@ -212,6 +227,7 @@ export function CellByKey({
   subject = "cell",
   cover,
   roomDocumentId,
+  proposed,
 }: {
   cellKey: string;
   identity: Omit<ModuleFrameIdentity, "typeKey">;
@@ -229,6 +245,12 @@ export function CellByKey({
    * when it declares `document.room`. Never taken from the frame.
    */
   roomDocumentId?: string | null;
+  /**
+   * The object as a pending request would leave it: the cell runs with it
+   * only when it declared the `proposed` input; otherwise `fallback` is drawn
+   * and the cell never runs (it would draw the request as the real object).
+   */
+  proposed?: CellFrameProposed | null;
 }) {
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
@@ -256,6 +278,9 @@ export function CellByKey({
     return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
   }
   if (!source) return <>{fallback}</>;
+  // A proposed state goes ONLY to a cell that declared it can draw one.
+  if (proposed && !cellDeclaresInput(query.data, "proposed"))
+    return <>{fallback}</>;
   return (
     <div className="flex flex-col gap-2">
       <ModuleCell
@@ -268,7 +293,9 @@ export function CellByKey({
         cover={cover}
         notDrawn={fallback}
         failedContent={fallback}
-        room={room}
+        // A proposed state joins no live room: it is read-only.
+        room={proposed ? null : room}
+        proposed={proposed ?? null}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}
@@ -327,6 +354,7 @@ export function RenderedObject({
   fallback,
   drawnFooter,
   roomDocumentId,
+  proposed,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -341,6 +369,12 @@ export function RenderedObject({
    * document). Absent: no room.
    */
   roomDocumentId?: string | null;
+  /**
+   * Draw the object as a pending request would leave it (frame contract v9):
+   * only a cell that declared the `proposed` input draws it; otherwise the
+   * page's own `fallback` does.
+   */
+  proposed?: CellFrameProposed | null;
 }) {
   const state = useObjectRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -404,6 +438,7 @@ export function RenderedObject({
           footer={drawnFooter}
           subject={words}
           roomDocumentId={roomDocumentId}
+          proposed={proposed ?? null}
           {...(record ? { cover: fallbackNode } : {})}
         />
       </div>

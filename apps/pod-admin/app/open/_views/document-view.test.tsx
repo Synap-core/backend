@@ -11,9 +11,20 @@ const loading = () => ({
   isLoading: true,
   refetch: () => {},
 });
+/** The changes waiting on the document (`proposals.list`, pending). */
+let waiting: unknown[] = [];
 vi.mock("../../../lib/trpc", () => ({
   POD_URL: "",
   trpc: {
+    proposals: {
+      list: {
+        useQuery: () => ({
+          data: { items: waiting, pagination: { hasMore: false } },
+          isError: false,
+          refetch: () => {},
+        }),
+      },
+    },
     renderers: {
       status: {
         useQuery: () => ({
@@ -50,6 +61,7 @@ import { DocumentView } from "./document-view";
 // No bundle unless a test installs one, whatever the test before it did.
 beforeEach(() => {
   renderers = { bundle: null, defaults: {}, installed: [] };
+  waiting = [];
 });
 
 const doc = (content: string, canEdit: boolean) => ({
@@ -146,7 +158,7 @@ describe("/open/document: a text document and Synap's editor", () => {
     expect(out).not.toContain("Editing here comes with");
   });
 
-  it("a bundle with the document cell: the editor is drawn in the reader, never the static body", () => {
+  it("a bundle with the document cell: the editor's page fills the reader, never the static body", () => {
     renderers = {
       bundle: {
         slug: "synap",
@@ -166,8 +178,9 @@ describe("/open/document: a text document and Synap's editor", () => {
     };
     answer = doc("  ", true);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
-    // Even an empty document opens in the reader: the editor writes it.
-    expect(out).toContain('data-reader="document"');
+    // Even an empty document opens in the reader: the editor writes it. Its
+    // frame draws the browser's document page, which fills the window.
+    expect(out).toContain('data-reader="fill"');
     // The cell's code is loading: its skeleton, not the reader's sentence.
     expect(out).not.toContain(READER);
     expect(out).not.toContain("Editing here comes with");
@@ -223,5 +236,35 @@ describe("/open/document: a body that reads here opens in the reader", () => {
     expect(out).not.toContain("data-reader");
     expect(out).toContain("min-h-screen");
     expect(out).toContain("Nothing written here yet.");
+  });
+});
+
+describe("/open/document: the changes waiting on it (wave 7 slice 4)", () => {
+  beforeEach(() => setAmbientCatalogLocale("en"));
+
+  it("nothing waits: no chip, the document as it is", () => {
+    answer = doc("Just a note.", false);
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out).not.toContain("data-proposed-changes");
+    expect(out).toContain("data-reader");
+  });
+
+  it("one waits: '1 proposed change' over the document, closed", () => {
+    answer = doc("Just a note.", false);
+    waiting = [
+      {
+        id: "p1",
+        createdAt: new Date().toISOString(),
+        proposalType: "update",
+        targetType: "document",
+        targetId: "d1",
+        request: { data: { documentId: "d1", content: "x" } },
+      },
+    ];
+    const out = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(out).toContain('data-proposed-changes="chip"');
+    expect(out).toContain("1 proposed change");
+    expect(out).toContain('aria-expanded="false"');
+    expect(out).toContain("data-reader");
   });
 });

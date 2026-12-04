@@ -1,7 +1,9 @@
 /**
  * `chatTurnDelegation`: the token a chat turn carries to the AI service. Every turn names the person's OWN Synap AI as
  * the acting agent (decision 6b45c6c3), so the hub accepts it as the persona of the turn's writes and bounds the turn
- * by the standing grant they gave it; an app's turn also carries the app's claim and refuses to fall back.
+ * by the standing grant they gave it. An app's turn carries NO app grant (founder, 2 Dec 2026, pod ask
+ * "chat-turn-grant-model"): it is marked `ceilingRequired` so the hub bounds it by the ceiling alone, and it refuses
+ * to fall back.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,17 +30,6 @@ const turn = {
   channelId: "ch",
   runId: "run",
 };
-const claim = {
-  scopes: [
-    {
-      permissions: ["chat.stream"],
-      workspaceIds: ["ws"],
-      projectIds: null,
-      entityIds: null,
-    },
-  ],
-  clientId: "app_chat",
-};
 
 beforeEach(() => {
   spies.mint.mockReset().mockReturnValue("signed-token");
@@ -49,24 +40,25 @@ beforeEach(() => {
 });
 
 describe("chatTurnDelegation", () => {
-  it("an app's turn: the person's Synap AI is the acting agent and the app's claim rides along", async () => {
+  it("an app's turn: the person's Synap AI is the acting agent, the ceiling is required, NO app grant rides along", async () => {
     const headers = await chatTurnDelegation({
-      appGrant: claim,
+      appTurn: true,
       agentUserId: "synap-ai-agent",
       turn,
     });
     expect(headers).toEqual({ [IS_DELEGATION_HEADER]: "signed-token" });
     expect(spies.mint).toHaveBeenCalledWith({
       ...turn,
-      appGrant: claim,
       agentUserId: "synap-ai-agent",
+      ceilingRequired: true,
     });
+    expect(spies.mint.mock.calls[0]![0]).not.toHaveProperty("appGrant");
     expect(spies.person).not.toHaveBeenCalled();
   });
 
   it("a turn with no app grant ALSO names the person's Synap AI (decision 6b45c6c3: every turn acts as it)", async () => {
     const headers = await chatTurnDelegation({
-      appGrant: null,
+      appTurn: false,
       agentUserId: "synap-ai-agent",
       turn,
     });
@@ -84,7 +76,7 @@ describe("chatTurnDelegation", () => {
     });
     await expect(
       chatTurnDelegation({
-        appGrant: claim,
+        appTurn: true,
         agentUserId: "synap-ai-agent",
         turn,
       })

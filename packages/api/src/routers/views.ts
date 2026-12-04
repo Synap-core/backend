@@ -1267,6 +1267,7 @@ export const viewsRouter = router({
       let content = {};
       if (input.includeContent !== false && view.documentId) {
         const doc = await db.query.documents.findFirst({
+          columns: { workingState: false },
           where: eq(documents.id, view.documentId),
         });
 
@@ -1738,6 +1739,7 @@ export const viewsRouter = router({
       // Save content to storage + create version snapshot
       if (view.documentId) {
         const doc = await db.query.documents.findFirst({
+          columns: { workingState: false },
           where: eq(documents.id, view.documentId),
         });
 
@@ -2045,6 +2047,7 @@ export const viewsRouter = router({
       let newVersion = 0;
       if (view.documentId) {
         doc = await db.query.documents.findFirst({
+          columns: { workingState: false },
           where: eq(documents.id, view.documentId),
         });
 

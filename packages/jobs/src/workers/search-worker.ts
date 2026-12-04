@@ -12,6 +12,11 @@ import {
   readSearchIndexVersions,
   stampSearchIndexVersion,
   SEARCH_INDEX_VERSIONS,
+  checkSearchReadiness,
+  readSearchIndexMissed,
+  markSearchIndexMissed,
+  clearSearchIndexMissed,
+  isSearchMissTracked,
 } from "@synap/search";
 import { createLogger } from "@synap-core/core";
 
@@ -59,44 +64,114 @@ export async function handleSearchIndex(
       documentId,
       timestamp,
     });
+    // The queue above lives in this process and dies with it: also record the
+    // miss durably, so the catch-up reindexes this collection once search is
+    // ready, whatever restarted meanwhile (finding 31554d20).
+    try {
+      await markSearchIndexMissed(collection);
+    } catch (markErr) {
+      logger.warn(
+        { err: markErr, collection },
+        "Could not record the search miss (the in-memory queue still holds it)"
+      );
+    }
   }
 }
 
+/** The singleton key of the catch-up reindex (one per window, see below). */
+export const SEARCH_INDEX_MISSED_SINGLETON = "search-index-missed";
 /**
- * Flush the search indexing queue (cron).
- * Runs periodically to process bulk index operations.
+ * pg-boss v10 dedupes a `standard` queue's job by key only together with
+ * `singletonSeconds`: one catch-up reindex per 15 min at most. A reindex that
+ * succeeds clears the marks, so the next tick queues nothing.
  */
-export async function handleBulkIndex(): Promise<void> {
+const MISSED_REINDEX_WINDOW_S = 15 * 60;
+
+/**
+ * Flush the search indexing queue (cron, every 5 min), then catch up on the
+ * durable misses: once search is READY, queue one full reindex of every
+ * collection a write missed (`searchIndexMissed`). The in-memory queue is
+ * the fast path; the durable mark is what survives a restart.
+ */
+export async function handleBulkIndex(
+  boss?: Pick<PgBoss, "send">
+): Promise<void> {
   const queueStatus = indexingService.getQueueStatus();
   const totalItems = Object.values(queueStatus).reduce(
     (sum: number, count: number) => sum + count,
     0
   );
 
-  if (totalItems === 0) {
-    return;
+  if (totalItems > 0) {
+    const results = await indexingService.flushQueue();
+    logger.info({ totalItems, results }, "Flushed search indexing queue");
   }
 
-  const results = await indexingService.flushQueue();
-  logger.info({ totalItems, results }, "Flushed search indexing queue");
+  if (boss) await enqueueMissedSearchReindex(boss);
+}
+
+/**
+ * Queue one full reindex of the collections a write missed, once search is
+ * ready (a reindex against a wedged engine would only fail). Returns the
+ * collections queued; [] when nothing is missed or search is not ready.
+ */
+export async function enqueueMissedSearchReindex(
+  boss: Pick<PgBoss, "send">
+): Promise<string[]> {
+  const missed = Object.keys(await readSearchIndexMissed());
+  if (missed.length === 0) return [];
+  const readiness = await checkSearchReadiness();
+  if (readiness.status !== "ready") {
+    logger.warn(
+      { collections: missed, search: readiness.status, cause: readiness.cause },
+      "Search writes were missed; the reindex waits until search is ready"
+    );
+    return [];
+  }
+  const jobId = await boss.send(
+    "search-reindex",
+    { collections: missed },
+    {
+      singletonKey: SEARCH_INDEX_MISSED_SINGLETON,
+      singletonSeconds: MISSED_REINDEX_WINDOW_S,
+    }
+  );
+  if (jobId) {
+    logger.info(
+      { collections: missed, jobId },
+      "Search writes were missed while search was down — full reindex queued"
+    );
+  }
+  return jobId ? missed : [];
 }
 
 /**
  * Full reindex: sync all live DB records into Typesense and prune stale docs.
  * Called by the `search-reindex` pg-boss job (admin-triggered, or enqueued at
- * boot by `enqueueSearchReindexIfBehind`). A collection that reindexed with no
- * error is stamped at its current index version.
+ * boot by `enqueueSearchReindexIfBehind`, or by the catch-up after missed
+ * writes, `enqueueMissedSearchReindex`). A collection that reindexed with no
+ * error is stamped at its current index version, and its miss mark is cleared
+ * when the mark predates this run.
  */
 export async function handleFullReindex(
   job: PgBoss.Job<{ collections?: string[] }>
 ): Promise<void> {
   const { collections } = job.data ?? {};
+  // A miss recorded after this instant is not covered by this run.
+  const startedAt = new Date();
   logger.info({ collections }, "Starting full search reindex");
   const results = await indexingService.fullReindex(collections);
   logger.info({ results }, "Full search reindex complete");
 
   for (const [collection, result] of Object.entries(results)) {
-    if (result.error || !(collection in SEARCH_INDEX_VERSIONS)) continue;
+    if (result.error) continue;
+    try {
+      await clearSearchIndexMissed(collection, startedAt);
+    } catch (err) {
+      // Still marked ⇒ the catch-up reindexes it again: wasted work, not a loss.
+      logger.warn({ err, collection }, "Could not clear the search miss mark");
+    }
+    if (!(collection in SEARCH_INDEX_VERSIONS)) continue;
     try {
       await stampSearchIndexVersion(collection);
     } catch (err) {
@@ -130,4 +205,24 @@ export async function enqueueSearchReindexIfBehind(
     "Search index is behind the indexer — full reindex queued"
   );
   return behind;
+}
+
+/**
+ * At boot: a pod that never tracked missed writes (`isSearchMissTracked`)
+ * marks every indexed collection once, so the catch-up reindexes it when
+ * search is ready. Writes missed before tracking existed (1-3 Dec 2026 on the
+ * founder's pod: 436 records) are then covered with no manual step. Returns
+ * the collections marked.
+ */
+export async function seedSearchMissTracking(): Promise<string[]> {
+  if (await isSearchMissTracked()) return [];
+  const collections = indexingService.indexedCollections();
+  for (const collection of collections) {
+    await markSearchIndexMissed(collection);
+  }
+  logger.info(
+    { collections },
+    "Search misses were never tracked on this pod — every collection is marked for one catch-up reindex"
+  );
+  return collections;
 }

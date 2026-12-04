@@ -395,7 +395,7 @@ describe("kit layers (frame contract v6)", () => {
   });
 });
 
-describe("kit layers embed transitively (frame contract 8)", () => {
+describe("kit layers embed transitively (frame contract 10)", () => {
   // A bundle's SHARED layer: the libraries its kit and its layers both use,
   // held once. The kit imports it, and so does a self-contained layer.
   const SHARED = "export const Icon = () => null, Doc = class {};";
@@ -496,8 +496,8 @@ describe("kit layers embed transitively (frame contract 8)", () => {
     );
   });
 
-  it("a string or a comment that only names a kit module is no import: a contract 7 layer stays as it was", () => {
-    // A published contract 7 layer that NAMES other kit modules without
+  it("a string or a comment that only names a kit module is no import: a contract 9 layer stays as it was", () => {
+    // A published contract 9 layer that NAMES other kit modules without
     // importing them (an error message, a comment, a constant).
     const NAMING =
       'const SPEC = "@synap/kit/editor";\n// see "@synap/kit/charts"\nthrow new Error(\'needs "@synap/kit"\');\nexport const W = 1;';
@@ -566,7 +566,7 @@ describe("kit layers embed transitively (frame contract 8)", () => {
     );
   });
 
-  it("a frame whose modules import no layer is byte-identical to contract 7's", () => {
+  it("a frame whose modules import no layer is byte-identical to contract 9's", () => {
     for (const code of [
       CELL,
       `import { Card } from "@synap/kit";\n${CELL}`,

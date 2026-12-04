@@ -34,7 +34,6 @@ import {
   users,
 } from "@synap/database/schema";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
-import { meetScope } from "@synap-core/types/grants";
 import { ensurePersonalAgentUser } from "../utils/personal-agent-user.js";
 import { toPodAdminOrigin } from "../utils/pod-admin-origin.js";
 
@@ -113,45 +112,6 @@ async function liveSynapAiScopes(
       projectIds: r.projectIds,
       entityIds: r.entityIds,
     }));
-}
-
-/** What the agent AND the app both permit: one scope per overlap, never wider than either. No overlap = may touch nothing. */
-export function narrowedByApp(
-  ceiling: KeyGrant,
-  app: KeyGrant | null
-): KeyGrant {
-  if (!app) return ceiling;
-  const scopes = ceiling.scopes.flatMap((a) =>
-    app.scopes.flatMap((b) => {
-      const m = meetScope(a, b);
-      return m
-        ? [
-            {
-              permissions: m.permissions,
-              workspaceIds: m.workspaceIds,
-              projectIds: m.projectIds,
-              entityIds: m.entityIds,
-            },
-          ]
-        : [];
-    })
-  );
-  // The app that asked is the client the turn acts as (an app's outward verbs always propose).
-  const clientId = app.clientId ?? ceiling.clientId;
-  return {
-    scopes:
-      scopes.length > 0
-        ? scopes
-        : [
-            {
-              permissions: [],
-              workspaceIds: null,
-              projectIds: null,
-              entityIds: null,
-            },
-          ],
-    clientId,
-  };
 }
 
 /**

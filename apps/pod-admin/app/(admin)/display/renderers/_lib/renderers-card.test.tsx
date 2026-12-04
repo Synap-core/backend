@@ -162,6 +162,22 @@ describe("RenderersBody", () => {
     expect(out).not.toContain("synap pod-key enroll");
   });
 
+  it("a failed update with the pod's own reason shows that reason, not the generic line", () => {
+    const out = render(
+      ready({
+        error: {
+          line: { key: "renderers.update.failedNow" },
+          why: "Version h-1 of the renderer bundle is no longer at the control plane.",
+          detail: "d",
+          byPassAt: null,
+          enroll: false,
+        },
+      })
+    );
+    expect(out).toContain("is no longer at the control plane");
+    expect(out).not.toContain(en["renderers.update.failedNow"]);
+  });
+
   it("a pod that is not enrolled is told the command", () => {
     const out = render(
       ready({

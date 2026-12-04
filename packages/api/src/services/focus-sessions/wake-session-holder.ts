@@ -33,7 +33,10 @@
  * use), taken atomically with the "still active" check
  * (`HOLDER_WAKE_META_KEY`); past it the wake is `held: rate_limited` and
  * nothing is posted, so two sessions that wait on each other cannot ping-pong
- * agent turns.
+ * agent turns. A caller whose note is MAIL the agent must read even when it
+ * is not woken (a failed request handed back, `hand-back-failure.ts`) passes
+ * `deliverWhenHeld`: past the cap the note is still posted, with no wake,
+ * the way a coordination post is delivered with its doorbell off.
  *
  * A FAILED wake is a fact, never an empty result: `failed` with its message,
  * logged as an error (the dispatch door also says it in the room). It undoes
@@ -84,6 +87,11 @@ export interface WakeSessionHolderInput {
   context?: string | null;
   /** One operation: the same key never wakes twice. */
   idempotencyKey: string;
+  /**
+   * Past the wake cap, still post the note (no wake). Default false: a hold's
+   * resume note says nothing the session's own read would not.
+   */
+  deliverWhenHeld?: boolean;
 }
 
 export type WakeSessionHolderResult =
@@ -107,7 +115,8 @@ export type WakeSessionHolderResult =
         | "no_live_task";
       messageId?: string;
     }
-  | { status: "held"; why: "rate_limited" }
+  /** Past the wake cap. `messageId`: the note, posted anyway (`deliverWhenHeld`). */
+  | { status: "held"; why: "rate_limited"; messageId?: string }
   | { status: "failed"; message: string; messageId?: string };
 
 /**
@@ -245,7 +254,15 @@ export async function wakeSessionHolder(
       { sessionId: session.id, idempotencyKey: input.idempotencyKey },
       `holder not woken: ${SESSION_POST_WAKE_LIMIT} wakes already in the last ${SESSION_POST_WAKE_WINDOW_MINUTES} minutes`
     );
-    return { status: "held", why: "rate_limited" };
+    if (!input.deliverWhenHeld) return { status: "held", why: "rate_limited" };
+    const held = await postChannelMessage({
+      channelId,
+      content: holderWakeNote(input.reason, input.context),
+      userId: session.userId,
+      role: "system",
+      idempotencyKey: input.idempotencyKey,
+    });
+    return { status: "held", why: "rate_limited", messageId: held.messageId };
   }
 
   const content = holderWakeNote(input.reason, input.context);

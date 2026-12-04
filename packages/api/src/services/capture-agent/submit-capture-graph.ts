@@ -99,8 +99,14 @@ import {
 } from "../../utils/event-backed-proposal.js";
 import {
   materializeCompositeGraph,
+  readPartialMaterialization,
   type MaterializeRelationFailure,
 } from "../../utils/materialize-composite.js";
+import {
+  memberRepairsOf,
+  partialApplyOf,
+  type ProposalPartialApply,
+} from "../proposals/member-fixes.js";
 import { makeExternalLinkIdempotency } from "../../utils/entity-link-idempotency.js";
 import {
   computeCaptureGraphIdempotencyKey,
@@ -622,6 +628,20 @@ export interface SubmitCaptureGraphResult {
    * can have failed. Omitted when nothing failed.
    */
   relationsFailed?: MaterializeRelationFailure[];
+  /**
+   * A capture that applied PART of itself (`writeReceipt.state: "partial"`,
+   * founder 3 Dec 2026): what landed (`filed` of `total`), each member that
+   * could not be filed with the fix to offer and why, and how many links
+   * wait on them. Omitted when the whole graph landed.
+   */
+  partial?: ProposalPartialApply & {
+    failed: Array<{
+      key: string;
+      title?: string;
+      errorClass: string;
+      reason: string;
+    }>;
+  };
   writeReceipt: {
     /**
      * `partial` is the Hub Protocol receipt word for exactly this shape (see
@@ -1800,16 +1820,53 @@ export async function submitCaptureGraph(
             ? { governanceProposalId: captureProposalId }
             : {}),
         };
-        const materialized = await materializeAgentGraphUnderReceipt(
-          compositeCtx,
-          {
+        let materialized: Awaited<
+          ReturnType<typeof materializeAgentGraphUnderReceipt>
+        >;
+        try {
+          materialized = await materializeAgentGraphUnderReceipt(compositeCtx, {
             receipt: captureReceipt,
             operations,
             agentUserId: input.agentUserId ?? null,
             source,
             idempotencyKey,
-          }
-        );
+          });
+        } catch (err) {
+          // PART of it landed (`applyWhatItCan`): the receipt already records
+          // what landed, each member that could not be filed and what waits
+          // (`runMaterializationUnderReceipt`). The caller is told exactly
+          // that, never the first member's error as if nothing landed.
+          const partialReply = captureReceipt?.id
+            ? await readCapturePartial(captureReceipt.id, err)
+            : null;
+          if (!partialReply) throw err;
+          const scope: StoredCaptureScope = storedScopeOfProposal(
+            captureReceipt!
+          );
+          return {
+            proposalId: captureReceipt!.id,
+            entityCount: graphEntities.length,
+            relationCount: partialReply.relationCount,
+            bindingCount: bindings.length,
+            reviewUrl: undefined,
+            summary,
+            applied: true,
+            sessionId: scope.sessionId,
+            scope,
+            ...(projectOutcome ? { project: projectOutcome } : {}),
+            ...placementReceipt,
+            partial: partialReply.partial,
+            writeReceipt: {
+              state: "partial",
+              proposalId: captureReceipt!.id,
+              effectiveWorkspaceId: scope.workspaceId,
+              ...(scope.projectId ? { projectId: scope.projectId } : {}),
+              ...(projectOutcome ? { project: projectOutcome } : {}),
+              source,
+              entityIds: partialReply.entityIds,
+            },
+          };
+        }
 
         // Complete the receipt inserted BEFORE materialization: fill in what
         // actually landed, so the row is traceable, shows in the Proposals app,
@@ -2090,6 +2147,50 @@ export interface AgentGraphMaterializeCtx {
 }
 
 /**
+ * What a capture that applied part of itself answers its caller, read off its
+ * receipt as the failure path stamped it (`runMaterializationUnderReceipt`):
+ * the same reading the approve door answers a person with (`partialApplyOf`),
+ * plus each failed member's reason, the records that landed and the links.
+ * Null when the materializer's throw was not a partial apply (`err` carries
+ * no member failure), or the receipt records no failed member: the caller
+ * then re-throws, as before.
+ */
+export async function readCapturePartial(
+  proposalId: string,
+  err: unknown
+): Promise<{
+  partial: NonNullable<SubmitCaptureGraphResult["partial"]>;
+  entityIds: string[];
+  relationCount: number;
+} | null> {
+  if (!readPartialMaterialization(err)?.memberFailures?.length) return null;
+  const [row] = await db
+    .select({ data: proposals.data })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  const partial = row ? partialApplyOf(row.data) : null;
+  if (!row || !partial) return null;
+  const materialized = (row.data as { materialized?: Record<string, unknown> })
+    .materialized;
+  const ids = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  return {
+    partial: {
+      ...partial,
+      failed: memberRepairsOf(row.data).map((m) => ({
+        key: m.key,
+        ...(m.title ? { title: m.title } : {}),
+        errorClass: m.errorClass,
+        reason: m.reason,
+      })),
+    },
+    entityIds: ids(materialized?.entityIds),
+    relationCount: ids(materialized?.relationIds).length,
+  };
+}
+
+/**
  * Materialize an executing agent graph under its receipt, through the
  * composite callers this door wires (entities, relations, facets, plan steps,
  * Rule Loop config). Shared by the auto-apply above and the re-decide of an
@@ -2131,6 +2232,9 @@ export async function materializeAgentGraphUnderReceipt(
         ),
       {
         source,
+        // A capture applies what it can: a member that cannot be filed is
+        // recorded on the receipt, the rest lands (founder, 3 Dec 2026).
+        applyWhatItCan: true,
         // Homes are per-op via stampScopeAwareHomesOnOps (targetWorkspaceId
         // on workspace-scoped kinds only). Do NOT blanket workspaceScoped —
         // that re-pinned pod identity into the graph home (folder prison).

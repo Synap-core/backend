@@ -27,7 +27,17 @@
  * make the whole read throw.
  */
 
-import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
   events,
@@ -35,6 +45,7 @@ import {
   users,
   workspaces,
 } from "@synap/database/schema";
+import { uuidFromTextSql } from "@synap/database";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { requireUserId } from "../utils/user-scoped.js";
@@ -92,26 +103,44 @@ export function eventVisibleWhere(reader: EventReader): SQL {
 /**
  * The SESSION floor on its own: an event about a focus session,
  * or recorded inside one, only when the reader may read that session.
+ *
+ * Each branch is an EXISTS probe of the ONE session the event names, by
+ * primary key, correlated to the event row. Never `IN (SELECT id FROM
+ * focus_sessions WHERE <readable>)`: inside an OR, Postgres turns that into a
+ * hashed SubPlan that reads EVERY session the reader may read on every
+ * statement (18,615 for the founder, 5,867 buffers each): 29% of all database
+ * time on the live pod (finding 3647bbd9, 27 Nov-3 Dec 2026). The EXISTS form
+ * leaves the planner both plans (a probe per row, or one hash for a broad
+ * scan) and reads one session per probe. Same rule, same rows.
+ *
+ * `events.subject_id` is TEXT: the uuid it spells is compared with the key
+ * (`uuidFromTextSql`), never the key cast to text, so the probe stays on the
+ * primary-key index, and a subject id that is not a uuid matches no session
+ * (as `id::text = subject_id` did) instead of throwing.
+ *
+ * The probe refers to the OUTER `events` row by the table's own name, so the
+ * outer read must not alias `events` (no door does; the relational builder's
+ * alias for it is `events`, the schema key, which is the same name).
  */
 export function eventSessionFloor(reader: {
   userId: string;
   roster: boolean;
 }): SQL {
-  const readableSessionIds = qb
-    .select({ id: focusSessions.id })
-    .from(focusSessions)
-    .where(sessionReadableWhere(reader));
-  const readableSessionIdsText = qb
-    .select({ id: sql<string>`${focusSessions.id}::text`.as("id") })
-    .from(focusSessions)
-    .where(sessionReadableWhere(reader));
+  const readable = sessionReadableWhere(reader);
+  const readableSession = (sessionId: AnyColumn | SQL) =>
+    exists(
+      qb
+        .select({ one: sql`1` })
+        .from(focusSessions)
+        .where(and(eq(focusSessions.id, sessionId), readable))
+    );
   // `IS DISTINCT FROM`, not `<>`: a NULL subject type is not a session event.
   return and(
     or(
       sql`${events.subjectType} IS DISTINCT FROM 'focus_session'`,
-      inArray(events.subjectId, readableSessionIdsText)
+      readableSession(uuidFromTextSql(sql`${events.subjectId}`))
     ),
-    or(isNull(events.sessionId), inArray(events.sessionId, readableSessionIds))
+    or(isNull(events.sessionId), readableSession(events.sessionId))
   )!;
 }
 

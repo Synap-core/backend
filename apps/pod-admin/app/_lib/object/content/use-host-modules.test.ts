@@ -352,7 +352,7 @@ describe("withKitLayers — a cell's kit layers, read on demand", () => {
   });
 });
 
-describe("kitLayersToRead — the layers a cell reaches (frame contract 8)", () => {
+describe("kitLayersToRead — the layers a cell reaches (frame contract 10)", () => {
   const KIT =
     'import { Icon } from "@synap/kit/shared";\nexport const Card = Icon;';
   const BOARD = 'import { Card } from "@synap/kit";\nexport default Card;';
@@ -390,7 +390,7 @@ function drawnOnce(code: string): HostModulesState {
   return state!;
 }
 
-describe("useHostModules — the set a frame draws from (frame contract 8)", () => {
+describe("useHostModules — the set a frame draws from (frame contract 10)", () => {
   const EDITOR_CELL =
     'import { Editor } from "@synap/kit/editor";\nexport default Editor;';
   beforeEach(() => {

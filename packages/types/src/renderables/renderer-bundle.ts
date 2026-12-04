@@ -18,6 +18,10 @@ import {
   htmlByteLength,
 } from "../cell-bridge/frame-size.js";
 import { FRAME_ROOM_OP } from "../cell-bridge/live-room.js";
+import {
+  parseCellFrameInputs,
+  type CellFrameInput,
+} from "../cell-bridge/proposed-input.js";
 import { checkCellSource } from "./cell-source-checks.js";
 
 /** The bundle API this version of the contract reads. */
@@ -62,7 +66,7 @@ export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
  */
 export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
 /**
- * The most kit layers one bundle carries. 12 from frame contract 8 (4 before):
+ * The most kit layers one bundle carries. 12 from frame contract 10 (4 before):
  * a library the kit and the layers share goes in a layer of its own, grouped
  * by the modules that use it (kit+editor, editor+whiteboard, all three…), so
  * a frame never loads a library it does not use (founder default, 3 Dec
@@ -104,7 +108,7 @@ export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = 3 * 1024 * 1024;
  * An import of the base kit or of a kit layer: the quoted specifier right
  * after `from`, after a bare `import`, or in `import(` (minified or not). A
  * quoted "@synap/kit/x" anywhere else (an error message, a comment) is not an
- * import: frame contract 8 reads the kit's and the layers' sources too
+ * import: frame contract 10 reads the kit's and the layers' sources too
  * (`cellModuleFrameKit`), and a published module may hold such a string.
  */
 const IMPORT_OF = String.raw`(?:\bfrom|\bimport)\s*\(?\s*`;
@@ -201,6 +205,13 @@ export interface RendererBundleCell {
    * `document.room`.
    */
   editorSchema?: number;
+  /**
+   * The inputs it draws beyond the object itself (frame contract v9,
+   * `cell-bridge/proposed-input.ts`): `"proposed"` = it draws the object as
+   * a pending request would leave it (`CellFrameInitContext.proposed`). A
+   * host passes an input ONLY to a cell that declares it. Absent: none.
+   */
+  inputs?: CellFrameInput[];
 }
 
 /**
@@ -547,6 +558,10 @@ export function validateRendererBundleDefinition(
           `${path}.editorSchema`,
           `A cell that declares ${FRAME_ROOM_OP} names the editor schema it writes.`
         );
+      if (cell.inputs !== undefined) {
+        const inputs = parseCellFrameInputs(cell.inputs);
+        if (!inputs.ok) add(`${path}.inputs`, inputs.error);
+      }
       if (!text(cell.code)) {
         add(`${path}.code`, "The cell has no code.");
         return;

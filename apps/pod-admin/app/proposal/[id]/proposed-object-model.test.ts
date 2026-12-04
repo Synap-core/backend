@@ -1,8 +1,10 @@
 /**
  * The rules of a pending request drawn ON its object (wave 7 slice 2, design
- * fe9803a4 §2.4): field order by the kind's plan, the marks per op, the
- * unchanged fields folded past a few, drift with the value now, the read
- * floor (F7), and which capture items a person may leave out.
+ * fe9803a4 §2.4), through pod admin's binding of the shared model (its own
+ * record and value reader): field order by the kind's plan, the marks per op,
+ * the unchanged fields folded past a few, drift with the value now, the read
+ * floor (F7). The read of the object and the capture items are tested with
+ * the model, `@synap-core/types/proposals/readings` `object.test.ts`.
  */
 import { describe, expect, it } from "vitest";
 import type { EffectivePropertyDef } from "@synap-core/types/property-render";
@@ -10,10 +12,8 @@ import type { StatusMoveView } from "@synap-core/types/proposals/readings";
 import { proposedRecord } from "./proposal-record-model";
 import {
   UNCHANGED_FIELDS_SHOWN,
-  leaveOutRefs,
-  leftOutRefs,
   objectLayerOf,
-  targetReadOf,
+  proposedFrameState,
   type TargetRead,
 } from "./proposed-object-model";
 
@@ -256,69 +256,131 @@ describe("the other ops", () => {
   });
 });
 
-describe("the read of the object as it is now", () => {
-  const base = { enabled: true, isLoading: false, error: null, data: null };
-  it("refused or not found: the reader cannot open it", () => {
-    for (const code of ["FORBIDDEN", "NOT_FOUND"]) {
-      expect(targetReadOf({ ...base, error: { data: { code } } })).toEqual({
-        state: "hidden",
-      });
-    }
-  });
-  it("any other failure is a failed read; nothing read when not asked", () => {
-    expect(targetReadOf({ ...base, error: { data: null } })).toEqual({
-      state: "error",
-    });
-    expect(targetReadOf({ ...base, enabled: false })).toBeNull();
-    expect(targetReadOf({ ...base, isLoading: true })).toEqual({
-      state: "loading",
-    });
-    // Not answered yet (pending, no fetch started): not a failed read.
-    expect(targetReadOf({ ...base, data: undefined })).toEqual({
-      state: "loading",
-    });
-    // An answer with no entity in it is one.
-    expect(targetReadOf({ ...base, data: {} })).toEqual({ state: "error" });
-  });
-});
-
-describe("a capture's items", () => {
-  const items = [
-    { ref: "e0", op: "create", source: "entities" },
-    { ref: "e1", op: "create", source: "entities" },
-    { ref: "s0", op: "create", source: "skills" },
+describe("proposedFrameState: the change handed to the entity's renderer (contract v9)", () => {
+  const LIVE: TargetRead = {
+    state: "entity",
+    title: "Acme Corp",
+    properties: { website: "https://old.example", fax: "FAX-OLD" },
+  };
+  const CHANGES = [
+    {
+      path: "properties.website",
+      label: "Website",
+      operation: "update" as const,
+      before: "https://old.example",
+      after: "https://acme.example",
+      drift: "unchanged" as const,
+    },
+    {
+      path: "properties.size",
+      label: "Size",
+      operation: "create" as const,
+      after: "50",
+    },
+    {
+      path: "properties.fax",
+      label: "Fax",
+      operation: "delete" as const,
+      before: "FAX-OLD",
+      drift: "changed_since" as const,
+    },
   ];
-  const ops = [{ op: "create_entity" }, { op: "create_entity" }];
 
-  it("a new record of a pending capture of several items may be left out", () => {
-    expect([
-      ...leaveOutRefs({ pending: true, operations: ops, items }),
-    ]).toEqual(["e0", "e1"]);
-  });
-  it("never once decided, in a connected plan, or when it is the only item", () => {
-    expect(leaveOutRefs({ pending: false, operations: ops, items }).size).toBe(
-      0
-    );
+  it("carries exactly the fields the request sets, raw, with their befores", () => {
     expect(
-      leaveOutRefs({
-        pending: true,
-        operations: [...ops, { op: "create_session" }],
-        items,
-      }).size
-    ).toBe(0);
-    expect(
-      leaveOutRefs({ pending: true, operations: ops, items: [items[0]!] }).size
-    ).toBe(0);
-  });
-  it("reads what was left out from the stored dispositions", () => {
-    expect([
-      ...leftOutRefs({
-        dispositions: {
-          e0: { status: "reject" },
-          e1: { status: "accept" },
+      proposedFrameState({
+        changes: CHANGES,
+        op: "update",
+        move: null,
+        target: LIVE,
+      })
+    ).toEqual({
+      op: "update",
+      fields: [
+        {
+          path: "properties.website",
+          op: "change",
+          before: "https://old.example",
+          after: "https://acme.example",
+          drift: "unchanged",
         },
-      }),
-    ]).toEqual(["e0"]);
-    expect(leftOutRefs(null).size).toBe(0);
+        {
+          path: "properties.size",
+          op: "add",
+          after: "50",
+          drift: "unknown",
+        },
+        {
+          path: "properties.fax",
+          op: "remove",
+          before: "FAX-OLD",
+          drift: "changed_since",
+        },
+      ],
+    });
+  });
+
+  it("a delete removes every field it lists; a move carries its status keys", () => {
+    const removed = proposedFrameState({
+      changes: [CHANGES[0]!],
+      op: "delete",
+      move: null,
+      target: LIVE,
+    });
+    expect(removed?.fields).toEqual([
+      {
+        path: "properties.website",
+        op: "remove",
+        before: "https://old.example",
+        drift: "unchanged",
+      },
+    ]);
+    const moved = proposedFrameState({
+      // The request's own keys, never an entity field.
+      changes: [{ path: "to", label: "To", operation: "set", after: "client" }],
+      op: "move",
+      move: {
+        from: {
+          key: "prospect",
+          label: "Prospect",
+          category: null,
+          tone: "neutral",
+        },
+        to: { key: "client", label: "Client", category: null, tone: "neutral" },
+        final: false,
+      } as unknown as StatusMoveView,
+      target: LIVE,
+    });
+    expect(moved).toEqual({
+      op: "move",
+      fields: [],
+      move: { from: "prospect", to: "client", final: false },
+    });
+  });
+
+  it("nothing for a reader who cannot read the object, a read not answered, a decided request or a create", () => {
+    for (const target of [
+      { state: "hidden" },
+      { state: "error" },
+      { state: "loading" },
+      null,
+    ] as Array<TargetRead | null>) {
+      expect(
+        proposedFrameState({
+          changes: CHANGES,
+          op: "update",
+          move: null,
+          target,
+        })
+      ).toBeNull();
+    }
+    expect(
+      proposedFrameState({
+        changes: CHANGES,
+        op: "create",
+        move: null,
+        target: LIVE,
+      })
+    ).toBeNull();
   });
 });

@@ -290,7 +290,7 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(paths(d)).toEqual([]);
   });
 
-  it("a layer the kit or a layer imports must be in the bundle (frame contract 8 embeds it with them)", () => {
+  it("a layer the kit or a layer imports must be in the bundle (frame contract 10 embeds it with them)", () => {
     const d = layered();
     d.hostModules["kit:shared"] = mod("export const Icon = 1;");
     d.kitLayerExports!.shared = ["Icon"];
@@ -352,7 +352,7 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(validateRendererBundleDefinition(noKit)).toEqual([]);
   });
 
-  it("at most 12 layers (contract 8: shared layers grouped by who uses them)", () => {
+  it("at most 12 layers (contract 10: shared layers grouped by who uses them)", () => {
     expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBe(12);
     // Every layer a bundle may carry fits in one hostModules read.
     expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBeLessThanOrEqual(
@@ -578,5 +578,33 @@ describe("rendererSetDigestText (what setSha256 hashes)", () => {
     expect(createHash("sha256").update(text, "utf8").digest("hex")).toBe(
       "7d6b29b997caf12b40c34dd273169797afbe782e5dc150757ad28ff5611e39c9"
     );
+  });
+});
+
+describe("a cell's declared inputs (frame contract v9, the proposed input)", () => {
+  const withInputs = (inputs: unknown) => {
+    const d = bundle() as unknown as { cells: Array<Record<string, unknown>> };
+    d.cells[0]!.inputs = inputs;
+    return d;
+  };
+
+  it("a cell may declare it draws a proposed state, or declare nothing", () => {
+    expect(paths(withInputs(["proposed"]))).toEqual([]);
+    expect(paths(withInputs([]))).toEqual([]);
+    expect(paths(bundle())).toEqual([]);
+  });
+
+  it("refuses a malformed declaration: not a list, an unknown input, one named twice", () => {
+    for (const inputs of [
+      "proposed",
+      { proposed: true },
+      ["proposed", "draft"],
+      [42],
+      ["proposed", "proposed"],
+    ]) {
+      expect(paths(withInputs(inputs))).toEqual(["cells[0].inputs"]);
+    }
+    const [problem] = validateRendererBundleDefinition(withInputs(["draft"]));
+    expect(problem!.message).toContain('"draft" is not an input');
   });
 });

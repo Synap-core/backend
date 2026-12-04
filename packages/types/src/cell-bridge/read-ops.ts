@@ -43,9 +43,18 @@ export const CELL_BRIDGE_READ_OPS = {
   // things in each. What a board drawn from a playbook reads. Bounded like
   // the board: `firstN` cards per state (at most 50), `windowDays` of done
   // and lost; `properties` also carries each card's properties.
-  "flow.of": ["profileSlug", "trackId", "windowDays", "firstN", "properties"],
+  // `profileSlugs` (frame contract 8): several kinds in ONE read, answered
+  // per kind (`CellBridgeBatchAnswer`), instead of one read per kind.
+  "flow.of": [
+    "profileSlug",
+    "profileSlugs",
+    "trackId",
+    "windowDays",
+    "firstN",
+    "properties",
+  ],
   "lifecycle.throughput": ["profileSlug", "trackId", "bucket", "count"],
-  "attention.needsYou": ["profileSlug", "trackId", "limit"],
+  "attention.needsYou": ["profileSlug", "profileSlugs", "trackId", "limit"],
   "attention.count": ["profileSlug", "trackId"],
   "sessions.list": ["profileSlug", "entityId", "status", "kind", "limit"],
   "lifecycle.home": [],
@@ -58,8 +67,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // One object by id, read by the procedure its own page reads:
   // `focusSessions.getLean`, `playbooks.process`, `playbooks.scorecard`,
   // `projects.get` with its pillars (`projectPillarsAnswer`).
+  // `playbookIds` (frame contract 8): several processes in one read.
   "sessions.get": ["id"],
-  "playbook.process": ["playbookId"],
+  "playbook.process": ["playbookId", "playbookIds"],
   "playbook.scorecard": ["playbookId"],
   // `id`, not `projectId`: naming one project is not a lens; the pod floors it.
   "project.pillars": ["id"],
@@ -141,6 +151,10 @@ export const CELL_BRIDGE_SPACE_READ_OPS: ReadonlySet<CellBridgeReadOp> =
  * Not here: `profiles.list` (kinds are pod-wide or a space's own, read once),
  * `lens.page` (one space's page by definition), and the reads of one object
  * by its id (`entities.get`, `views.get`...), which the pod floors as is.
+ * `playbook.process` is one of those: it reads the playbook by its id, the
+ * caller's whole floor, and each part of it in the space that HOLDS the
+ * playbook (never the host's lens), so on a project it already reads a
+ * playbook of any space the caller reads, once.
  * `automations.runs` and `surfaces.of` are here because their procedures
  * narrow to the space: a space where the object is not answers nothing for
  * it (left out of `spaces`, never "unavailable").
@@ -150,6 +164,9 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
     "entities.list",
     "views.list",
     "flow.of",
+    // What waits on the person, per space (frame contract 8): a kind's
+    // needs-you in every space of the project, as its flow is.
+    "attention.needsYou",
     "automations.list",
     "automations.runs",
     "playbooks.list",
@@ -164,11 +181,18 @@ export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
 /**
  * One space's part of a project read: the op's own one-space answer, or the
  * reason that space could not be read. A failed space is said, never folded
- * into an empty answer.
+ * into an empty answer. `name` is the space's name (frame contract 8), read
+ * once per project read on the viewer's floor; null when it could not be
+ * named.
  */
 export type CellBridgeProjectSpaceAnswer =
-  | { workspaceId: string; status: "ok"; answer: unknown }
-  | { workspaceId: string; status: "unavailable"; error: string };
+  | { workspaceId: string; name: string | null; status: "ok"; answer: unknown }
+  | {
+      workspaceId: string;
+      name: string | null;
+      status: "unavailable";
+      error: string;
+    };
 
 /**
  * The answer to a {@link CELL_BRIDGE_PROJECT_SPACE_OPS} op read on a project:
@@ -697,10 +721,73 @@ export function cellBridgeViewPage(params: Record<string, unknown>): {
 /** A param value a host forwards: a primitive, nothing nested. */
 export type CellBridgeParamValue = string | number | boolean;
 
+// ── Batch reads (frame contract 8) ──────────────────────────────────────────
+// A map of a project asks a kind's flow and its needs-you per kind, and a
+// playbook's process per playbook: tens of reads, against a budget of
+// FRAME_READ_LIMIT a minute per surface. A LIST param asks several in one
+// read; the answer is one item per key, each its own outcome.
+
+/**
+ * The params that carry a LIST of keys (several kinds, several playbooks).
+ * A frame sends an array of strings (or one comma-separated string); the
+ * host forwards it as ONE comma-separated string, so a list rides every
+ * host as a plain param. Slugs and ids hold no comma.
+ */
+export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
+  "profileSlugs",
+  "playbookIds",
+]);
+
+/** The most keys one batch read answers; the rest are refused, never cut. */
+export const CELL_BRIDGE_BATCH_MAX = 50;
+
+/**
+ * A list param's keys: trimmed, non-empty, each at most 200 characters,
+ * duplicates once, in the order given. More than
+ * {@link CELL_BRIDGE_BATCH_MAX} keys is null (refused, never cut short).
+ */
+export function cellBridgeListKeys(value: unknown): string[] | null {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : null;
+  if (!raw) return null;
+  const keys: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") return null;
+    const key = item.trim();
+    if (!key) continue;
+    if (key.length > 200 || key.includes(",")) return null;
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys.length > 0 && keys.length <= CELL_BRIDGE_BATCH_MAX ? keys : null;
+}
+
+/** One key's part of a batch read. */
+export type CellBridgeBatchItem =
+  | { key: string; status: "ok"; answer: unknown }
+  /** The object the key names is not there, or not readable by the caller. */
+  | { key: string; status: "not_found" }
+  /** This key's read failed: its reason and code; the other keys still answer. */
+  | { key: string; status: "unavailable"; code: string; error: string };
+
+/**
+ * The answer to a read with a list param: one item per key, in the order
+ * asked. A failed key is said, never folded into an empty answer or into the
+ * other keys. On a project (`CELL_BRIDGE_PROJECT_SPACE_OPS`), each space's
+ * answer is one of these.
+ */
+export interface CellBridgeBatchAnswer {
+  items: CellBridgeBatchItem[];
+}
+
 /**
  * The frame's params narrowed to the op's own list: unknown names, the lens
  * (`workspaceId`, `projectId`), and every non-primitive value are dropped.
- * Strings are capped at 200 characters (an id, a slug, a cursor).
+ * Strings are capped at 200 characters (an id, a slug, a cursor). A list
+ * param (`CELL_BRIDGE_LIST_PARAMS`) is forwarded as one comma-separated
+ * string of its keys (`cellBridgeListKeys`).
  */
 export function pickBridgeParams(
   op: CellBridgeReadOp,
@@ -714,6 +801,13 @@ export function pickBridgeParams(
   for (const name of CELL_BRIDGE_READ_OPS[op] as readonly string[]) {
     if (!Object.prototype.hasOwnProperty.call(given, name)) continue;
     const value = given[name];
+    if (CELL_BRIDGE_LIST_PARAMS.has(name)) {
+      // A list rides as one comma-separated string; a list that is not one
+      // (a nested value, too many keys) is dropped like any bad value.
+      const keys = cellBridgeListKeys(value);
+      if (keys) out[name] = keys.join(",");
+      continue;
+    }
     if (typeof value === "string") {
       if (value.length > 0 && value.length <= 200) out[name] = value;
     } else if (typeof value === "number") {

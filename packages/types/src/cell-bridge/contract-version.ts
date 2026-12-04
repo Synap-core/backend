@@ -6,8 +6,11 @@
  * reads and writes it would refuse).
  *
  * Bump it, and record the new shape in its test, whenever an op gains, loses
- * or changes a param (`read-ops.ts`, `write-ops.ts`), the init context gains a
- * field a cell reads (`CellFrameInitContext`), or a message gains a field.
+ * or changes a param (`read-ops.ts`, `write-ops.ts`), an op's answer changes
+ * shape (it joins or leaves `CELL_BRIDGE_PROJECT_SPACE_OPS`, a param becomes
+ * a list), the init context gains a field a cell reads
+ * (`CellFrameInitContext`), a cell may declare a new input
+ * (`CELL_FRAME_INPUTS`), or a message gains a field.
  *
  *   1  the contract before 23 Nov 2026
  *   2  `views.execute` limit / offset, `update_entity` title (alone or with
@@ -28,11 +31,27 @@
  *      cell on a project reads `CELL_BRIDGE_PROJECT_SPACE_OPS` across them
  *      (`CellBridgeProjectAnswer`), and what a space connects to:
  *      `connections.list`, `capabilities.list` (lean answers)
- *   8  kit layers embed TRANSITIVELY (`FRAME_KIT_LAYER_EMBEDDING`,
+ *   8  batch reads: `flow.of` and `attention.needsYou` take `profileSlugs`,
+ *      `playbook.process` takes `playbookIds` (a list param,
+ *      `CELL_BRIDGE_LIST_PARAMS`), answered per key
+ *      (`CellBridgeBatchAnswer`); and `attention.needsYou` on a project reads
+ *      every space of it (`CELL_BRIDGE_PROJECT_SPACE_OPS`, answered per
+ *      space); each space of a project answer carries its `name`; a frame
+ *      may open a `workspace` (`FRAME_OPEN_KINDS`). From 8 the shape also
+ *      holds the project ops, the list params and the open kinds: moving an
+ *      op in or out of them changes its answer.
+ *   9  the proposed input (`proposed-input.ts`, wave 7 design fe9803a4
+ *      §2.2): a renderer bundle's cell declares `inputs: ["proposed"]`, and
+ *      only then its init carries `proposed` (the object as a pending request
+ *      would leave it: the fields the request sets, their values now and
+ *      after); while it does, every write from the frame is answered denied.
+ *      From 9 the shape also holds the declarable inputs and the proposed ops.
+ *  10  kit layers embed TRANSITIVELY (`FRAME_KIT_LAYER_EMBEDDING`,
  *      `cellModuleFrameKit`): a frame carries the layers its kit and its
  *      layers import, not only the ones its code names, so a bundle can
- *      hold the libraries its kit and layers share in ONE layer
- *      (`kit:shared`). A bundle built for 8 imports such a layer from its
- *      kit; a pod on 7 would not embed it, so it holds the bundle.
+ *      hold the libraries its kit and layers share in shared layers,
+ *      grouped by who uses them. A bundle built for 10 imports such a layer
+ *      from its kit; a pod on 9 would not embed it, so it holds the bundle.
+ *      From 10 the shape also holds how a frame embeds its layers.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 8;
+export const CELL_BRIDGE_CONTRACT_VERSION = 10;

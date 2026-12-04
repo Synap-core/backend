@@ -1028,6 +1028,8 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       substrate: z.string(),
       id: z.string(),
       title: z.string(),
+      // Entity-backed matches with an attached document; absent otherwise.
+      documentId: z.string().optional(),
     })
     .openapi("KnowledgeAnswerSource");
   // A matched runbook quoted when synthesis did not run (`SynthesisExcerpt`).

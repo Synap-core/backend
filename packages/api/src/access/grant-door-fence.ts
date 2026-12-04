@@ -123,6 +123,20 @@ const REFUSED = (reason: string): FencedReadDoor => ({
 const FLOW_OF = NARROWED("entity", []);
 
 /**
+ * THE DIAGNOSE DOOR (Hub `POST /diagnose`, MCP `synap_diagnose`): a MIXED door,
+ * refused for some arguments and answered for others, so the fence cannot
+ * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
+ * fence admits a key that reads entities, and the service narrows ITSELF to the
+ * grant, per mode (`services/diagnose/fenced-modes.ts` is the one table): the
+ * health of a space the grant names, the review queue, running sessions and the
+ * session and playbook run feeds (each read through the grant, or WITHHELD when
+ * the key does not read that subject), and a summary of those. Every mode that
+ * reads the whole pod throws a refusal naming the mode and what the key may
+ * use; a bare id of any other kind answers as an absent id.
+ */
+const DIAGNOSE = NARROWED("entity", []);
+
+/**
  * THE HOMES READS (`services/lifecycle/homes.ts`): Hub `GET /lifecycle/home`
  * and `GET /lifecycle/moving`, and MCP `synap_get_home` (`view` home or
  * moving), all over the SAME `readHome` / `readMoving`, so they share this one
@@ -234,6 +248,59 @@ const PROPOSAL_GET = READS("proposal", "entity");
  * `synap skill get` while it could load the same skill over MCP).
  */
 const LOAD_SKILL = READS();
+
+/**
+ * THE AI TURN'S SKILLS READ (`GET /agent-skills/executable` and
+ * `/agent-skills/executable/:id`, hub `skills.getSkills` / `getSkill`): what
+ * the AI service's skill loader reads at the start of every turn, the
+ * person's runnable code skills (wrapped as tools) and instruction skills and
+ * rules (put in the prompt). Admitted when one live scope grants
+ * `skill.read`, pinned or not (founder decision 88c51839 #1); the hub door
+ * then keeps only the rows that scope's place reaches
+ * ({@link skillReadableByGrant}): an unpinned scope (or an app's pod-wide
+ * read) reads every skill on the person's floor, a scope pinned to spaces
+ * reads the skills stored in those spaces, never a pod-wide or personal one,
+ * nor a skill shared into the space from elsewhere (fail closed), and a
+ * project or object pin reads none. Asked for a place no scope reaches, the
+ * door refuses, naming 'skill.read', never an empty list.
+ *
+ * Reading a CODE skill under `skill.read` widens nothing: the door returns
+ * the row (its code and declared parameters), the same text `skill.read`
+ * already lets this key read; it runs nothing. When the AI service runs it,
+ * it runs in a V8 isolate (isolated-vm: memory and time caps, no host access
+ * beyond its bridges), and every pod read or write its bridges make goes out
+ * on the SAME turn's delegation (`bindRequestCustomerContext`), so it meets
+ * this fence and the write gate under the same grant. The loader asks for
+ * approved skills only (`approved=true`), so what runs is what the person
+ * approved.
+ */
+const EXECUTABLE_SKILLS = NARROWED("skill", []);
+
+/**
+ * May this request's key read a skill stored in `workspaceId` (`null`: a
+ * pod-wide or personal skill, in no space) through EXECUTABLE_SKILLS? Every
+ * unfenced caller may; a fenced key when one scope grants `skill.read` and
+ * its place reaches there (`grantReadsInSpace`).
+ */
+export function skillReadableByGrant(
+  grant: KeyGrant | null | undefined,
+  workspaceId: string | null
+): boolean {
+  return (
+    !isFencedGrant(grant) || grantReadsInSpace(grant!, ["skill"], workspaceId)
+  );
+}
+
+/**
+ * The refusal of a skills list whose asked place no `skill.read` scope
+ * reaches: a refusal naming the permission, never an empty list.
+ */
+export function skillsOutsideGrantMessage(workspaceId: string | null): string {
+  const where = workspaceId
+    ? ` in space ${workspaceId}`
+    : " outside a space (pod-wide and personal skills)";
+  return `This key's grant does not let it read skills${where}: it needs 'skill.read' there. Nothing was read: this is a refusal, not an empty list. The person can widen this access in pod admin.`;
+}
 
 /**
  * Recall the person's remembered facts (`knowledge_facts`, owner-pinned):
@@ -1374,6 +1441,9 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // the path undecoded (`decodeURI` leaves `%2F`), so one segment.
   [/^\/agent-skills\/by-slug\/[^/]+\/?$/, LOAD_SKILL],
   [route("/agent-skills/:id"), LOAD_SKILL],
+  // The AI turn's skills: the rows `skill.read` reaches (EXECUTABLE_SKILLS).
+  [/^\/agent-skills\/executable\/?$/, EXECUTABLE_SKILLS],
+  [route("/agent-skills/executable/:id"), EXECUTABLE_SKILLS],
   // The pod's stored cell sources (finding 7da9c21f). `GET /cells` and
   // `GET /cells/:typeKey` read the active frame / iframe `widget_definitions`
   // of one space (person's membership checked) or pod-wide, THROUGH the
@@ -1613,7 +1683,10 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
     route("/skills/:id/dry-run"),
     REFUSED("Runs the skill as you: what it reads is not bounded by a grant."),
   ],
-  [/^\/diagnose\/?$/, REFUSED("Pod internals across every subject.")],
+  // Admitted for a key that reads entities; the SERVICE (`diagnoseRouter`)
+  // answers a fenced key ONE thing, the health of a space its grant names
+  // (`diagnoseFenced`), and refuses every other mode ({@link DIAGNOSE}).
+  [/^\/diagnose\/?$/, DIAGNOSE],
   // Writes no person's row and returns none: it re-reads the public official
   // catalog into the pod's mirror (`cp_catalog_cache`), the run the 10-min
   // schedule makes anyway, single-flight with a 20 s floor. Pod admins only
@@ -1750,7 +1823,7 @@ export const MCP_READ_TOOL_DOORS: Readonly<Record<string, FencedReadDoor>> = {
   // Skills have no read subject in the read hook (system + the person's own
   // runbooks): any key that holds a live permission may load one (LOAD_SKILL).
   synap_load_skill: LOAD_SKILL,
-  synap_diagnose: REFUSED("Pod internals across every subject."),
+  synap_diagnose: DIAGNOSE,
 };
 
 /** How a non-read-only MCP tool is bounded for a fenced key. */
@@ -2191,6 +2264,12 @@ export function restDoorAllowed(
  *    records over the person's floor: with every kind readable those counts
  *    are within the grant; a grant pinned to a space or limited to some kinds
  *    stays refused (`READS("entity", "relation_def")` below).
+ *  - `GET /sessions/active` and `GET /compacted-states/latest` when their
+ *    `?channelId=` is the turn's channel: the conversation's own memory (the
+ *    AI service's session rows and their compacted summaries, keyed by that
+ *    channel only). Both routes floor the channel by the person's channel
+ *    visibility, which admits the turn's channel beside the grant
+ *    (`grantReadPredicate`). Any other channel stays refused.
  *
  * The skill catalog (`GET /agent-skills`, LOAD_SKILL) needs nothing here: it
  * declares no subject, so any live grant already passes it. GET only.
@@ -2201,12 +2280,18 @@ const IS_RUNTIME_READS: readonly RegExp[] = [
   /^\/ai-providers\/credentials\/?$/,
   BRIEFS,
 ];
+/** The conversation's own memory, asked by `?channelId=`. */
+const TURN_CHANNEL_MEMORY: readonly RegExp[] = [
+  /^\/sessions\/active\/?$/,
+  /^\/compacted-states\/latest\/?$/,
+];
 export function isDelegationDoorAllowed(
   method: string,
   path: string,
   turnChannelId: string | null | undefined,
   grant: KeyGrant,
-  workspaceId?: string | null
+  workspaceId?: string | null,
+  askedChannelId?: string | null
 ): boolean {
   const m = method.toUpperCase();
   if (m !== "GET" && m !== "HEAD") return false;
@@ -2218,12 +2303,14 @@ export function isDelegationDoorAllowed(
     );
   if (/^\/discover\/?$/.test(path))
     return grantBoundsDoor(READS("entity"), grant);
-  const match = TURN_THREAD_CONTEXT.exec(path);
-  return (
-    match !== null &&
+  const isTurnChannel = (id: string | null | undefined) =>
+    Boolean(id) &&
     Boolean(turnChannelId) &&
-    match[1]!.toLowerCase() === turnChannelId!.toLowerCase()
-  );
+    id!.toLowerCase() === turnChannelId!.toLowerCase();
+  if (TURN_CHANNEL_MEMORY.some((r) => r.test(path)))
+    return isTurnChannel(askedChannelId);
+  const match = TURN_THREAD_CONTEXT.exec(path);
+  return match !== null && isTurnChannel(match[1]);
 }
 
 /**

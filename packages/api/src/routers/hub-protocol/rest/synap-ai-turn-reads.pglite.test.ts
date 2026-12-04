@@ -4,7 +4,8 @@
  *
  * Through the REAL hub door the AI service calls on an app chat turn: a real
  * pod-signed delegation (`mintIsDelegationToken`) naming the person's Synap AI
- * (`act.sub`) and carrying an app's grant claim, the REAL ceiling read
+ * (`act.sub`) and carrying an app's grant claim (ignored on a Synap AI turn
+ * since 2 Dec 2026: the turn reads under the ceiling only), the REAL ceiling read
  * (`resolveSynapAiCeiling`: the grant rows on the agent's pod-held key), the
  * REAL fence and `runWithGrant`, the REAL list and search routes, the REAL
  * entity floor with the grant ANDed, compiled and run as SQL on PGlite. Only
@@ -405,6 +406,28 @@ describe("the founder's grant: Synap AI reads, creates and edits every kind, no 
         )
       )
     ).toEqual([TASK_B]);
+  });
+
+  it("an app grant narrower than the ceiling does not narrow the turn (founder, 2 Dec 2026: the AI reads under its ceiling only)", async () => {
+    const peopleOnly = {
+      scopes: [
+        {
+          permissions: ["entity.person.read"],
+          workspaceIds: [WS_A],
+          projectIds: null,
+          entityIds: null,
+        },
+      ],
+      clientId: "app_narrow",
+    };
+    expect(
+      await listed(
+        await turn(
+          `/api/hub/users/${OPERATOR}/entities?profileSlug=task`,
+          peopleOnly
+        )
+      )
+    ).toEqual(sorted(TASK_A, TASK_B));
   });
 
   it("lists pod-wide people", async () => {

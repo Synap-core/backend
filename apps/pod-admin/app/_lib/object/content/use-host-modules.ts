@@ -241,7 +241,7 @@ function ownSourceOf(
 
 /**
  * The base set with every kit layer a cell reaches, each read on its own
- * (frame contract 8): a failure wins (none when the pod has no bundle), then
+ * (frame contract 10): a failure wins (none when the pod has no bundle), then
  * loading; otherwise the layers join the base set, each checked against the
  * base's set (`withKitLayers`).
  */
@@ -286,7 +286,7 @@ export function kitLayersReadRefusal(
 }
 
 /**
- * The kit layers to read for a cell (frame contract 8): the ones its code
+ * The kit layers to read for a cell (frame contract 10): the ones its code
  * names, and every one the base kit or a layer already read imports, by the
  * frame's own rule (`cellModuleFrameKit`). A layer that imports another is
  * known only once it is read.
@@ -345,7 +345,7 @@ export function kitLayersReached(
 
 /**
  * The installed set's host modules, with every kit layer the cell's `code`
- * reaches (frame contract 8: the ones it names, and the ones its kit and
+ * reaches (frame contract 10: the ones it names, and the ones its kit and
  * those layers import). Each layer is its own read (`useQueries`), cached
  * for the page: a layer one cell read is never read again for another. The
  * set is ready only once every layer the reads reveal is read too, never a
