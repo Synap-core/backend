@@ -826,6 +826,13 @@ export interface TrackKpi {
 	/** The user (or agent) id that stated `current`. */
 	updatedBy?: string;
 }
+declare const FORWARD_REFUSALS: readonly [
+	"moved_back",
+	"other_branch",
+	"at_or_past_target",
+	"not_declared"
+];
+export type ForwardRefusal = (typeof FORWARD_REFUSALS)[number];
 declare const TRANSITION_SUBJECT_TYPES: readonly [
 	"entity",
 	"track",
@@ -19726,6 +19733,24 @@ export interface ProposalStatusMove {
 	 */
 	from?: ProposalStatusOption | null;
 	to: ProposalStatusOption;
+	/**
+	 * Every step, in order, the last one `to`: present only for a move of
+	 * several steps (two moves an AI asked one after the other, merged at
+	 * filing, `merge-pending-move.ts`).
+	 */
+	path?: ProposalStatusOption[];
+	/**
+	 * A PENDING request whose subject moved after it was filed (its status is
+	 * no longer `from`): where it stands now, and whether approving still
+	 * applies from there (`planPathApproval`, the decision the approval itself
+	 * takes). `remaining`: the steps approving would still take, in order.
+	 */
+	movedSince?: {
+		applies: boolean;
+		now: ProposalStatusOption | null;
+		refusal?: ForwardRefusal;
+		remaining?: string[];
+	};
 	/** The role slug for a facet move, else the entity's kind (profile slug). */
 	subjectKind: string | null;
 	subjectName: string | null;
@@ -57371,6 +57396,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		updateDocumentPage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				width: number | null;
+			};
+			meta: object;
+			output: {
+				documentPage: {
+					width: number | null;
+				};
+			};
+		}>;
 		updateReview: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				groupBy: "agent" | "package" | "time" | "work";
@@ -59954,6 +59990,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					action: "refuse";
 				}>> | undefined;
 				proposalId: string;
+				stopAt?: string | undefined;
 			};
 			meta: object;
 			output: {

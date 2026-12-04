@@ -522,6 +522,11 @@ CREATE INDEX IF NOT EXISTS "idx_events_app_id"
   ON "events" ("app_id", "timestamp")
   WHERE "app_id" IS NOT NULL;
 
+-- Dev-loop facts read by type over a time range (migration 0474): PR facts,
+-- CI runs, deploys, repo snapshots, a session's devbox jobs.
+CREATE INDEX IF NOT EXISTS "idx_events_type_timestamp"
+  ON "events" ("type", "timestamp");
+
 -- ─── 4. profiles + profile_workspace_access ──────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS "profiles" (

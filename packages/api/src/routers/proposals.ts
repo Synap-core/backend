@@ -2309,6 +2309,14 @@ export const proposalsRouter = router({
          * approved when it does not apply. Taken back on the tool's page.
          */
         allowWithoutReview: z.boolean().optional(),
+        /**
+         * A PATH status move (two successive moves of one AI merged into one
+         * request at filing, founder 4 Dec 2026): approve only up to this
+         * step ("Stop at Fixed"). Absent ⇒ every step ("Approve to
+         * Verified"). Refused (BAD_REQUEST) when it is not a step of the
+         * request; ignored by every other kind of request.
+         */
+        stopAt: z.string().min(1).max(200).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {

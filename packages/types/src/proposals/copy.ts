@@ -72,6 +72,23 @@ export const en = {
   // A lifecycle move: where it goes, in the kind's word for the status. The
   // quotes are the title door's own (`vocabulary.title.verbOnly.named`).
   "proposals.reading.move.heading": '{verb} "{name}" to {status}',
+  // MOVED SINCE (founder, 4 Dec 2026): the thing moved after the move was
+  // asked. Forward along its steps, approving still moves it, from now;
+  // otherwise the line says why it cannot and what the person can do.
+  "proposals.reading.move.movedSince":
+    "Moved since to {now} · approving moves it {now} → {to}",
+  "proposals.reading.move.stale.moved_back":
+    "Moved back since to {now} · approving can’t move it to {to} any more. Reject it, or ask for it again.",
+  "proposals.reading.move.stale.other_branch":
+    "Moved since to {now}, off these steps · approving can’t move it to {to} any more. Reject it, or ask for it again.",
+  "proposals.reading.move.stale.at_or_past_target":
+    "Moved since to {now}, already at or past {to} · nothing is left to approve. Reject it.",
+  "proposals.reading.move.stale.not_declared":
+    "Moved since to {now} · its steps don’t lead from {now} to {to}. Reject it, or ask for it again.",
+  // A move of several steps (two moves asked one after the other, merged):
+  // approve every step, or stop at one on the way.
+  "proposals.reading.move.approveTo": "{verb} to {status}",
+  "proposals.reading.move.stopAt": "Stop at {status}",
   // A capture (`./readings/capture.ts`): what it saves, counted by kind
   // ("Save 3 decisions"), two kinds named, more counted as items.
   "proposals.reading.capture.count":
@@ -196,6 +213,18 @@ export const fr: Catalog<typeof en> = {
     "Une configuration est nécessaire avant de l’appliquer. Ajoutez ce qui est demandé.",
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
+  "proposals.reading.move.movedSince":
+    "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
+  "proposals.reading.move.stale.moved_back":
+    "Revenu depuis à {now} · approuver ne peut plus le faire passer à {to}. Refusez-la, ou demandez-la à nouveau.",
+  "proposals.reading.move.stale.other_branch":
+    "Déplacé depuis vers {now}, hors de ces étapes · approuver ne peut plus le faire passer à {to}. Refusez-la, ou demandez-la à nouveau.",
+  "proposals.reading.move.stale.at_or_past_target":
+    "Déplacé depuis vers {now}, déjà à {to} ou au-delà · il n’y a plus rien à approuver. Refusez-la.",
+  "proposals.reading.move.stale.not_declared":
+    "Déplacé depuis vers {now} · ses étapes ne mènent pas de {now} à {to}. Refusez-la, ou demandez-la à nouveau.",
+  "proposals.reading.move.approveTo": "{verb} jusqu’à {status}",
+  "proposals.reading.move.stopAt": "S’arrêter à {status}",
   "proposals.reading.capture.count":
     "{n, plural, one {# {obj}} many {# de {objs}} other {# {objs}}}",
   "proposals.reading.capture.oneKind":

@@ -55071,6 +55071,10 @@
                     "resolvedVia": {
                       "type": "string",
                       "enum": ["project", "default-flag", "only-brand"]
+                    },
+                    "card": {
+                      "type": ["string", "null"],
+                      "description": "The brand card agents see at session start: a few lines naming the brand, its grounds and primary colour, fonts, sonic logo and where to read more. Only for a project's own brand (`resolvedVia: project`); null otherwise."
                     }
                   },
                   "required": [
@@ -55080,7 +55084,8 @@
                     "brandWorkspaceId",
                     "brandIdentityId",
                     "projectId",
-                    "resolvedVia"
+                    "resolvedVia",
+                    "card"
                   ]
                 }
               }

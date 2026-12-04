@@ -171,6 +171,15 @@ export const events = pgTable(
     appIdIdx: index("idx_events_app_id")
       .on(table.appId, table.timestamp)
       .where(sql`${table.appId} IS NOT NULL`),
+
+    // INDEX: dev-loop facts read by type over a time range (0474): PR facts,
+    // CI runs, deploys, repo snapshots, a session's devbox jobs. Every such
+    // read ANDs the event floor (an OR), so `idx_events_user_type` cannot
+    // serve it. Mirrors 0474's CREATE INDEX exactly.
+    typeTimestampIdx: index("idx_events_type_timestamp").on(
+      table.type,
+      table.timestamp
+    ),
   })
 );
 
