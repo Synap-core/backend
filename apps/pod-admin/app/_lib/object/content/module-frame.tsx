@@ -82,6 +82,7 @@ import {
 import type { BridgeClient } from "./html-bridge-reads";
 import { frameReadFor } from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameModuleDoor } from "./frame-module-door";
 import { NotRun, useFullSize } from "./html-frame";
 import { useFillHeight } from "./fill-height";
 import { EmbedBodyContext } from "./embed-context";
@@ -970,6 +971,8 @@ export function ModuleFrame({
 
   // The link door and "open this", as for a stored page (`html-frame`).
   const linkDoor = useFrameLinkDoor(frameRef, live, run);
+  // A kit layer the frame asks for on demand (the diagram engine): contract v10.
+  useFrameModuleDoor(frameRef, live, run);
 
   // The reader switched theme: the running frame repaints itself (on its
   // reply port, never on its window: `postToFrame`).
