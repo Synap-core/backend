@@ -268,7 +268,9 @@ describe("Installer — the computer picker", () => {
     );
     const radios = html.match(/<input[^>]*type="radio"[^>]*>/g) ?? [];
     expect(radios).toHaveLength(2);
-    expect(radios.filter((r) => /\sdisabled/.test(r))).toHaveLength(1);
+    const disabled = radios.filter((r) => /\sdisabled=""/.test(r));
+    expect(disabled).toHaveLength(1);
+    expect(disabled[0]).toContain('value="pc-2"');
   });
 
   it("the only computer is picked: its settings and its consent show, and Install names it", () => {

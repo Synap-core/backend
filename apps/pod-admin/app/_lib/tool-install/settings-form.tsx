@@ -189,7 +189,7 @@ function SettingControl({
           value={text}
           onValueChange={onChange}
           autoComplete="off"
-          spellCheck={false}
+          spellCheck="false"
           isInvalid={invalid || wrong}
           errorMessage={error ?? (wrong ? t("field.folderWrong") : undefined)}
         />
