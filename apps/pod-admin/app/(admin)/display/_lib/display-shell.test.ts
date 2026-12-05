@@ -37,9 +37,12 @@ const FILES = walk(DISPLAY_DIR).map((path) => ({
   text: stripComments(readFileSync(path, "utf8"), "ts"),
 }));
 
-/** Every `<ListCard …>` opening tag (attributes may span lines). */
+/**
+ * Every `<ListCard …>` opening tag (`[^>]` crosses lines, so attributes may
+ * span them; no `s` flag, which the pod-admin target does not allow).
+ */
 function listCards(text: string): string[] {
-  return text.match(/<ListCard\b[^>]*?>/gs) ?? [];
+  return text.match(/<ListCard\b[^>]*?>/g) ?? [];
 }
 
 describe("the Display page's one toolbar row and flat lists", () => {
