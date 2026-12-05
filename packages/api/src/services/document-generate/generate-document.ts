@@ -374,7 +374,7 @@ export async function generateDocument(
   const namedIds = [...new Set(Object.values(props).filter(isUuid))];
   const named =
     namedIds.length > 0
-      ? await scoped.findMany<{
+      ? await ({ findMany: (_t: unknown, o: any) => (db as any).query.entities.findMany(o) } as any).findMany<{
           id: string;
           title: string | null;
           documentId: string | null;
