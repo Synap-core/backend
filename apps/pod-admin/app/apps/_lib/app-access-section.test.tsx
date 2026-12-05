@@ -80,7 +80,12 @@ const offer = (over: Partial<AccessOfferView> = {}): AccessOfferView => ({
     templates: [],
   },
   places: {
-    read: { allSpaces: false, spaces: [CONTENT, ECO], projects: [LAUNCH] },
+    read: {
+      allSpaces: false,
+      spaces: [CONTENT, ECO],
+      projects: [LAUNCH],
+      declaredSpaceIds: [],
+    },
     write: {
       spaces: [CONTENT, ECO],
       projects: [LAUNCH],

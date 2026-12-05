@@ -14,6 +14,14 @@ export const AppAccessInputSchema = z.object({
   read: z.object({
     spaces: z.union([z.literal("all"), ids]),
     projects: z.union([z.literal("all"), ids]),
+    // Under All spaces: the reads with no pod-wide form, held only in the
+    // spaces the app declared (checked by the ceiling, never trusted here).
+    pinned: z
+      .object({
+        permissions: z.array(z.string().min(1).max(200)).max(512),
+        spaces: ids,
+      })
+      .optional(),
   }),
   write: z.object({ spaces: ids, projects: ids }),
 });
