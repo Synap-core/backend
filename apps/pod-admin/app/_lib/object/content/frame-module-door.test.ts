@@ -1,5 +1,5 @@
 /**
- * The console's half of the module door (frame contract v11): a running
+ * The console's half of the module door (frame contract v12): a running
  * frame asks for a kit layer and gets its text from the per-module read, on
  * its own reply port, only from its own window.
  */

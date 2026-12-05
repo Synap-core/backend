@@ -18,19 +18,11 @@ import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect"
 import { formatRelative } from "../../../../../lib/format";
 import { openIn } from "../../../../../lib/open-in";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
-import {
-  FilterChip,
-  ListCard,
-  ListToolbar,
-} from "../../../components/list-page";
-import {
-  ListSearch,
-  useDebouncedQuery,
-} from "../../../components/list-search-box";
+import { FilterChip, ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill } from "../../../components/status-pill";
-import { DisplayToolbarEnd } from "../../_lib/display-toolbar";
+import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
 import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./copy";
 import {
@@ -53,11 +45,17 @@ function pageHref(row: AdminPageRow): string {
 
 export function PagesTab() {
   const t = useT(CATALOGS);
-  const searchBox = useDebouncedQuery();
+  const query = useDisplaySearch();
   const [scope, setScope] = useState<string | null>(null);
   const [type, setType] = useState<PageTypeFilter | null>(null);
   const [attached, setAttached] = useState<AttachedFilter | null>(null);
   const [offset, setOffset] = useState(0);
+  // A new search starts the list over.
+  const [searched, setSearched] = useState(query);
+  if (searched !== query) {
+    setSearched(query);
+    setOffset(0);
+  }
   const { layout } = useDisplayLayout();
 
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
@@ -69,7 +67,7 @@ export function PagesTab() {
     {
       limit: LIMIT,
       offset,
-      ...(searchBox.query ? { search: searchBox.query } : {}),
+      ...(query ? { search: query } : {}),
       ...pagesFilterInput({ type, attached }),
       ...(workspaceId !== undefined ? { workspaceId } : {}),
     },
@@ -82,7 +80,7 @@ export function PagesTab() {
 
   const rows = (page.data?.items ?? []) as AdminPageRow[];
   const filtered =
-    !!searchBox.query || scope !== null || type !== null || attached !== null;
+    !!query || scope !== null || type !== null || attached !== null;
   const words = {
     html: t("type.html"),
     document: t("type.document"),
@@ -94,71 +92,56 @@ export function PagesTab() {
 
   return (
     <>
-      <ListToolbar
-        search={
-          <ListSearch
-            value={searchBox.input}
-            onChange={(v) => {
-              setOffset(0);
-              searchBox.setInput(v);
-            }}
-            label={t("search")}
-            className=""
-          />
-        }
-        filters={
-          <>
-            <FilterChip<PageTypeFilter>
-              label={t("filter.type")}
-              allLabel={t("filter.type.all")}
-              value={type}
-              onChange={(next) => {
-                setOffset(0);
-                setType(next);
-              }}
-              showCount={false}
-              options={[
-                { id: "html", label: t("type.html") },
-                { id: "document", label: t("type.document") },
-              ]}
-            />
-            <FilterChip
-              label={t("filter.space")}
-              allLabel={t("filter.space.all")}
-              value={scope}
-              onChange={(next) => {
-                setOffset(0);
-                setScope(next);
-              }}
-              options={[
-                { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
-                ...(spaces.data ?? []).map((s) => ({
-                  id: s.id,
-                  label: s.name,
-                  icon: Building2,
-                })),
-              ]}
-            />
-            <FilterChip<AttachedFilter>
-              label={t("filter.attached")}
-              allLabel={t("filter.attached.all")}
-              value={attached}
-              onChange={(next) => {
-                setOffset(0);
-                setAttached(next);
-              }}
-              showCount={false}
-              options={[
-                { id: "yes", label: t("attached.yes") },
-                { id: "no", label: t("attached.no") },
-              ]}
-            />
-          </>
-        }
-        tabs={<DisplayToolbarEnd />}
-      />
+      <DisplayFilters>
+        <FilterChip<PageTypeFilter>
+          label={t("filter.type")}
+          allLabel={t("filter.type.all")}
+          value={type}
+          onChange={(next) => {
+            setOffset(0);
+            setType(next);
+          }}
+          showCount={false}
+          options={[
+            { id: "html", label: t("type.html") },
+            { id: "document", label: t("type.document") },
+          ]}
+        />
+        <FilterChip
+          label={t("filter.space")}
+          allLabel={t("filter.space.all")}
+          value={scope}
+          onChange={(next) => {
+            setOffset(0);
+            setScope(next);
+          }}
+          options={[
+            { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
+            ...(spaces.data ?? []).map((s) => ({
+              id: s.id,
+              label: s.name,
+              icon: Building2,
+            })),
+          ]}
+        />
+        <FilterChip<AttachedFilter>
+          label={t("filter.attached")}
+          allLabel={t("filter.attached.all")}
+          value={attached}
+          onChange={(next) => {
+            setOffset(0);
+            setAttached(next);
+          }}
+          showCount={false}
+          options={[
+            { id: "yes", label: t("attached.yes") },
+            { id: "no", label: t("attached.no") },
+          ]}
+        />
+      </DisplayFilters>
 
       <ListCard
+        variant="flat"
         title={t("list.title")}
         hint={t("list.hint")}
         count={page.data?.total ?? null}

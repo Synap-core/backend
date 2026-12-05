@@ -280,12 +280,17 @@ export {
 export {
   CELL_FRAME_INPUTS,
   CELL_FRAME_INPUTS_CONFIG_KEY,
+  CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_FRAME_PROPOSED_WRITE_REFUSED,
   cellDeclaresInput,
   parseCellFrameInputs,
+  proposedDocumentCreate,
+  readCellFrameProposed,
   type CellFrameInput,
   type CellFrameProposed,
+  type CellFrameProposedContent,
+  type CellFrameProposedContentFormat,
   type CellFrameProposedField,
   type CellFrameProposedOp,
 } from "./proposed-input.js";

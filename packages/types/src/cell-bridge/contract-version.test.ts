@@ -10,6 +10,7 @@ import {
   CELL_BRIDGE_CONTRACT_VERSION,
   CELL_BRIDGE_LIST_PARAMS,
   CELL_FRAME_INPUTS,
+  CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
@@ -32,7 +33,8 @@ import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
  * live ops, the room messages and their version, and the kit layer name;
  * from 8 also the ops read across a project's spaces, the list params and
  * the kinds a frame may open; from 9 also the inputs a cell may declare and
- * the ops of a proposed state; from 11 also the module door's messages.
+ * the ops of a proposed state; from 11 also the formats of a proposed body;
+ * from 12 also the module door's messages.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -44,7 +46,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   8: "fadd33b7210fbd1d313a9a37b533caf4444da02bc22ada460ace89c8258129ff",
   9: "4e4930fed49a81ebe86ac79af39d66d1e24854520dca9132bf58a88d4baba70e",
   10: "1f5fa27770c02ca9a750ee0a3fe97b12109f45e67c9547304dba2abf58f3b6d6",
-  11: "7d54890ee09ebaba9a84f5bd77f565ed9ebd4f33c83598af5e8e4e7bf403301a",
+  11: "5de02e5f7c861b1dbce6a488a28043e81bff75234a40c7e4e5f4c5a6e8bef71e",
+  12: "f56d1e7dcac4ce907b9869923ef238af2419e6a4daf90d17513137e7d88e9c3e",
 };
 
 describe("the frame contract's version", () => {
@@ -64,6 +67,7 @@ describe("the frame contract's version", () => {
           openKinds: FRAME_OPEN_KINDS,
           inputs: CELL_FRAME_INPUTS,
           proposedOps: CELL_FRAME_PROPOSED_OPS,
+          proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
         })
       )
@@ -87,6 +91,11 @@ describe("the frame contract's version", () => {
       "theme",
       "workspaceIds",
     ]);
+  });
+
+  it("is at least 11 from the proposed body on (a document create's whole text)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(11);
+    expect(CELL_FRAME_PROPOSED_CONTENT_FORMATS).toEqual(["markdown"]);
   });
 
   it("is at least 9 from the proposed input on (a cell declares it, only then its init carries it)", () => {

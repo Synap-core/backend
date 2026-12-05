@@ -50,10 +50,15 @@
  *      reads for a space, lean through `spaceHealthAnswer`), one space's
  *      read (`CELL_BRIDGE_SPACE_READ_OPS`) and, on a project, per space
  *      (`CELL_BRIDGE_PROJECT_SPACE_OPS`)
- *  11  the module door (`frame-modules.ts`): a frame asks its host for one of
+ *  11  a proposed BODY (`CellFrameProposed.content`, time-dimension plan
+ *      3c716c27 P1): a document a request would create has no id, so the
+ *      document cell is handed its whole markdown and draws it read-only,
+ *      with no room. From 11 the shape also holds the body's formats
+ *      (`CELL_FRAME_PROPOSED_CONTENT_FORMATS`).
+ *  12  the module door (`frame-modules.ts`): a frame asks its host for one of
  *      its bundle's kit layers on demand (`synap:module:get` →
  *      `synap:module`), so a heavy engine (the diagram and math engines,
- *      `kit:fences`) is carried by no srcdoc. From 11 the shape also holds
+ *      `kit:fences`) is carried by no srcdoc. From 12 the shape also holds
  *      the door's message types.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 11;
+export const CELL_BRIDGE_CONTRACT_VERSION = 12;

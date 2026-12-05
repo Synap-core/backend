@@ -5301,6 +5301,40 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
   };
 };
 
+/**
+ * document.generate: render a record's pinned document template into the
+ * record's body document, domain-blind (the template's own `template-config`
+ * binds its fields to the record). A WRITE: absent from
+ * READ_ONLY_BUILTIN_VERBS, and the body is written through THE document patch
+ * door (`applyDocumentPatch`, `checkPermissionOrPropose`), so an agent's run is
+ * a proposal. Reads, bindings, the freeze and the refusals:
+ * `services/document-generate/generate-document.ts`.
+ */
+const documentGenerateParams = z
+  .object({
+    entityId: z.string().uuid(),
+  })
+  .strict();
+
+const documentGenerateHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = documentGenerateParams.parse(params);
+  const { generateDocument } =
+    await import("../document-generate/generate-document.js");
+  return generateDocument({
+    userId: ctx.userId,
+    entityId: input.entityId,
+    // The writer, derived here only: the ambient acting agent, else the
+    // calling agent, else the agent an automation run writes as.
+    agentUserId:
+      getActingAgentUserId() ??
+      ctx.agentUserId ??
+      ctx.automationRun?.agentUserId ??
+      null,
+    sessionId: ctx.sessionId ?? ctx.automationRun?.sessionId ?? null,
+    ambientSessionId: ctx.automationRun?.sessionId ?? null,
+  });
+};
+
 // ── PDF tools (W1) — pod PDFs in, a NEW pod file out ──────────────────────────
 //
 // First-party verbs over the pod's internal PDF engine (Stirling PDF, reached
@@ -5649,6 +5683,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "library.add_status": libraryAddStatusHandler,
   // Render a stored snippet (text with variables) once: { text, misses }.
   "snippet.render": snippetRenderHandler,
+  // Render a record's pinned template into its body (governed write).
+  "document.generate": documentGenerateHandler,
   // PDF tools (W1): pod PDFs in, a new governed pod file out (+ derived_from).
   "pdf.ocr": pdfOcrHandler,
   "pdf.compress": pdfCompressHandler,
@@ -5747,6 +5783,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "library.add": libraryAddParams,
   "library.add_status": libraryAddStatusParams,
   "snippet.render": snippetRenderParams,
+  "document.generate": documentGenerateParams,
   "pdf.ocr": pdfOcrParams,
   "pdf.compress": pdfCompressParams,
   "pdf.merge": pdfMergeParams,
