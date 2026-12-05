@@ -77,14 +77,14 @@ Agents can perform these actions directly without a proposal:
 
 ## Destructive action override
 
-In **agent-owned workspaces** (workspaces where the owner is an agent user, not a human), destructive actions (`delete`, `archive`, `purge`) **always propose** even if they appear in the whitelist. This prevents an agent from wiping its own workspace without human sign-off.
+Destructive actions (`delete`, `archive`, `purge`, `merge`) **always propose**, in every workspace, whatever a rule or list says. This prevents an agent from wiping data without human sign-off.
 
 ## Workspace overrides
 
 Each workspace has an `aiGovernance` settings object that can:
 
-- **Replace the whitelist entirely** (`aiGovernance.autoApproveFor = ["entity.read", "search.*"]`) — this becomes the full allowed list; defaults no longer apply
-- **Switch to agent-owned mode** (`settings.governanceMode = "agent-owned"`) — destructive actions (delete/archive/purge) always propose regardless of whitelist
+- **Add to the whitelist** (`aiGovernance.autoApproveFor = ["entity.read", "search.*"]`) — the entries are mirrored into approval rules, which add to the defaults; a rule saying `propose` is what takes a default back
+- `settings.governanceMode = "agent-owned"` is shown by the policy read but changes no decision: destructive actions already always propose
 - **Change who approves** (`aiGovernance.proposalApprovalPolicy = "admins_only" | "any_editor" | "owner_and_admins"`)
 
 Don't try to infer the workspace's policy — either check explicitly (see "Runtime introspection" below) or just write and handle whatever `status` comes back.
@@ -183,26 +183,29 @@ GET /api/hub/workspaces/{workspaceId}/governance
 → {
     workspaceId: "ws_…",
     effective: {
-      autoApproveFor: [           // the actual whitelist at this workspace
+      autoApproveFor: [           // the writes the engine runs without a proposal
         "entity.create", "entity.update", "relation.create", "document.create",
-        "view.create", "memory.*", …   // NOT profile.create / property_def.create —
-        // meta-model writes propose (see "Proposal-gated" above)
+        "view.create", "search.*", …   // concrete actions; NOT profile.create /
+        // property_def.create — meta-model writes propose (see "Proposal-gated")
       ],
-      governanceMode: "default" | "agent-owned",
+      alwaysProposeFor: [ /* actions a `propose` rule pins back to review */ ],
+      agentOverrides: [ /* rules for one agent, never merged into the list */ ],
+      lens: {
+        agentUserId: "…" | null,  // whose verdicts: you (agent key), or every AI agent
+        excludes: [ /* what the list cannot see: the daily ceiling, … */ ]
+      },
+      governanceMode: "default" | "agent-owned",   // shown; decides nothing
       proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only",
-      destructiveAlwaysPropose: false,   // true when governanceMode === "agent-owned"
-      destructiveActions: ["delete", "archive", "purge"]
+      destructiveAlwaysPropose: true,    // always: destructive actions propose
+      destructiveActions: ["delete", "archive", "purge", "merge"]
     },
-    source: "workspace" | "default",     // where `autoApproveFor` came from
+    source: "rules" | "default",         // whether any rule for every agent exists
     defaults: {
       autoApproveFor: [ /* the backend default list, for comparison */ ]
     }
   }
 ```
 
-An action is auto-approved when:
-
-- it matches an entry in `effective.autoApproveFor` (exact match or `subject.*` glob), AND
-- it is NOT in `destructiveActions` when `destructiveAlwaysPropose` is true
+An action is auto-approved when it is listed in `effective.autoApproveFor`. The list is what the governance engine decides for a write with nothing special about it: floors, rules (most specific wins), your own flags and your computer are already applied. Entries are concrete actions; a `subject.*` entry appears only when no named action exists under that subject. Asked with your agent key (or `?agentUserId=`), the list is yours; otherwise it is what every AI agent gets. A write the door forces to review (a scope change, criteria, a possible duplicate, a lifecycle move) or that hits your daily ceiling still proposes: preview one write with `?agentUserId=&subjectType=&action=` (the `verdict` field).
 
 Prefer this endpoint over the tables in this file — they snapshot the default at the time of writing and don't reflect workspace customization.

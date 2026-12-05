@@ -17,9 +17,9 @@ import {
  * PARITY is asserted over the cartesian product of every context input the
  * lane rungs can see. The discriminating rows (where the old rule — the real
  * `document.update` key — and the lane rule disagree) are the ones with no rule
- * and no explicit list (rung 8: DEFAULT_AUTO_APPROVE holds `entity.update`, not
- * `document.update`) and the explicit `["entity.update"]` list (rung 4). The
- * product includes both; the non-vacuity check below proves they are present.
+ * (rung 8: DEFAULT_AUTO_APPROVE holds `entity.update`, not `document.update`).
+ * The product includes them; the non-vacuity check below proves they are
+ * present.
  *
  * NOT covered here: the I/O half (which document IS a human-owned body, and that
  * the rule store is queried on the lane key) — see
@@ -31,7 +31,6 @@ type Context = Omit<AgentPolicyInput, "subjectType" | "action">;
 function product(): Context[] {
   const axes: { [K in keyof Context]?: readonly Context[K][] } = {
     governanceRuleVerdict: [undefined, "auto", "propose"],
-    autoApproveFor: [undefined, ["entity.update"], ["document.update"], []],
     writesRequireProposal: [undefined, true],
     isAgentOwnedWorkspace: [undefined, true],
     channelCapabilities: [
@@ -87,7 +86,7 @@ describe("entity-body lane (text tiers b)", () => {
         decideAgentPolicy({ ...ctx, subjectType: "entity", action: "update" })
           .verdict
     );
-    expect(CONTEXTS.length).toBeGreaterThan(500);
+    expect(CONTEXTS.length).toBeGreaterThan(200);
     expect(disagreeing.length).toBeGreaterThan(0);
     // The plainest one: no rule, no list — the pod's default.
     expect(
@@ -129,7 +128,6 @@ describe("entity-body lane (text tiers b)", () => {
         ...key,
         bodyOfHumanOwnedEntity: true,
         governanceRuleVerdict: "auto",
-        autoApproveFor: ["*"],
       });
       expect({ key, verdict: decided.verdict }).toEqual({
         key,

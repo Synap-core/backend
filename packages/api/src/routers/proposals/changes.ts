@@ -550,13 +550,21 @@ export function buildProposalChanges(
   if (promotedStages) {
     // A stage's goal now, matched by its key (a pending update whose target
     // the caller read): the row reads before → after, not only the new goal.
-    const stagesNow = readPromotedStages(targetBeforeFor("stages"));
-    const goalNow = (key: string | undefined): string | undefined => {
-      if (!key || !stagesNow) return undefined;
-      const now = stagesNow.find((s) => s.key === key);
-      return now ? (now.goal ?? now.description) : undefined;
-    };
+    // With the stages read now, only what changes gets a row: a stage whole-
+    // equal to its current self is left out, a new key is a create, and a
+    // current key the list no longer holds is a delete. Without that read
+    // every stage is shown, as nothing can be compared.
+    const rawNow = targetBeforeFor("stages");
+    const stagesNow = readPromotedStages(rawNow);
+    const rawProposed = data.stages as unknown[];
     promotedStages.forEach((stage, i) => {
+      const at =
+        stage.key && stagesNow
+          ? stagesNow.findIndex((s) => s.key === stage.key)
+          : -1;
+      if (at >= 0 && sameFieldValue((rawNow as unknown[])[at], rawProposed[i]))
+        return;
+      const now = at >= 0 ? stagesNow![at] : undefined;
       const goal = stage.goal ?? stage.description ?? null;
       changes.push({
         path: `stages.${stage.key ?? i}`,
@@ -565,12 +573,27 @@ export function buildProposalChanges(
           (stage.key
             ? humanizeToken(stage.key)
             : `${labelFromPath("stage")} ${i + 1}`),
-        operation,
-        before: goalNow(stage.key),
+        operation: stagesNow && !now ? "create" : operation,
+        before: now ? (now.goal ?? now.description) : undefined,
         after: goal,
         valueType: valueTypeOf(goal),
       });
     });
+    if (stagesNow) {
+      const proposedKeys = new Set(promotedStages.map((s) => s.key));
+      for (const now of stagesNow) {
+        if (!now.key || proposedKeys.has(now.key)) continue;
+        const before = now.goal ?? now.description ?? null;
+        changes.push({
+          path: `stages.${now.key}`,
+          label: now.name ?? humanizeToken(now.key),
+          operation: "delete",
+          before,
+          after: undefined,
+          valueType: valueTypeOf(before),
+        });
+      }
+    }
   }
 
   for (const row of pageRows.rows) {

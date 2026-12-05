@@ -24,21 +24,6 @@ const WIDENERS: Array<[string, Parameters<typeof decideAgentPolicy>[0]]> = [
     { subjectType: "", action: "", governanceRuleVerdict: "auto" },
   ],
   [
-    "autoApproveFor names it (rung 4)",
-    {
-      subjectType: "",
-      action: "",
-      autoApproveFor: [
-        "*",
-        "*.*",
-        "workspace.*",
-        "workspaces.*",
-        "profile.*",
-        "entity.*",
-      ],
-    },
-  ],
-  [
     "agent-owned workspace (rung 3)",
     { subjectType: "", action: "", isAgentOwnedWorkspace: true },
   ],
@@ -88,7 +73,6 @@ describe("workspace operations — floored for agents", () => {
       subjectType: "workspaces",
       action: "archive",
       governanceRuleVerdict: "auto",
-      autoApproveFor: ["*", "*.*", "workspaces.archive"],
       isAgentOwnedWorkspace: true,
     });
     expect(verdict).toMatchObject({

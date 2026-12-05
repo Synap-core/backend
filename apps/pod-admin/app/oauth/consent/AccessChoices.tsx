@@ -16,6 +16,8 @@ import {
   isWriteTier,
   midSentence,
   notEverywhere,
+  pinnedSentence,
+  placeNames,
   readChoices,
   readProjectsMode,
   rowLevel,
@@ -397,6 +399,7 @@ export function InChoices({
     />
   );
   const missing = notEverywhere(draft, rows, offer);
+  const pinned = pinnedSentence(draft, rows, offer, placeNames(offer));
   return (
     <div className="flex flex-col gap-4">
       <div
@@ -439,6 +442,7 @@ export function InChoices({
         ) : (
           <p className={CAPTION}>{t("blocked.noSpace")}</p>
         )}
+        {pinned ? <p className={CAPTION}>{pinned}</p> : null}
         {missing.length > 0 ? (
           <p className={CAPTION}>
             {t("in.notEverywhere", { names: andList(missing) })}

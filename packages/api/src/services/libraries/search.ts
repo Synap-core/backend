@@ -464,7 +464,7 @@ async function searchPodLibrary(
 export const LIBRARY_SEARCH_RECIPE = "library-search";
 
 /** Engines that are the pod's own: a computer library must name a capability instead. */
-const POD_ENGINES = new Set(["text", "structured"]);
+export const POD_ENGINES: ReadonlySet<string> = new Set(["text", "structured"]);
 
 /** `studio-mac:/data/media-library/sfx` → the computer and the path on it. */
 export function computerLocation(
@@ -574,7 +574,7 @@ function str(v: unknown): string | null {
  * only (never a URL or bytes, the licence of a computer library forbids it),
  * and the library's own licence wins over a row's.
  */
-function rowsFromEngine(
+export function rowsFromEngine(
   lib: LibraryRow,
   raw: unknown[],
   limit: number,

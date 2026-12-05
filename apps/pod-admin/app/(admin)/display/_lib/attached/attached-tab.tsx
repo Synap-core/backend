@@ -38,7 +38,11 @@ import { openT } from "../../../../open/copy";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { FilterChip } from "../../../components/filter-chip";
 import { ListCard, ListToolbar } from "../../../components/list-page";
+import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
+import { StatusPill, type StatusKind } from "../../../components/status-pill";
+import { DisplayToolbarEnd } from "../display-toolbar";
+import { useDisplayLayout } from "../use-display-layout";
 import { attachedT } from "./copy";
 import {
   attachedListRows,
@@ -62,6 +66,7 @@ export function AttachedSurfacesTab() {
   const [space, setSpace] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<AttachedListRow | null>(null);
   const [states, setStates] = useState<Record<string, RowState>>({});
+  const { layout } = useDisplayLayout();
 
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
@@ -150,6 +155,7 @@ export function AttachedSurfacesTab() {
             />
           </>
         }
+        tabs={<DisplayToolbarEnd />}
       />
       <ListCard
         title={t("list.title")}
@@ -185,17 +191,33 @@ export function AttachedSurfacesTab() {
           ) : null
         }
       >
-        <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
-          {rows.map((row) => (
-            <AttachedRowView
-              key={row.key}
-              row={row}
-              state={states[row.key]}
-              onOpen={() => row.openHref && router.push(row.openHref)}
-              onDetach={() => setConfirming(row)}
-            />
-          ))}
-        </div>
+        {layout === "gallery" ? (
+          <div className={GALLERY_GRID}>
+            {rows.map((row) => (
+              <AttachedRowView
+                key={row.key}
+                as="card"
+                row={row}
+                state={states[row.key]}
+                onOpen={() => row.openHref && router.push(row.openHref)}
+                onDetach={() => setConfirming(row)}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+            {rows.map((row) => (
+              <AttachedRowView
+                key={row.key}
+                as="row"
+                row={row}
+                state={states[row.key]}
+                onOpen={() => row.openHref && router.push(row.openHref)}
+                onDetach={() => setConfirming(row)}
+              />
+            ))}
+          </div>
+        )}
       </ListCard>
 
       <ConfirmModal
@@ -214,11 +236,14 @@ export function AttachedSurfacesTab() {
 }
 
 function AttachedRowView({
+  as,
   row,
   state,
   onOpen,
   onDetach,
 }: {
+  /** A row of the list, or a card of the gallery (the card is the Open door). */
+  as: "row" | "card";
   row: AttachedListRow;
   state: RowState | undefined;
   onOpen: () => void;
@@ -248,101 +273,114 @@ function AttachedRowView({
     .join(" · ");
   const detachLabel = resolveActionLabel("detach", "imperative", locale);
   const more = `${object} → ${surface}`;
+  const status: { kind: StatusKind; label: string } | undefined = state
+    ? { kind: "stale", label: t("state.sentForReview") }
+    : row.slot
+      ? {
+          kind: "unknown",
+          label: slotWord(row.slot, {
+            detail: t("slot.detail"),
+            card: t("slot.card"),
+          })!,
+        }
+      : undefined;
+  const actions = (
+    <span className="flex items-center gap-1">
+      {state ? (
+        <Button
+          as={Link}
+          href={
+            state.proposalId
+              ? navHref("review", { focus: state.proposalId })
+              : navHref("review")
+          }
+          size="sm"
+          variant="light"
+          radius="md"
+        >
+          {t("action.openRequest")}
+        </Button>
+      ) : (
+        as === "row" &&
+        row.openHref && (
+          <Button
+            as={Link}
+            href={row.openHref}
+            size="sm"
+            variant="flat"
+            radius="md"
+          >
+            {t("action.open")}
+          </Button>
+        )
+      )}
+      {(row.objectHref || (row.detach && !state)) && (
+        <Dropdown placement="bottom-end">
+          <DropdownTrigger>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={more}
+              className="h-6 w-6 min-w-6 text-foreground/55"
+            >
+              <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
+            </Button>
+          </DropdownTrigger>
+          <DropdownMenu aria-label={more}>
+            {[
+              ...(row.objectHref
+                ? [
+                    <DropdownItem key="object" as={Link} href={row.objectHref}>
+                      {t("action.openObject", { name: object })}
+                    </DropdownItem>,
+                  ]
+                : []),
+              ...(row.detach && !state
+                ? [
+                    <DropdownItem
+                      key="detach"
+                      color="danger"
+                      className="text-danger"
+                      textValue={detachLabel}
+                      onPress={onDetach}
+                    >
+                      {`${detachLabel}…`}
+                    </DropdownItem>,
+                  ]
+                : []),
+            ]}
+          </DropdownMenu>
+        </Dropdown>
+      )}
+    </span>
+  );
+  if (as === "card") {
+    return (
+      <GalleryCard
+        href={row.openHref ?? undefined}
+        Icon={Icon}
+        title={`${object} → ${surface}`}
+        description={secondary}
+        foot={
+          status ? (
+            <StatusPill kind={status.kind} label={status.label} />
+          ) : undefined
+        }
+        actions={actions}
+      />
+    );
+  }
   return (
     <ResourceRow
       Icon={Icon}
       primary={`${object} → ${surface}`}
       secondary={secondary}
       onSelect={row.openHref ? onOpen : undefined}
-      status={
-        state
-          ? { kind: "stale", label: t("state.sentForReview") }
-          : row.slot
-            ? {
-                kind: "unknown",
-                label: slotWord(row.slot, {
-                  detail: t("slot.detail"),
-                  card: t("slot.card"),
-                })!,
-              }
-            : undefined
-      }
+      status={status}
       wrap
-      actions={
-        <span className="flex items-center gap-1">
-          {state ? (
-            <Button
-              as={Link}
-              href={
-                state.proposalId
-                  ? navHref("review", { focus: state.proposalId })
-                  : navHref("review")
-              }
-              size="sm"
-              variant="light"
-              radius="md"
-            >
-              {t("action.openRequest")}
-            </Button>
-          ) : (
-            row.openHref && (
-              <Button
-                as={Link}
-                href={row.openHref}
-                size="sm"
-                variant="flat"
-                radius="md"
-              >
-                {t("action.open")}
-              </Button>
-            )
-          )}
-          {(row.objectHref || (row.detach && !state)) && (
-            <Dropdown placement="bottom-end">
-              <DropdownTrigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  radius="full"
-                  aria-label={more}
-                  className="h-6 w-6 min-w-6 text-foreground/55"
-                >
-                  <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu aria-label={more}>
-                {[
-                  ...(row.objectHref
-                    ? [
-                        <DropdownItem
-                          key="object"
-                          as={Link}
-                          href={row.objectHref}
-                        >
-                          {t("action.openObject", { name: object })}
-                        </DropdownItem>,
-                      ]
-                    : []),
-                  ...(row.detach && !state
-                    ? [
-                        <DropdownItem
-                          key="detach"
-                          color="danger"
-                          className="text-danger"
-                          textValue={detachLabel}
-                          onPress={onDetach}
-                        >
-                          {`${detachLabel}…`}
-                        </DropdownItem>,
-                      ]
-                    : []),
-                ]}
-              </DropdownMenu>
-            </Dropdown>
-          )}
-        </span>
-      }
+      actions={actions}
     />
   );
 }

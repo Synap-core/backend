@@ -24,7 +24,11 @@
  *      it filters `deleted_at IS NULL` (a detached/revoked role stops granting the
  *      lens) and skips NULL-workspace (pod-wide) facets.
  *
- * If `resolveVisibleWorkspaceIds` drifts from `getUserWorkspaceIds`, or the floor
+ * A fourth branch, HOME-SPACE (`homeSpaceSharedWhere`): a pod-wide entity
+ * filed for a space (`home_workspace_id`) is read by that space's members and
+ * owner, so the keyword floor admits `homeWorkspaceId:=[<caller's spaces>]`.
+ *
+ * If `resolveEntityFloorSpaces` drifts from `getUserWorkspaceIds`, or the floor
  * clause / indexing changes shape, one of these proofs breaks.
  */
 
@@ -89,6 +93,27 @@ describe("keyword entity floor emission", () => {
     ).toBe("channelId:=`chan-1`");
   });
 
+  it("home spaces => a pod-wide entity homed in a caller's space is admitted too", () => {
+    expect(
+      buildFilter({
+        userId: CALLER,
+        collection: "entities",
+        visibleWorkspaceIds: MEMBER_WS,
+        homeWorkspaceIds: ["ws-1"],
+      })
+    ).toBe(
+      "((userId:=`user-A` || visibleInWorkspaces:=[`ws-1`,`ws-2`] || homeWorkspaceId:=[`ws-1`]))"
+    );
+    // Never on another collection.
+    expect(
+      buildFilter({
+        userId: CALLER,
+        collection: "documents",
+        homeWorkspaceIds: ["ws-1"],
+      })
+    ).toBe("(userId:=`user-A`)");
+  });
+
   it("the specific workspace NARROW is ANDed onto the widened floor", () => {
     const filter = buildFilter({
       userId: CALLER,
@@ -114,6 +139,8 @@ interface FixtureEntity {
   userId: string;
   workspaceId: string | null;
   facetWs: string[];
+  /** `home_workspace_id`: only on a pod-wide row (a CHECK in the DB). */
+  homeWs?: string | null;
 }
 
 const denormVisible = (e: FixtureEntity): string[] => [
@@ -133,8 +160,20 @@ function keywordAdmits(floor: string, e: FixtureEntity): boolean {
       ?.split(",")
       .map((s) => s.replace(/`/g, "").trim())
       .filter(Boolean) ?? [];
+  const homeList =
+    /homeWorkspaceId:=\[([^\]]*)\]/
+      .exec(floor)?.[1]
+      ?.split(",")
+      .map((s) => s.replace(/`/g, "").trim())
+      .filter(Boolean) ?? [];
   const visible = denormVisible(e);
-  return e.userId === owner || visible.some((w) => wsList.includes(w));
+  // The indexer writes the home field on pod-wide rows only.
+  const home = e.workspaceId === null ? (e.homeWs ?? null) : null;
+  return (
+    e.userId === owner ||
+    visible.some((w) => wsList.includes(w)) ||
+    (home !== null && homeList.includes(home))
+  );
 }
 
 /**
@@ -145,12 +184,17 @@ function keywordAdmits(floor: string, e: FixtureEntity): boolean {
 function dbFloorAdmits(
   e: FixtureEntity,
   caller: string,
-  memberWs: string[]
+  memberWs: string[],
+  belongsWs: string[]
 ): boolean {
   const podPersonal = e.workspaceId === null && e.userId === caller;
   const membership = e.workspaceId !== null && memberWs.includes(e.workspaceId);
   const roleLens = e.facetWs.some((w) => memberWs.includes(w));
-  return podPersonal || membership || roleLens;
+  // homeSpaceSharedWhere: pod-wide rows only, home in a space the caller
+  // belongs to (member or owner; a merely pod-visible space does not count).
+  const homeSpace =
+    e.workspaceId === null && !!e.homeWs && belongsWs.includes(e.homeWs);
+  return podPersonal || membership || roleLens || homeSpace;
 }
 
 describe("admitted-set parity — keyword floor == DB owner+membership+role-lens floor", () => {
@@ -175,6 +219,22 @@ describe("admitted-set parity — keyword floor == DB owner+membership+role-lens
     },
     // NOT visible: other user's pod-personal entity.
     { id: "hidden-personal", userId: "user-B", workspaceId: null, facetWs: [] },
+    // Another user's pod-wide entity (a decision) filed for a caller's space.
+    {
+      id: "shared-home",
+      userId: "user-B",
+      workspaceId: null,
+      facetWs: [],
+      homeWs: "ws-1",
+    },
+    // NOT visible: homed in a space the caller does not belong to.
+    {
+      id: "hidden-home",
+      userId: "user-B",
+      workspaceId: null,
+      facetWs: [],
+      homeWs: "ws-9",
+    },
   ];
 
   it("the real emitted floor admits exactly the DB-floor set", () => {
@@ -182,20 +242,21 @@ describe("admitted-set parity — keyword floor == DB owner+membership+role-lens
       userId: CALLER,
       collection: "entities",
       visibleWorkspaceIds: MEMBER_WS,
+      homeWorkspaceIds: MEMBER_WS,
     });
 
     const keywordSet = fixture
       .filter((e) => keywordAdmits(floor, e))
       .map((e) => e.id);
     const dbSet = fixture
-      .filter((e) => dbFloorAdmits(e, CALLER, MEMBER_WS))
+      .filter((e) => dbFloorAdmits(e, CALLER, MEMBER_WS, MEMBER_WS))
       .map((e) => e.id);
 
     expect(keywordSet.sort()).toEqual(dbSet.sort());
     // Pin the expected admitted set so a silent widening/narrowing of EITHER
     // model is caught, not just a mutual drift that keeps them equal.
     expect(dbSet.sort()).toEqual(
-      ["own-personal", "shared-member", "shared-rolelens"].sort()
+      ["own-personal", "shared-member", "shared-rolelens", "shared-home"].sort()
     );
   });
 });
@@ -240,6 +301,23 @@ describe("indexer denormalizes visibleInWorkspaces = own ws ∪ active facet ws"
       facetWorkspaceIds: ["ws-2"],
     });
     expect(doc.visibleInWorkspaces).toEqual(["ws-2"]);
+  });
+
+  it("a pod-wide entity carries its home space; a workspace row never does", async () => {
+    const podWide = await indexer.toSearchDocument({
+      ...base,
+      id: "e4",
+      workspaceId: null,
+      homeWorkspaceId: "ws-1",
+    });
+    expect(podWide.homeWorkspaceId).toBe("ws-1");
+    const inSpace = await indexer.toSearchDocument({
+      ...base,
+      id: "e5",
+      workspaceId: "ws-2",
+      homeWorkspaceId: "ws-1",
+    });
+    expect(inSpace.homeWorkspaceId).toBeUndefined();
   });
 
   it("an un-shared pod-wide entity has no visibleInWorkspaces (owner-gated only)", async () => {

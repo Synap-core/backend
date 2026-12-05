@@ -561,8 +561,10 @@ const FIXED: Array<{
   {
     pattern: "key-cast-to-text",
     file: "packages/api/src/services/focus-sessions/session-interactions.ts",
-    fixed: "eq(events.id, uuidFromTextSql(triggerEventText))",
-    regressed: "eq(drizzleSql`${events.id}::text`, triggerEventText)",
+    // The triggering events are probed by the ids the runs named (a value
+    // list, no cast); the run itself is still probed through its key.
+    fixed: "eq(automationRuns.id, uuidFromTextSql(runIdText))",
+    regressed: "eq(drizzleSql`${automationRuns.id}::text`, runIdText)",
   },
   {
     pattern: "proposal-data-whole",

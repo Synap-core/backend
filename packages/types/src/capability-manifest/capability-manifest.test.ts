@@ -239,3 +239,24 @@ describe("recipe effect — what a recipe changes", () => {
     );
   });
 });
+
+describe("recipe answer — what a run sends back", () => {
+  const ADD = {
+    name: "library-add",
+    description: "Index one file into the library.",
+    params: { path: { type: "string", description: "File.", required: true } },
+    steps: [{ program: "screenlib", args: ["add", "{path}"] }],
+    gotchas: ["Moves the file."],
+  };
+
+  it("a recipe may declare its printed JSON is its answer", () => {
+    expect(recipeSchema.parse({ ...ADD, answer: "json" }).answer).toBe("json");
+  });
+
+  it("a recipe that declares nothing sends no answer, and only json is a value", () => {
+    expect(recipeSchema.parse(ADD)).not.toHaveProperty("answer");
+    expect(recipeSchema.safeParse({ ...ADD, answer: "text" }).success).toBe(
+      false
+    );
+  });
+});

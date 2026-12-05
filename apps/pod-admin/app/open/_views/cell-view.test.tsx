@@ -15,6 +15,7 @@ const { reads } = vi.hoisted(() => ({
   reads: {
     cell: {} as { data?: unknown; error?: unknown },
     modules: {} as { data?: unknown; error?: unknown },
+    usage: {} as { data?: unknown; error?: unknown },
   },
 }));
 vi.mock("../../../lib/trpc", () => {
@@ -31,7 +32,10 @@ vi.mock("../../../lib/trpc", () => {
     trpc: {
       useUtils: () => ({ client: {} }),
       // The frame's context (contract v3): none to wear here.
-      surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
+      surfaces: {
+        context: { useQuery: () => ({ data: { brand: null } }) },
+        usageHealth: answered(() => reads.usage),
+      },
       widgetDefinitions: { get: answered(() => reads.cell) },
       renderers: { hostModules: answered(() => reads.modules) },
     },
@@ -43,14 +47,17 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
 import { CellView, cellTitle } from "./cell-view";
 
 const KEY = "generated:deal-card";
+const VIEW_ID = "5b0c1e9e-2f4a-4c1e-9b7a-2d3c4e5f6a7b";
 const frames = (m: string) => m.match(/<iframe\b[^>]*>/gi) ?? [];
 const draw = () => renderToStaticMarkup(<CellView id={KEY} />);
 
 beforeEach(() => {
   setAmbientCatalogLocale("en");
+  reads.usage = { data: { usage: [] } };
   reads.modules = {
     data: {
       notModified: false,
@@ -137,5 +144,73 @@ describe("/open/cell/<key>", () => {
 
   it("a cell with no name is named from its key", () => {
     expect(cellTitle("cell:crm:deal-board", {})).toBe("Deal board");
+  });
+
+  it("a built-in cell (no pod row) opens on its own page, named from the catalog", () => {
+    const builtIn = WIDGET_DEFINITIONS.find((d) => !d.aliasOf && d.name)!;
+    reads.cell = { data: null };
+    const out = renderToStaticMarkup(<CellView id={builtIn.key} />);
+    expect(out).not.toContain("couldn’t be found");
+    expect(out).toContain(builtIn.name);
+    expect(out).toContain("Built into Synap");
+    expect(out).toContain("What it can read");
+    expect(out).toContain("Open in");
+  });
+
+  it("says what a cell may read and change, from what it declared", () => {
+    reads.cell = {
+      data: {
+        typeKey: KEY,
+        name: "Deal card",
+        rendererType: "builtin",
+        reads: [{ op: "entities.list", params: { profileSlug: "deal" } }],
+        writes: [],
+      },
+    };
+    const out = draw();
+    expect(out).toContain("Added by your company");
+    expect(out).toContain("Entities list · ");
+    expect(out).toContain("What it can change");
+  });
+
+  it("lists where the cell is placed, each place a door", () => {
+    reads.cell = {
+      data: { typeKey: KEY, name: "Deal card", rendererType: "builtin" },
+    };
+    reads.usage = {
+      data: {
+        usage: [
+          {
+            key: KEY,
+            kind: "cell",
+            bindings: [
+              { store: "view", id: VIEW_ID, name: "Sales board" },
+              { store: "profile", id: "p1", name: "Deal", profileSlug: "deal" },
+            ],
+          },
+          {
+            key: "other",
+            kind: "cell",
+            bindings: [{ store: "view", id: "v2", name: "Not this one" }],
+          },
+        ],
+      },
+    };
+    const out = draw();
+    expect(out).toContain("Where it is placed");
+    expect(out).toContain(`href="/open/view/${VIEW_ID}"`);
+    expect(out).toContain("Sales board");
+    expect(out).toContain('href="/display/looks/kinds"');
+    expect(out).not.toContain("Not this one");
+  });
+
+  it("a failed read of where it is placed says so, never 'not placed'", () => {
+    reads.cell = {
+      data: { typeKey: KEY, name: "Deal card", rendererType: "builtin" },
+    };
+    reads.usage = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
+    const out = draw();
+    expect(out).toContain("Couldn’t read where it is placed.");
+    expect(out).not.toContain("Not placed anywhere yet.");
   });
 });

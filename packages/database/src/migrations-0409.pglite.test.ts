@@ -49,6 +49,11 @@ const M0426 = readFileSync(
   resolve(HERE, "../migrations/0426_needs.sql"),
   "utf8"
 );
+/** 0478 adds installations.settings (an installation's tool settings). */
+const M0478 = readFileSync(
+  resolve(HERE, "../migrations/0478_installation_settings.sql"),
+  "utf8"
+);
 /** 0415 renames the one-open-job index (hosted verb runs queue beside it). */
 const M0415 = readFileSync(
   resolve(HERE, "../migrations/0415_host_jobs_verb_runs.sql"),
@@ -66,7 +71,7 @@ const STUBS = `
 `;
 
 const TABLES: Array<{ table: PgTable; columns: number }> = [
-  { table: installations, columns: 30 },
+  { table: installations, columns: 31 },
   { table: installationBindings, columns: 22 },
   { table: hostJobs, columns: 31 },
 ];
@@ -97,9 +102,11 @@ describe("migration 0409 — installations", () => {
     await pg.exec(STUBS);
     await pg.exec(M0409);
     await pg.exec(M0409);
-    // The drizzle schema declares the indexes as they stand after 0415 and 0426.
+    // The drizzle schema declares the indexes as they stand after 0415 and
+    // 0426, and installations' columns as they stand after 0478.
     await pg.exec(M0415);
     await pg.exec(M0426);
+    await pg.exec(M0478);
     for (const { table, columns } of TABLES) {
       const cfg = getTableConfig(table);
       const declared = cfg.columns.map((c) => c.name);

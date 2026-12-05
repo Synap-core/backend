@@ -12,15 +12,21 @@
  *                       against its verify record before a run)
  *   gotchas             what goes wrong, in plain words
  *   effect              `read` or `write` (absent: `write`), see RECIPE_EFFECTS
+ *   answer              `json`: the run's printed JSON is its answer, sent to
+ *                       the pod (absent: a write's stdout is not sent)
  *
  * Placeholders in `args` are `{name}` (the agent-wake grammar): a declared param,
  * `{workdir}` (the run's scratch folder), `{script:<file>}` (the path the runner
- * wrote that script to) or `{bin:<program>}` (a pinned program's path, so a
- * helper script runs the same ffmpeg the steps do). `renderRecipe` is the ONE way a recipe becomes argv;
+ * wrote that script to), `{bin:<program>}` (a pinned program's path, so a
+ * helper script runs the same ffmpeg the steps do) or `{setting:<key>}` (the
+ * installation's value of a scalar setting, `settings.ts`; which keys exist is
+ * the capability's, checked by `CapabilityComputerSpecSchema`; filled through
+ * `settingArgument`, so it needs `settingsDeclaration` and `home`). `renderRecipe` is the ONE way a recipe becomes argv;
  * the runner and the catalog test both go through it.
  */
 
 import { z } from "zod";
+import { settingArgument, type SettingsDeclaration } from "./settings.js";
 
 export const RECIPE_PARAM_TYPES = [
   "file",
@@ -54,6 +60,16 @@ export type RecipeParamType = (typeof RECIPE_PARAM_TYPES)[number];
  */
 export const RECIPE_EFFECTS = ["read", "write"] as const;
 export type RecipeEffect = (typeof RECIPE_EFFECTS)[number];
+
+/**
+ * What a recipe's run sends back as its answer: `json` = the one JSON value
+ * it prints on stdout, which the runner sends to the pod (synap-cli #135).
+ * A write recipe sends nothing printed unless it declares this (a security
+ * review: stdout of a write is not shipped by default); the pod forwards it
+ * on the job's spec (`answer`), and `library.add` requires it.
+ */
+export const RECIPE_ANSWERS = ["json"] as const;
+export type RecipeAnswer = (typeof RECIPE_ANSWERS)[number];
 
 /** Placeholders the runner fills, never the caller. */
 export const RECIPE_RESERVED = ["workdir"] as const;
@@ -177,6 +193,8 @@ export const recipeSchema = z
       .optional(),
     gotchas: z.array(z.string().min(1)).min(1),
     effect: z.enum(RECIPE_EFFECTS).optional(),
+    /** `json`: the printed JSON is the run's answer, sent to the pod. */
+    answer: z.enum(RECIPE_ANSWERS).optional(),
   })
   .strict()
   .superRefine((r, ctx) => {
@@ -199,6 +217,7 @@ export const recipeSchema = z
             continue;
           }
           if (ref.startsWith("bin:")) continue; // pinned per OS: checked by the capability (`capability.ts`)
+          if (ref.startsWith("setting:")) continue; // the capability's settings: checked by `CapabilityComputerSpecSchema`
           if ((RECIPE_RESERVED as readonly string[]).includes(ref)) continue;
           const param = r.params[ref];
           if (!param) {
@@ -310,6 +329,15 @@ export interface RecipeRunContext {
   scripts?: Record<string, string>;
   /** Pinned programs (`install.<os>.bins`); a program not listed is run by name. */
   bins?: Record<string, string>;
+  /** The installation's settings (`installations.settings`), for `{setting:<key>}`. */
+  settings?: Record<string, unknown>;
+  /**
+   * `manifest.settings` of the approved snapshot: which settings exist and
+   * which are folders. A `{setting:<key>}` it does not declare throws.
+   */
+  settingsDeclaration?: SettingsDeclaration | null;
+  /** The person's home folder: a folder setting's `~` / `{home}` is expanded with it. */
+  home?: string;
 }
 
 export interface RenderedStep {
@@ -344,6 +372,26 @@ export function renderRecipe(
     if (ref === "workdir") return run.workdir;
     if (ref.startsWith("bin:"))
       return run.bins?.[ref.slice("bin:".length)] ?? ref.slice("bin:".length);
+    if (ref.startsWith("setting:")) {
+      const key = ref.slice("setting:".length);
+      // THE fill of a setting (`settings.ts`): folder expanded, no control
+      // character, no leading "-".
+      let text: string;
+      try {
+        text = settingArgument(key, {
+          declaration: run.settingsDeclaration ?? null,
+          values: run.settings ?? {},
+          ...(run.home !== undefined ? { home: run.home } : {}),
+        });
+      } catch (err) {
+        throw new Error(`recipe ${recipe.name}: ${(err as Error).message}`);
+      }
+      if (!whole && EMBEDDED_UNSAFE.test(text))
+        throw new Error(
+          `recipe ${recipe.name}: the setting ${key} (${JSON.stringify(text)}) is spliced into a larger argument, so it cannot hold spaces, quotes or : , ; = [ ] \\.`
+        );
+      return text;
+    }
     if (ref.startsWith("script:")) {
       const path = run.scripts?.[ref.slice("script:".length)];
       if (!path)

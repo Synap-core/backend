@@ -40,7 +40,7 @@ export const en = {
   "can.more": "{n, plural, one {# more} other {# more}}",
   "can.notDecide": "{what}: off (it asked)",
   "can.onlyPicked":
-    "Not included with every space: {names}. Pick spaces to include them.",
+    "Not included with every space: {names}. The app named none of your spaces for them; pick spaces to include them.",
   "list.and": " and ",
   "list.or": ", or ",
   "place.in": "in {name}",
@@ -52,6 +52,8 @@ export const en = {
   "place.goneProject": "a project you no longer see",
   "headline.sees": "Sees {what} {where}.",
   "headline.seesEverywhere": "Sees {what} everywhere in your pod.",
+  "headline.seesEverywhereAndIn":
+    "Sees {what} everywhere in your pod, and {pinned} only in {where}.",
   "headline.changes": "Changes {what} in {where}.",
   "headline.changesPick": "Wants to change {what} (pick where).",
   "headline.nothing": "Nothing is given yet.",
@@ -83,7 +85,9 @@ export const en = {
     "Every project is included: “All spaces” already reaches records filed in a project, and ones outside any space.",
   "in.everyProject": "every project, including new ones",
   "in.notEverywhere":
-    "With all spaces it still cannot see {names}: those hold only in spaces you pick.",
+    "With all spaces it still cannot see {names}: the app named none of your spaces for them, so they hold only in spaces you pick.",
+  "in.pinnedAcross": "Across all your spaces: {reads}.",
+  "in.pinnedOnly": "Only in {spaces}: {reads}.",
   "in.nowhere": "Nowhere yet",
   "in.every": "Every space and every project, including ones you create later",
   "in.union":
@@ -226,7 +230,7 @@ export const fr: Catalog<typeof en> = {
   "can.more": "{n, plural, one {# autre} other {# autres}}",
   "can.notDecide": "{what} : désactivé (demandé)",
   "can.onlyPicked":
-    "Pas inclus avec tous les espaces : {names}. Choisissez des espaces pour les inclure.",
+    "Pas inclus avec tous les espaces : {names}. L’app n’a nommé aucun de vos espaces pour eux ; choisissez des espaces pour les inclure.",
   "list.and": " et ",
   "list.or": ", ou ",
   "place.in": "dans {name}",
@@ -238,6 +242,8 @@ export const fr: Catalog<typeof en> = {
   "place.goneProject": "un projet que vous ne voyez plus",
   "headline.sees": "Voit {what} {where}.",
   "headline.seesEverywhere": "Voit {what} partout dans votre pod.",
+  "headline.seesEverywhereAndIn":
+    "Voit {what} partout dans votre pod, et {pinned} seulement dans {where}.",
   "headline.changes": "Modifie {what} dans {where}.",
   "headline.changesPick": "Veut modifier {what} (choisissez où).",
   "headline.nothing": "Rien n’est encore accordé.",
@@ -269,7 +275,9 @@ export const fr: Catalog<typeof en> = {
     "Chaque projet est inclus : « Tous les espaces » atteint déjà les fiches classées dans un projet, et celles hors de tout espace.",
   "in.everyProject": "chaque projet, y compris les nouveaux",
   "in.notEverywhere":
-    "Avec tous les espaces, il ne voit toujours pas {names} : ils ne valent que dans les espaces que vous choisissez.",
+    "Avec tous les espaces, il ne voit toujours pas {names} : l’app n’a nommé aucun de vos espaces pour eux, ils ne valent donc que dans les espaces que vous choisissez.",
+  "in.pinnedAcross": "Dans tous vos espaces : {reads}.",
+  "in.pinnedOnly": "Seulement dans {spaces} : {reads}.",
   "in.nowhere": "Nulle part pour l’instant",
   "in.every": "Chaque espace et chaque projet, y compris ceux que vous créerez",
   "in.union":

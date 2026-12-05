@@ -5,7 +5,8 @@
  * sibling-pins.json fixes the commit CI lays each sibling repo out at. A pin
  * moves in ONE pull request that also holds every MIRROR of that sibling
  * regenerated against the new commit (a mirror is a file in this repo built
- * from the sibling's source: today door-tool-names.generated.ts). This file is
+ * from the sibling's source; today none: a row with no mirror says why in
+ * `noMirror`, and a bump only moves the commit its tests read). This file is
  * the one place that says which siblings can roll and how each mirror is
  * regenerated and checked, so a person, the preflight and (later steps) a
  * workflow all read the same rows. Commands stay out of sibling-pins.json:
@@ -40,46 +41,16 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 /**
  * One row per rollable sibling. `mirrors[].regenerate` and `.check` are lists
  * of steps `{cwd, argv}` (cwd relative to this repo's root), run in order with
- * the sibling at ../<dir>. The first row's commands are the ones
- * sibling-pins.json's note named before this registry: gen-door-tool-names.ts,
- * prettier on its output, then the same generator with --check.
+ * the sibling at ../<dir>. A pinned sibling nothing is generated from has no
+ * mirror and says why (`noMirror`): its pin still fixes what its tests read.
  */
 export const SIBLINGS = [
   {
     dir: "synap-control-plane-api",
     repo: "Synap-core/control-plane-api",
-    mirrors: [
-      {
-        id: "door-tool-names",
-        outputs: ["packages/api/src/routers/mcp/door-tool-names.generated.ts"],
-        regenerate: [
-          {
-            cwd: "packages/api",
-            argv: ["npx", "tsx", "src/routers/mcp/gen-door-tool-names.ts"],
-          },
-          {
-            cwd: ".",
-            argv: [
-              "npx",
-              "prettier",
-              "--write",
-              "packages/api/src/routers/mcp/door-tool-names.generated.ts",
-            ],
-          },
-        ],
-        check: [
-          {
-            cwd: "packages/api",
-            argv: [
-              "npx",
-              "tsx",
-              "src/routers/mcp/gen-door-tool-names.ts",
-              "--check",
-            ],
-          },
-        ],
-      },
-    ],
+    mirrors: [],
+    noMirror:
+      "Read, never mirrored: backend tests read it at the pin (its pod-tool catalog, package schema, content kinds, reserved app ids); the door tool names derive from each tool's definition (cpOmit), so nothing here is generated from it.",
   },
   {
     dir: "synap-app",

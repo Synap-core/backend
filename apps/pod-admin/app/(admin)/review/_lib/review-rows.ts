@@ -59,6 +59,7 @@ import { isUuid } from "../../../../lib/format";
 import { askSlotOf, askView, type AskSlot } from "./ask-detail";
 import { consolePath } from "@synap-core/types/console";
 import {
+  REVIEW_SET_MAX_IDS,
   proposalNeedsItsPage,
   proposalRequester,
   type ProposalPrincipalView,
@@ -98,6 +99,28 @@ export function reviewSessionOf(
   param: string | null | undefined
 ): string | null {
   return param && isUuid(param) ? param : null;
+}
+
+/**
+ * `?ids=a,b,c` → the review set an agent handed over (`reviewSetUrl`, api):
+ * its uuids, de-duplicated, at most `REVIEW_SET_MAX_IDS`, and how many parts
+ * were left out (not a uuid, or past the bound), so a mangled link is said,
+ * never read as "nothing waits". `null` when the address names no set.
+ */
+export function reviewSetOf(
+  param: string | null | undefined
+): { ids: string[]; ignored: number } | null {
+  if (param === null || param === undefined) return null;
+  const parts = param
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const ids = [...new Set(parts.filter((p) => isUuid(p)))].slice(
+    0,
+    REVIEW_SET_MAX_IDS
+  );
+  const unique = new Set(parts).size;
+  return { ids, ignored: unique - ids.length };
 }
 
 /** The fields of a needs-you signal Review reads (structural). */
@@ -771,7 +794,7 @@ export function rejectedRows(
  * approved.
  */
 export function summarizeBatch(
-  rows: readonly ReviewRow[],
+  rows: ReadonlyArray<Pick<ReviewRow, "title" | "batchIds">>,
   results: readonly BatchItemResult[]
 ): { approved: number; failures: Array<{ title: string; error: string }> } {
   const byId = new Map(results.map((r) => [r.proposalId, r]));

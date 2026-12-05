@@ -26,6 +26,7 @@
  * failed read into an empty one.
  */
 
+import { stepTimeOf } from "@synap-core/types/units";
 import type { SessionOutcomesSection } from "./session-outputs.js";
 import type { ContinuationPacket } from "./continuation-packet.js";
 import { readRunCost, type RunCostRead } from "../runs/run-cost.js";
@@ -310,6 +311,8 @@ export function projectLeanSessionHeader(row: {
       name: clip(st.name),
       expectedOutputs: outputsOf(st.expectedOutputs),
     })),
+    // The step's time (B5) rides on `metadata`, read like every other door.
+    ...stepTimeOf(meta),
     metadata: params ? { params } : {},
   };
 }

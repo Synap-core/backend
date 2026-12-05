@@ -7,7 +7,7 @@
  *
  * It names no other key and writes no grant: only the caller's request row
  * (`fileAccessRequest`). So the grant fence classifies it as a write any
- * scoped key reaches (`MCP_WRITE_TOOL_DOORS`): a narrow key is exactly who
+ * scoped key reaches (its definition's `access`: WRITE): a narrow key is exactly who
  * asks.
  */
 import { getRequestApiKeyId } from "@synap/database";
@@ -15,13 +15,11 @@ import { fileAccessRequest } from "../../../services/access-requests/refusals.js
 import { accessRequestReviewUrl } from "../../../utils/pod-admin-origin.js";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
 
-export const accessHandlers: McpHandlerMap = {
+export const accessHandlers = {
   synap_request_access: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
-    const raw = ctx.args.permissions;
-    const permissions = Array.isArray(raw)
-      ? raw.filter((p): p is string => typeof p === "string").slice(0, 64)
-      : [];
+    // The input holds the shape; an empty list is still a refusal in words.
+    const permissions = ctx.args.permissions.slice(0, 64);
     if (permissions.length === 0)
       return ok({
         error:
@@ -33,8 +31,7 @@ export const accessHandlers: McpHandlerMap = {
         error:
           "Only a key can ask for its own access: call this through your agent key.",
       });
-    const reason =
-      typeof ctx.args.reason === "string" ? ctx.args.reason : undefined;
+    const reason = ctx.args.reason;
     const filed = await fileAccessRequest({
       keyId,
       permissions,
@@ -62,4 +59,4 @@ export const accessHandlers: McpHandlerMap = {
         "Filed. The person allows it with one approval and this same key gets it. Go on with other work meanwhile.",
     });
   },
-};
+} satisfies McpHandlerMap;

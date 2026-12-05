@@ -253,7 +253,55 @@ export async function countPendingProposals(
 export type ProposalRevisionPatch = {
   kind: "inner" | "envelope";
   fields: Record<string, unknown>;
+  /**
+   * Text replacements in a long text field (a cell's source), so a revise
+   * need not resend the whole text (ticket e1d590e1). Resolved into `fields`
+   * before any check: {@link applyTextEdits}.
+   */
+  textEdits?: ReadonlyArray<{ field: string; find: string; replace: string }>;
 };
+
+/**
+ * Turn a patch's `textEdits` into whole field values, read from the patch's
+ * own `fields` when it sets the field, else from the stored level the patch
+ * writes to. Each `find` must occur EXACTLY once, else nothing is revised and
+ * the error names it (an ambiguous edit is a guess). Every later check sees a
+ * plain `fields` patch.
+ */
+export function applyTextEdits(
+  envelope: Record<string, unknown>,
+  patch: ProposalRevisionPatch
+): ProposalRevisionPatch {
+  if (!patch.textEdits?.length) return patch;
+  const bad = (message: string) =>
+    new TRPCError({ code: "BAD_REQUEST", message });
+  const stored = patchedLevel(envelope, patch);
+  const fields = { ...patch.fields };
+  for (const { field, find, replace } of patch.textEdits) {
+    const current = Object.hasOwn(fields, field)
+      ? fields[field]
+      : stored[field];
+    if (typeof current !== "string") {
+      throw bad(
+        `textEdits: \`${field}\` is not a text field of this proposal.`
+      );
+    }
+    const at = find === "" ? -1 : current.indexOf(find);
+    if (at === -1) {
+      throw bad(
+        `textEdits: \`${field}\` does not contain ${JSON.stringify(find.slice(0, 80))}. Nothing was revised.`
+      );
+    }
+    if (current.indexOf(find, at + 1) !== -1) {
+      throw bad(
+        `textEdits: ${JSON.stringify(find.slice(0, 80))} occurs more than once in \`${field}\`; include more of the text around it. Nothing was revised.`
+      );
+    }
+    fields[field] =
+      current.slice(0, at) + replace + current.slice(at + find.length);
+  }
+  return { kind: patch.kind, fields };
+}
 
 /**
  * Envelope keys that are SYSTEM-authored and therefore never patchable by a
@@ -319,7 +367,50 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "receipt",
     "data",
   ],
+  // `installation/request` (the row's type is `request` on target
+  // `installation`; looked up as `installation.request`, see
+  // `typeProtectedKey`): an agent's ask for a tool on one of the person's
+  // computers. WHAT is installed where, at which version and definition,
+  // from which catalog entry, with which settings over which base, is what
+  // the person approves; the author agent may reword its reasoning, never
+  // move the card after it was written (review of PR #1592). `data` is
+  // pinned too: a wholesale replacement of the ask could DROP a key (the
+  // `definition` an update is held to) where a per-key check sees nothing.
+  "installation.request": [
+    "data",
+    "settingsAsked",
+    "settingsBase",
+    "settings",
+    "action",
+    "version",
+    "computerId",
+    "id",
+    "capabilityKey",
+    "kind",
+    "definition",
+    "catalog",
+  ],
 };
+
+/**
+ * The `PROTECTED_FIELDS_BY_TYPE` key of a proposal: its type as stored, else
+ * `<targetType>.<type>` (the gate stores the bare verb, `request`, with the
+ * subject in `targetType`).
+ */
+export function typeProtectedKey(
+  proposalType: string | null | undefined,
+  envelope: Record<string, unknown>
+): string | undefined {
+  if (!proposalType) return undefined;
+  if (PROTECTED_FIELDS_BY_TYPE[proposalType]) return proposalType;
+  const qualified =
+    typeof envelope.targetType === "string"
+      ? `${envelope.targetType}.${proposalType}`
+      : null;
+  return qualified && PROTECTED_FIELDS_BY_TYPE[qualified]
+    ? qualified
+    : undefined;
+}
 
 /** Why a type's pinned field is refused, said to the caller that touched it. */
 const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
@@ -327,6 +418,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names who the message goes to and through which account; the person approves that. Withdraw it and file a new one to write to someone else.",
   "inbound_source.connect":
     "it is what the person approves: which source gets a new secret and which host project receives it. Withdraw it and file inbound_source.connect again.",
+  "installation.request":
+    "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
 };
 
 /**
@@ -642,11 +735,14 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   revision: ProposalRevision;
 } {
   const { envelope, summary, reasoning, actorId } = params;
-  const taken = params.patch
-    ? takeParameterEdits(params.patch.fields)
+  const edited = params.patch
+    ? applyTextEdits(envelope, params.patch)
+    : undefined;
+  const taken = edited
+    ? takeParameterEdits(edited.fields)
     : { rest: undefined, edits: null };
-  const patch: ProposalRevisionPatch | undefined = params.patch
-    ? { ...params.patch, fields: taken.rest ?? params.patch.fields }
+  const patch: ProposalRevisionPatch | undefined = edited
+    ? { ...edited, fields: taken.rest ?? edited.fields }
     : undefined;
 
   // ── System-authored provenance is not reviewer-editable ─────────────────
@@ -671,9 +767,8 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   }
   // A proposal type's own pinned fields: WHO a message goes to is what the
   // person approves, so a revise may change the words, never the recipient.
-  const typeProtected = params.proposalType
-    ? PROTECTED_FIELDS_BY_TYPE[params.proposalType]
-    : undefined;
+  const typeKey = typeProtectedKey(params.proposalType, envelope);
+  const typeProtected = typeKey ? PROTECTED_FIELDS_BY_TYPE[typeKey] : undefined;
   const typeField =
     patch && typeProtected
       ? patchAltersProtectedField(patch, envelope, typeProtected)
@@ -689,7 +784,7 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   if (typeField ?? summaryField) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `A revision cannot change \`${typeField ?? summaryField}\` — ${PROTECTED_TYPE_REASON[params.proposalType!]}`,
+      message: `A revision cannot change \`${typeField ?? summaryField}\` — ${PROTECTED_TYPE_REASON[typeKey!]}`,
     });
   }
   // A skill's `kind` is what every review labels it (code, instruction), so
