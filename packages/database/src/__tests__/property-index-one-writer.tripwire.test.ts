@@ -17,6 +17,11 @@
  * the drizzle builder or by SQL text. It also checks the trigger is declared
  * in the migration and in the baseline.
  *
+ * A TRIPWIRE (it runs on every PR): it walks the whole repository, so a
+ * change anywhere can add the second writer it hunts, and the PR tier's
+ * import graph would otherwise select it as a plain test for every change
+ * (scripts/ci-changes.tripwire.test.ts row 1).
+ *
  * Does NOT cover: a write through a variable table name or a string built at
  * run time (no file here does); the behaviour of the trigger itself, which
  * `declare-temporal-role.pglite.test.ts` and `entities/window.pglite.test.ts`
