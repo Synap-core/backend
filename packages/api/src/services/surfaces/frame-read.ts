@@ -115,7 +115,12 @@ export type FrameSurface =
   | { kind: "draft"; draftId: string }
   | { kind: "board"; documentId: string };
 
-export const FRAME_SURFACE_KINDS = ["cell", "document", "draft", "board"] as const;
+export const FRAME_SURFACE_KINDS = [
+  "cell",
+  "document",
+  "draft",
+  "board",
+] as const;
 
 /** Another person's draft: refused, whatever it asks. */
 export const FRAME_DRAFT_NOT_YOURS = "FRAME_DRAFT_NOT_YOURS" as const;
