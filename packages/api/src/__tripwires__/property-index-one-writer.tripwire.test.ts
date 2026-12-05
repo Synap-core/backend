@@ -20,7 +20,9 @@
  * A TRIPWIRE (it runs on every PR): it walks the whole repository, so a
  * change anywhere can add the second writer it hunts, and the PR tier's
  * import graph would otherwise select it as a plain test for every change
- * (scripts/ci-changes.tripwire.test.ts row 1).
+ * (scripts/ci-changes.tripwire.test.ts row 1). It lives with the API's
+ * tripwires: a tripwire in a package that has none adds a whole vitest run to
+ * every PR's selection (scripts/test-ratchet-select.tripwire.test.ts).
  *
  * Does NOT cover: a write through a variable table name or a string built at
  * run time (no file here does); the behaviour of the trigger itself, which
