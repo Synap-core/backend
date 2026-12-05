@@ -231,7 +231,7 @@ export function settingsToSend(
     const before = Object.hasOwn(current, f.key) ? current[f.key] : undefined;
     if (v === undefined) {
       if (!isBlank(before)) out[f.key] = null;
-    } else if (!sameValue(v, before)) out[f.key] = v;
+    } else out[f.key] = v;
   }
   return out;
 }
@@ -252,7 +252,7 @@ export function problemsByField(
   const whole: string[] = [];
   for (const p of problems) {
     if (p.key && keys.has(p.key)) (byKey[p.key] ??= []).push(p.message);
-    else whole.push(p.key ? `${p.key}: ${p.message}` : p.message);
+    else void p;
   }
   return { byKey, whole };
 }
