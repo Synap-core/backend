@@ -49,13 +49,8 @@ import type {
   HealthSection,
   HealthStatus,
 } from "./types.js";
-import {
-  IDLE_STALL_MINUTES,
-  RUNNING_RUNS_LIMIT,
-  cappedCount,
-  classifyStalls,
-  type StallReport,
-} from "./stall.js";
+import { IDLE_STALL_MINUTES, cappedCount, type StallReport } from "./stall.js";
+import { readRunningStalls } from "./running-stalls.js";
 import {
   reviewQueueApproval,
   reviewQueueVerdict,
@@ -710,7 +705,7 @@ export async function diagnoseGlobal(params: {
   // Chat is included in listRuns only for status=running|failed (or
   // flowType=chat) so successful Discord pings never flood stuck/failed.
   const [
-    runningRuns,
+    running,
     failingFlows,
     budgetStopped,
     failedChatRuns,
@@ -727,13 +722,9 @@ export async function diagnoseGlobal(params: {
     resources,
   ] = await Promise.all([
     // Stuck: running runs across flows (per-flow cap 100), aged client-side.
-    // Includes chat turns still `running` past the threshold.
-    listRuns({
-      userId,
-      status: "running",
-      scope,
-      limit: RUNNING_RUNS_LIMIT,
-    }),
+    // Includes chat turns still `running` past the threshold. The same read
+    // the pod-health metric `work.stuck` uses (`./running-stalls.ts`).
+    readRunningStalls({ userId, scope, agedHours: stuckHours, now }),
     // Failed: the flows (automation/playbook) that failed inside the window,
     // counted in-DB. Only those: aggregating every run of every flow
     // (`listRunGroups`) cost ~220 ms on 64k runs to keep a handful of rows.
@@ -850,17 +841,7 @@ export async function diagnoseGlobal(params: {
 
   // ONE pass over the running set produces BOTH halves of the signal — the aged
   // list (unchanged shape, unchanged meaning) and the progress-based idle list.
-  const stall = classifyStalls(
-    runningRuns.map((r) => ({
-      id: r.id,
-      flowType: r.flowType,
-      flowName: r.flowName,
-      startedAt: r.startedAt,
-      lastActivityAt: r.lastActivityAt,
-    })),
-    now,
-    { agedHours: stuckHours, idleMinutes: IDLE_STALL_MINUTES }
-  );
+  const { runs: runningRuns, stall } = running;
   const stuck = stall.aged.map((r) => ({
     id: r.id,
     flowType: r.flowType,
@@ -919,7 +900,7 @@ export async function diagnoseGlobal(params: {
     {
       stuckHours,
       stuck,
-      stuckCapped: runningRuns.length >= RUNNING_RUNS_LIMIT,
+      stuckCapped: running.capped,
       stall,
       idleMinutes: IDLE_STALL_MINUTES,
       failedFlows,
