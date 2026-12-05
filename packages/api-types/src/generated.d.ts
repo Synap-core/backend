@@ -13393,6 +13393,8 @@ export type PropertyRelationRefusedReason =
  | "shared-property-def"
 /** Another property of the SAME kind already declares the same relation. */
  | "duplicate-relation"
+/** `keepExisting`: the def already holds ANOTHER relation; a pod-wide declaration never re-points it. */
+ | "relation-already-set"
 /** Reading the live defs failed (transient) — retried on the next reconcile. */
  | "read-failed"
 /** The UPDATE failed — retried on the next reconcile. */
