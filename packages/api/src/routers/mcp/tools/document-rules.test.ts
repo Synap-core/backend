@@ -6,13 +6,23 @@
  *
  * Negative controls: drop `DOCUMENT_RULES` from either description (the
  * manifest regenerated) and its case goes red; lengthen the block past 600
- * characters and the budget case goes red; delete one rule and its case goes red.
+ * characters and the budget case goes red; delete one rule and its case goes red;
+ * take the skill out of the teaching map, or put the plain decision bullet back
+ * in the skill's meeting-notes example, and its case goes red.
+ *
+ * Not in the entry instructions' Depth list on purpose: the entry text must
+ * stay within the full reflexes' bytes (`instructions-entry.test.ts`, worst-case
+ * grounding), and 19 more bytes dropped the pod grounding.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DOCUMENT_RULES, DOCUMENT_RULES_MAX_CHARS } from "./document-rules.js";
+import {
+  findRawIds,
+  findUnlinkedDecisions,
+} from "../../../services/document-patch/__evals__/document-richness/check.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(
@@ -48,5 +58,46 @@ describe("document rules in the document tool descriptions", () => {
     ],
   ])("states the rule: %s", (_rule, words) => {
     expect(DOCUMENT_RULES).toContain(words);
+  });
+});
+
+describe("the skill the rules point to is seeded, taught and follows them", () => {
+  const SKILLS = resolve(here, "../../../../../../skills");
+  const pointer = /synap_load_skill\("system\/([a-z-]+)\/([a-z-]+)"\)/.exec(
+    DOCUMENT_RULES
+  );
+  const [, pkg, stem] = pointer ?? [];
+  const skillFile = resolve(SKILLS, `${pkg}/${stem}.md`);
+
+  it("names a seeded skill file, in its package order", () => {
+    expect(pointer, "the rules name no system skill").toBeTruthy();
+    const order = readFileSync(resolve(SKILLS, `${pkg}/_order.txt`), "utf8")
+      .split("\n")
+      .map((l) => l.trim());
+    expect(order).toContain(`${stem}.md`);
+    expect(readFileSync(skillFile, "utf8")).toMatch(
+      /^### Before you write: connected, not only structured$/m
+    );
+  });
+
+  it("the teaching map teaches it for both document tools", () => {
+    const teaching = JSON.parse(
+      readFileSync(resolve(SKILLS, "_teaching.json"), "utf8")
+    ) as Record<string, { teachesTools?: string[] }>;
+    expect(teaching[`${pkg}/${stem}`]?.teachesTools).toEqual(
+      expect.arrayContaining(["create_document", "update_document"])
+    );
+  });
+
+  it("its meeting-notes example links its decision instead of writing it as prose", () => {
+    const skill = readFileSync(skillFile, "utf8");
+    const example = skill
+      .split("### Worked example 1")[1]!
+      .split("### Worked example 2")[0]!;
+    const body = /^```json\nPOST [^\n]*\n([\s\S]*?)\n```$/m.exec(example)![1]!;
+    const content = (JSON.parse(body) as { content: string }).content;
+    expect(content).toMatch(/^## Decisions$/m);
+    expect(findUnlinkedDecisions(content)).toEqual([]);
+    expect(findRawIds(content)).toEqual([]);
   });
 });
