@@ -40,6 +40,13 @@ vi.mock("../../../services/brand/brand-kit-service.js", async (orig) => ({
   },
 }));
 
+// The card's asset-library read (`brand-card.ts`): the brand entity is its
+// own brand-asset library.
+vi.mock("../../../services/libraries/read.js", () => ({
+  readLibraries: async (args: { ids?: string[] }) =>
+    (args.ids ?? []).map((id) => ({ id })),
+}));
+
 import { registerBrandRoutes } from "./brand.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
@@ -100,6 +107,43 @@ describe("GET /brand/kit", () => {
       { userId: USER, projectId: PROJECT, workspaceId: WS },
     ]);
   });
+
+  it("carries the brand card for a project's own brand, the same for every format", async () => {
+    h.kitSource = [
+      { profileSlug: "brand-identity", title: "Acme", properties: {} },
+      S_COLOR,
+    ];
+    const json = (await (
+      await buildApp().request(`/brand/kit?projectId=${PROJECT}`)
+    ).json()) as Record<string, unknown>;
+    expect(json.card).toBe(
+      [
+        "Brand: Acme",
+        "Primary: #b67a38",
+        `More: kit formats json|css|frame-md|od-design-system|dtcg|synap-css|css-shadcn; brand + asset library (search_library): ${IDENTITY}`,
+      ].join("\n")
+    );
+    const css = (await (
+      await buildApp().request(`/brand/kit?format=css&projectId=${PROJECT}`)
+    ).json()) as Record<string, unknown>;
+    expect(css.card).toBe(json.card);
+  });
+
+  it.each(["default-flag", "only-brand"] as const)(
+    "a brand not resolved for a project (%s) carries card: null",
+    async (resolvedVia) => {
+      h.resolution = {
+        ...(h.resolution as object),
+        projectId: null,
+        resolvedVia,
+      };
+      const body = (await (
+        await buildApp().request("/brand/kit")
+      ).json()) as Record<string, unknown>;
+      expect(body).toHaveProperty("card", null);
+      expect(body.resolvedVia).toBe(resolvedVia);
+    }
+  );
 
   it("defaults the format to json", async () => {
     const res = await buildApp().request("/brand/kit");

@@ -65,6 +65,10 @@ import {
 } from "../../../services/focus-sessions/session-answer.js";
 import { readAgentsForHandoff } from "../../../services/agent-dispatch/agents-for-handoff.js";
 import { WORK_GRAPH_MAX_WINDOW_HOURS } from "../../../services/focus-sessions/work-graph-window.js";
+import {
+  fitWorkGraphReply,
+  MCP_WORK_GRAPH_CEILING,
+} from "./work-graph-reply.js";
 import type { UpdateFocusSessionParams } from "../../../services/focus-sessions/update-session.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
 import {
@@ -1320,9 +1324,9 @@ export const sessionHandlers = {
     // Loaded on call, like the continuation packet above: the graph service
     // pulls the next-move reads, which this handler module must not load at
     // tool-listing time.
-    const { buildWorkGraph } =
+    const { buildWorkGraph, keepWorkGraphNodes } =
       await import("../../../services/focus-sessions/work-graph.js");
-    const graph = await buildWorkGraph({
+    const built = await buildWorkGraph({
       userId,
       scope: {
         workspaceLens: ctx.confinedWorkspaceId,
@@ -1341,8 +1345,12 @@ export const sessionHandlers = {
           : undefined,
       playbookId: playbookIdArg || undefined,
       subjectEntityId: subjectEntityIdArg || undefined,
+      // Narrowed BEFORE it is built: the reply holds a few dozen nodes, so
+      // enriching the window's hundreds (553 for 3.3 s, finding 912b545f) was
+      // spent on nodes the reply budget then dropped.
+      ceiling: MCP_WORK_GRAPH_CEILING,
     });
-    return ok({
+    const replyOf = (graph: typeof built) => ({
       // `lean` (default): enough to draw and to choose — a full node carries
       // goal, criteria, stages and metadata (the list measured 62 KB for 50).
       nodes:
@@ -1383,6 +1391,11 @@ export const sessionHandlers = {
       sections: graph.sections,
       window: graph.window,
     });
+    // Sized to the reply budget by whole NODES (with their edges, PRs and
+    // holds), never by the reply cap cutting its largest list: that kept 1
+    // node of 553 and 0 of their PRs. The nodes left out are counted in
+    // `window.omitted`, like the ceiling's cut.
+    return ok(replyOf(fitWorkGraphReply(built, replyOf, keepWorkGraphNodes)));
   },
   synap_get_work_release: async (ctx) => {
     const { toolName, userId, apiKeyScopes } = ctx;

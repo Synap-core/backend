@@ -361,6 +361,12 @@ export interface AppAccessCeiling {
 	 * AND a pod-wide read (`isPodWideReadPermission`).
 	 */
 	readonly allSpacesReads: readonly string[];
+	/**
+	 * Where a read with no pod-wide form may hold under All spaces (pinned
+	 * reads): the spaces the person may read that the app DECLARED, made from
+	 * one of its `synap_templates`. Absent or empty: none (fail closed).
+	 */
+	readonly pinnedReadSpaces?: readonly string[];
 	/** Where the person may give a read. */
 	readonly read: {
 		readonly projects: readonly string[];
@@ -391,6 +397,11 @@ export interface NamedAppAccess {
 	readonly version: typeof APP_ACCESS_VERSION;
 	readonly permissions: readonly string[];
 	readonly read: {
+		/** Under All spaces: the reads that stay in their declared spaces. */
+		readonly pinned?: {
+			readonly permissions: readonly string[];
+			readonly spaces: readonly NamedSpace[];
+		};
 		/** "all" under All spaces too (Q1: every project is included). */
 		readonly projects: "all" | readonly NamedProject[];
 		readonly spaces: "all" | readonly NamedSpace[];
@@ -21545,6 +21556,12 @@ export interface AccessPlacesOffer {
 	read: {
 		/** Every asked read may ride All spaces. */
 		allSpaces: boolean;
+		/**
+		 * The read spaces the app DECLARED (made from one of its
+		 * `synap_templates`): where a read with no pod-wide form stays under
+		 * All spaces (pinned reads, founder 4 Dec 2026). [] = none.
+		 */
+		declaredSpaceIds: string[];
 		projects: NamedProject[];
 		spaces: NamedSpace[];
 	};
@@ -35085,6 +35102,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access?: {
 					permissions: string[];
 					read: {
+						pinned?: {
+							permissions: string[];
+							spaces: string[];
+						} | undefined;
 						projects: string[] | "all";
 						spaces: string[] | "all";
 					};
@@ -36412,6 +36433,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access: {
 					permissions: string[];
 					read: {
+						pinned?: {
+							permissions: string[];
+							spaces: string[];
+						} | undefined;
 						projects: string[] | "all";
 						spaces: string[] | "all";
 					};

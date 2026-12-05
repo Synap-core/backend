@@ -27,6 +27,7 @@ import {
   decisionsOff,
   needsWritePlace,
   notEverywhere,
+  pinnedSentence,
   readParts,
   sameDraft,
   writeParts,
@@ -204,10 +205,17 @@ export function AccessLines(props: AccessLinesProps) {
   // under All, and the decisions left off, are said beside it.
   // Counted from what it will actually reach under the current "In" (the
   // access Allow sends), the same set the headline counts.
-  const reached = new Set(toAccess(draft, props.offer).permissions);
+  const sent = toAccess(draft, props.offer);
+  // Pinned reads (under All spaces, in the app's declared spaces) are reached.
+  const reached = new Set([
+    ...sent.permissions,
+    ...(sent.read.pinned?.permissions ?? []),
+  ]);
   const can = canSummary({ ...draft, permissions: reached }, props.rows);
   const levelWord = levelWords();
   const onlyPicked = notEverywhere(draft, props.rows, props.offer);
+  // "Across all your spaces: …. Only in Builder: …." under All spaces.
+  const pinned = pinnedSentence(draft, props.rows, props.offer, props.names);
   const notDecide = decisionsOff(draft, props.rows);
 
   // In: every place, or the picked spaces "or" projects.
@@ -308,6 +316,9 @@ export function AccessLines(props: AccessLinesProps) {
         )}
       >
         <span>{inAnswer}</span>
+        {pinned ? (
+          <span className="text-xs text-foreground/65">{pinned}</span>
+        ) : null}
       </ConsentLine>
       {writeLine ? (
         <ConsentLine

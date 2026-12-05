@@ -1132,6 +1132,8 @@ export class HubRestClient {
     brandIdentityId: string;
     projectId: string | null;
     resolvedVia: "project" | "default-flag" | "only-brand";
+    /** The brand card agents see at session start; null unless a project's own brand. Absent on a pod that predates it. */
+    card?: string | null;
   }> {
     const params = new URLSearchParams();
     if (options?.format) params.set("format", options.format);
