@@ -145,7 +145,12 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
   const toSend = decl
     ? settingsToSend(decl, draft, installed?.settings ?? null)
     : {};
-  const nothingChanged = !!installed && Object.keys(toSend).length === 0;
+  // A live installation's settings change by an update; a failed one is
+  // asked again as an install (a repair at its approved version).
+  const action: "install" | "update" =
+    installed && installed.status !== "failed" ? "update" : "install";
+  const nothingChanged =
+    action === "update" && Object.keys(toSend).length === 0;
   const pending = request.isPending;
   const blocked =
     !computer ||
@@ -165,7 +170,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
       const out = await request.mutateAsync({
         capabilityKey: placement.capabilityKey,
         computerId: computer.id,
-        action: installed ? "update" : "install",
+        action,
         ...(decl ? { settings: toSend } : {}),
       });
       setOutcome({
@@ -199,7 +204,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
         answer={answer}
         computerName={outcome.computerName}
         computerId={outcome.computerId}
-        wasInstalled={!!installed}
+        wasInstalled={action === "update"}
       />
     );
 
@@ -308,22 +313,31 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
           <ErrorNote message={outcome.message} detail={outcome.detail} />
         )}
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.07] pt-3">
-          <Button
-            size="sm"
-            radius="md"
-            color="primary"
-            isDisabled={blocked || pending}
-            isLoading={pending}
-            onPress={() => void submit()}
-          >
-            {computer
-              ? t(installed ? "install.saveAction" : "install.action", {
-                  computer: computer.name,
-                })
-              : t("install.title")}
-          </Button>
-        </div>
+        {/* Installed already with nothing to set: no act here (its acts are
+            on the computer's page). */}
+        {!(action === "update" && !decl) && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.07] pt-3">
+            <Button
+              size="sm"
+              radius="md"
+              color="primary"
+              isDisabled={blocked || pending}
+              isLoading={pending}
+              onPress={() => void submit()}
+            >
+              {computer
+                ? t(
+                    action === "update"
+                      ? "install.saveAction"
+                      : "install.action",
+                    {
+                      computer: computer.name,
+                    }
+                  )
+                : t("install.title")}
+            </Button>
+          </div>
+        )}
       </div>
     </SectionCard>
   );

@@ -282,6 +282,32 @@ describe("Installer — the computer picker", () => {
     expect(page).toContain("Install on Studio Mac");
   });
 
+  // Rules out: a failed install offered only "Save its settings" (disabled
+  // while nothing changed), with no way to ask for it again.
+  it("installed there: Save its settings; failed there: Install again", () => {
+    const at = (status: string) =>
+      text(
+        renderToStaticMarkup(
+          <Installer
+            placement={
+              {
+                ...PLACEMENT,
+                installations: [
+                  row({
+                    status: status as never,
+                    settings: { storage: "~/R" },
+                  }),
+                ],
+              } as ToolPlacement
+            }
+          />
+        )
+      );
+    expect(at("installed")).toContain("Save its settings on Studio Mac");
+    expect(at("failed")).toContain("Install on Studio Mac");
+    expect(at("failed")).not.toContain("Save its settings");
+  });
+
   it("no computer: says so and opens the person's computers", () => {
     const html = renderToStaticMarkup(
       <Installer placement={{ ...PLACEMENT, computers: [] } as ToolPlacement} />
