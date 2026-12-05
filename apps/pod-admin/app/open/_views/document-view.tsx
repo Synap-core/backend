@@ -71,6 +71,7 @@ import {
   RenderedObject,
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
+import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
@@ -223,6 +224,18 @@ export function DocumentView({
           ? { kind: "healthy", label: t("document.mark.live") }
           : null,
         primaryAction: openInApp,
+        // The renderer drawing a text document, and the door to pick
+        // another or the reader (absent when nothing can draw it here).
+        ...(editable
+          ? {
+              secondaryActions: (
+                <RendererSwitch
+                  subject={editorSubject}
+                  workspaceId={workspaceId}
+                />
+              ),
+            }
+          : {}),
       }}
       facts={[
         ...(spaceName ? [{ label: "Space", value: spaceName }] : []),
