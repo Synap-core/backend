@@ -453,7 +453,9 @@ export async function assembleSpaceContract(
   // then its helpers, then the other outputs, up to `CONTRACT_KIND_CAP`.
   const flowsRead = spaceRead.then(async (space) => {
     if (!space.ok || !space.value) return null;
-    const { primaryOutput, produces, helpers } = space.value;
+    const { primaryOutput, helpers } = space.value;
+    // `intent.produces` is stored as written: a kind listed twice is ONE kind.
+    const produces = [...new Set(space.value.produces)];
     const all: Array<[string, ContractKindPath["role"]]> = [];
     const outputs = produces.filter(
       (k) => k !== primaryOutput && !helpers.includes(k)

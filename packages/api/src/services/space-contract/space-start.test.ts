@@ -294,6 +294,98 @@ describe("start block: honest about what the space does not declare", () => {
       if (start.path.status !== "derived") throw new Error("path");
       expect(start.path.value.main).toBe("campaign");
     });
+    it("a kind whose lifecycle cannot be read is never skipped: the path is unavailable, not the next kind's (an error, or withheld by the grant)", async () => {
+      const thrown = buildSpaceStart(
+        await several(async (slug) => {
+          if (slug === "campaign") throw new Error("boom");
+          return FLOW;
+        })
+      );
+      expect(thrown.path.status).toBe("unavailable");
+      expect(thrown.waitsOnPerson.status).toBe("unavailable");
+      expect(thrown.first).toMatch(/could not be read/);
+      const withheld = buildSpaceStart(
+        await several(async (slug) =>
+          slug === "campaign" ? { ...FLOW, withheld: ["flows"] } : FLOW
+        )
+      );
+      expect(withheld.path.status).toBe("unavailable");
+      // An unreadable kind AFTER the first one with a lifecycle changes nothing.
+      const after = buildSpaceStart(
+        await several(async (slug) => {
+          if (slug === "post") throw new Error("boom");
+          return FLOW;
+        })
+      );
+      if (after.path.status !== "derived") throw new Error("path");
+      expect(after.path.value.main).toBe("campaign");
+      expect(after.path.value.handles?.map((h) => h.lifecycle)).toEqual([
+        "declared",
+        "unreadable",
+      ]);
+    });
+    it("only helper kinds: the block says so, not that no kind is declared", async () => {
+      const start = buildSpaceStart(
+        await contractOf({
+          space: async () => ({
+            ...SPACE,
+            primaryOutput: null,
+            produces: ["story"],
+            helpers: ["story"],
+          }),
+        })
+      );
+      expect(start.path).toMatchObject({
+        status: "missing",
+        reason: expect.stringContaining("only helper kinds (story)"),
+      });
+      expect(JSON.stringify(start.path)).not.toContain("No primary kind");
+    });
+    it("a Brand-shaped space (5 outputs, 5 helpers, no primary): the path is the first output with a lifecycle, the helpers never appear, light and full agree", async () => {
+      const outputs = ["identity", "voice", "rule", "color", "font"];
+      const helpers = ["asset", "ref", "tpl", "guide", "file"];
+      const space = async () => ({
+        ...SPACE,
+        primaryOutput: null,
+        produces: [...outputs, ...helpers],
+        helpers,
+      });
+      const flow = async (slug: string) =>
+        slug === "identity" || slug === "voice" ? null : FLOW;
+      const light = buildSpaceStart(
+        await assembleSpaceContract(WS, sources({ space, flow }), {
+          scope: "start",
+        }),
+        NOW.getTime()
+      );
+      const full = buildSpaceStart(
+        await contractOf({ space, flow }),
+        NOW.getTime()
+      );
+      expect(light).toEqual(full);
+      if (light.path.status !== "derived") throw new Error("path");
+      expect(light.path.value.main).toBe("rule");
+      expect(light.path.value.handles?.map((h) => h.kind)).toEqual(outputs);
+      expect(JSON.stringify(light)).not.toMatch(/"(asset|ref|tpl|guide)"/);
+      expect(light.path.value.handlesCapped).toBeUndefined();
+    });
+    it("a duplicate in `produces` is one kind", async () => {
+      const start = buildSpaceStart(
+        await contractOf({
+          space: async () => ({
+            ...SPACE,
+            primaryOutput: null,
+            produces: ["post", "post", "campaign", "post"],
+            helpers: [],
+          }),
+        })
+      );
+      if (start.path.status !== "derived") throw new Error("path");
+      expect(start.path.value.handles?.map((h) => h.kind)).toEqual([
+        "post",
+        "campaign",
+      ]);
+    });
     it("none declares a lifecycle: missing, naming what the space handles", async () => {
       const start = buildSpaceStart(await several(async () => null));
       expect(start.path).toMatchObject({
@@ -316,6 +408,22 @@ describe("start block: honest about what the space does not declare", () => {
       "stepsTotal",
     ]);
     expect(start.first).not.toMatch(/handles/);
+    // A stronger byte guard than keys: no trace of the no-primary shape in the
+    // serialised block, with the primary inside OR outside `produces`.
+    for (const space of [
+      SPACE,
+      { ...SPACE, primaryOutput: "invoice", produces: ["post"] },
+    ]) {
+      const c = await contractOf({
+        space: async () => space,
+        flow: async () => FLOW,
+      });
+      const json = JSON.stringify(buildSpaceStart(c));
+      expect(json).not.toContain('"handles"');
+      expect(json).not.toContain("handlesCapped");
+      expect(json).not.toContain("No primary kind");
+      expect(JSON.stringify(c.governance)).not.toContain('"kind"');
+    }
   });
 
   it("a FAILED flow read is unavailable, never missing", async () => {

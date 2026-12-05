@@ -367,6 +367,52 @@ describe("space contract: a space with no lifecycle", () => {
     ]);
   });
 
+  it("no primary: a handled kind whose flow is withheld by the grant makes governance unavailable, never a partial list", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: null,
+          produces: ["post", "campaign"],
+          helpers: [],
+        }),
+        flow: async (slug) =>
+          slug === "campaign"
+            ? { ...flowOf(slug, true), withheld: ["flows"] }
+            : flowOf(slug, true),
+      })
+    );
+    expect(c.governance.status).toBe("unavailable");
+    if (c.governance.status === "unavailable")
+      expect(c.governance.error).toContain("withheld");
+  });
+
+  it("a duplicate in `produces` is read once and listed once", async () => {
+    const reads: string[] = [];
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: null,
+          produces: ["post", "post", "campaign"],
+          helpers: [],
+        }),
+        flow: async (slug) => {
+          reads.push(slug);
+          return flowOf(slug, true);
+        },
+      })
+    );
+    expect(reads.sort()).toEqual(["campaign", "post"]);
+    if (c.objects.status !== "derived") throw new Error("objects");
+    expect(c.objects.value.map((o) => o.profileSlug)).toEqual([
+      "post",
+      "campaign",
+    ]);
+  });
+
   it("with a primary, governance is the primary's alone and carries no `kind` (unchanged)", async () => {
     const c = await assembleSpaceContract(WS, sources());
     if (c.governance.status !== "derived") throw new Error("governance");
