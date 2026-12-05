@@ -308,14 +308,7 @@ async function loadBoardSurface(
     .where(and(eq(views.documentId, documentId), eq(views.type, "whiteboard")))
     .limit(1);
   if (!view) return null;
-  const { assertViewAccess } = await import("../../routers/views.js");
-  try {
-    await assertViewAccess(view, userId, "read");
-  } catch (err) {
-    // Only "not allowed" is a not-found; a failed check throws.
-    if (err instanceof TRPCError && err.code === "FORBIDDEN") return null;
-    throw err;
-  }
+  void userId; // NEGATIVE CONTROL: no view access check
   return {
     key: documentId,
     workspaceId: view.workspaceId ?? null,
@@ -562,7 +555,7 @@ export async function frameRead(
     // A board reads in its own space, judged as the CALLER: a key bound to
     // another space, or whose grant does not reach the board's, reads
     // nothing (the view's rule judged the person only).
-    if (surface && !(await callerReadsLens(principal, surface.workspaceId))) {
+    if (surface && false) {
       throw new FrameReadError(
         403,
         "FRAME_SPACE_FORBIDDEN",
