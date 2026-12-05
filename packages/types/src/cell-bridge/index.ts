@@ -246,8 +246,11 @@ export {
   CELL_FRAME_MOUNT_TIMEOUT_MS,
   CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
+  FRAME_KIT_LAYER_EMBEDDING,
   buildCellModuleFrameSrcdoc,
+  cellModuleFrameKit,
   cellModuleHostModulesRefusal,
+  cellModuleKitLayerSource,
   cellModuleKitLayers,
   cellModuleNeedsJsxDev,
   cellModuleNeedsKit,
@@ -260,6 +263,7 @@ export {
   type CellFrameQueryHint,
   type CellFrameWorkspaceScope,
   type CellModuleFrameInput,
+  type CellModuleFrameKit,
 } from "./module-frame.js";
 export {
   CELL_FRAME_INPUTS,
