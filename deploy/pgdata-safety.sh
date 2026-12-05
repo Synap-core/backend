@@ -960,14 +960,124 @@ _bk_as_pg() {
     else "$@"; fi
 }
 
+# The files half of the drill (finding f3bc4d22: the drill restored the
+# database and never one stored file). A bounded random sample of the objects
+# in snapshot <sid>'s MinIO export is restored ONE AT A TIME into <scratch>,
+# its size checked against the snapshot's listing, its sha256 compared with
+# the bytes live MinIO serves for the same key, then deleted. Read-only on
+# MinIO: alias, ls, cat and stat only — the drill never writes to a bucket.
+# Bounded: BACKUP_DRILL_FILE_SAMPLE objects (20, at most 200; 0 = skip), each
+# at most BACKUP_DRILL_FILE_MAX_BYTES (16 MiB; larger ones are never picked),
+# each restore and read stopped after BACKUP_DRILL_FILE_TIMEOUT_SECONDS (300).
+# An object deleted since the snapshot is "gone", one rewritten after it is
+# "changed": neither is red, but a sample with nothing left to compare is.
+# Prints one line (what was checked, or why it is red). 0 green · 1 red.
+# <sid> <scratch dir> <snapshot time>
+_bk_drill_files() {
+    local sid="$1" dir="$2" stime="$3" n max limit tab total size path rel got mod
+    local checked=0 ok=0 gone=0 changed=0 bytes=0 red="" bounded=""
+    n="$(_bk_cfg BACKUP_DRILL_FILE_SAMPLE)"; n="${n:-20}"
+    max="$(_bk_cfg BACKUP_DRILL_FILE_MAX_BYTES)"; max="${max:-16777216}"
+    limit="$(_bk_cfg BACKUP_DRILL_FILE_TIMEOUT_SECONDS)"; limit="${limit:-300}"
+    [ "$n" -ge 0 ] 2>/dev/null || n=20
+    [ "$n" -le 200 ] || n=200
+    [ "$n" -gt 0 ] || { echo "files: not checked (BACKUP_DRILL_FILE_SAMPLE=0)"; return 0; }
+    command -v timeout >/dev/null 2>&1 && bounded="timeout -k 10 $limit"
+    mkdir -p "$dir" || { echo "files: no scratch dir"; return 1; }
+    if ! _bk_restic --timeout="$limit" ls --json --recursive "$sid" "$_BK_CT_BACKUPS/.minio-mirror" > "$dir/ls.json" 2>/dev/null; then
+        echo "files: could not list the snapshot's MinIO export"; return 1
+    fi
+    # One "total <n>" line, then "<size><TAB><path>" for the sample. A path
+    # with a control character is never picked (one record per line).
+    python3 -c '
+import json, random, sys
+n, mx = int(sys.argv[1]), int(sys.argv[2])
+total, cands = 0, []
+for line in open(sys.argv[3], encoding="utf-8", errors="replace"):
+    try:
+        o = json.loads(line)
+    except ValueError:
+        continue
+    if not isinstance(o, dict) or o.get("type") != "file":
+        continue
+    p = o.get("path")
+    if not isinstance(p, str) or "/.minio-mirror/" not in p:
+        continue
+    total += 1
+    s = o.get("size", 0)
+    if isinstance(s, int) and 0 <= s <= mx and all(" " <= c != "\x7f" for c in p):
+        cands.append((s, p))
+print("total %d" % total)
+for s, p in random.sample(cands, min(n, len(cands))):
+    print("%d\t%s" % (s, p))
+' "$n" "$max" "$dir/ls.json" > "$dir/sample" 2>/dev/null || { echo "files: could not read the snapshot's listing"; return 1; }
+    rm -f "$dir/ls.json"
+    total="$(sed -n 's/^total //p' "$dir/sample")"
+    _bk_mc_setup >/dev/null 2>&1 || { echo "files: cannot reach MinIO to compare the restored files"; return 1; }
+    if [ "${total:-0}" -eq 0 ]; then
+        # An empty export is fine only when MinIO is empty too.
+        if [ -n "$(_bk_mc ls --recursive synapbk 2>/dev/null | head -n 1)" ]; then
+            red="files: the snapshot holds no MinIO export, yet MinIO has objects"
+        fi
+        rm -rf "$_BK_MC_CFG"
+        [ -n "$red" ] && { echo "$red"; return 1; }
+        echo "files: none to check (MinIO is empty)"; return 0
+    fi
+    tab="$(printf '\t')"
+    while IFS="$tab" read -r size path; do
+        case "$size" in total*|'') continue ;; esac
+        rel="${path#*/.minio-mirror/}"
+        checked=$((checked + 1))
+        if ! _bk_restic --timeout="$limit" dump "$sid" "$path" > "$dir/one" 2>/dev/null </dev/null; then
+            red="files: $rel could not be restored from snapshot $sid"; break
+        fi
+        got="$(wc -c < "$dir/one" | tr -d ' ')"
+        if [ "$got" != "$size" ]; then
+            red="files: $rel restored as $got bytes, the snapshot lists $size"; break
+        fi
+        if ! $bounded "$_BK_MC" --config-dir "$_BK_MC_CFG" cat "synapbk/$rel" > "$dir/live" 2>/dev/null </dev/null; then
+            gone=$((gone + 1))
+        elif [ "$(_bk_sha256 "$dir/one")" = "$(_bk_sha256 "$dir/live")" ]; then
+            ok=$((ok + 1)); bytes=$((bytes + got))
+        else
+            mod="$(_bk_mc stat --json "synapbk/$rel" 2>/dev/null </dev/null | sed -n 's/.*"lastModified": *"\([^"]*\)".*/\1/p' | head -n 1)"
+            if [ -n "$mod" ] && [ -n "$stime" ] && _bk_iso_after "$mod" "$stime"; then
+                changed=$((changed + 1))
+            else
+                red="files: $rel restored from snapshot $sid differs from MinIO's copy"; break
+            fi
+        fi
+        rm -f "$dir/one" "$dir/live"
+    done < "$dir/sample"
+    rm -f "$dir/one" "$dir/live" "$dir/sample"
+    rm -rf "$_BK_MC_CFG"
+    [ -n "$red" ] && { echo "$red"; return 1; }
+    if [ "$checked" -gt 0 ] && [ "$ok" -eq 0 ]; then
+        echo "files: none of the $checked sampled objects could be compared with MinIO ($gone gone, $changed changed)"; return 1
+    fi
+    echo "files: $ok of $checked sampled objects restored and match MinIO ($bytes bytes; $gone gone, $changed changed since; $total in the export)"
+}
+
+# <a> <b>: is ISO time a later than b? (fractions dropped; Z or an offset).
+_bk_iso_after() {
+    python3 -c '
+import datetime, re, sys
+def t(s):
+    return datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", s.strip()).replace("Z", "+00:00"))
+sys.exit(0 if t(sys.argv[1]) > t(sys.argv[2]) else 1)
+' "$1" "$2" 2>/dev/null
+}
+
 # Restore snapshot $1 (default latest) into a THROWAWAY cluster — a scratch
 # data dir in a temp path with its own socket and port, never the live
 # postgres — and compare its users|entities|api_keys with the fingerprint
-# recorded in the snapshot when it was taken. RED (exit 1) on: snapshot
-# unreadable, restore failure (a corrupt pack fails restic's hash check), no
-# dump or fingerprint inside, scratch postgres not starting, or a mismatch.
+# recorded in the snapshot when it was taken; then restore a sample of its
+# stored files and compare them with live MinIO (_bk_drill_files). RED (exit
+# 1) on: snapshot unreadable, restore failure (a corrupt pack fails restic's
+# hash check), no dump or fingerprint inside, scratch postgres not starting,
+# a mismatch, or a sampled file that does not restore or does not match.
 backup_drill() {
-    local snap="${1:-latest}" c started work meta sid dname d expected got detail pgbin f db port=55432
+    local snap="${1:-latest}" c started work meta sid dname d expected got detail pgbin f db port=55432 stime files=""
     c="$(_pgs_container)"; started="$(_bk_now)"
     work="$(mktemp -d "${TMPDIR:-/tmp}/synap-drill.XXXXXX")" || return 1
     detail=""; expected=""; got=""; sid=""
@@ -976,6 +1086,7 @@ backup_drill() {
     # The dump this snapshot carries is named in its `dump:` tag (set by
     # _bk_push) — located by name, so the check does not depend on paths.
     dname="$(printf '%s\n' "$meta" | sed -n 's/.*"dump:\([^"]*\)".*/\1/p' | head -n 1)"
+    stime="$(printf '%s\n' "$meta" | sed -n 's/.*"time": *"\([^"]*\)".*/\1/p' | head -n 1)"
     if [ -z "$sid" ]; then
         detail="snapshot '$snap' not found or repository unreadable"
     elif ! _bk_restic restore "$sid" --target "$work/r" --exclude .minio-mirror >/dev/null; then
@@ -1009,6 +1120,11 @@ backup_drill() {
             fi
         fi
     fi
+    # The stored files, when this pod backs MinIO up (as _bk_push does).
+    if [ -z "$detail" ] && [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ]; then
+        rm -rf "$work/r"
+        files="$(_bk_drill_files "$sid" "$work/files" "$stime")" || detail="$files"
+    fi
     rm -rf "$work"
     _bk_now > "$(_bk_backups_dir)/.last-drill" 2>/dev/null || true
     if [ -n "$detail" ]; then
@@ -1018,8 +1134,8 @@ backup_drill() {
         return 1
     fi
     rm -f "$(_bk_backups_dir)/.drill-failed"
-    _pgs_log "[drill] GREEN: snapshot $sid restores to $got (as recorded)"
-    _bk_record "$c" drill ok "$started" "" "$sid" "$expected" "$got" ""
+    _pgs_log "[drill] GREEN: snapshot $sid restores to $got (as recorded)${files:+; $files}"
+    _bk_record "$c" drill ok "$started" "" "$sid" "$expected" "$got" "$files"
     return 0
 }
 
