@@ -76,6 +76,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { clearSpaceContractCache } from "./space-start-read.js";
 import { readSpaceHealth } from "./space-health-sources.js";
+import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
+import type { Context } from "../../types/context.js";
 
 const ALICE = "user-alice";
 const BOB = "user-bob";
@@ -326,5 +328,82 @@ describe("readSpaceHealth on a seeded space", () => {
     await expect(readSpaceHealth(reader, WS_HID)).rejects.toThrow(
       /No space .* that you can see/
     );
+  });
+});
+
+/**
+ * The frame op `space.health` (frame contract 10) is THIS read, lean: the map
+ * draws the findings `synap_diagnose` lists, never a second judgement. Rules
+ * out an op that re-derives findings (different keys or tiers), one that
+ * drops a check, and one that answers "no issues" for a space the viewer
+ * cannot see.
+ */
+describe("the frame op space.health", () => {
+  const viewer = { userId: ALICE } as Context;
+
+  it("answers the same checks and finding keys, tiers, sentences and fixes as readSpaceHealth", async () => {
+    clearSpaceContractCache();
+    const hl = await readSpaceHealth(reader, WS);
+    const answer = (await runFrameReadOp(viewer, "space.health", {}, WS)) as {
+      workspaceId: string;
+      tiers: unknown;
+      checks: Array<{
+        id: string;
+        status: string;
+        findings: Array<{
+          key: string;
+          tier: string;
+          what: string;
+          fix: string;
+          evidence: Array<{ id: string | null; name: string }>;
+        }>;
+      }>;
+      ignored: Array<{ key: string; reason: string }>;
+    };
+    expect(answer.workspaceId).toBe(WS);
+    expect(answer.tiers).toEqual(hl.tiers);
+    expect(answer.checks.map((c) => [c.id, c.status])).toEqual(
+      hl.checks.map((c) => [c.id, c.status])
+    );
+    const findings = (
+      checks: Array<{
+        findings: Array<{
+          key: string;
+          tier: string;
+          what: string;
+          fix: string;
+          evidence: Array<{ id?: string | null; name: string }>;
+        }>;
+      }>
+    ) =>
+      checks.flatMap((c) =>
+        c.findings.map((f) => ({
+          key: f.key,
+          tier: f.tier,
+          what: f.what,
+          fix: f.fix,
+          evidence: f.evidence.map((e) => [e.id ?? null, e.name]),
+        }))
+      );
+    expect(findings(answer.checks)).toEqual(findings(hl.checks));
+    // The seed holds real findings: the comparison is not of two empty lists.
+    expect(findings(answer.checks).map((f) => f.key)).toContain(
+      "relation-as-property:finding.duplicateOf"
+    );
+    expect(answer.ignored.map((i) => [i.key, i.reason])).toEqual(
+      hl.ignored.map((i) => [i.key, i.reason])
+    );
+  });
+
+  it("a space the viewer cannot see is NOT_FOUND, never a report with no issues", async () => {
+    await expect(
+      runFrameReadOp(viewer, "space.health", {}, WS_HID)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("with no space to stamp, it is refused as the frame's error", async () => {
+    await expect(
+      runFrameReadOp(viewer, "space.health", {}, null)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

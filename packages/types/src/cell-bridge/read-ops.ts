@@ -115,6 +115,12 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`capabilities.registry.sections`, through `capabilitiesListAnswer`).
   "connections.list": [],
   "capabilities.list": ["limit"],
+  // A space's HEALTH (frame contract 10): the space design rules as findings,
+  // the one judgement `synap_diagnose` (workspace mode) and orient read
+  // (`readSpaceHealth`, `services/space-contract`). A map draws the server's
+  // findings instead of judging the space a second way. Lean
+  // (`spaceHealthAnswer`); a failed read is an error, never "no issues".
+  "space.health": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -138,7 +144,7 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * for every space, drawn in a frame that claims to be one space's.
  */
 export const CELL_BRIDGE_SPACE_READ_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["lens.page", "connections.list"]);
+  new Set<CellBridgeReadOp>(["lens.page", "connections.list", "space.health"]);
 
 /**
  * Ops a cell on a PROJECT reads once per space of the project (the host names
@@ -173,6 +179,7 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
     "surfaces.of",
     "connections.list",
     "capabilities.list",
+    "space.health",
   ]);
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
@@ -688,6 +695,152 @@ export function capabilitiesListAnswer(
     })),
     builtins: Array.isArray(read.builtins) ? read.builtins.length : 0,
     commands: Array.isArray(read.commands) ? read.commands.length : 0,
+  };
+}
+
+// ── A space's health (frame contract 10) ────────────────────────────────────
+
+/** A finding's tier: `error` makes the machinery wrong, `warn` drifts, `info` is worth a look. */
+export type SpaceHealthTier = "error" | "warn" | "info";
+
+/** One thing a finding rests on (a playbook, a rule, a property, a status...). */
+export interface SpaceHealthEvidence {
+  kind: string;
+  id: string | null;
+  name: string;
+  note: string | null;
+}
+
+/** One finding of a check: its stable key, tier, sentence, evidence and one-line fix. */
+export interface SpaceHealthFinding {
+  /** Stable: the key an ignore names, and the key `synap_diagnose` lists. */
+  key: string;
+  tier: SpaceHealthTier;
+  what: string;
+  evidence: SpaceHealthEvidence[];
+  /** All the evidence there was (`evidence` may be cut to fit). */
+  evidenceTotal: number;
+  fix: string;
+  /** Rests on a definition touched in the last days. */
+  recent: boolean;
+}
+
+/**
+ * One check, where it stands: `ok` (read, nothing deviates), `findings`,
+ * `missing` (the space declares nothing for it), `cannot_tell` (capped or
+ * withheld: NOT "none"), `unavailable` (its read failed; `reason` says why).
+ */
+export interface SpaceHealthCheck {
+  id: string;
+  status: "ok" | "findings" | "missing" | "cannot_tell" | "unavailable";
+  reason: string | null;
+  notes: string[];
+  findings: SpaceHealthFinding[];
+  /** The findings the check produced and not ignored (`findings` may be cut). */
+  total: number;
+}
+
+/** The `space.health` answer: the space's health as `synap_diagnose` reads it, lean. */
+export interface SpaceHealthAnswer {
+  workspaceId: string;
+  name: string;
+  derivedAt: string | null;
+  /** Findings per tier, ignored ones not counted. */
+  tiers: Record<SpaceHealthTier, number>;
+  /** Findings an ignore hides, per tier: an ignored error is never invisible. */
+  ignoredTiers: Record<SpaceHealthTier, number>;
+  checks: SpaceHealthCheck[];
+  /** Findings the space chose to ignore, each with its reason. */
+  ignored: Array<{
+    key: string;
+    check: string;
+    tier: SpaceHealthTier;
+    what: string;
+    reason: string;
+  }>;
+  ignoredTotal: number;
+  /** True when entries were cut to fit the report (totals and tiers stay whole). */
+  shed: boolean;
+}
+
+const HEALTH_STATUSES = new Set([
+  "ok",
+  "findings",
+  "missing",
+  "cannot_tell",
+  "unavailable",
+]);
+const tierOf = (v: unknown): SpaceHealthTier =>
+  v === "error" || v === "warn" ? v : "info";
+const tiersOf = (v: unknown): Record<SpaceHealthTier, number> => {
+  const t = recordOf(v);
+  return {
+    error: numberOr0(t.error),
+    warn: numberOr0(t.warn),
+    info: numberOr0(t.info),
+  };
+};
+
+/**
+ * The `space.health` answer: an ALLOWLIST over `readSpaceHealth` (the report
+ * `synap_diagnose` carries for a space). Each finding keeps the service's key,
+ * tier, sentence, evidence and fix; the ignore store's problems and the
+ * contract's own stamps stay on the server. An answer without its checks was
+ * not a health read: it throws, so the frame gets an error, never "no issues".
+ */
+export function spaceHealthAnswer(answer: unknown): SpaceHealthAnswer {
+  const checks = listOf(answer, "checks", "The space's health");
+  const read = recordOf(answer);
+  const ignored = Array.isArray(read.ignored) ? read.ignored : [];
+  return {
+    workspaceId: textOrNull(read.workspaceId, 64) ?? "",
+    name: textOrNull(read.name, 200) ?? "",
+    derivedAt: isoOrNull(read.derivedAt),
+    tiers: tiersOf(read.tiers),
+    ignoredTiers: tiersOf(read.ignoredTiers),
+    checks: checks.map(recordOf).map((c) => {
+      const status = HEALTH_STATUSES.has(c.status as string)
+        ? (c.status as SpaceHealthCheck["status"])
+        : "unavailable";
+      return {
+        id: textOrNull(c.id, 64) ?? "",
+        status,
+        reason: textOrNull(c.reason, 500),
+        notes: Array.isArray(c.notes)
+          ? c.notes
+              .filter((n): n is string => typeof n === "string")
+              .map((n) => n.slice(0, 500))
+          : [],
+        findings: (Array.isArray(c.findings) ? c.findings : [])
+          .map(recordOf)
+          .map((f) => ({
+            key: textOrNull(f.key, 300) ?? "",
+            tier: tierOf(f.tier),
+            what: textOrNull(f.what, 1000) ?? "",
+            evidence: (Array.isArray(f.evidence) ? f.evidence : [])
+              .map(recordOf)
+              .map((e) => ({
+                kind: textOrNull(e.kind, 32) ?? "",
+                id: textOrNull(e.id, 64),
+                name: textOrNull(e.name, 200) ?? "",
+                note: textOrNull(e.note, 500),
+              })),
+            evidenceTotal: numberOr0(f.evidenceTotal),
+            fix: textOrNull(f.fix, 1000) ?? "",
+            recent: f.recent === true,
+          })),
+        total: numberOr0(c.total),
+      };
+    }),
+    ignored: ignored.map(recordOf).map((i) => ({
+      key: textOrNull(i.key, 300) ?? "",
+      check: textOrNull(i.check, 64) ?? "",
+      tier: tierOf(i.tier),
+      what: textOrNull(i.what, 1000) ?? "",
+      reason: textOrNull(i.reason, 1000) ?? "",
+    })),
+    ignoredTotal: numberOr0(read.ignoredTotal),
+    shed: read.shed !== undefined && read.shed !== null,
   };
 }
 

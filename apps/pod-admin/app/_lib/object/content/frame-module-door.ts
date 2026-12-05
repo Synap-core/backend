@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The host half of the MODULE DOOR (frame contract v11,
+ * The host half of the MODULE DOOR (frame contract v12,
  * `@synap-core/types/cell-bridge` `frame-modules.ts`): a running module frame
  * asks for one of its bundle's kit layers on demand (`synap:module:get`), and
  * the console answers with the layer's text (`synap:module`), read through

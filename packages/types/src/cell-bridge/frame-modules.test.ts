@@ -6,7 +6,7 @@ import {
   parseFrameModuleRequest,
 } from "./index.js";
 
-describe("the module door's messages (contract v11)", () => {
+describe("the module door's messages (contract v12)", () => {
   it("a request names one kit layer, with an id", () => {
     expect(
       parseFrameModuleRequest({
