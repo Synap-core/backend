@@ -163,6 +163,7 @@ import {
   links,
   tools,
   playbookRuns,
+  proposals,
   lifecycleTransitionOutbox,
   sessionStageRuns,
 } from "@synap/database";
@@ -343,6 +344,8 @@ describe("a completed turn never completes a staged run with stages left", () =>
       relations,
       sessionStageRuns,
       lifecycleTransitionOutbox,
+      // A gate pending on the session waits on the person (the turn end reads it).
+      proposals,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
@@ -497,6 +500,95 @@ describe("a completed turn never completes a staged run with stages left", () =>
     expect((await runRow(runId)).status).toBe("running");
     expect(h.triggers).toHaveLength(0);
     expect((await ledger(sessionId)).stops).toBe(0);
+  });
+
+  // Ticket 200521 (session 48fa00c0): Produce Content stopped at Script on the
+  // script's approval, owed by the person. Before: "Automatic continuation 1
+  // of 2", "2 of 2" (3 turns, ~300k input tokens), then a second ask "Keep
+  // the run going? Continue at Script?" beside the approval.
+  const SCRIPT_APPROVAL = {
+    kind: "decision",
+    label: "Script for the Image Post",
+    owner: "human",
+    status: "pending",
+  };
+
+  it("200521: a session that waits on the person's slot is not continued and gets no second ask: the run sleeps", async () => {
+    const { sessionId, channelId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+      expectedOutputs: [SCRIPT_APPROVAL],
+    });
+    for (const key of ["w-1", "w-2", "w-3"]) {
+      expect((await completeRun(sessionId, COMPLETED(key))).json).toEqual({
+        status: "left_running",
+      });
+    }
+    expect(h.triggers).toHaveLength(0);
+    const run = await runRow(runId);
+    expect(run.status).toBe("running");
+    expect(run.completed_at).toBeNull();
+    expect(h.settled).toEqual([]);
+    expect((await ledger(sessionId)).stops).toBe(0);
+    const slots = await owed(sessionId);
+    expect(slots.map((s) => s.label)).toEqual([SCRIPT_APPROVAL.label]);
+    expect(await roomPosts(channelId)).toHaveLength(0);
+    expect((await sessionRow(sessionId)).status).toBe("active");
+  });
+
+  it("200521: once the person's slot is delivered, the next completed turn with stages left is a stop again", async () => {
+    const { sessionId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+      expectedOutputs: [{ ...SCRIPT_APPROVAL, status: "done" }],
+    });
+    expect((await completeRun(sessionId, COMPLETED("d-1"))).json).toEqual({
+      status: "continued",
+    });
+    expect(h.triggers).toHaveLength(1);
+  });
+
+  // Founder, 4 Dec 2026: E3 narrows to runs with nobody to wait on.
+  it("200521: an automation's run whose session waits on the person sleeps too: not continued, not ended", async () => {
+    const { sessionId, channelId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+      origin: "automation",
+      expectedOutputs: [SCRIPT_APPROVAL],
+    });
+    for (const key of ["e-1", "e-2", "e-3"]) {
+      expect((await completeRun(sessionId, COMPLETED(key))).json).toEqual({
+        status: "left_running",
+      });
+    }
+    expect(h.triggers).toHaveLength(0);
+    const run = await runRow(runId);
+    expect(run.status).toBe("running");
+    expect(run.stop_reason).toBeNull();
+    expect(h.settled).toEqual([]);
+    expect((await ledger(sessionId)).stops).toBe(0);
+    expect(await roomPosts(channelId)).toHaveLength(0);
+    expect((await sessionRow(sessionId)).status).toBe("active");
+  });
+
+  it("200521: an automation's run with nothing owed keeps E3: continued twice, then ended failed, nobody asked", async () => {
+    const { sessionId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+      origin: "automation",
+      expectedOutputs: [{ ...SCRIPT_APPROVAL, status: "done" }],
+    });
+    expect((await completeRun(sessionId, COMPLETED("f-1"))).json).toEqual({
+      status: "continued",
+    });
+    expect((await completeRun(sessionId, COMPLETED("f-2"))).json).toEqual({
+      status: "continued",
+    });
+    expect((await completeRun(sessionId, COMPLETED("f-3"))).json).toEqual({
+      status: "stopped",
+    });
+    expect(h.triggers).toHaveLength(2);
+    expect((await runRow(runId)).status).toBe("failed");
+    // Nobody asked: no "Keep the run going" slot was added.
+    expect(
+      (await sessionRow(sessionId)).expected_outputs.map((s) => s.label)
+    ).toEqual([SCRIPT_APPROVAL.label]);
   });
 
   it("the person answered NO to keeping it going: the completed turn completes the run (they stopped it)", async () => {
