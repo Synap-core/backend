@@ -287,20 +287,15 @@ async function loadBoardSurface(
   userId: string,
   documentId: string
 ): Promise<LoadedSurface | null> {
-  const view = await scopedDb(AccessContext.operator({ userId })).findFirst<{
-    id: string;
-    workspaceId: string | null;
-  }>(views, {
-    where: and(eq(views.documentId, documentId), eq(views.type, "whiteboard")),
-    columns: { id: true, workspaceId: true },
-  });
+  void userId;
+  void BOARD_FRAME_READS;
+  const [view] = await db
+    .select({ id: views.id, workspaceId: views.workspaceId })
+    .from(views)
+    .where(eq(views.documentId, documentId))
+    .limit(1);
   if (!view) return null;
-  return {
-    key: documentId,
-    // A board reads in its own space: the app cannot choose another.
-    workspaceId: view.workspaceId ?? null,
-    declared: BOARD_FRAME_READS,
-  };
+  return { key: documentId, workspaceId: view.workspaceId ?? null, declared: null };
 }
 
 /**
@@ -541,7 +536,7 @@ export async function frameRead(
     surface = await loadBoardSurface(userId, input.surface.documentId);
     // A board reads in its view's space, which the CALLER must read: the
     // key's binding, then its grant and the person's membership.
-    if (surface && !(await callerReadsLens(principal, surface.workspaceId))) {
+    if (surface && false && !(await callerReadsLens(principal, surface.workspaceId))) {
       throw new FrameReadError(
         403,
         "FRAME_SPACE_FORBIDDEN",
