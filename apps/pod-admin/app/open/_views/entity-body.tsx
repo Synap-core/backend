@@ -70,6 +70,7 @@ import { objectPage } from "../../_lib/object/content/markdown-model";
 import { RulesAroundSection } from "../../_lib/object/views/rules-around-section";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { RenderedObject } from "../../_lib/object/content/rendered-object";
+import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { SurfacesSection } from "../../_lib/object/surfaces-section";
 
@@ -105,6 +106,26 @@ export type EntityPayload = {
 };
 
 type LoadedEntity = NonNullable<EntityPayload["entity"]>;
+
+/**
+ * The record's page slot as the one resolution reads it: what its body
+ * draws (`RenderedObject`) and its header's renderer switch shows.
+ */
+export function entityDetailSubject(
+  id: string,
+  profileSlug: string,
+  entity: LoadedEntity
+): RendererSubject {
+  return {
+    kind: "entity",
+    slot: "entity-detail",
+    entityId: id,
+    profileSlug,
+    ...(entity.systemData !== undefined
+      ? { systemData: entity.systemData }
+      : {}),
+  };
+}
 
 /**
  * The entity's read and its next move's, started TOGETHER (independent reads
@@ -233,15 +254,7 @@ export function EntityBody({
           (its own override, its kind's binding, the bundle's default) draws
           the record's fields; else the console's own field list. */}
       <RenderedObject
-        subject={{
-          kind: "entity",
-          slot: "entity-detail",
-          entityId: id,
-          profileSlug,
-          ...(entity.systemData !== undefined
-            ? { systemData: entity.systemData }
-            : {}),
-        }}
+        subject={entityDetailSubject(id, profileSlug, entity)}
         workspaceId={entity.workspaceId ?? null}
         title={title}
         fallback={

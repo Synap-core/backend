@@ -13,12 +13,19 @@
 import { parseOpenParams } from "../../open/open-params";
 
 /**
- * The kinds that open beside in slice one: each has an object view that
- * takes a frame (`entity-view`, `session-body`, `goal-object`,
- * `process-object`). Any other kind (a document, a view, a proposal, a
+ * The kinds that open beside: each has an object view that takes a frame
+ * (`entity-view`, `session-body`, `goal-object`, `process-object`, and
+ * `channel-view`: a room, so a session's room reads beside its session,
+ * founder 5 Dec 2026). Any other kind (a document, a view, a proposal, a
  * space) opens as a page, as before.
  */
-export const BESIDE_KINDS = ["entity", "session", "track", "playbook"] as const;
+export const BESIDE_KINDS = [
+  "entity",
+  "session",
+  "track",
+  "playbook",
+  "channel",
+] as const;
 export type BesideKind = (typeof BESIDE_KINDS)[number];
 
 export interface BesideTarget {

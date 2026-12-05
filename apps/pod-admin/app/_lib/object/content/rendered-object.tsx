@@ -41,6 +41,7 @@
  */
 
 import { useMemo, type ReactNode } from "react";
+import { Button } from "@heroui/react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import {
   cellDeclaresInput,
@@ -64,7 +65,15 @@ import {
   type ModuleFrameIdentity,
 } from "./module-frame";
 import { useHostModules } from "./use-host-modules";
-import { useObjectRenderer, type RenderersStatus } from "./use-object-renderer";
+import { type RenderersStatus } from "./use-object-renderer";
+import { isInstalledFrameCell } from "./renderer-switch-model";
+import {
+  BASIC_PICK,
+  choosePick,
+  pickKeyOf,
+  useDrawnRenderer,
+} from "./renderer-pick";
+import { rendererSwitchT } from "./renderer-switch-copy";
 import { roomTargetFor, type FrameRoomTarget } from "./use-frame-room";
 
 export { RendererSkeleton };
@@ -93,6 +102,24 @@ function PartlyRead() {
     <p className="text-tiny text-foreground/55">
       {frameT()("renderer.partly")}
     </p>
+  );
+}
+
+/**
+ * The door from a failed draw to the basic look: the same pick as Basic in
+ * the header's switch (`renderer-switch.tsx`), for this person and this
+ * object only. Once picked the failure goes and the page's own content
+ * draws, with the switch's "Not your default" mark and its Reset.
+ */
+export function BasicLookDoor({ subject }: { subject: RendererSubject }) {
+  return (
+    <Button
+      size="sm"
+      variant="flat"
+      onPress={() => choosePick(pickKeyOf(subject), BASIC_PICK, null)}
+    >
+      {rendererSwitchT()("failed.basic")}
+    </Button>
   );
 }
 
@@ -229,6 +256,7 @@ export function CellByKey({
   cover,
   roomDocumentId,
   proposed,
+  basicDoor,
 }: {
   cellKey: string;
   identity: Omit<ModuleFrameIdentity, "typeKey">;
@@ -252,6 +280,8 @@ export function CellByKey({
    * and the cell never runs (it would draw the request as the real object).
    */
   proposed?: CellFrameProposed | null;
+  /** Beside a failed draw: the door to the page's basic look (`BasicLookDoor`). */
+  basicDoor?: ReactNode;
 }) {
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
@@ -270,7 +300,14 @@ export function CellByKey({
         subject={subject}
         failure={readFailure("cell", query.error)}
         retry={() => void query.refetch()}
-        door={footer}
+        door={
+          basicDoor || footer ? (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {basicDoor}
+              {footer}
+            </div>
+          ) : undefined
+        }
         content={fallback}
       />
     );
@@ -294,6 +331,7 @@ export function CellByKey({
         cover={cover}
         notDrawn={fallback}
         failedContent={fallback}
+        door={basicDoor}
         // A proposed state joins no live room: it is read-only.
         room={proposed ? null : room}
         proposed={proposed ?? null}
@@ -316,26 +354,21 @@ export function drawableCellKey(
 ): string | null {
   const key = typeof ref.cellKey === "string" ? ref.cellKey : null;
   if (!key) return null;
-  return status.installed.some((c) => c.key === key && c.runtime === "frame")
-    ? key
-    : null;
+  return isInstalledFrameCell(status, key) ? key : null;
 }
 
 /**
  * Whether a renderer cell will draw `subject` here (the resolution picked a
- * frame cell this pod runs). A page reads it to place what sits around the
- * drawing (its header's door), from the same reads `RenderedObject` makes.
+ * frame cell this pod runs, or the person picked one; their Basic draws
+ * none). A page reads it to place what sits around the drawing (its
+ * header's door), from the same reads `RenderedObject` makes.
  */
 export function useDrawsCell(
   subject: RendererSubject,
   workspaceId: string | null
 ): boolean {
-  const state = useObjectRenderer(subject, { workspaceId });
-  return (
-    state.state === "resolved" &&
-    state.resolution.kind === "cell" &&
-    drawableCellKey(state.resolution.ref, state.status) !== null
-  );
+  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
+  return state.state === "resolved" && drawn.cellKey !== null;
 }
 
 /** What the page's own content is told: whether no bundle is on this pod. */
@@ -377,7 +410,7 @@ export function RenderedObject({
    */
   proposed?: CellFrameProposed | null;
 }) {
-  const state = useObjectRenderer(subject, { workspaceId });
+  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
     subject.kind === "view"
       ? "view"
@@ -389,6 +422,10 @@ export function RenderedObject({
   // A record's own content is complete without a renderer: it is drawn
   // while the reads load, and stays when they fail.
   const record = subject.kind === "entity";
+  // The person picked the basic look (the switch, or a failed draw's door):
+  // the page's own content, whatever the renderers' reads say.
+  if (drawn.applied?.kind === "basic") return <>{own(false)}</>;
+  const basicDoor = <BasicLookDoor subject={subject} />;
   if (state.state === "loading") {
     return record ? (
       <>{own(false)}</>
@@ -410,14 +447,15 @@ export function RenderedObject({
         subject={words}
         failure={state.failure}
         retry={state.retry}
+        door={basicDoor}
         content={own(false)}
       />
     );
   }
   const { resolution, status } = state;
   const partly = resolution.readFailed ? <PartlyRead /> : null;
-  const cellKey =
-    resolution.kind === "cell" ? drawableCellKey(resolution.ref, status) : null;
+  // The one resolution's cell, or the one the person picked over it.
+  const cellKey = drawn.cellKey;
   if (cellKey) {
     const identity: Omit<ModuleFrameIdentity, "typeKey"> =
       subject.kind === "view"
@@ -430,6 +468,8 @@ export function RenderedObject({
       <div className="flex flex-col gap-3">
         {partly}
         <CellByKey
+          // A new pick is a new frame, never the old one fed another cell.
+          key={cellKey}
           cellKey={cellKey}
           identity={identity}
           workspaceId={workspaceId}
@@ -440,6 +480,7 @@ export function RenderedObject({
           subject={words}
           roomDocumentId={roomDocumentId}
           proposed={proposed ?? null}
+          basicDoor={basicDoor}
           {...(record ? { cover: fallbackNode } : {})}
         />
       </div>

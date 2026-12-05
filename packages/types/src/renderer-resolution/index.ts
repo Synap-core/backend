@@ -300,6 +300,35 @@ export function readBoundViewCellKey(render: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * The part of a view's config its binding is read from: the `render` that
+ * `readBoundViewCellKey` and a view subject take. The desktop reads the
+ * config ITSELF as `render` and its view settings write the flat
+ * `config.rendererRef`; an older nesting, `config.render.rendererRef`, is
+ * read when there is no flat one. The one reading of where a view keeps its
+ * binding: a host passes a view's config through it, never picks a field.
+ */
+export function viewBindingRender(config: unknown): unknown {
+  if (!isRecord(config)) return undefined;
+  if (config.rendererRef !== undefined) return config;
+  return config.render;
+}
+
+/**
+ * A view's config with its renderer bound to one cell: the whole config (the
+ * view's write door replaces it) with its flat `rendererRef` set, as the
+ * desktop's view settings write it. The one writing of a view's cell binding.
+ */
+export function viewConfigWithCellBinding(
+  config: unknown,
+  cellKey: string
+): Record<string, unknown> {
+  return {
+    ...(isRecord(config) ? config : {}),
+    rendererRef: { kind: "cell", cellKey },
+  };
+}
+
 // ── Reading the attached looks out of an answer ───────────────────────────
 
 const SURFACE_TYPES: readonly string[] = ["view", "document", "cell_instance"];
