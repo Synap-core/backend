@@ -6306,6 +6306,10 @@ CREATE INDEX IF NOT EXISTS "idx_installations_capability"
   ON "installations" ("capability_id")
   WHERE "capability_id" IS NOT NULL;
 
+-- 0478: what the person entered for this tool on this computer, checked
+-- against the manifest's settings declaration; `{}` when it declares none.
+ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "settings" jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 CREATE TABLE IF NOT EXISTS "installation_bindings" (
   "id"                     uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
   "installation_id"        uuid        NOT NULL REFERENCES "installations"("id") ON DELETE CASCADE,

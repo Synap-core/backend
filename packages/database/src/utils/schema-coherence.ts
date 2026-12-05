@@ -2430,6 +2430,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "lease_id",
     addedBy: "0409_installations.sql",
   },
+  // An installation's settings (0478). Absence means every installation
+  // read, request and host-job lease would throw (42703).
+  {
+    table: "installations",
+    column: "settings",
+    addedBy: "0478_installation_settings.sql",
+  },
 
   // Needs (0426) — the need vocabulary. Absence means every run whose tools
   // name a need, the space binding door and the needs read would throw

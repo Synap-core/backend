@@ -7702,6 +7702,28 @@
         },
         "required": ["status", "proposalId", "message"]
       },
+      "InstallationSettingsInvalid": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string", "enum": ["INVALID_SETTINGS"] },
+          "error": { "type": "string" },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": ["string", "null"],
+                  "description": "The setting's key; null when the problem is with the whole set"
+                },
+                "message": { "type": "string" }
+              },
+              "required": ["key", "message"]
+            }
+          }
+        },
+        "required": ["code", "error"]
+      },
       "InstallationRequest": {
         "type": "object",
         "properties": {
@@ -7716,7 +7738,8 @@
           },
           "computer": { "type": "string", "minLength": 1, "maxLength": 200 },
           "version": { "type": "string", "minLength": 1, "maxLength": 128 },
-          "sessionId": { "type": "string", "format": "uuid" }
+          "sessionId": { "type": "string", "format": "uuid" },
+          "settings": { "type": "object", "additionalProperties": {} }
         },
         "required": ["capabilityKey", "action"],
         "additionalProperties": false
@@ -7775,6 +7798,24 @@
             ]
           },
           "healthDetail": { "type": ["string", "null"] },
+          "settings": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "What the person entered for this tool on this computer, as approved (`{}` when it declares none)"
+          },
+          "postInstall": {
+            "type": ["object", "null"],
+            "properties": {
+              "steps": { "type": "array", "items": { "type": "string" } },
+              "url": { "type": "string" }
+            },
+            "required": ["steps"],
+            "description": "The steps the person does once it is installed, for this computer's system; null when it declares none (or its block is broken: see postInstallProblem)"
+          },
+          "postInstallProblem": {
+            "type": ["string", "null"],
+            "description": "The approved snapshot's post-install block no longer passes the computer contract: why. Null when it is fine"
+          },
           "updatedAt": { "type": "string" }
         },
         "required": [
@@ -7794,6 +7835,9 @@
           "verifiedAt",
           "health",
           "healthDetail",
+          "settings",
+          "postInstall",
+          "postInstallProblem",
           "updatedAt"
         ]
       },
@@ -21431,6 +21475,18 @@
                           "type": "object",
                           "additionalProperties": {}
                         }
+                      },
+                      "loginItem": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      },
+                      "postInstall": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      },
+                      "settings": {
+                        "type": "object",
+                        "additionalProperties": {}
                       }
                     },
                     "required": ["key", "name"]
@@ -59480,10 +59536,12 @@
             }
           },
           "400": {
-            "description": "Bad request — the wrapped door refused the input",
+            "description": "The settings are not valid (`code: INVALID_SETTINGS`): each problem by setting key in `problems` (`key: null` = the whole set), or settings sent with a check or a removal",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/HubError" }
+                "schema": {
+                  "$ref": "#/components/schemas/InstallationSettingsInvalid"
+                }
               }
             }
           },
@@ -59504,7 +59562,7 @@
             }
           },
           "409": {
-            "description": "The computer cannot take it (\"Installs from the pod\" is off, or its placement refuses it), or nothing is installed to check or remove. On the pod (`computer: \"pod\"`): an action other than install, or a capability that runs only on a computer (`code: CANNOT_INSTALL`)",
+            "description": "The computer cannot take it (\"Installs from the pod\" is off, or its placement refuses it), or nothing is installed to check or remove. A capability whose stored computer blocks (settings, login item, post-install) no longer pass the contract (`code: BROKEN_DEFINITION`). On the pod (`computer: \"pod\"`): an action other than install, or a capability that runs only on a computer (`code: CANNOT_INSTALL`)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -59913,6 +59971,27 @@
                       }
                     },
                     "required": ["ok", "exitCode"]
+                  },
+                  "toolState": {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "enum": ["running", "paused", "stopped"]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 300
+                      },
+                      "since": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "format": "date-time"
+                      }
+                    },
+                    "required": ["state"],
+                    "additionalProperties": false
                   }
                 },
                 "required": ["leaseId"]
@@ -60214,6 +60293,27 @@
                       }
                     },
                     "required": ["ok", "exitCode"]
+                  },
+                  "toolState": {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "enum": ["running", "paused", "stopped"]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 300
+                      },
+                      "since": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "format": "date-time"
+                      }
+                    },
+                    "required": ["state"],
+                    "additionalProperties": false
                   }
                 },
                 "required": ["leaseId", "status"]
