@@ -55,6 +55,7 @@ import {
 } from "../../../utils/relation-types.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { reviewSetUrl } from "../../../utils/pod-admin-origin.js";
 import {
   listPersonChannels,
   listProposedMessages,
@@ -1112,9 +1113,16 @@ export const readHandlers = {
       return ok(rows.map(withProposalClass));
     }
     const summarized = (rows as Record<string, unknown>[]).map(toProposalBasic);
+    // One link the person opens to approve this page of pending proposals in
+    // one press (pod admin's set page; every floor still runs per item).
+    const setUrl =
+      (args.status ?? "pending") === "pending"
+        ? reviewSetUrl(summarized.flatMap((p) => (isUuid(p.id) ? [p.id] : [])))
+        : null;
     return ok({
       proposals: summarized,
       ...propPaging,
+      ...(setUrl ? { reviewSetUrl: setUrl } : {}),
       detail: "summary",
       note: "Compact rows. Call again with detail:'full' (and a small limit) to inspect a proposal's full payload.",
     });

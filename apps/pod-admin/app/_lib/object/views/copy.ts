@@ -130,6 +130,29 @@ export const en = {
   "scorecard.refused": "Refused",
   "scorecard.waiting": "Waiting",
   "scorecard.edited": "Edited first",
+  // One Approve all press over a list of requests (session page, review set).
+  "sweep.apart": "Needs its own review",
+  "sweep.apartHint": "Not part of Approve all. Open each one to decide it.",
+  "sweep.hold.not_a_proposal": "Not a request",
+  "sweep.hold.cluster": "Stands for several requests",
+  "sweep.hold.undecidable": "You can’t decide this one",
+  "sweep.hold.page_only": "Decided on its own page",
+  "sweep.hold.not_loaded": "Not loaded yet",
+  "sweep.hold.sensitive": "Asks for your passkey",
+  "sweep.hold.high_risk": "Removes something or changes access",
+  "sweep.hold.irreversible": "Can’t be undone",
+  "sweep.failed": "Not approved",
+  "sweep.gone":
+    "{n, plural, one {# of this set no longer waits for you} other {# of this set no longer wait for you}}",
+  "set.title": "Requests to decide",
+  "set.description":
+    "An AI gathered these for you. Approve all takes only ordinary changes that can be undone; each of the others is decided on its own page.",
+  "set.heading": "This set",
+  "set.ignored":
+    "{n, plural, one {# part of the link was not a request and was left out} other {# parts of the link were not requests and were left out}}",
+  "set.clear": "Nothing in this set waits for you.",
+  "set.noIds": "This link names no request.",
+  "set.failedRead": "This set couldn’t be read.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -261,6 +284,29 @@ export const fr: Catalog<typeof en> = {
   "scorecard.refused": "Refusées",
   "scorecard.waiting": "En attente",
   "scorecard.edited": "Modifiées d’abord",
+  "sweep.apart": "À examiner une par une",
+  "sweep.apartHint":
+    "Hors de « Tout approuver ». Ouvrez chacune pour la décider.",
+  "sweep.hold.not_a_proposal": "Ce n’est pas une demande",
+  "sweep.hold.cluster": "Regroupe plusieurs demandes",
+  "sweep.hold.undecidable": "Vous ne pouvez pas décider celle-ci",
+  "sweep.hold.page_only": "Se décide sur sa propre page",
+  "sweep.hold.not_loaded": "Pas encore chargée",
+  "sweep.hold.sensitive": "Demande votre clé d’accès",
+  "sweep.hold.high_risk": "Retire quelque chose ou change un accès",
+  "sweep.hold.irreversible": "Irréversible",
+  "sweep.failed": "Non approuvées",
+  "sweep.gone":
+    "{n, plural, one {# demande de cet ensemble ne vous attend plus} other {# demandes de cet ensemble ne vous attendent plus}}",
+  "set.title": "Demandes à décider",
+  "set.description":
+    "Une IA les a réunies pour vous. « Tout approuver » ne prend que les changements ordinaires qui peuvent être annulés ; chacune des autres se décide sur sa propre page.",
+  "set.heading": "Cet ensemble",
+  "set.ignored":
+    "{n, plural, one {# élément du lien n’était pas une demande et a été écarté} other {# éléments du lien n’étaient pas des demandes et ont été écartés}}",
+  "set.clear": "Rien dans cet ensemble ne vous attend.",
+  "set.noIds": "Ce lien ne nomme aucune demande.",
+  "set.failedRead": "Impossible de lire cet ensemble.",
 };
 
 /** The object views' translator, in the ambient catalog locale. */
