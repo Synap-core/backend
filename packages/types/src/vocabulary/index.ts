@@ -4245,6 +4245,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "force-propose": "A change of scope or identity",
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
+    "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",

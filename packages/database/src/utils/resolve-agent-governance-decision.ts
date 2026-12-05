@@ -2733,6 +2733,8 @@ export function reasonToRung(reason: string): string {
       return "project-filing";
     case PROPOSE_REASON.AGENT_SET_OFF_AUTOMATION:
       return "agent-set-off-automation";
+    case PROPOSE_REASON.WITHDRAWS_PERSONS_ASK:
+      return "withdraws-persons-ask";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:

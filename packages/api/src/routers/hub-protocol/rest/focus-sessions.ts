@@ -192,6 +192,7 @@ import {
   isOwnSessionCriteriaChange,
   postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
+import { stampAskProvenance } from "../../../services/focus-sessions/slot-asked-event.js";
 import {
   readSessionUndoSnapshot,
   stampSessionUpdate,
@@ -2960,12 +2961,19 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // delegation, a reviewer's return note, or an approval's lineage.
       // An AGENT's list adds and updates, never deletes (C6) — the same mode
       // the MCP door and the approval executor apply.
-      if (patch.expectedOutputs !== undefined)
-        set.expectedOutputs = mergeExpectedOutputs(
-          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [],
-          patch.expectedOutputs,
-          { keepUnlisted: !!agentUserId }
+      // Then the ONE ask stamp every door runs: who handed a slot to the
+      // person, kept when its ask is re-posed, and no commitment lowered.
+      if (patch.expectedOutputs !== undefined) {
+        const stored =
+          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
+        set.expectedOutputs = stampAskProvenance(
+          stored,
+          mergeExpectedOutputs(stored, patch.expectedOutputs, {
+            keepUnlisted: !!agentUserId,
+          }),
+          { askedBy: agentUserId ?? null }
         );
+      }
       // Shallow-merge, exactly like the `metadata` bag below — `verificationReport`
       // is the SAME shape of thing: an open JSONB bag written by SEVERAL
       // independent producers at different moments in a session's life.
