@@ -15,13 +15,14 @@ import {
 const ID = "44444444-4444-4444-8444-444444444444";
 const ID2 = "55555555-5555-4555-8555-555555555555";
 
-describe("which objects open beside (slice one)", () => {
-  it("an entity, a session, a goal and a process open beside", () => {
+describe("which objects open beside", () => {
+  it("an entity, a session, a goal, a process and a room open beside", () => {
     expect([...BESIDE_KINDS]).toEqual([
       "entity",
       "session",
       "track",
       "playbook",
+      "channel",
     ]);
     for (const kind of BESIDE_KINDS) {
       expect(besideTarget(kind, ID), kind).toEqual({ kind, id: ID });
@@ -70,6 +71,15 @@ describe("?beside= in the address", () => {
     // The page's own parameters and fragment stay as they were.
     expect(params.get("tab")).toBe("a");
     expect(second.endsWith("#top")).toBe(true);
+  });
+
+  it("a room round trips: a session's room reads beside its session", () => {
+    const href = withBeside(`/open/session/${ID}`, {
+      kind: "channel",
+      id: ID2,
+    });
+    const value = new URL(href, "http://x").searchParams.get("beside");
+    expect(parseBesideParam(value)).toEqual({ kind: "channel", id: ID2 });
   });
 
   it("closing removes only the panel's parameter", () => {

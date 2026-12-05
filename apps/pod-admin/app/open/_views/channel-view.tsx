@@ -9,6 +9,12 @@
  * the canonical channel-visibility gate (`channelVisibilityWhere` /
  * `queryChannelMessages`). A conversation the viewer cannot see is today's
  * named card (`BounceView`), never an admin read.
+ *
+ * WHERE it draws is its `frame` (`ObjectFrame`): the receiver card on
+ * `/open` (`OPEN_FRAME`), or the beside panel (`BESIDE_FRAME`), where a
+ * session's room reads next to its session. In the panel, a conversation
+ * the viewer cannot see is the frame's own failure (it says so and offers
+ * the app), not the receiver's full-page card.
  */
 
 import { trpc } from "../../../lib/trpc";
@@ -16,7 +22,8 @@ import { formatRelative } from "../../../lib/format";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
-import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
+import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { OPEN_FRAME } from "../open-shell";
 import { RoomMessages } from "../../_lib/object/room-messages";
 import { BounceView } from "./bounce-view";
 import { Pill } from "../../_lib/object/provenance-chips";
@@ -25,56 +32,61 @@ import { openIn } from "../../../lib/open-in";
 import { openT } from "../copy";
 import { linkedObjectChip } from "./channel-model";
 
-export function ChannelView({ id }: { id: string }) {
+export function ChannelView({
+  id,
+  frame = OPEN_FRAME,
+}: {
+  id: string;
+  frame?: ObjectFrame;
+}) {
   const channel = trpc.chat.getChannel.useQuery(
     { channelId: id, includeContext: false },
     { retry: false }
   );
   useReauthOnUnauthorized(channel.error);
 
-  if (channel.isLoading) return <OpenLoading label="Loading conversation…" />;
+  if (channel.isLoading) return frame.loading("Loading conversation…");
   const code = channel.error?.data?.code;
-  if (code === "NOT_FOUND" || code === "FORBIDDEN") {
+  // The receiver page names what it cannot show (`BounceView`); any other
+  // frame says it in its own failure.
+  if ((code === "NOT_FOUND" || code === "FORBIDDEN") && frame === OPEN_FRAME) {
     return <BounceView type="channel" id={id} viewerIsPodAdmin={false} />;
   }
   const row = channel.data?.channel;
   const fail = loadFailure(channel.error, "Channel");
   if (fail || !row) {
-    return (
-      <OpenFailure
-        kind="channel"
-        id={id}
-        failure={fail ?? couldNotLoad("Channel")}
-      />
-    );
+    return frame.failure({
+      kind: "channel",
+      id,
+      failure: fail ?? couldNotLoad("Channel"),
+    });
   }
 
   const openInApp = <OpenInAppLink type="channel" id={id} />;
-  return (
-    <OpenObject
-      header={{
-        kind: "channel",
-        title: row.title?.trim() || "Untitled conversation",
-        primaryAction: openInApp,
-      }}
-      facts={
-        row.updatedAt
-          ? [{ label: "Updated", value: formatRelative(row.updatedAt) }]
-          : undefined
-      }
-      advanced={{
-        ids: [
-          { label: "Conversation id", value: row.id },
-          ...(row.workspaceId
-            ? [{ label: "Space id", value: row.workspaceId }]
-            : []),
-        ],
-      }}
-    >
-      <LinkedObject linked={channel.data?.linkedObject} />
-      <RoomMessages channelId={id} enabled={Boolean(channel.data)} />
-    </OpenObject>
-  );
+  return frame.object({
+    header: {
+      kind: "channel",
+      title: row.title?.trim() || "Untitled conversation",
+      primaryAction: openInApp,
+    },
+    facts: row.updatedAt
+      ? [{ label: "Updated", value: formatRelative(row.updatedAt) }]
+      : undefined,
+    advanced: {
+      ids: [
+        { label: "Conversation id", value: row.id },
+        ...(row.workspaceId
+          ? [{ label: "Space id", value: row.workspaceId }]
+          : []),
+      ],
+    },
+    children: (
+      <>
+        <LinkedObject linked={channel.data?.linkedObject} />
+        <RoomMessages channelId={id} enabled={Boolean(channel.data)} />
+      </>
+    ),
+  });
 }
 
 /** The door to what this conversation belongs to: its session, entity, … */
