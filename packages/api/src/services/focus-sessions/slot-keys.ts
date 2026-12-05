@@ -200,3 +200,47 @@ export function declaredSlotKey(
   const key = value.trim();
   return DECLARED_SLOT_KEY_RE.test(key) && !taken.has(key) ? key : undefined;
 }
+
+/**
+ * The stored twin of an incoming slot — by KEY first (stored or derived, the
+ * same identity `findSlotIndex` resolves), then by the casefolded label — and
+ * each stored slot's effective key. ONE matcher for the merge and the
+ * authority detector (`update-session.ts`) and the ask provenance stamp
+ * (`slot-asked-event.ts`), so none can disagree about which stored slot a
+ * patch item is talking about.
+ */
+export function storedTwins<
+  T extends { key?: string | null; label?: string | null },
+>(
+  outputs: readonly T[]
+): {
+  twinOf: (item: T | null | undefined) => T | undefined;
+  keyOf: Map<T, string>;
+} {
+  const keys = deriveSlotKeys(outputs);
+  const byKey = new Map<string, T>();
+  const byLabel = new Map<string, T>();
+  const keyOf = new Map<T, string>();
+  outputs.forEach((o, i) => {
+    const key = keys[i];
+    if (key && o) {
+      keyOf.set(o, key);
+      if (!byKey.has(key)) byKey.set(key, o);
+    }
+    const label = normalizeExpectedLabel(o?.label);
+    // First wins: two slots sharing a label are already ambiguous everywhere
+    // else (the delegation and satisfy doors both take the first match), so
+    // this resolves it the same way rather than inventing a second answer.
+    if (label && !byLabel.has(label)) byLabel.set(label, o);
+  });
+  return {
+    twinOf: (item) => {
+      const key = typeof item?.key === "string" ? item.key.trim() : "";
+      const byItsKey = key ? byKey.get(key) : undefined;
+      if (byItsKey) return byItsKey;
+      const label = normalizeExpectedLabel(item?.label);
+      return label ? byLabel.get(label) : undefined;
+    },
+    keyOf,
+  };
+}
