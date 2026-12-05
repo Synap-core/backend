@@ -56,7 +56,6 @@ import {
   type SurfaceContext,
 } from "@synap-core/types/cell-bridge";
 import {
-  createContext,
   useContext,
   useEffect,
   useMemo,
@@ -84,6 +83,7 @@ import type { BridgeClient } from "./html-bridge-reads";
 import { frameReadFor } from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { NotRun, useFullSize } from "./html-frame";
+import { useFillHeight } from "./fill-height";
 import { EmbedBodyContext } from "./embed-context";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import type { DrawFailure } from "./draw-failure";
@@ -556,18 +556,6 @@ export function moduleFrameRefusal(
  * ONE number, so the frame takes the skeleton's place without a jump.
  */
 export const FRAME_INITIAL_HEIGHT = 320;
-/** A filling frame (a view's page) never draws shorter than this. */
-const FILL_MIN_HEIGHT = 420;
-/** Under a filling frame: the card's and the page's own bottom padding. */
-const FILL_BOTTOM_GAP = 96;
-
-/**
- * The space a filling frame leaves under it in the window. The receiver card
- * needs `FILL_BOTTOM_GAP`; a frame with no card around it (the `/open`
- * reader, whose body owns the scroll) provides its own bottom padding, so the
- * view ends at the window's foot instead of a band of empty page above it.
- */
-export const FillBottomGapContext = createContext(FILL_BOTTOM_GAP);
 /** How near the viewport a frame mounts: about a screen ahead. */
 export const FRAME_NEAR_MARGIN = "600px 0px";
 
@@ -607,28 +595,6 @@ function useNearViewport(ref: RefObject<HTMLElement | null>): boolean {
     return observeNear(ref.current, () => setNear(true));
   }, [near, ref]);
   return near;
-}
-
-/** A filling frame takes the height left under it in the window. */
-function useFillHeight(
-  ref: RefObject<HTMLElement | null>,
-  fill: boolean
-): number | undefined {
-  const [height, setHeight] = useState<number | undefined>(undefined);
-  const gap = useContext(FillBottomGapContext);
-  useEffect(() => {
-    if (!fill) return;
-    const measure = () => {
-      const el = ref.current;
-      if (!el) return;
-      const top = el.getBoundingClientRect().top + window.scrollY;
-      setHeight(Math.max(FILL_MIN_HEIGHT, window.innerHeight - top - gap));
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [fill, ref, gap]);
-  return fill ? (height ?? FILL_MIN_HEIGHT) : undefined;
 }
 
 /**
