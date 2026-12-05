@@ -1,8 +1,9 @@
 /**
  * TRIPWIRE — what the document tools teach about asks cannot drift from the
  * skill that holds the syntax. The `synap_create_document` and
- * `synap_update_document` descriptions carry ONE line pointing at
- * `system/synap/document-embeds`; that skill must hold the section it points
+ * `synap_update_document` descriptions carry the document rules
+ * (`DOCUMENT_RULES`: an open choice is a `:::synap-ask` block, syntax in
+ * `system/synap/document-embeds`); that skill must hold the section it points
  * to, and its two worked examples must be real, valid question definitions
  * (the same parser the write door runs). The write-time nudge names the pod
  * skill `reports/rich-documents`.
@@ -13,10 +14,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { planAskDefinitions } from "../services/document-patch/materialize-asks.js";
 import { ASK_NUDGE } from "../services/document-patch/ask-nudge.js";
+import { DOCUMENT_RULES } from "../routers/mcp/tools/document-rules.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const LINE =
-  'Needs the person\'s decision? Embed a `:::synap-ask` block, not a prose question (synap_load_skill("system/synap/document-embeds")).';
 
 const manifest = JSON.parse(
   readFileSync(
@@ -31,11 +31,19 @@ const skill = readFileSync(
 
 describe("tripwire: document tools teach asks, pinned to the skill", () => {
   for (const name of ["synap_create_document", "synap_update_document"]) {
-    it(`${name} carries the one-line ask teaching`, () => {
+    it(`${name} carries the ask teaching`, () => {
       const t = manifest.tools.find((x) => x.name === name)!;
-      expect(t.description).toContain(LINE);
+      expect(t.description).toContain(DOCUMENT_RULES);
     });
   }
+  it("the rules teach the ask block and point at the skill", () => {
+    expect(DOCUMENT_RULES).toContain(
+      "An open choice for the person: a `:::synap-ask` block, never a prose question."
+    );
+    expect(DOCUMENT_RULES).toContain(
+      'synap_load_skill("system/synap/document-embeds")'
+    );
+  });
   it("the skill holds the section the line points to", () => {
     expect(skill).toContain("### Asking the person: a `synap-ask` block");
   });
