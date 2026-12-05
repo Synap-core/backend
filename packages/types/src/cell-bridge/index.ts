@@ -175,6 +175,16 @@ export {
   type FrameOpenKind,
   type FrameOpenMessage,
 } from "./frame-links.js";
+export {
+  FRAME_MODULE_GET_TYPE,
+  FRAME_MODULE_MESSAGE_TYPES,
+  FRAME_MODULE_TIMEOUT_MS,
+  FRAME_MODULE_TYPE,
+  parseFrameModuleAnswer,
+  parseFrameModuleRequest,
+  type FrameModuleAnswer,
+  type FrameModuleRequest,
+} from "./frame-modules.js";
 export { frameExternalOrigins } from "./external-origins.js";
 export {
   frameEsmShAt,
