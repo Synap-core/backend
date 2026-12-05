@@ -19,6 +19,7 @@
  */
 
 import { and, db, drizzleSql, focusSessions, inArray } from "@synap/database";
+import { IN_FLIGHT_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { rowsOf } from "../../../../utils/execute-rows.js";
 import type {
   MetricContext,
@@ -30,8 +31,8 @@ import { sessionLabelSql, windowOf, workSessionWhere } from "./population.js";
 
 const WINDOW_DAYS = 30;
 const SAMPLE_MAX = 10;
-/** The statuses of a session still being worked. */
-const OPEN_STATUSES = ["active", "paused"] as const;
+/** The statuses of a session still being worked: active, paused (not stale). */
+const OPEN_STATUSES = IN_FLIGHT_SESSION_STATUSES;
 
 export interface TimeInStageStats {
   exits: number;

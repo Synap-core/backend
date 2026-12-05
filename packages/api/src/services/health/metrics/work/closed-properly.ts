@@ -35,7 +35,7 @@
  * The stamp is computed AFTER the end, on the session as it stands then (an
  *   outcome met later counts as met).
  * Left out of the rate: a session whose run stopped at its token budget or
- *   step limit (`playbook_runs.stop_reason = 'budget'`: nothing broke,
+ *   step limit (its run is a budget stop, `budgetStopWhere`: nothing broke,
  *   `breakdown.budgetStopped`), and a session not stamped yet
  *   (`breakdown.notYetChecked`).
  * Window: 7 days, by the end time (`closed_at`, else `updated_at` for an end
@@ -63,6 +63,7 @@ import {
   loadOpenRequiredWork,
 } from "../../../focus-sessions/close-not-done.js";
 import { closedNotDoneRecordedSql } from "../../../focus-sessions/session-closed-as.js";
+import { budgetStopWhere } from "../../../runs/index.js";
 import type {
   MetricContext,
   MetricDefinition,
@@ -116,7 +117,9 @@ const endedAt = (): SQL =>
 
 /** SQL: its run stopped at its budget (left out of the rate). */
 const budgetStopped = (): SQL =>
-  drizzleSql`exists (select 1 from ${playbookRuns} where ${playbookRuns.sessionId} = ${focusSessions.id} and ${playbookRuns.stopReason} = 'budget')`;
+  drizzleSql`exists (select 1 from ${playbookRuns} where ${playbookRuns.sessionId} = ${focusSessions.id} and ${budgetStopWhere(
+    { status: playbookRuns.status, stopReason: playbookRuns.stopReason }
+  )})`;
 
 /** SQL: the row carries the background stamp. */
 const stamped = (): SQL =>

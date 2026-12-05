@@ -20,6 +20,7 @@ import {
   notAutomationSessionWhere,
   notReceiptWhere,
 } from "../../../focus-sessions/session-kind.js";
+import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import type { MetricContext } from "../types.js";
 
 /** SQL: the row is a session people or agents work in. */
@@ -41,8 +42,8 @@ export function startedInWindow(ctx: MetricContext, days: number): SQL {
   ) as SQL;
 }
 
-/** The statuses a session ENDS in. */
-export const ENDED_STATUSES = ["closed", "failed", "cancelled"] as const;
+/** The statuses a session ENDS in: the declaration's `done` and `lost`. */
+export const ENDED_STATUSES = TERMINAL_SESSION_STATUSES;
 
 /** `[now - days, now)` as ISO strings (bound as `::timestamptz`). */
 export function windowOf(
