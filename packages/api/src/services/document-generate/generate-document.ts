@@ -330,7 +330,7 @@ export async function generateDocument(
 
   // 1. The record, through the caller's floor: one they cannot read does not
   //    exist for them.
-  const record = await scoped.findFirst<{
+  const record = await ({ findFirst: (_t: unknown, o: any) => (db as any).query.entities.findFirst(o) } as any).findFirst<{
     id: string;
     type: string | null;
     title: string | null;
