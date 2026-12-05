@@ -17390,8 +17390,10 @@ export type UndoPromotePropertyToBodyResult = {
 	status: "refused";
 };
 export interface TimeWindowMatch {
-	/** ISO-8601 instant. */
+	/** ISO-8601 instant (an all-day date: its UTC midnight). */
 	at: string;
+	/** An all-day date: its day (YYYY-MM-DD), to place by day, not by `at`. */
+	day?: string;
 	/** The property slug that matched. */
 	field: string;
 	role: TemporalRole;
@@ -17410,11 +17412,29 @@ export interface TimeWindowItem {
 	workspaceId: string | null;
 	status: string | null;
 	statusCategory: string | null;
-	/** Earliest first. */
+	/** The dates inside the window, earliest first. */
 	matched: TimeWindowMatch[];
+	/**
+	 * The record's start → end span, when it covers the whole window (it began
+	 * before and ends after it, so neither date is inside): overlap is
+	 * `start < to AND end >= from`.
+	 */
+	span?: TimeWindowSpan;
 	properties?: Record<string, unknown>;
 	createdAt?: string;
 	updatedAt?: string;
+}
+export interface TimeWindowSpan {
+	start: {
+		at: string;
+		day?: string;
+		field: string;
+	};
+	end: {
+		at: string;
+		day?: string;
+		field: string;
+	};
 }
 export interface TimeWindowResult {
 	from: string;
@@ -44269,6 +44289,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				projectId?: string | undefined;
 				statusCategory?: string[] | undefined;
+				timeZone?: string | undefined;
 				to: unknown;
 				workspaceId?: string | undefined;
 			};

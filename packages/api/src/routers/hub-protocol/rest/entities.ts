@@ -353,10 +353,19 @@ const TimeWindowMatchSchema = z.object({
     .describe(
       "kind = the record's own date; role = a date on one of its role facets."
     ),
+  day: z
+    .string()
+    .optional()
+    .describe("An all-day date: its day (YYYY-MM-DD); place it by day."),
   roleSlug: z.string().optional(),
   facetId: z.string().optional(),
   status: z.string().nullable().optional(),
   statusCategory: z.string().nullable().optional(),
+});
+const TimeWindowSpanEndSchema = z.object({
+  at: z.string(),
+  day: z.string().optional(),
+  field: z.string(),
 });
 const TimeWindowSchema = z
   .object({
@@ -371,6 +380,15 @@ const TimeWindowSchema = z
         status: z.string().nullable(),
         statusCategory: z.string().nullable(),
         matched: z.array(TimeWindowMatchSchema),
+        span: z
+          .object({
+            start: TimeWindowSpanEndSchema,
+            end: TimeWindowSpanEndSchema,
+          })
+          .optional()
+          .describe(
+            "The record's start → end span when it covers the whole window (neither date inside)."
+          ),
         properties: z.record(z.string(), z.unknown()).optional(),
         createdAt: z.string().optional(),
         updatedAt: z.string().optional(),
@@ -862,6 +880,12 @@ export function registerEntitiesRoutes(app: HubHono): void {
           .describe(
             "Comma-separated lifecycle categories (open, active, paused, done, lost)."
           ),
+        timeZone: z
+          .string()
+          .optional()
+          .describe(
+            "IANA zone an all-day date is read in (default UTC): it is in the window when its day, there, overlaps it."
+          ),
         limit: z.string().optional().describe("Matches, 1-1000 (default 200)."),
         detail: z.enum(["lean", "full"]).optional(),
       }),
@@ -932,6 +956,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
               >,
             }
           : {}),
+        ...(query.timeZone ? { timeZone: query.timeZone } : {}),
         ...(limit !== undefined ? { limit } : {}),
         ...(query.detail ? { detail: query.detail } : {}),
       });

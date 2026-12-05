@@ -71,6 +71,13 @@ const M0477 = readFileSync(
   resolve(HERE, "../../../../database/migrations/0477_temporal_role.sql"),
   "utf8"
 );
+const M0479 = readFileSync(
+  resolve(
+    HERE,
+    "../../../../database/migrations/0479_property_index_by_database.sql"
+  ),
+  "utf8"
+);
 
 const testRouter = router({ window: windowProcs.window });
 
@@ -274,6 +281,8 @@ beforeAll(async () => {
   // The migration on a pod that already holds these records: it seeds the
   // roles the names meant (task, event) and backfills the index from them.
   await h.client!.exec(M0477);
+  // The database keeps the index from here on (trigger on entities).
+  await h.client!.exec(M0479);
 }, 120_000);
 
 const window = (input: Record<string, unknown>) =>
@@ -326,6 +335,7 @@ describe("entities.window — every record dated in a window, across kinds", () 
     expect(byId.get(S1)!.matched).toEqual([
       {
         at: "2026-12-14T00:00:00.000Z",
+        day: "2026-12-14",
         field: "sprint-start",
         role: "start",
         via: "kind",
@@ -434,27 +444,157 @@ describe("entities.window — every record dated in a window, across kinds", () 
     }
   });
 
-  it("the kinds half is ONE range scan of the (property_def_id, value_ts) index", async () => {
-    const query = await timeWindowKindSql({
+  it("a rescheduled synced event moves in the window (the calendar sync's own write)", async () => {
+    await import("../../services/event-sync/run-gcal-import.js");
+    const { getSyncKinds } =
+      await import("../../services/event-sync/sync-kind-registry.js");
+    const gcal = getSyncKinds("google").find((k) => k.kind === "event")!;
+    const moved = {
+      profileSlug: "event",
+      title: "t-event",
+      properties: {
+        startDate: "2027-01-05T09:00:00Z",
+        endDate: "2027-01-05T10:00:00Z",
+      },
+    };
+    expect(await gcal.refreshExisting!(E1, moved as never, {} as never)).toBe(
+      true
+    );
+    try {
+      expect(ids(await window({ projectId: P }))).not.toContain(E1);
+      const jan = await window({
+        projectId: P,
+        from: "2027-01-01T00:00:00.000Z",
+        to: "2027-01-10T00:00:00.000Z",
+      });
+      expect(jan.items.find((i) => i.id === E1)?.matched).toEqual([
+        {
+          at: "2027-01-05T09:00:00.000Z",
+          field: "startDate",
+          role: "start",
+          via: "kind",
+        },
+        {
+          at: "2027-01-05T10:00:00.000Z",
+          field: "endDate",
+          role: "end",
+          via: "kind",
+        },
+      ]);
+    } finally {
+      await gcal.refreshExisting!(
+        E1,
+        {
+          ...moved,
+          properties: {
+            startDate: "2026-12-20T09:00:00Z",
+            endDate: "2026-12-20T10:00:00Z",
+          },
+        } as never,
+        {} as never
+      );
+    }
+    expect(ids(await window({ projectId: P }))).toContain(E1);
+  });
+
+  it("an all-day date lands on its own day in the reader's zone", async () => {
+    // T1 is due "2026-12-12" (no time): Dec 12 in New York is
+    // [12-12T05:00Z, 12-13T05:00Z); Dec 11 there ends at 12-12T05:00Z.
+    const dec12 = await window({
+      workspaceId: WS,
+      from: "2026-12-12T05:00:00.000Z",
+      to: "2026-12-13T05:00:00.000Z",
+      timeZone: "America/New_York",
+    });
+    expect(ids(dec12)).toContain(T1);
+    expect(dec12.items.find((i) => i.id === T1)?.matched[0]).toMatchObject({
+      day: "2026-12-12",
+      field: "dueDate",
+    });
+    const dec11 = await window({
+      workspaceId: WS,
+      from: "2026-12-11T05:00:00.000Z",
+      to: "2026-12-12T05:00:00.000Z",
+      timeZone: "America/New_York",
+    });
+    expect(ids(dec11)).not.toContain(T1);
+    await expect(
+      window({ workspaceId: WS, timeZone: "Mars/Olympus" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("a span covering the whole window overlaps it (start < to AND end >= from)", async () => {
+    const E2 = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, version)
+       values ($1,$2,$3,$4,'event','t-quarter',$5::jsonb,1)`,
+      [
+        E2,
+        A,
+        WO,
+        EVENT,
+        JSON.stringify({
+          startDate: "2026-11-01T09:00:00Z",
+          endDate: "2027-02-01T18:00:00Z",
+        }),
+      ]
+    );
+    try {
+      const w = await window({ workspaceId: WO });
+      expect(ids(w)).toEqual([E2, E1]);
+      expect(w.items[0]).toMatchObject({
+        id: E2,
+        matched: [],
+        span: {
+          start: { at: "2026-11-01T09:00:00.000Z", field: "startDate" },
+          end: { at: "2027-02-01T18:00:00.000Z", field: "endDate" },
+        },
+      });
+      // Before the window starts it is not there.
+      const sept = await window({
+        workspaceId: WO,
+        from: "2026-09-01T00:00:00.000Z",
+        to: "2026-10-01T00:00:00.000Z",
+      });
+      expect(ids(sept)).not.toContain(E2);
+    } finally {
+      await q(`delete from entities where id = $1`, [E2]);
+    }
+  });
+
+  it("a key whose grant reads nothing in the space is refused, not given an empty window", async () => {
+    await expect(
+      runWithGrant(
+        grantOfScope({ permissions: ["entity.*.read"], workspaceIds: [WO] }),
+        () => window({ workspaceId: WS })
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("the kinds and spans halves are each ONE range scan of the (property_def_id, value_ts) index", async () => {
+    const { kinds, spans } = await timeWindowKindSql({
       userId: A,
       projectId: P,
       from: new Date(FROM),
       to: new Date(TO),
     });
-    expect(query).not.toBeNull();
+    expect(kinds).not.toBeNull();
+    expect(spans).not.toBeNull();
     const db = h.db as {
       execute: (q: unknown) => Promise<{ rows: Array<Record<string, string>> }>;
     };
     await h.client!.exec(`set enable_seqscan = off`);
     try {
-      const plan = (await db.execute(drizzleSql`EXPLAIN ${query}`)).rows
-        .map((r) => Object.values(r)[0])
-        .join("\n");
-      expect(plan).toMatch(
-        /Index (Only )?Scan using entity_property_index_property_value_ts_idx/
-      );
-      expect(plan).toMatch(/value_ts >=/);
-      expect(plan).not.toMatch(/Seq Scan on entity_property_index/);
+      for (const query of [kinds, spans]) {
+        const plan = (await db.execute(drizzleSql`EXPLAIN ${query}`)).rows
+          .map((r) => Object.values(r)[0])
+          .join("\n");
+        expect(plan).toMatch(
+          /Index (Only )?Scan using entity_property_index_property_value_ts_idx/
+        );
+        expect(plan).toMatch(/value_ts >=/);
+        expect(plan).not.toMatch(/Seq Scan on entity_property_index/);
+      }
     } finally {
       await h.client!.exec(`set enable_seqscan = on`);
     }

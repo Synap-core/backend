@@ -99,10 +99,6 @@ describe("EntityRepository — the title is one value", () => {
       profileKind: "kind",
       applicableKinds: [],
     } as any);
-    vi.spyOn(
-      PropertyIndexService.prototype,
-      "indexEntityProperties"
-    ).mockResolvedValue(undefined as any);
     vi.spyOn(PropertyIndexService.prototype, "reindexEntity").mockResolvedValue(
       undefined as any
     );
