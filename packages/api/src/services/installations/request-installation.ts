@@ -584,7 +584,7 @@ function shownValue(
 ): string {
   const labelOf = (v: unknown) => {
     const opt = field.options?.find((o) => o.value === v);
-    return opt?.label ? `${opt.label} (${String(v)})` : String(v);
+    return String(v);
   };
   if (Array.isArray(value))
     return value
@@ -615,7 +615,7 @@ function folderAccess(
     const e = entry as { path?: unknown; access?: unknown };
     if (typeof e.path !== "string" || !settingRefs(e.path).includes(key))
       continue;
-    if (e.access === "rw") return "rw";
+    if (e.access === "rw") return null;
     access = "r";
   }
   return access;
