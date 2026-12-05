@@ -37,11 +37,11 @@ import { detachReceipt } from "../../../../_lib/object/surfaces-row-actions";
 import { openT } from "../../../../open/copy";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { FilterChip } from "../../../components/filter-chip";
-import { ListCard, ListToolbar } from "../../../components/list-page";
+import { ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill, type StatusKind } from "../../../components/status-pill";
-import { DisplayToolbarEnd } from "../display-toolbar";
+import { DisplayFilters } from "../display-shell";
 import { useDisplayLayout } from "../use-display-layout";
 import { attachedT } from "./copy";
 import {
@@ -130,34 +130,30 @@ export function AttachedSurfacesTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <ListToolbar
-        filters={
-          <>
-            <FilterChip<Slot>
-              label={t("filter.slot")}
-              value={slot}
-              onChange={setSlot}
-              showCount={false}
-              options={[
-                { id: "detail", label: t("slot.detail") },
-                { id: "card", label: t("slot.card") },
-              ]}
-            />
-            <FilterChip<string>
-              label={t("filter.space")}
-              value={space}
-              onChange={setSpace}
-              showCount={false}
-              options={(spaces.data ?? []).map((w) => ({
-                id: w.id,
-                label: w.name,
-              }))}
-            />
-          </>
-        }
-        tabs={<DisplayToolbarEnd />}
-      />
+      <DisplayFilters>
+        <FilterChip<Slot>
+          label={t("filter.slot")}
+          value={slot}
+          onChange={setSlot}
+          showCount={false}
+          options={[
+            { id: "detail", label: t("slot.detail") },
+            { id: "card", label: t("slot.card") },
+          ]}
+        />
+        <FilterChip<string>
+          label={t("filter.space")}
+          value={space}
+          onChange={setSpace}
+          showCount={false}
+          options={(spaces.data ?? []).map((w) => ({
+            id: w.id,
+            label: w.name,
+          }))}
+        />
+      </DisplayFilters>
       <ListCard
+        variant="flat"
         title={t("list.title")}
         hint={t("explain")}
         loading={list.isLoading}

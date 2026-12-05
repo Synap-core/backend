@@ -25,6 +25,7 @@ import {
   displayTabLanding,
   hasParts,
   legacyDisplayRedirect,
+  placeSearch,
   type DisplayPlaceKey,
 } from "./display-tabs";
 
@@ -131,6 +132,25 @@ describe("the Display tab and place list", () => {
     expect(activeDisplayTab("/displayed/views")).toBeNull();
     // An old address is not a tab: it only redirects.
     expect(activeDisplayTab("/display/renderers")).toBeNull();
+  });
+
+  it("searches the places that have a list to search, with their own words", () => {
+    const searched = DISPLAY_PLACES.filter((p) => placeSearch(p.key));
+    expect(searched.map((p) => p.key)).toEqual([
+      "views",
+      "pages",
+      "kinds",
+      "cells",
+    ]);
+    for (const place of searched) {
+      const key = placeSearch(place.key)!;
+      expect(en[key], place.key).toBeTruthy();
+      expect(fr[key], place.key).toBeTruthy();
+    }
+    // Single objects is paged by cursor with no search door; Renderers is
+    // a status, not a list.
+    expect(placeSearch("surfaces")).toBeNull();
+    expect(placeSearch("renderers")).toBeNull();
   });
 
   it("labels each tab and each part in English and French", () => {

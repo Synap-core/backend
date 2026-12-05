@@ -36,14 +36,13 @@ import { navHref } from "../../../../../lib/console-nav";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { FilterChip } from "../../../components/filter-chip";
-import { ListCard, ListToolbar } from "../../../components/list-page";
+import { ListCard } from "../../../components/list-page";
 import { FormModal } from "../../../components/form-modal";
-import { ListSearch } from "../../../components/list-search-box";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill, type StatusKind } from "../../../components/status-pill";
 import { objectPage } from "../../../../_lib/object/content/markdown-model";
-import { DisplayToolbarEnd } from "../display-toolbar";
+import { DisplayFilters, useDisplaySearch } from "../display-shell";
 import { useDisplayLayout } from "../use-display-layout";
 import { SegmentedChoice } from "../../../components/segmented-choice";
 import { kindLooksT } from "./copy";
@@ -75,7 +74,7 @@ type RowState =
 export function KindLooksTab() {
   const t = kindLooksT();
   const utils = trpc.useUtils();
-  const [search, setSearch] = useState("");
+  const search = useDisplaySearch();
   const [chosenBy, setChosenBy] = useState<ChosenBy | null>(null);
   const [space, setSpace] = useState<string>(ALL_SPACES);
   const [expanded, setExpanded] = useState(false);
@@ -239,48 +238,36 @@ export function KindLooksTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <ListToolbar
-        search={
-          <ListSearch
-            value={search}
-            onChange={setSearch}
-            label={t("search.placeholder")}
-            className=""
-          />
-        }
-        filters={
-          <>
-            <FilterChip<ChosenBy>
-              label={t("filter.chosenBy")}
-              value={chosenBy}
-              onChange={setChosenBy}
-              options={CHOSEN_BY_ORDER.map((c) => ({
-                id: c,
-                label: chosenLabel(c),
-                count: rows.filter((r) => r.chosenBy === c).length,
-              }))}
-            />
-            <FilterChip<string>
-              label={t("filter.space")}
-              value={space}
-              defaultValue={ALL_SPACES}
-              clearable={false}
-              allLabel={null}
-              showCount={false}
-              onChange={(next) => setSpace(next ?? ALL_SPACES)}
-              options={[
-                { id: ALL_SPACES, label: t("filter.space.all") },
-                ...(mySpaces.data ?? []).map((w) => ({
-                  id: w.id,
-                  label: w.name,
-                })),
-              ]}
-            />
-          </>
-        }
-        tabs={<DisplayToolbarEnd />}
-      />
+      <DisplayFilters>
+        <FilterChip<ChosenBy>
+          label={t("filter.chosenBy")}
+          value={chosenBy}
+          onChange={setChosenBy}
+          options={CHOSEN_BY_ORDER.map((c) => ({
+            id: c,
+            label: chosenLabel(c),
+            count: rows.filter((r) => r.chosenBy === c).length,
+          }))}
+        />
+        <FilterChip<string>
+          label={t("filter.space")}
+          value={space}
+          defaultValue={ALL_SPACES}
+          clearable={false}
+          allLabel={null}
+          showCount={false}
+          onChange={(next) => setSpace(next ?? ALL_SPACES)}
+          options={[
+            { id: ALL_SPACES, label: t("filter.space.all") },
+            ...(mySpaces.data ?? []).map((w) => ({
+              id: w.id,
+              label: w.name,
+            })),
+          ]}
+        />
+      </DisplayFilters>
       <ListCard
+        variant="flat"
         title={t("list.title")}
         hint={t("explain")}
         count={profiles.isSuccess ? filtered.length : null}

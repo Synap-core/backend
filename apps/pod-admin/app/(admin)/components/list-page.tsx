@@ -58,6 +58,7 @@ export function ListCard({
   pagination,
   above,
   footer,
+  variant,
   children,
 }: {
   title: string;
@@ -77,6 +78,11 @@ export function ListCard({
   above?: ReactNode;
   /** Below the rows: a partial-read note, a secondary error. */
   footer?: ReactNode;
+  /**
+   * `flat`: the same title, states and pager with no card around them, for
+   * a list whose items are already cards or framed rows (Display).
+   */
+  variant?: "card" | "flat";
   /** The rows, drawn only when there are some. */
   children: ReactNode;
 }) {
@@ -119,6 +125,7 @@ export function ListCard({
 
   return (
     <SectionCard
+      variant={variant}
       title={title}
       hint={hint}
       count={count}
