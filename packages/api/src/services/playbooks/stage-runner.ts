@@ -843,6 +843,20 @@ async function enterStageUnsafe(p: {
     });
   }
 
+  // A tool the pod could not ask for (it needs settings nobody gave, its
+  // definition is broken, the computer cannot take it): said in the room
+  // with the refusal's own words (what to fill), never only on the row.
+  const unasked = Object.entries(report).filter(
+    ([, e]) => e.state === "missing" && e.refused
+  );
+  if (unasked.length > 0) {
+    await roomLine(
+      session,
+      `Step ${stageName} needs ${unasked.map(([k]) => k).join(", ")}, which the pod could not ask you for. ${unasked.map(([, e]) => e.refused).join(" ")}`,
+      `stage-runner:${stageRunId}:unasked`
+    );
+  }
+
   if (waitsOnTools) {
     await roomLine(
       session,

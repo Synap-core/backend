@@ -209,6 +209,7 @@ export const entitiesRouter = router({
         from: input.from,
         to: input.to,
         statusCategory: input.statusCategory,
+        timeZone: input.timeZone,
         limit: input.limit,
         detail: input.detail,
       });

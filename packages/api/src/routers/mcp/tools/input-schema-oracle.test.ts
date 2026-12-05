@@ -100,6 +100,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_run_capability.properties.parameters.additionalProperties":
     VACUOUS_OPEN,
   "synap_run_capability.properties.parameters.propertyNames": VACUOUS_KEYS,
+  "synap_request_installation.properties.settings":
+    "tool install settings (decision 8023c577): an install or update carries the tool's settings",
   "synap_diagnose.properties.type.enum":
     "pod health W1 (plan 8e355eba): diagnose types work and reactions",
   "synap_revise_proposal.properties.patch.description": TEXT_EDITS,

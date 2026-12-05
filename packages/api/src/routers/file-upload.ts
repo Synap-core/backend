@@ -14,6 +14,8 @@ import { Hono } from "hono";
 import { randomUUID } from "crypto";
 import { createLogger } from "@synap-core/core";
 import { storage } from "@synap/storage";
+// The subpath, not the barrel: tests replace the barrel with a mock storage.
+import { signedGetWindow } from "@synap/storage/signed-get";
 import {
   db,
   eq,
@@ -861,14 +863,18 @@ fileUploadApp.get("/documents/:documentId/url", async (c) => {
     }
 
     const expiresInSeconds = FILE_URL_DEFAULT_TTL_SECONDS;
+    // Read BEFORE signing: the signer floors to a window (`signedGetWindow`),
+    // so the URL's real expiry is never earlier than the one said here.
+    const signedAt = new Date();
     const url = await storage.getSignedUrl(
       document.storageKey,
       expiresInSeconds,
       { contentType: document.mimeType }
     );
-    const expiresAt = new Date(
-      Date.now() + expiresInSeconds * 1000
-    ).toISOString();
+    const expiresAt = signedGetWindow(
+      expiresInSeconds,
+      signedAt
+    ).expiresAt.toISOString();
 
     // `mimeType`: a stored media ref may carry no mime (an entityRef, an
     // upload), and drawability is decided on the SERVED type, so the door
@@ -996,12 +1002,16 @@ export async function signFileEntityUrl(
 
   const expiresInSeconds =
     opts.expiresInSeconds ?? FILE_URL_DEFAULT_TTL_SECONDS;
+  // Read BEFORE signing: the signer floors to a window (`signedGetWindow`),
+  // so the URL's real expiry is never earlier than the one said here.
+  const signedAt = new Date();
   const url = await storage.getSignedUrl(entity.storageKey, expiresInSeconds, {
     contentType: entity.mimeType,
   });
-  const expiresAt = new Date(
-    Date.now() + expiresInSeconds * 1000
-  ).toISOString();
+  const expiresAt = signedGetWindow(
+    expiresInSeconds,
+    signedAt
+  ).expiresAt.toISOString();
   return {
     ok: true,
     body: { url, expiresAt, mimeType: entity.mimeType },

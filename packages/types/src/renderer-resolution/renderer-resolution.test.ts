@@ -11,6 +11,8 @@ import {
   pickEffectiveRenderer,
   readAttachedLooks,
   readBoundViewCellKey,
+  viewBindingRender,
+  viewConfigWithCellBinding,
   rendererResolutionCaseArgs,
   resolveEntityRendererOverride,
   resolveObjectRenderer,
@@ -344,5 +346,22 @@ describe("the object's own look (attached surfaces, decision D2)", () => {
       },
     });
     expect(looks).toEqual({ "entity-detail": null, "entity-card": null });
+  });
+});
+
+describe("a view's binding: where it is kept, read as both hosts write it", () => {
+  const KEY = "cell:mine:sprint-board";
+  it("the flat field the desktop writes wins; else the nested one", () => {
+    const flat = { rendererRef: { kind: "cell", cellKey: KEY } };
+    expect(viewBindingRender(flat)).toBe(flat);
+    const nested = { render: { rendererRef: { kind: "cell", cellKey: "x" } } };
+    expect(viewBindingRender(nested)).toBe(nested.render);
+    expect(viewBindingRender(undefined)).toBeUndefined();
+    expect(viewBindingRender(["not", "a", "config"])).toBeUndefined();
+  });
+  it("a written cell binding is read back as that cell, the rest kept", () => {
+    const written = viewConfigWithCellBinding({ groupBy: "stage" }, KEY);
+    expect(written.groupBy).toBe("stage");
+    expect(readBoundViewCellKey(viewBindingRender(written))).toBe(KEY);
   });
 });

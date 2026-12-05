@@ -183,6 +183,7 @@ export const installationHandlers = {
         capabilityKey,
         action,
         version,
+        ...(ctx.args.settings ? { settings: ctx.args.settings } : {}),
         ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
         ...(readReasoning(ctx.args)
           ? { reasoning: readReasoning(ctx.args) }

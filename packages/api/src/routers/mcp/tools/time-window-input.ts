@@ -22,6 +22,12 @@ export const TimeWindowSchema = z
     from: z.string(),
     to: z.string(),
     statusCategory: z.array(z.enum(TIME_WINDOW_STATUS_CATEGORIES)).optional(),
+    /**
+     * IANA zone an all-day date is read in; default UTC. Accepted, not
+     * advertised in the one-line wire description (its token budget);
+     * documented on the Hub door (`GET /entities/window`).
+     */
+    timeZone: z.string().optional(),
   })
   .strict();
 
@@ -38,6 +44,6 @@ export function parseTimeWindow(
   if (parsed.success) return { ok: true, window: parsed.data };
   return {
     ok: false,
-    error: `window must be {from, to, statusCategory?}: ${z.prettifyError(parsed.error)}`,
+    error: `window must be {from, to, statusCategory?, timeZone?}: ${z.prettifyError(parsed.error)}`,
   };
 }

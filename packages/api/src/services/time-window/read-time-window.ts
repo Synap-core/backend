@@ -78,6 +78,12 @@ export interface TimeWindowInput {
   from: Date;
   /** Exclusive: consecutive windows tile. */
   to: Date;
+  /**
+   * The IANA zone an all-day date is read in (a date with no time part names
+   * a day, not an instant): "2026-12-12" is in the window when that day, in
+   * this zone, overlaps it. Default UTC.
+   */
+  timeZone?: string;
   /** Only records (or, for a role's date, facets) in these categories. */
   statusCategories?: readonly LifecycleCategory[];
   limit?: number;
@@ -86,8 +92,10 @@ export interface TimeWindowInput {
 }
 
 export interface TimeWindowMatch {
-  /** ISO-8601 instant. */
+  /** ISO-8601 instant (an all-day date: its UTC midnight). */
   at: string;
+  /** An all-day date: its day (YYYY-MM-DD), to place by day, not by `at`. */
+  day?: string;
   /** The property slug that matched. */
   field: string;
   role: TemporalRole;
@@ -107,11 +115,22 @@ export interface TimeWindowItem {
   workspaceId: string | null;
   status: string | null;
   statusCategory: string | null;
-  /** Earliest first. */
+  /** The dates inside the window, earliest first. */
   matched: TimeWindowMatch[];
+  /**
+   * The record's start → end span, when it covers the whole window (it began
+   * before and ends after it, so neither date is inside): overlap is
+   * `start < to AND end >= from`.
+   */
+  span?: TimeWindowSpan;
   properties?: Record<string, unknown>;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface TimeWindowSpan {
+  start: { at: string; day?: string; field: string };
+  end: { at: string; day?: string; field: string };
 }
 
 export interface TimeWindowResult {
@@ -124,6 +143,16 @@ export interface TimeWindowResult {
   temporalFields: number;
 }
 
+function isTimeZone(zone: string): boolean {
+  if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*$/.test(zone)) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A caller mistake the door answers as 400, never an empty window. */
 export class TimeWindowInputError extends Error {
   readonly code = "TIME_WINDOW_INVALID" as const;
@@ -134,7 +163,13 @@ export function assertTimeWindow(input: {
   to: Date;
   workspaceId?: string;
   projectId?: string;
+  timeZone?: string;
 }): void {
+  if (input.timeZone !== undefined && !isTimeZone(input.timeZone)) {
+    throw new TimeWindowInputError(
+      `"${input.timeZone}" is not an IANA time zone (e.g. Europe/Paris, America/New_York).`
+    );
+  }
   if (!input.workspaceId && !input.projectId) {
     throw new TimeWindowInputError(
       "Name a scope: workspaceId (a space), projectId (a project), or both."
@@ -283,19 +318,69 @@ function entityScopeWhere(
   return and(...parts) as SQL;
 }
 
-/**
- * The kinds half: ONE range scan of `entity_property_index` on
- * `(property_def_id, value_ts)` (its plan test: `timeWindowKindSql`).
- */
-function timeWindowKindQuery(args: {
-  links: readonly TemporalLink[];
-  scope: SQL;
+/** The window's bounds and the zone an all-day date is read in. */
+interface WindowBounds {
   from: Date;
   to: Date;
-  statusCategories?: readonly string[];
-  limit: number;
-  full: boolean;
-}): SQL {
+  timeZone: string;
+}
+
+const ts = (d: Date) => sql`${d.toISOString()}::timestamptz`;
+
+/**
+ * Is one dated value in the window? An instant: `from <= at < to`. An
+ * all-day value (`day`, a date with no time part): its whole day, read in
+ * the window's zone, overlaps `[from, to)` — so it lands on its own day for a
+ * person west of UTC too, never on the day before.
+ */
+function inWindow(at: SQL, day: SQL, w: WindowBounds): SQL {
+  return sql`(CASE WHEN ${day} IS NULL
+      THEN ${at} >= ${ts(w.from)} AND ${at} < ${ts(w.to)}
+      ELSE (${day}::timestamp AT TIME ZONE ${w.timeZone}) < ${ts(w.to)}
+       AND ((${day} + 1)::timestamp AT TIME ZONE ${w.timeZone}) > ${ts(w.from)}
+    END)`;
+}
+
+/** The value begins before the window ends (an instant, or its day's start). */
+function beginsBefore(at: SQL, day: SQL, w: WindowBounds): SQL {
+  return sql`(CASE WHEN ${day} IS NULL THEN ${at} < ${ts(w.to)}
+      ELSE (${day}::timestamp AT TIME ZONE ${w.timeZone}) < ${ts(w.to)} END)`;
+}
+
+/** The value ends at or after the window starts (an instant, or its day's end). */
+function endsAfter(at: SQL, day: SQL, w: WindowBounds): SQL {
+  return sql`(CASE WHEN ${day} IS NULL THEN ${at} >= ${ts(w.from)}
+      ELSE ((${day} + 1)::timestamp AT TIME ZONE ${w.timeZone}) > ${ts(w.from)} END)`;
+}
+
+const statusIn = (column: SQL, categories?: readonly string[]): SQL =>
+  categories && categories.length > 0
+    ? sql`AND ${column} IN (${sql.join(
+        categories.map((c) => sql`${c}`),
+        sql`, `
+      )})`
+    : sql``;
+
+const fullColumns = (full: boolean): SQL =>
+  full
+    ? sql`, entities.properties, entities.created_at, entities.updated_at`
+    : sql``;
+
+/**
+ * The kinds half: ONE range scan of `entity_property_index` on
+ * `(property_def_id, value_ts)` (its plan test: `timeWindowKindSql`). The
+ * scan is a day wider on each side, so an all-day value (stored at its UTC
+ * midnight) read in any zone is seen; `inWindow` then decides exactly.
+ */
+function timeWindowKindQuery(
+  args: WindowBounds & {
+    links: readonly TemporalLink[];
+    scope: SQL;
+    statusCategories?: readonly string[];
+    limit: number;
+    full: boolean;
+  }
+): SQL {
   const defIds = [...new Set(args.links.map((l) => l.defId))];
   const pairs = sql.join(
     args.links.map(
@@ -304,47 +389,99 @@ function timeWindowKindQuery(args: {
     ),
     sql`, `
   );
-  const status =
-    args.statusCategories && args.statusCategories.length > 0
-      ? sql`AND entities.status_category IN (${sql.join(
-          args.statusCategories.map((c) => sql`${c}`),
-          sql`, `
-        )})`
-      : sql``;
-  const full = args.full
-    ? sql`, entities.properties, entities.created_at, entities.updated_at`
-    : sql``;
   return sql`
     SELECT entities.id, entities.title, entities.type AS kind,
            entities.workspace_id, entities.status, entities.status_category,
            entities.profile_id, entity_property_index.property_def_id AS def_id,
-           entity_property_index.value_ts AS matched_at ${full}
+           entity_property_index.value_ts AS matched_at,
+           entity_property_index.value_day::text AS matched_day ${fullColumns(args.full)}
       FROM entity_property_index
       JOIN entities ON entities.id = entity_property_index.entity_id
      WHERE entity_property_index.property_def_id IN (${uuidList(defIds)})
-       AND entity_property_index.value_ts >= ${args.from.toISOString()}::timestamptz
-       AND entity_property_index.value_ts < ${args.to.toISOString()}::timestamptz
+       AND entity_property_index.value_ts >= ${ts(args.from)} - interval '1 day'
+       AND entity_property_index.value_ts < ${ts(args.to)} + interval '1 day'
+       AND ${inWindow(sql`entity_property_index.value_ts`, sql`entity_property_index.value_day`, args)}
        AND EXISTS (
          SELECT 1 FROM (VALUES ${pairs}) AS t(profile_id, def_id, ws)
           WHERE t.profile_id = entities.profile_id
             AND t.def_id = entity_property_index.property_def_id
             AND (t.ws IS NULL OR t.ws = entities.workspace_id))
        AND ${args.scope}
-       ${status}
+       ${statusIn(sql`entities.status_category`, args.statusCategories)}
      ORDER BY entity_property_index.value_ts, entities.id
      LIMIT ${args.limit + 1}`;
 }
 
-function roleQuery(args: {
-  links: readonly TemporalLink[];
-  scope: SQL;
-  facetScope: SQL[];
-  from: Date;
-  to: Date;
-  statusCategories?: readonly string[];
-  limit: number;
-  full: boolean;
-}): SQL {
+/** The longest start → end span the window looks back for: a year. */
+export const TIME_WINDOW_MAX_SPAN_DAYS = 366;
+
+interface SpanPair {
+  profileId: string;
+  start: TemporalLink;
+  end: TemporalLink;
+}
+
+/**
+ * The SPANS half: a record whose kind has a `start` and an `end` date and
+ * whose span covers the whole window (it began before and ends after, so
+ * neither date is in it — the kinds half finds every other overlapping one).
+ * Overlap is `start < to AND end >= from`. One range scan on the start dates,
+ * bounded by the longest span looked back for (`TIME_WINDOW_MAX_SPAN_DAYS`).
+ */
+function timeWindowSpanQuery(
+  args: WindowBounds & {
+    pairs: readonly SpanPair[];
+    scope: SQL;
+    statusCategories?: readonly string[];
+    limit: number;
+    full: boolean;
+  }
+): SQL {
+  const values = sql.join(
+    args.pairs.map(
+      (p) =>
+        sql`(${p.profileId}::uuid, ${p.start.defId}::uuid, ${p.end.defId}::uuid, ${p.start.defWorkspaceId}::uuid)`
+    ),
+    sql`, `
+  );
+  const s = { at: sql`s.value_ts`, day: sql`s.value_day` };
+  const e = { at: sql`e.value_ts`, day: sql`e.value_day` };
+  return sql`
+    SELECT entities.id, entities.title, entities.type AS kind,
+           entities.workspace_id, entities.status, entities.status_category,
+           entities.profile_id, s.value_ts AS start_at,
+           s.value_day::text AS start_day, e.value_ts AS end_at,
+           e.value_day::text AS end_day ${fullColumns(args.full)}
+      FROM entity_property_index s
+      JOIN entities ON entities.id = s.entity_id
+      JOIN (VALUES ${values}) AS t(profile_id, start_def, end_def, ws)
+        ON t.profile_id = entities.profile_id AND t.start_def = s.property_def_id
+      JOIN entity_property_index e
+        ON e.entity_id = s.entity_id AND e.property_def_id = t.end_def
+     WHERE s.property_def_id IN (${uuidList([...new Set(args.pairs.map((p) => p.start.defId))])})
+       AND s.value_ts >= ${ts(args.from)} - ${sql.raw(`interval '${TIME_WINDOW_MAX_SPAN_DAYS + 1} days'`)}
+       AND s.value_ts < ${ts(args.to)} + interval '1 day'
+       AND (t.ws IS NULL OR t.ws = entities.workspace_id)
+       AND ${beginsBefore(s.at, s.day, args)}
+       AND ${endsAfter(e.at, e.day, args)}
+       AND NOT ${inWindow(s.at, s.day, args)}
+       AND NOT ${inWindow(e.at, e.day, args)}
+       AND ${args.scope}
+       ${statusIn(sql`entities.status_category`, args.statusCategories)}
+     ORDER BY s.value_ts, entities.id
+     LIMIT ${args.limit + 1}`;
+}
+
+function roleQuery(
+  args: WindowBounds & {
+    links: readonly TemporalLink[];
+    scope: SQL;
+    facetScope: SQL[];
+    statusCategories?: readonly string[];
+    limit: number;
+    full: boolean;
+  }
+): SQL {
   const pairs = sql.join(
     args.links.map(
       (l) =>
@@ -352,17 +489,9 @@ function roleQuery(args: {
     ),
     sql`, `
   );
+  // The one parser rule of the index (migration 0479), on the facet's value.
   const at = sql`synap_try_timestamptz(entity_facets.properties ->> t.slug)`;
-  const status =
-    args.statusCategories && args.statusCategories.length > 0
-      ? sql`AND entity_facets.status_category IN (${sql.join(
-          args.statusCategories.map((c) => sql`${c}`),
-          sql`, `
-        )})`
-      : sql``;
-  const full = args.full
-    ? sql`, entities.properties, entities.created_at, entities.updated_at`
-    : sql``;
+  const day = sql`synap_try_day(entity_facets.properties ->> t.slug)`;
   const facetScope =
     args.facetScope.length > 0 ? sql`AND ${and(...args.facetScope)}` : sql``;
   return sql`
@@ -371,7 +500,7 @@ function roleQuery(args: {
            entities.status_category AS entity_status_category,
            entity_facets.id AS facet_id, entity_facets.status,
            entity_facets.status_category, t.slug, t.role, t.role_slug,
-           ${at} AS matched_at ${full}
+           ${at} AS matched_at, ${day}::text AS matched_day ${fullColumns(args.full)}
       FROM entity_facets
       JOIN (VALUES ${pairs}) AS t(profile_id, slug, role, role_slug)
         ON t.profile_id = entity_facets.profile_id
@@ -380,27 +509,54 @@ function roleQuery(args: {
        AND entity_facets.profile_id IN (${uuidList([
          ...new Set(args.links.map((l) => l.profileId)),
        ])})
-       AND ${at} >= ${args.from.toISOString()}::timestamptz
-       AND ${at} < ${args.to.toISOString()}::timestamptz
+       AND ${at} IS NOT NULL
+       AND ${inWindow(at, day, args)}
        ${facetScope}
        AND ${args.scope}
-       ${status}
+       ${statusIn(sql`entity_facets.status_category`, args.statusCategories)}
      ORDER BY matched_at, entities.id
      LIMIT ${args.limit + 1}`;
 }
 
 const iso = (v: unknown): string =>
   (v instanceof Date ? v : new Date(String(v))).toISOString();
+const dayOf = (v: unknown): string | null =>
+  v === null || v === undefined ? null : String(v).slice(0, 10);
+
+/** A date on a match: the instant, and the day when it is an all-day one. */
+function dated(atRaw: unknown, dayRaw: unknown): { at: string; day?: string } {
+  const day = dayOf(dayRaw);
+  return { at: iso(atRaw), ...(day ? { day } : {}) };
+}
 
 interface PreparedWindow {
   links: TemporalLink[];
   kindQuery: SQL | null;
+  spanQuery: SQL | null;
   roleQuery: SQL | null;
+  pairs: SpanPair[];
   limit: number;
   full: boolean;
 }
 
-/** The declarations, the floor, and the two queries — no rows read yet. */
+/** A start and an end on the same kind (after inheritance): a span. */
+function spanPairsOf(kindLinks: readonly TemporalLink[]): SpanPair[] {
+  const byProfile = new Map<
+    string,
+    { start?: TemporalLink; end?: TemporalLink }
+  >();
+  for (const l of kindLinks) {
+    if (l.role !== "start" && l.role !== "end") continue;
+    const slot = byProfile.get(l.profileId) ?? {};
+    slot[l.role] = l;
+    byProfile.set(l.profileId, slot);
+  }
+  return [...byProfile.entries()].flatMap(([profileId, p]) =>
+    p.start && p.end ? [{ profileId, start: p.start, end: p.end }] : []
+  );
+}
+
+/** The declarations, the floor, and the queries — no rows read yet. */
 async function prepareTimeWindow(
   db: Awaited<ReturnType<typeof getDb>>,
   input: TimeWindowInput
@@ -413,15 +569,24 @@ async function prepareTimeWindow(
   const full = input.detail === "full";
   const { links, podScopeKindIds } = await loadTemporalLinks(db);
   if (links.length === 0) {
-    return { links, kindQuery: null, roleQuery: null, limit, full };
+    return {
+      links,
+      kindQuery: null,
+      spanQuery: null,
+      roleQuery: null,
+      pairs: [],
+      limit,
+      full,
+    };
   }
   const kindLinks = links.filter((l) => l.profileKind === "kind");
   const roleLinks = links.filter((l) => l.profileKind === "role");
-  const scope = entityScopeWhere(input, podScopeKindIds);
+  const pairs = spanPairsOf(kindLinks);
   const common = {
-    scope,
+    scope: entityScopeWhere(input, podScopeKindIds),
     from: input.from,
     to: input.to,
+    timeZone: input.timeZone ?? "UTC",
     statusCategories: input.statusCategories,
     limit,
     full,
@@ -431,6 +596,7 @@ async function prepareTimeWindow(
     kindQuery: kindLinks.length
       ? timeWindowKindQuery({ ...common, links: kindLinks })
       : null,
+    spanQuery: pairs.length ? timeWindowSpanQuery({ ...common, pairs }) : null,
     roleQuery: roleLinks.length
       ? roleQuery({
           ...common,
@@ -443,75 +609,87 @@ async function prepareTimeWindow(
           ),
         })
       : null,
+    pairs,
     limit,
     full,
   };
 }
 
 /**
- * The kinds-half query exactly as `readTimeWindow` runs it (null when no kind
- * declares a date) — for its plan test.
+ * The kinds-half and spans-half queries exactly as `readTimeWindow` runs them
+ * (null when no kind declares a date) — for their plan test.
  */
 export async function timeWindowKindSql(
   input: TimeWindowInput
-): Promise<SQL | null> {
-  return (await prepareTimeWindow(await getDb(), input)).kindQuery;
+): Promise<{ kinds: SQL | null; spans: SQL | null }> {
+  const p = await prepareTimeWindow(await getDb(), input);
+  return { kinds: p.kindQuery, spans: p.spanQuery };
 }
 
 export async function readTimeWindow(
   input: TimeWindowInput
 ): Promise<TimeWindowResult> {
   const db = await getDb();
-  const {
-    links,
-    kindQuery,
-    roleQuery: facetQuery,
-    limit,
-    full,
-  } = await prepareTimeWindow(db, input);
+  const prepared = await prepareTimeWindow(db, input);
+  const { links, limit, full } = prepared;
   const window = { from: input.from.toISOString(), to: input.to.toISOString() };
   if (links.length === 0) {
     return { ...window, items: [], truncated: false, temporalFields: 0 };
   }
-  const kindLinks = links.filter((l) => l.profileKind === "kind");
-  const [kindRows, roleRows] = await Promise.all([
-    kindQuery
-      ? db.execute(kindQuery).then(rowsOf)
-      : Promise.resolve([] as Row[]),
-    facetQuery
-      ? db.execute(facetQuery).then(rowsOf)
-      : Promise.resolve([] as Row[]),
+  const run = (q: SQL | null) =>
+    q ? db.execute(q).then(rowsOf) : Promise.resolve([] as Row[]);
+  const [kindRows, spanRows, roleRows] = await Promise.all([
+    run(prepared.kindQuery),
+    run(prepared.spanQuery),
+    run(prepared.roleQuery),
   ]);
 
+  const kindLinks = links.filter((l) => l.profileKind === "kind");
   const linkOf = new Map(
     kindLinks.map((l) => [`${l.profileId}:${l.defId}`, l])
   );
-  type Hit = { at: string; entity: Row; match: TimeWindowMatch };
+  const pairOf = new Map(prepared.pairs.map((p) => [p.profileId, p]));
+  type Hit = {
+    sortAt: string;
+    entity: Row;
+    match?: TimeWindowMatch;
+    span?: TimeWindowSpan;
+  };
   const hits: Hit[] = [];
   for (const r of kindRows) {
     const link = linkOf.get(`${r.profile_id}:${r.def_id}`);
     if (!link) continue;
+    const when = dated(r.matched_at, r.matched_day);
     hits.push({
-      at: iso(r.matched_at),
+      sortAt: when.at,
       entity: r,
-      match: {
-        at: iso(r.matched_at),
-        field: link.slug,
-        role: link.role,
-        via: "kind",
+      match: { ...when, field: link.slug, role: link.role, via: "kind" },
+    });
+  }
+  for (const r of spanRows) {
+    const pair = pairOf.get(String(r.profile_id));
+    if (!pair) continue;
+    hits.push({
+      // An ongoing span sorts at the window's start.
+      sortAt: window.from,
+      entity: r,
+      span: {
+        start: { ...dated(r.start_at, r.start_day), field: pair.start.slug },
+        end: { ...dated(r.end_at, r.end_day), field: pair.end.slug },
       },
     });
   }
   for (const r of roleRows) {
+    const when = dated(r.matched_at, r.matched_day);
     hits.push({
-      at: iso(r.matched_at),
+      sortAt: when.at,
       entity: {
         ...r,
         status: r.entity_status,
         status_category: r.entity_status_category,
       },
       match: {
-        at: iso(r.matched_at),
+        ...when,
         field: String(r.slug),
         role: String(r.role) as TemporalRole,
         via: "role",
@@ -523,14 +701,17 @@ export async function readTimeWindow(
     });
   }
   hits.sort((a, b) =>
-    a.at < b.at
+    a.sortAt < b.sortAt
       ? -1
-      : a.at > b.at
+      : a.sortAt > b.sortAt
         ? 1
         : String(a.entity.id).localeCompare(String(b.entity.id))
   );
   const truncated =
-    hits.length > limit || kindRows.length > limit || roleRows.length > limit;
+    hits.length > limit ||
+    kindRows.length > limit ||
+    spanRows.length > limit ||
+    roleRows.length > limit;
   const kept = hits.slice(0, limit);
 
   const byId = new Map<string, TimeWindowItem>();
@@ -557,7 +738,8 @@ export async function readTimeWindow(
       };
       byId.set(id, item);
     }
-    item.matched.push(h.match);
+    if (h.match) item.matched.push(h.match);
+    if (h.span) item.span = h.span;
   }
   return {
     ...window,

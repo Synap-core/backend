@@ -23,7 +23,6 @@ import type { Profile } from "../schema/profiles.js";
 import {
   ProfileResolutionService,
   PropertyValidationService,
-  PropertyIndexService,
 } from "../services/index.js";
 import type {
   ModeledField,
@@ -433,7 +432,6 @@ export class EntityRepository extends BaseRepository<
 > {
   private profileResolution: ProfileResolutionService;
   private propertyValidation: PropertyValidationService;
-  private propertyIndex: PropertyIndexService;
 
   constructor(
     db: PostgresJsDatabase<typeof schema>,
@@ -444,7 +442,6 @@ export class EntityRepository extends BaseRepository<
     this.propertyValidation = new PropertyValidationService(
       this.profileResolution
     );
-    this.propertyIndex = new PropertyIndexService(db);
   }
 
   /**
@@ -689,23 +686,8 @@ export class EntityRepository extends BaseRepository<
     // 3b. A pod-wide document given as this entity's body is filed with it.
     await this.fileBodyWithEntity(entity);
 
-    // 4. Index properties (async, non-blocking) — index through the
-    //    requesting workspace's lens so overlay props get indexed too.
-    if (profileId && Object.keys(validatedProperties).length > 0) {
-      this.propertyIndex
-        .indexEntityProperties(
-          entity.id,
-          validatedProperties,
-          profileId,
-          data.workspaceId ?? null
-        )
-        .catch((error) => {
-          console.warn(
-            `Failed to index properties for entity ${entity.id}:`,
-            error
-          );
-        });
-    }
+    // 4. The property index follows by itself: the database keeps it on
+    //    every entity write, in this same statement (migration 0479).
 
     // 5. Emit completed event
     await this.emitCompleted("create", entity, userId);
@@ -995,24 +977,8 @@ export class EntityRepository extends BaseRepository<
     // 3b. A pod-wide document attached as the body is filed with the entity.
     if (data.documentId) await this.fileBodyWithEntity(entity);
 
-    // 4. Reindex properties if changed — use the same lens as validation
-    const reindexProfileId = newProfileId || existing.profileId;
-    if ((shouldValidateProperties || titleProjected) && reindexProfileId) {
-      const lensWorkspaceId = data.workspaceId ?? existing.workspaceId ?? null;
-      this.propertyIndex
-        .reindexEntity(
-          entity.id,
-          updatedProperties as Record<string, unknown>,
-          reindexProfileId,
-          lensWorkspaceId
-        )
-        .catch((error) => {
-          console.warn(
-            `Failed to reindex properties for entity ${entity.id}:`,
-            error
-          );
-        });
-    }
+    // 4. The property index follows by itself (the database keeps it on
+    //    every entity write, in this same statement, migration 0479).
 
     // 5. Emit completed event (unless caller is wrapping the write in its
     //    own domain event — see `skipEvent` on UpdateEntityInput)

@@ -22,6 +22,8 @@ export const en = {
   explain:
     "The nearest choice wins: yours, then the space's, then the pod's. A change you make here is sent for review when it is not yours to make.",
   "row.parts": "Card: {card} · Detail: {detail}",
+  "row.card": "Card: {name}",
+  "row.detail": "Detail: {name}",
   "row.failed": "Couldn't read how this kind looks.",
   "row.loading": "Reading its look…",
   "builtIn.card": "Built-in card",
@@ -83,6 +85,8 @@ export const fr: Catalog<typeof en> = {
   explain:
     "Le choix le plus proche l’emporte : le vôtre, puis celui de l’espace, puis celui du pod. Un changement fait ici part en relecture quand il ne vous revient pas.",
   "row.parts": "Carte : {card} · Détail : {detail}",
+  "row.card": "Carte : {name}",
+  "row.detail": "Détail : {name}",
   "row.failed": "Impossible de lire l’apparence de ce type.",
   "row.loading": "Lecture de son apparence…",
   "builtIn.card": "Carte intégrée",

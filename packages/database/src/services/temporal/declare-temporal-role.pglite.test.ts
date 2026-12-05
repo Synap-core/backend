@@ -1,16 +1,23 @@
 /**
  * The temporal role (decision 34706bfd, option A), on PGlite through the real
- * doors and migration 0477's function and indexes:
+ * doors and migrations 0477 (the role) and 0479 (the database keeps the
+ * index: a trigger on `entities`, one door `synap_index_entity`):
  *   - `declareTemporalRole`: declares a role on a DATE property linked to the
- *     profile, backfills `entity_property_index` for the profile and its
+ *     profile, re-derives `entity_property_index` for the profile and its
  *     descendants (a value that is not a date and a deleted record are left
  *     out), refuses a non-date, an unlinked slug, an unknown role and a role an
  *     ancestor gives another property; one property per role (a second
  *     declaration MOVES the role and its index rows); `keepExisting` is
- *     fill-only; `null` clears and drops the rows;
- *   - the index WRITER (`PropertyIndexService`) indexes a date because its
- *     kind declares a role, not because of its name: `dueDate` without a role
- *     is not indexed any more, a role date with any name is;
+ *     fill-only; `null` clears and drops the rows, EXCEPT for a descendant
+ *     that declares the role itself;
+ *   - the index WRITER is the database: an entity INSERT or a raw-SQL UPDATE
+ *     of its properties re-derives its rows in the same statement; a date is
+ *     indexed because its kind declares a role, not because of its name; a
+ *     date that is not real (2026-02-30) is not indexed; a date with no
+ *     offset is read in UTC whatever the session's zone (one parser rule);
+ *   - the rule the database writes by (`synap_property_is_indexed`) is the
+ *     rule the readers trust (`isIndexedProperty`), over every slug, value
+ *     type and role;
  *   - the MERGE path (`PropertyMergingService`) derives `indexed` from the
  *     declaration and never reads `entity_property_index`.
  */
@@ -50,12 +57,23 @@ vi.mock("../../client-pg.js", async () => {
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../../schema/index.js";
 import { declareTemporalRole } from "./declare-temporal-role.js";
-import { PropertyIndexService } from "../property-index-service.js";
+import {
+  INDEXED_PROPERTY_SLUGS,
+  isIndexedProperty,
+} from "../property-index-service.js";
+import {
+  TEMPORAL_ROLES,
+  type TemporalRole,
+} from "../../utils/temporal-role.js";
 import { PropertyMergingService } from "../property-merging-service.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0477 = readFileSync(
   resolve(HERE, "../../../migrations/0477_temporal_role.sql"),
+  "utf8"
+);
+const M0479 = readFileSync(
+  resolve(HERE, "../../../migrations/0479_property_index_by_database.sql"),
   "utf8"
 );
 
@@ -148,6 +166,7 @@ beforeAll(async () => {
       on entity_property_index (entity_id, property_def_id);
   `);
   await h.client!.exec(M0477);
+  await h.client!.exec(M0479);
 
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, parent_profile_id) values
@@ -184,6 +203,7 @@ beforeAll(async () => {
     [TASK, D_DEADLINE],
     [TASK, D_TITLE],
     [SUBTASK, D_SUBDUE],
+    [SUBTASK, D_DUE],
     [SPRINT, D_START],
     [SPRINT, D_NOTES],
     [SPRINT, D_DECIDED],
@@ -333,43 +353,163 @@ describe("declareTemporalRole — the one door", () => {
         propertySlug: "deadline",
         role: null,
       })
-    ).toMatchObject({ status: "cleared", indexRows: 1 });
+    ).toMatchObject({ status: "cleared", indexRows: 0 });
     expect(await indexRows(D_DEADLINE)).toEqual([]);
+  });
+
+  it("clearing an ancestor's role keeps the rows of a descendant that declares it itself", async () => {
+    await declareTemporalRole(db(), {
+      profileId: TASK,
+      propertySlug: "dueDate",
+      role: "due",
+    });
+    expect(
+      await declareTemporalRole(db(), {
+        profileId: SUBTASK,
+        propertySlug: "dueDate",
+        role: "due",
+      })
+    ).toMatchObject({ status: "declared" });
+    expect((await indexRows(D_DUE)).map(([id]) => id).sort()).toEqual(
+      [T1, ST1].sort()
+    );
+    await declareTemporalRole(db(), {
+      profileId: TASK,
+      propertySlug: "dueDate",
+      role: null,
+    });
+    expect(await indexRows(D_DUE)).toEqual([[ST1, "2026-12-13"]]);
   });
 });
 
 describe("the index writer and the merge path read the declaration", () => {
-  it("indexes a date because its kind declares a role, never because of its name", async () => {
-    const entityId = randomUUID();
-    await new PropertyIndexService(db()).indexEntityProperties(
-      entityId,
-      { "sprint-start": "2026-12-16", decidedAt: "2026-12-01" },
-      SPRINT
+  const insertEntity = async (
+    id: string,
+    profileId: string,
+    slug: string,
+    props: Record<string, unknown>
+  ) =>
+    q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, version)
+       values ($1,'u',null,$2,$3,'e',$4::jsonb,1)`,
+      [id, profileId, slug, JSON.stringify(props)]
     );
-    // No FK in this harness: the row lands for an id the entities table lacks.
-    // The date arrives as a STRING (properties are JSON): it is indexed.
-    expect(
-      (
-        await q<{ property_def_id: string; value_ts: Date }>(
-          `select property_def_id, value_ts from entity_property_index where entity_id = $1`,
-          [entityId]
-        )
-      ).map((r) => [r.property_def_id, new Date(r.value_ts).toISOString()])
-    ).toEqual([[D_START, "2026-12-16T00:00:00.000Z"]]);
+  const rowsOf = async (entityId: string) =>
+    (
+      await q<{
+        property_def_id: string;
+        value_ts: Date;
+        value_day: string | null;
+      }>(
+        `select property_def_id, value_ts, value_day::text as value_day
+           from entity_property_index where entity_id = $1 order by property_def_id`,
+        [entityId]
+      )
+    ).map((r) => [
+      r.property_def_id,
+      new Date(r.value_ts).toISOString(),
+      r.value_day,
+    ]);
 
-    // `dueDate` on a kind that gives it no role is NOT indexed any more (the
-    // old hard-coded list indexed it by name).
+  it("the database indexes an entity write in the same statement: a role date, never a date by its name", async () => {
+    const entityId = randomUUID();
+    await insertEntity(entityId, SPRINT, "sprint", {
+      "sprint-start": "2026-12-16",
+      decidedAt: "2026-12-01",
+    });
+    // The date arrives as a STRING (properties are JSON); an all-day one
+    // carries its day.
+    expect(await rowsOf(entityId)).toEqual([
+      [D_START, "2026-12-16T00:00:00.000Z", "2026-12-16"],
+    ]);
+
+    // `dueDate` on a kind that gives it no role is NOT indexed (the old
+    // hard-coded list indexed it by name).
     const other = randomUUID();
-    await new PropertyIndexService(db()).indexEntityProperties(
-      other,
-      { dueDate: "2026-12-17" },
-      EVENTISH
+    await insertEntity(other, EVENTISH, "eventish", { dueDate: "2026-12-17" });
+    expect(await rowsOf(other)).toEqual([]);
+  });
+
+  it("a raw-SQL rewrite of the properties moves the indexed date (no writer can bypass it)", async () => {
+    const entityId = randomUUID();
+    await insertEntity(entityId, SPRINT, "sprint", {
+      "sprint-start": "2026-12-16",
+    });
+    await q(
+      `update entities set properties = coalesce(properties, '{}'::jsonb) || $2::jsonb where id = $1`,
+      [entityId, JSON.stringify({ "sprint-start": "2027-01-05T09:00:00Z" })]
     );
-    expect(
-      await q(`select 1 from entity_property_index where entity_id = $1`, [
-        other,
-      ])
-    ).toEqual([]);
+    expect(await rowsOf(entityId)).toEqual([
+      [D_START, "2027-01-05T09:00:00.000Z", null],
+    ]);
+    // Inside the writer's transaction the row is already there: read-after-
+    // write, and no later statement can leave the older date.
+    await h.client!.exec(`begin`);
+    try {
+      await q(
+        `update entities set properties = properties || '{"sprint-start":"2027-02-01T10:00:00Z"}'::jsonb where id = $1`,
+        [entityId]
+      );
+      expect(await rowsOf(entityId)).toEqual([
+        [D_START, "2027-02-01T10:00:00.000Z", null],
+      ]);
+    } finally {
+      await h.client!.exec(`rollback`);
+    }
+    expect(await rowsOf(entityId)).toEqual([
+      [D_START, "2027-01-05T09:00:00.000Z", null],
+    ]);
+  });
+
+  it("one parser rule: a date that is not real is not indexed; a date with no offset is read in UTC", async () => {
+    const bad = randomUUID();
+    await insertEntity(bad, SPRINT, "sprint", { "sprint-start": "2026-02-30" });
+    expect(await rowsOf(bad)).toEqual([]);
+
+    await h.client!.exec(`SET TIME ZONE -5`);
+    try {
+      const local = randomUUID();
+      await insertEntity(local, SPRINT, "sprint", {
+        "sprint-start": "2026-12-16T09:00:00",
+      });
+      expect(await rowsOf(local)).toEqual([
+        [D_START, "2026-12-16T09:00:00.000Z", null],
+      ]);
+    } finally {
+      await h.client!.exec(`SET TIME ZONE 'UTC'`);
+    }
+  });
+
+  it("the rule the database writes by is the rule the readers trust", async () => {
+    const slugs = [...INDEXED_PROPERTY_SLUGS, "dueDate", "startDate", "notes"];
+    const valueTypes = [
+      "string",
+      "number",
+      "boolean",
+      "date",
+      "entity_id",
+      "array",
+    ];
+    const roles: Array<TemporalRole | null> = [null, ...TEMPORAL_ROLES];
+    let compared = 0;
+    for (const slug of slugs) {
+      for (const valueType of valueTypes) {
+        for (const role of roles) {
+          const [row] = await q<{ v: boolean }>(
+            `select synap_property_is_indexed($1, $2, $3) as v`,
+            [slug, valueType, role]
+          );
+          expect([slug, valueType, role, row.v]).toEqual([
+            slug,
+            valueType,
+            role,
+            isIndexedProperty({ slug, valueType, temporalRole: role }),
+          ]);
+          compared += 1;
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(200);
   });
 
   it("derives `indexed` from the declaration and never reads entity_property_index", async () => {

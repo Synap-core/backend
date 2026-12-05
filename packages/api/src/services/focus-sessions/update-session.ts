@@ -3515,7 +3515,7 @@ export async function updateFocusSession(
             }
           : agentUserId && params.followPlaybookId === null
             ? { forcePropose: true }
-          : {}),
+            : {}),
         ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
         data: {
           id: sessionId,

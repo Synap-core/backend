@@ -46,6 +46,23 @@ describe("the time window of synap_get_entities", () => {
     });
   });
 
+  it("takes the reader's zone for all-day dates", () => {
+    expect(
+      parseTimeWindow({
+        from: "2026-12-01",
+        to: "2026-12-08",
+        timeZone: "Europe/Paris",
+      })
+    ).toEqual({
+      ok: true,
+      window: {
+        from: "2026-12-01",
+        to: "2026-12-08",
+        timeZone: "Europe/Paris",
+      },
+    });
+  });
+
   it("refuses every other shape, naming the one it takes", () => {
     for (const bad of [
       { from: "2026-12-01" },

@@ -20,13 +20,17 @@
  * with `nosniff` the browser refuses to run or apply.
  *
  * - The ALLOWED active set is derived from the REAL `isAllowedMimeType`.
- * - The SIGNER set is derived: every `packages/storage/src/*.ts` that imports
- *   the S3 presigner and builds a `GetObjectCommand` — a new signer joins by
- *   existing. Each one's `getSignedUrl` method must pass
- *   `ResponseContentDisposition: attachmentDisposition(...)`.
- * - Behaviourally, the MinIO + R2 providers' signed URLs (real presigner,
- *   local signing) carry `response-content-disposition=attachment…`, and
- *   `response-content-type=text/plain…` for every admitted script/style type.
+ * - The SIGNER set is derived: every `packages/storage/src/*.ts` that defines
+ *   an S3 `getSignedUrl` (imports `@aws-sdk/client-s3`), plus every file that
+ *   imports the S3 presigner and builds a `GetObjectCommand` — a new signer
+ *   joins by existing. Each one's `getSignedUrl` method must either pass
+ *   `ResponseContentDisposition: attachmentDisposition(...)` itself or hand
+ *   the whole signed GET to the ONE shared body, `signGetObjectUrl`
+ *   (`signed-get.ts`, finding 51a42f24), whose own body must pass it.
+ * - Behaviourally, every S3 signer's signed URL (real presigner, local
+ *   signing) carries `response-content-disposition=attachment…` for an HTML
+ *   and an SVG object, and `response-content-type=text/plain…` for every
+ *   admitted script/style type.
  * - Every signer caller passes the stored type: `getSignedUrl`'s third
  *   argument is REQUIRED by `IFileStorage`, so the typecheck refuses a call
  *   that does not say it.
@@ -93,15 +97,61 @@ async function providerFromSource(
   return p;
 }
 
-function signerFiles(): Array<{ file: string; src: string }> {
+/** The ONE signed-GET body every S3 signer may hand its signed GET to. */
+const SHARED_SIGNER_FILE = "signed-get.ts";
+const SHARED_SIGNER_CALL = /\bsignGetObjectUrl\(/;
+
+function storageSources(): Array<{ file: string; src: string }> {
   return readdirSync(STORAGE_SRC)
     .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
-    .map((f) => ({ file: f, src: readFileSync(join(STORAGE_SRC, f), "utf8") }))
-    .filter(
-      ({ src }) =>
-        src.includes("@aws-sdk/s3-request-presigner") &&
-        src.includes("GetObjectCommand")
+    .map((f) => ({ file: f, src: readFileSync(join(STORAGE_SRC, f), "utf8") }));
+}
+
+/**
+ * Every file that signs a GET: it defines an S3 `getSignedUrl`, or it could
+ * build one itself (presigner + `GetObjectCommand`). The shared body is
+ * checked on its own ({@link sharedSignerBody}).
+ */
+function signerFiles(): Array<{ file: string; src: string }> {
+  return storageSources().filter(
+    ({ file, src }) =>
+      file !== SHARED_SIGNER_FILE &&
+      ((src.includes("@aws-sdk/client-s3") &&
+        src.includes("async getSignedUrl(")) ||
+        (src.includes("@aws-sdk/s3-request-presigner") &&
+          src.includes("GetObjectCommand")))
+  );
+}
+
+/** The body of `export async function signGetObjectUrl(...) { ... }`. */
+function sharedSignerBody(): string | null {
+  const src = readFileSync(join(STORAGE_SRC, SHARED_SIGNER_FILE), "utf8");
+  const m =
+    /\nexport async function signGetObjectUrl\([\s\S]*?\{\n([\s\S]*?)\n\}\n/.exec(
+      src
     );
+  return m ? m[1]! : null;
+}
+
+/**
+ * A signer's `getSignedUrl` sets `field` itself, or hands the signed GET to
+ * the shared body, which sets it.
+ */
+function expectSignedGetSets(field: RegExp, why: (file: string) => string) {
+  const shared = sharedSignerBody();
+  for (const { file, src } of signerFiles()) {
+    const body = signedGetBody(src);
+    expect(body, `${file}: getSignedUrl method not found`).not.toBeNull();
+    if (SHARED_SIGNER_CALL.test(body!)) {
+      expect(
+        shared,
+        `${file} delegates to signGetObjectUrl, which was not found in ${SHARED_SIGNER_FILE}`
+      ).not.toBeNull();
+      expect(shared, why(`${SHARED_SIGNER_FILE} (via ${file})`)).toMatch(field);
+    } else {
+      expect(body, why(file)).toMatch(field);
+    }
+  }
 }
 
 /** The body of `async getSignedUrl(...) { ... }` — a class method at 2-space indent. */
@@ -132,8 +182,10 @@ describe("active upload types require attachment-disposition signed GETs", () =>
     expect(isAllowedMimeType("application/x-msdownload")).toBe(false);
     const files = signerFiles().map((s) => s.file);
     expect(files).toEqual(
-      expect.arrayContaining(["minio-provider.ts", "r2-provider.ts"])
+      expect.arrayContaining(["minio-provider.ts", "r2-provider.ts", "r2.ts"])
     );
+    // The shared signed-GET body is found by its extractor.
+    expect(sharedSignerBody()).toMatch(/getSignedUrl\(/);
     // The method extractor can still see a literal sample.
     expect(
       signedGetBody(
@@ -144,14 +196,11 @@ describe("active upload types require attachment-disposition signed GETs", () =>
 
   it("every S3 signer's getSignedUrl sets ResponseContentDisposition: attachment", () => {
     if (allowedActive.length === 0) return; // nothing active is stored
-    for (const { file, src } of signerFiles()) {
-      const body = signedGetBody(src);
-      expect(body, `${file}: getSignedUrl method not found`).not.toBeNull();
-      expect(
-        body,
+    expectSignedGetSets(
+      /ResponseContentDisposition:\s*attachmentDisposition\(/,
+      (file) =>
         `${file} signs GETs without an attachment disposition while ${allowedActive.join(", ")} can be uploaded`
-      ).toMatch(/ResponseContentDisposition:\s*attachmentDisposition\(/);
-    }
+    );
   });
 
   const creds = { accessKeyId: "k", secretAccessKey: "s", bucketName: "b" };
@@ -166,18 +215,28 @@ describe("active upload types require attachment-disposition signed GETs", () =>
       },
     ],
     ["r2-provider.ts", "R2StorageProvider", { ...creds, accountId: "a" }],
-  ])("%s: a signed GET URL is attachment", async (file, name, config) => {
-    if (allowedActive.length === 0) return;
-    const signer = await providerFromSource(file, name, config);
-    const url = new URL(
-      await signer.getSignedUrl("u/x/deck.html", 60, {
-        contentType: "text/html",
-      })
-    );
-    expect(url.searchParams.get("response-content-disposition")).toMatch(
-      /^attachment; filename\*=UTF-8''deck\.html$/
-    );
-  });
+    ["r2.ts", "R2Storage", { ...creds, accountId: "a" }],
+  ])(
+    "%s: a signed GET of an HTML or SVG object is attachment",
+    async (file, name, config) => {
+      if (allowedActive.length === 0) return;
+      const signer = await providerFromSource(file, name, config);
+      for (const [key, contentType, name_] of [
+        ["u/x/deck.html", "text/html", "deck\\.html"],
+        ["u/x/logo.svg", "image/svg+xml", "logo\\.svg"],
+      ] as const) {
+        const url = new URL(
+          await signer.getSignedUrl(key, 3600, { contentType })
+        );
+        expect(
+          url.searchParams.get("response-content-disposition"),
+          contentType
+        ).toMatch(new RegExp(`^attachment; filename\\*=UTF-8''${name_}$`));
+        // served as stored: an active type is never rewritten to look inert
+        expect(url.searchParams.get("response-content-type")).toBeNull();
+      }
+    }
+  );
 });
 
 describe("script and style upload types require a text/plain signed GET", () => {
@@ -202,14 +261,11 @@ describe("script and style upload types require a text/plain signed GET", () => 
 
   it("every S3 signer's getSignedUrl sets ResponseContentType from the override", () => {
     if (allowedScript.length === 0) return; // no script or style is stored
-    for (const { file, src } of signerFiles()) {
-      const body = signedGetBody(src);
-      expect(body, `${file}: getSignedUrl method not found`).not.toBeNull();
-      expect(
-        body,
+    expectSignedGetSets(
+      /ResponseContentType:\s*servedContentTypeOverride\(/,
+      (file) =>
         `${file} signs GETs that serve ${allowedScript.join(", ")} as stored (a same-origin script)`
-      ).toMatch(/ResponseContentType:\s*servedContentTypeOverride\(/);
-    }
+    );
   });
 
   const creds = { accessKeyId: "k", secretAccessKey: "s", bucketName: "b" };
@@ -224,6 +280,7 @@ describe("script and style upload types require a text/plain signed GET", () => 
       },
     ],
     ["r2-provider.ts", "R2StorageProvider", { ...creds, accountId: "a" }],
+    ["r2.ts", "R2Storage", { ...creds, accountId: "a" }],
   ])(
     "%s: a signed GET of a stored script or style is text/plain and attachment",
     async (file, name, config) => {

@@ -14,6 +14,9 @@
  *   uninstall    per OS steps                                `service`)
  *   permissions  folders, hosts, devices          licence    SPDX expression
  *   recipes      stored media operations a tool runs
+ *   loginItem    per OS: one user-level program started at login
+ *   postInstall  per OS: the steps the person does once it is installed
+ *   settings     what the person enters for this computer (`settings.ts`)
  *
  * The installation's kind is DERIVED ({@link installKind}): `services` makes
  * a `service`, `install.<os>` a `tool`, both is refused.
@@ -28,17 +31,21 @@ import {
   computerPlacementProblems,
   installSchema,
   licenceSchema,
+  loginItemSchema,
   permissionsSchema,
+  postInstallSchema,
   placementSchema,
   servicesSchema,
   uninstallSchema,
   verifySchema,
   type ComputerOs,
 } from "./computer.js";
-import { recipeSchema } from "./recipe.js";
+import { recipeEffect, recipeSchema, RECIPE_PLACEHOLDER } from "./recipe.js";
+import { settingRefProblem, settingsDeclarationSchema } from "./settings.js";
 
 export * from "./computer.js";
 export * from "./recipe.js";
+export * from "./settings.js";
 // How a capability's tools authenticate (credentialRef rule, authBinding, scopes).
 export * from "./auth.js";
 
@@ -52,7 +59,9 @@ export type CapabilityComputerKey = (typeof CAPABILITY_COMPUTER_KEYS)[number];
 /**
  * The computer blocks of one capability, checked as the catalog checks them
  * (`computerPlacementProblems`), plus: an installable capability is a `tool`
- * or a `service`, never both; recipes run on a computer.
+ * or a `service`, never both; recipes run on a computer; a setting's
+ * `choicesFrom` names a READ recipe of this capability that answers JSON; a
+ * recipe's `{setting:<key>}` names a scalar setting it declares.
  */
 export const CapabilityComputerSpecSchema = z
   .object({
@@ -64,6 +73,9 @@ export const CapabilityComputerSpecSchema = z
     licence: licenceSchema.optional(),
     services: servicesSchema.optional(),
     recipes: z.array(recipeSchema).optional(),
+    loginItem: loginItemSchema.optional(),
+    postInstall: postInstallSchema.optional(),
+    settings: settingsDeclarationSchema.optional(),
   } satisfies { [K in CapabilityComputerKey]-?: z.ZodTypeAny })
   .strict()
   .superRefine((spec, ctx) => {
@@ -75,6 +87,39 @@ export const CapabilityComputerSpecSchema = z
         path: ["recipes"],
         message: 'recipes run on a computer: add placement.runsOn ["computer"]',
       });
+    const recipes = spec.recipes ?? [];
+    spec.settings?.fields.forEach((f, i) => {
+      if (!f.choicesFrom) return;
+      const r = recipes.find((x) => x.name === f.choicesFrom!.recipe);
+      if (!r || recipeEffect(r) !== "read" || r.answer !== "json")
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["settings", "fields", i, "choicesFrom", "recipe"],
+          message: r
+            ? `the recipe ${r.name} lists the choices: it declares effect "read" and answer "json"`
+            : `choicesFrom names no recipe of this capability (${f.choicesFrom.recipe})`,
+        });
+    });
+    recipes.forEach((r, ri) =>
+      r.steps.forEach((step, si) =>
+        step.args.forEach((arg, ai) => {
+          for (const m of arg.matchAll(RECIPE_PLACEHOLDER)) {
+            if (!m[1]!.startsWith("setting:")) continue;
+            const bad = settingRefProblem(
+              spec.settings,
+              m[1]!.slice("setting:".length),
+              false
+            );
+            if (bad)
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["recipes", ri, "steps", si, "args", ai],
+                message: bad,
+              });
+          }
+        })
+      )
+    );
   });
 export type CapabilityComputerSpec = z.infer<
   typeof CapabilityComputerSpecSchema

@@ -177,6 +177,39 @@ describe("the readings", () => {
     expect(rows.some((r) => r.key === "readings")).toBe(false);
   });
 
+  // Catches: an index that refuses records (finding 2d40acc3) shown as a
+  // calm "Answering".
+  it("a degraded search index names the collections it refuses", () => {
+    const rows = readingRows(
+      t,
+      view({
+        readings: [
+          ...(wire().readings as Array<Record<string, unknown>>),
+          {
+            key: "search",
+            kind: "search",
+            value: 0,
+            unit: "none",
+            mark: "warning",
+            since: null,
+            alerting: true,
+            detail: {
+              status: "degraded",
+              rejected: {
+                agents: { rejected: 36, error: "x", at: at(15, 17) },
+              },
+            },
+          },
+        ],
+      }),
+      "en",
+      NOW
+    );
+    expect(rows.find((r) => r.key === "search")?.detail).toBe(
+      "Answering, but its index refuses some records (agents). The next update reindexes them"
+    );
+  });
+
   // Catches: a disk alert that says "filling up since 12 Nov" for weeks and
   // never WHEN it fills (finding 6af16beb), when the pod has the forecast.
   it("a disk with a forecast says when it fills, in its row and at the top", () => {

@@ -21,6 +21,7 @@
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative } from "../../../lib/format";
 import { shortDescription } from "../../_lib/object/object-summaries";
@@ -38,6 +39,7 @@ import {
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
 import { frameT } from "../../_lib/object/content/frame-copy";
+import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { readerLayout } from "../reader-model";
@@ -59,13 +61,6 @@ type ViewPayload = {
   };
 };
 
-/** The view's `config.render` (its bound renderer, read by the resolution only). */
-function viewRender(config: unknown): unknown {
-  return config && typeof config === "object"
-    ? (config as { render?: unknown }).render
-    : undefined;
-}
-
 export function ViewView({
   id,
   breadcrumb,
@@ -81,7 +76,9 @@ export function ViewView({
     kind: "view" as const,
     viewId: loaded?.id ?? id,
     viewType: loaded?.type?.trim() ?? "",
-    render: viewRender(loaded?.config),
+    // Its bound renderer, read by the resolution only (flat
+    // `config.rendererRef`, as the desktop writes it, else `config.render`).
+    render: viewBindingRender(loaded?.config),
   };
   // Whether a renderer draws it decides what sits around the drawing.
   const drawn = useDrawsCell(subject, loaded?.workspaceId ?? null);
@@ -144,9 +141,18 @@ export function ViewView({
         title,
         breadcrumb,
         summary: written ?? describeView(view, t),
-        ...(drawn
-          ? { secondaryActions: <OpenInAppLink type="view" id={id} /> }
-          : {}),
+        // The renderer drawing it, and the door to pick another (absent
+        // when nothing can draw it here).
+        secondaryActions: (
+          <>
+            <RendererSwitch
+              subject={subject}
+              workspaceId={view.workspaceId ?? null}
+              viewConfig={view.config}
+            />
+            {drawn && <OpenInAppLink type="view" id={id} />}
+          </>
+        ),
       }}
       facts={[
         ...(lens ? [{ label: "Layout", value: humanizeToken(lens) }] : []),
