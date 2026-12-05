@@ -26,12 +26,13 @@ describe("named-rule-only writes (the outward floor)", () => {
     ).toEqual({ verdict: "propose" });
   });
 
-  it("no auto-approve list executes a grant or a run", () => {
+  it("no broad auto rule or ownership executes a grant or a run", () => {
     for (const input of [GRANT, RUN]) {
       expect(
         decideAgentPolicy({
           ...input,
-          autoApproveFor: ["focus_session.*", "capability.*"],
+          // A broad rule (one that does not name the write).
+          governanceRuleVerdict: "auto",
         }).verdict,
         `${input.subjectType}.${input.action}`
       ).toBe("propose");

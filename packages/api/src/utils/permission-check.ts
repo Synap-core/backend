@@ -32,9 +32,6 @@ import {
   proposals,
   eq,
   and,
-  or,
-  isNull,
-  gt,
   desc,
   drizzleSql,
   entities,
@@ -61,6 +58,7 @@ import {
 } from "@synap-core/types/focus-sessions";
 import {
   resolveAgentGovernanceDecision,
+  resolveEffectiveAgentVerdicts,
   resolveGovernanceLane,
   resolveGovernanceRule,
   resolveOriginTrust,
@@ -80,7 +78,6 @@ import {
 import {
   users,
   workspaces,
-  governanceRules,
   channelMembers,
   messages,
   focusSessions,
@@ -173,6 +170,8 @@ import {
 import {
   decideAgentPolicy,
   findMatchingPattern,
+  matchesActionPattern,
+  GATE_WRITE_DOORS,
   requiredPermissionFor,
   isBlockedFilesystemPath,
   getWorkspaceGovernanceMode,
@@ -749,58 +748,50 @@ type EntityPreviousData = {
 // @synap/governance-policy (imported + re-exported above for back-compat).
 
 /**
- * Resolve the effective governance policy for a workspace.
+ * Resolve the effective governance policy for a workspace: what
+ * `synap_governance` and GET /api/hub/workspaces/:id/governance show.
  *
- * Returns the actual whitelist that would be used at runtime, plus metadata
- * about whether it's the default or a workspace override. Used by:
- *   - GET /api/hub/workspaces/:id/governance (client-facing introspection)
- *   - skills (to tell the user what will be auto-approved vs proposed)
- *
- * HONEST DISPLAY (Governance Rules editor wave): `effective.autoApproveFor` is
- * derived from the `governance_rules` STORE — the SAME store enforcement reads
- * at rung 2.8 — NOT from the raw `settings.aiGovernance.autoApproveFor` JSONB.
- * The JSONB was a stale mirror: per-agent / pod / widen-lane rules never showed
- * up in it, so display could disagree with what actually auto-applies. The
- * enforced set is ADDITIVE: DEFAULT_AUTO_APPROVE (rung 8 code floor) ∪ the
- * workspace-authored `verdict:"auto"` action rules (pod ∪ this workspace,
- * `principal_kind = "any"`), minus any action a `verdict:"propose"` action rule
- * pins back to review. CONTRACT PHASE (Governance Convergence): the raw JSONB
- * sub-key is RETIRED as a write target and no longer read here —
- * `effective.settingsAutoApproveFor` is kept in the response shape for
- * back-compat but is now always null. No write path is touched here — this is a
- * read only.
- *
- * AGENT OVERRIDES (2026-08-15): `autoApproveFor` above is the workspace
- * BASELINE — `principal_kind = "any"` rules only. A `principal_kind = "agent"`
- * rule ALSO resolves at rung 2.8 (above rung 8's DEFAULT_AUTO_APPROVE), so an
- * agent-scoped `verdict:"auto"` grant was ENFORCED while being invisible here —
- * that is exactly how a real drift (`profile.create` auto-approving for one
- * agent) went undetectable from inside the product for days. Those rules are now
- * surfaced as `effective.agentOverrides[]` — a SEPARATE, clearly-labelled field,
- * deliberately NOT merged into `autoApproveFor` (merging would misreport a
- * one-agent grant as a workspace-wide one). Same lens (pod ∪ this workspace),
- * same authz floor, same shared predicate as the Rules editor door.
+ * `effective.autoApproveFor` is the list of keys the engine executes in a lens
+ * (`resolveEffectiveAgentVerdicts`), judged over every gate door, the default
+ * list's exact keys and every exact key a rule of the lens names; a
+ * `<subject>.*` glob that covers none of those keys is judged through one
+ * action no rule names. The lens: with `agentUserId`, that agent's (its rules,
+ * flags, space and computer); without, every AI agent with nothing of its own,
+ * whose per-agent rules stay apart in `effective.agentOverrides`. Neither lens
+ * sees the facts in `lens.excludes`; the dry run (`verdict`) does, for one
+ * write. `effective.settingsAutoApproveFor` is always null (the JSONB sub-key
+ * is retired). A read only.
  */
-export async function getEffectiveGovernance(workspaceId: string): Promise<{
+export async function getEffectiveGovernance(
+  workspaceId: string,
+  opts: { agentUserId?: string | null } = {}
+): Promise<{
   workspaceId: string;
   effective: {
+    /** The event keys the engine executes in this lens (see the docblock). */
     autoApproveFor: readonly string[];
     /** RETIRED back-compat field — always null (the JSONB sub-key is no longer read or written). */
     settingsAutoApproveFor: readonly string[] | null;
-    /** Actions a `verdict:"propose"` rule pins back to review (rules-derived). */
+    /** Actions a `verdict:"propose"` rule for every agent pins back to review. */
     alwaysProposeFor: readonly string[];
-    /** True when the displayed `autoApproveFor` is now derived from the rules store. */
+    /** True: `autoApproveFor` is derived from the engine and the rules store. */
     rulesDerived: boolean;
     /**
      * ACTIVE `principal_kind = "agent"` rules in this lens — per-agent grants
-     * that resolve at rung 2.8 and are therefore ENFORCED but are NOT part of
-     * the workspace baseline above. Never merge these into `autoApproveFor`:
-     * each applies to exactly ONE agent. `provenance` distinguishes an earned
+     * that resolve at rung 2.8. Never merge these into `autoApproveFor`: each
+     * applies to exactly ONE agent. `provenance` distinguishes an earned
      * widening (`sourceProposalId` lineage) from a machine-minted backfill.
      */
     agentOverrides: readonly AgentGovernanceOverride[];
+    /** Whose verdicts `autoApproveFor` lists, and what it cannot see. */
+    lens: {
+      /** The agent asked about, or null: every AI agent with nothing of its own. */
+      agentUserId: string | null;
+      excludes: readonly string[];
+    };
     governanceMode: "default" | "agent-owned";
     proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
+    /** Always true: rung 2.5 proposes every destructive action, in every mode. */
     destructiveAlwaysPropose: boolean;
     destructiveActions: readonly string[];
     navigationPermissions: {
@@ -815,13 +806,51 @@ export async function getEffectiveGovernance(workspaceId: string): Promise<{
     autoApproveFor: readonly string[];
   };
 }> {
-  const [ws] = await db
-    .select({ settings: workspaces.settings })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
+  // The probe a covering-nothing glob is judged through: an action of its
+  // subject that no rule names exactly, so only globs and the default list
+  // can match it, as for any real write under that subject.
+  const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
+  const globProbes = new Map<string, string>();
 
-  const settings = ws?.settings as WorkspaceSettings | undefined;
+  const [effective, agentOverrides] = await Promise.all([
+    resolveEffectiveAgentVerdicts({
+      db,
+      workspaceId,
+      agentUserId: opts.agentUserId ?? null,
+      eventKeys: (rules) => {
+        const ruleTargets = rules
+          .filter((r) => r.targetKind === "action" && !r.targetSubjectId)
+          .map((r) => r.targetPattern);
+        const isExactKey = (p: string) =>
+          p.includes(".") && !p.includes("*") && !p.startsWith("@");
+        const keys = new Set<string>([
+          ...Object.keys(GATE_WRITE_DOORS).map((door) =>
+            door.replace("/", ".")
+          ),
+          ...DEFAULT_AUTO_APPROVE.filter(isExactKey),
+          ...ruleTargets.filter(isExactKey),
+        ]);
+        const covered = [...keys];
+        for (const glob of [...DEFAULT_AUTO_APPROVE, ...ruleTargets]) {
+          // Only `<subject>.*` is a glob the gate's matcher honours (`*.*`
+          // and `*` name no subject: `*.*` matches nothing, `*` is ranked as
+          // a catch-all on the keys above).
+          if (
+            /^[^*.]+\.\*$/.test(glob) &&
+            !covered.some((key) => matchesActionPattern(key, [glob]))
+          ) {
+            globProbes.set(probeOf(glob), glob);
+          }
+        }
+        return [...keys, ...globProbes.keys()];
+      },
+    }),
+    // Agent-principal rules — the SEPARATE field, read through the shared
+    // `governance-rule-reads` module (the Rules editor's predicate and lens).
+    listAgentGovernanceOverrides(workspaceId),
+  ]);
+
+  const settings = effective.settings;
   const governanceMode =
     getWorkspaceGovernanceMode(settings) === "agent-owned"
       ? "agent-owned"
@@ -829,101 +858,55 @@ export async function getEffectiveGovernance(workspaceId: string): Promise<{
   const proposalApprovalPolicy =
     settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
 
-  // Rules-store read (same store enforcement uses at rung 2.8). Workspace
-  // BASELINE = principal "any" (agent-scoped rules are per-agent overrides, not
-  // part of the workspace's displayed baseline), action-target, pod ∪ this
-  // workspace, active only.
-  const ruleRows = await db
-    .select({
-      principalKind: governanceRules.principalKind,
-      targetPattern: governanceRules.targetPattern,
-      verdict: governanceRules.verdict,
-    })
-    .from(governanceRules)
-    .where(
-      and(
-        isNull(governanceRules.revokedAt),
-        or(
-          isNull(governanceRules.expiresAt),
-          gt(governanceRules.expiresAt, new Date())
-        ),
-        eq(governanceRules.principalKind, "any"),
-        eq(governanceRules.targetKind, "action"),
-        // A rule naming ONE object (0420) allows that object only: it is
-        // never the space's baseline for the whole action.
-        isNull(governanceRules.targetSubjectId),
-        or(
-          eq(governanceRules.scopeKind, "pod"),
-          and(
-            eq(governanceRules.scopeKind, "workspace"),
-            eq(governanceRules.workspaceId, workspaceId)
-          )
-        )
-      )
-    );
-
-  // Defence-in-depth: the SQL above already floors on `principal_kind = "any"`
-  // — this in-memory re-check is a no-op against a correct query, but it means
-  // a future query change can never let an AGENT-scoped rule leak into the
-  // workspace-wide `autoApproveFor` baseline. An agent grant applies to ONE
-  // agent; reporting it as the workspace baseline would be a lie. Agent rules
-  // are surfaced separately as `effective.agentOverrides` below.
-  const anyPrincipalRows = ruleRows.filter((r) => r.principalKind === "any");
-
-  const autoRulePatterns = anyPrincipalRows
-    .filter((r) => r.verdict === "auto")
-    .map((r) => r.targetPattern);
+  // The rules every agent gets: never an agent- or class-scoped row, never a
+  // rule naming one object (0420).
+  const everyAgentRows = effective.rules.filter(
+    (r) =>
+      r.principalKind === "any" &&
+      r.targetKind === "action" &&
+      !r.targetSubjectId
+  );
   const proposeRulePatterns = new Set(
-    anyPrincipalRows
+    everyAgentRows
       .filter((r) => r.verdict === "propose")
       .map((r) => r.targetPattern)
   );
 
-  // A person's "Never" (`deny`, 0381) on an action is not auto either.
-  const denyRulePatterns = new Set(
-    anyPrincipalRows
-      .filter((r) => r.verdict === "deny")
-      .map((r) => r.targetPattern)
-  );
-
-  // Additive union (rung 8 default ∪ rung 2.8 auto rules), then subtract any
-  // action a propose or deny rule takes back (exact-pattern match).
-  const effectiveAutoApproveFor = Array.from(
-    new Set<string>([...DEFAULT_AUTO_APPROVE, ...autoRulePatterns])
-  ).filter((p) => !proposeRulePatterns.has(p) && !denyRulePatterns.has(p));
-
-  // Agent-principal rules — the SEPARATE field. Read through the shared
-  // `governance-rule-reads` module (same active predicate + same pod ∪
-  // workspace lens the Rules editor uses), so this display can never drift
-  // from the store enforcement reads.
-  const agentOverrides = await listAgentGovernanceOverrides(workspaceId);
-
-  const hasContributingRules = anyPrincipalRows.length > 0;
+  const effectiveAutoApproveFor = [...effective.verdicts]
+    .filter(([, verdict]) => verdict === "auto")
+    .map(([key]) => globProbes.get(key) ?? key)
+    .sort();
 
   return {
     workspaceId,
     effective: {
       autoApproveFor: effectiveAutoApproveFor,
-      // CONTRACT PHASE (Governance Convergence): the raw
-      // `settings.aiGovernance.autoApproveFor` JSONB sub-key is RETIRED as a
-      // write target and no longer read here — the meaningful, enforced set is
-      // `effective.autoApproveFor` above (rules-derived). This back-compat field
-      // is kept in the response SHAPE but always null (its only consumer,
-      // WorkspaceIntelligenceTabs, is migrated to the rules door).
       settingsAutoApproveFor: null,
       alwaysProposeFor: Array.from(proposeRulePatterns),
       rulesDerived: true,
       agentOverrides,
+      lens: {
+        agentUserId: effective.agentUserId,
+        excludes: [
+          "the daily write ceiling",
+          "a rule narrowed to one kind or one object",
+          "an untrusted channel",
+          "a write the door forces to review (scope, criteria, a possible duplicate, a lifecycle move)",
+        ],
+      },
       governanceMode,
       proposalApprovalPolicy,
-      destructiveAlwaysPropose: governanceMode === "agent-owned",
+      // Rung 2.5 proposes every destructive action in every mode; its only
+      // opt-out (`allowDestructiveAutoApprove`) is set by no caller
+      // (`allow-destructive-never-set.tripwire.test.ts`).
+      destructiveAlwaysPropose: true,
       destructiveActions: DESTRUCTIVE_ACTIONS,
       navigationPermissions: settings?.aiGovernance?.navigationPermissions ?? {
         autoApprove: false,
         allowedResourceTypes: ["entity", "view", "doc", "cell", "channel"],
       },
     },
-    source: hasContributingRules ? "rules" : "default",
+    source: everyAgentRows.length > 0 ? "rules" : "default",
     defaults: {
       autoApproveFor: DEFAULT_AUTO_APPROVE,
     },
@@ -1560,9 +1543,6 @@ type ExhaustiveAgentPolicyInput = AgentPolicyInput &
  *   2.8  GOVERNANCE_RULES  — FIRES (previously hand-mirrored here).
  *   3    OWNED WORKSPACE   — NO-OP. Ownership means `workspace.linkedAgentId ===
  *                            agentUserId`; with no agent that can never be true.
- *   4    explicit autoApproveFor — NO-OP by design (`undefined`), so rung 8
- *                            falls back to DEFAULT_AUTO_APPROVE — byte-identical
- *                            to what this path did by hand.
  *   5    writesRequireProposal — NO-OP, **and it has no reachable source**. The
  *                            flag lives ONLY on `users.agentMetadata`
  *                            (schema/users.ts:25); there is no workspace-level
@@ -1574,8 +1554,6 @@ type ExhaustiveAgentPolicyInput = AgentPolicyInput &
  *                            rung 2.8, which DOES now fire correctly (before
  *                            this change the deprecated `aiAutoApprove` toggle
  *                            could silently override it).
- *   6    agent-owned mode + destructive — NO-OP; destructive already returned at
- *                            2.5, so the rung is unreachable regardless.
  *   7    PER-CHANNEL GRANT — NO-OP. `channelCapabilities: undefined`. A grant is
  *                            a per-teammate row keyed on a channel MEMBER; an
  *                            unattributed key is not a member of anything.
@@ -1606,9 +1584,7 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     agentCapabilities: undefined, // rung 1
     subjectKind: undefined, // rung 1 — read only alongside agentCapabilities
     isAgentOwnedWorkspace: undefined, // rung 3
-    autoApproveFor: undefined, // rung 4 → rung 8 uses DEFAULT_AUTO_APPROVE
     writesRequireProposal: undefined, // rung 5 — no reachable source
-    governanceMode: undefined, // rung 6
     channelCapabilities: undefined, // rungs 2.7-tighten + 7
     capabilityGovernance: undefined, // rung 2.7
     capabilityExecMode: undefined, // rung 2.7
