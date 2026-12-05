@@ -971,7 +971,7 @@ export function ModuleFrame({
 
   // The link door and "open this", as for a stored page (`html-frame`).
   const linkDoor = useFrameLinkDoor(frameRef, live, run);
-  // A kit layer the frame asks for on demand (the diagram engine): contract v10.
+  // A kit layer the frame asks for on demand (the diagram engine): contract v11.
   useFrameModuleDoor(frameRef, live, run);
 
   // The reader switched theme: the running frame repaints itself (on its

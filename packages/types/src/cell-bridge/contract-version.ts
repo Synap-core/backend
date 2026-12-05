@@ -46,10 +46,11 @@
  *      would leave it: the fields the request sets, their values now and
  *      after); while it does, every write from the frame is answered denied.
  *      From 9 the shape also holds the declarable inputs and the proposed ops.
- *  10  the module door (`frame-modules.ts`): a frame asks its host for one of
+ *  11  the module door (`frame-modules.ts`): a frame asks its host for one of
  *      its bundle's kit layers on demand (`synap:module:get` →
  *      `synap:module`), so a heavy engine (the diagram and math engines,
- *      `kit:fences`) is carried by no srcdoc. From 10 the shape also holds
- *      the door's message types.
+ *      `kit:fences`) is carried by no srcdoc. From 11 the shape also holds
+ *      the door's message types. (10 is the space health read, backend#1576,
+ *      in flight beside this one: the order agreed is 1576 = 10, this = 11.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 10;
+export const CELL_BRIDGE_CONTRACT_VERSION = 11;

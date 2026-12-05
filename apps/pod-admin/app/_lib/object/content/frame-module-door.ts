@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The host half of the MODULE DOOR (frame contract v10,
+ * The host half of the MODULE DOOR (frame contract v11,
  * `@synap-core/types/cell-bridge` `frame-modules.ts`): a running module frame
  * asks for one of its bundle's kit layers on demand (`synap:module:get`), and
  * the console answers with the layer's text (`synap:module`), read through
@@ -51,7 +51,11 @@ export async function answerModuleRequest(
   try {
     const answer = await read(name);
     if (setSha256 && answer?.setSha256 !== setSha256) {
-      return { type: FRAME_MODULE_TYPE, id, error: MODULE_DOOR_ERRORS.otherSet };
+      return {
+        type: FRAME_MODULE_TYPE,
+        id,
+        error: MODULE_DOOR_ERRORS.otherSet,
+      };
     }
     const modules =
       answer?.modules && typeof answer.modules === "object"
@@ -61,15 +65,25 @@ export async function answerModuleRequest(
     const source =
       typeof entry === "string"
         ? entry
-        : entry && typeof entry === "object" && typeof (entry as { source?: unknown }).source === "string"
+        : entry &&
+            typeof entry === "object" &&
+            typeof (entry as { source?: unknown }).source === "string"
           ? (entry as { source: string }).source
           : null;
     if (!source)
-      return { type: FRAME_MODULE_TYPE, id, error: MODULE_DOOR_ERRORS.missing(name) };
+      return {
+        type: FRAME_MODULE_TYPE,
+        id,
+        error: MODULE_DOOR_ERRORS.missing(name),
+      };
     return { type: FRAME_MODULE_TYPE, id, source };
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
-    return { type: FRAME_MODULE_TYPE, id, error: MODULE_DOOR_ERRORS.failed(why) };
+    return {
+      type: FRAME_MODULE_TYPE,
+      id,
+      error: MODULE_DOOR_ERRORS.failed(why),
+    };
   }
 }
 
@@ -82,13 +96,16 @@ export function handleFrameModuleRequest(
   frameWindow: CellBridgeTarget | null,
   setSha256: string | null,
   read: ReadHostModule,
-  post: (frame: CellBridgeTarget, message: FrameModuleAnswer) => void = postToFrame
+  post: (
+    frame: CellBridgeTarget,
+    message: FrameModuleAnswer
+  ) => void = postToFrame
 ): boolean {
   if (!frameWindow || event.source !== frameWindow) return false;
   const request = parseFrameModuleRequest(event.data);
   if (!request) return false;
-  void answerModuleRequest(request.id, request.name, setSha256, read).then((answer) =>
-    post(frameWindow, answer)
+  void answerModuleRequest(request.id, request.name, setSha256, read).then(
+    (answer) => post(frameWindow, answer)
   );
   return true;
 }
@@ -113,7 +130,8 @@ export function useFrameModuleDoor(
         { staleTime: Infinity }
       ) as Promise<{ setSha256?: unknown; modules?: unknown }>;
     const onMessage = (event: MessageEvent) => {
-      const frame = (frameRef.current?.contentWindow ?? null) as CellBridgeTarget | null;
+      const frame = (frameRef.current?.contentWindow ??
+        null) as CellBridgeTarget | null;
       handleFrameModuleRequest(event, frame, null, read);
     };
     window.addEventListener("message", onMessage);

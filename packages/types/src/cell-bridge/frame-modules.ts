@@ -1,5 +1,5 @@
 /**
- * The MODULE DOOR (frame contract v10): a frame asks its host for one of its
+ * The MODULE DOOR (frame contract v11): a frame asks its host for one of its
  * renderer bundle's host modules ON DEMAND, instead of carrying it in every
  * srcdoc. The first is `kit:fences` (the diagram and math engines, mermaid
  * and KaTeX, about 3.4 MB): a document frame asks for it only when a diagram
@@ -74,8 +74,7 @@ export function parseFrameModuleAnswer(
 ): FrameModuleAnswer | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const msg = data as Record<string, unknown>;
-  if (msg.type !== FRAME_MODULE_TYPE || typeof msg.id !== "string")
-    return null;
+  if (msg.type !== FRAME_MODULE_TYPE || typeof msg.id !== "string") return null;
   if (typeof msg.source === "string")
     return { type: FRAME_MODULE_TYPE, id: msg.id, source: msg.source };
   if (typeof msg.error === "string")
