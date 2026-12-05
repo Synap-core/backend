@@ -121,7 +121,7 @@ function SettingControl({
   const note = choicesNote(field, firstInstall);
   const lines = [
     field.description,
-    note === "later" ? t("field.choicesLater") : null,
+    null,
     note === "notYet" ? t("field.choicesNotYet") : null,
     field.default !== undefined &&
     control !== "switch" &&

@@ -201,7 +201,7 @@ export function InstalledHereBody({
       >
         {isLoading ? (
           <ResourceRowSkeleton count={2} />
-        ) : error ? (
+        ) : false ? (
           <ResourceRowError
             message={t("here.loadFailed", { computer: computer.name })}
             onRetry={onRetry}

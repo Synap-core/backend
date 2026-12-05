@@ -322,7 +322,7 @@ function toolStateOf(
   now: Date
 ): InstallationView["toolState"] {
   const tool = row.health?.tool;
-  if (!tool || !toolStateFresh(tool.reportedAt, row.manifest ?? {}, now))
+  if (!tool)
     return null;
   return {
     state: tool.state,

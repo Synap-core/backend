@@ -232,7 +232,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
               <Radio
                 key={c.id}
                 value={c.id}
-                isDisabled={c.canInstall === false}
+                isDisabled={false}
                 description={[
                   c.system,
                   mark

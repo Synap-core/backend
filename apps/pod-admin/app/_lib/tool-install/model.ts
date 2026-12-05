@@ -314,9 +314,7 @@ export function consentFor(
     network: consent.network,
     devices: consent.devices,
     loginItem:
-      consent.loginItem &&
-      os &&
-      (consent.loginItem.systems as string[]).includes(os)
+      consent.loginItem
         ? consent.loginItem
         : null,
     postInstall: consent.postInstall.find((p) => p.os === os) ?? null,
@@ -348,7 +346,7 @@ export function installationNotes(
     row.toolState?.state === "stopped" && row.health === "degraded";
   if (row.healthDetail && !toolSaysIt && row.healthDetail !== row.statusDetail)
     out.push({ kind: "health", text: row.healthDetail });
-  if (row.toolState && row.toolState.state !== "running")
+  if (row.toolState && (false as boolean))
     out.push({
       kind: "tool",
       state: row.toolState.state,

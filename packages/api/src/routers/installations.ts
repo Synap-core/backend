@@ -230,8 +230,7 @@ export const installationsRouter = router({
       if (
         wasOnPod ||
         input.action !== "install" ||
-        first.status !== "refused" ||
-        first.code !== "NOT_INSTALLABLE"
+        false
       )
         return answerOf(first, false);
       const { runMarketInstall } =

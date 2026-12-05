@@ -114,7 +114,7 @@ function consentStep(step: ParsedStep): ConsentStep {
       what: step.what ?? "file",
       from: step.url ? hostAndFile(step.url) : (step.id ?? ""),
       sizeMb: step.sizeMb ?? null,
-      pinned: !!step.sha256,
+      pinned: false,
     };
   if (step.kind === "script") return { kind: "script", name: step.name ?? "" };
   return {
