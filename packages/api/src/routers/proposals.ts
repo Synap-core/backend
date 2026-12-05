@@ -4439,6 +4439,8 @@ export const proposalsRouter = router({
        *  `markProposalNotificationsActioned` after the loop. */
       const actionedIds: string[] = [];
       const results: RejectManyItem[] = [];
+      /** The refusals behind the `failed` results, in the same order. */
+      const refusals: unknown[] = [];
 
       for (const proposalId of input.proposalIds) {
         // Authority — SAME ladder `approve`/`revert`/`reject` enforce, per
@@ -4479,7 +4481,9 @@ export const proposalsRouter = router({
         // authority) is that item's result, never the whole call's, so the
         // rows after it are still rejected.
         if (!target) {
-          results.push(rejectItemFailure(proposalId, notFoundError()));
+          const gone = notFoundError();
+          refusals.push(gone);
+          results.push(rejectItemFailure(proposalId, gone));
           continue;
         }
         try {
@@ -4501,6 +4505,7 @@ export const proposalsRouter = router({
             roster: rosterReadFor(ctx),
           });
         } catch (error) {
+          refusals.push(error);
           results.push(rejectItemFailure(proposalId, error));
           continue;
         }
@@ -4616,6 +4621,14 @@ export const proposalsRouter = router({
             error: "Not pending, so it was not rejected.",
           });
         }
+      }
+
+      // Every item refused: nothing was rejected and nothing was merely
+      // skipped, so the call fails loudly with the first refusal, as it did
+      // before items settled alone (a person without authority sees the error,
+      // never a quiet "rejected 0"). A mixed batch answers per item.
+      if (results.length > 0 && results.every((r) => r.outcome === "failed")) {
+        throw refusals[0];
       }
 
       // ONE batched notification write for the whole reject batch. The helper
