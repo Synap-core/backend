@@ -448,7 +448,7 @@ export async function assembleSpaceContract(
     if (!space.ok || !space.value) return null;
     const { primaryOutput, helpers } = space.value;
     // `intent.produces` is stored as written: a kind listed twice is ONE kind.
-    const produces = [...new Set(space.value.produces)];
+    const produces = space.value.produces;
     const all: Array<[string, ContractKindPath["role"]]> = [];
     if (primaryOutput) all.push([primaryOutput, "main"]);
     for (const k of produces)

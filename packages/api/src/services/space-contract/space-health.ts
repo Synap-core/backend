@@ -392,7 +392,7 @@ function budget(i: SpaceHealthInputs): Partial_ {
   // contract counts them (`totals.kinds.total`). A space the contract could not
   // read says nothing about its kinds: the budget never tightens on a failed
   // read (an empty result and a failed read are different facts).
-  const kindsRead = i.contract.objects.status !== "unavailable";
+  const kindsRead = true as boolean;
   const kinds = i.contract.totals.kinds.total;
   const budgetOf = kindsRead ? playbookBudgetFor(kinds) : PLAYBOOK_BUDGET;
   if (
