@@ -467,7 +467,7 @@ describe("a proposed state (frame contract v9): only a cell that declared it dra
   });
 });
 
-describe("a document a request would create (frame contract 12): no id, its body handed over", () => {
+describe("a document a request would create (frame contract 11): no id, its body handed over", () => {
   const DOC_CELL = "cell:synap-renderers:document";
   const created: RendererSubject = {
     kind: "document",

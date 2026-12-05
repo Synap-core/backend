@@ -34,7 +34,11 @@
  *  - `attention.needsYou` with `profileSlugs` on the project: per space, per
  *    kind, a kind the pod does not hold `not_found` beside the one it does;
  *  - the log line of a project read names the project and the spaces read
- *    (2), a one-space read names neither.
+ *    (2), a one-space read names neither;
+ *  - `space.health` (frame contract 10) with `projectId: P`: each readable
+ *    space judged on its own (its own checks, its own workspaceId), B's space
+ *    not read; a space whose health read fails is `unavailable`, never a
+ *    space with no issues; with no project, one space's report.
  *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
  * same `frameRead`), and a key's grant (`canRead` with the grant: the
@@ -585,5 +589,79 @@ describe("what waits on the person and the playbooks, on a project (frame contra
       workspaceId: WA,
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("a space's health, on a space and on a project (frame contract 10)", () => {
+  type Health = {
+    workspaceId: string;
+    checks: Array<{ id: string; status: string }>;
+  };
+
+  it("space.health on one space: its own report, every check said", async () => {
+    const res = await read({
+      surface,
+      op: "space.health",
+      params: {},
+      workspaceId: WA,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Health;
+    expect(answer.workspaceId).toBe(WA);
+    expect(answer.checks.map((c) => c.id)).toEqual([
+      "playbook-overlap",
+      "playbook-budget",
+      "rule-without-reader",
+      "relation-as-property",
+      "status-without-owner",
+      "playbook-undeclared-status",
+      "always-on-skills",
+      "items-stuck",
+    ]);
+    expect(answer).not.toHaveProperty("spaces");
+  });
+
+  it("space.health on a project: one report per readable space, each its own; another person's space is not read", async () => {
+    const res = await read({
+      surface,
+      op: "space.health",
+      params: {},
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces.map((s) => [s.workspaceId, s.status])).toEqual([
+      [WA, "ok"],
+      [WC, "ok"],
+    ]);
+    expect(answer.spaces.map((s) => (s.answer as Health).workspaceId)).toEqual([
+      WA,
+      WC,
+    ]);
+    for (const space of answer.spaces) {
+      expect((space.answer as Health).checks).toHaveLength(8);
+    }
+    expect(JSON.stringify(answer)).not.toContain(WB);
+  });
+
+  it("a space whose health read fails is said, never a space with no issues", async () => {
+    h.failSpace = WC;
+    const res = await read({
+      surface,
+      op: "space.health",
+      params: {},
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces[1]).toEqual({
+      workspaceId: WC,
+      name: "A second space",
+      status: "unavailable",
+      error: "This space's read timed out.",
+    });
+    expect(answer.spaces[0]).toMatchObject({ workspaceId: WA, status: "ok" });
   });
 });

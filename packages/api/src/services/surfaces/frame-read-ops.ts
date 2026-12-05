@@ -34,6 +34,7 @@ import {
   narrowHomeToSpace,
   playbooksListAnswer,
   projectPillarsAnswer,
+  spaceHealthAnswer,
   surfacesOfAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
@@ -532,6 +533,38 @@ export async function runFrameReadOp(
           })
         )
       );
+    }
+    // ── A space's health (frame contract 10): the ONE judgement of a space,
+    // the report `synap_diagnose` (workspace mode) carries. Read as the
+    // viewer (the contract read floors the space to them and to their key's
+    // grant); a space they cannot see, or a read that fails, throws: the frame
+    // gets an error, never "no issues".
+    case "space.health": {
+      const refusal = cellBridgeReadRefusal(op, { workspaceId });
+      if (refusal || !ws) throw badRequest(refusal ?? `"${op}" needs a space.`);
+      if (!ctx.userId) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in." });
+      }
+      const [{ readSpaceHealth }, { SpaceContractNotFound }] =
+        await Promise.all([
+          import("../space-contract/space-health-sources.js"),
+          import("../space-contract/space-contract.js"),
+        ]);
+      const health = await readSpaceHealth(
+        {
+          userId: ctx.userId,
+          agentUserId: ctx.agentUserId ?? null,
+          isHubProtocol: ctx.isHubProtocol,
+        },
+        ws
+      ).catch((err: unknown) => {
+        // Not there for this viewer: the caller's "not found", never a report.
+        if (err instanceof SpaceContractNotFound) {
+          throw new TRPCError({ code: "NOT_FOUND", message: err.message });
+        }
+        throw err;
+      });
+      return spaceHealthAnswer(health);
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

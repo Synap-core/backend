@@ -743,7 +743,7 @@ describe("a Create document request, drawn as the document in a proposed frame",
 
 /* Time-dimension plan 3c716c27 P1 (founder, 4 Dec 2026): a proposed
    document opens as the real document, drawn by the document's own renderer
-   (frame contract 12: the cell is handed the proposed body), never a card. */
+   (frame contract 11: the cell is handed the proposed body), never a card. */
 const DOC_CELL = "cell:synap-renderers:document";
 const WITH_DOCUMENT_CELL = {
   bundle: {
