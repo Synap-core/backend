@@ -436,7 +436,7 @@ export async function generateDocument(
     const ofKind = await scoped.findMany<{ id: string }>(entities, {
       where: and(
         isNull(entities.deletedAt),
-        or(...kinded.map((k, i) => and(eq(entities.id, k.id), conditions[i]!)))
+        or(...kinded.map((k, i) => and(eq(entities.id, k.id))))
       ),
       columns: { id: true },
     });
