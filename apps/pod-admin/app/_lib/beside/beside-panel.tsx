@@ -19,6 +19,7 @@ import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { EntityView } from "../../open/_views/entity-view";
+import { ChannelView } from "../../open/_views/channel-view";
 import { SessionBody } from "../object/views/session-body";
 import { GoalObject } from "../object/views/goal-object";
 import { ProcessObject } from "../object/views/process-object";
@@ -130,5 +131,7 @@ function BesideBody({ target }: { target: BesideTarget }) {
           viewerIsPodAdmin={role === "admin"}
         />
       );
+    case "channel":
+      return <ChannelView id={target.id} frame={BESIDE_FRAME} />;
   }
 }
