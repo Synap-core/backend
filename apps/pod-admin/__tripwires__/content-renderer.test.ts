@@ -283,6 +283,12 @@ describe("content is drawn, never injected", () => {
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
         join("app", "proposal", "[id]", "ProposedRendered.tsx"),
+        // A pending request to create a document, drawn by the document
+        // cell with its proposed body (frame contract 10), and the document
+        // an approved one landed, drawn as its page draws it:
+        // `proposed-document.test.tsx`, `rendered-object.test.tsx`.
+        join("app", "proposal", "[id]", "ProposedDocumentRendered.tsx"),
+        join("app", "proposal", "[id]", "LiveObject.tsx"),
       ].sort()
     );
     // Non-vacuity: the door mounts the frame by its name.
