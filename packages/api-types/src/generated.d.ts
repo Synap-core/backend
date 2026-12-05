@@ -57590,7 +57590,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updateViewMode: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				context: "documents" | "entities" | "views";
+				context: "display" | "documents" | "entities" | "views";
 				mode: "grid" | "list" | "table";
 			};
 			meta: object;

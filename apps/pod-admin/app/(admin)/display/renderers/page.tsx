@@ -1,18 +1,14 @@
-"use client";
+import { redirect } from "next/navigation";
+import { legacyDisplayRedirect } from "../_lib/display-tabs";
 
 /**
- * Display › Renderers: Synap's renderers on this pod (version, updates,
- * Undo, pause) and whether the catalog they come from is signed. The one
- * door for them: Pod updates links here.
+ * The old address `/display/renderers`, from before the four tabs (decision
+ * 284356a7): it lands on the place's new home, with its query.
  */
-import { RenderersCard } from "./_lib/renderers-card";
-import { CatalogTrustCard } from "./_lib/catalog-trust-card";
-
-export default function DisplayRenderersPage() {
-  return (
-    <div className="flex flex-col gap-4">
-      <RenderersCard />
-      <CatalogTrustCard />
-    </div>
-  );
+export default async function LegacyRenderersPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  redirect(legacyDisplayRedirect("renderers", await searchParams));
 }

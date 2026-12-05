@@ -1,8 +1,14 @@
-"use client";
+import { redirect } from "next/navigation";
+import { legacyDisplayRedirect } from "../_lib/display-tabs";
 
-/** Display › How kinds look: each kind's card and detail, and who chose it. */
-import { KindLooksTab } from "../_lib/kind-looks/kind-looks-tab";
-
-export default function DisplayKindsPage() {
-  return <KindLooksTab />;
+/**
+ * The old address `/display/kinds`, from before the four tabs (decision
+ * 284356a7): it lands on the place's new home, with its query.
+ */
+export default async function LegacyKindsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  redirect(legacyDisplayRedirect("kinds", await searchParams));
 }

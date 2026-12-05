@@ -19,6 +19,7 @@
  * here.
  */
 import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
+import { objectPage } from "../../../../../_lib/object/content/markdown-model";
 
 export type CellOrigin = "built-in" | "custom";
 
@@ -113,6 +114,17 @@ export function cellRows(input: {
     ...input.custom.map((c) => row(c, "custom")).sort(byName),
     ...input.builtIns.map((c) => row(c, "built-in")).sort(byName),
   ];
+}
+
+/**
+ * A cell's own page, `/open/cell/<key>` (the one address every cell link
+ * uses, `objectPage`): what it is, where it is placed, what it may read, and
+ * the cell drawn in its frame when this console can run it.
+ */
+export function cellHref(row: Pick<CellRow, "key">): string | null {
+  // null: a key no link can carry (`parseOpenParams` refuses it): no door,
+  // rather than one to a page that cannot open.
+  return objectPage("cell", row.key);
 }
 
 /** At most this many binding names are listed on a row; the rest is a count. */
