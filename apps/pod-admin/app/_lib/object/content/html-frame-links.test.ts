@@ -255,8 +255,16 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
         return true;
       };
 
+    // The beside kinds a frame may name (`FRAME_OPEN_KINDS`). A room
+    // (`channel`) opens beside from the console's own doors, not yet from a
+    // frame: the frame contract does not list it (checked below).
+    const frameBesideKinds = BESIDE_KINDS.filter((kind) =>
+      (FRAME_OPEN_KINDS as readonly string[]).includes(kind)
+    );
+
     it("a listed kind opens beside, and the page stays where it is", () => {
-      for (const kind of BESIDE_KINDS) {
+      expect(frameBesideKinds.length).toBeGreaterThan(0);
+      for (const kind of frameBesideKinds) {
         const { e, calls } = env();
         e.beside = host(true, calls);
         const done = handleFrameOpen(
@@ -267,6 +275,18 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
         expect(done?.action, kind).toBe("beside");
         expect(calls, kind).toEqual([`beside ${kind}:${ID}`]);
       }
+    });
+
+    it("a frame cannot name a room yet: nothing opens, beside or here", () => {
+      const { e, calls } = env();
+      e.beside = host(true, calls);
+      const done = handleFrameOpen(
+        { source: FRAME, data: open("channel") },
+        FRAME,
+        e
+      );
+      expect(done).toBeNull();
+      expect(calls).toEqual([]);
     });
 
     it("a document, a view or a space still opens as its page", () => {
