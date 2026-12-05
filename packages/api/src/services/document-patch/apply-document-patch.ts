@@ -1018,11 +1018,25 @@ export async function applyDocumentPatch(
     };
   }
 
+  // Applied at once under a receipt: the sections it writes name that receipt
+  // (`proposal`), as an approved request's do, so the time mark on a section
+  // opens the event that wrote it. Only the stamp differs from what passed
+  // the gate.
+  const receiptId =
+    "autoApprovedProposalId" in perm && perm.autoApprovedProposalId
+      ? perm.autoApprovedProposalId
+      : null;
+  const written = receiptId
+    ? renderDocumentPatch(baseContent, ops, {
+        ...renderOptions,
+        writer: { ...writer, proposal: receiptId },
+      })
+    : rendered;
   const applied = await writePatch({
     doc,
     base,
     baseContent,
-    newContent: rendered.markdown,
+    newContent: written.markdown,
     author: agentUserId
       ? { kind: "ai", id: agentUserId }
       : systemAuthor
@@ -1045,7 +1059,7 @@ export async function applyDocumentPatch(
         documentEdit: buildDocumentEditRecord({
           documentId: doc.id,
           before: baseContent,
-          after: rendered.markdown,
+          after: written.markdown,
           rename,
         }),
       },
@@ -1154,6 +1168,8 @@ export async function suggestDocumentPatch(input: {
 // ─── The approval half ───────────────────────────────────────────────────────
 
 type ApprovableProposal = {
+  /** The request's id: stamped as `proposal` on each section it writes. */
+  id?: string;
   targetId: string;
   agentUserId: string | null;
   createdBy?: string | null;
@@ -1283,6 +1299,7 @@ export async function applyApprovedDocumentPatch(
     author: author ?? proposal.agentUserId ?? systemAuthor ?? humanAuthor,
     ...(sessionState ? { sessionState } : {}),
     ...(refresher ? { refresher } : {}),
+    ...(proposal.id ? { proposal: proposal.id } : {}),
   };
   const baseContent = await readPatchDocumentContent(doc);
   const rendered = renderDocumentPatch(baseContent, ops, {

@@ -111,6 +111,7 @@ import {
   RecordGroupList,
 } from "./ProposedObject";
 import { ProposedRendered } from "./ProposedRendered";
+import { ProposedDocumentRendered } from "./ProposedDocumentRendered";
 import {
   leaveOutRefs,
   leftOutRefs,
@@ -1281,6 +1282,23 @@ export function ProposalReviewBody({
       {own}
     </ProposedRendered>
   );
+  /* A document this request would CREATE is drawn by the document's own
+     renderer while it waits (time-dimension plan 3c716c27 P1, founder 4 Dec
+     2026): the person reads the real document, read-only, and decides it in
+     place with this page's bar. Decided, the page draws the landed document
+     (`LiveObject`) or the request as it was asked. */
+  const drawDocumentFor =
+    status === "pending" && singleObject
+      ? (title: string | null) => (markdown: string, own: ReactNode) => (
+          <ProposedDocumentRendered
+            markdown={markdown}
+            title={title}
+            workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+          >
+            {own}
+          </ProposedDocumentRendered>
+        )
+      : null;
   /* The object's door sits on its frame while it is to decide. */
   const aboutDoor = objectDoor ? (
     <UpdatedDoor
@@ -1603,6 +1621,9 @@ export function ProposalReviewBody({
                           framed={entityFramed || itemsFramed}
                           leftOut={itemLeftOut}
                           onRetry={defs.retryTarget}
+                          drawDocument={
+                            drawDocumentFor?.(record.title ?? null) ?? undefined
+                          }
                         >
                           {twinsUnderCard && (
                             <div className="border-t border-foreground/[0.06] pt-3">

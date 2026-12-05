@@ -190,6 +190,13 @@ export interface PatchWriter {
    * agent's. Any other writer's upsert rewrites the attributes without it.
    */
   refresher?: string;
+  /**
+   * The request that wrote it (an approved proposal, or the receipt of one
+   * applied at once). Stamped as `proposal` on every section the patch
+   * writes, so a section's time mark ("Claude Code · 5 min ago") opens the
+   * event that wrote it (time-dimension plan 3c716c27 P1c).
+   */
+  proposal?: string;
 }
 
 /**
@@ -384,6 +391,7 @@ function applyOp(
             ...(writer.refresher
               ? { [REFRESHER_SECTION_ATTRIBUTE]: writer.refresher }
               : {}),
+            ...(writer.proposal ? { proposal: writer.proposal } : {}),
             ...(op.status ? { status: op.status } : {}),
           },
         });

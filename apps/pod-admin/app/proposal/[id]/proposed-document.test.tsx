@@ -50,6 +50,12 @@ const { state, presses, approveCalls, revertCalls, docQueries, ids } =
         isLoading: false,
         error: null,
       })) as () => unknown,
+      /** `renderers.status`: no bundle unless a test installs one. */
+      renderers: { bundle: null, defaults: {}, installed: [] } as unknown,
+      /** The document cell's installed definition (`widgetDefinitions.get`). */
+      cell: undefined as unknown,
+      /** The bundle's host modules (`renderers.hostModules`). */
+      modules: undefined as unknown,
     },
     docQueries: [] as { input: unknown; enabled: boolean | undefined }[],
     presses: new Map<string, () => void>(),
@@ -162,6 +168,39 @@ vi.mock("../../../lib/trpc", async () => ({
           data: opts?.enabled ? { effectiveProperties: state.defs } : undefined,
         }),
       },
+      getEffectiveRenderers: {
+        useQuery: () => ({ data: undefined, isLoading: false, error: null }),
+      },
+    },
+    // Which renderer draws a document (`useObjectRenderer`), its cell and
+    // the bundle's host modules (`RenderedObject`).
+    renderers: {
+      status: {
+        useQuery: () => ({
+          data: state.renderers,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
+      hostModules: {
+        useQuery: () => ({
+          data: state.modules,
+          isLoading: state.modules === undefined,
+          error: null,
+          refetch() {},
+        }),
+      },
+    },
+    widgetDefinitions: {
+      get: {
+        useQuery: () => ({
+          data: state.cell,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
     },
     entities: { get: { useQuery: () => ({ data: undefined }) } },
     documents: {
@@ -210,6 +249,7 @@ import { ProposalReview } from "./ProposalReview";
 import { ProposedDocumentBody } from "./ProposedDocumentBody";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
+import { forgetHostModules } from "../../_lib/object/content/use-host-modules";
 
 const text = (html: string) =>
   html
@@ -290,6 +330,10 @@ beforeEach(() => {
   state.defs = [];
   state.role = "admin";
   state.document = () => ({ data: undefined, isLoading: false, error: null });
+  state.renderers = { bundle: null, defaults: {}, installed: [] };
+  state.cell = undefined;
+  state.modules = undefined;
+  forgetHostModules();
 });
 
 describe("a Create document request, pending", () => {
@@ -694,6 +738,113 @@ describe("a Create document request, drawn as the document in a proposed frame",
     expect(html).not.toMatch(/>\s*Content\s*</);
     // Still to decide: no decided line.
     expect(html).not.toContain("data-decided-line");
+  });
+});
+
+/* Time-dimension plan 3c716c27 P1 (founder, 4 Dec 2026): a proposed
+   document opens as the real document, drawn by the document's own renderer
+   (frame contract 10: the cell is handed the proposed body), never a card. */
+const DOC_CELL = "cell:synap-renderers:document";
+const WITH_DOCUMENT_CELL = {
+  bundle: {
+    slug: "synap-renderers",
+    version: "1",
+    setSha256: "s1",
+    reactVersion: "19.2.3",
+  },
+  defaults: { document: "document" },
+  installed: [
+    {
+      key: DOC_CELL,
+      runtime: "frame",
+      contentKind: "document",
+      viewTypes: [],
+    },
+  ],
+};
+const MODULES = {
+  notModified: false,
+  setSha256: "s1",
+  modules: {
+    react: "r",
+    reactDom: "rd",
+    reactDomClient: "rdc",
+    jsxRuntime: "jsx",
+    tokensCss: ":root{}",
+  },
+  kitExports: [],
+};
+const documentCell = (config?: unknown) => ({
+  typeKey: DOC_CELL,
+  rendererType: "frame",
+  rendererSource: "export default function Doc() { return null; }",
+  workspaceId: null,
+  ...(config === undefined ? {} : { defaultConfig: config }),
+});
+
+describe("a Create document request, drawn by the document's own renderer", () => {
+  beforeEach(() => {
+    state.renderers = WITH_DOCUMENT_CELL;
+    state.modules = MODULES;
+  });
+
+  it("pending: a document cell that declared the proposed input draws it, in the frame, instead of the preview", () => {
+    state.cell = documentCell({ inputs: ["proposed"] });
+    state.proposal = documentCreate("pending", longBody());
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(frame).toContain("data-proposed-document-rendered");
+    expect(iframes(frame)).toHaveLength(1);
+    // The page's own preview is not drawn beside it: one document, not two.
+    expect(frame).not.toContain("data-proposed-document-body");
+    expect(text(frame)).not.toContain("Read the whole document");
+    // Deciding stays this page's bar, around the frame.
+    expect(text(html)).toContain("Approve");
+  });
+
+  it("a document cell that did not declare it never runs: the page's preview", () => {
+    state.cell = documentCell();
+    state.proposal = documentCreate("pending", longBody());
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(iframes(frame)).toHaveLength(0);
+    expect(frame).toContain('data-proposed-document-body="preview"');
+    expect(text(frame)).toContain("Read the whole document");
+  });
+
+  it("no bundle on the pod: the page's preview, as before", () => {
+    state.renderers = { bundle: null, defaults: {}, installed: [] };
+    state.cell = documentCell({ inputs: ["proposed"] });
+    state.proposal = documentCreate("pending", longBody());
+    const html = render();
+    expect(iframes(html)).toHaveLength(0);
+    expect(html).toContain('data-proposed-document-body="preview"');
+  });
+
+  it("a whole HTML page never goes to a cell, declared or not: its preview reads nothing", () => {
+    state.cell = documentCell({ inputs: ["proposed"] });
+    state.proposal = documentCreate(
+      "pending",
+      "<!doctype html><html><body>REPORT</body></html>"
+    );
+    const html = render();
+    expect(html).not.toContain("data-proposed-document-rendered");
+  });
+
+  it("approved: the landed document is drawn by the same renderer, live, its change folded", () => {
+    state.cell = documentCell({ inputs: ["proposed"] });
+    state.proposal = decidedCreate("approved");
+    state.document = liveDocument("markdown", "# Note\n\nBody as it is now.");
+    const html = render();
+    const live = html.slice(
+      html.indexOf("data-live-object"),
+      html.indexOf("data-what-changed")
+    );
+    expect(iframes(live)).toHaveLength(1);
+    // The fold keeps the request as it was asked, never a second cell.
+    const fold = html.slice(html.indexOf("data-what-changed"));
+    expect(fold).not.toContain("data-proposed-document-rendered");
+    expect(text(fold)).toContain("Body as approved.");
   });
 });
 
