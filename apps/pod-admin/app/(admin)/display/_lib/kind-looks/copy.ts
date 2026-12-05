@@ -10,7 +10,6 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
-  "search.placeholder": "Search kinds",
   "filter.chosenBy": "Chosen by",
   "filter.space": "Space",
   "filter.space.all": "Whole pod",
@@ -73,7 +72,6 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "search.placeholder": "Rechercher un type",
   "filter.chosenBy": "Choisi par",
   "filter.space": "Espace",
   "filter.space.all": "Tout le pod",

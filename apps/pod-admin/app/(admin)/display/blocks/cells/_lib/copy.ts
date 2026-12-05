@@ -9,7 +9,6 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "cells.title": "Cells",
   "cells.hint": "What draws each block of a board, a view or a page",
-  "cells.search": "Search cells",
   "cells.noDescription": "No description.",
   "cells.filter.origin": "Origin",
   "cells.filter.anyOrigin": "Any origin",
@@ -39,7 +38,6 @@ export const fr: Catalog<typeof en> = {
   "cells.title": "Cellules",
   "cells.hint":
     "Ce qui dessine chaque bloc d’un tableau, d’une vue ou d’une page",
-  "cells.search": "Rechercher une cellule",
   "cells.noDescription": "Pas de description.",
   "cells.filter.origin": "Origine",
   "cells.filter.anyOrigin": "Toute origine",

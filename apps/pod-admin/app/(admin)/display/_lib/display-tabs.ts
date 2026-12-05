@@ -1,11 +1,13 @@
 /**
- * The Display page's tabs and the places inside them: ONE list, read by the
- * tab strip, the part switch, the `/display` redirect, the old addresses'
+ * The Display page's sections and the places inside them: ONE list, read by
+ * the sidebar, the part switch, the one search box, the `/display` redirect, the old addresses'
  * redirects and every link to a place (`displayTabHref`).
  *
- * Four tabs (founder decision 284356a7): Views and boards (`views`), Pages
- * (`pages`), Looks (`looks`: how each kind looks, and the extra screens one
- * object has) and Building blocks (`blocks`: cells and renderers). A tab with
+ * Four sections (founder decision 284356a7), drawn as a sidebar since 5 Dec
+ * 2026 (they were top tabs; the key is still called a "tab"): Views and
+ * boards (`views`), Pages (`pages`), Looks (`looks`: how each kind looks, and
+ * the extra screens one object has) and Building blocks (`blocks`: cells and
+ * renderers). The routes did not move with the sidebar. A tab with
  * one place is its own route segment (`display/views/page.tsx`); a tab with
  * several has one route per place (`display/looks/kinds/page.tsx`) and a
  * part switch between them. The first tab is where `/display` lands; a tab
@@ -48,15 +50,33 @@ export interface DisplayPlace {
   label?: DisplayCopyKey;
   /** Its list can be drawn as a gallery or a list (the one switch). */
   layout: boolean;
+  /**
+   * The words of the page's one search box on this place; none when the
+   * place has nothing to search (the box is not drawn there, and what was
+   * typed waits for the next place that searches).
+   */
+  search?: DisplayCopyKey;
 }
 
 /** Every place, in order; the places of one tab are its parts, in order. */
 export const DISPLAY_PLACES = [
-  { key: "views", tab: "views", layout: true },
-  { key: "pages", tab: "pages", layout: true },
-  { key: "kinds", tab: "looks", label: "part.kinds", layout: true },
+  { key: "views", tab: "views", layout: true, search: "search.views" },
+  { key: "pages", tab: "pages", layout: true, search: "search.pages" },
+  {
+    key: "kinds",
+    tab: "looks",
+    label: "part.kinds",
+    layout: true,
+    search: "search.kinds",
+  },
   { key: "surfaces", tab: "looks", label: "part.surfaces", layout: true },
-  { key: "cells", tab: "blocks", label: "part.cells", layout: true },
+  {
+    key: "cells",
+    tab: "blocks",
+    label: "part.cells",
+    layout: true,
+    search: "search.cells",
+  },
   { key: "renderers", tab: "blocks", label: "part.renderers", layout: false },
 ] as const satisfies readonly DisplayPlace[];
 
@@ -79,6 +99,12 @@ function placeOf(key: DisplayPlaceKey): DisplayPlace {
 /** Whether a place draws a list (and so offers the gallery / list switch). */
 export function placeDrawsList(key: DisplayPlaceKey): boolean {
   return placeOf(key).layout;
+}
+
+/** The words of the search box on a place, or null: it has nothing to search. */
+export function placeSearch(key: DisplayPlaceKey): DisplayCopyKey | null {
+  const place: DisplayPlace = placeOf(key);
+  return place.search ?? null;
 }
 
 /** A place's path under `/display`: `views`, or `looks/kinds` in a tab with parts. */
