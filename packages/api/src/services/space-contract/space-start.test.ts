@@ -257,7 +257,7 @@ describe("start block: honest about what the space does not declare", () => {
     expect(start.path.value.handles).toEqual([
       { kind: "post", noun: expect.any(String), lifecycle: "declared" },
     ]);
-    expect(start.first).toMatch(/handles one kind \(post\)/);
+    expect(start.first).toMatch(/handles one kind: post\./);
   });
 
   describe("several kinds and no primary (founder decision b18c2e7e)", () => {
@@ -283,7 +283,7 @@ describe("start block: honest about what the space does not declare", () => {
         ["campaign", "none"],
         ["post", "declared"],
       ]);
-      expect(start.first).toMatch(/handles several kinds \(campaign, post\)/);
+      expect(start.first).toMatch(/handles several kinds: campaign, post\./);
       expect(start.waitsOnPerson.status).toBe("derived");
       const body = renderHowWeWorkHere(start).body;
       expect(body).toContain("campaign (no lifecycle)");
