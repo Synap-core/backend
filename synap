@@ -4611,7 +4611,48 @@ _ue_record() { # <status> <from> <to> <reason> <dbRestored true|false> [backup] 
         '{kind:"pod.update", status:$status, from:$from, to:$to, reason:$reason, dbRestored:$db, backup:$backup}
          + (if $schema == "" then {} else {schema:$schema} end)
          + (if $req == "" then {} else {request:$req} end)')"
+    rm -f state/update-run   # an outcome is recorded: this run is over
     _synap_event "$ev" 1 state/last-update.json
+}
+
+# ── what the running update is doing, and whether it can be stopped ──────────
+# state/update-run (key=value, read by deploy/update-lock.sh and `synap update
+# --status|--cancel`) names the engine's pid, mode and PHASE. safe=1 while
+# nothing has changed on the pod (resolve, build, checks, pull, backup); the
+# engine sets safe=0 at step 5, when the release starts being applied, and from
+# then on a stop is a rollback, never a plain cancel. Removed by _ue_record.
+_ue_phase() { # <phase> <safe 1|0> — cwd = deploy dir
+    UE_PHASE="$1"
+    [ -n "${UE_RUN_SINCE:-}" ] || UE_RUN_SINCE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    mkdir -p state
+    printf 'pid=%s\nmode=%s\nphase=%s\nsafe=%s\nsince=%s\nphase_since=%s\nlog=%s\n' \
+        "$$" "${UE_RUN_MODE:-}" "$1" "$2" "$UE_RUN_SINCE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${SYNAP_RUN_LOG:-}" \
+        > state/update-run.tmp && mv -f state/update-run.tmp state/update-run
+}
+
+# TERM every descendant of <pid>, deepest first. Bash holds a trap until its
+# foreground child ends, so stopping a 34 min `docker build` needs its client
+# stopped too (BuildKit cancels a build whose client has gone).
+_synap_kill_descendants() { # <pid>
+    local c kids
+    # set -e: pgrep exits 1 when there is no child, which is the normal end of the
+    # recursion, and a child that already left makes kill fail: neither stops the script.
+    if command -v pgrep >/dev/null 2>&1; then kids="$(pgrep -P "$1" 2>/dev/null)" || kids=""
+    else kids="$(ps -eo pid=,ppid= 2>/dev/null | awk -v p="$1" '$2 == p {print $1}')" || kids=""; fi
+    for c in $kids; do
+        _synap_kill_descendants "$c"
+        kill -TERM "$c" 2>/dev/null || true
+    done
+}
+
+# INT/TERM/HUP before step 5: nothing was changed, so this is a clean stop, not a
+# rollback. Step 5 replaces it with the rollback trap.
+_ue_cancelled() {
+    trap - INT TERM HUP
+    _synap_kill_descendants "$$"
+    _ue_err "update stopped during '${UE_PHASE:-start}' — nothing was changed; the pod keeps serving ${UE_FROM:-its current release}."
+    _ue_record aborted "${UE_FROM:-}" "${UE_TO:-local}" "stopped by an operator (${UE_PHASE:-start})" false
+    exit 143
 }
 
 # The ONE host event recorder (update, heal, units): stamps ts + pod onto
@@ -4735,6 +4776,46 @@ _ue_source_build_allowed() { # [quiet] — cwd = deploy dir; quiet: decide only 
     _ue_err "  A pod updates from a published release, pulled by digest: synap update --release <main-<sha7>|vX.Y.Z|fast|stable>"
     _ue_err "  To build here on purpose: synap update --from-source (typed by a person), or declare a dev host with --dev-host / SYNAP_ALLOW_SOURCE_BUILD=1 in deploy/.env"
     return 1
+}
+
+# A host build is refused when the machine cannot carry it (founder, 3 Dec 2026).
+# perso built for 34 min inside a 16 GB container while the Proxmox host was in
+# swap: the backend and pod-admin went unhealthy, /health timed out, and the
+# update could not be stopped. BuildKit has no memory cap (`docker buildx build`
+# offers --ulimit only, v0.34), and the build runs in dockerd, so `nice` on the
+# client does nothing: the one protection is not starting. Two reads, both
+# before anything is built or changed:
+#   - MemAvailable below SYNAP_BUILD_MIN_AVAIL_MB (default 6144, about the Node
+#     build's 4 GB heap plus headroom for the running pod);
+#   - memory PRESSURE already high: /proc/pressure/memory `some avg60` above
+#     SYNAP_BUILD_MAX_MEM_PRESSURE percent (default 20). An LXC reads the HOST's
+#     value, which is the only way a container sees a host that is thrashing
+#     (perso that day: MemAvailable looked fine, pressure was 40).
+# 0 on either variable switches that check off. A file that cannot be read (a
+# macOS dev install) is no guard, never a refusal. SYNAP_PROC_MEMINFO and
+# SYNAP_PROC_PRESSURE point the reads at fixtures in tests.
+_ue_build_memory_ok() {
+    local need="${SYNAP_BUILD_MIN_AVAIL_MB:-6144}" maxp="${SYNAP_BUILD_MAX_MEM_PRESSURE:-20}" have p
+    [[ "$need" =~ ^[0-9]+$ ]] || need=6144
+    [[ "$maxp" =~ ^[0-9]+$ ]] || maxp=20
+    local hint="Apply the published release instead: synap update --release fast  (or main-<sha7>). To build anyway: SYNAP_BUILD_MIN_AVAIL_MB=0 SYNAP_BUILD_MAX_MEM_PRESSURE=0 synap update --from-source. Nothing was changed."
+    if [ "$need" -gt 0 ]; then
+        have="$(awk '/^MemAvailable:/ {printf "%d", $2 / 1024; exit}' "${SYNAP_PROC_MEMINFO:-/proc/meminfo}" 2>/dev/null)" || have=""
+        if [[ "$have" =~ ^[0-9]+$ ]] && [ "$have" -lt "$need" ]; then
+            _ue_err "only ${have} MB of memory is available and a host build needs about ${need} MB: it would push the running pod into swap and it would stop answering for the whole build."
+            _ue_err "$hint"
+            return 1
+        fi
+    fi
+    if [ "$maxp" -gt 0 ]; then
+        p="$(awk '$1 == "some" {for (i = 2; i <= NF; i++) if ($i ~ /^avg60=/) {sub(/avg60=/, "", $i); printf "%d", $i; exit}}' "${SYNAP_PROC_PRESSURE:-/proc/pressure/memory}" 2>/dev/null)" || p=""
+        if [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -gt "$maxp" ]; then
+            _ue_err "this host is already under memory pressure (${p}% of the last minute stalled on memory, limit ${maxp}%): a build would starve the running pod."
+            _ue_err "$hint"
+            return 1
+        fi
+    fi
+    return 0
 }
 
 # A host build is BOUNDED (decision ce5fb987): a hung `docker build` client
@@ -4888,6 +4969,8 @@ _ue_build_from_source() { # <out-manifest>
         [ -n "$v" ] || v="$(_ue_env_get "$k")"      # first-party: the pin this pod has (manifest rules check it)
         if [ -n "$v" ]; then carry="$(jq -c --arg k "$k" --arg v "$v" '. + {($k): $v}' <<<"$carry")"; fi
     done <<<"$pins"
+    _ue_build_memory_ok || return 1
+    _ue_phase build 1
     _ue_log "Building ${be} and ${pa} from ${repo_root} (commit ${sha:0:12})..."
     if ! _ue_docker_build backend -f "$repo_root/deploy/Dockerfile" --build-arg "GIT_SHA=${sha}" -t "$be" "$repo_root"; then
         _ue_build_cache_reset
@@ -5411,6 +5494,9 @@ synap_update_engine() {
     _ue_adopt_running
     _ue_prune_images   # room first: this pod's old release images, before any disk check
     UE_FROM="$(_ue_current_release_id)"
+    UE_RUN_MODE="$mode"
+    _ue_phase resolve 1
+    trap '_ue_cancelled' INT TERM HUP   # step 5 swaps in the rollback trap
 
     # 1. the target release
     if [ "$mode" = source ]; then
@@ -5501,11 +5587,13 @@ synap_update_engine() {
     # perso, 27 Nov 2026, the cache reached 9.7 GB during the build and this
     # check then aborted the update ("not enough disk") after a 17-min build.
     # Cap it again here; the built images are not cache and stay.
+    _ue_phase checks 1
     _ue_cap_build_cache || true
     _ue_disk_ok || { _ue_record aborted "$UE_FROM" "$UE_TO" "not enough disk" false; exit 1; }
     _preflight_compose_check "$(pwd)" || { _ue_record aborted "$UE_FROM" "$UE_TO" "compose preflight failed" false; exit 1; }
 
     # 3. pull by digest — a failure here leaves the pod exactly as it was
+    _ue_phase pull 1
     _ue_log "Pulling release images by digest (nothing changed yet)..."
     if ! _ue_pull_images "$m"; then
         _ue_err "image pull failed — nothing was changed; the pod keeps serving ${UE_FROM:-its current release}."
@@ -5514,6 +5602,7 @@ synap_update_engine() {
     fi
 
     # 4. snapshot + verified pre-update dump (Cloudron rule: no backup, no update)
+    _ue_phase backup 1
     (umask 077 && cp -p .env state/update/env.before) || { _ue_err "cannot snapshot .env"; _ue_record aborted "$UE_FROM" "$UE_TO" "could not snapshot .env" false; exit 1; }
     rm -f state/update/kratos.yml.before   # a previous run's snapshot is never restored
     _run_pgdata_guard
@@ -5547,6 +5636,7 @@ synap_update_engine() {
 
     # 5. from here on every failure rolls back
     trap '_ue_rollback "interrupted"' INT TERM HUP
+    _ue_phase apply 0   # after the trap: a stop from here on is a rollback, never a plain cancel
     set +e
     _ue_install_bundle || _ue_rollback "installing the release's deploy files failed"
     _ue_write_release_env "$m" .env || _ue_rollback "writing the release image pins failed"
@@ -5770,6 +5860,8 @@ cmd_update() {
                 cat <<'USAGE'
 synap update [--release <id|fast|stable>] [--from-source] [--force]
              [--allow-older-or-same-commit] [--unattended] [--insecure-skip-verify]
+synap update --status | --follow | --cancel
+synap update <options> --replace
 
   --release <ref>   apply a published release: a release id (main-<sha7>, vX.Y.Z)
                     or a channel — fast (every green main push) | stable (v* tags).
@@ -5781,6 +5873,10 @@ synap update [--release <id|fast|stable>] [--from-source] [--force]
                     released (main-<sha7>) applies that release instead
                     (SYNAP_SOURCE_PULL_FIRST=0 always builds). Each image
                     build stops after SYNAP_BUILD_TIMEOUT_SEC (2400).
+                    Refused, before anything is built, when this host cannot
+                    carry the build: under SYNAP_BUILD_MIN_AVAIL_MB (6144) of
+                    available memory, or memory pressure over
+                    SYNAP_BUILD_MAX_MEM_PRESSURE (20 %). 0 switches a check off.
                     Unattended, it needs a declared dev host.
   --dev-host        declare this host a dev host: the unattended source
                     channel may build, and install defaults to source
@@ -5803,6 +5899,14 @@ synap update [--release <id|fast|stable>] [--from-source] [--force]
                     goes on, for this run only. The default refuses it.
   --follow          watch the latest update started from a terminal (or show
                     its log once it has ended).
+  --status          say whether an update is running, in which phase, and
+                    whether it can be stopped.
+  --cancel          stop a running update while that changes nothing on the pod
+                    (resolve, build, checks, pull, backup). Refused once the
+                    release is being applied: it then rolls back by itself if
+                    it fails.
+  --replace         with your own options: stop a running update as --cancel
+                    does, then run this one instead.
 
 Started from a terminal, the update runs on its own and the terminal only
 watches its log (deploy/state/runs/update-*.log): Ctrl-C, a closed or stalled
@@ -9327,6 +9431,97 @@ _synap_update_follow() { # `synap update --follow`: the latest person-started up
     echo -e "${BLUE}That update has ended (exit $(cat "$log.rc" 2>/dev/null || echo unknown)). Its log: ${log}${NC}"
 }
 
+# ── the words of `synap update`, checked BEFORE anything starts ──────────────
+# 3 Dec 2026: `synap update help` read `help` as a release id, detached into a
+# background run, and only then met the lock of a build that could not be stopped.
+# A bare word must look like a release id or a channel; an unknown option is
+# refused; `help` is the usage. Nothing is detached, locked or built on a typo.
+# An explicit `--release X` only has to be a token that is not an option: the
+# registry says whether X exists, and a wrong one changes nothing.
+_synap_update_check_args() { # the words after `update`: 0 ok | 3 = `help` | 2 = refused
+    local a re='^(latest|fast|stable|main-[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+\.[0-9]+([.+-][0-9A-Za-z.+-]+)?)$'
+    while [ $# -gt 0 ]; do
+        a="$1"; shift
+        case "$a" in
+            --release|-r|--version|-v)
+                case "${1:-}" in
+                    ""|-*) echo "❌ ${a} needs a release id or a channel (fast|stable). Nothing was started." >&2; return 2 ;;
+                esac
+                shift ;;
+            --from-source|--build|-b|--local|-l|--dev-host|--from-image|--force|--allow-older-or-same-commit|--unattended|--insecure-skip-verify|--follow|--status|--cancel|--replace|-h|--help) ;;
+            help) return 3 ;;
+            -*) echo "❌ Unknown option '${a}'. Nothing was started. See: synap update --help" >&2; return 2 ;;
+            *)
+                if ! [[ "$a" =~ $re ]]; then
+                    echo "❌ '${a}' is not a release id or a channel. Nothing was started." >&2
+                    echo "   Use: synap update --release fast | stable | main-<sha7> | vX.Y.Z      (synap update --help)" >&2
+                    return 2
+                fi ;;
+        esac
+    done
+    return 0
+}
+
+# `synap update --status`: is an update running, in which phase, may it be stopped.
+_synap_update_status() {
+    local dir sd
+    dir="$(get_deploy_dir)"
+    [ -n "$dir" ] || { echo "Not in a Synap installation directory"; return 1; }
+    sd="$dir/state"
+    if _synap_update_run_read "$sd"; then
+        echo "An update is running (pid ${_sur_pid}): ${_sur_mode:-update}, started ${_sur_since:-?}."
+        echo "  Phase: ${_sur_phase}, since ${_sur_phase_since:-?}"
+        if [ "$_sur_safe" = 1 ]; then
+            echo "  Stoppable: yes. Nothing has been changed on the pod yet:  synap update --cancel"
+        else
+            echo "  Stoppable: no. The release is being applied; it rolls back by itself if it fails."
+        fi
+        echo "  Watch it:  synap update --follow${_sur_log:+   (log: ${_sur_log})}"
+        return 0
+    fi
+    echo "No update is running."
+    if [ -s "$sd/last-update.json" ] && command -v jq >/dev/null 2>&1; then
+        jq -r '"Last update: \(.status), \(.from // "?") -> \(.to // "?")" + (if (.reason // "") != "" then " (\(.reason))" else "" end) + ", at \(.ts // "?")"' "$sd/last-update.json" 2>/dev/null
+    fi
+    return 0
+}
+
+# `synap update --cancel` (and --replace): stop a running update while that
+# changes nothing on the pod (resolve, build, checks, pull, backup), refuse once
+# the release is being applied (a stop is then a rollback, which the engine does
+# by itself on a failure). The engine's trap (_ue_cancelled) records the outcome;
+# the descendants are stopped here because bash holds a trap until its foreground
+# child ends, and a docker build can run 40 min. 0 = nothing runs any more.
+_synap_update_cancel() {
+    local dir sd pid phase i
+    dir="$(get_deploy_dir)"
+    [ -n "$dir" ] || { echo "Not in a Synap installation directory"; return 1; }
+    sd="$dir/state"
+    if ! _synap_update_run_read "$sd"; then
+        echo "No update is running."
+        return 0
+    fi
+    if [ "$_sur_safe" != 1 ]; then
+        echo "❌ The update is in its '${_sur_phase}' phase: it is applying the release, and stopping it now could leave the pod half-updated." >&2
+        echo "   It rolls back by itself if it fails. Watch it:  synap update --follow${_sur_log:+   (log: ${_sur_log})}" >&2
+        return 1
+    fi
+    pid="$_sur_pid"; phase="$_sur_phase"
+    echo "Stopping the update (pid ${pid}, '${phase}' phase). Nothing has been changed on the pod."
+    kill -TERM "$pid" 2>/dev/null || true
+    _synap_kill_descendants "$pid"
+    for i in $(seq 1 "${SYNAP_CANCEL_WAIT_SEC:-60}"); do
+        _synap_pid_alive "$pid" || break
+        sleep 1
+    done
+    if _synap_pid_alive "$pid"; then
+        echo "❌ The update (pid ${pid}) is still running ${SYNAP_CANCEL_WAIT_SEC:-60} s after the stop. Check:  synap update --status" >&2
+        return 1
+    fi
+    echo "✓ The update stopped. The pod keeps serving its current release."
+    return 0
+}
+
 _synap_detach_update() { # "$@" = the command line; returns only when the update runs here
     [ -z "${SYNAP_DETACHED:-}" ] || return 0
     [ "${SYNAP_UPDATE_FOREGROUND:-}" = 1 ] && return 0
@@ -9351,14 +9546,29 @@ _synap_detach_update() { # "$@" = the command line; returns only when the update
     exit $?
 }
 if [ "${1:-}" = update ]; then
-    case " ${*:2} " in *" --follow "*) _synap_update_follow; exit $? ;; esac
+    _synap_update_check_args "${@:2}" && _suc_rc=0 || _suc_rc=$?   # set -e: a 2 or 3 is an answer, not a failure
+    case "$_suc_rc" in 0) ;; 3) set -- update --help ;; *) exit 2 ;; esac
+    case " ${*:2} " in
+        *" --follow "*) _synap_update_follow; exit $? ;;
+        *" --status "*) _synap_update_status; exit $? ;;
+        *" --cancel "*) _synap_update_cancel; exit $? ;;
+    esac
+    case " ${*:2} " in
+        *" --replace "*)
+            _synap_update_cancel || exit 1   # refused while the release is being applied
+            _suc_args=(); for _suc_a in "$@"; do [ "$_suc_a" = --replace ] || _suc_args+=("$_suc_a"); done
+            set -- "${_suc_args[@]}" ;;
+    esac
     _synap_detach_update "$@"
 fi
 
 # Pod-mutating commands serialise on <deploy_dir>/state/update.lock.
+# The usage text changes nothing: `synap update --help` never waits for a lock.
+_synap_help_only=""
+if [ "${1:-}" = update ]; then case " ${*:2} " in *" -h "*|*" --help "*) _synap_help_only=1 ;; esac; fi
 case "${1:-help}" in
     install|update|rebuild|reset|restore|apply|tune-postgres)
-        if ! synap_update_lock "$(get_deploy_dir)" "synap $1"; then
+        if [ -z "$_synap_help_only" ] && ! synap_update_lock "$(get_deploy_dir)" "synap $1"; then
             # An unattended run must still consume its request (no .path loop).
             case " $* " in *" --unattended "*) [ "$1" = update ] && ( cd "$(get_deploy_dir)" && _ue_unattended_busy ) ;; esac
             exit 1

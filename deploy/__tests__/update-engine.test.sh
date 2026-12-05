@@ -111,6 +111,9 @@ C
 cat > "$TMP/bin/docker" <<'D'
 #!/usr/bin/env bash
 F="$FAKE"; echo "$*" >> "$F/log"
+# The engine's run phase at this very call (state/update-run, cwd = deploy dir):
+# the drill reads it to see WHERE the point of no return sits.
+[ -r state/update-run ] && echo "$* :: $(grep -E '^(phase|safe)=' state/update-run | tr '\n' ' ')" >> "$F/phase-log"
 envget() { grep "^$1=" "$FAKE_ENV" | tail -1 | cut -d= -f2-; }
 cur_image() { local v; v="$(envget SYNAP_IMAGE_BACKEND)"; [ -n "$v" ] && echo "$v" || echo "ghcr.io/synap-core/backend:$(envget BACKEND_VERSION)"; }
 stamp_of() { case "$1" in *"$NEW_DIGEST"*) [ -n "${FAKE_STAMP_WRONG:-}" ] && echo "$OLD_SHA" || echo "$NEW_SHA";; synap-dev/*) echo "$LOCAL_SHA";; *) echo "$OLD_SHA";; esac; }
@@ -257,7 +260,9 @@ case "$*" in
   "build "*)
     t=""; prev=""; for a in "$@"; do [ "$prev" = -t ] && t="$a"; prev="$a"; done
     [ -n "${FAKE_BUILD_FAIL:-}" ] && { echo "build failed (injected)" >&2; exit 1; }
-    [ -n "${FAKE_BUILD_SLEEP:-}" ] && exec sleep "$FAKE_BUILD_SLEEP"   # a hung build client
+    # A hung build client. Its command line carries THIS scenario's fake dir, so a
+    # test can find (and stop) its own sleeper without ever touching another run's.
+    [ -n "${FAKE_BUILD_SLEEP:-}" ] && exec -a "fake-build $FAKE" sleep "$FAKE_BUILD_SLEEP"
     echo "$t" >> "$F/images"; exit 0 ;;
   "run --rm --entrypoint sh "*" -c "*)
     # The postgres image's TimescaleDB libraries: FAKE_TSDB_LIBS_NEW for a
@@ -356,6 +361,7 @@ run_update() { # <args...>
     SYNAP_BUILD_MIN_FREE_MB="${SYNAP_BUILD_MIN_FREE_MB:-1}" SYNAP_BUILD_DISK_POLL_SEC="${SYNAP_BUILD_DISK_POLL_SEC:-1}" \
     SYNAP_UPDATE_HEALTHY_WAIT=0 SYNAP_UPDATE_HEALTHY_INTERVAL=0 SYNAP_KRATOS_READY_TRIES=2 SYNAP_KRATOS_READY_INTERVAL=0 \
     SYNAP_UPDATE_EDGE_TRIES=2 SYNAP_UPDATE_EDGE_INTERVAL=0 SYNAP_RELEASE_VERIFY="${SYNAP_RELEASE_VERIFY-warn}" \
+    SYNAP_BUILD_MIN_AVAIL_MB="${SYNAP_BUILD_MIN_AVAIL_MB-0}" SYNAP_BUILD_MAX_MEM_PRESSURE="${SYNAP_BUILD_MAX_MEM_PRESSURE-0}" \
     SYNAP_UPDATE_NOTIFY_CMD="touch '$S/hook-ran'" bash "$REPO/synap" update "$@" ) >"$S/out" 2>&1 </dev/null
 }
 cur_id()  { jq -r .id "$DEPLOY/state/current-release.json" 2>/dev/null; }
@@ -1038,6 +1044,79 @@ grep -qE "^builder prune -af" "$FAKE/log" && [ "$(cur_id)" = "$R1" ] && cmp -s "
   && [ "$(last status)" = aborted ] \
   && ok "sourcedisk: the cache is reset (the space comes back); the release and .env unchanged; recorded aborted" \
   || bad "sourcedisk: current=$(cur_id) status=$(last status)"
+
+# ── 6g. a host build is refused when the machine cannot carry it (3 Dec 2026) ──
+# perso built for 34 min in a 16 GB container while the Proxmox host was in swap:
+# the pod answered nothing. Two reads before anything is built: MemAvailable, and
+# the memory PRESSURE an LXC reads from its host. SYNAP_PROC_* point them at fixtures.
+printf 'MemTotal: 16777216 kB\nMemAvailable: 1048576 kB\n' > "$TMP/meminfo.low"      # 1024 MB
+printf 'MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n' > "$TMP/meminfo.ok"      # 12288 MB
+printf 'some avg10=50.00 avg60=41.20 avg300=30.00 total=1\nfull avg10=9.00 avg60=7.00 avg300=5.00 total=1\n' > "$TMP/psi.high"
+printf 'some avg10=2.00 avg60=3.10 avg300=4.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n' > "$TMP/psi.low"
+
+setup memlow r1; source_fixture memlow
+SYNAP_BUILD_MIN_AVAIL_MB=6144 SYNAP_PROC_MEMINFO="$TMP/meminfo.low" SYNAP_PROC_PRESSURE="$TMP/psi.low" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" != 0 ] && grep -q "only 1024 MB of memory is available" "$S/out" && grep -q "synap update --release fast" "$S/out" \
+  && ok "memlow: a build is refused with 1024 MB available, and the release path is named" || { bad "memlow: rc=$rc"; show; }
+! grep -q '^build ' "$FAKE/log" && [ "$(cur_id)" = "$R1" ] && ok "memlow: nothing was built and the release is unchanged" || bad "memlow: built or changed: $(grep '^build ' "$FAKE/log" | head -1) cur=$(cur_id)"
+
+setup mempsi r1; source_fixture mempsi
+SYNAP_BUILD_MAX_MEM_PRESSURE=20 SYNAP_PROC_MEMINFO="$TMP/meminfo.ok" SYNAP_PROC_PRESSURE="$TMP/psi.high" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" != 0 ] && grep -q "already under memory pressure (41% " "$S/out" && ! grep -q '^build ' "$FAKE/log" \
+  && ok "mempsi: plenty of free memory but a host at 41% pressure still refuses the build" || { bad "mempsi: rc=$rc"; show; }
+
+# The guard must not over-refuse: enough memory and a calm host reach the build,
+# and a file that cannot be read is no guard at all.
+setup memok r1; source_fixture memok
+SYNAP_BUILD_MIN_AVAIL_MB=6144 SYNAP_BUILD_MAX_MEM_PRESSURE=20 SYNAP_PROC_MEMINFO="$TMP/meminfo.ok" SYNAP_PROC_PRESSURE="$TMP/psi.low" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source
+grep -q '^build ' "$FAKE/log" && ok "memok: 12288 MB available and 3% pressure reach the build" || { bad "memok: no build ran"; show; }
+setup memnone r1; source_fixture memnone
+SYNAP_BUILD_MIN_AVAIL_MB=6144 SYNAP_BUILD_MAX_MEM_PRESSURE=20 SYNAP_PROC_MEMINFO="$TMP/none.meminfo" SYNAP_PROC_PRESSURE="$TMP/none.psi" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source
+grep -q '^build ' "$FAKE/log" && ok "memnone: unreadable meminfo and pressure files are no guard (a macOS dev install builds)" || { bad "memnone: no build ran"; show; }
+setup memoff r1; source_fixture memoff
+SYNAP_BUILD_MIN_AVAIL_MB=0 SYNAP_BUILD_MAX_MEM_PRESSURE=0 SYNAP_PROC_MEMINFO="$TMP/meminfo.low" SYNAP_PROC_PRESSURE="$TMP/psi.high" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source
+grep -q '^build ' "$FAKE/log" && ok "memoff: 0 switches both checks off (the documented override)" || { bad "memoff: no build ran"; show; }
+
+# ── 6h. a running update can be stopped while that changes nothing ───────────
+# The engine says its phase (state/update-run); `synap update --cancel` stops it
+# in a safe phase, and the run records "stopped by an operator". 3 Dec 2026: the
+# only way out of a 34 min build was to find the docker client by hand.
+setup cancelbuild r1; source_fixture cancelbuild
+cp "$DEPLOY/.env" "$S/env.orig"
+# The cleanup below finds the build client by its command line, which carries this
+# scenario's own fake dir: two drills in parallel (or the negative controls) must
+# never see, or kill, each other's sleeper.
+CB_SLEEP=61
+started=$SECONDS
+FAKE_BUILD_SLEEP=$CB_SLEEP SYNAP_SKIP_GIT_SYNC=1 run_update --from-source &
+BG=$!
+for _i in $(seq 1 150); do grep -q '^phase=build$' "$DEPLOY/state/update-run" 2>/dev/null && break; sleep 0.2; done
+grep -q '^phase=build$' "$DEPLOY/state/update-run" 2>/dev/null && grep -q '^safe=1$' "$DEPLOY/state/update-run" && grep -q '^mode=source$' "$DEPLOY/state/update-run" \
+  && ok "cancelbuild: the engine says it is building, and that stopping it is safe" || { bad "cancelbuild: update-run=$(cat "$DEPLOY/state/update-run" 2>/dev/null | tr '\n' ' ')"; }
+cancel_out="$( cd "$S"; PATH="$TMP/bin:$PATH" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_CANCEL_WAIT_SEC=30 bash "$REPO/synap" update --status 2>&1 </dev/null )"
+case "$cancel_out" in *"An update is running"*"Phase: build"*"Stoppable: yes"*) ok "cancelbuild: --status names the phase and that it can be stopped" ;; *) bad "cancelbuild: --status said: $cancel_out" ;; esac
+cancel_out="$( cd "$S"; PATH="$TMP/bin:$PATH" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_CANCEL_WAIT_SEC=30 bash "$REPO/synap" update --cancel 2>&1 </dev/null )"; crc=$?
+wait "$BG" 2>/dev/null
+[ "$crc" = 0 ] && [ $((SECONDS - started)) -lt 45 ] && ok "cancelbuild: --cancel returned 0 and the ${CB_SLEEP} s build did not run its course (${crc}, $((SECONDS - started)) s)" || { bad "cancelbuild: crc=$crc after $((SECONDS - started)) s: $cancel_out"; show; }
+[ "$(last status)" = aborted ] && [ "$(last reason)" = "stopped by an operator (build)" ] \
+  && ok "cancelbuild: the outcome is recorded as aborted, 'stopped by an operator (build)'" || bad "cancelbuild: status=$(last status) reason=$(last reason)"
+[ "$(cur_id)" = "$R1" ] && cmp -s "$DEPLOY/.env" "$S/env.orig" && ! grep -qE "^builder prune -af" "$FAKE/log" \
+  && ok "cancelbuild: the release and .env are unchanged, and the build cache was kept for the retry" || bad "cancelbuild: current=$(cur_id)"
+[ ! -e "$DEPLOY/state/update-run" ] && ! pgrep -f -- "^fake-build ${FAKE} " >/dev/null && ok "cancelbuild: no run file, and the build client is gone" || { bad "cancelbuild: leftover run file or sleeper"; pkill -f -- "^fake-build ${FAKE} " 2>/dev/null; }
+
+# Where the point of no return sits: read from the phase the engine was in at each
+# docker call of a complete release update. The pull and the backup are safe; the
+# migration (the first change to the pod) is not.
+setup phases r1; publish "$R2" 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && ok "phases: the release update completed" || { bad "phases: rc=$rc"; show; }
+grep -E '^pull ' "$FAKE/phase-log" | head -1 | grep -q 'phase=pull safe=1' \
+  && ok "phases: the pull runs in phase 'pull', safe" || bad "phases: pull: $(grep -E '^pull ' "$FAKE/phase-log" | head -1)"
+grep -E 'backend-migrate' "$FAKE/phase-log" | head -1 | grep -q 'phase=apply safe=0' \
+  && ok "phases: the migration runs in phase 'apply', NOT safe (a stop is then a rollback)" || bad "phases: migrate: $(grep -E 'backend-migrate' "$FAKE/phase-log" | head -1)"
+! grep -E 'backend-migrate|force-recreate' "$FAKE/phase-log" | grep -q 'safe=1' \
+  && ok "phases: nothing that changes the pod ever runs while the run says safe" || bad "phases: a change ran in a safe phase: $(grep -E 'backend-migrate|force-recreate' "$FAKE/phase-log" | grep 'safe=1' | head -1)"
+[ ! -e "$DEPLOY/state/update-run" ] && ok "phases: the run file is removed when the outcome is recorded" || bad "phases: update-run left behind"
 
 # ── 7. edge=traefik: caddy never touched, every other service comes up ───────
 setup traefik r1; publish "$R2" 0012_new.sql
