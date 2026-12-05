@@ -99,8 +99,12 @@ describe("a room in another frame (the beside panel)", () => {
     };
     const html = renderToStaticMarkup(<ChannelView id={ID} frame={FRAME} />);
     expect(html).toContain("FRAME-OBJECT channel Founder doors");
+    // The transcript (`RoomMessages`) is the frame page's body: its list and
+    // the message's row (who wrote it, when). Its markdown body renders once
+    // the content renderer loads, after this static render.
     const body = html.slice(html.indexOf("FRAME-OBJECT"));
-    expect(body).toContain("TRANSCRIPT-HERE");
+    expect(body).toContain('aria-label="Latest messages"');
+    expect(body).toMatch(/<li[^>]*>.*>Agent<.*dateTime="2026-12-05T10:00:00/);
   });
 
   it("a room the viewer cannot see is the frame's failure, not the bounce card", () => {
