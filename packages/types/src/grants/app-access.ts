@@ -58,6 +58,19 @@ export const APP_ACCESS_VERSION = 2 as const;
 /** Where a tier of reads holds: every space (live) or the named ones. */
 export type AccessAllOrIds = "all" | readonly string[];
 
+/**
+ * Reads held under All spaces that have no pod-wide form (founder, 4 Dec
+ * 2026, option 3; supersedes the drop of decision e1b59d38 "B" for an app
+ * that declares both kinds): each holds ONLY in `spaces`, the spaces the app
+ * declared it in (made from its `synap_templates`), never pod-wide. They are
+ * NOT in `permissions`, so a reader that does not know this part sees less,
+ * never more (fail closed).
+ */
+export interface AccessPinnedReads {
+  readonly permissions: readonly string[];
+  readonly spaces: readonly string[];
+}
+
 /** An app connection's access, v2. */
 export interface AppAccess {
   readonly version: typeof APP_ACCESS_VERSION;
@@ -67,6 +80,12 @@ export interface AppAccess {
   readonly read: {
     readonly spaces: AccessAllOrIds;
     readonly projects: AccessAllOrIds;
+    /**
+     * Only with All spaces: the reads that stay in their declared spaces
+     * (`AccessPinnedReads`). Absent = none (the canonical form omits an
+     * empty one, and drops it beside named spaces).
+     */
+    readonly pinned?: AccessPinnedReads;
   };
   /** Where everything else holds: Select only, never "all" (F2). */
   readonly write: {
@@ -155,7 +174,29 @@ export function expandAppAccess(access: AppAccess): AccessPair[] {
     if (projects === "all") add(permission, { kind: "all-projects" });
     else for (const id of projects) add(permission, { kind: "project", id });
   }
+  const pinned = pinnedReadsOf(access);
+  for (const permission of pinned.permissions)
+    for (const id of pinned.spaces) add(permission, { kind: "space", id });
   return [...out.values()];
+}
+
+/**
+ * The pinned reads an access holds (`AccessPinnedReads`), in canonical form:
+ * only under All spaces, only reads, never a read it already holds pod-wide,
+ * each once; none when either list is empty.
+ */
+export function pinnedReadsOf(access: AppAccess): AccessPinnedReads {
+  const p = access.read.pinned;
+  if (access.read.spaces !== "all" || !p)
+    return { permissions: [], spaces: [] };
+  const held = new Set(access.permissions.map((x) => x.trim()));
+  const permissions = [...new Set(p.permissions.map((x) => x.trim()))].filter(
+    (x) => isReadPermission(x) && !held.has(x)
+  );
+  const spaces = [...new Set(p.spaces)];
+  return permissions.length > 0 && spaces.length > 0
+    ? { permissions, spaces }
+    : { permissions: [], spaces: [] };
 }
 
 /** The pairs of `approved_requests`, read as an app's (`parseRequestPlace`). */
@@ -921,10 +962,12 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x) => b.includes(x));
 
 /**
- * The grant scopes a v2 access makes — at most four (more only past 64
+ * The grant scopes a v2 access makes — at most five (more only past 64
  * spaces or projects in one list):
  *   - its reads in its read spaces (no space at all for "all": the pod-wide
  *     read, which holds only `isPodWideReadPermission` reads, as today);
+ *   - under "all", its pinned reads in their declared spaces
+ *     (`pinnedReadsOf`);
  *   - its reads in its read projects (`projectIds`);
  *   - its writes in its write spaces;
  *   - its writes in its write projects.
@@ -968,6 +1011,10 @@ export function grantScopesForAccess(
     // The pod-wide read: an app holds no other read with no space.
     const podWide = reads.filter(isPodWideReadPermission);
     if (podWide.length > 0) out.push({ permissions: podWide });
+    // The reads with no pod-wide form stay in their declared spaces, in a
+    // scope of their own: never unpinned, never in a project.
+    const pinned = pinnedReadsOf(access);
+    spaces(pinned.permissions, pinned.spaces);
     spaces(writes, access.write.spaces);
   } else if (sameSet(readSpaces, access.write.spaces)) {
     spaces([...reads, ...writes], readSpaces);
@@ -1064,10 +1111,25 @@ export function parseAppAccess(raw: unknown): AppAccess | null {
   const writeProjects = idList(write.projects);
   if (!readSpaces || !readProjects || !writeSpaces || !writeProjects)
     return null;
+  // The pinned reads, when present, must be whole (a malformed part makes
+  // the whole value unreadable: fail closed, never half a document).
+  let pinned: AccessPinnedReads | undefined;
+  if (read.pinned !== undefined) {
+    const p = read.pinned as Record<string, unknown> | null;
+    if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+    const pinnedPermissions = idList(p.permissions);
+    const pinnedSpaces = idList(p.spaces);
+    if (!pinnedPermissions || !pinnedSpaces) return null;
+    pinned = { permissions: pinnedPermissions, spaces: pinnedSpaces };
+  }
   return normalizeAppAccess({
     version: APP_ACCESS_VERSION,
     permissions,
-    read: { spaces: readSpaces, projects: readProjects },
+    read: {
+      spaces: readSpaces,
+      projects: readProjects,
+      ...(pinned ? { pinned } : {}),
+    },
     write: { spaces: writeSpaces, projects: writeProjects },
   });
 }
@@ -1079,6 +1141,8 @@ export function parseAppAccess(raw: unknown): AppAccess | null {
  * spaces store NO project list (`projects: []`), because All spaces already
  * includes every project (Q1, decision fc37f740) and a project list beside
  * it would say nothing more. A display shows such reads as "all" projects.
+ * Pinned reads are kept only under All spaces, in `pinnedReadsOf`'s form,
+ * and omitted when empty (so an access without them reads as before).
  */
 export function normalizeAppAccess(access: AppAccess): AppAccess {
   const once = (ids: readonly string[]) => [...new Set(ids)];
@@ -1090,10 +1154,15 @@ export function normalizeAppAccess(access: AppAccess): AppAccess {
       : access.read.projects === "all"
         ? "all"
         : once(access.read.projects);
+  const pinned = pinnedReadsOf(access);
   return {
     version: APP_ACCESS_VERSION,
     permissions: once(access.permissions.map((p) => p.trim())),
-    read: { spaces: readSpaces, projects: readProjects },
+    read: {
+      spaces: readSpaces,
+      projects: readProjects,
+      ...(pinned.permissions.length > 0 ? { pinned } : {}),
+    },
     write: {
       spaces: once(access.write.spaces),
       projects: once(access.write.projects),

@@ -722,6 +722,28 @@ describe("the package-updates doors", () => {
   });
 });
 
+describe("a version the control plane replaced since it was shown", () => {
+  it("a person's apply installs the newest instead of failing, and the receipt names it", async () => {
+    const { v1, v2 } = await installedV1ThenV2(5 * 60 * 1000);
+    await syncRendererBundleUpdates({ settings: auto, now: NOW });
+    // The CP keeps one row per bundle: v3 replaces v2 in place.
+    cp.rows = cp.rows.filter((r) => r.version !== v2.version);
+    const v3 = publish(bundle(":root{--v:3}"), new Date(NOW.getTime() - 1000));
+
+    const applied = await applyPackageUpdate(person(), {
+      slug: SLUG,
+      expectedVersion: v2.version,
+    });
+    expect(applied.status).toBe("applied");
+    expect(await installedVersion()).toBe(v3.version);
+    const [receipt] = await listPackageUpdateReceipts();
+    expect(receipt).toMatchObject({
+      fromVersion: v1.version,
+      toVersion: v3.version,
+    });
+  });
+});
+
 describe("Undo", () => {
   async function updated() {
     const { v1, v2 } = await installedV1ThenV2(72 * HOUR);

@@ -49,13 +49,13 @@ import {
   type CellFrameHostModules,
   type CellFrameInitContext,
   type CellFrameLens,
+  type CellFrameProposed,
   type CellFrameStatus,
   type CellFrameWorkspaceScope,
   type CellFrameWriteRequest,
   type SurfaceContext,
 } from "@synap-core/types/cell-bridge";
 import {
-  createContext,
   useContext,
   useEffect,
   useMemo,
@@ -83,6 +83,7 @@ import type { BridgeClient } from "./html-bridge-reads";
 import { frameReadFor } from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { NotRun, useFullSize } from "./html-frame";
+import { useFillHeight } from "./fill-height";
 import { EmbedBodyContext } from "./embed-context";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import type { DrawFailure } from "./draw-failure";
@@ -137,6 +138,12 @@ export function createModuleFrameHost(options: {
   /** `page` refuses every write (a stored HTML page's rule). Default `module`. */
   mechanism?: "module" | "page";
   /**
+   * The object as a pending request would leave it (frame contract v9), for
+   * a cell that DECLARED the `proposed` input (its cell read checks it): it
+   * rides `synap:init`, and every write from the frame is answered denied.
+   */
+  proposed?: CellFrameProposed | null;
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -178,6 +185,7 @@ export function createModuleFrameHost(options: {
       ...(options.context?.value
         ? surfaceContextInitFields(options.context.value)
         : {}),
+      ...(options.proposed ? { proposed: options.proposed } : {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
     // THE frame read door, as this cell's type in the host's lens.
@@ -548,18 +556,6 @@ export function moduleFrameRefusal(
  * ONE number, so the frame takes the skeleton's place without a jump.
  */
 export const FRAME_INITIAL_HEIGHT = 320;
-/** A filling frame (a view's page) never draws shorter than this. */
-const FILL_MIN_HEIGHT = 420;
-/** Under a filling frame: the card's and the page's own bottom padding. */
-const FILL_BOTTOM_GAP = 96;
-
-/**
- * The space a filling frame leaves under it in the window. The receiver card
- * needs `FILL_BOTTOM_GAP`; a frame with no card around it (the `/open`
- * reader, whose body owns the scroll) provides its own bottom padding, so the
- * view ends at the window's foot instead of a band of empty page above it.
- */
-export const FillBottomGapContext = createContext(FILL_BOTTOM_GAP);
 /** How near the viewport a frame mounts: about a screen ahead. */
 export const FRAME_NEAR_MARGIN = "600px 0px";
 
@@ -599,28 +595,6 @@ function useNearViewport(ref: RefObject<HTMLElement | null>): boolean {
     return observeNear(ref.current, () => setNear(true));
   }, [near, ref]);
   return near;
-}
-
-/** A filling frame takes the height left under it in the window. */
-function useFillHeight(
-  ref: RefObject<HTMLElement | null>,
-  fill: boolean
-): number | undefined {
-  const [height, setHeight] = useState<number | undefined>(undefined);
-  const gap = useContext(FillBottomGapContext);
-  useEffect(() => {
-    if (!fill) return;
-    const measure = () => {
-      const el = ref.current;
-      if (!el) return;
-      const top = el.getBoundingClientRect().top + window.scrollY;
-      setHeight(Math.max(FILL_MIN_HEIGHT, window.innerHeight - top - gap));
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [fill, ref, gap]);
-  return fill ? (height ?? FILL_MIN_HEIGHT) : undefined;
 }
 
 /**
@@ -755,6 +729,7 @@ export function ModuleFrame({
   notDrawn,
   failedContent,
   room,
+  proposed,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -786,6 +761,11 @@ export function ModuleFrame({
    * the frame. Absent: the frame's room messages go unanswered.
    */
   room?: FrameRoomTarget | null;
+  /**
+   * The object as a pending request would leave it (frame contract v9): only
+   * for a cell that declared the `proposed` input. Its frame writes nothing.
+   */
+  proposed?: CellFrameProposed | null;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -837,6 +817,9 @@ export function ModuleFrame({
   // Keyed by value: a caller that hands a new but equal array must not
   // rebuild the srcdoc, which would reload (and so tear down) the frame.
   const depsKey = JSON.stringify(deps ?? {});
+  // The proposed state rides init, which a frame reads once: another state
+  // is another frame load (it rebuilds the srcdoc below); an equal one is not.
+  const proposedKey = proposed ? JSON.stringify(proposed) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
   const refusal = useMemo(
     () => moduleFrameRefusal(code, hostModules, JSON.parse(depsKey)),
@@ -861,7 +844,17 @@ export function ModuleFrame({
               brandCss,
             }),
     // The theme is read through its ref: a change is posted, not rebuilt.
-    [code, hostsKey, hostModules, refusal, run, near, contextWaits, brandCss]
+    [
+      code,
+      hostsKey,
+      hostModules,
+      refusal,
+      run,
+      near,
+      contextWaits,
+      brandCss,
+      proposedKey,
+    ]
   );
 
   const lens = frameLensFor(anchor, workspaceId, frameContext);
@@ -887,6 +880,9 @@ export function ModuleFrame({
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       identity: frameIdentity,
+      ...(proposedKey
+        ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
+        : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       context: {
@@ -942,6 +938,7 @@ export function ModuleFrame({
     live,
     run,
     frameContext,
+    proposedKey,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.

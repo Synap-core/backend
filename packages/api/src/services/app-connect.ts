@@ -106,6 +106,7 @@ import {
   reconsentProposal,
   normalizeAppAccess,
   pairsOfAccess,
+  pinnedReadsOf,
   type AccessBeyond,
   type AccessWritePlace,
   type AppAccessCeiling,
@@ -3119,6 +3120,12 @@ export interface AccessPlacesOffer {
     allSpaces: boolean;
     spaces: NamedSpace[];
     projects: NamedProject[];
+    /**
+     * The read spaces the app DECLARED (made from one of its
+     * `synap_templates`): where a read with no pod-wide form stays under
+     * All spaces (pinned reads, founder 4 Dec 2026). [] = none.
+     */
+    declaredSpaceIds: string[];
   };
   write: {
     spaces: NamedSpace[];
@@ -3181,6 +3188,12 @@ export async function appAccessOffer(
   });
   const readSpaces = rows.map(space);
   const writeSpaces = rows.filter((r) => writable.has(r.id)).map(space);
+  const templates = [...(asked.templates ?? [])];
+  // The spaces the app declared: made from one of its templates. A read
+  // with no pod-wide form holds only there under All spaces.
+  const declaredReadSpaceIds = readSpaces
+    .filter((s) => s.templateSlug && templates.includes(s.templateSlug))
+    .map((s) => s.id);
   const readProjects = projects.readable.map(project);
   const writeProjects = projects.writable.map(project);
   const permissions = [...new Set(asked.permissions)];
@@ -3189,7 +3202,6 @@ export async function appAccessOffer(
     (p) => isReadPermission(p) && podWide.has(p) && isPodWideReadPermission(p)
   );
   const groups = kindGroupIndex(asked.kindGroups ?? []);
-  const templates = [...(asked.templates ?? [])];
   const items: AccessAskedItem[] = permissions.map((permission) => {
     const read = isReadPermission(permission);
     const allSpaces = allSpacesReads.includes(permission);
@@ -3215,6 +3227,7 @@ export async function appAccessOffer(
         allSpaces: reads.length > 0 && reads.every((i) => i.allSpaces),
         spaces: readSpaces,
         projects: readProjects,
+        declaredSpaceIds: declaredReadSpaceIds,
       },
       write: {
         spaces: writeSpaces,
@@ -3227,6 +3240,7 @@ export async function appAccessOffer(
     ceiling: {
       permissions,
       allSpacesReads,
+      pinnedReadSpaces: declaredReadSpaceIds,
       read: {
         spaces: readSpaces.map((s) => s.id),
         projects: readProjects.map((p) => p.id),
@@ -3337,7 +3351,11 @@ function accessPlaceIds(access: AppAccess): {
 } {
   const ids = (x: AccessAllOrIdsLike) => (x === "all" ? [] : [...x]);
   return {
-    spaces: [...ids(access.read.spaces), ...access.write.spaces],
+    spaces: [
+      ...ids(access.read.spaces),
+      ...pinnedReadsOf(access).spaces,
+      ...access.write.spaces,
+    ],
     projects: [...ids(access.read.projects), ...access.write.projects],
   };
 }
@@ -3350,6 +3368,7 @@ function nameAppAccessWith(
   names: PlaceNames
 ): NamedAppAccess {
   const access = normalizeAppAccess(input);
+  const pinned = pinnedReadsOf(access);
   return {
     version: 2,
     permissions: [...access.permissions],
@@ -3362,6 +3381,14 @@ function nameAppAccessWith(
         access.read.spaces === "all" || access.read.projects === "all"
           ? "all"
           : access.read.projects.map(names.project),
+      ...(pinned.permissions.length > 0
+        ? {
+            pinned: {
+              permissions: [...pinned.permissions],
+              spaces: pinned.spaces.map(names.space),
+            },
+          }
+        : {}),
     },
     write: {
       spaces: access.write.spaces.map(names.space),
@@ -3418,6 +3445,13 @@ async function describeBeyond(
         return `${b.permission} (the app did not ask for it)`;
       case "not-all-spaces":
         return `${b.permission} in all spaces (the app asked for it in chosen spaces only)`;
+      case "not-declared-space": {
+        const where =
+          b.where?.kind === "space" && seenSpaces.has(b.where.id)
+            ? `space ${names.space(b.where.id).name}`
+            : "a space you cannot see";
+        return `reading in ${where} under all spaces (the app did not declare that space)`;
+      }
       case "not-offered": {
         const where =
           b.where?.kind === "space"
@@ -3593,6 +3627,11 @@ export async function askedOfConnection(app: {
 export interface FrozenAsked {
   permissions: string[];
   podWide: string[];
+  /**
+   * The templates it declared (where its pinned reads may hold). A proposal
+   * frozen before they were kept has none: no pinned read is approved.
+   */
+  templates: string[];
 }
 
 /** Read a frozen `askedAccess` back, or null when it is not one. */
@@ -3605,7 +3644,10 @@ export function readFrozenAsked(raw: unknown): FrozenAsked | null {
       : null;
   const permissions = list(r.permissions);
   const podWide = list(r.podWide);
-  return permissions && podWide ? { permissions, podWide } : null;
+  const templates = r.templates === undefined ? [] : list(r.templates);
+  return permissions && podWide && templates
+    ? { permissions, podWide, templates }
+    : null;
 }
 
 /**
@@ -3689,6 +3731,7 @@ export async function connectOAuthAppAccess(args: {
   const frozen: FrozenAsked = {
     permissions: [...offer.ceiling.permissions],
     podWide: [...args.asked.podWide],
+    templates: [...(args.asked.templates ?? [])],
   };
   // The old pairs ride along for every reader of a request (cards, timeline),
   // named; the v2 access is what the executor stores.

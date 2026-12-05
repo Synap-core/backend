@@ -210,6 +210,42 @@ describe("the readings", () => {
     );
   });
 
+  // Catches: a disk alert that says "filling up since 12 Nov" for weeks and
+  // never WHEN it fills (finding 6af16beb), when the pod has the forecast.
+  it("a disk with a forecast says when it fills, in its row and at the top", () => {
+    const v = view({
+      level: "warning",
+      readings: (wire().readings as Array<Record<string, unknown>>).map((r) =>
+        r.key === "disk:data"
+          ? {
+              ...r,
+              value: 83,
+              mark: "warning",
+              detail: {
+                availBytes: 23 * GB,
+                totalBytes: 140 * GB,
+                daysLeft: 61,
+                growthBytesPerDay: 0.4 * GB,
+                historyDays: 14,
+              },
+            }
+          : r
+      ),
+      alerts: [
+        { metric: "disk:data", level: "warning", since: at(21, 5), value: 83 },
+      ],
+    });
+    expect(
+      readingRows(t, v, "en", NOW).find((r) => r.key === "disk:data")?.detail
+    ).toBe("23 GB free of 140 GB, full in about 61 days at its recent rate");
+    expect(stateSentence(t, v, "en", NOW).sentence).toBe(
+      "The data disk will be full in about 61 days"
+    );
+    expect(stateSentence(tf, v, "fr", NOW).sentence).toBe(
+      "Le disque des données sera plein dans environ 61 jours"
+    );
+  });
+
   it("formats in French with the French tables", () => {
     const memory = readingRows(tf, view(), "fr", NOW).find(
       (r) => r.key === "memory"

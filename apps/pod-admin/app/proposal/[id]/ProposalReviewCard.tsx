@@ -44,34 +44,14 @@
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  Button,
-  ButtonGroup,
-  Checkbox,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@heroui/react";
-import {
-  Check,
-  Clock,
-  ShieldAlert,
-  ShieldCheck,
-  TriangleAlert,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { Check, Clock, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import {
   deriveDuplicateReview,
-  identityResolutionByRefFor,
   needsIdentityChoice,
-  pageOnlyReasonActs,
-  proposalPageOnlyReason,
   proposalRequesterParts,
   type ProposalPrincipalView,
   resolveProposalAction,
   type DuplicateItemChoice,
-  type ProposalDuplicateReview,
   type ProposalReviewGraph,
   type ProposalTurnsOn,
 } from "@synap-core/types/proposals";
@@ -87,12 +67,11 @@ import { ExitLink } from "../../../lib/exit-link";
    non-uuid workspace ref would fire a request that can only fail. */
 import { isUuid } from "../../../lib/format";
 import { trpc } from "../../../lib/trpc";
-import { computerHref } from "../../../lib/console-nav";
+import { computerHref, navHref } from "../../../lib/console-nav";
 import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { AdminAdvancedPanel } from "../../_lib/object/advanced-panel";
-import { toneMarkClass } from "../../_lib/tone";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred-writes";
 import { DocumentChanges } from "../../_lib/object/content/document-changes";
@@ -101,28 +80,29 @@ import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { StartWorkExit } from "./StartWorkExit";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
+import { decidedLineOf } from "./document-layer-model";
 import {
-  decidedLineOf,
   frameStateOf,
   landedDocumentOf,
   recordTextLayer,
-  type DocumentLayerOp,
-} from "./document-layer-model";
+  updatedSessionId,
+  type ObjectLayerOp,
+} from "@synap-core/types/proposals/readings";
 import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
-import { AlwaysApproveMenu, RejectNeverMenu } from "./AlwaysApproveMenu";
-import { ApproveConfirm, approvePressAct } from "./ApproveConfirm";
+import {
+  alwaysRuleName,
+  ruleCanReachReason,
+} from "@synap-core/types/trust-ladder";
+import type { Locale } from "@synap-core/types/i18n";
 import { proposalPageT, type OutcomeKey } from "./copy";
-import { verbDisplayName } from "../../../lib/governance-rules/tool-approvals-model";
 import { DeferredWritesList } from "./DeferredWritesList";
-import { FailedApproval } from "./FailedApproval";
+import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
 import { SetupHandOver } from "./SetupHandOver";
 import {
   DuplicateUnchecked,
   ItemTwinChoice,
   TwinDoors,
-  TwinStopVerbs,
-  TwinVerbs,
 } from "./DuplicateChoice";
 import {
   PartEdgeList,
@@ -130,10 +110,12 @@ import {
   ProposedObject,
   RecordGroupList,
 } from "./ProposedObject";
+import { ProposedRendered } from "./ProposedRendered";
 import {
   leaveOutRefs,
   leftOutRefs,
   objectLayerOf,
+  proposedFrameState,
 } from "./proposed-object-model";
 import type { RequestStory } from "@synap-core/types/needs-you";
 import {
@@ -152,8 +134,14 @@ import {
   DecisionFooter,
   RecordedInAuditLog,
 } from "../../_lib/request/decision-footer";
-import { RefuseSheet, RefuseTrigger } from "../../_lib/request/refuse-sheet";
-import { proposalSetupBlock, type SetupBlock } from "./proposal-setup-model";
+import {
+  DecisionBar,
+  type DecisionMode,
+} from "../../_lib/request/decision-bar";
+import { DisclosedMark } from "../../_lib/request/disclosed-mark";
+import { DecideOnRequestPage } from "../../_lib/object/proposed/decide-on-request-page";
+import { decidesOnObject } from "../../_lib/object/proposed/proposed-changes-model";
+import { proposalSetupBlock } from "./proposal-setup-model";
 import {
   compositeItems,
   turnOnRecords,
@@ -166,6 +154,7 @@ import {
   SESSION_UPDATE_KEYS,
   proposalProfileSlug,
   proposalSubjectKind,
+  failureHandlingView,
   readProposal,
 } from "@synap-core/types/proposals/readings";
 import {
@@ -185,12 +174,13 @@ import {
   reviewReadsWide,
   undoMark,
   type ProposalChangeInput,
-  type ReviewMark,
   aboutObject,
 } from "./proposal-review-model";
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { SessionUpdateView } from "./SessionUpdateView";
+import { ProposedSession } from "./ProposedSession";
+import { ProposedStages } from "./ProposedStages";
 import { askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
@@ -203,15 +193,11 @@ import {
   progressUnavailable,
   stoppedOnTwins,
   type ApprovalRun,
-  type ApprovalRunTwin,
 } from "../../_lib/approval-progress/approval-progress-model";
-import {
-  renderedRevision,
-  useProposalDecision,
-  type ApproveChoice,
-} from "./use-proposal-decision";
+import { renderedRevision } from "./use-proposal-decision";
 import { useRecordDefinitions } from "./use-record-definitions";
 import { RunResult, ToolRunArguments } from "./ToolRunArguments";
+import { OutboundFlowView } from "./OutboundFlow";
 import { changedDrafts, toolRunArguments } from "./tool-run-model";
 import {
   reviewToolRun,
@@ -317,37 +303,57 @@ export type ProposalSourceExit = ReturnType<
 // ─── Marks ───────────────────────────────────────────────────────────────────
 
 /**
- * A state as ONE mark: colour + icon + a few words. Its sentence is disclosed
- * on press (a popover, so it reaches touch and keyboard, not only hover) —
- * never a chip with a paragraph beside it.
+ * The door behind a request's reason mark (design c38564eb §4): the `propose`
+ * rule that made it ask, opened in Approvals (a pod admin's page), else, for
+ * a floor, the approval settings that list the floors. Null when nothing
+ * behind it can be opened.
  */
-function DisclosedMark({
-  mark,
-  icon: Icon,
-}: {
-  mark: ReviewMark;
-  icon: LucideIcon;
-}) {
-  return (
-    <Popover placement="bottom-start">
-      <PopoverTrigger>
-        <button
-          type="button"
-          data-review-mark={mark.label}
-          aria-label={`${mark.label}: why`}
-          className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ring-1 ring-inset transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${toneMarkClass(mark.tone)}`}
-        >
-          <Icon aria-hidden className="h-3.5 w-3.5" strokeWidth={2} />
-          {mark.label}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="max-w-[300px] px-3 py-2">
-        <p className="text-[12.5px] leading-relaxed text-foreground/80">
-          {mark.sentence}
-        </p>
-      </PopoverContent>
-    </Popover>
-  );
+function reasonDoor(
+  code: string | null | undefined,
+  ruleId: string | null,
+  admin: boolean,
+  pt: ReturnType<typeof proposalPageT>
+): { label: string; href: string } | null {
+  if (ruleId && admin)
+    return {
+      label: pt("reason.openRule"),
+      href: navHref("approvals", { focus: ruleId }),
+    };
+  if (code && !ruleCanReachReason(code))
+    return { label: pt("reason.openDefaults"), href: navHref("settings") };
+  return null;
+}
+
+/** The person's rule that let a receipt run, named in its "Always" words. */
+function decidingRule(
+  rule:
+    | {
+        id: string;
+        targetPattern: string;
+        agentName?: string;
+        principalKind?: string;
+        targetKind?: string;
+        targetProfile?: string;
+        verdict?: string;
+      }
+    | null
+    | undefined,
+  locale: Locale
+): { id: string; name: string | null } | null {
+  if (!rule?.principalKind || !rule.targetKind || !rule.verdict) return null;
+  return {
+    id: rule.id,
+    name: alwaysRuleName(
+      {
+        principalKind: rule.principalKind,
+        targetKind: rule.targetKind,
+        targetPattern: rule.targetPattern,
+        targetProfile: rule.targetProfile ?? null,
+        verdict: rule.verdict,
+      },
+      { agentName: rule.agentName ?? null, locale }
+    ),
+  };
 }
 
 function Section({ label, children }: { label: string; children: ReactNode }) {
@@ -620,333 +626,6 @@ function LeftInPlace({ items }: { items: readonly ProposalItemLeft[] }) {
   );
 }
 
-/** What the decision bar offers: the verbs a twin needs, or a plain Approve. */
-type DecisionMode =
-  | { kind: "plain" }
-  | { kind: "twin-verbs"; review: ProposalDuplicateReview }
-  | {
-      kind: "graph-choices";
-      review: ProposalDuplicateReview;
-      choices: Readonly<Record<string, DuplicateItemChoice | undefined>>;
-    };
-
-/**
- * The verbs, nothing else. While the pod found a record twin
- * (`needsIdentityChoice`) there is no plain Approve and no "Approve &
- * always…": each would approve without the reviewer choosing, and the pod
- * then keeps both. A single create's twin verbs ARE the approve; a graph's
- * Approve sends one choice per item and waits while one still needs a pick.
- */
-function DecisionButtons({
-  proposal: p,
-  mode,
-  undo,
-  onDecided,
-  resume = false,
-  stopTwins = null,
-  setupBlock = null,
-  toolEdits = null,
-}: {
-  proposal: ProposalReviewData;
-  /**
-   * The text changes made on a tool run's card, not yet sent: Approve then
-   * says "Approve with your changes" and sends them with the approval, in one
-   * press (`decision.approveWithChanges`).
-   */
-  toolEdits?: Readonly<Record<string, string>> | null;
-  /**
-   * What must be handed over before it can apply (founder default B5): the
-   * label of the first required setup row still empty. Approve waits, with
-   * "Fill in X first" in its place; Reject stays.
-   */
-  setupBlock?: SetupBlock;
-  mode: DecisionMode;
-  undo: ReviewMark | null;
-  onDecided: () => void;
-  /** A background attempt stopped part-way: approving again finishes it. */
-  resume?: boolean;
-  /**
-   * It stopped on records that already exist: approving again as-is would
-   * stop on them again, so the verbs answer for every such record.
-   */
-  stopTwins?: readonly ApprovalRunTwin[] | null;
-}) {
-  const [rejecting, setRejecting] = useState(false);
-  // An irreversible Approve, pressed once: the verbs become its named confirm.
-  const [confirming, setConfirming] = useState(false);
-  const [pickedId, setPickedId] = useState<string | null>(null);
-  // The person's "allow without review" tick on an AI-made verb's request.
-  const [allowVerb, setAllowVerb] = useState(false);
-  // A rule menu decides through its own calls (approve or reject, then a
-  // rule): the bar holds every verb while either it or a menu is deciding.
-  const [ruleRunning, setRuleRunning] = useState(false);
-  const decision = useProposalDecision(p.id, onDecided, {
-    onRejected: () => setRejecting(false),
-    expectedRevision: renderedRevision(p),
-    revertable: p.revertable,
-  });
-  const busy = decision.busy || ruleRunning;
-  const t = proposalPageT();
-  const rt = useT(REQUEST_CATALOGS);
-  // A rule is a pod admin's to set (`assertCanManageRule`): anyone else would
-  // decide, then be refused the rule they chose, so the menus are not offered.
-  const mayRule = useConsoleRole() === "admin";
-
-  // ONE Refuse for every request (M2 / S8): the same trigger beside the
-  // primary verb, the same sheet.
-  if (rejecting) {
-    return (
-      <RefuseSheet
-        kind="proposal"
-        busy={busy}
-        pending={decision.rejecting}
-        onRefuse={(why) => decision.reject(why ?? "")}
-        onCancel={() => setRejecting(false)}
-      />
-    );
-  }
-
-  const rejectButton = (
-    <RefuseTrigger
-      kind="proposal"
-      isDisabled={busy}
-      onPress={() => setRejecting(true)}
-    />
-  );
-  /* The twin verbs approve in one press each, with no confirm step: there
-     "Can't be undone" stays a mark beside Reject. The plain Approve says it
-     on its first press instead (`ApproveConfirm`). */
-  const undoChip = undo && <DisclosedMark mark={undo} icon={TriangleAlert} />;
-
-  if (stopTwins && stopTwins.length > 0 && mode.kind !== "twin-verbs") {
-    const choice: ApproveChoice =
-      mode.kind === "graph-choices"
-        ? {
-            identityResolutionByRef: identityResolutionByRefFor(
-              mode.review.items,
-              mode.choices
-            ).byRef,
-          }
-        : {};
-    return (
-      <div className="flex flex-col gap-2.5">
-        <TwinStopVerbs
-          twins={stopTwins}
-          onAnswer={(identityResolutionForTwins) =>
-            decision.approve({ ...choice, identityResolutionForTwins })
-          }
-          busy={busy}
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          {rejectButton}
-          {undoChip}
-        </div>
-      </div>
-    );
-  }
-
-  if (mode.kind === "twin-verbs") {
-    return (
-      <div className="flex flex-col gap-2.5">
-        <TwinVerbs
-          twins={mode.review.resolvable}
-          pickedId={pickedId}
-          onPick={setPickedId}
-          onResolve={(identityResolution) =>
-            decision.approve({ identityResolution })
-          }
-          busy={busy}
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          {rejectButton}
-          {undoChip}
-        </div>
-      </div>
-    );
-  }
-
-  // "Allow without review" (founder, 21 Nov 2026): offered by the pod
-  // (`allowWithoutReview` on `proposals.get`, the ONE derivation the approve
-  // door enforces) on an AI-made verb's own request, to a pod admin (the
-  // mode is pod-wide). Never a menu of its own: a tick on this approval.
-  const verbOffer =
-    mayRule && mode.kind === "plain" ? (p.allowWithoutReview ?? null) : null;
-  let choice: ApproveChoice =
-    verbOffer && allowVerb ? { allowWithoutReview: true } : {};
-  let waiting = false;
-  if (mode.kind === "graph-choices") {
-    const { byRef, missing } = identityResolutionByRefFor(
-      mode.review.items,
-      mode.choices
-    );
-    choice = { identityResolutionByRef: byRef };
-    waiting = missing.length > 0;
-  }
-
-  // A tool run's text edited before approving goes on its revision chain
-  // (`decision.approveWithChanges`, main): the verb says so.
-  const withEdits =
-    toolEdits !== null && Object.keys(toolEdits).length > 0 && !resume;
-  const verb = withEdits
-    ? t("toolRun.approveWithChanges")
-    : resolveActionLabel(resume ? "resume" : "approve");
-  const approve = () =>
-    withEdits
-      ? decision.approveWithChanges({ ...toolEdits }, choice)
-      : decision.approve(choice);
-  if (confirming && undo) {
-    return (
-      <ApproveConfirm
-        verb={verb}
-        undo={undo}
-        loading={decision.approving}
-        disabled={busy || waiting || setupBlock !== null}
-        onConfirm={approve}
-        onCancel={() => setConfirming(false)}
-      />
-    );
-  }
-  /* Never widen autonomy beside the approval of something that acts on its
-     own: that moment is for reading it, not for "always". */
-  const mayAlways =
-    mayRule &&
-    mode.kind === "plain" &&
-    !pageOnlyReasonActs(proposalPageOnlyReason(p));
-  // "Never" narrows, so it stays beside a change that acts on its own.
-  const mayNever = mayRule && mode.kind === "plain";
-  // A tool run's policy menus are the advanced part: behind Details, never
-  // in the row (main, the tool-run card).
-  const menusInDetails = reviewToolRun(p.review) !== null;
-
-  /* ONE row at every width. In a narrow bar (a phone, founder 17 Nov 2026)
-     Approve and Reject are split buttons, each chevron opening its rule
-     menu, and the verbs drop their glyph or the two groups wrap at 390 px.
-     In a wide bar (desktop, founder 18 Nov 2026: "keep the full row with
-     approve always & reject always") the four are labelled buttons. Both
-     forms are rendered; the BAR's width picks one (`.rq-verbs` in
-     globals.css: a container query, so the docked panel follows its own
-     width, not the window's). Without a menu the verb is a plain button. */
-  const ruleProps = {
-    proposal: p,
-    disabled: busy,
-    onRunningChange: setRuleRunning,
-    onDone: onDecided,
-  };
-  const rowAlways = mayAlways && !menusInDetails;
-  const rowNever = mayNever && !menusInDetails;
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="rq-verbs">
-        <div
-          data-decision-verbs=""
-          className="flex flex-wrap items-center gap-2"
-        >
-          <ButtonGroup>
-            <Button
-              color="success"
-              className="min-h-11 px-3 sm:px-4"
-              startContent={
-                <Check size={16} className="rq-lead hidden sm:block" />
-              }
-              isLoading={decision.approving}
-              isDisabled={busy || waiting || setupBlock !== null}
-              aria-describedby={setupBlock ? "review-setup-block" : undefined}
-              onPress={() =>
-                approvePressAct(undo) === "confirm"
-                  ? setConfirming(true)
-                  : approve()
-              }
-            >
-              {verb}
-            </Button>
-            {rowAlways ? (
-              <AlwaysApproveMenu {...ruleProps} className="rq-split-only" />
-            ) : null}
-          </ButtonGroup>
-          <ButtonGroup>
-            {rejectButton}
-            {rowNever ? (
-              <RejectNeverMenu {...ruleProps} className="rq-split-only" />
-            ) : null}
-          </ButtonGroup>
-          {rowAlways ? (
-            <AlwaysApproveMenu
-              {...ruleProps}
-              trigger="labelled"
-              className="rq-full-only"
-            />
-          ) : null}
-          {rowNever ? (
-            <RejectNeverMenu
-              {...ruleProps}
-              trigger="labelled"
-              className="rq-full-only"
-            />
-          ) : null}
-        </div>
-      </div>
-      {menusInDetails && (mayAlways || mayNever) ? (
-        <details data-tool-run-policy="" className="text-[12.5px]">
-          <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">
-            {t("toolRun.details")}
-          </summary>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {mayAlways ? (
-              <AlwaysApproveMenu {...ruleProps} trigger="labelled" />
-            ) : null}
-            {mayNever ? (
-              <RejectNeverMenu {...ruleProps} trigger="labelled" />
-            ) : null}
-          </div>
-        </details>
-      ) : null}
-      {verbOffer ? (
-        <Checkbox
-          data-allow-without-review=""
-          size="sm"
-          isSelected={allowVerb}
-          onValueChange={setAllowVerb}
-          isDisabled={busy}
-          aria-describedby="review-allow-without-review"
-        >
-          <span className="flex flex-col gap-0.5">
-            <span className="text-[13px]">
-              {t("decide.allowWithoutReview", {
-                action: verbDisplayName({ verbId: verbOffer.verb }),
-              })}
-            </span>
-            <span
-              id="review-allow-without-review"
-              className="text-[12px] text-foreground/70"
-            >
-              {t("decide.allowWithoutReviewHint")}
-            </span>
-          </span>
-        </Checkbox>
-      ) : null}
-      {waiting && (
-        <span className="text-[12px] text-foreground/70">
-          {t("decide.pickFirst")}
-        </span>
-      )}
-      {setupBlock && (
-        <span
-          id="review-setup-block"
-          data-setup-block={setupBlock.kind}
-          className="text-[12.5px] text-foreground/80"
-        >
-          {setupBlock.kind === "fill"
-            ? rt("setup.fillFirst", { name: setupBlock.name })
-            : setupBlock.kind === "connect"
-              ? // The hand-over above says how; the bar says only what waits.
-                rt("setup.connectFirst")
-              : rt("setup.cannotTell")}
-        </span>
-      )}
-    </div>
-  );
-}
-
 /** A background approval, as the decision bar shows it: title + bar + counts. */
 function ApplyingNow({ run }: { run: ApprovalRun }) {
   const copy = approvalProgressCopy(run);
@@ -1012,8 +691,20 @@ export function ProposalReviewBody({
   sourceState,
   statusMark = "head",
   onStatusAt,
+  place = "request",
 }: {
   proposal: ProposalReviewData;
+  /**
+   * Where the request is drawn: its own page (and the Review drawer), or ON
+   * the object it changes (`/open/document`, `/open/entity`,
+   * `/open/session`; wave 7 slice 4, design fe9803a4 §3.2). On the object
+   * the same layer and the same bar decide it, with three differences: no
+   * door back to the object the reader is on, no Advanced (the object's own
+   * is on the page), and a request that needs a choice only its page offers
+   * (which existing record it means, the values a tool runs with) gets a
+   * door to that page instead of the verbs (founder F5).
+   */
+  place?: "request" | "object";
   /**
    * Who draws the folded status ("Approval failed · 8h ago", the story's
    * `status`): the head here, or the host's own status mark (the page).
@@ -1154,8 +845,10 @@ export function ProposalReviewBody({
   const move = reading.body.kind === "statusMove" ? reading.body.move : null;
   // An agent's ask to add a duty: the duty it creates, from the reading.
   const dutyAsk = reading.body.kind === "duty" ? reading.body.duty : null;
+  // An action on the outside world: drawn as a flow, from the reading.
+  const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   const drafted: ProposedRecord[] =
-    appConnect || docChanges || deferredWrites || toolRun || move
+    appConnect || docChanges || deferredWrites || toolRun || move || outbound
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1202,17 +895,40 @@ export function ProposalReviewBody({
      plain fields below it. */
   const sessionUpdate =
     reading.body.kind === "sessionUpdate" ? reading.body.update : null;
+  /* Pending, the update is drawn ON the session (wave 7 slice 3): read as
+     it is now, by the viewer. Decided, the session already holds it. */
+  const sessionLayerId =
+    sessionUpdate && status === "pending"
+      ? updatedSessionId({
+          targetType: p.targetType ? String(p.targetType) : null,
+          targetId: p.targetId ?? null,
+          payload,
+        })
+      : null;
+  /* A pending process update that rewrites its steps: drawn on the steps
+     (wave 7 slice 3); its other fields stay the record's. */
+  const stagesAfter =
+    p.targetType === "playbook" &&
+    action === "update" &&
+    status === "pending" &&
+    p.targetId &&
+    Array.isArray((payload as { stages?: unknown } | null)?.stages)
+      ? (payload as { stages: unknown[] }).stages
+      : null;
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
         // An upload alone is still something to see.
         .map((r) =>
-          sessionUpdate
+          sessionUpdate || stagesAfter
             ? {
                 ...r,
-                fields: r.fields.filter(
-                  (f) => !SESSION_UPDATE_KEYS.has(f.key.split(".")[0] ?? "")
-                ),
+                fields: r.fields.filter((f) => {
+                  const head = f.key.split(".")[0] ?? "";
+                  return sessionUpdate
+                    ? !SESSION_UPDATE_KEYS.has(head)
+                    : head !== "stages";
+                }),
               }
             : r
         )
@@ -1245,7 +961,10 @@ export function ProposalReviewBody({
       ? duplicate.resolvable.length > 0
         ? { kind: "twin-verbs", review: duplicate }
         : { kind: "graph-choices", review: duplicate, choices: itemChoices }
-      : { kind: "plain" };
+      : move?.pathChoice
+        ? // A move of several steps: "Approve to Verified" or "Stop at Fixed".
+          { kind: "path", choice: move.pathChoice }
+        : { kind: "plain" };
   const itemByRef = new Map(
     (duplicate?.items ?? []).map((item) => [item.forRef, item])
   );
@@ -1275,11 +994,29 @@ export function ProposalReviewBody({
   const rt = useT(REQUEST_CATALOGS);
   const pt = proposalPageT();
   const locale = useConsoleLocale();
+  const role = useConsoleRole();
   const agentSource = sourceExits.find((s) => s.target.kind === "agent");
   // ONE name for the requesting agent everywhere on the page (head,
   // timeline, its note, what refusing does): the agent as the story names it
   // ("Claude Code on MacBook"), else the proposal's own actor name.
   const agentName = story.story?.head.by?.label ?? p.agentActorName ?? null;
+  // Who fixes a failed approval now (decision A1): the ONE reader of the
+  // pod's stamp. Sent back to the AI, or the person's one action: either way
+  // the failed card holds the verbs, not the bar.
+  const failureHandling = failureHandlingView(
+    { status, data: p.data },
+    { agentName, locale }
+  );
+  const verbsInFailedCard = failureOwnsVerbs(failureHandling);
+  /* On the object's page, a request that still needs a choice only its own
+     page offers is decided there (F5): a door, never the verbs. */
+  const decidesHere =
+    place === "request" ||
+    decidesOnObject({
+      mode: mode.kind,
+      toolRun: toolRun !== null,
+      stoppedOnTwins: stoppedOnTwins(run),
+    });
   // The ONE head (founder, 17 Nov 2026): who asked, for whom ("for you"
   // when it is the reader), the session and the age, as one row of chips,
   // each said once on the page.
@@ -1300,14 +1037,23 @@ export function ProposalReviewBody({
           door:
             parts.actor.role === "agent" && agentSource
               ? { kind: "agent", id: agentSource.target.id }
-              : null,
+              : parts.actor.role === "automation" && p.automationId
+                ? { kind: "automation", id: p.automationId }
+                : null,
         }
       : null,
-    forWhom: parts.forWhom
-      ? forReader
-        ? { name: null, text: rt("head.forYou"), you: true }
-        : { name: parts.forWhom.name, text: parts.forWhom.text, you: false }
-      : null,
+    // A person's automation an AI set off: the AI is named as its cause.
+    forWhom: parts.setOffBy
+      ? {
+          name: null,
+          text: rt("head.setOffBy", { agent: parts.setOffBy }),
+          you: false,
+        }
+      : parts.forWhom
+        ? forReader
+          ? { name: null, text: rt("head.forYou"), you: true }
+          : { name: parts.forWhom.name, text: parts.forWhom.text, you: false }
+        : null,
     session: session
       ? {
           title: session.target.label,
@@ -1355,7 +1101,7 @@ export function ProposalReviewBody({
           (r) => r.body !== undefined || r.bodyChange !== undefined
         ) ?? null)
       : null;
-  const docLayer: DocumentLayerOp | null = docChanges
+  const docLayer: ObjectLayerOp | null = docChanges
     ? htmlReplaceCandidate(payload)
       ? { op: "replace" }
       : { op: "update", changes: docChanges.length }
@@ -1392,6 +1138,7 @@ export function ProposalReviewBody({
           revertable: p.revertable,
           viewerCanReview: (p as { viewerCanReview?: boolean | null })
             .viewerCanReview,
+          rule: decidingRule(p.governanceRule, locale),
         })
       : null;
   const decidedAt =
@@ -1414,6 +1161,8 @@ export function ProposalReviewBody({
               profileSlug: landedEntity.profileSlug,
             }
           : null;
+  /* On the object's own page the reader is already on it: no door to it. */
+  const objectDoor = place === "object" ? null : about;
   /* The one object, framed: its door sits on the frame while it is to
      decide (once applied, the decided line carries it). */
   const inFrame = (node: ReactNode) =>
@@ -1422,10 +1171,10 @@ export function ProposalReviewBody({
         state={frame}
         layer={docLayer}
         aside={
-          about ? (
+          objectDoor ? (
             <UpdatedDoor
-              updated={about}
-              kind={about.kind === "entity" ? defs.targetKind : null}
+              updated={objectDoor}
+              kind={objectDoor.kind === "entity" ? defs.targetKind : null}
             />
           ) : undefined
         }
@@ -1508,11 +1257,35 @@ export function ProposalReviewBody({
       target: entityTarget ? target : null,
     });
   };
+  /* The entity's own renderer draws the change when its cell declared it
+     draws a proposed state (frame contract v9): only the fields the request
+     sets, read on the reader's floor; else the field list with its marks. */
+  const rendered = (op: "update" | "delete" | "move" | "create") =>
+    entityFramed
+      ? proposedFrameState({
+          changes: (p.review as { changes?: readonly ProposalChangeInput[] })
+            .changes,
+          op,
+          move,
+          target,
+        })
+      : null;
+  const drawnBy = (proposed: ReturnType<typeof rendered>, own: ReactNode) => (
+    <ProposedRendered
+      entityId={p.targetType === "entity" ? (p.targetId ?? null) : null}
+      profileSlug={defs.targetKind}
+      workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+      title={p.targetName ? String(p.targetName) : ""}
+      proposed={proposed}
+    >
+      {own}
+    </ProposedRendered>
+  );
   /* The object's door sits on its frame while it is to decide. */
-  const aboutDoor = about ? (
+  const aboutDoor = objectDoor ? (
     <UpdatedDoor
-      updated={about}
-      kind={about.kind === "entity" ? defs.targetKind : null}
+      updated={objectDoor}
+      kind={objectDoor.kind === "entity" ? defs.targetKind : null}
     />
   ) : undefined;
 
@@ -1551,7 +1324,7 @@ export function ProposalReviewBody({
           />
         }
         afterExtra={
-          actionable && !applying && !flat ? (
+          actionable && !applying && !flat && !verbsInFailedCard ? (
             <p data-story-after="approve" className="text-[13.5px]">
               {rt("story.approveDoes", { change: heading })}
             </p>
@@ -1569,7 +1342,7 @@ export function ProposalReviewBody({
                   <ApplyingNow run={run} />
                   {afterDecision}
                 </>
-              ) : actionable ? (
+              ) : verbsInFailedCard ? null : actionable ? (
                 <>
                   {/* A failed READ of progress is said, never read as
                       "nothing running"; the approve door itself still
@@ -1581,16 +1354,20 @@ export function ProposalReviewBody({
                     />
                   )}
                   {stopped && run && <ApplyingNow run={run} />}
-                  <DecisionButtons
-                    proposal={p}
-                    mode={mode}
-                    undo={undo}
-                    onDecided={onDecided}
-                    resume={stopped}
-                    stopTwins={stoppedOnTwins(run) ? run.twins : null}
-                    setupBlock={status === "pending" ? setupBlock : null}
-                    toolEdits={status === "pending" ? toolEdits : null}
-                  />
+                  {decidesHere ? (
+                    <DecisionBar
+                      proposal={p}
+                      mode={mode}
+                      undo={undo}
+                      onDecided={onDecided}
+                      resume={stopped}
+                      stopTwins={stoppedOnTwins(run) ? run.twins : null}
+                      setupBlock={status === "pending" ? setupBlock : null}
+                      toolEdits={status === "pending" ? toolEdits : null}
+                    />
+                  ) : (
+                    <DecideOnRequestPage proposalId={p.id} />
+                  )}
                 </>
               ) : decided ? (
                 /* A decided document, or the entity an approval landed on:
@@ -1628,23 +1405,25 @@ export function ProposalReviewBody({
           />
         }
         depth={
-          <>
-            {/* The ONE Advanced: ids and the raw request, collapsed, last —
+          place === "object" ? undefined : (
+            <>
+              {/* The ONE Advanced: ids and the raw request, collapsed, last —
                 the reader decides on the change, not on the JSON. */}
-            <AdminAdvancedPanel
-              ids={[
-                { label: pt("advanced.proposalId"), value: p.id },
-                {
-                  label: pt("advanced.change"),
-                  value: `${p.targetType} · ${p.proposalType}`,
-                },
-                ...(p.targetId
-                  ? [{ label: pt("advanced.targetId"), value: p.targetId }]
-                  : []),
-              ]}
-              raw={p.request}
-            />
-          </>
+              <AdminAdvancedPanel
+                ids={[
+                  { label: pt("advanced.proposalId"), value: p.id },
+                  {
+                    label: pt("advanced.change"),
+                    value: `${p.targetType} · ${p.proposalType}`,
+                  },
+                  ...(p.targetId
+                    ? [{ label: pt("advanced.targetId"), value: p.targetId }]
+                    : []),
+                ]}
+                raw={p.request}
+              />
+            </>
+          )
         }
       >
         {/* What it landed on is drawn live below: its door is the decided
@@ -1653,10 +1432,10 @@ export function ProposalReviewBody({
           !(live && (p.landed ?? []).every((o) => o.id === live.id)) && (
             <MadeSection landed={p.landed} />
           )}
-        {about && !docLayer && !entityFramed && (
+        {objectDoor && !docLayer && !entityFramed && (
           <UpdatedDoor
-            updated={about}
-            kind={about.kind === "entity" ? defs.targetKind : null}
+            updated={objectDoor}
+            kind={objectDoor.kind === "entity" ? defs.targetKind : null}
           />
         )}
         {decided && (
@@ -1686,15 +1465,26 @@ export function ProposalReviewBody({
           live={live}
           hasChange={
             !!sessionUpdate ||
+            !!stagesAfter ||
             !!appConnect ||
             !!deferredWrites ||
             !!docChanges ||
             !!move ||
             !!toolRun ||
+            !!outbound ||
             records.length > 0
           }
         >
-          {sessionUpdate && <SessionUpdateView view={sessionUpdate} />}
+          {sessionUpdate &&
+            (sessionLayerId ? (
+              <ProposedSession
+                sessionId={sessionLayerId}
+                view={sessionUpdate}
+                frame={frame}
+              />
+            ) : (
+              <SessionUpdateView view={sessionUpdate} />
+            ))}
           {appConnect ? (
             <Section label={pt("review.asksFor")}>
               {/* The ONE access sentence: what approving lets it do, as its
@@ -1737,31 +1527,35 @@ export function ProposalReviewBody({
               layer={{ op: "move" }}
               aside={aboutDoor}
             >
-              <ProposedObject
-                view={objectLayerOf({
-                  record: null,
-                  move,
-                  name: p.targetName ? String(p.targetName) : null,
-                  kind: defs.targetKind,
-                  entity: true,
-                  definitions: defs.definitions,
-                  target,
-                })}
-                inline
-                framed
-                why={moveSays?.sentence ?? null}
-                onRetry={defs.retryTarget}
-              />
+              {drawnBy(
+                rendered("move"),
+                <ProposedObject
+                  view={objectLayerOf({
+                    record: null,
+                    move,
+                    name: p.targetName ? String(p.targetName) : null,
+                    kind: defs.targetKind,
+                    entity: true,
+                    definitions: defs.definitions,
+                    target,
+                  })}
+                  inline
+                  framed
+                  why={moveSays?.sentence ?? null}
+                  onRetry={defs.retryTarget}
+                />
+              )}
             </ProposedFrame>
           ) : move ? (
             <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
           ) : toolRun ? (
             <>
+              {outbound && <OutboundFlowView flow={outbound} />}
               <ToolRunArguments
                 run={toolRun}
                 drafts={toolDrafts}
                 onDraft={
-                  actionable && status === "pending"
+                  actionable && status === "pending" && decidesHere
                     ? (key, text) =>
                         setToolDrafts((d) => {
                           const { [key]: _gone, ...rest } = d;
@@ -1784,6 +1578,11 @@ export function ProposalReviewBody({
               {/* Once it ran: what it handed back (report 48dbf93b). */}
               {!actionable && <RunResult data={p.data} />}
             </>
+          ) : outbound ? (
+            <OutboundFlowView
+              flow={outbound}
+              requester={p.authorName ? String(p.authorName) : null}
+            />
           ) : records.length > 0 ? (
             inFrame(
               <div className="flex flex-col gap-3">
@@ -1814,7 +1613,7 @@ export function ProposalReviewBody({
                             </div>
                           )}
                           {item &&
-                            (actionable ? (
+                            (actionable && decidesHere ? (
                               <ItemTwinChoice
                                 item={item}
                                 choice={itemChoices[item.forRef]}
@@ -1858,7 +1657,7 @@ export function ProposalReviewBody({
                             layer={view.corner}
                             aside={aboutDoor}
                           >
-                            {object(false)}
+                            {drawnBy(rendered(view.op), object(false))}
                           </ProposedFrame>
                         );
                       }
@@ -1869,6 +1668,13 @@ export function ProposalReviewBody({
               </div>
             )
           ) : null}
+          {stagesAfter && p.targetId && (
+            <ProposedStages
+              playbookId={p.targetId}
+              after={stagesAfter}
+              frame={frame}
+            />
+          )}
         </LiveOrChange>
         {turnsOn && turnsOn.unreadSkills > 0 && (
           <p className="text-[13px] text-foreground/80">
@@ -1892,7 +1698,7 @@ export function ProposalReviewBody({
               entity: false,
             })}
           >
-            {actionable ? (
+            {actionable && decidesHere ? (
               <ItemTwinChoice
                 item={item}
                 choice={itemChoices[item.forRef]}
@@ -1930,6 +1736,12 @@ export function ProposalReviewBody({
                   <DisclosedMark
                     mark={reason}
                     icon={reason.tone === "warning" ? ShieldAlert : ShieldCheck}
+                    door={reasonDoor(
+                      p.governanceReason,
+                      p.askedBy?.governanceRule?.id ?? null,
+                      role === "admin",
+                      pt
+                    )}
                   />
                 )}
                 {reason && !toolRun && reasonComputer && (
@@ -1976,6 +1788,7 @@ export function ProposalReviewBody({
             onDecided={onDecided}
             data={p.data}
             graph={reviewGraph}
+            handling={failureHandling}
           />
         )}
       </RequestStoryView>

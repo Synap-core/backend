@@ -1104,7 +1104,7 @@
     "teachesTools": ["create_document", "update_document", "create_surface"],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "HTML artifacts: create, attach, edit, declared reads, window.synap.context, brand; what is not available yet.",
+    "summary": "HTML artifacts: create, attach, edit, declared reads, window.synap.context, brand tokens, block edits (replace_block).",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,

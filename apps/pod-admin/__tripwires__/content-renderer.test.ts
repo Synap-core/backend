@@ -252,8 +252,11 @@ describe("content is drawn, never injected", () => {
     // (its first record only, capped
     // by `MAX_FRAMED_ENTITY_CARDS`: `member-home.test.tsx`) and the space map
     // of a space's and a project's page (one frame per page:
-    // `space-map.test.tsx`, `scope-frame.test.tsx`). A new site would run a
-    // cell where no test looks.
+    // `space-map.test.tsx`, `scope-frame.test.tsx`), and a pending request on
+    // an entity (`ProposedRendered.tsx`: the entity's renderer with the
+    // proposed state, only a cell that declared it, frame contract v9:
+    // `rendered-object.test.tsx`, `proposed-object.test.tsx`). A new site
+    // would run a cell where no test looks.
     const content = ["app", "_lib", "object", "content"];
     const moduleDoor = join(...content, "module-frame.tsx");
     const renderedDoor = join(...content, "rendered-object.tsx");
@@ -279,6 +282,7 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
+        join("app", "proposal", "[id]", "ProposedRendered.tsx"),
       ].sort()
     );
     // Non-vacuity: the door mounts the frame by its name.

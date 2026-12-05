@@ -200,6 +200,28 @@ describe("synap_find: a request reaches the space that declares it (DRAFT reques
     ).toBe(true);
   });
 
+  it("the lexical score of a space is not driven by glue words or by 'post' inside a kind name", async () => {
+    const SENTENCE =
+      "Rédige-moi un post LinkedIn sur la souveraineté des données";
+    h.profileRows = [
+      ...PROFILES,
+      { workspaceId: idOf("Builder"), slug: "dogfood-postfix-probe" },
+    ];
+    const out = await find({ intent: SENTENCE });
+    // Content OS leads on its declared intent.
+    expect(out.spaces.matches[0].workspaceId).toBe(idOf("Content OS"));
+    for (const m of out.spaces.matches as Array<{
+      workspaceId: string;
+      termCoverage: { hit: number; of: number };
+      match: { terms: string[] };
+    }>) {
+      // The sentence is 5 terms (glue and the clitic dropped), for EVERY row.
+      expect(m.termCoverage.of, idOf("Content OS")).toBe(5);
+      for (const glue of ["un", "sur", "la", "des", "rédige-moi"])
+        expect(m.match.terms, glue).not.toContain(glue);
+    }
+  });
+
   it("the French request does not need the English phrase (and vice versa)", async () => {
     h.workspaceRows = rows(true).map((w) => ({
       ...w,

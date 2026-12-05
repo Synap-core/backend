@@ -220,6 +220,7 @@ export class IndexingService {
 
       case "documents": {
         const docRows = await db.query.documents.findMany({
+          columns: { workingState: false },
           // A staged import item is not indexed — except a Library item, which
           // is (title-only until its light read; see fullReindex below). An
           // entity's, view's or skill's body is not indexed as a document: its
@@ -424,6 +425,7 @@ export class IndexingService {
             break;
           case "documents":
             dbRecords = await db.query.documents.findMany({
+              columns: { workingState: false },
               // A STAGED import item is not indexed until its group is built —
               // except a Library item (`importItem`): kept means findable, by
               // its title before the light read and its read text after.

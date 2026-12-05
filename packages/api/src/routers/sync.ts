@@ -1578,6 +1578,7 @@ app.post("/receive-file-version", async (c) => {
 
   try {
     const existingDoc = await db.query.documents.findFirst({
+      columns: { workingState: false },
       where: eq(documents.id, body.documentId),
     });
     const contentBuffer = body.contentBase64

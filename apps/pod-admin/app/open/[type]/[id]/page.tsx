@@ -12,8 +12,9 @@
  * revert, archiving a template, and turning a capability's verbs on — each
  * re-gated by its own door. A document's body and a conversation's latest
  * messages read here too. Authoring and replying live in the Synap app
- * (`synap://open/{type}/{id}`). Known bounce kinds (project, cell, …) never
- * pretend to render here.
+ * (`synap://open/{type}/{id}`). Known bounce kinds (proposal, settings, …)
+ * never pretend to render here; a space and a project draw their map for a
+ * member (decision 2fc8b713), with the link's `?layer=` focus.
  *
  * `?flowType=` addresses a run (`{flowType, id}`); the public route forwards
  * it and the run page falls back to the resolver without it. `?surface=`
@@ -77,9 +78,10 @@ export default async function OpenPage({
   const h = await headers();
   // `/open` is self-service, so the proxy did not ask the role. Asked once
   // here for two things: the Synap mark leads Home only for a member or an
-  // admin (`opensHome`), and the role-aware kinds (a space's and an agent's
-  // console pages are pod-admin only, so a member keeps the card `/open`
-  // draws, `openRedirect`).
+  // admin (`opensHome`), and the role-aware kinds (a space's, a project's
+  // and an agent's console pages are pod-admin only, so a member stays on
+  // `/open`: a space's or a project's map, an agent's receiver page,
+  // `openRedirect`).
   const role = await podAdminRole(h);
   const viewerIsPodAdmin =
     parsed.status !== "not-found" &&
@@ -88,7 +90,8 @@ export default async function OpenPage({
   // The review surface lives at /proposal/:id, a space's page at
   // /workspaces/:id, a project's at /projects/:id (each on its map, with the
   // link's `?layer=`), an agent's at /agents/:id: don't draw a card for any.
-  const to = openRedirect(parsed, viewerIsPodAdmin, parseMapLayer(layer));
+  const focus = parseMapLayer(layer);
+  const to = openRedirect(parsed, viewerIsPodAdmin, focus);
   if (to) redirect(to);
   // Same identity plumbing as /proposal: an object link arriving from an
   // email or a CLI must say which pod it belongs to before it shows content.
@@ -98,6 +101,7 @@ export default async function OpenPage({
       flowType={typeof flowType === "string" ? flowType : undefined}
       surface={parseOpenSurfaceParam(surface)}
       viewerIsPodAdmin={viewerIsPodAdmin}
+      layer={focus}
       podHost={h.get("host") ?? undefined}
       identity={h.get("x-pod-admin-email") ?? undefined}
       canGoHome={opensHome(role)}

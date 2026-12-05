@@ -61,6 +61,10 @@
       "types": "./dist/value-format/index.d.ts",
       "import": "./dist/value-format/index.js"
     },
+    "./document-template": {
+      "types": "./dist/document-template/index.d.ts",
+      "import": "./dist/document-template/index.js"
+    },
     "./grants/grammar": {
       "types": "./dist/grants/grammar.data.d.ts",
       "import": "./dist/grants/grammar.data.js"
@@ -265,6 +269,10 @@
     "./proposals/attention": {
       "types": "./dist/proposals/attention.d.ts",
       "import": "./dist/proposals/attention.js"
+    },
+    "./proposals/failure-handling": {
+      "types": "./dist/proposals/failure-handling.d.ts",
+      "import": "./dist/proposals/failure-handling.js"
     },
     "./proposals/capability-run": {
       "types": "./dist/proposals/capability-run.d.ts",

@@ -27,6 +27,10 @@ import {
   systemLifecycleKeys,
   type EnsureSystemLifecyclesResult,
 } from "./ensure-system-lifecycles.js";
+import {
+  ensureSystemTemporalRoles,
+  type EnsureSystemTemporalRolesResult,
+} from "./ensure-system-temporal-roles.js";
 
 /**
  * How the system kinds PRESENT themselves (`ProfilePresentation`,
@@ -686,6 +690,8 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
 export interface EnsureSystemProfilesResult {
   /** The core kinds' lifecycle declarations (`ensure-system-lifecycles.ts`). */
   lifecycles?: EnsureSystemLifecyclesResult | { error: string };
+  /** When the core kinds' records happen (`ensure-system-temporal-roles.ts`). */
+  temporalRoles?: EnsureSystemTemporalRolesResult | { error: string };
   status: "created" | "exists" | "error";
   message: string;
   profilesCreated: number;
@@ -2585,10 +2591,21 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       lifecycles = { error: err instanceof Error ? err.message : String(err) };
     }
 
+    // The core kinds' temporal roles (decision 34706bfd) — its own file.
+    let temporalRoles: EnsureSystemTemporalRolesResult | { error: string };
+    try {
+      temporalRoles = await ensureSystemTemporalRoles(db);
+    } catch (err) {
+      temporalRoles = {
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+
     const totalCreated = profilesCreated + propertiesCreated + linksCreated;
 
     return {
       lifecycles,
+      temporalRoles,
       status: totalCreated > 0 ? "created" : "exists",
       message:
         totalCreated > 0

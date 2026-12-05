@@ -22,6 +22,7 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../../access/session-counted-spaces.js";
 import {
@@ -188,7 +189,13 @@ import {
   outputKeyWarnings,
   criteriaDiffer,
   dedupeOpenQuestions,
+  isOwnSessionCriteriaChange,
+  postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
+import {
+  readSessionUndoSnapshot,
+  stampSessionUpdate,
+} from "../../../services/proposals/stamp-materialized.js";
 import {
   dedupedQuestionWarning,
   type DedupedQuestion,
@@ -2485,6 +2492,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       ) {
         delete patch.criteria;
       }
+      // The same merge re-sends the whole stored deliverables list: an echo of
+      // it writes nothing, and must not make a criteria-only PATCH more.
+      if (
+        patch.expectedOutputs !== undefined &&
+        isDeepStrictEqual(patch.expectedOutputs, existing.expectedOutputs)
+      ) {
+        delete patch.expectedOutputs;
+      }
 
       // Step 2a: AUTHORITY FLOOR on the slots, before the membrane: the same
       // `fileableExpectedOutputs` as `updateFocusSession`.
@@ -2756,6 +2771,21 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         }
       }
 
+      // C6: a criteria change that is the agent's OWN to make applies
+      // directly: the SAME predicate `updateFocusSession` asks, read from the
+      // loaded row (a body `metadata` never reaches it: its server-owned keys
+      // were dropped above). It holds only for a patch an Undo can restore.
+      const nextCriteria = patch.criteria as SessionCriterion[] | undefined;
+      const ownSessionCriteria =
+        !!agentUserId &&
+        nextCriteria !== undefined &&
+        (await isOwnSessionCriteriaChange({
+          session: existing,
+          next: nextCriteria,
+          agentUserId,
+          patch,
+        }));
+
       // Gate data: every field being patched so focus_session/update can
       // materialize on approve. The goal rides ONLY when it changes; the session
       // is named by the display-only `sessionName` (`session-update-goal.ts`).
@@ -2781,8 +2811,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         reasoning: patch.reasoning,
         // This door stamps no Undo on its receipt, so nothing reads the row:
         // an auto-approved update's receipt is an event on the session's spine
-        // (`session-bookkeeping-receipt.ts`, plan 527996fa 0.7).
-        sessionReceipt: "activity",
+        // (`session-bookkeeping-receipt.ts`, plan 527996fa 0.7). The one
+        // exception: an own criteria change keeps its proposals receipt,
+        // stamped with its Undo below.
+        ...(ownSessionCriteria ? {} : { sessionReceipt: "activity" as const }),
+        ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
+        // An agent letting a playbook go is the person's call: proposed.
+        ...(agentUserId && patch.followPlaybookId === null
+          ? { forcePropose: true }
+          : {}),
         data: {
           id,
           ...sessionGoalPayload(existing, patch.goal),
@@ -2973,6 +3010,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         set.metadata = drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(metadataPatch)}::jsonb`;
       }
 
+      // UNDO RECORD for an own criteria change (C6), as `updateFocusSession`
+      // stamps it: the before-state read right before the write.
+      const ownCriteriaReceiptId =
+        ownSessionCriteria && "granted" in perm
+          ? perm.autoApprovedProposalId
+          : undefined;
+      const undoBefore = ownCriteriaReceiptId
+        ? await readSessionUndoSnapshot(db, id)
+        : null;
+
       let updated: typeof focusSessions.$inferSelect | undefined;
       try {
         [updated] = await writeSessionPatch(db, {
@@ -2990,12 +3037,31 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         throw err;
       }
 
+      if (updated && ownCriteriaReceiptId) {
+        await stampSessionUpdate({
+          proposalId: ownCriteriaReceiptId,
+          sessionId: id,
+          before: undoBefore,
+          after: updated,
+        });
+      }
+
       // GRADES DECLARED UP FRONT (W5): a written criteria change keeps the
       // grade slots in step, as every criteria door does. Never throws.
       if (updated && patch.criteria !== undefined) {
         const { fileDeclaredGradeSlots } =
           await import("../../../services/focus-sessions/evaluations/record.js");
         await fileDeclaredGradeSlots(id);
+      }
+      // C6: the own criteria change says so in the room, with its Undo.
+      if (updated && ownSessionCriteria && nextCriteria !== undefined) {
+        await postOwnCriteriaChangeNotice({
+          sessionId: id,
+          before: existing.criteria,
+          after: nextCriteria,
+          receiptId: ownCriteriaReceiptId,
+          updatedAt: updated.updatedAt ?? null,
+        });
       }
 
       // The TARGETS, after the row write, through THE writer every door uses.

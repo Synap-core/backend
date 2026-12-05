@@ -313,7 +313,10 @@ const RANK: Record<"warning" | "critical", number> = {
  */
 export function stateSentence(
   t: T,
-  view: Pick<PodHealthView, "alerts" | "hostState" | "hostSampledAt">,
+  view: Pick<
+    PodHealthView,
+    "alerts" | "hostState" | "hostSampledAt" | "readings"
+  >,
   locale: Locale,
   now: number = Date.now()
 ): { sentence: string; more: string | null } {
@@ -337,13 +340,18 @@ function alertSentence(
   t: T,
   a: OpenAlert,
   time: string,
-  view: Pick<PodHealthView, "hostState" | "hostSampledAt">,
+  view: Pick<PodHealthView, "hostState" | "hostSampledAt" | "readings">,
   locale: Locale,
   now: number
 ): string {
   const crit = a.level === "critical";
   if (a.metric.startsWith("disk:")) {
     const disk = diskName(t, a.metric.slice(5));
+    // When the pod can forecast it, WHEN it fills says more than since when.
+    const days = num(
+      view.readings.find((r) => r.key === a.metric)?.detail.daysLeft
+    );
+    if (days !== null) return t("state.disk.daysLeft", { disk, days });
     return crit
       ? t("state.disk.critical", { disk, time })
       : t("state.disk.warning", { disk, time });
@@ -476,9 +484,11 @@ function readingDetail(
     case "disk": {
       const free = bytes(d.availBytes, locale);
       const total = bytes(d.totalBytes, locale);
-      return r.value !== null && free && total
-        ? t("detail.disk", { free, total })
-        : null;
+      const days = num(d.daysLeft);
+      if (r.value === null || !free || !total) return null;
+      return days !== null
+        ? t("detail.disk.daysLeft", { free, total, days })
+        : t("detail.disk", { free, total });
     }
     case "postgresConnections": {
       const used = num(d.used);

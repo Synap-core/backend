@@ -77,10 +77,19 @@ export interface SessionCriterionRow {
 export interface SessionUpdateView {
   /** The step it moves the session to, in words. */
   stage: string | null;
+  /**
+   * That step's KEY, so a surface drawing the session's own shape places the
+   * move on the session's steps by key, never by its words (decision D1).
+   */
+  stageKey: string | null;
   /** Outputs it claims done, by label. */
   completes: string[];
+  /** The same outputs by KEY (the slot key the patch names), in order. */
+  completeKeys: string[];
   /** Outputs it withdraws, by label. */
   withdraws: string[];
+  /** The same outputs by KEY, in order. */
+  withdrawKeys: string[];
   outputs: SessionOutputRow[];
   criteria: SessionCriterionRow[];
   /** Criteria the patch keeps as they were. */
@@ -203,12 +212,15 @@ export function sessionUpdateView(
       : null;
   const view: SessionUpdateView = {
     stage: stageKey ? stageLabel(stageKey, names.stage) : null,
+    stageKey,
     completes: completeKey
       ? [outputLabel(completeKey, declaredOutputs, newOutputs, wasOutputs)]
       : [],
+    completeKeys: completeKey ? [completeKey] : [],
     withdraws: retireKey
       ? [outputLabel(retireKey, declaredOutputs, newOutputs, wasOutputs)]
       : [],
+    withdrawKeys: retireKey ? [retireKey] : [],
     outputs,
     criteria,
     criteriaUnchanged,

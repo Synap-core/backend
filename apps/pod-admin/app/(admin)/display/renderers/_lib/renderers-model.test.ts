@@ -24,6 +24,7 @@ vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { en, fr } from "./copy";
+import { typedRefusalWhyOf } from "../../../marketplace/updates/_lib/updates-model";
 import {
   SYNAP_RENDERERS_SLUG,
   WORDED_REASONS,
@@ -378,6 +379,35 @@ describe("renderersCardView: refusals, whoever met them", () => {
     );
     expect(failed("pause", new Error("x"))).toBe("renderers.pause.failed");
     expect(failed("update", new Error("x"))).toBe("renderers.update.failedNow");
+  });
+});
+
+describe("a failed update's reason", () => {
+  const SENTENCE = "Version h-1 is no longer at the control plane.";
+  const errorOf = (err: unknown, why: string | null) =>
+    view({
+      status: ours(V1),
+      updates: updates(),
+      last: {
+        kind: "act-failed",
+        act: "update",
+        failure: renderersActFailureOf(err),
+        detail: "d",
+        why,
+      },
+    }).error;
+
+  it("carries the pod's sentence for a typed reason this card has no words for", () => {
+    const err = {
+      message: SENTENCE,
+      data: { code: "NOT_FOUND", reasonCode: "renderer_bundle_version_gone" },
+    };
+    expect(errorOf(err, typedRefusalWhyOf(err))?.why).toBe(SENTENCE);
+  });
+
+  it("carries none for an untyped failure, and never beside a worded one", () => {
+    expect(errorOf(new Error("x"), null)?.why).toBeNull();
+    expect(errorOf({ data: { code: "CONFLICT" } }, SENTENCE)?.why).toBeNull();
   });
 });
 

@@ -39,6 +39,14 @@ export interface SynthesisSource {
   substrate: string;
   id: string;
   title: string;
+  /**
+   * The attached document's id, when this is an entity row whose body lives in
+   * a document (the semantic substrate is made of such rows). ABSENT (never
+   * null) when the row has none, as library and procedural items never do, so a
+   * caller can `synap_get_document` it without first fetching the entity to
+   * learn the id.
+   */
+  documentId?: string;
 }
 
 /**
@@ -75,8 +83,9 @@ export interface SupersededSource extends SynthesisSource {
  * `omitted`/`total` alone told a caller only that its answer was partial, with
  * no door to complete it: the agent read "16 of 20 items are not shown" and had
  * no cursor, no id and no follow-up call. `omittedSources` closes that — every
- * dropped item's `{substrate, id, title}`, the SAME shape `sources` already
- * carries, so the agent completes the answer with a tool it already has
+ * dropped item's `{substrate, id, title}` (plus `documentId` when the row has
+ * one), the SAME shape `sources` already carries, so the agent completes the
+ * answer with a tool it already has
  * (`synap_get_entity` / `synap_get_entities` on those ids). No cursor and no
  * server-side paging state: the ids were already computed before the budget
  * check ran, so naming them costs nothing new.
@@ -706,11 +715,18 @@ export function buildSynthesisContext(
   const dropItem = (
     substrate: SynthesisSource["substrate"],
     id: string | undefined,
-    title: string
+    title: string,
+    documentId?: string
   ): void => {
     omitted++;
     omittedTitles.push(title);
-    if (id) omittedSources.push({ substrate, id, title });
+    if (id)
+      omittedSources.push({
+        substrate,
+        id,
+        title,
+        ...(documentId ? { documentId } : {}),
+      });
   };
 
   for (const block of current) {
@@ -724,7 +740,18 @@ export function buildSynthesisContext(
       const id = typeof rec.id === "string" ? rec.id : "";
       const title = itemTitle(rec, id);
 
-      if (id) sources.push({ substrate: block.substrate, id, title });
+      const documentId =
+        typeof rec.documentId === "string" && rec.documentId
+          ? rec.documentId
+          : undefined;
+
+      if (id)
+        sources.push({
+          substrate: block.substrate,
+          id,
+          title,
+          ...(documentId ? { documentId } : {}),
+        });
 
       // Procedural-row cap — independent of the byte budget check below (see
       // `MAX_PROCEDURAL_ROWS`). Skipped for the protected-first item: rank-1
@@ -734,12 +761,12 @@ export function buildSynthesisContext(
         isProcedural &&
         proceduralAdmitted >= MAX_PROCEDURAL_ROWS
       ) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
 
       if (!isProtectedFirst && contextLen >= budget) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
 
@@ -833,7 +860,7 @@ export function buildSynthesisContext(
         provenance ? ` · ${provenance}` : ""
       }] ${snippetBits.join(" · ")}`;
       if (!isProtectedFirst && contextLen + entry.length > budget) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
       // Safety net for the rank-1 unconditional admit ONLY (see the comment on

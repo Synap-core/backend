@@ -14,7 +14,7 @@
  *   - WHICH sessions: `sessionListConditions`, the list's ONE WHERE, with two
  *     widenings added there (`openOrSettledSince`, `ids`) rather than here.
  *   - WHAT a node carries: `projectSessionRows` (lineage, triage, kind,
- *     participants, verdict) + `attachNextMove` + `attachSessionLiveness` +
+ *     participants, verdict) + `attachNextMove` + `loadSessionLiveness` +
  *     `attachSessionHolder` + `withViewerRole` — exactly what
  *     `focusSessions.list({ nextMove })` returns for the same row.
  *   - WHICH edges: the list's attach helpers — `attachSessionEdges`
@@ -141,7 +141,6 @@ import type {
   SessionListQuery,
 } from "./session-list-conditions.js";
 import {
-  attachSessionLiveness,
   countUserSessions,
   countUserSessionsForPerson,
   projectSessionRows,
@@ -181,10 +180,12 @@ import { projectTriage } from "./triage.js";
 import { notTakenRecorded } from "./session-closed-as.js";
 import {
   attachSessionHolder,
+  holderUnavailable,
   type SessionHolderSection,
 } from "./session-holder.js";
 
 import { resolveSessionSubject } from "./session-subject.js";
+import { loadSessionLiveness } from "../runs/session-liveness.js";
 
 import {
   WORK_GRAPH_CEILING,
@@ -650,6 +651,13 @@ export interface BuildWorkGraphInput {
    * it are withheld, each said so (see `workGraphReach`).
    */
   reach?: WorkGraphReach;
+  /**
+   * At most this many window sessions (1…`WORK_GRAPH_CEILING`, the default),
+   * open first, and as many far ends: a door whose reply has a budget (MCP)
+   * narrows the window BEFORE every node is enriched, never after. What it
+   * leaves out is counted in `window.omitted`, as the ceiling's cut is.
+   */
+  ceiling?: number;
 }
 
 /** The reason every part withheld from a narrowed key carries. */
@@ -708,6 +716,10 @@ export async function buildWorkGraph(
     WORK_GRAPH_MAX_WINDOW_HOURS
   );
   const since = new Date(Date.now() - hours * 3_600_000).toISOString();
+  const ceiling = Math.min(
+    Math.max(Math.floor(input.ceiling ?? WORK_GRAPH_CEILING), 1),
+    WORK_GRAPH_CEILING
+  );
 
   // ── The window: one WHERE, open first, at most the ceiling; a full page
   // asks the count (same WHERE) how many it left out. A goal or a wave keeps
@@ -742,11 +754,11 @@ export async function buildWorkGraph(
   };
   const windowRows = await queryUserSessions(
     windowQuery,
-    WORK_GRAPH_CEILING,
+    ceiling,
     "open_first"
   );
   const windowTotal =
-    windowRows.length < WORK_GRAPH_CEILING
+    windowRows.length < ceiling
       ? windowRows.length
       : await countUserSessions(windowQuery);
   const windowNodes = await projectSessionRows(windowRows, userId);
@@ -899,13 +911,9 @@ export async function buildWorkGraph(
       "farEnds",
       "The sessions at the other end of these edges could not be read.",
       async () => {
-        const rows = await queryUserSessions(
-          farQuery,
-          WORK_GRAPH_CEILING,
-          "open_first"
-        );
+        const rows = await queryUserSessions(farQuery, ceiling, "open_first");
         const readable =
-          rows.length < WORK_GRAPH_CEILING
+          rows.length < ceiling
             ? rows.length
             : await countUserSessions(farQuery);
         return { rows, cut: readable - rows.length };
@@ -927,125 +935,86 @@ export async function buildWorkGraph(
     }
   }
 
-  // ── Every node gets the list's per-row projections, in one batch each.
+  // ── Every node gets the list's per-row projections, in one batch each,
+  // and every read of what the nodes point at: ONE stage, all at once. None
+  // of these reads needs another's answer (the holder awaits the liveness
+  // read already running, never a second one), so the graph costs its
+  // slowest read, not their sum (finding cf5143ee: 10+ awaited in turn).
   const all = [
     ...windowNodes.map((n) => ({ ...n, inWindow: true })),
     ...farNodes.map((n) => ({ ...n, inWindow: false })),
   ];
-  // The next move reads proposals, room inboxes and cross-kind blockers:
-  // withheld from a narrowed key (`unknown`, counts `null` = not read).
-  const withMove = narrowed
-    ? all.map((n) => ({
-        ...n,
-        nextMove: {
-          kind: "unknown" as const,
-          actor: "none" as const,
-          label: "Not shown to this app",
-          reason: WORK_GRAPH_WITHHELD_REASON,
-        },
-        unitFacts: {
-          owedFromYou: null,
-          pendingDecisions: null,
-          awaitingReview: false,
-          draft: projectTriage(n).pending,
-        } satisfies SessionUnitCounts,
-      }))
-    : await attachNextMove(all, {
-        userId,
-        roster,
-        lens: input.boundWorkspaceId,
-        logContext: LOG,
-      });
-  // Who has it, through the session read's own derivation; the liveness just
-  // attached is reused, never read twice. A narrowed key reads both only when
-  // it reads the person's agents (`sessionHolderReadable`).
-  const withHolder =
-    narrowed && !narrowed.holder
-      ? withMove.map((n) => ({
-          ...n,
-          live: null,
-          holder: withheld as SessionHolderSection,
-        }))
-      : await attachSessionHolder(
-          (
-            await attachSessionLiveness<
-              (typeof withMove)[number] & { live?: SessionActivityLive | null }
-            >(withMove, { userId, roster })
-          ).map((n) => ({ ...n, live: n.live ?? null })),
-          // A bound key's PR facts stay in its workspace, as the PR nodes' do.
-          { userId, roster, lens: input.boundWorkspaceId }
-        );
-  // A window node passed the WHERE, so it follows the playbook one way or
-  // the other: its own playbook first, else its goal's method. Without the
-  // narrow there is nothing to match, and the field is left out.
-  const playbookId = input.playbookId;
-  const projected: WorkGraphNode[] = withHolder.map((n) => ({
-    ...withViewerRole(n, userId),
-    ...(notTakenRecorded(n) ? { skipped: true as const } : {}),
-    ...stepFactsOf(n),
-    ...(playbookId
-      ? {
-          playbookMatch: !n.inWindow
-            ? null
-            : n.playbookId === playbookId
-              ? ("session" as const)
-              : ("goal" as const),
-        }
-      : {}),
-  }));
-
-  // A narrowed key keeps a node's parent only when it holds that parent: a
-  // parent it does not read is never named (its edge is not drawn either).
-  const projectedIds = new Set(projected.map((n) => n.id));
-  const nodes: WorkGraphNode[] = narrowed
-    ? projected.map((n) =>
-        n.parentSessionId && !projectedIds.has(n.parentSessionId)
-          ? { ...n, parentSessionId: null }
-          : n
-      )
-    : projected;
-
-  // Interactions are derived among the nodes (both ends on the read), from
-  // events and automation runs: withheld from a narrowed key.
-  const withInteractions = narrowed
-    ? []
-    : await attachSessionInteractions(nodes.map((n) => ({ id: n.id })));
-  // One read for every row: a failure marks every row, so the first says it.
-  const interactions: WorkGraphSection = narrowed
-    ? withheld
-    : sectionOf(withInteractions[0]?.interactions ?? { status: "ok" });
-  for (const r of withInteractions) {
-    if (r.interactions.status !== "ok") continue;
-    for (const i of r.interactions.items) {
-      push({
-        kind: i.type,
-        from: i.fromSessionId,
-        to: i.toSessionId,
-        count: i.count,
-        lastAt: i.lastAt,
-      });
-    }
-  }
-
-  // An edge is drawn only between two nodes the caller holds.
-  const held = new Set(nodes.map((n) => n.id));
-  const drawn = edges.filter((e) => held.has(e.from) && held.has(e.to));
-
-  // ── What the nodes point at: PRs, holds, the edges beyond sessions, then
-  // the goals, decisions and things at their ends, each read settled on its
-  // own.
-  const sessionIds = nodes.map((n) => n.id);
+  const sessionIds = all.map((n) => n.id);
   const filedTrackIds = [
-    ...new Set(nodes.flatMap((n) => (n.trackId ? [n.trackId] : []))),
+    ...new Set(all.flatMap((n) => (n.trackId ? [n.trackId] : []))),
   ];
-  const [prs, holds, dependencies, serves] = await Promise.all([
-    // The PR facts are events: a workspace-bound key reads them under its own
-    // workspace floor, the one the far ends already use.
+  // Who has it reads the agents: a narrowed key reads holder and liveness
+  // only when it reads the person's agents (`sessionHolderReadable`).
+  const holderWithheld = !!narrowed && !narrowed.holder;
+  const liveRead = holderWithheld
+    ? null
+    : loadSessionLiveness({ userId, roster }, all);
+  const [
+    prs,
+    withMove,
+    holders,
+    withInteractions,
+    holds,
+    dependencies,
+    serves,
+  ] = await Promise.all([
+    // FIRST, so its PR-state read is the one in flight when the next move,
+    // its open-PR count and the holder's waits ask a subset of the same
+    // PRs: they join it (`readPullRequestStates`), one read per graph.
+    // The PR facts are events: a workspace-bound key reads them under its
+    // own workspace floor, the one the far ends already use.
     readGraphPullRequests(
-      nodes,
+      all,
       { userId, roster, lens: input.boundWorkspaceId },
       narrowed ? WORK_GRAPH_WITHHELD_REASON : undefined
     ),
+    // The next move reads proposals, room inboxes and cross-kind blockers:
+    // withheld from a narrowed key (`unknown`, counts `null` = not read).
+    narrowed
+      ? Promise.resolve(
+          all.map((n) => ({
+            ...n,
+            nextMove: {
+              kind: "unknown" as const,
+              actor: "none" as const,
+              label: "Not shown to this app",
+              reason: WORK_GRAPH_WITHHELD_REASON,
+            },
+            unitFacts: {
+              owedFromYou: null,
+              pendingDecisions: null,
+              awaitingReview: false,
+              draft: projectTriage(n).pending,
+            } satisfies SessionUnitCounts,
+          }))
+        )
+      : attachNextMove(all, {
+          userId,
+          roster,
+          lens: input.boundWorkspaceId,
+          logContext: LOG,
+        }),
+    // Who has it, through the session read's own derivation, over the
+    // liveness read above (`liveRead`).
+    liveRead
+      ? attachSessionHolder(all, {
+          userId,
+          roster,
+          // A bound key's PR facts stay in its workspace, as the PR nodes' do.
+          lens: input.boundWorkspaceId,
+          liveRead,
+        })
+      : Promise.resolve(null),
+    // Interactions are derived among the nodes (both ends on the read),
+    // from events and automation runs: withheld from a narrowed key.
+    narrowed
+      ? Promise.resolve([])
+      : attachSessionInteractions(all.map((n) => ({ id: n.id }))),
     settle(
       LOG,
       "holds",
@@ -1079,6 +1048,68 @@ export async function buildWorkGraph(
           () => readGraphServes(sessionIds, filedTrackIds, userId)
         ),
   ]);
+  const liveOf = liveRead ? await liveRead : null;
+  const holderOf = new Map(
+    holders?.map((h) => [h.id, h.holder] as const) ?? []
+  );
+  const withHolder = withMove.map((n) => ({
+    ...n,
+    live: liveOf?.get(n.id) ?? null,
+    holder: holders
+      ? (holderOf.get(n.id) ?? holderUnavailable())
+      : (withheld as SessionHolderSection),
+  }));
+  // A window node passed the WHERE, so it follows the playbook one way or
+  // the other: its own playbook first, else its goal's method. Without the
+  // narrow there is nothing to match, and the field is left out.
+  const playbookId = input.playbookId;
+  const projected: WorkGraphNode[] = withHolder.map((n) => ({
+    ...withViewerRole(n, userId),
+    ...(notTakenRecorded(n) ? { skipped: true as const } : {}),
+    ...stepFactsOf(n),
+    ...(playbookId
+      ? {
+          playbookMatch: !n.inWindow
+            ? null
+            : n.playbookId === playbookId
+              ? ("session" as const)
+              : ("goal" as const),
+        }
+      : {}),
+  }));
+
+  // A narrowed key keeps a node's parent only when it holds that parent: a
+  // parent it does not read is never named (its edge is not drawn either).
+  const projectedIds = new Set(projected.map((n) => n.id));
+  const nodes: WorkGraphNode[] = narrowed
+    ? projected.map((n) =>
+        n.parentSessionId && !projectedIds.has(n.parentSessionId)
+          ? { ...n, parentSessionId: null }
+          : n
+      )
+    : projected;
+
+  // One interactions read for every row: a failure marks every row, so the
+  // first says it.
+  const interactions: WorkGraphSection = narrowed
+    ? withheld
+    : sectionOf(withInteractions[0]?.interactions ?? { status: "ok" });
+  for (const r of withInteractions) {
+    if (r.interactions.status !== "ok") continue;
+    for (const i of r.interactions.items) {
+      push({
+        kind: i.type,
+        from: i.fromSessionId,
+        to: i.toSessionId,
+        count: i.count,
+        lastAt: i.lastAt,
+      });
+    }
+  }
+
+  // An edge is drawn only between two nodes the caller holds.
+  const held = new Set(nodes.map((n) => n.id));
+  const drawn = edges.filter((e) => held.has(e.from) && held.has(e.to));
 
   // The edges beyond sessions. Session to session `blocked_by` is drawn
   // above (`attachSessionEdges`); only an edge with another kind of end is
@@ -1201,10 +1232,106 @@ export async function buildWorkGraph(
       since,
       hours,
       allSettled,
-      ceiling: WORK_GRAPH_CEILING,
+      ceiling,
       truncated: omitted + omittedByGrant > 0,
       omitted: omitted + omittedByGrant,
       omittedByGrant,
+    },
+  };
+}
+
+/** The graph's lists cut by their own rule in `keepWorkGraphNodes`. */
+const OWN_PARTS = new Set(["nodes", "edges", "goals", "decisions", "entities"]);
+
+/**
+ * The rows of a list that name their sessions (`sessionId`, or
+ * `sessions[].sessionId`), kept for the held sessions; a row naming several
+ * keeps only the held ones. A row that names no session is kept.
+ */
+function keepSessionRows(
+  rows: readonly unknown[],
+  held: ReadonlySet<string>
+): unknown[] {
+  return rows.flatMap((row) => {
+    if (!isRecord(row)) return [row];
+    if (typeof row.sessionId === "string") {
+      return held.has(row.sessionId) ? [row] : [];
+    }
+    if (Array.isArray(row.sessions)) {
+      const sessions = row.sessions.filter(
+        (s) =>
+          isRecord(s) &&
+          typeof s.sessionId === "string" &&
+          held.has(s.sessionId)
+      );
+      return sessions.length ? [{ ...row, sessions }] : [];
+    }
+    return [row];
+  });
+}
+
+/**
+ * The graph cut to its first `keep` nodes (window nodes first, open first:
+ * the read's own order), for a door whose reply has a budget (MCP). What
+ * stays is still a graph: an edge only between two ends it holds, a PR, hold,
+ * goal, decision or thing only when a kept node (or a kept edge) names it.
+ * The window nodes it drops are added to `window.omitted`, so the reply says
+ * how many sessions it left out, as the ceiling's cut does. Pure.
+ */
+export function keepWorkGraphNodes(graph: WorkGraph, keep: number): WorkGraph {
+  if (keep >= graph.nodes.length) return graph;
+  const nodes = graph.nodes.slice(0, Math.max(0, keep));
+  const dropped = graph.nodes
+    .slice(nodes.length)
+    .filter((n) => n.inWindow).length;
+  const held = new Set(nodes.map((n) => n.id));
+  const trackIds = new Set(
+    nodes.flatMap((n) => (n.trackId ? [n.trackId] : []))
+  );
+  const entityIds = new Set(
+    nodes.flatMap((n) => (n.subjectEntityId ? [n.subjectEntityId] : []))
+  );
+  // An edge from a kept session keeps the goal or thing it points at; one
+  // between sessions needs both kept.
+  const fromSession = graph.edges.filter(
+    (e) => !e.fromKind && held.has(e.from) && (!!e.toKind || held.has(e.to))
+  );
+  for (const e of fromSession) {
+    if (e.toKind === "track") trackIds.add(e.to);
+    if (e.toKind === "entity") entityIds.add(e.to);
+  }
+  // An edge from a goal: both ends already kept.
+  const endKept = (id: string, kind: WorkGraphEdge["toKind"]) =>
+    kind === "track"
+      ? trackIds.has(id)
+      : kind === "entity"
+        ? entityIds.has(id)
+        : held.has(id);
+  const keptFromSession = new Set(fromSession);
+  const edges = graph.edges.filter((e) =>
+    e.fromKind === "track"
+      ? trackIds.has(e.from) && endKept(e.to, e.toKind)
+      : keptFromSession.has(e)
+  );
+  // Every other list names the sessions it belongs to: cut by that, so a
+  // part added to the graph later is cut by construction.
+  const parts = Object.fromEntries(
+    Object.entries(graph)
+      .filter(([key, value]) => Array.isArray(value) && !OWN_PARTS.has(key))
+      .map(([key, value]) => [key, keepSessionRows(value as unknown[], held)])
+  ) as Partial<WorkGraph>;
+  return {
+    ...graph,
+    ...parts,
+    nodes,
+    edges,
+    goals: graph.goals.filter((g) => trackIds.has(g.id)),
+    decisions: graph.decisions.filter((d) => entityIds.has(d.id)),
+    entities: graph.entities.filter((t) => entityIds.has(t.id)),
+    window: {
+      ...graph.window,
+      truncated: graph.window.truncated || dropped > 0,
+      omitted: graph.window.omitted + dropped,
     },
   };
 }

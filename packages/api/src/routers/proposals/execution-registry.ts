@@ -19,6 +19,7 @@
  * behaviour — returns, events, ordering, idempotency — is identical.
  */
 
+import type { ProposalPartialApply } from "../../services/proposals/member-fixes.js";
 import type {
   ProposalLandedKind,
   ProposalLandedRole,
@@ -158,6 +159,12 @@ export interface ProposalExecutorArgs {
      * (CONFLICT / ENTITY_WEAK_DEDUP when a same-kind same-name row exists).
      */
     identityResolution?: IdentityResolutionInput;
+    /**
+     * A PATH status move only (`entity/transition` with a `path`, two moves of
+     * one AI merged at filing): approve up to this step ("Stop at Fixed").
+     * Absent ⇒ every step. Other executors ignore it.
+     */
+    stopAt?: string;
   };
   ctx: Context;
   deps: ProposalExecutorDeps;
@@ -252,6 +259,14 @@ export interface ProposalExecutorResult {
    * field exists to stop, so an entry without a reason is worse than none.
    */
   refusals?: string[];
+  /**
+   * A capture that applied PART of itself (`success: false`): how much
+   * landed, each member that could not be filed with the fix to offer first,
+   * and how many links wait on them. The request stays undecided
+   * (`approval_failed`) with the same on its record, so approving it again
+   * after a fix files the rest (`member-fixes.ts`).
+   */
+  partial?: ProposalPartialApply;
   /**
    * Relation ops of an approved composite graph that did NOT land, each with
    * the reason the create door gave. Entities are created before edges and each

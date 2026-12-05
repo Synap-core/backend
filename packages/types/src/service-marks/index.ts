@@ -210,6 +210,8 @@ export const SERVICE_MARKS = {
   email: {
     name: "Email",
     inkMark: true,
+    // The mail servers a message leaves through: the destination is email.
+    aliases: ["smtp", "imap", "stalwart"],
     path: null,
   },
   sms: {
@@ -292,6 +294,74 @@ export const SERVICE_MARKS = {
     inkMark: true,
     path: null,
   },
+  // Where an action on the outside world lands (a deploy, a tool run, a
+  // webhook a host posts from: the outbound flow, plan 3.7). Paths from
+  // Simple Icons v16.32.0, like the rest.
+  vercel: {
+    webUrl: "https://vercel.com",
+    name: "Vercel",
+    hex: "#000000",
+    inkMark: true,
+    path: "m12 1.608 12 20.784H0Z",
+  },
+  coolify: {
+    webUrl: "https://app.coolify.io",
+    name: "Coolify",
+    hex: "#6B16ED",
+    path: "M4.364 4.364V0h17.454v4.364zm0 13.09H0V4.365h4.364zm0 0h17.454v4.364H4.364ZM6.545 6.546v-1.7H22.3V2.182H24v4.363zm0 0v10.4h-1.7v-10.4ZM3.882 17.936v1.7h-1.7v-1.7ZM24 24H6.545v-1.7H22.3v-2.664H24Z",
+  },
+  hetzner: {
+    webUrl: "https://console.hetzner.cloud",
+    name: "Hetzner",
+    hex: "#D50C2D",
+    aliases: ["hcloud"],
+    path: "M0 0v24h24V0H0zm4.602 4.025h2.244c.509 0 .716.215.716.717v5.64h8.883v-5.64c0-.509.215-.717.717-.717h2.229c.5 0 .71.23.724.717v14.516c0 .509-.215.717-.717.717h-2.23c-.51 0-.717-.215-.717-.717v-5.735H7.562v5.735c0 .516-.215.717-.716.717H4.602c-.51 0-.717-.208-.717-.717V4.742c0-.509.207-.717.717-.717z",
+  },
+  stripe: {
+    webUrl: "https://dashboard.stripe.com",
+    name: "Stripe",
+    hex: "#635BFF",
+    path: "M13.976 9.15c-2.172-.806-3.356-1.426-3.356-2.409 0-.831.683-1.305 1.901-1.305 2.227 0 4.515.858 6.09 1.631l.89-5.494C18.252.975 15.697 0 12.165 0 9.667 0 7.589.654 6.104 1.872 4.56 3.147 3.757 4.992 3.757 7.218c0 4.039 2.467 5.76 6.476 7.219 2.585.92 3.445 1.574 3.445 2.583 0 .98-.84 1.545-2.354 1.545-1.875 0-4.965-.921-6.99-2.109l-.9 5.555C5.175 22.99 8.385 24 11.714 24c2.641 0 4.843-.624 6.328-1.813 1.664-1.305 2.525-3.236 2.525-5.732 0-4.128-2.524-5.851-6.594-7.305h.003z",
+  },
+  n8n: {
+    name: "n8n",
+    hex: "#EA4B71",
+    path: "M21.4737 5.6842c-1.1772 0-2.1663.8051-2.4468 1.8947h-2.8955c-1.235 0-2.289.893-2.492 2.111l-.1038.623a1.263 1.263 0 0 1-1.246 1.0555H11.289c-.2805-1.0896-1.2696-1.8947-2.4468-1.8947s-2.1663.8051-2.4467 1.8947H4.973c-.2805-1.0896-1.2696-1.8947-2.4468-1.8947C1.1311 9.4737 0 10.6047 0 12s1.131 2.5263 2.5263 2.5263c1.1772 0 2.1663-.8051 2.4468-1.8947h1.4223c.2804 1.0896 1.2696 1.8947 2.4467 1.8947 1.1772 0 2.1663-.8051 2.4468-1.8947h1.0008a1.263 1.263 0 0 1 1.2459 1.0555l.1038.623c.203 1.218 1.257 2.111 2.492 2.111h.3692c.2804 1.0895 1.2696 1.8947 2.4468 1.8947 1.3952 0 2.5263-1.131 2.5263-2.5263s-1.131-2.5263-2.5263-2.5263c-1.1772 0-2.1664.805-2.4468 1.8947h-.3692a1.263 1.263 0 0 1-1.246-1.0555l-.1037-.623A2.52 2.52 0 0 0 13.9607 12a2.52 2.52 0 0 0 .821-1.4794l.1038-.623a1.263 1.263 0 0 1 1.2459-1.0555h2.8955c.2805 1.0896 1.2696 1.8947 2.4468 1.8947 1.3952 0 2.5263-1.131 2.5263-2.5263s-1.131-2.5263-2.5263-2.5263m0 1.2632a1.263 1.263 0 0 1 1.2631 1.2631 1.263 1.263 0 0 1-1.2631 1.2632 1.263 1.263 0 0 1-1.2632-1.2632 1.263 1.263 0 0 1 1.2632-1.2631M2.5263 10.7368A1.263 1.263 0 0 1 3.7895 12a1.263 1.263 0 0 1-1.2632 1.2632A1.263 1.263 0 0 1 1.2632 12a1.263 1.263 0 0 1 1.2631-1.2632m6.3158 0A1.263 1.263 0 0 1 10.1053 12a1.263 1.263 0 0 1-1.2632 1.2632A1.263 1.263 0 0 1 7.579 12a1.263 1.263 0 0 1 1.2632-1.2632m10.1053 3.7895a1.263 1.263 0 0 1 1.2631 1.2632 1.263 1.263 0 0 1-1.2631 1.2631 1.263 1.263 0 0 1-1.2632-1.2631 1.263 1.263 0 0 1 1.2632-1.2632",
+  },
+  resend: {
+    webUrl: "https://resend.com",
+    name: "Resend",
+    hex: "#000000",
+    inkMark: true,
+    path: "M14.679 0c4.648 0 7.413 2.765 7.413 6.434s-2.765 6.434-7.413 6.434H12.33L24 24h-8.245l-8.88-8.44c-.636-.588-.93-1.273-.93-1.86 0-.831.587-1.565 1.713-1.883l4.574-1.224c1.737-.465 2.936-1.81 2.936-3.572 0-2.153-1.761-3.4-3.939-3.4H0V0z",
+  },
+  calcom: {
+    webUrl: "https://app.cal.com",
+    name: "Cal.com",
+    hex: "#292929",
+    inkMark: true,
+    aliases: ["cal-com", "cal.com", "caldotcom", "cal"],
+    path: "M2.408 14.488C1.035 14.488 0 13.4 0 12.058c0-1.346.982-2.443 2.408-2.443.758 0 1.282.233 1.691.765l-.66.55a1.343 1.343 0 0 0-1.03-.442c-.93 0-1.44.711-1.44 1.57 0 .86.559 1.557 1.44 1.557.413 0 .765-.147 1.043-.443l.651.573c-.391.51-.929.743-1.695.743zM6.948 10.913h.89v3.49h-.89v-.51c-.185.362-.493.604-1.083.604-.943 0-1.695-.82-1.695-1.826 0-1.007.752-1.825 1.695-1.825.585 0 .898.241 1.083.604zm.026 1.758c0-.546-.374-.998-.964-.998-.568 0-.938.457-.938.998 0 .528.37.998.938.998.586 0 .964-.456.964-.998zM8.467 9.503h.89v4.895h-.89zM9.752 13.937a.53.53 0 0 1 .542-.528c.313 0 .533.242.533.528a.527.527 0 0 1-.533.537.534.534 0 0 1-.542-.537zM14.23 13.839c-.33.403-.832.658-1.426.658a1.806 1.806 0 0 1-1.84-1.826c0-1.007.778-1.825 1.84-1.825.572 0 1.07.241 1.4.622l-.687.577c-.172-.215-.396-.376-.713-.376-.568 0-.938.456-.938.998 0 .541.37.997.938.997.343 0 .58-.179.757-.42zM14.305 12.671c0-1.007.78-1.825 1.84-1.825 1.061 0 1.84.818 1.84 1.825 0 1.007-.779 1.826-1.84 1.826-1.06-.005-1.84-.82-1.84-1.826zm2.778 0c0-.546-.37-.998-.938-.998-.568-.004-.937.452-.937.998 0 .542.37.998.937.998.568 0 .938-.456.938-.998zM24 12.269v2.13h-.89v-1.911c0-.604-.281-.864-.704-.864-.396 0-.678.197-.678.864v1.91h-.89v-1.91c0-.604-.285-.864-.704-.864-.396 0-.744.197-.744.864v1.91h-.89v-3.49h.89v.484c.185-.376.52-.564 1.035-.564.489 0 .898.241 1.123.649.224-.417.554-.65 1.153-.65.731.005 1.299.56 1.299 1.442z",
+  },
+  // Apify is not in Simple Icons: the neutral glyph until its asset is licensed.
+  apify: {
+    webUrl: "https://console.apify.com",
+    name: "Apify",
+    inkMark: true,
+    path: null,
+  },
+  // Not brands: a call to a web address with no known service, and a hook a
+  // site posts to. Named so no surface invents a label for them.
+  webhook: {
+    name: "Webhook",
+    inkMark: true,
+    path: null,
+  },
+  http: {
+    name: "Web address",
+    inkMark: true,
+    path: null,
+  },
 } as const satisfies Record<string, ServiceMarkDef>;
 
 export type ServiceId = keyof typeof SERVICE_MARKS;
@@ -320,6 +390,53 @@ export function normalizeServiceId(
   if (Object.prototype.hasOwnProperty.call(REGISTRY, key))
     return key as ServiceId;
   return (ALIAS_TO_ID.get(key) as ServiceId | undefined) ?? null;
+}
+
+/** `nango://google-calendar` → `google-calendar`; `vault://<uuid>` names no service. */
+const CREDENTIAL_SERVICE = /^(?:nango|messaging|oauth):\/\/([a-z0-9._-]+)/i;
+
+/** A loose name tried whole, then dashed (`google_calendar`), then by its first word (`hetzner_cloud`). */
+function serviceIdOfName(raw: string | null | undefined): ServiceId | null {
+  const name = (raw ?? "").trim().toLowerCase();
+  if (!name) return null;
+  return (
+    normalizeServiceId(name) ??
+    normalizeServiceId(name.replace(/[_\s]+/g, "-")) ??
+    normalizeServiceId(name.split(/[^a-z0-9]+/)[0])
+  );
+}
+
+/** `api.stripe.com` → `stripe`; `https://hetzner.cloud/v1` → `hetzner`. */
+function serviceIdOfHost(raw: string | null | undefined): ServiceId | null {
+  const text = (raw ?? "").trim().toLowerCase();
+  if (!text) return null;
+  const host = text.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").split(/[/?#:]/)[0]!;
+  const labels = host.split(".").filter(Boolean);
+  if (labels.length < 2) return null;
+  return normalizeServiceId(labels[labels.length - 2]);
+}
+
+/**
+ * The service an action on the outside world lands on, from what the pod
+ * knows of its destination: the connector or tool name (`provider`), the
+ * credential it runs with (`credentialRef`, `nango://<provider>`), the web
+ * address it calls (`host`). Tried in that order; `null` when none names a
+ * known service (the caller draws the neutral mark with its own name, never
+ * a guess). A secret's reference (`vault://…`) names no service.
+ */
+export function resolveServiceIdFor(destination: {
+  provider?: string | null;
+  credentialRef?: string | null;
+  host?: string | null;
+}): ServiceId | null {
+  const fromCredential = CREDENTIAL_SERVICE.exec(
+    (destination.credentialRef ?? "").trim()
+  )?.[1];
+  return (
+    serviceIdOfName(destination.provider) ??
+    serviceIdOfName(fromCredential) ??
+    serviceIdOfHost(destination.host)
+  );
 }
 
 export interface ResolvedServiceMark {

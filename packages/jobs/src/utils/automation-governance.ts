@@ -291,6 +291,10 @@ export async function checkAutomationWriteOrPropose(
         // producer's own deny-floors intact (a floor still denies) while making
         // the otherwise-auto case PROPOSE.
         forcePropose: true,
+        // …and the force names its own why: the person's automation, set off
+        // by this AI's change (`AGENT_SET_OFF_AUTOMATION`, a floor), never the
+        // scope/identity fallback "Changes its kind" (finding 1ea9774b).
+        setOffAutomation: true,
         preferAgentMetadataAutoApproveFor: false,
       });
 

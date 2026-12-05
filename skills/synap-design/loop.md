@@ -11,7 +11,7 @@ is frozen for new work (founder, 29 Nov 2026): it keeps the designs already draw
 a new design on it. Either way, the built screen is made from real components (section 5).
 
 The process "Design to implementation" (Builder space) carries a board design from draft to merged. A
-person, or an agent asked to, starts it on the request design with `synap_run_playbook`; it does not
+person, or an agent asked to, starts it on the request design with `synap_start_session` (`templateId`, `launch: true`); it does not
 start itself on every new `ui-design`, because sibling variants are `ui-design`s too.
 
 ## 0. A new screen: explore it as an HTML page
@@ -40,7 +40,7 @@ it designs. Components are optional; the tokens are always there.
 6. **Hand over the link the door returned**, exactly as returned: the reply's `link`. A `proposed`
    write's link opens the review page, where the person sees the page and approves it; an applied
    write's link opens the record on that page. Once a proposal is approved,
-   `synap_find_surfaces {anchor: {kind: "entity", id: <the record>}}` gives the page's `openUrl`. Never build a link by hand and never give a devbox, localhost or Design app address:
+   `synap_find_surfaces {kind: "entity", id: <the record>}` gives the page's `openUrl`. Never build a link by hand and never give a devbox, localhost or Design app address:
    the link opens pod admin, where the person signs in, on a phone too.
 7. **The person discusses, asks for changes and validates.** Revise the same page
    (`synap_update_document`, read it first for its `revision`); never a second copy.
@@ -118,14 +118,46 @@ design on read (a page becomes one frame) and every save writes 3.
   "format": "synap-board/2",
   "frames": [
     {
-      "id": "f1", "name": "Home", "x": 0, "y": 0, "w": 1440, "h": 900,
+      "id": "f1",
+      "name": "Home",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
       "page": {
         "root": { "props": {} },
         "content": [
-          { "type": "Stack", "props": { "id": "s1", "gap": "space-300", "padding": "space-400", "children": [
-            { "type": "Heading", "props": { "id": "h1", "text": "Welcome back", "level": "title" } },
-            { "type": "SpatialButton", "props": { "id": "b1", "variant": "primary", "children": [
-              { "type": "Text", "props": { "id": "t1", "text": "Continue" } } ] } } ] } }
+          {
+            "type": "Stack",
+            "props": {
+              "id": "s1",
+              "gap": "space-300",
+              "padding": "space-400",
+              "children": [
+                {
+                  "type": "Heading",
+                  "props": {
+                    "id": "h1",
+                    "text": "Welcome back",
+                    "level": "title"
+                  }
+                },
+                {
+                  "type": "SpatialButton",
+                  "props": {
+                    "id": "b1",
+                    "variant": "primary",
+                    "children": [
+                      {
+                        "type": "Text",
+                        "props": { "id": "t1", "text": "Continue" }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
         ]
       }
     }
@@ -190,8 +222,8 @@ there: say so, and fall back to section 2.
   - `design.catalog {components: ["Section", "Stack", "Heading", "SpatialCard", ...]}`: the blocks you
     will use, kit components and canvas blocks alike, with their full specs (the select options, a
     list's item fields, what a slot takes). A name the catalog does not have comes back in `unknown`.
-  Read both before you design; never guess a component or a prop value. `detail: "full"` is the whole
-  catalog at once: too long for one reply, do not ask for it.
+    Read both before you design; never guess a component or a prop value. `detail: "full"` is the whole
+    catalog at once: too long for one reply, do not ask for it.
 - **`design.read {designId}`** (read): the design (`status`, `updatedAt`, `appId`, whether it is
   `editable`), its `board`, an outline per frame (width class, columns, block ids and types), and
   `dropped`: what the catalog cannot place. Keep `updatedAt`: it is your `baseUpdatedAt`.

@@ -8,29 +8,58 @@
  * it is connected to) is the one entity body (`entity-body.tsx`), the one an
  * approved request that landed on it draws too.
  *
+ * The changes waiting on it (wave 7 slice 4): the history line's chip opens
+ * the oldest IN PLACE of the body, decided there through the request's own
+ * body and bar (`proposed-changes.tsx`); once decided, the entity is read
+ * again.
+ *
  * `entities.get` re-checks access server-side; no admin role is involved.
+ *
+ * WHERE it draws is its `frame` (`ObjectFrame`): the receiver card on
+ * `/open` (`ENTITY_OPEN_FRAME`), or the beside panel (`BESIDE_FRAME`).
  */
 
 import { redactSecretProperties } from "../open-model";
-import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
+import { OPEN_FRAME, OpenObject } from "../open-shell";
+import type { ObjectFrame } from "../../_lib/object/views/object-frame";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { HistoryLine } from "../../_lib/object/history/history-line";
+import {
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../../_lib/object/proposed/proposed-changes";
 import { EntityBody, entityPageOf, useEntityRead } from "./entity-body";
 
-export function EntityView({ id }: { id: string }) {
-  const { query, data, next } = useEntityRead(id);
+/**
+ * The receiver card, as this page always drew in it: at the card's own
+ * width whatever the entity's kind (`OPEN_FRAME` widens a document kind).
+ */
+const ENTITY_OPEN_FRAME: ObjectFrame = {
+  ...OPEN_FRAME,
+  object: (props) => <OpenObject {...props} />,
+};
 
-  if (query.isLoading) return <OpenLoading label="Loading entity…" />;
+export function EntityView({
+  id,
+  frame = ENTITY_OPEN_FRAME,
+}: {
+  id: string;
+  frame?: ObjectFrame;
+}) {
+  const { query, data, next } = useEntityRead(id);
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+  });
+
+  if (query.isLoading) return frame.loading("Loading entity…");
   const fail = loadFailure(query.error, "Entity");
   if (fail || !data?.entity) {
-    return (
-      <OpenFailure
-        kind="entity"
-        id={id}
-        failure={fail ?? couldNotLoad("Entity")}
-      />
-    );
+    return frame.failure({
+      kind: "entity",
+      id,
+      failure: fail ?? couldNotLoad("Entity"),
+    });
   }
 
   const entity = data.entity;
@@ -39,41 +68,43 @@ export function EntityView({ id }: { id: string }) {
   const noun = data.profile?.displayName?.trim() || undefined;
   const properties = entity.properties ?? {};
 
-  return (
-    <OpenObject
-      header={{
-        kind: profileSlug,
-        profile: data.profile
-          ? { slug: profileSlug, uiHints: data.profile.uiHints }
-          : null,
-        noun,
-        title,
-        summary: summaryShownBelow ? null : summary.text,
-        primaryAction: <OpenInAppLink type="entity" id={id} />,
-        // Its history, on the header's provenance line (it says "Updated …
-        // by …", so the Updated fact it replaces is not drawn twice).
-        provenance: (
-          <HistoryLine
-            key={id}
-            subject={{ kind: "entity", id }}
-            showAllHref={`/history?entity=${encodeURIComponent(id)}`}
-          />
-        ),
-      }}
-      advanced={{
-        ids: [
-          { label: "Entity id", value: entity.id ?? id },
-          ...(entity.workspaceId
-            ? [{ label: "Space id", value: entity.workspaceId }]
-            : []),
-        ],
-        raw: {
-          ...entity,
-          properties: redactSecretProperties(properties, definitions),
-        },
-      }}
-    >
-      <EntityBody id={id} entity={entity} data={data} next={next} />
-    </OpenObject>
-  );
+  return frame.object({
+    header: {
+      kind: profileSlug,
+      profile: data.profile
+        ? { slug: profileSlug, uiHints: data.profile.uiHints }
+        : null,
+      noun,
+      title,
+      summary: summaryShownBelow ? null : summary.text,
+      primaryAction: <OpenInAppLink type="entity" id={id} />,
+      // Its history, on the header's provenance line (it says "Updated …
+      // by …", so the Updated fact it replaces is not drawn twice).
+      provenance: (
+        <HistoryLine
+          key={id}
+          subject={{ kind: "entity", id }}
+          showAllHref={`/history?entity=${encodeURIComponent(id)}`}
+          proposed={proposed}
+        />
+      ),
+    },
+    advanced: {
+      ids: [
+        { label: "Entity id", value: entity.id ?? id },
+        ...(entity.workspaceId
+          ? [{ label: "Space id", value: entity.workspaceId }]
+          : []),
+      ],
+      raw: {
+        ...entity,
+        properties: redactSecretProperties(properties, definitions),
+      },
+    },
+    children: (
+      <ProposedChangesDoor changes={proposed} chip={false}>
+        <EntityBody id={id} entity={entity} data={data} next={next} />
+      </ProposedChangesDoor>
+    ),
+  });
 }

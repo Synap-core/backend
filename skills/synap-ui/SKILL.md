@@ -126,7 +126,7 @@ The `config` shape varies by view type — kanban needs `groupByField` (a proper
 
 - Create a view → `synap_create_view`.
 - A kind's lifecycle as a board → `synap_create_view` with `type: "pipeline"` and `config: { profileSlug }`. The columns are the kind's declared statuses, never config: a kind with no lifecycle is refused, so declare it first (`synap_declare_lifecycle`).
-- Change a view after create (rename it, a bento's `config.blocks`, a kanban's grouping) → `synap_update_view` with the whole new config. Each bento block is stored as `{ id, kind: "widget", widgetType, config, pos: { x, y, w, h } }` (a recipe's `{ key, config, x, y, w, h }` is `widgetType: key`, `pos: { x, y, w, h }`). Every cell you add or change is checked against the cell catalog before anything is filed (blocks kept unchanged are not); an agent's edit is a proposal.
+- Change a view after create (rename it, a bento's `config.blocks`, a kanban's grouping) → `synap_update_view` with the whole new config. Write each bento block as `{ id, kind: "cell", cellKey, props, pos: { x, y, w, h } }` (a recipe's `{ key, config, x, y, w, h }` is `cellKey: key`, `props: config`, `pos: { x, y, w, h }`); blocks stored in the older `{ kind: "widget", widgetType, config }` spelling still read. Every cell you add or change is checked against the cell catalog before anything is filed (blocks kept unchanged are not); an agent's edit is a proposal.
 - Whiteboard shapes → `synap_update_view_content`.
 - What a space opens on → `synap_set_start_page`: a cell `synap_list_cells` lists for that space, or a website `url` (with `podAppClientId` for a pod app).
 
@@ -151,12 +151,12 @@ POST /api/hub/views            // a bento is just a view with type="bento"
         "pos": { "x": 0, "y": 0, "w": 8, "h": 4 } },
       { "id": "b2", "kind": "entity", "entityId":   "<entityId>",
         "pos": { "x": 8, "y": 0, "w": 4, "h": 4 } },
-      { "id": "b3", "kind": "widget", "widgetType": "quick-access",
+      { "id": "b3", "kind": "cell", "cellKey": "quick-access",
         "pos": { "x": 0, "y": 4, "w": 6, "h": 2 },
-        "config": {} },
-      { "id": "b4", "kind": "widget", "widgetType": "stat-card",
+        "props": {} },
+      { "id": "b4", "kind": "cell", "cellKey": "stat-card",
         "pos": { "x": 6, "y": 4, "w": 6, "h": 2 },
-        "config": { "profileSlug": "note", "label": "Notes this week", "timePeriod": "week" } }
+        "props": { "profileSlug": "note", "label": "Notes this week", "timePeriod": "week" } }
     ]
   }
 }
@@ -166,7 +166,7 @@ Block kinds:
 
 - `view` — embeds a saved view by `viewId`
 - `entity` — renders an entity card for a specific `entityId`
-- `widget` — renders a catalog cell by `widgetType` (a key from `synap_list_cells`) with `config`; `pos` places every block
+- `cell` — renders a catalog cell by `cellKey` (a key from `synap_list_cells`) with `props`; `pos` places every block. The older spelling `{kind: "widget", widgetType, config}` still reads and renders (`readLegacyBlock`, `packages/types/src/blocks/index.ts`; `BentoBlockSchema` accepts both), and stored bentos hold it, so keep it when you edit a block that has it.
 
 Full cell catalog in **`widget-catalog.md`**. Layout patterns in **`bento-recipes.md`**.
 

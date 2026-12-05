@@ -13,7 +13,10 @@
  *     its own warning ("readings stopped"), and the host metrics keep their
  *     last level: an old reading is never re-counted as a new sample and never
  *     read as "all fine";
- *   - a block the host did not report is `unavailable`, never 0.
+ *   - a block the host did not report is `unavailable`, never 0;
+ *   - a disk also alerts on its free space (a fixed floor) and on its days
+ *     left, forecast from a small growth history kept in the same durable
+ *     state (finding 6af16beb: 83% full, ~2 months left, nothing said when).
  *
  * Host metrics advance only on a NEW host sample (`sampledAt` changed); the
  * pod's own numbers (Postgres connections) advance on every evaluation.
@@ -22,8 +25,15 @@
 import type { BackupHealth } from "@synap/database";
 import type { HostReadingsRead, HostResources } from "./host-readings.js";
 import {
+  DISK_CRITICAL_DAYS_LEFT,
   DISK_CRITICAL_FREE_BYTES,
+  DISK_DAYS_LEFT_HYSTERESIS,
+  DISK_FORECAST_MIN_SPAN_MS,
   DISK_FREE_HYSTERESIS_BYTES,
+  DISK_HISTORY_INTERVAL_MS,
+  DISK_HISTORY_WINDOW_MS,
+  DISK_WARN_DAYS_LEFT,
+  DISK_WARN_FREE_BYTES,
   HYSTERESIS_POINTS,
   SAMPLES_TO_RAISE,
   STALE_AFTER_MS,
@@ -59,18 +69,36 @@ export interface MetricAlertState {
   value: number | null;
 }
 
+/** One point of a disk's growth history: its used bytes at a host sample. */
+export interface DiskHistoryPoint {
+  at: string;
+  usedBytes: number;
+}
+
 export interface ResourceAlertState {
   version: 1;
   /** The host sample the host metrics last advanced on. */
   hostSampledAt: string | null;
   evaluatedAt: string | null;
   metrics: Record<string, MetricAlertState>;
+  /**
+   * Per disk label, its used bytes every DISK_HISTORY_INTERVAL_MS over the
+   * last DISK_HISTORY_WINDOW_MS (at most ~57 points each): what the days-left
+   * forecast reads. Absent in a blob written before it existed = no history.
+   */
+  diskHistory: Record<string, DiskHistoryPoint[]>;
 }
 
 export const RESOURCE_ALERT_STATE_SETTING = "resourceAlertState" as const;
 
 export function emptyAlertState(): ResourceAlertState {
-  return { version: 1, hostSampledAt: null, evaluatedAt: null, metrics: {} };
+  return {
+    version: 1,
+    hostSampledAt: null,
+    evaluatedAt: null,
+    metrics: {},
+    diskHistory: {},
+  };
 }
 
 function isLevel(v: unknown): v is AlertLevel {
@@ -112,11 +140,33 @@ export function parseAlertState(raw: unknown): ResourceAlertState {
           : null,
     };
   }
+  const diskHistory: Record<string, DiskHistoryPoint[]> = {};
+  const h =
+    r.diskHistory && typeof r.diskHistory === "object"
+      ? (r.diskHistory as Record<string, unknown>)
+      : {};
+  for (const [label, points] of Object.entries(h)) {
+    if (!Array.isArray(points)) continue;
+    const kept = points.flatMap((p): DiskHistoryPoint[] => {
+      const o =
+        p && typeof p === "object" ? (p as Record<string, unknown>) : null;
+      return o &&
+        typeof o.at === "string" &&
+        !Number.isNaN(Date.parse(o.at)) &&
+        typeof o.usedBytes === "number" &&
+        Number.isFinite(o.usedBytes) &&
+        o.usedBytes >= 0
+        ? [{ at: o.at, usedBytes: o.usedBytes }]
+        : [];
+    });
+    if (kept.length > 0) diskHistory[label] = kept;
+  }
   return {
     version: 1,
     hostSampledAt: typeof r.hostSampledAt === "string" ? r.hostSampledAt : null,
     evaluatedAt: typeof r.evaluatedAt === "string" ? r.evaluatedAt : null,
     metrics,
+    diskHistory,
   };
 }
 
@@ -162,22 +212,100 @@ export function downTest(down: boolean): SampleTest {
   };
 }
 
-/** A disk: its percentage, plus critical whenever under 5 GB is free. */
+/**
+ * A disk: its percentage; critical whenever under 5 GB is free and a warning
+ * under 10 GB; and its forecast: a warning when it fills within 30 days at
+ * its recent rate, critical within 7 (`daysLeft` null = no forecast).
+ */
 export function diskTest(
   usedPct: number,
   availBytes: number | null,
-  t: MetricThreshold
+  t: MetricThreshold,
+  daysLeft: number | null = null
 ): SampleTest {
   const p = percentTest(usedPct, t);
-  const low = availBytes !== null && availBytes < DISK_CRITICAL_FREE_BYTES;
-  const holdsLow =
-    availBytes !== null &&
-    availBytes < DISK_CRITICAL_FREE_BYTES + DISK_FREE_HYSTERESIS_BYTES;
+  const under = (floor: number) => availBytes !== null && availBytes < floor;
+  const low = under(DISK_CRITICAL_FREE_BYTES);
+  const holdsLow = under(DISK_CRITICAL_FREE_BYTES + DISK_FREE_HYSTERESIS_BYTES);
+  const floor = under(DISK_WARN_FREE_BYTES);
+  const holdsFloor = under(DISK_WARN_FREE_BYTES + DISK_FREE_HYSTERESIS_BYTES);
+  const within = (days: number) => daysLeft !== null && daysLeft < days;
   return {
-    overWarn: p.overWarn || low,
-    overCritical: p.overCritical || low,
-    holdsWarn: p.holdsWarn || holdsLow,
-    holdsCritical: p.holdsCritical || holdsLow,
+    overWarn: p.overWarn || low || floor || within(DISK_WARN_DAYS_LEFT),
+    overCritical: p.overCritical || low || within(DISK_CRITICAL_DAYS_LEFT),
+    holdsWarn:
+      p.holdsWarn ||
+      holdsLow ||
+      holdsFloor ||
+      within(DISK_WARN_DAYS_LEFT + DISK_DAYS_LEFT_HYSTERESIS),
+    holdsCritical:
+      p.holdsCritical ||
+      holdsLow ||
+      within(DISK_CRITICAL_DAYS_LEFT + DISK_DAYS_LEFT_HYSTERESIS),
+  };
+}
+
+/**
+ * A disk's history with one host sample added: a point is kept at most every
+ * DISK_HISTORY_INTERVAL_MS, and points older than DISK_HISTORY_WINDOW_MS
+ * before the sample are dropped. Pure; never mutates `points`.
+ */
+export function appendDiskHistory(
+  points: readonly DiskHistoryPoint[],
+  at: string,
+  usedBytes: number | null
+): DiskHistoryPoint[] {
+  const t = Date.parse(at);
+  const kept = points.filter(
+    (p) => t - Date.parse(p.at) <= DISK_HISTORY_WINDOW_MS
+  );
+  const last = kept[kept.length - 1];
+  if (
+    usedBytes === null ||
+    (last && t - Date.parse(last.at) < DISK_HISTORY_INTERVAL_MS)
+  )
+    return kept;
+  return [...kept, { at, usedBytes }];
+}
+
+/** What a disk's history says about its future. */
+export interface DiskForecast {
+  /** Bytes per day over the history (least squares); negative = shrinking. */
+  growthBytesPerDay: number;
+  /** Days until full at that rate; null when the disk is not growing. */
+  daysLeft: number | null;
+  /** How many days the history spans. */
+  historyDays: number;
+}
+
+/**
+ * The days-left forecast: free bytes over the growth rate fitted to the
+ * history. Null (no forecast, never "fine") when the history spans under
+ * DISK_FORECAST_MIN_SPAN_MS or the free space is unknown.
+ */
+export function diskForecast(
+  points: readonly DiskHistoryPoint[],
+  availBytes: number | null
+): DiskForecast | null {
+  if (availBytes === null || points.length < 3) return null;
+  const xs = points.map((p) => Date.parse(p.at) / 86_400_000);
+  const span = xs[xs.length - 1] - xs[0];
+  if (span * 86_400_000 < DISK_FORECAST_MIN_SPAN_MS) return null;
+  const n = points.length;
+  const mx = xs.reduce((a, b) => a + b, 0) / n;
+  const my = points.reduce((a, p) => a + p.usedBytes, 0) / n;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < n; i++) {
+    num += (xs[i] - mx) * (points[i].usedBytes - my);
+    den += (xs[i] - mx) ** 2;
+  }
+  if (den === 0) return null;
+  const growth = num / den;
+  return {
+    growthBytesPerDay: Math.round(growth),
+    daysLeft: growth > 0 ? availBytes / growth : null,
+    historyDays: Math.round(span * 10) / 10,
   };
 }
 
@@ -381,6 +509,9 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
   const { now, host, pod, thresholds, previous } = input;
   const nowIso = now.toISOString();
   const metrics: Record<string, MetricAlertState> = { ...previous.metrics };
+  const diskHistory: Record<string, DiskHistoryPoint[]> = {
+    ...previous.diskHistory,
+  };
   const hostState = hostReadingsState(host, now);
   const res: HostResources | null = host.read === "ok" ? host.resources : null;
 
@@ -429,18 +560,47 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
     for (const d of res.disks) {
       const key = `disk:${d.label}`;
       seen.add(key);
+      diskHistory[d.label] = appendDiskHistory(
+        diskHistory[d.label] ?? [],
+        res.sampledAt,
+        d.usedBytes
+      );
+      const forecast = diskForecast(diskHistory[d.label], d.availBytes);
       metrics[key] = advanceMetric(
         metrics[key],
         d.usedPct,
-        diskTest(d.usedPct, d.availBytes, thresholds.disk),
+        diskTest(
+          d.usedPct,
+          d.availBytes,
+          thresholds.disk,
+          forecast?.daysLeft ?? null
+        ),
         nowIso
       );
+    }
+    // A label the host now lists as the same filesystem as a kept disk: its
+    // alert is that disk's. Cleared once (the notice is dismissed), then gone.
+    for (const label of res.mergedLabels) {
+      const key = `disk:${label}`;
+      seen.add(key);
+      delete diskHistory[label];
+      const m = metrics[key];
+      if (!m) continue;
+      if (m.level === "ok" && !m.notified) delete metrics[key];
+      else metrics[key] = { ...freshMetric(), notified: m.notified };
     }
     // A disk the host stopped reporting: unavailable, its level kept.
     for (const key of Object.keys(metrics)) {
       if (key.startsWith("disk:") && !seen.has(key)) {
         metrics[key] = advanceMetric(metrics[key], null, null, nowIso);
       }
+    }
+    // Its history ages out like any other (no point is added).
+    for (const label of Object.keys(diskHistory)) {
+      if (seen.has(`disk:${label}`)) continue;
+      const kept = appendDiskHistory(diskHistory[label], res.sampledAt, null);
+      if (kept.length > 0) diskHistory[label] = kept;
+      else delete diskHistory[label];
     }
   }
 
@@ -525,6 +685,9 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
   ]);
   for (const label of diskLabels) {
     const d = fresh?.disks.find((x) => x.label === label) ?? null;
+    const forecast = d
+      ? diskForecast(diskHistory[label] ?? [], d.availBytes)
+      : null;
     readings.push(
       alertReading(
         `disk:${label}`,
@@ -535,6 +698,13 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
         {
           availBytes: d?.availBytes ?? null,
           totalBytes: d?.totalBytes ?? null,
+          // Whole days (floor), null = not filling or no forecast yet.
+          daysLeft:
+            forecast?.daysLeft != null
+              ? Math.max(0, Math.floor(forecast.daysLeft))
+              : null,
+          growthBytesPerDay: forecast?.growthBytesPerDay ?? null,
+          historyDays: forecast?.historyDays ?? null,
         },
         label
       )
@@ -607,6 +777,7 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
       hostSampledAt,
       evaluatedAt: nowIso,
       metrics,
+      diskHistory,
     },
     hostState,
     hostSampledAt: res?.sampledAt ?? null,

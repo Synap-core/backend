@@ -1,0 +1,152 @@
+/**
+ * The changes waiting on ONE object, as its page draws them (wave 7 slice 4,
+ * design fe9803a4 §3.2 / §3.3, founder F5 and F6). Pure.
+ *
+ *   - which requests wait: `proposals.list({ targetId, status: "pending" })`
+ *     (the read the object's history line makes, so the two share one
+ *     answer), drawn OLDEST FIRST, one at a time, never merged;
+ *   - whether two of them touch the same part of the object (a field, a
+ *     section of a document): then the chip says they overlap;
+ *   - whether the object page can decide the one shown: a request that
+ *     still needs a choice only its request page offers (which existing
+ *     record it means, the values a tool runs with) gets a door there
+ *     instead of the verbs.
+ */
+
+import type { DecisionMode } from "../../request/decision-bar";
+import { documentChanges } from "../content/document-changes-model";
+
+/** The slice of a `proposals.list` row the door reads. */
+export interface PendingChange {
+  id: string;
+  createdAt?: Date | string | null;
+  proposalType?: string | null;
+  targetType?: string | null;
+  targetId?: string | null;
+  targetName?: string | null;
+  data?: unknown;
+  request?: { data?: unknown; summary?: string | null } | null;
+  agentUserId?: string | null;
+  agentActorName?: string | null;
+  authorName?: string | null;
+  principal?: unknown;
+}
+
+/** How many waiting changes one read takes; more says "More than N". */
+export const PENDING_READ = 10;
+
+/** The read the object page and its history line share (one cache entry). */
+export function pendingChangesInput(targetId: string) {
+  return { targetId, status: "pending" as const, limit: PENDING_READ };
+}
+
+const at = (c: PendingChange): number => {
+  const t = c.createdAt ? new Date(c.createdAt).getTime() : NaN;
+  return Number.isFinite(t) ? t : 0;
+};
+
+/** Oldest first (the list answers newest first); ties keep the id order. */
+export function oldestFirst(items: readonly PendingChange[]): PendingChange[] {
+  return [...items].sort((a, b) => at(a) - at(b) || a.id.localeCompare(b.id));
+}
+
+/**
+ * The top-level fields a change sets that are the OBJECT's own (its name,
+ * its text, its status, a session's step and outputs): two requests that
+ * set the same one overlap. Anything else in a payload is how the request
+ * travels (ids, the space, a duplicate check), never a part of the object.
+ */
+const OBJECT_FIELDS: ReadonlySet<string> = new Set([
+  "title",
+  "name",
+  "description",
+  "content",
+  "status",
+  "goal",
+  "currentStage",
+  "criteria",
+  "expectedOutputs",
+  "stages",
+]);
+
+function payloadOf(c: PendingChange): Record<string, unknown> | null {
+  const p = c.request?.data ?? c.data;
+  return p && typeof p === "object" && !Array.isArray(p)
+    ? (p as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * The parts of the object one change touches: a document's sections (by
+ * their id, else the text they replace), an entity's fields, the object's
+ * own top-level fields. An unreadable payload touches nothing it can name:
+ * no overlap is claimed from it.
+ */
+export function changedParts(c: PendingChange): Set<string> {
+  const parts = new Set<string>();
+  const payload = payloadOf(c);
+  if (!payload) return parts;
+  const regions = documentChanges(payload);
+  if (regions) {
+    for (const r of regions)
+      parts.add(
+        r.key.startsWith("region-")
+          ? `text:${r.before.trim()}`
+          : `section:${r.key}`
+      );
+    return parts;
+  }
+  const properties = payload.properties;
+  if (properties && typeof properties === "object") {
+    for (const key of Object.keys(properties)) parts.add(`field:${key}`);
+  }
+  for (const key of Object.keys(payload)) {
+    if (OBJECT_FIELDS.has(key)) parts.add(`field:${key}`);
+  }
+  return parts;
+}
+
+/** The ids of the waiting changes that touch a part another one touches. */
+export function overlapping(items: readonly PendingChange[]): Set<string> {
+  const out = new Set<string>();
+  const parts = items.map((c) => ({ id: c.id, parts: changedParts(c) }));
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j < parts.length; j++) {
+      const a = parts[i]!;
+      const b = parts[j]!;
+      if ([...a.parts].some((p) => b.parts.has(p))) {
+        out.add(a.id);
+        out.add(b.id);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether the object page may draw the verbs for this request (F5): not
+ * while it needs a choice its request page offers. A twin (which existing
+ * record it means, `DecisionMode` other than plain or a path, or a stopped approval
+ * that met existing records) and a tool run (the values it runs with) are
+ * decided there.
+ */
+export function decidesOnObject(args: {
+  mode: DecisionMode["kind"];
+  toolRun: boolean;
+  stoppedOnTwins: boolean;
+}): boolean {
+  // A move of several steps: the same bar draws its Stop at verbs here too.
+  return (
+    (args.mode === "plain" || args.mode === "path") &&
+    !args.toolRun &&
+    !args.stoppedOnTwins
+  );
+}
+
+/** Which waiting change is shown: the picked one while it still waits, else the oldest. */
+export function shownChange(
+  items: readonly PendingChange[],
+  picked: string | null
+): PendingChange | null {
+  return items.find((c) => c.id === picked) ?? items[0] ?? null;
+}

@@ -47,4 +47,10 @@ describe("pg-boss retention reaches pg-boss", () => {
     expect(config.archiveInterval).toBe(SEVEN_DAYS);
     expect(config.archiveFailedInterval).toBe(SEVEN_DAYS);
   });
+
+  it("runs no state monitor: nothing listens to monitor-states (95a2b0fb)", async () => {
+    // pg-boss starts its monitor (a GROUP BY rollup over every job row) only
+    // when this resolves to a number (src/index.js `start`).
+    expect((await resolvedConfig()).monitorStateIntervalSeconds).toBeNull();
+  });
 });

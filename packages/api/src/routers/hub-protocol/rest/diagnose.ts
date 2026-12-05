@@ -39,6 +39,8 @@ const DiagnoseRequestSchema = z.object({
       "run",
       "workspace",
       "usage",
+      "work",
+      "reactions",
     ])
     .optional(),
   workspaceId: uuidQueryParam.nullable().optional(),
@@ -106,8 +108,12 @@ export function registerDiagnoseRoutes(app: HubHono): void {
       "diagnosable class as a surface · {id} → auto-detect the object's kind and " +
       "explain its state + why · {agentId} → agent behavioural scorecard · " +
       "{runId,flowType} / {flowType,flowId} → today's run-detail/run-feed grammar. " +
-      "A key limited to some spaces can diagnose one space its grant names ({id}); " +
-      "every other mode reads the whole pod and is refused for it.",
+      "{type: work|reactions} → a pod health section: each metric's stored " +
+      "reading, its 14-day trend and the section's mark (pod owner or admin). " +
+      "A key limited to some spaces can diagnose a space its grant names ({id}), the " +
+      "review queue and sessions it reads ({type: proposal|session}), the session " +
+      "and playbook run feeds, and {} gives a summary of those; every other mode " +
+      "reads the whole pod and is refused for it, naming what the key may use.",
     request: { body: DiagnoseRequestSchema },
     responses: {
       200: { description: "Diagnose result", schema: z.any() },

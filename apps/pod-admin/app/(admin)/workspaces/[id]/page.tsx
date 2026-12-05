@@ -7,7 +7,12 @@
  * the pod's renderer bundle, `SpaceMap`); `?layer=` focuses one layer.
  * Then Overview · Members · API Keys · Connections · Governance.
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
- * the default (`SPACE_TABS`).
+ * the default (`SPACE_TABS`). The map reads at the project page's width,
+ * the other tabs at the console's (`spacePageWidth`).
+ *
+ * States: loading (the header's and tabs' skeletons), not found (no Retry:
+ * the link is stale), failed (Retry), then the space and its tabs. Every
+ * word through `SPACE_MAP_CATALOGS`.
  */
 
 import { ArrowLeft } from "lucide-react";
@@ -16,8 +21,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../components/status-pill";
 import { UrlTabs, type UrlTab } from "../../components/url-tabs";
-import { formatRelative } from "../../../../lib/format";
-import { navLabel } from "../../../../lib/console-nav";
+import { formatRelative } from "@synap-core/types/value-format";
 import { openIn } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
 import { OverviewTab } from "./_lib/overview-tab";
@@ -26,11 +30,16 @@ import { ApiKeysTab } from "./_lib/api-keys-tab";
 import { ConnectionsTab } from "./_lib/connections-tab";
 import { GovernanceTab } from "./_lib/governance-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { ResourceRowError } from "../../components/resource-row";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { SpaceMap } from "../../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
-import { SPACE_TABS } from "./_lib/space-tabs";
+import {
+  SPACE_TABS,
+  spacePageWidth,
+  spaceReadMissing,
+} from "./_lib/space-tabs";
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -53,6 +62,7 @@ type Workspace = {
    download fallback, because a `synap://` that does not resolve fails in
    total silence. */
 function DesktopExit({ workspaceId }: { workspaceId: string }) {
+  const t = useT(SPACE_MAP_CATALOGS);
   return (
     <ExitLink
       exit={openIn({
@@ -60,7 +70,7 @@ function DesktopExit({ workspaceId }: { workspaceId: string }) {
         objectKind: "workspace",
         id: workspaceId,
       })}
-      label="Open in app"
+      label={t("space.openInApp")}
     />
   );
 }
@@ -77,14 +87,14 @@ function isArchived(ws: Workspace): boolean {
 
 function deriveStatus(ws: Workspace): {
   kind: "healthy" | "stale" | "unknown";
-  label: string;
+  mark: "archived" | "active" | "idle";
 } {
-  if (isArchived(ws)) return { kind: "stale", label: "Archived" };
+  if (isArchived(ws)) return { kind: "stale", mark: "archived" };
   const updated =
     ws.updatedAt instanceof Date ? ws.updatedAt : new Date(ws.updatedAt);
   if (Date.now() - updated.getTime() < SEVEN_DAYS_MS)
-    return { kind: "healthy", label: "Active" };
-  return { kind: "unknown", label: "Idle" };
+    return { kind: "healthy", mark: "active" };
+  return { kind: "unknown", mark: "idle" };
 }
 
 function workspaceInitial(ws: Workspace): string {
@@ -112,16 +122,24 @@ export default function WorkspaceDetailPage() {
 function WorkspaceDetailInner() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const layer = parseMapLayer(useSearchParams().get("layer"));
+  const searchParams = useSearchParams();
+  const layer = parseMapLayer(searchParams.get("layer"));
+  const width = spacePageWidth(searchParams.get("tab"));
   const t = useT(SPACE_MAP_CATALOGS);
+  const locale = useConsoleLocale();
 
   const wsQuery = trpc.workspaces.adminGet.useQuery(
     { id },
-    { staleTime: 30_000 }
+    { retry: false, staleTime: 30_000 }
   );
 
   const ws = wsQuery.data as Workspace | undefined;
   const status = ws ? deriveStatus(ws) : null;
+  const markLabel = {
+    archived: t("space.mark.archived"),
+    active: t("space.mark.active"),
+    idle: t("space.mark.idle"),
+  };
   const body = (loaded: ReactNode) =>
     loaded || (wsQuery.isLoading ? <TabSkeleton /> : null);
   // Every tab, by key; `SPACE_TABS` orders them (the map first).
@@ -143,42 +161,67 @@ function WorkspaceDetailInner() {
     },
     overview: {
       key: "overview",
-      label: "Overview",
+      label: t("space.tab.overview"),
       content: body(ws && <OverviewTab ws={ws} />),
     },
     members: {
       key: "members",
-      label: "Members",
+      label: t("space.tab.members"),
       content: body(ws && <MembersTab workspaceId={ws.id} />),
     },
     "api-keys": {
       key: "api-keys",
-      label: "API keys",
+      label: t("space.tab.apiKeys"),
       content: body(ws && <ApiKeysTab workspaceId={ws.id} />),
     },
     connections: {
       key: "connections",
-      label: "Connections",
+      label: t("space.tab.connections"),
       content: body(ws && <ConnectionsTab workspaceId={ws.id} />),
     },
     governance: {
       key: "governance",
-      label: "Governance",
+      label: t("space.tab.governance"),
       content: body(ws && <GovernanceTab ws={ws} />),
     },
   };
 
+  const back = (
+    <button
+      type="button"
+      onClick={() => router.push("/workspaces")}
+      className="mb-5 flex items-center gap-1.5 text-[12.5px] text-foreground/65 hover:text-foreground transition-colors"
+    >
+      <ArrowLeft className="h-3.5 w-3.5" />
+      {t("space.back")}
+    </button>
+  );
+
+  if (!ws && !wsQuery.isLoading) {
+    // A read that answered nothing is not found; a failed read says so with
+    // Retry: never one for the other (the project page's states).
+    const missing = spaceReadMissing(wsQuery.error);
+    return (
+      <PageShell>
+        {back}
+        <ResourceRowError
+          message={missing ? t("space.notFound") : t("space.loadFailed")}
+          hint={
+            missing ? (
+              <p className="text-tiny text-foreground/65">
+                {t("space.notFoundHint")}
+              </p>
+            ) : undefined
+          }
+          onRetry={missing ? undefined : () => void wsQuery.refetch()}
+        />
+      </PageShell>
+    );
+  }
+
   return (
-    <PageShell>
-      {/* Back button */}
-      <button
-        type="button"
-        onClick={() => router.push("/workspaces")}
-        className="mb-5 flex items-center gap-1.5 text-[12.5px] text-foreground/65 hover:text-foreground transition-colors"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        {navLabel("spaces")}
-      </button>
+    <PageShell width={width}>
+      {back}
 
       {/* Header */}
       <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -202,20 +245,21 @@ function WorkspaceDetailInner() {
                     {ws.name}
                   </h1>
                   {status ? (
-                    <StatusPill kind={status.kind} label={status.label} />
+                    <StatusPill
+                      kind={status.kind}
+                      label={markLabel[status.mark]}
+                    />
                   ) : null}
                 </div>
                 <p className="font-mono text-[11.5px] text-foreground/65">
                   {ws.id}
                 </p>
               </>
-            ) : wsQuery.isLoading ? (
+            ) : (
               <>
                 <div className="h-7 w-48 rounded bg-foreground/[0.08] shimmer-pulse" />
                 <div className="h-3.5 w-72 rounded bg-foreground/[0.05] shimmer-pulse mt-1" />
               </>
-            ) : (
-              <p className="text-[13px] text-foreground/65">Space not found.</p>
             )}
           </div>
         </div>
@@ -223,7 +267,9 @@ function WorkspaceDetailInner() {
         {ws ? (
           <div className="flex items-center gap-2 sm:shrink-0">
             <span className="text-[11.5px] text-foreground/65">
-              updated {formatRelative(ws.updatedAt)}
+              {t("space.updated", {
+                when: formatRelative(ws.updatedAt, Date.now(), { locale }),
+              })}
             </span>
             {/* This page owns the space's admin surfaces; its CONTENTS
                 live in the app. That is a `synap://` link, which does
@@ -234,18 +280,12 @@ function WorkspaceDetailInner() {
         ) : null}
       </header>
 
-      {/* Tabs */}
-      {wsQuery.isError ? (
-        <p className="text-[12.5px] text-status-down">
-          Couldn't load this space. Try again in a moment.
-        </p>
-      ) : (
-        <UrlTabs
-          param="tab"
-          ariaLabel="Space sections"
-          tabs={SPACE_TABS.map((key) => tabsByKey[key])}
-        />
-      )}
+      {/* Tabs. A failed refresh keeps the space already shown. */}
+      <UrlTabs
+        param="tab"
+        ariaLabel={t("space.tabs.label")}
+        tabs={SPACE_TABS.map((key) => tabsByKey[key])}
+      />
     </PageShell>
   );
 }

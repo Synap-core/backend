@@ -14,7 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { sql } from "drizzle-orm";
+import { getTableColumns, sql } from "drizzle-orm";
 import type { ProvenanceKind } from "./provenance.js";
 import type { LensScope } from "@synap-core/types/lens";
 
@@ -235,6 +235,25 @@ import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 // Documents
 export type Document = typeof documents.$inferSelect;
 export type NewDocument = typeof documents.$inferInsert;
+
+/**
+ * A document row without `workingState`: the live Y.Doc of the document's
+ * room as base64 text, rewritten every 10 s by the realtime server and often
+ * larger than the document. Only the realtime room (load and persist) reads
+ * it; every other read of `documents` leaves it out at the query.
+ */
+export type DocumentRead = Omit<Document, "workingState">;
+
+/**
+ * The `documents` columns a read selects: every one but `workingState`.
+ * `db.select(documentReadColumns).from(documents)`; the relational API says
+ * `columns: { workingState: false }`. Guarded by `scripts/ci/read-patterns.mjs`
+ * (`document-working-state`).
+ */
+export const documentReadColumns = (() => {
+  const { workingState: _workingState, ...rest } = getTableColumns(documents);
+  return rest;
+})();
 
 /**
  * @internal For monorepo usage - enables schema composition in API layer

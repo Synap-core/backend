@@ -290,6 +290,31 @@ type Fixture =
     }
   | { count: (c: Caller) => Promise<number>; expected: number };
 
+const WIN_FROM = "2026-12-10T00:00:00.000Z";
+const WIN_TO = "2026-12-24T00:00:00.000Z";
+let dated = false;
+/** The deal kind says `closeDate` is when a deal is due; every row has one. */
+async function datedDeals(): Promise<void> {
+  if (dated) return;
+  dated = true;
+  const def = randomUUID();
+  await q(
+    `insert into property_defs (id, slug, value_type, profile_id, workspace_id) values ($1,'closeDate','date',$2,null)`,
+    [def, DEAL]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle, temporal_role)
+     values ($1,$2,false,0,false,'due')`,
+    [DEAL, def]
+  );
+  for (const id of SEEDED) {
+    await q(
+      `insert into entity_property_index (entity_id, property_def_id, value_ts) values ($1,$2,'2026-12-12T00:00:00Z')`,
+      [id, def]
+    );
+  }
+}
+
 /** LISTING doors, each with the call that exercises it. */
 const LISTING: Record<string, Fixture> = {
   list: {
@@ -347,6 +372,18 @@ const LISTING: Record<string, Fixture> = {
     count: async (c) =>
       ((await c.count!({ profileSlug: "deal" })) as { total: number }).total,
     expected: 4,
+  },
+  // The time window (decision 34706bfd): every seeded deal is dated in it,
+  // through a `due` role on the deal kind and its index rows.
+  window: {
+    ids: async (c) => {
+      await datedDeals();
+      return c.window!({ workspaceId: W, from: WIN_FROM, to: WIN_TO });
+    },
+    lensed: async (c) => {
+      await datedDeals();
+      return c.window!({ projectId: DEMO_PROJ, from: WIN_FROM, to: WIN_TO });
+    },
   },
   // Not in a project: REAL and REAL_P. DEMO_S is in no filing (only a subject
   // link), so only the sample half of the rule keeps it out of this inbox.
@@ -775,6 +812,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/projects/create-project.ts": "validates evidence ids",
   "services/proposals/landed-read.ts":
     "the profile slug of the entities a proposal landed, by id",
+  "services/proposals/outbound.ts":
+    "a message sent outside: the one recipient its send names, by id, under the viewer's access predicate (review.outbound)",
   "services/proposals/redecide-graph-revision.ts":
     "the capture duplicate door's record scope, re-run for a revised graph (dedup)",
   "services/retrieval/grant-bounded-search-hits.ts":
