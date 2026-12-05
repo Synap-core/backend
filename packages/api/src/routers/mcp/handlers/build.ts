@@ -1979,7 +1979,10 @@ export const buildHandlers = {
     });
     if (result.status === "not_found") {
       return toolError(
-        `Tool '${toolName}': no skill you can edit matches ${id ? `id ${id}` : `slug '${slug}'`}.`
+        `Tool '${toolName}': no skill you can edit matches ${id ? `id ${id}` : `slug '${slug}'`}.` +
+          (result.didYouMean?.length
+            ? ` Did you mean ${result.didYouMean.map((d) => `'${d}'`).join(" or ")}? Pass the full slug.`
+            : "")
       );
     }
     if (result.status === "invalid") {

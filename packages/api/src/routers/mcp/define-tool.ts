@@ -671,6 +671,7 @@ function nearMiss(
       dl !== k &&
       (k.startsWith(dl) ||
         dl.startsWith(k) ||
+        k.endsWith(dl) ||
         (tail !== null && d.endsWith(tail)))
     );
   });

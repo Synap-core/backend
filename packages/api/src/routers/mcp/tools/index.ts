@@ -934,6 +934,12 @@ export function toolDefinitions() {
       narrow:
         "Lower `limit`, pass `fields`, and page with `offset` (use `nextOffset`).",
       teaches: ["list_entities"],
+      refusedArgs: Object.fromEntries(
+        ["search", "query", "q"].map((k) => [
+          k,
+          `synap_get_entities has no \`${k}\` text search — NOTHING WAS CHANGED. Pass filters: [{ field: 'title', operator: 'contains', value: '<text>' }] (with profileSlug to scope a kind), or use synap_ask detail: 'sources' to search by meaning.`,
+        ])
+      ),
       annotations: {
         title: "List entities",
         readOnlyHint: true,
