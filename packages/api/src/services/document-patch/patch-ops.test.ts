@@ -181,7 +181,7 @@ describe("the human-section floor", () => {
     expect(out.replacedSections).toEqual([]);
   });
 
-  it("a section written through a request also names that request, so its time mark opens it", () => {
+  it("a section written through a request also names its author and that request, so its time mark says who and opens it", () => {
     const out = render(
       DOC,
       [
@@ -192,10 +192,10 @@ describe("the human-section floor", () => {
           body: "None yet.",
         },
       ],
-      { ...AGENT, proposal: "prop-1" }
+      { ...AGENT, authorName: "Claude Code", proposal: "prop-1" }
     );
     expect(out.markdown).toContain(
-      `::::synap-section{id="risks" owner="ai" author="agent-1" writtenAt="${NOW}" proposal="prop-1"}`
+      `::::synap-section{id="risks" owner="ai" author="agent-1" writtenAt="${NOW}" authorName="Claude Code" proposal="prop-1"}`
     );
   });
 });

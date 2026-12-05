@@ -180,6 +180,13 @@ export interface PatchWriter {
   isMachine: boolean;
   /** Stamped as `author` on a section this patch writes. */
   author: string;
+  /**
+   * The author's name as people read it ("Claude Code"), stamped as
+   * `authorName` beside `author` (an id), so a section's time mark says who
+   * wrote it in any host, the frame and the phone included, with no lookup.
+   * Absent when the author has no name (the pod's own writers).
+   */
+  authorName?: string;
   /** Stamped as `sessionState` on a section written into a session document. */
   sessionState?: string;
   /**
@@ -391,8 +398,11 @@ function applyOp(
             ...(writer.refresher
               ? { [REFRESHER_SECTION_ATTRIBUTE]: writer.refresher }
               : {}),
-            ...(writer.proposal ? { proposal: writer.proposal } : {}),
             ...(op.status ? { status: op.status } : {}),
+            // Who and which event, for the section's time mark (P1c): read
+            // by every host from the text itself, with no lookup.
+            ...(writer.authorName ? { authorName: writer.authorName } : {}),
+            ...(writer.proposal ? { proposal: writer.proposal } : {}),
           },
         });
         if (written.replaced) replacedSections.push(op.id);

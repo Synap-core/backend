@@ -45,6 +45,7 @@ import {
   and,
   documents,
   focusSessions,
+  users,
   drizzleSql,
   SESSION_STARTED_BY_AGENT_KEY,
   claimDocumentRevision,
@@ -760,13 +761,40 @@ function writerOf(input: {
   systemAuthor: string | null;
   sessionState?: string;
   refresher?: string | null;
+  authorName?: string;
 }): PatchWriter {
   return {
     isMachine: Boolean(input.agentUserId) || Boolean(input.systemAuthor),
     author: input.agentUserId ?? input.systemAuthor ?? input.userId,
     ...(input.sessionState ? { sessionState: input.sessionState } : {}),
     ...(input.refresher ? { refresher: input.refresher } : {}),
+    ...(input.authorName ? { authorName: input.authorName } : {}),
   };
+}
+
+/**
+ * An agent's name as people read it ("Claude Code"), stamped on the sections
+ * it writes so their time mark says who wrote them. A failed read stamps no
+ * name (the mark then says "AI"): a name is never worth refusing a write.
+ */
+async function agentNameOf(
+  agentUserId: string | null
+): Promise<string | undefined> {
+  if (!agentUserId) return undefined;
+  try {
+    const [row] = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, agentUserId))
+      .limit(1);
+    return row?.name?.trim() || undefined;
+  } catch (err) {
+    logger.warn(
+      { err, agentUserId },
+      "could not read the agent's name for a section stamp"
+    );
+    return undefined;
+  }
 }
 
 function checkpointMessage(
@@ -853,6 +881,7 @@ export async function applyDocumentPatch(
     systemAuthor,
     sessionState: input.session?.sessionState,
     refresher: refresherRun ? doc.refreshAutomationId : null,
+    authorName: await agentNameOf(agentUserId),
   });
   const baseContent = await readPatchDocumentContent(doc);
   const renderOptions = {
@@ -1301,6 +1330,14 @@ export async function applyApprovedDocumentPatch(
     ...(refresher ? { refresher } : {}),
     ...(proposal.id ? { proposal: proposal.id } : {}),
   };
+  // The drafting agent's name (P1c): only when the words are the agent's.
+  const authorName =
+    isMachine &&
+    proposal.agentUserId &&
+    (author ?? proposal.agentUserId) === proposal.agentUserId
+      ? await agentNameOf(proposal.agentUserId)
+      : undefined;
+  if (authorName) writer.authorName = authorName;
   const baseContent = await readPatchDocumentContent(doc);
   const rendered = renderDocumentPatch(baseContent, ops, {
     writer,
