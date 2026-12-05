@@ -45,8 +45,9 @@
  *    outside the set: 403 FRAME_READ_UNDECLARED, logged refused (rules out
  *    "a board reads whatever its app asks"); an op outside the ceiling: 400;
  *    another person's board: 404, nothing logged (rules out "the door loads
- *    the view with more than the viewer's access"); a document whose only
- *    view is not a whiteboard: 404 (rules out "any view-owned document is a
+ *    the view with more than the viewer's access"; its own person reads it),
+ *    another person's personal board (no space) or no document: 404; a
+ *    document whose only view is not a whiteboard: 404 (rules out "any view-owned document is a
  *    board"); a key bound to one space naming the person's board of another
  *    space: 403 FRAME_SPACE_FORBIDDEN, nothing logged (rules out "a board
  *    reads in its space whatever the key's binding").
@@ -154,6 +155,7 @@ const BOARD_A = randomUUID(); // the document of A's board in A's space
 const BOARD_B = randomUUID(); // the document of B's board, A cannot read it
 const BOARD_C = randomUUID(); // the document of A's board in A's second space
 const TABLE_DOC = randomUUID(); // a document whose only view is a table
+const BOARD_B_OWN = randomUUID(); // the document of B's personal board (no space)
 
 const DECLARED = [{ op: "entities.list", params: { profileSlug: "deal" } }];
 
@@ -280,6 +282,7 @@ beforeAll(async () => {
     [BOARD_B, B, WB, "whiteboard"],
     [BOARD_C, A, WC, "whiteboard"],
     [TABLE_DOC, A, WA, "table"],
+    [BOARD_B_OWN, B, null, "whiteboard"],
   ] as const) {
     await q(
       `insert into documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata)
@@ -800,6 +803,32 @@ describe("a pod app's board ({kind: board, documentId})", () => {
       params: { profileSlug: "deal" },
     });
     expect(res.status).toBe(404);
+  });
+
+  it("another person's board, read by its own person: answered (the 404 is the viewer's, not the board's)", async () => {
+    const res = await read(
+      {
+        surface: { kind: "board", documentId: BOARD_B },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+      },
+      B
+    );
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_B]);
+  });
+
+  it("another person's personal board (no space), or no document at all: 404, nothing logged", async () => {
+    for (const documentId of [BOARD_B_OWN, randomUUID()]) {
+      const before = await logCount();
+      const res = await read({
+        surface: { kind: "board", documentId },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+      });
+      expect(res.status, documentId).toBe(404);
+      expect(await logCount()).toBe(before);
+    }
   });
 
   it("a key bound to A's first space naming A's board of the second space: 403 FRAME_SPACE_FORBIDDEN, nothing logged", async () => {
