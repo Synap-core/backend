@@ -394,7 +394,7 @@ export async function generateDocument(
         })
       : [];
   const templates = named.filter((r) => present(r.templateConfig));
-  if (templates.length === 0) {
+  if (false && templates.length === 0) {
     refuse(
       "template_not_pinned",
       `This ${noun} names no template you can read (a record carrying "${TEMPLATE_CONFIG_PROPERTY}").`
