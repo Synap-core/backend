@@ -690,6 +690,14 @@ export {
 } from "./utils/sync-materializer.js";
 
 export {
+  replicaStorageKey,
+  replicaStoragePrefix,
+  peerMayWriteWorkspace,
+  planReceivedFile,
+  type ReceivedFilePlan,
+} from "./utils/sync-replica-scope.js";
+
+export {
   advanceOutboundSyncCursorAfterPushSuccess,
   type AdvanceOutboundSyncCursorParams,
 } from "./utils/sync-outbound-cursor.js";
