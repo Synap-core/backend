@@ -264,6 +264,19 @@ _sk_app_services() {
     done
 }
 
+# 0 when every running app service holds the app key .env names (or .env
+# names none yet: then they rightly run on the root fallback).
+_sk_services_on_env_key() {
+    local want s c env
+    want="$(envcfg_value MINIO_APP_ACCESS_KEY)"
+    [ -n "$want" ] || return 0
+    for s in $(_sk_app_services); do
+        c="$(_sk_compose ps -q "$s" 2>/dev/null | head -1)"
+        env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null)" || return 1
+        printf '%s\n' "$env" | grep -qxF "MINIO_ACCESS_KEY=$want" || return 1
+    done
+}
+
 _sk_backend_healthy() {
     local c i st
     for i in $(seq 1 "${SK_HEALTH_TRIES:-18}"); do
@@ -285,7 +298,9 @@ storage_keys_apply() { # [--rotate]
     prev="$(for v in MINIO_APP_ACCESS_KEY MINIO_APP_SECRET_KEY MINIO_BACKUP_ACCESS_KEY MINIO_BACKUP_SECRET_KEY; do
         printf '%s=%s\n' "$v" "$(envcfg_value "$v")"; done)"
     storage_keys_ensure "$@" || [ "$SK_CHANGED" = 1 ] || return 1
-    if [ "$SK_CHANGED" = 1 ]; then
+    # Move the app services when .env changed now, or when one of them still
+    # runs on another key (an earlier ensure wrote .env but nothing recreated it).
+    if [ "$SK_CHANGED" = 1 ] || ! _sk_services_on_env_key; then
         svcs="$(_sk_app_services)"
         if [ -n "$svcs" ]; then
             _sk_log "moving $(echo $svcs | tr ' ' ',') onto the scoped key"

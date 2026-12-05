@@ -179,7 +179,7 @@ if [ "$1" = compose ]; then
     shift
     case "$*" in
         "ps -q --status running minio") [ -e "$FAKE_T/minio.up" ] && echo minio-cid ;;
-        "ps -q backend") echo backend ;;
+        "ps -q backend"|"ps -q realtime"|"ps -q backend-worker") echo "${*:3}" ;;
         "ps -q") [ -e "$FAKE_T/ps.fail" ] && exit 1; ls "$CONTAINERS" ;;
         "ps --status running --services") cat "$FAKE_T/running" ;;
         "exec -T minio sh -s")
