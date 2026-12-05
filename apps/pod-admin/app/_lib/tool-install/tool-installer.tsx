@@ -148,7 +148,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
   // A live installation's settings change by an update; a failed one is
   // asked again as an install (a repair at its approved version).
   const action: "install" | "update" =
-    installed && installed.status !== "failed" ? "update" : "install";
+    installed ? "update" : "install";
   const nothingChanged =
     action === "update" && Object.keys(toSend).length === 0;
   const pending = request.isPending;
