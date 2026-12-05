@@ -1177,6 +1177,8 @@ export interface PermissionCheckBaseOpts {
    * `captureGraphMemberVerdict`). With `forcePropose`, rung 2.1 names it
    * instead of SCOPE_IDENTITY_CHANGE, so the text capture door files a graph
    * with the same why the graph door (`submitCaptureGraph`) stores. Words only.
+   * Also a single door's own reason for its force (`updateFocusSession`:
+   * `WITHDRAWS_PERSONS_ASK`).
    */
   forcedForMemberReason?: string | null;
   /**

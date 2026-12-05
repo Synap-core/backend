@@ -1,6 +1,6 @@
 /**
- * Display page words (`/display`: its header, tabs and "Needs attention"
- * strip), as catalogs (`@synap-core/types/i18n`): English is the source and
+ * Display page words (`/display`: its header, sidebar, one search box and
+ * "Needs attention" row), as catalogs (`@synap-core/types/i18n`): English is the source and
  * the type. DRAFT French ("vous"), awaiting the founder's review. Each tab
  * keeps its own words in its folder (`renderers/_lib/copy.ts`, …); a tab's
  * label is here, as `tab.<key>`, and a part's as `part.<key>`, beside the
@@ -26,8 +26,14 @@ export const en = {
   "layout.list": "List",
   "layout.notSaved":
     "Couldn’t keep your choice. It applies on this page until you leave.",
+  "search.views": "Search views and boards",
+  "search.pages": "Search pages",
+  "search.kinds": "Search kinds",
+  "search.cells": "Search cells",
+  "count.failed": "Couldn’t count",
   "attention.title": "Needs attention",
   "attention.open": "Open",
+  "attention.more": "{n} more",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -48,8 +54,14 @@ export const fr: Catalog<typeof en> = {
   "layout.list": "Liste",
   "layout.notSaved":
     "Impossible de garder votre choix. Il vaut sur cette page jusqu’à ce que vous la quittiez.",
+  "search.views": "Rechercher des vues et tableaux",
+  "search.pages": "Rechercher des pages",
+  "search.kinds": "Rechercher un type",
+  "search.cells": "Rechercher une cellule",
+  "count.failed": "Impossible de compter",
   "attention.title": "À traiter",
   "attention.open": "Ouvrir",
+  "attention.more": "{n} de plus",
 };
 
 export const CATALOGS = { en, fr };
