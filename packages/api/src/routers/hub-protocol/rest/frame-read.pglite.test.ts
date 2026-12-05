@@ -39,6 +39,18 @@
  *    answered (rules out "a page reads in its own space whatever the key's
  *    binding"); the same page with no binding is answered (the person reads
  *    it), and a page of the key's own space is answered.
+ *  - a pod app's board (`{kind:"board", documentId}`): answered only for the
+ *    board's read set (`BOARD_FRAME_READS`), as the viewer, in the board
+ *    view's own space whatever lens the host names, logged `board`; an op
+ *    outside the set: 403 FRAME_READ_UNDECLARED, logged refused (rules out
+ *    "a board reads whatever its app asks"); an op outside the ceiling: 400;
+ *    another person's board: 404, nothing logged (rules out "the door loads
+ *    the view with more than the viewer's access"; its own person reads it),
+ *    another person's personal board (no space) or no document: 404; a
+ *    document whose only view is not a whiteboard: 404 (rules out "any view-owned document is a
+ *    board"); a key bound to one space naming the person's board of another
+ *    space: 403 FRAME_SPACE_FORBIDDEN, nothing logged (rules out "a board
+ *    reads in its space whatever the key's binding").
  *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
  * same `frameRead`), every op of the table (`entities.list` and the machinery
@@ -139,6 +151,11 @@ const NOTE = randomUUID(); // A's markdown document: not a page
 const PLAIN = randomUUID(); // A's plain-text document: not a page
 const C_PAGE = randomUUID(); // A's html page in A's second space
 const D_C = randomUUID(); // a deal in A's second space
+const BOARD_A = randomUUID(); // the document of A's board in A's space
+const BOARD_B = randomUUID(); // the document of B's board, A cannot read it
+const BOARD_C = randomUUID(); // the document of A's board in A's second space
+const TABLE_DOC = randomUUID(); // a document whose only view is a table
+const BOARD_B_OWN = randomUUID(); // the document of B's personal board (no space)
 
 const DECLARED = [{ op: "entities.list", params: { profileSlug: "deal" } }];
 
@@ -258,6 +275,26 @@ beforeAll(async () => {
      values ($1,$2,$3,'C page','html','','',0,'text/html','{}'::jsonb)`,
     [C_PAGE, A, WC]
   );
+  // Boards: a whiteboard view on its document, and one table view on a
+  // document (not a board).
+  for (const [doc, owner, ws, type] of [
+    [BOARD_A, A, WA, "whiteboard"],
+    [BOARD_B, B, WB, "whiteboard"],
+    [BOARD_C, A, WC, "whiteboard"],
+    [TABLE_DOC, A, WA, "table"],
+    [BOARD_B_OWN, B, null, "whiteboard"],
+  ] as const) {
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata)
+       values ($1,$2,$3,'Board doc','whiteboard','','',0,'application/json','{}'::jsonb)`,
+      [doc, owner, ws]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, type, category, name, document_id)
+       values (gen_random_uuid(), $1, $2, $3, 'canvas', 'Board', $4)`,
+      [ws, owner, type, doc]
+    );
+  }
 }, 120_000);
 
 describe("a cell that declares its reads", () => {
@@ -704,5 +741,111 @@ describe("what a space runs, read through the door (the machinery reads)", () =>
     expect(ids).not.toContain(PB_B);
     expect(ids).not.toContain(PB_A);
     expect(JSON.stringify(answer)).not.toContain("goalTemplate");
+  });
+});
+
+describe("a pod app's board ({kind: board, documentId})", () => {
+  const surface = { kind: "board", documentId: BOARD_A };
+
+  it("a read of the board's set: answered as the viewer, in the board's own space whatever lens the host names, logged board", async () => {
+    const res = await read({
+      surface,
+      op: "entities.list",
+      params: { profileSlug: "deal", limit: 50 },
+      workspaceId: WB,
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_A]);
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "board",
+      surface_key: BOARD_A,
+      op: "entities.list",
+      allowed: true,
+      declared: true,
+      workspace_id: WA,
+    });
+  });
+
+  it("an op outside the board's set (sessions.list): 403 FRAME_READ_UNDECLARED, logged refused", async () => {
+    const res = await read({ surface, op: "sessions.list" });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "board",
+      op: "sessions.list",
+      allowed: false,
+      declared: true,
+    });
+  });
+
+  it("an op outside the ceiling: 400", async () => {
+    const res = await read({ surface, op: "users.list" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNKNOWN_OP" });
+  });
+
+  it("another person's board: 404, nothing logged or answered", async () => {
+    const before = await logCount();
+    const res = await read({
+      surface: { kind: "board", documentId: BOARD_B },
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(res.status).toBe(404);
+    expect(JSON.stringify(await res.json())).not.toContain(D_B);
+    expect(await logCount()).toBe(before);
+  });
+
+  it("a document whose only view is not a whiteboard: 404", async () => {
+    const res = await read({
+      surface: { kind: "board", documentId: TABLE_DOC },
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("another person's board, read by its own person: answered (the 404 is the viewer's, not the board's)", async () => {
+    const res = await read(
+      {
+        surface: { kind: "board", documentId: BOARD_B },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+      },
+      B
+    );
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_B]);
+  });
+
+  it("another person's personal board (no space), or no document at all: 404, nothing logged", async () => {
+    for (const documentId of [BOARD_B_OWN, randomUUID()]) {
+      const before = await logCount();
+      const res = await read({
+        surface: { kind: "board", documentId },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+      });
+      expect(res.status, documentId).toBe(404);
+      expect(await logCount()).toBe(before);
+    }
+  });
+
+  it("a key bound to A's first space naming A's board of the second space: 403 FRAME_SPACE_FORBIDDEN, nothing logged", async () => {
+    const body = {
+      surface: { kind: "board", documentId: BOARD_C },
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+    };
+    const signedIn = await read(body);
+    expect(signedIn.status).toBe(200);
+    expect(idsOf(await signedIn.json())).toEqual([D_C]);
+    const before = await logCount();
+    const res = await read(body, A, WA);
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_SPACE_FORBIDDEN" });
+    expect(JSON.stringify(answer)).not.toContain(D_C);
+    expect(await logCount()).toBe(before);
   });
 });

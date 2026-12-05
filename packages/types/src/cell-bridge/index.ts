@@ -140,6 +140,7 @@ export {
   type CellBridgeDeclaredWrite,
   type CellBridgeDeclaredWrites,
 } from "./declared-reads.js";
+export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   CELL_BRIDGE_WRITE_REFUSED,
   cellBridgeUnknownOp,
