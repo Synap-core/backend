@@ -34,7 +34,11 @@ import {
   type LifecycleOption,
 } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
-import type { ContractField, SpaceContract } from "./space-contract.js";
+import {
+  CONTRACT_KIND_CAP,
+  type ContractField,
+  type SpaceContract,
+} from "./space-contract.js";
 import { refReadsRule } from "./space-health.js";
 
 /** The slug the generated skill is served under (never a stored row). */
@@ -79,6 +83,19 @@ export interface SpaceStart {
     mainNoun: string;
     steps: StartStep[];
     stepsTotal: number;
+    /**
+     * ONLY when the space declares no `primary`: the kinds it handles, in
+     * `produces` order (helpers excluded). `main` is then the first of them
+     * that carries a lifecycle. Absent with a `primary` (the block is
+     * unchanged).
+     */
+    handles?: Array<{
+      kind: string;
+      noun: string;
+      lifecycle: "declared" | "none" | "unreadable";
+    }>;
+    /** With `handles`: the contract read its cap of kinds; more may exist behind them. */
+    handlesCapped?: true;
   }>;
   /** Things standing before a step only a person can take. */
   waitsOnPerson: ContractField<
@@ -202,13 +219,71 @@ export function buildSpaceStart(
     path = f;
     waits = f;
   } else {
-    const main = contract.objects.value.find((k) => k.role === "main");
+    const objects = contract.objects.value;
+    const declaredMain = objects.find((k) => k.role === "main");
+    // No primary: the path is the FIRST kind the space handles (`produces`
+    // order, helpers excluded) that carries a lifecycle; the others are listed.
+    const handled = objects.filter((k) => k.role !== "helper");
+    // ...but never past a handled kind whose lifecycle could not be read (an
+    // error, or withheld by the key's grant): that kind may be the first with a
+    // lifecycle, so the path is unavailable, not the next kind's.
+    const firstDerived = handled.findIndex(
+      (k) => k.lifecycle.status === "derived"
+    );
+    const unreadBefore = handled
+      .slice(0, firstDerived === -1 ? handled.length : firstDerived)
+      .some((k) => k.lifecycle.status === "unavailable");
+    const main =
+      declaredMain ??
+      (firstDerived !== -1 && !unreadBefore ? handled[firstDerived]! : null);
+    const handles = declaredMain
+      ? undefined
+      : handled.map((k) => ({
+          kind: ident(k.profileSlug),
+          noun: oneLine(resolveObjectNoun(k.profileSlug), 60),
+          lifecycle:
+            k.lifecycle.status === "derived"
+              ? ("declared" as const)
+              : k.lifecycle.status === "missing"
+                ? ("none" as const)
+                : ("unreadable" as const),
+        }));
+    // The contract reads at most CONTRACT_KIND_CAP kinds, the handled ones
+    // first: a full list may have more behind it, and the block says so.
+    const capped = !declaredMain && handled.length >= CONTRACT_KIND_CAP;
     if (!main) {
-      path = {
-        status: "missing",
-        reason:
-          "No primary kind is declared (`intent.primary`), so the start block shows no single path.",
-      };
+      if (handled.length === 0) {
+        path =
+          objects.length > 0
+            ? {
+                status: "missing",
+                reason: `The space declares only helper kinds (${objects
+                  .map((k) => ident(k.profileSlug))
+                  .join(
+                    ", "
+                  )}) and no primary, so the start block shows no path.`,
+              }
+            : {
+                status: "missing",
+                reason:
+                  "No primary kind is declared (`intent.primary`), so the start block shows no single path.",
+              };
+      } else {
+        const names = handled.map((k) => ident(k.profileSlug)).join(", ");
+        const unread = handled.some(
+          (k) => k.lifecycle.status === "unavailable"
+        );
+        path = unread
+          ? {
+              status: "unavailable",
+              from,
+              error: `The space handles ${names}; a lifecycle could not be read.`,
+            }
+          : {
+              status: "missing",
+              reason: `The space handles ${names} and declares no primary; none of them declares a lifecycle.`,
+            };
+      }
       waits = path as ContractField<never>;
     } else if (main.lifecycle.status !== "derived") {
       const f = main.lifecycle as ContractField<never>;
@@ -249,6 +324,8 @@ export function buildSpaceStart(
         mainNoun: oneLine(resolveObjectNoun(main.profileSlug), 60),
         steps: steps.slice(0, START_CAPS.steps),
         stepsTotal: steps.length,
+        ...(handles ? { handles } : {}),
+        ...(handles && capped ? { handlesCapped: true as const } : {}),
       });
       const waiting = steps.flatMap((s) => {
         const next = nextMainPathStep(decl, s.key);
@@ -390,6 +467,25 @@ export function buildSpaceStart(
 
 /** What to do first, from the path alone: never a path the space lacks. */
 function firstGesture(path: SpaceStart["path"]): string {
+  if (path.status === "derived" && path.value.handles) {
+    const h = path.value.handles;
+    const kinds =
+      h.map((x) => x.kind).join(", ") +
+      (path.value.handlesCapped
+        ? ` (the first ${CONTRACT_KIND_CAP}: more may exist)`
+        : "");
+    const noun = path.value.mainNoun || path.value.main;
+    const several = h.length > 1;
+    return (
+      `No primary kind is declared. This space handles ${several ? "several kinds" : "one kind"}: ${kinds}. ` +
+      `Read \`path\`: it is the path of ${several ? "the first of them with a lifecycle" : "that kind"}, a ${noun} (kind ${path.value.main})` +
+      (several ? "; `path.handles` says which of the others have none" : "") +
+      `. New work is one of the kinds in \`path.handles\` (each has a \`noun\`), not a generic note or task. ` +
+      `Move a status only through the status-move door, passing the status you read as the expected one. ` +
+      `A step marked person is the person's move: propose it, never force it. ` +
+      `Check \`waitsOnPerson\` before starting something new.`
+    );
+  }
   if (path.status === "derived") {
     const noun = path.value.mainNoun || path.value.main;
     return (
@@ -452,6 +548,19 @@ function skillLines(
 
   if (start.path.status === "derived") {
     const { steps, stepsTotal, mainNoun, main } = start.path.value;
+    const handles = start.path.value.handles;
+    if (handles) {
+      const none = handles
+        .filter((h) => h.lifecycle !== "declared")
+        .map(
+          (h) =>
+            `${h.kind} (${h.lifecycle === "none" ? "no lifecycle" : "lifecycle not readable"})`
+        );
+      add(
+        `**Kinds this space handles:** ${handles.length} (see \`path.handles\`)${none.length ? `; ${none.join(", ")}` : ""}. No primary is declared; the path below is the first with a lifecycle.`,
+        0
+      );
+    }
     add(`**Path of a ${quoted(mainNoun || main)}:**`, 0);
     const shown = steps.slice(0, stepsMax);
     for (const s of shown) {
