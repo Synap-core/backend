@@ -81,6 +81,12 @@ export function canonicalJson(value: unknown): string {
  * teaching the comparator a new field invalidates every stamp it ever wrote and
  * every pod re-diffs exactly once. Absent (legacy) = pre-versioned = re-diff.
  *
+ * v18 = v17 + three more COMPUTER BLOCKS in `metadata.computer`
+ *      (`loginItem`, `postInstall`, `settings`; decision 8023c577), read by
+ *      `capabilityComputerDrift` through `pickComputerSpec`. A v17 stamp
+ *      certified a container under a comparator that never picked them, so
+ *      a template that starts declaring them would reach no pod already
+ *      stamped; retiring v17 stamps makes each container re-diff once.
  * v17 = v16 + `metadata.compute` (a compute verb's DECLARED lifecycle: the
  *      release verb a `provision_compute` verb names, the modes a
  *      `release_compute` verb serves — see `declaredCompute`). The run door
@@ -172,7 +178,7 @@ export function canonicalJson(value: unknown): string {
  * v2 = the ten `PROJECTED_SKILL_FIELDS` + the projected verb catalog (intent).
  * v1 (never written) = the original providerSpec/parameters/code/description.
  */
-export const DRIFT_COMPARATOR_VERSION = 17;
+export const DRIFT_COMPARATOR_VERSION = 18;
 
 /**
  * Do the computer blocks a definition declares differ from the ones stored on

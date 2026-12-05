@@ -12,7 +12,6 @@ export * from "./message-links-repository.js";
 export * from "./property-def-repository.js";
 export * from "./profile-repository.js";
 export * from "./profile-property-repository.js";
-export * from "./entity-property-index-repository.js";
 export * from "./conversation-repository.js";
 export * from "./knowledge-repository.js";
 export * from "./knowledge-keys-repository.js";

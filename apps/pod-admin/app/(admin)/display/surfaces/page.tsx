@@ -1,8 +1,14 @@
-"use client";
+import { redirect } from "next/navigation";
+import { legacyDisplayRedirect } from "../_lib/display-tabs";
 
-/** Display › Attached surfaces: every object opened on its own surface. */
-import { AttachedSurfacesTab } from "../_lib/attached/attached-tab";
-
-export default function DisplaySurfacesPage() {
-  return <AttachedSurfacesTab />;
+/**
+ * The old address `/display/surfaces`, from before the four tabs (decision
+ * 284356a7): it lands on the place's new home, with its query.
+ */
+export default async function LegacySurfacesPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  redirect(legacyDisplayRedirect("surfaces", await searchParams));
 }

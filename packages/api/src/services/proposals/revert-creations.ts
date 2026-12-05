@@ -13,16 +13,7 @@
  * not deleted at all — they ride the entity's soft delete.
  */
 
-import {
-  db,
-  and,
-  eq,
-  inArray,
-  entities,
-  links,
-  relations,
-  PropertyIndexService,
-} from "@synap/database";
+import { db, and, inArray, entities, links, relations } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { DEPENDENCY_LINK_TYPES } from "@synap-core/types/connections";
 import { recordLinkMutation } from "../links/dependency-links.js";
@@ -611,15 +602,8 @@ function emitRevertEvents(args: {
       data: { changedKeys, ...reason },
       logData: reason,
     });
-    const row = entityById.get(diff.entityId);
-    if (row?.profileId && changedKeys.length > 0) {
-      void reindexAfterRestore(
-        args.database,
-        diff.entityId,
-        row.profileId,
-        row.workspaceId
-      );
-    }
+    // The property index follows the restored values by itself: the
+    // database keeps it on every entity write (migration 0479).
   }
 
   // A restored config row is an UPDATE of that row (its earlier text is back).
@@ -649,31 +633,5 @@ function emitRevertEvents(args: {
         },
       });
     }
-  }
-}
-
-async function reindexAfterRestore(
-  database: typeof db,
-  entityId: string,
-  profileId: string,
-  workspaceId: string | null
-): Promise<void> {
-  try {
-    const [row] = await database
-      .select({ properties: entities.properties })
-      .from(entities)
-      .where(eq(entities.id, entityId))
-      .limit(1);
-    await new PropertyIndexService(database).reindexEntity(
-      entityId,
-      (row?.properties ?? {}) as Record<string, unknown>,
-      profileId,
-      workspaceId
-    );
-  } catch (err) {
-    logger.warn(
-      { err, entityId },
-      "revert: property reindex after restore failed (values restored)"
-    );
   }
 }

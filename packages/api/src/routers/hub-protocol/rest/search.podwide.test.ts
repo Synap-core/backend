@@ -1,0 +1,87 @@
+/**
+ * GET /api/hub/search (and /search/collection) with NO space is answered, and
+ * asks the search for the whole pod: no `workspaceId` reaches it, and the
+ * caller is built with no space lens. Founder, 3 Dec 2026: "nothing should be
+ * blocked into needing to filter per space". A space, when passed, is passed
+ * through (the contrast that makes this non-vacuous).
+ *
+ * Driven through the real routes; the tRPC caller is the stand-in at its
+ * boundary. That the search service then searches the whole pod floor is
+ * `packages/search` search-podwide.test.ts.
+ */
+
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  callerOptions: [] as unknown[],
+  searchInputs: [] as Array<Record<string, unknown>>,
+  collectionInputs: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("./_shared.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  getCaller: async (_c: unknown, options?: unknown) => {
+    h.callerOptions.push(options);
+    return {
+      search: {
+        search: async (input: Record<string, unknown>) => {
+          h.searchInputs.push(input);
+          return { results: [], found: 0, searchTimeMs: 0 };
+        },
+        searchCollection: async (input: Record<string, unknown>) => {
+          h.collectionInputs.push(input);
+          return { results: [], found: 0, searchTimeMs: 0 };
+        },
+      },
+    };
+  },
+}));
+
+import { registerSearchRoutes } from "./search.js";
+
+const USER = "user-search-podwide";
+
+function app() {
+  const a = new OpenAPIHono();
+  a.use("*", async (c, next) => {
+    c.set("scopes" as never, ["hub-protocol.read"] as never);
+    c.set("userId" as never, USER as never);
+    await next();
+  });
+  registerSearchRoutes(a as never);
+  return a;
+}
+
+beforeEach(() => {
+  h.callerOptions = [];
+  h.searchInputs = [];
+  h.collectionInputs = [];
+});
+
+describe("Hub search with no space", () => {
+  it("GET /search answers and searches the whole pod", async () => {
+    const res = await app().request("/search?query=acme");
+    expect(res.status).toBe(200);
+    expect(h.searchInputs).toHaveLength(1);
+    expect(h.searchInputs[0]).toMatchObject({ query: "acme", userId: USER });
+    expect(h.searchInputs[0]!.workspaceId).toBeUndefined();
+    expect(h.callerOptions).toEqual([{ workspaceId: null }]);
+  });
+
+  it("GET /search/collection of a pod-wide kind (agents) answers with no space", async () => {
+    const res = await app().request(
+      "/search/collection?collection=agents&query=orchestrator"
+    );
+    expect(res.status).toBe(200);
+    expect(h.collectionInputs[0]).toMatchObject({ collection: "agents" });
+    expect(h.collectionInputs[0]!.workspaceId).toBeUndefined();
+  });
+
+  it("a space, when passed, is passed through", async () => {
+    const res = await app().request("/search?query=acme&workspaceId=ws-1");
+    expect(res.status).toBe(200);
+    expect(h.searchInputs[0]!.workspaceId).toBe("ws-1");
+    expect(h.callerOptions).toEqual([{ workspaceId: "ws-1" }]);
+  });
+});

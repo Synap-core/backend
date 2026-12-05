@@ -256,7 +256,9 @@ export const capabilityHandlers = {
     } = await import("../../../utils/permission-check.js");
     const { countPendingProposals } =
       await import("../../../services/proposals/proposals-service.js");
-    const policy = await getEffectiveGovernance(wsId);
+    // An agent asking reads its OWN lens (its rules, flags, space, computer):
+    // the answer to "will MY write propose?".
+    const policy = await getEffectiveGovernance(wsId, { agentUserId });
     const pendingCount = await countPendingProposals(wsId);
 
     // THE CALLER'S OWN BUDGET. The workspace policy above answers "will my

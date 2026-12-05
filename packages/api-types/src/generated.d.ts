@@ -17390,8 +17390,10 @@ export type UndoPromotePropertyToBodyResult = {
 	status: "refused";
 };
 export interface TimeWindowMatch {
-	/** ISO-8601 instant. */
+	/** ISO-8601 instant (an all-day date: its UTC midnight). */
 	at: string;
+	/** An all-day date: its day (YYYY-MM-DD), to place by day, not by `at`. */
+	day?: string;
 	/** The property slug that matched. */
 	field: string;
 	role: TemporalRole;
@@ -17410,11 +17412,29 @@ export interface TimeWindowItem {
 	workspaceId: string | null;
 	status: string | null;
 	statusCategory: string | null;
-	/** Earliest first. */
+	/** The dates inside the window, earliest first. */
 	matched: TimeWindowMatch[];
+	/**
+	 * The record's start → end span, when it covers the whole window (it began
+	 * before and ends after it, so neither date is inside): overlap is
+	 * `start < to AND end >= from`.
+	 */
+	span?: TimeWindowSpan;
 	properties?: Record<string, unknown>;
 	createdAt?: string;
 	updatedAt?: string;
+}
+export interface TimeWindowSpan {
+	start: {
+		at: string;
+		day?: string;
+		field: string;
+	};
+	end: {
+		at: string;
+		day?: string;
+		field: string;
+	};
 }
 export interface TimeWindowResult {
 	from: string;
@@ -24791,6 +24811,64 @@ export interface AskResult {
 	 */
 	queue?: AskQueueBlock;
 }
+declare const settingsDeclarationSchema: z.ZodObject<{
+	fields: z.ZodArray<z.ZodObject<{
+		choicesFrom: z.ZodOptional<z.ZodObject<{
+			recipe: z.ZodString;
+		}, z.core.$strict>>;
+		default: z.ZodOptional<z.ZodUnknown>;
+		description: z.ZodOptional<z.ZodString>;
+		integer: z.ZodOptional<z.ZodBoolean>;
+		items: z.ZodOptional<z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				type: z.ZodLiteral<"choice">;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				fields: z.ZodArray<z.ZodObject<{
+					default: z.ZodOptional<z.ZodUnknown>;
+					description: z.ZodOptional<z.ZodString>;
+					integer: z.ZodOptional<z.ZodBoolean>;
+					key: z.ZodString;
+					label: z.ZodString;
+					max: z.ZodOptional<z.ZodNumber>;
+					min: z.ZodOptional<z.ZodNumber>;
+					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+						label: z.ZodOptional<z.ZodString>;
+						value: z.ZodString;
+					}, z.core.$strict>>>;
+					required: z.ZodOptional<z.ZodBoolean>;
+					type: z.ZodEnum<{
+						boolean: "boolean";
+						choice: "choice";
+						number: "number";
+						text: "text";
+					}>;
+				}, z.core.$strict>>;
+				type: z.ZodLiteral<"object">;
+			}, z.core.$strict>
+		], "type">>;
+		key: z.ZodString;
+		label: z.ZodString;
+		max: z.ZodOptional<z.ZodNumber>;
+		maxItems: z.ZodOptional<z.ZodNumber>;
+		min: z.ZodOptional<z.ZodNumber>;
+		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			label: z.ZodOptional<z.ZodString>;
+			value: z.ZodString;
+		}, z.core.$strict>>>;
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			boolean: "boolean";
+			choice: "choice";
+			folder: "folder";
+			list: "list";
+			number: "number";
+			text: "text";
+		}>;
+	}, z.core.$strict>>;
+	version: z.ZodOptional<z.ZodNumber>;
+}, z.core.$strict>;
+export type SettingsDeclaration = z.infer<typeof settingsDeclarationSchema>;
 /**
  * What can start agents on a computer: its runner, online or not, and the
  * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
@@ -24880,6 +24958,20 @@ export interface CatalogPlacement {
 	systems?: string[];
 	licence?: string | null;
 	computers?: ComputerChoice[];
+	/**
+	 * The settings a person (or an agent's ask) gives when it installs
+	 * (`manifest.settings`): each field's key, label, type, default and
+	 * choices. Absent when it declares none. A `choicesFrom` field's choices
+	 * come from the computer once the tool is installed: on a first install it
+	 * takes a typed value or its default.
+	 */
+	settings?: SettingsDeclaration;
+	/**
+	 * The capability's `settings` block does not pass the computer contract:
+	 * why (it cannot be installed until its definition is fixed). Never read
+	 * as "it declares none".
+	 */
+	settingsProblem?: string;
 }
 declare const RUN_RECIPE_VERB = "computer.run_recipe";
 /** One recipe of a tool installed on one of the person's computers, ready to run. */
@@ -44197,6 +44289,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				projectId?: string | undefined;
 				statusCategory?: string[] | undefined;
+				timeZone?: string | undefined;
 				to: unknown;
 				workspaceId?: string | undefined;
 			};
@@ -57497,7 +57590,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updateViewMode: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				context: "documents" | "entities" | "views";
+				context: "display" | "documents" | "entities" | "views";
 				mode: "grid" | "list" | "table";
 			};
 			meta: object;

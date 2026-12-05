@@ -377,6 +377,7 @@ export const readHandlers = {
         ...(window.statusCategory?.length
           ? { statusCategory: window.statusCategory }
           : {}),
+        ...(window.timeZone ? { timeZone: window.timeZone } : {}),
         limit: pageLimit(args.limit, 200, 1000),
         ...(args.detail === "full" ? { detail: "full" as const } : {}),
       });

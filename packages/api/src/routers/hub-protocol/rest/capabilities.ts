@@ -313,6 +313,9 @@ export const CapabilityDefinitionSchema = z
     licence: z.string().optional(),
     services: z.array(z.record(z.string(), z.unknown())).optional(),
     recipes: z.array(z.record(z.string(), z.unknown())).optional(),
+    loginItem: z.record(z.string(), z.unknown()).optional(),
+    postInstall: z.record(z.string(), z.unknown()).optional(),
+    settings: z.record(z.string(), z.unknown()).optional(),
   })
   .superRefine((def, ctx) => {
     const blocks = pickComputerSpec(def as Record<string, unknown>);

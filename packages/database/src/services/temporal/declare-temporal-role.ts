@@ -3,10 +3,11 @@
  * for "this DATE property says when this kind's (or role's) records happen".
  *
  * Sets `profile_properties.temporal_role` on the profile's link to the
- * property, then brings `entity_property_index` in line for that profile and
- * its descendants, in the same transaction: the role is what puts a date in
- * the index (`isIndexedProperty`), so a declaration that left existing records
- * out of the index would make the window read silently miss them.
+ * property, then re-derives `entity_property_index` for every record of that
+ * profile and its descendants through the database's one door
+ * (`synap_index_entity`, migration 0479), in the same transaction: the role
+ * is what puts a date in the index (`isIndexedProperty`), so a declaration
+ * that left existing records out would make the window read miss them.
  *
  * Rules (each a refusal, returned, never thrown):
  *  - the property must be LINKED to this profile, once (base OR overlay);
@@ -21,9 +22,10 @@
  * person may have changed): fill-only — never replaces a role the property or
  * the profile already has; answered `kept`, nothing written.
  *
- * `role: null` clears the property's role and drops its index rows.
+ * `role: null` clears the property's role; the reindex drops its rows, except
+ * for a descendant that declares the role itself.
  */
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../../schema/index.js";
 import { profileProperties } from "../../schema/profile-properties.js";
@@ -33,7 +35,6 @@ import {
   isTemporalRole,
   type TemporalRole,
 } from "../../utils/temporal-role.js";
-import { INDEXED_PROPERTY_SLUGS } from "../property-index-service.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -117,22 +118,12 @@ export async function declareTemporalRole(
       };
     }
     return db.transaction(async (tx) => {
-      await setRole(
-        tx as unknown as Db,
-        input.profileId,
-        link.propertyDefId,
-        null
-      );
-      const dropped = await dropIndexRows(
-        tx as unknown as Db,
-        input.profileId,
-        link.propertyDefId,
-        link.slug
-      );
+      const t = tx as unknown as Db;
+      await setRole(t, input.profileId, link.propertyDefId, null);
       return {
         status: "cleared" as const,
         propertyDefId: link.propertyDefId,
-        indexRows: dropped,
+        indexRows: await reindexSubtree(t, input.profileId, link.propertyDefId),
       };
     });
   }
@@ -183,25 +174,12 @@ export async function declareTemporalRole(
   return db.transaction(async (tx) => {
     const t = tx as unknown as Db;
     // Move the role: the partial unique index allows one per (profile, role).
-    if (holder) {
-      await setRole(t, input.profileId, holder.propertyDefId, null);
-      await dropIndexRows(
-        t,
-        input.profileId,
-        holder.propertyDefId,
-        holder.slug
-      );
-    }
+    if (holder) await setRole(t, input.profileId, holder.propertyDefId, null);
     await setRole(t, input.profileId, link.propertyDefId, role);
-    const written = await backfillTemporalIndex(
-      t,
-      input.profileId,
-      link.propertyDefId
-    );
     return {
       status: "declared" as const,
       propertyDefId: link.propertyDefId,
-      indexRows: written,
+      indexRows: await reindexSubtree(t, input.profileId, link.propertyDefId),
     };
   });
 }
@@ -223,70 +201,47 @@ async function setRole(
     );
 }
 
-/** The profile and every descendant (a child inherits its parent's dates). */
-function subtreeOf(profileId: string): SQL {
-  return sql`WITH RECURSIVE subtree AS (
-      SELECT id FROM profiles WHERE id = ${profileId}::uuid
-      UNION
-      SELECT p.id FROM profiles p JOIN subtree s ON p.parent_profile_id = s.id
-    )`;
-}
-
-function affectedRows(res: unknown): number {
-  const r = res as { count?: number; rowCount?: number; affectedRows?: number };
-  return r.count ?? r.rowCount ?? r.affectedRows ?? 0;
-}
-
 /**
- * Index rows for one temporal def, from the records' own `properties` (the
- * index is a projection of them), for the profile's subtree. An overlay def
- * only covers records in its own workspace — the lens the writer indexes
- * through. A value that is not a date (`synap_try_timestamptz`, 0477) is left
- * out, as the writer leaves it out.
+ * Re-derive the index of every record of the profile and its descendants
+ * through the database's one door (`synap_index_entity`, migration 0479),
+ * the same one its trigger uses on every entity write. Each record gets the
+ * index its OWN effective properties call for, so a descendant that declares
+ * the role itself keeps its rows when an ancestor's role moves or is cleared.
+ * Answers how many index rows the property holds for the subtree after it.
  */
-export async function backfillTemporalIndex(
+async function reindexSubtree(
   db: Db,
   profileId: string,
   propertyDefId: string
 ): Promise<number> {
+  const subtree = sql`WITH RECURSIVE subtree AS (
+      SELECT id FROM profiles WHERE id = ${profileId}::uuid
+      UNION
+      SELECT p.id FROM profiles p JOIN subtree s ON p.parent_profile_id = s.id
+    )`;
   // A kind with no record yet (a fresh pod's boot declaration) has nothing
-  // to backfill: answer without the INSERT.
-  const found = await db.execute(sql`${subtreeOf(profileId)}
-    SELECT 1 AS one FROM entities
-     WHERE profile_id IN (SELECT id FROM subtree) AND deleted_at IS NULL
-     LIMIT 1`);
-  const anyRows = Array.isArray(found)
-    ? found
-    : (found as { rows?: unknown[] }).rows;
-  if (!anyRows || anyRows.length === 0) return 0;
-  const res = await db.execute(sql`${subtreeOf(profileId)}
-    INSERT INTO entity_property_index (entity_id, property_def_id, value_ts)
-    SELECT e.id, pd.id, synap_try_timestamptz(e.properties ->> pd.slug)
-      FROM entities e
-      JOIN property_defs pd ON pd.id = ${propertyDefId}::uuid
-     WHERE e.profile_id IN (SELECT id FROM subtree)
-       AND e.deleted_at IS NULL
-       AND (pd.workspace_id IS NULL OR pd.workspace_id = e.workspace_id)
-       AND synap_try_timestamptz(e.properties ->> pd.slug) IS NOT NULL
-    ON CONFLICT (entity_id, property_def_id) DO UPDATE
-       SET value_ts = EXCLUDED.value_ts, value_text = NULL, value_num = NULL,
-           value_bool = NULL, value_entity_id = NULL, value_jsonb = NULL`);
-  return affectedRows(res);
+  // to reindex: answer without calling the door.
+  const found = rowsOf(
+    await db.execute(sql`${subtree}
+      SELECT 1 AS one FROM entities
+       WHERE profile_id IN (SELECT id FROM subtree) LIMIT 1`)
+  );
+  if (found.length === 0) return 0;
+  await db.execute(sql`${subtree}
+    SELECT synap_index_entity(e.id) FROM entities e
+     WHERE e.profile_id IN (SELECT id FROM subtree)`);
+  const [count] = rowsOf(
+    await db.execute(sql`${subtree}
+      SELECT count(*)::int AS n FROM entity_property_index epi
+        JOIN entities e ON e.id = epi.entity_id
+       WHERE epi.property_def_id = ${propertyDefId}::uuid
+         AND e.profile_id IN (SELECT id FROM subtree)`)
+  );
+  return Number(count?.n ?? 0);
 }
 
-async function dropIndexRows(
-  db: Db,
-  profileId: string,
-  propertyDefId: string,
-  slug: string
-): Promise<number> {
-  // A property also indexed by name keeps its rows.
-  if (INDEXED_PROPERTY_SLUGS.includes(slug)) return 0;
-  const res = await db.execute(sql`${subtreeOf(profileId)}
-    DELETE FROM entity_property_index epi
-     USING entities e
-     WHERE epi.entity_id = e.id
-       AND epi.property_def_id = ${propertyDefId}::uuid
-       AND e.profile_id IN (SELECT id FROM subtree)`);
-  return affectedRows(res);
+function rowsOf(res: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(res)
+    ? (res as Array<Record<string, unknown>>)
+    : ((res as { rows?: Array<Record<string, unknown>> }).rows ?? []);
 }

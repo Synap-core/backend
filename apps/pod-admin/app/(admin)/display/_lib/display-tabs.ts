@@ -1,15 +1,22 @@
 /**
- * The Display page's tabs: ONE list, read by the tab strip, the `/display`
- * redirect and every link to a tab (`displayTabHref`). Each tab is its own
- * route segment, `app/(admin)/display/<key>/page.tsx`; the tripwire
- * `display-tabs.test.ts` fails when a tab has no folder or a folder no tab.
+ * The Display page's tabs and the places inside them: ONE list, read by the
+ * tab strip, the part switch, the `/display` redirect, the old addresses'
+ * redirects and every link to a place (`displayTabHref`).
  *
- * To add a tab: create `display/<key>/page.tsx`, add `{ key, label }` here
- * at its place, and its label `tab.<key>` to `_lib/copy.ts` (en and fr).
- * The page's order (plan ed393d79 W2): Views and boards (`views`), Pages
- * (`pages`), How kinds look (`kinds`), Attached surfaces (`surfaces`),
- * Cells (`cells`), Renderers (`renderers`). The first tab is where
- * `/display` lands.
+ * Four tabs (founder decision 284356a7): Views and boards (`views`), Pages
+ * (`pages`), Looks (`looks`: how each kind looks, and the extra screens one
+ * object has) and Building blocks (`blocks`: cells and renderers). A tab with
+ * one place is its own route segment (`display/views/page.tsx`); a tab with
+ * several has one route per place (`display/looks/kinds/page.tsx`) and a
+ * part switch between them. The first tab is where `/display` lands; a tab
+ * with parts lands on its first part.
+ *
+ * A PLACE keeps its old key (`kinds`, `surfaces`, `cells`, `renderers`): the
+ * addresses `/display/<key>` the page had before the four tabs redirect to
+ * the place's new home (`display/<key>/page.tsx` → `legacyDisplayRedirect`),
+ * and a link written as `displayTabHref("renderers")` still lands right.
+ * The tripwire `display-tabs.test.ts` fails when a place has no route, a
+ * route no place, or an old address no redirect.
  *
  * Import-free of React so a test and the Pod updates door can read it.
  */
@@ -26,36 +33,127 @@ export interface DisplayTab {
 export const DISPLAY_TABS = [
   { key: "views", label: "tab.views" },
   { key: "pages", label: "tab.pages" },
-  { key: "kinds", label: "tab.kinds" },
-  { key: "surfaces", label: "tab.surfaces" },
-  { key: "cells", label: "tab.cells" },
-  { key: "renderers", label: "tab.renderers" },
+  { key: "looks", label: "tab.looks" },
+  { key: "blocks", label: "tab.blocks" },
 ] as const satisfies readonly DisplayTab[];
 
 export type DisplayTabKey = (typeof DISPLAY_TABS)[number]["key"];
 
+export interface DisplayPlace {
+  /** The place's key: its route segment, under its tab when the tab has parts. */
+  key: string;
+  /** The tab it sits in. */
+  tab: DisplayTabKey;
+  /** Its words on the part switch (`part.<key>`); none for a tab's only place. */
+  label?: DisplayCopyKey;
+  /** Its list can be drawn as a gallery or a list (the one switch). */
+  layout: boolean;
+}
+
+/** Every place, in order; the places of one tab are its parts, in order. */
+export const DISPLAY_PLACES = [
+  { key: "views", tab: "views", layout: true },
+  { key: "pages", tab: "pages", layout: true },
+  { key: "kinds", tab: "looks", label: "part.kinds", layout: true },
+  { key: "surfaces", tab: "looks", label: "part.surfaces", layout: true },
+  { key: "cells", tab: "blocks", label: "part.cells", layout: true },
+  { key: "renderers", tab: "blocks", label: "part.renderers", layout: false },
+] as const satisfies readonly DisplayPlace[];
+
+export type DisplayPlaceKey = (typeof DISPLAY_PLACES)[number]["key"];
+
+/** The places of a tab, in order (one for a tab with no parts). */
+export function displayParts(tab: DisplayTabKey): readonly DisplayPlace[] {
+  return DISPLAY_PLACES.filter((p) => p.tab === tab);
+}
+
+/** Whether a tab has a part switch (more than one place). */
+export function hasParts(tab: DisplayTabKey): boolean {
+  return displayParts(tab).length > 1;
+}
+
+function placeOf(key: DisplayPlaceKey): DisplayPlace {
+  return DISPLAY_PLACES.find((p) => p.key === key)!;
+}
+
+/** Whether a place draws a list (and so offers the gallery / list switch). */
+export function placeDrawsList(key: DisplayPlaceKey): boolean {
+  return placeOf(key).layout;
+}
+
+/** A place's path under `/display`: `views`, or `looks/kinds` in a tab with parts. */
+export function displayPlacePath(key: DisplayPlaceKey): string {
+  const place = placeOf(key);
+  return hasParts(place.tab) ? `${place.tab}/${place.key}` : place.key;
+}
+
 /**
- * The ONE spelling of a link to a Display tab, with the tab's own query
- * (`?drawn=no`), encoded here so no caller hand-builds a query string.
+ * The ONE spelling of a link to a Display place (a tab's only place, or a
+ * part of a tab), with the place's own query (`?drawn=no`), encoded here so
+ * no caller hand-builds a query string.
  */
 export function displayTabHref(
-  key: DisplayTabKey,
+  key: DisplayPlaceKey,
   query?: Record<string, string>
 ): string {
-  const href = `${navHref("display")}/${key}`;
+  const href = `${navHref("display")}/${displayPlacePath(key)}`;
   const qs = new URLSearchParams(query).toString();
   return qs ? `${href}?${qs}` : href;
 }
 
+/** Where a tab's link lands: its first place. */
+export function displayTabLanding(tab: DisplayTabKey): string {
+  return displayTabHref(displayParts(tab)[0].key as DisplayPlaceKey);
+}
+
 /** Where `/display` lands: the first tab of the list. */
 export function defaultDisplayTabHref(): string {
-  return displayTabHref(DISPLAY_TABS[0].key);
+  return displayTabLanding(DISPLAY_TABS[0].key);
+}
+
+function segments(pathname: string): string[] {
+  const base = `${navHref("display")}/`;
+  if (!pathname.startsWith(base)) return [];
+  return pathname.slice(base.length).split(/[?#]/)[0].split("/");
 }
 
 /** The tab a pathname is on (its first segment under `/display`), or null. */
 export function activeDisplayTab(pathname: string): DisplayTabKey | null {
-  const base = `${navHref("display")}/`;
-  if (!pathname.startsWith(base)) return null;
-  const segment = pathname.slice(base.length).split(/[/?#]/)[0];
-  return DISPLAY_TABS.find((t) => t.key === segment)?.key ?? null;
+  const [first] = segments(pathname);
+  return DISPLAY_TABS.find((t) => t.key === first)?.key ?? null;
+}
+
+/** The place a pathname is on, or null (a tab's bare address, an old one). */
+export function activeDisplayPlace(pathname: string): DisplayPlaceKey | null {
+  const tab = activeDisplayTab(pathname);
+  if (!tab) return null;
+  const [, second] = segments(pathname);
+  const parts = displayParts(tab);
+  if (parts.length === 1) return parts[0].key as DisplayPlaceKey;
+  return (parts.find((p) => p.key === second)?.key as DisplayPlaceKey) ?? null;
+}
+
+/**
+ * The old addresses (`/display/<key>` before the four tabs) that now live
+ * inside a tab: each keeps a route that redirects here.
+ */
+export const LEGACY_DISPLAY_PLACES = DISPLAY_PLACES.filter((p) =>
+  hasParts(p.tab)
+).map((p) => p.key as DisplayPlaceKey);
+
+/**
+ * Where an old address goes: the place's new home, with the query it was
+ * opened with (a filter, `?drawn=no`). A query value given twice keeps the
+ * first, as `useSearchParams().get` reads it.
+ */
+export function legacyDisplayRedirect(
+  key: DisplayPlaceKey,
+  searchParams: Record<string, string | string[] | undefined>
+): string {
+  const query: Record<string, string> = {};
+  for (const [name, value] of Object.entries(searchParams)) {
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first !== undefined) query[name] = first;
+  }
+  return displayTabHref(key, query);
 }

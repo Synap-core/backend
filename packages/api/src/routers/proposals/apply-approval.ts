@@ -1879,15 +1879,19 @@ async function applyProposalApprovalInner(
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // @deprecated — LEGACY `governance.*` executors (B4a–B4g). SUPERSEDED by the
-  // unified `settings.update` door (B5 below), which routes through the ONE
-  // store-write `applyGovConfigChange` (`services/proposals/gov-config.ts`).
+  // The `governance.*` executors (B4a–B4g) beside the unified `settings.update`
+  // door (B5 below, the ONE store-write `applyGovConfigChange`,
+  // `services/proposals/gov-config.ts`).
   //
-  // Kept ONLY to apply proposals of these types that were already PENDING when
-  // the unified door shipped. Their recommenders now file `settings.update`.
-  // DELETE these branches (and their `Governance*ProposalData` types above)
-  // once no PENDING proposals of these types remain — see the engineering-memory
-  // record "gov-config executors B4a–B4g deprecated 2026-09-15".
+  // LIVE, not only for old pending rows: their recommenders still FILE these
+  // types — `recommend-tighten.ts` (`governance.tighten_lane`,
+  // `governance.advisory`), `recommend-raise-ceiling.ts`
+  // (`governance.raise_ceiling`), `recommend-tighten-posture.ts`
+  // (`governance.tighten_posture`), the blocked-slot recurrence and
+  // structure guideline scanners in @synap/jobs (`governance.work_guideline`,
+  // `governance.structure_guideline`).
+  // Only the proposal-cap raise files `settings.update` today. Move a
+  // recommender to `settings.update` before deleting its branch here.
   // ═══════════════════════════════════════════════════════════════════════
 
   // B4: governance.widen_lane is RETIRED (structural plan S3, founder Q3).

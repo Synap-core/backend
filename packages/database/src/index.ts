@@ -529,7 +529,6 @@ export {
 } from "./utils/temporal-role.js";
 export {
   declareTemporalRole,
-  backfillTemporalIndex,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
 export { expireProposalsStaleAfterMove } from "./services/lifecycle/stale-proposals.js";

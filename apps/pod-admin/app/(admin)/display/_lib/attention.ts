@@ -10,15 +10,15 @@
  * here, so the ordering is tested.
  */
 import type { StatusKind } from "../../components/status-pill";
-import type { DisplayTabKey } from "./display-tabs";
+import type { DisplayPlaceKey } from "./display-tabs";
 
 export type AttentionTone = Extract<StatusKind, "down" | "stale" | "unknown">;
 
 export interface AttentionItem {
   /** Unique across sources: `<tab>.<what>`. */
   key: string;
-  /** The tab that fixes it: the item opens it. */
-  tab: DisplayTabKey;
+  /** The place that fixes it (a tab, or a part of one): the item opens it. */
+  tab: DisplayPlaceKey;
   /** The tab's query the item opens it with (a filter: `{ drawn: "no" }`). */
   query?: Record<string, string>;
   /** down = broken, stale = waits on a person, unknown = could not check. */
