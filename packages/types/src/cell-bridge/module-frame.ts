@@ -26,7 +26,10 @@ import {
 import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
 import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.js";
-import { kitLayersImportedBy } from "../renderables/renderer-bundle.js";
+import {
+  importsBaseKit,
+  kitLayersImportedBy,
+} from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
 import type { CellFrameProposed } from "./proposed-input.js";
 import {
@@ -69,8 +72,9 @@ export type CellFrameHostModules = {
   /**
    * Kit LAYERS by layer name (`editor` → its source), each imported as
    * `@synap/kit/<layer>` (frame contract v6). A frame embeds only the layers
-   * its code imports (`cellModuleKitLayers`), so a host may pass every layer
-   * it holds, or only the ones it read for this frame.
+   * its code imports and, from contract 10, the layers those modules import
+   * (`cellModuleFrameKit`), so a host may pass every layer it holds, or only
+   * the ones it read for this frame.
    */
   kitLayers?: Readonly<Record<string, string>>;
   /** The host's design tokens as CSS, in the reader's theme. */
@@ -172,9 +176,12 @@ export function cellModuleNeedsJsxDev(code: string): boolean {
   return code.includes("react/jsx-dev-runtime");
 }
 
-/** Whether a frame's code imports the shared kit (a space package does). */
+/**
+ * Whether a frame's code imports the shared kit (a space package does), by
+ * import syntax (`importsBaseKit`): a string that only names it is no import.
+ */
 export function cellModuleNeedsKit(code: string): boolean {
-  return /["']@synap\/kit["']/.test(code);
+  return importsBaseKit(code);
 }
 
 /**
@@ -186,20 +193,78 @@ export function cellModuleKitLayers(code: string): string[] {
 }
 
 /**
- * Whether a frame needs the base kit: its code imports it, or one of the kit
- * layers its code imports does (a layer built with `@synap/kit` external). A
- * self-contained layer (one that bundles what it uses) needs no kit.
+ * How a frame finds the kit modules it embeds (frame contract 10): its code's
+ * imports, then what THOSE modules import, to a fixed point. A library the
+ * kit and the layers share is one layer they all import (a bundle's
+ * `kit:shared`), so a cell that names only `@synap/kit` still gets it.
+ */
+export const FRAME_KIT_LAYER_EMBEDDING = "transitive" as const;
+
+/**
+ * A kit layer's source, only when it is the host's OWN string: a layer name
+ * comes from code the host did not write (`@synap/kit/constructor` is a valid
+ * name), so an inherited property (`Object.prototype.constructor`) or a
+ * non-string is no source.
+ */
+export function cellModuleKitLayerSource(
+  kitLayers: Readonly<Record<string, string>> | null | undefined,
+  layer: string
+): string | undefined {
+  if (!kitLayers || !Object.prototype.hasOwnProperty.call(kitLayers, layer))
+    return undefined;
+  const source: unknown = kitLayers[layer];
+  return typeof source === "string" ? source : undefined;
+}
+
+/** The kit modules one frame embeds: the base kit or not, and its layers, sorted. */
+export interface CellModuleFrameKit {
+  kit: boolean;
+  layers: string[];
+}
+
+/**
+ * The kit modules a frame embeds (frame contract 10): the base kit when its
+ * code imports it, the layers its code imports, and every layer or kit THOSE
+ * import, read from the sources the host holds, to a fixed point. A source the
+ * host does not hold adds nothing (the refusal names it). Before contract 10 a
+ * frame embedded only what its own code named: the kit a layer imports, never
+ * a layer the kit imports.
+ */
+export function cellModuleFrameKit(
+  code: string,
+  modules:
+    Pick<Partial<CellFrameHostModules>, "kit" | "kitLayers"> | null | undefined
+): CellModuleFrameKit {
+  let kit = cellModuleNeedsKit(code);
+  const layers = new Set(cellModuleKitLayers(code));
+  for (;;) {
+    const before = `${kit} ${layers.size}`;
+    const sources = [
+      ...(kit && typeof modules?.kit === "string" ? [modules.kit] : []),
+      ...[...layers].map(
+        (layer) => cellModuleKitLayerSource(modules?.kitLayers, layer) ?? ""
+      ),
+    ];
+    for (const source of sources) {
+      if (cellModuleNeedsKit(source)) kit = true;
+      for (const layer of kitLayersImportedBy(source)) layers.add(layer);
+    }
+    if (`${kit} ${layers.size}` === before)
+      return { kit, layers: [...layers].sort() };
+  }
+}
+
+/**
+ * Whether a frame needs the base kit: its code imports it, or a kit layer it
+ * embeds does (a layer built with `@synap/kit` external), through any chain
+ * of layers. A self-contained layer (one that bundles what it uses) needs no
+ * kit.
  */
 export function cellModuleNeedsKitWith(
   code: string,
   kitLayers: Readonly<Record<string, string>> | undefined
 ): boolean {
-  return (
-    cellModuleNeedsKit(code) ||
-    cellModuleKitLayers(code).some((layer) =>
-      cellModuleNeedsKit(kitLayers?.[layer] ?? "")
-    )
-  );
+  return cellModuleFrameKit(code, { kitLayers }).kit;
 }
 
 /**
@@ -246,11 +311,10 @@ export function cellModuleHostModulesRefusal(
   if (!has("jsxRuntime")) missing.push("react/jsx-runtime");
   if (cellModuleNeedsJsxDev(code) && !has("jsxDevRuntime"))
     missing.push("react/jsx-dev-runtime");
-  const layers = cellModuleKitLayers(code);
-  if (cellModuleNeedsKitWith(code, modules?.kitLayers) && !has("kit"))
-    missing.push("@synap/kit");
-  for (const layer of layers) {
-    const source = modules?.kitLayers?.[layer];
+  const embedded = cellModuleFrameKit(code, modules);
+  if (embedded.kit && !has("kit")) missing.push("@synap/kit");
+  for (const layer of embedded.layers) {
+    const source = cellModuleKitLayerSource(modules?.kitLayers, layer);
     if (typeof source !== "string" || source.length === 0)
       missing.push(`@synap/kit/${layer}`);
   }
@@ -299,8 +363,9 @@ export function buildCellModuleFrameSrcdoc(
     viewSdk: utf8ToBase64(SYNAP_VIEW_SDK),
   };
   if (react) {
-    const add = (key: string, source: string | undefined) => {
-      if (source) modulePayload[key] = utf8ToBase64(source);
+    const add = (key: string, source: unknown) => {
+      if (typeof source === "string" && source)
+        modulePayload[key] = utf8ToBase64(source);
     };
     add("react", hostModules.react);
     add("jsxRuntime", hostModules.jsxRuntime);
@@ -308,13 +373,17 @@ export function buildCellModuleFrameSrcdoc(
       add("jsxDevRuntime", hostModules.jsxDevRuntime);
     add("reactDom", hostModules.reactDom);
     add("reactDomClient", hostModules.reactDomClient);
-    // Only the layers this code imports: the board never carries the
-    // whiteboard. The kit only when the code or one of those layers imports
-    // it: a self-contained layer's frame carries no kit.
-    if (cellModuleNeedsKitWith(code, hostModules.kitLayers))
-      add("kit", hostModules.kit);
-    for (const layer of cellModuleKitLayers(code))
-      add(`kit:${layer}`, hostModules.kitLayers?.[layer]);
+    // Only the kit modules this code reaches (`cellModuleFrameKit`): the
+    // board never carries the whiteboard, a self-contained layer's frame
+    // carries no kit, and a layer the kit or a layer imports (a shared one)
+    // comes with it.
+    const embedded = cellModuleFrameKit(code, hostModules);
+    if (embedded.kit) add("kit", hostModules.kit);
+    for (const layer of embedded.layers)
+      add(
+        `kit:${layer}`,
+        cellModuleKitLayerSource(hostModules.kitLayers, layer)
+      );
   }
 
   // reactBoot runs INSIDE the module's try-block, but the bootstrap runs in

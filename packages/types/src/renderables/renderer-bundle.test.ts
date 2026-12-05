@@ -6,7 +6,10 @@ import { describe, expect, it } from "vitest";
 import {
   RENDERER_BUNDLE_KIT_BUDGET_BYTES,
   RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES,
+  RENDERER_BUNDLE_MAX_KIT_LAYERS,
   RENDERER_BUNDLE_MAX_MODULE_BYTES,
+  RENDERER_BUNDLE_MAX_TOTAL_BYTES,
+  RENDERER_HOST_MODULES_READ_MAX,
   kitLayersImportedBy,
   rendererKitLayerOf,
   rendererSetDigestText,
@@ -290,12 +293,84 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(paths(d)).toEqual([]);
   });
 
-  it("at most 4 layers", () => {
+  it("a layer the kit or a layer imports must be in the bundle (frame contract 10 embeds it with them)", () => {
     const d = layered();
-    for (const l of ["a", "b", "c", "d"]) {
+    d.hostModules["kit:shared"] = mod("export const Icon = 1;");
+    d.kitLayerExports!.shared = ["Icon"];
+    d.hostModules.kit = mod(
+      `import { Icon } from "@synap/kit/shared";\n${d.hostModules.kit!.source}`
+    );
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+    delete d.hostModules["kit:shared"];
+    delete d.kitLayerExports!.shared;
+    expect(validateRendererBundleDefinition(d)).toEqual([
+      {
+        path: "hostModules.kit",
+        message:
+          "The kit module imports @synap/kit/shared, and the bundle has no kit:shared module.",
+      },
+    ]);
+    const viaLayer = layered();
+    viaLayer.hostModules["kit:editor"] = mod(
+      `import { Doc } from "@synap/kit/shared";\n${viaLayer.hostModules["kit:editor"]!.source}`
+    );
+    expect(paths(viaLayer)).toEqual(["hostModules.kit:editor"]);
+  });
+
+  it("the bundle's code is at most 16 MB in all, whatever its layer count", () => {
+    expect(RENDERER_BUNDLE_MAX_TOTAL_BYTES).toBe(16 * 1024 * 1024);
+    const d = layered();
+    // Five layers under the 4 MB module ceiling, together past 16 MB.
+    for (const l of ["a", "b", "c", "d", "e"]) {
+      d.hostModules[`kit:${l}`] = mod(
+        `export const ${l.toUpperCase()} = 1;//${"x".repeat(3_500_000)}`
+      );
+      d.kitLayerExports![l] = [l.toUpperCase()];
+    }
+    expect(validateRendererBundleDefinition(d)).toEqual([
+      {
+        path: "hostModules",
+        message: "The bundle's code is larger than 16 MB in all.",
+      },
+    ]);
+    delete d.hostModules["kit:e"];
+    delete d.kitLayerExports!.e;
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+  });
+
+  it("a layer only NAMING another kit module (a string, a comment) needs nothing more", () => {
+    const d = layered();
+    d.hostModules["kit:editor"] = mod(
+      'const SPEC = "@synap/kit/missing";\n// "@synap/kit"\nexport const DocumentEditorFrame = () => null;'
+    );
+    expect(kitLayersImportedBy(d.hostModules["kit:editor"]!.source)).toEqual(
+      []
+    );
+    const noKit = layered();
+    delete noKit.hostModules.kit;
+    noKit.cells[0]!.kitImports = [];
+    noKit.cells[1]!.kitImports = [];
+    noKit.hostModules["kit:editor"] = d.hostModules["kit:editor"];
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+    expect(validateRendererBundleDefinition(noKit)).toEqual([]);
+  });
+
+  it("at most 12 layers (contract 10: shared layers grouped by who uses them)", () => {
+    expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBe(12);
+    // Every layer a bundle may carry fits in one hostModules read.
+    expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBeLessThanOrEqual(
+      RENDERER_HOST_MODULES_READ_MAX
+    );
+    const d = layered();
+    const names = "abcdefghijk".split("");
+    for (const l of names) {
       d.hostModules[`kit:${l}`] = mod(`export const ${l.toUpperCase()} = 1;`);
       d.kitLayerExports![l] = [l.toUpperCase()];
     }
+    // editor + 11 = 12: allowed; one more is refused.
+    expect(paths(d)).toEqual([]);
+    d.hostModules["kit:z"] = mod("export const Z = 1;");
+    d.kitLayerExports!.z = ["Z"];
     expect(paths(d)).toEqual(["hostModules"]);
   });
 

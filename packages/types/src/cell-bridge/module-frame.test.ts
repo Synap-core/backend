@@ -17,8 +17,12 @@ import {
   SYNAP_WIDGET_SDK,
   buildCellModuleFrameCsp,
   buildCellModuleFrameSrcdoc,
+  FRAME_KIT_LAYER_EMBEDDING,
+  cellModuleFrameKit,
   cellModuleHostModulesRefusal,
+  cellModuleKitLayerSource,
   cellModuleKitLayers,
+  cellModuleNeedsKitWith,
   cellModuleNeedsJsxDev,
   cellModuleNeedsKit,
   cellModuleNetworkRefusal,
@@ -388,5 +392,191 @@ describe("kit layers (frame contract v6)", () => {
         "@synap/kit/editor": "blob:null/editor",
       },
     });
+  });
+});
+
+describe("kit layers embed transitively (frame contract 10)", () => {
+  // A bundle's SHARED layer: the libraries its kit and its layers both use,
+  // held once. The kit imports it, and so does a self-contained layer.
+  const SHARED = "export const Icon = () => null, Doc = class {};";
+  const KIT =
+    'import { Icon } from "@synap/kit/shared";\nexport const Card = () => Icon;';
+  const EDITOR =
+    'import { Doc } from "@synap/kit/shared";\nexport const DocumentEditorFrame = () => Doc;';
+  const HOST: CellFrameHostModules = {
+    ...MODULES,
+    kit: KIT,
+    kitLayers: {
+      shared: SHARED,
+      editor: EDITOR,
+      whiteboard: "export const W = 1;",
+    },
+  };
+  const BOARD = `import { Card } from "@synap/kit";\n${CELL}`;
+  const DOCUMENT = `import { DocumentEditorFrame } from "@synap/kit/editor";\n${CELL}`;
+  const DRAWING = `import { W } from "@synap/kit/whiteboard";\n${CELL}`;
+  const build = (code: string, hostModules: CellFrameHostModules) =>
+    buildCellModuleFrameSrcdoc({
+      code,
+      language: "react",
+      theme: "light",
+      hostModules,
+    });
+
+  it("names how a frame finds its layers", () => {
+    expect(FRAME_KIT_LAYER_EMBEDDING).toBe("transitive");
+  });
+
+  it("a cell that names only @synap/kit gets the layer its kit imports, and no other", () => {
+    expect(cellModuleFrameKit(BOARD, HOST)).toEqual({
+      kit: true,
+      layers: ["shared"],
+    });
+    const p = payload(build(BOARD, HOST));
+    expect(p.kit).toBe(KIT);
+    expect(p["kit:shared"]).toBe(SHARED);
+    expect(p["kit:editor"]).toBeUndefined();
+    expect(p["kit:whiteboard"]).toBeUndefined();
+  });
+
+  it("a cell that names a self-contained layer gets the layer it imports, and still no kit", () => {
+    expect(cellModuleFrameKit(DOCUMENT, HOST)).toEqual({
+      kit: false,
+      layers: ["editor", "shared"],
+    });
+    const p = payload(build(DOCUMENT, HOST));
+    expect(p["kit:editor"]).toBe(EDITOR);
+    expect(p["kit:shared"]).toBe(SHARED);
+    expect(p.kit).toBeUndefined();
+    expect(cellModuleNeedsKitWith(DOCUMENT, HOST.kitLayers)).toBe(false);
+  });
+
+  it("a chain of layers ends in the base kit when its last layer imports it", () => {
+    const host: CellFrameHostModules = {
+      ...MODULES,
+      kitLayers: {
+        a: 'import { B } from "@synap/kit/b";\nexport const A = B;',
+        b: 'import { Card } from "@synap/kit";\nexport const B = Card;',
+      },
+    };
+    const code = `import { A } from "@synap/kit/a";\n${CELL}`;
+    expect(cellModuleFrameKit(code, host)).toEqual({
+      kit: true,
+      layers: ["a", "b"],
+    });
+    expect(cellModuleNeedsKitWith(code, host.kitLayers)).toBe(true);
+  });
+
+  it("layers that import each other end: each is embedded once", () => {
+    const host: CellFrameHostModules = {
+      ...MODULES,
+      kitLayers: {
+        a: 'import { B } from "@synap/kit/b";\nexport const A = 1;',
+        b: 'import { A } from "@synap/kit/a";\nexport const B = 1;',
+      },
+    };
+    expect(
+      cellModuleFrameKit(`import { A } from "@synap/kit/a";\n${CELL}`, host)
+    ).toEqual({
+      kit: false,
+      layers: ["a", "b"],
+    });
+  });
+
+  it("refuses a frame whose host lacks a layer its kit or its layers import", () => {
+    expect(cellModuleHostModulesRefusal(BOARD, HOST)).toBe(null);
+    expect(cellModuleHostModulesRefusal(DOCUMENT, HOST)).toBe(null);
+    const { shared: _shared, ...noShared } = HOST.kitLayers!;
+    const lacking = { ...HOST, kitLayers: noShared };
+    expect(cellModuleHostModulesRefusal(BOARD, lacking)).toMatch(
+      /needs @synap\/kit\/shared, which/
+    );
+    expect(cellModuleHostModulesRefusal(DOCUMENT, lacking)).toMatch(
+      /@synap\/kit\/shared/
+    );
+  });
+
+  it("a string or a comment that only names a kit module is no import: a contract 9 layer stays as it was", () => {
+    // A published contract 9 layer that NAMES other kit modules without
+    // importing them (an error message, a comment, a constant).
+    const NAMING =
+      'const SPEC = "@synap/kit/editor";\n// see "@synap/kit/charts"\nthrow new Error(\'needs "@synap/kit"\');\nexport const W = 1;';
+    const host: CellFrameHostModules = {
+      ...MODULES,
+      kitLayers: {
+        whiteboard: NAMING,
+        editor: EDITOR,
+        charts: "export const C = 1;",
+      },
+    };
+    expect(cellModuleFrameKit(DRAWING, host)).toEqual({
+      kit: false,
+      layers: ["whiteboard"],
+    });
+    expect(
+      cellModuleHostModulesRefusal(DRAWING, { ...host, kit: undefined })
+    ).toBe(null);
+    const p = payload(build(DRAWING, host));
+    expect(
+      Object.keys(p).filter((k) => k === "kit" || k.startsWith("kit:"))
+    ).toEqual(["kit:whiteboard"]);
+    // Every import form esbuild or a person writes is one.
+    for (const code of [
+      'import{a as b}from"@synap/kit/shared";',
+      'import "@synap/kit/shared";',
+      "import'@synap/kit/shared';",
+      'export*from"@synap/kit/shared";',
+      'export { a } from "@synap/kit/shared";',
+      'const m = await import("@synap/kit/shared");',
+    ])
+      expect(cellModuleKitLayers(code), code).toEqual(["shared"]);
+    expect(cellModuleNeedsKit('import{a}from"@synap/kit";')).toBe(true);
+    expect(cellModuleNeedsKit('const name = "@synap/kit";')).toBe(false);
+  });
+
+  it("a layer named like an Object property (@synap/kit/constructor) is no source: refused by name, never embedded, never a crash", () => {
+    const code = `import { X } from "@synap/kit/constructor";\nimport { Y } from "@synap/kit/hasownproperty";\n${CELL}`;
+    expect(cellModuleKitLayers(code)).toEqual([
+      "constructor",
+      "hasownproperty",
+    ]);
+    expect(
+      cellModuleKitLayerSource(HOST.kitLayers, "constructor")
+    ).toBeUndefined();
+    expect(
+      cellModuleKitLayerSource({ x: 1 as unknown as string }, "x")
+    ).toBeUndefined();
+    expect(cellModuleFrameKit(code, HOST)).toEqual({
+      kit: false,
+      layers: ["constructor", "hasownproperty"],
+    });
+    expect(cellModuleHostModulesRefusal(code, HOST)).toMatch(
+      /@synap\/kit\/constructor, @synap\/kit\/hasownproperty/
+    );
+    const p = payload(build(code, HOST));
+    expect(Object.keys(p).filter((k) => k.startsWith("kit:"))).toEqual([]);
+    // The kit itself importing it: the same.
+    const host = {
+      ...HOST,
+      kit: `import { X } from "@synap/kit/constructor";\n${KIT}`,
+    };
+    expect(() => build(BOARD, host)).not.toThrow();
+    expect(cellModuleHostModulesRefusal(BOARD, host)).toMatch(
+      /@synap\/kit\/constructor/
+    );
+  });
+
+  it("a frame whose modules import no layer is byte-identical to contract 9's", () => {
+    for (const code of [
+      CELL,
+      `import { Card } from "@synap/kit";\n${CELL}`,
+      DRAWING,
+    ])
+      expect(build(code, { ...HOST, kit: MODULES.kit })).toBe(
+        build(code, {
+          ...MODULES,
+          kitLayers: { whiteboard: "export const W = 1;" },
+        })
+      );
   });
 });

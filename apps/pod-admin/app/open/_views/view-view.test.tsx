@@ -66,7 +66,12 @@ vi.mock("../../../lib/trpc", () => ({
         }),
       },
     },
-    useUtils: () => ({ client: {} }),
+    useUtils: () => ({
+      client: {},
+      // No layer is cached: the kit reads its layers through `useQueries`.
+      renderers: { hostModules: { getData: () => undefined } },
+    }),
+    useQueries: () => [],
   },
 }));
 

@@ -18,6 +18,7 @@ import {
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
   FRAME_CONTEXT_TYPE,
+  FRAME_KIT_LAYER_EMBEDDING,
   FRAME_ROOM_MESSAGE_TYPES,
   FRAME_ROOM_PROTOCOL_VERSION,
   SURFACE_CONTEXT_FIELDS,
@@ -31,7 +32,7 @@ import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
  * live ops, the room messages and their version, and the kit layer name;
  * from 8 also the ops read across a project's spaces, the list params and
  * the kinds a frame may open; from 9 also the inputs a cell may declare and
- * the ops of a proposed state.
+ * the ops of a proposed state; from 10 also how a frame embeds its kit layers.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -42,6 +43,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   7: "78caea9c4841c495824574a924f236a78d8665d4134a779639121cf6bcc7f7c7",
   8: "fadd33b7210fbd1d313a9a37b533caf4444da02bc22ada460ace89c8258129ff",
   9: "4e4930fed49a81ebe86ac79af39d66d1e24854520dca9132bf58a88d4baba70e",
+  10: "4fb75d8d293f3607ba4111b22c25cb53c1905a92f8d0a1c18ec0e26a4f7be584",
 };
 
 describe("the frame contract's version", () => {
@@ -61,6 +63,7 @@ describe("the frame contract's version", () => {
           openKinds: FRAME_OPEN_KINDS,
           inputs: CELL_FRAME_INPUTS,
           proposedOps: CELL_FRAME_PROPOSED_OPS,
+          kitLayerEmbedding: FRAME_KIT_LAYER_EMBEDDING,
         })
       )
       .digest("hex");

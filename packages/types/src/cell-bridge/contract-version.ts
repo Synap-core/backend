@@ -46,5 +46,12 @@
  *      would leave it: the fields the request sets, their values now and
  *      after); while it does, every write from the frame is answered denied.
  *      From 9 the shape also holds the declarable inputs and the proposed ops.
+ *  10  kit layers embed TRANSITIVELY (`FRAME_KIT_LAYER_EMBEDDING`,
+ *      `cellModuleFrameKit`): a frame carries the layers its kit and its
+ *      layers import, not only the ones its code names, so a bundle can
+ *      hold the libraries its kit and layers share in shared layers,
+ *      grouped by who uses them. A bundle built for 10 imports such a layer
+ *      from its kit; a pod on 9 would not embed it, so it holds the bundle.
+ *      From 10 the shape also holds how a frame embeds its layers.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 9;
+export const CELL_BRIDGE_CONTRACT_VERSION = 10;
