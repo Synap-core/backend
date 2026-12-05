@@ -31,11 +31,8 @@ import type {
   DownloadStreamOptions,
 } from "./interface.js";
 import { StorageUploadUnavailableError } from "./interface.js";
-import {
-  attachmentDisposition,
-  buildEntityPath,
-  servedContentTypeOverride,
-} from "./utils.js";
+import { buildEntityPath } from "./utils.js";
+import { signGetObjectUrl } from "./signed-get.js";
 import { fileChecksum } from "./checksum.js";
 import { uploadStreamToS3 } from "./s3-stream-upload.js";
 import { downloadStreamFromS3 } from "./s3-stream-download.js";
@@ -320,16 +317,13 @@ export class MinIOStorageProvider implements IFileStorage {
   ): Promise<string> {
     await this.ensureBucket();
 
-    const command = new GetObjectCommand({
-      Bucket: this.bucketName,
-      Key: path,
-      ResponseContentDisposition: attachmentDisposition(path),
-      ResponseContentType: servedContentTypeOverride(object.contentType),
-    });
-
-    return await getSignedUrl(this.publicSigner ?? this.client, command, {
+    return await signGetObjectUrl(
+      this.publicSigner ?? this.client,
+      this.bucketName,
+      path,
       expiresIn,
-    });
+      object
+    );
   }
 
   async objectUrl(path: string): Promise<string> {

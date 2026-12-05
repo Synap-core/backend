@@ -12,10 +12,9 @@ import {
   DeleteObjectCommand,
   HeadObjectCommand,
 } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { fileChecksum } from "./checksum.js";
 import type { SignedGetObject } from "./interface.js";
-import { attachmentDisposition, servedContentTypeOverride } from "./utils.js";
+import { signGetObjectUrl } from "./signed-get.js";
 
 // ============================================================================
 // TYPES
@@ -241,14 +240,13 @@ export class R2Storage {
     expiresIn: number,
     object: SignedGetObject
   ): Promise<string> {
-    const command = new GetObjectCommand({
-      Bucket: this.bucketName,
-      Key: key,
-      ResponseContentDisposition: attachmentDisposition(key),
-      ResponseContentType: servedContentTypeOverride(object.contentType),
-    });
-
-    return await getSignedUrl(this.client, command, { expiresIn });
+    return await signGetObjectUrl(
+      this.client,
+      this.bucketName,
+      key,
+      expiresIn,
+      object
+    );
   }
 
   // ==========================================================================
