@@ -7618,6 +7618,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"kind",
 		"limit"
 	];
+	readonly "space.health": readonly [
+	];
 	readonly "surfaces.of": readonly [
 		"kind",
 		"id"
