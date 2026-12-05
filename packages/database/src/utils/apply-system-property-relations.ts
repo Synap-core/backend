@@ -20,7 +20,7 @@ import { getDb } from "../client-pg.js";
 import { PropertyDefRepository } from "../repositories/property-def-repository.js";
 import { RelationDefRepository } from "../repositories/relation-def-repository.js";
 import { ProfileRepository } from "../repositories/profile-repository.js";
-import { SYSTEM_PROPERTY_RELATIONS } from "./ensure-system-profiles.js";
+import { SYSTEM_PROPERTY_RELATIONS } from "../definitions/system-property-relations.js";
 import {
   resolvePropertyRelationDefs,
   type PropertyRelationResolutionReport,

@@ -61,7 +61,7 @@ import { createWorkspaceFromDefinition } from "./create-workspace-from-definitio
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import { seedPropertyRelationMappings } from "./seed-property-relation-mappings.js";
 import { applySystemPropertyRelations } from "./apply-system-property-relations.js";
-import { SYSTEM_PROPERTY_RELATIONS } from "./ensure-system-profiles.js";
+import { SYSTEM_PROPERTY_RELATIONS } from "../definitions/system-property-relations.js";
 import { DEFAULT_RELATION_DEFS } from "./default-relation-defs.js";
 
 const BASIC =
