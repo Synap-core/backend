@@ -50,6 +50,14 @@
  *      `CellBridgeBatchAnswer` (one item per key, each its own outcome;
  *      on a project, one per space). One call, one log line, one count
  *      against the budget.
+ *   9. A BOARD (`{kind: "board", documentId}`): the board a pod app draws
+ *      (`<SynapBoard>` through `createBoardHandlers`) on its document. The
+ *      door loads the whiteboard VIEW that owns the document as the viewer
+ *      (a view they cannot read: 404), reads in the view's own space, which
+ *      the caller must read (the key's binding and grant: 403
+ *      `FRAME_SPACE_FORBIDDEN`), and answers only the board's read set
+ *      (`BOARD_FRAME_READS`): any other op is 403 `FRAME_READ_UNDECLARED`.
+ *      Same budget, log and floor as every frame read.
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -69,9 +77,11 @@ import {
   frameDrafts,
   frameReadLog,
   projects,
+  views,
   widgetDefinitions,
 } from "@synap/database/schema";
 import {
+  BOARD_FRAME_READS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
@@ -102,9 +112,10 @@ import {
 export type FrameSurface =
   | { kind: "cell"; typeKey: string }
   | { kind: "document"; id: string }
-  | { kind: "draft"; draftId: string };
+  | { kind: "draft"; draftId: string }
+  | { kind: "board"; documentId: string };
 
-export const FRAME_SURFACE_KINDS = ["cell", "document", "draft"] as const;
+export const FRAME_SURFACE_KINDS = ["cell", "document", "draft", "board"] as const;
 
 /** Another person's draft: refused, whatever it asks. */
 export const FRAME_DRAFT_NOT_YOURS = "FRAME_DRAFT_NOT_YOURS" as const;
@@ -138,6 +149,8 @@ function surfaceBudgetKey(surface: FrameSurface): string {
       return `document:${surface.id}`;
     case "draft":
       return `draft:${surface.draftId}`;
+    case "board":
+      return `board:${surface.documentId}`;
   }
 }
 
@@ -261,6 +274,32 @@ async function loadPageSurface(
     // A page reads in its own space: the host cannot choose another.
     workspaceId: doc.workspaceId ?? null,
     declared: storedDeclaredReads(metadata?.reads),
+  };
+}
+
+/**
+ * The board drawn on `documentId`: the whiteboard view that owns it, read as
+ * the viewer (`scopedDb`, the `views` rule: their own, their space's, or one
+ * shared with them). Not readable, or no board on that document: null (404).
+ * It reads in the view's own space and declares the board's read set.
+ */
+async function loadBoardSurface(
+  userId: string,
+  documentId: string
+): Promise<LoadedSurface | null> {
+  const view = await scopedDb(AccessContext.operator({ userId })).findFirst<{
+    id: string;
+    workspaceId: string | null;
+  }>(views, {
+    where: and(eq(views.documentId, documentId), eq(views.type, "whiteboard")),
+    columns: { id: true, workspaceId: true },
+  });
+  if (!view) return null;
+  return {
+    key: documentId,
+    // A board reads in its own space: the app cannot choose another.
+    workspaceId: view.workspaceId ?? null,
+    declared: BOARD_FRAME_READS,
   };
 }
 
@@ -498,6 +537,17 @@ export async function frameRead(
         "This page is in another space than the one this key is bound to."
       );
     }
+  } else if (input.surface.kind === "board") {
+    surface = await loadBoardSurface(userId, input.surface.documentId);
+    // A board reads in its view's space, which the CALLER must read: the
+    // key's binding, then its grant and the person's membership.
+    if (surface && !(await callerReadsLens(principal, surface.workspaceId))) {
+      throw new FrameReadError(
+        403,
+        "FRAME_SPACE_FORBIDDEN",
+        "This board is in a space this caller cannot read."
+      );
+    }
   } else {
     // A cell or a draft reads in the host's lens, which the caller must read.
     const lens = input.workspaceId ?? null;
@@ -532,7 +582,7 @@ export async function frameRead(
     throw new FrameReadError(
       404,
       "FRAME_SURFACE_NOT_FOUND",
-      "Nothing to read for: this cell or page was not found."
+      "Nothing to read for: this cell, page or board was not found."
     );
   }
 
@@ -547,7 +597,9 @@ export async function frameRead(
     userId,
     workspaceId: surface.workspaceId,
     projectId:
-      input.surface.kind === "document" ? null : (input.projectId ?? null),
+      input.surface.kind === "document" || input.surface.kind === "board"
+        ? null
+        : (input.projectId ?? null),
     spacesRead: projectSpaces
       ? Math.min(projectSpaces.ids.length, CELL_BRIDGE_PROJECT_MAX_SPACES)
       : null,
@@ -570,7 +622,7 @@ export async function frameRead(
     throw new FrameReadError(
       403,
       FRAME_READ_UNDECLARED,
-      `This ${input.surface.kind === "cell" ? "cell" : "page"} does not declare the read "${op}" with these params, so the pod refuses it.`
+      `This ${input.surface.kind === "document" ? "page" : input.surface.kind} does not declare the read "${op}" with these params, so the pod refuses it.`
     );
   }
   if (projectSpaces && input.projectId) {

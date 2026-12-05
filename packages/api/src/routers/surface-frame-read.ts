@@ -26,6 +26,9 @@ export const frameReadInput = z.object({
     z.object({ kind: z.literal("document"), id: z.string().uuid() }),
     // A person's own unsaved draft (a preview): reads with their access.
     z.object({ kind: z.literal("draft"), draftId: z.string().uuid() }),
+    // A pod app's board (`<SynapBoard>`): the whiteboard view on this
+    // document, read as the caller, answering only the board's read set.
+    z.object({ kind: z.literal("board"), documentId: z.string().uuid() }),
   ]),
   op: z.string().min(1).max(64),
   params: z.record(z.string(), z.unknown()).optional(),
