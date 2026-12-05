@@ -24848,9 +24848,17 @@ export interface CatalogPlacement {
 	/**
 	 * The settings a person (or an agent's ask) gives when it installs
 	 * (`manifest.settings`): each field's key, label, type, default and
-	 * choices. Absent when it declares none.
+	 * choices. Absent when it declares none. A `choicesFrom` field's choices
+	 * come from the computer once the tool is installed: on a first install it
+	 * takes a typed value or its default.
 	 */
 	settings?: SettingsDeclaration;
+	/**
+	 * The capability's `settings` block does not pass the computer contract:
+	 * why (it cannot be installed until its definition is fixed). Never read
+	 * as "it declares none".
+	 */
+	settingsProblem?: string;
 }
 declare const RUN_RECIPE_VERB = "computer.run_recipe";
 /** One recipe of a tool installed on one of the person's computers, ready to run. */
