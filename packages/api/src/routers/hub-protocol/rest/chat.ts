@@ -49,7 +49,7 @@ import { channelSendMessageInputSchema } from "../../channels/helpers.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {
   hasScope,
-  isUuid,
+  requireUuidParam,
   type HubHono,
   type HubVariables,
 } from "./_shared.js";
@@ -137,7 +137,6 @@ async function findAppTurn(
   userId: string,
   grant: KeyGrant | undefined
 ): Promise<DurableChatTurn | undefined> {
-  if (!isUuid(turnId)) return undefined;
   const turn = await getChatTurnForUser({ turnId, userId });
   if (!turn) return undefined;
   const channel = await readOwnAiConversation(turn.channelId, userId);
@@ -321,7 +320,7 @@ export function registerChatRoutes(app: HubHono): void {
         description: "text/event-stream of the journaled frames",
         schema: z.string(),
       },
-      400: { description: "Invalid after", schema: ErrorSchema },
+      400: { description: "Invalid turnId or after", schema: ErrorSchema },
       403: {
         description: "Missing scope, or an agent key",
         schema: ErrorSchema,
@@ -339,12 +338,14 @@ export function registerChatRoutes(app: HubHono): void {
     }
     const agentRefusal = refuseAgent(c);
     if (agentRefusal) return agentRefusal;
+    const turnId = requireUuidParam(c, "turnId");
+    if (turnId instanceof Response) return turnId;
     const after = parseAfterSeq(c.req.query("after"));
     if (after === null) {
       return c.json({ error: "after must be a non-negative integer" }, 400);
     }
     const turn = await findAppTurn(
-      c.req.param("turnId"),
+      turnId,
       c.get("userId") as string,
       getRequestGrant()
     );
@@ -371,6 +372,7 @@ export function registerChatRoutes(app: HubHono): void {
           cancellationScheduled: z.literal(true),
         }),
       },
+      400: { description: "Invalid turnId", schema: ErrorSchema },
       403: {
         description: "Missing scope, or an agent key",
         schema: ErrorSchema,
@@ -391,12 +393,10 @@ export function registerChatRoutes(app: HubHono): void {
     }
     const agentRefusal = refuseAgent(c);
     if (agentRefusal) return agentRefusal;
+    const turnId = requireUuidParam(c, "turnId");
+    if (turnId instanceof Response) return turnId;
     const userId = c.get("userId") as string;
-    const turn = await findAppTurn(
-      c.req.param("turnId"),
-      userId,
-      getRequestGrant()
-    );
+    const turn = await findAppTurn(turnId, userId, getRequestGrant());
     if (!turn) {
       return c.json({ error: "Chat turn not found or no longer active" }, 404);
     }
