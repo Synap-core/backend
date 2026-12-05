@@ -175,6 +175,68 @@ export function htmlBlockManifest(html: string): HtmlBlock[] {
   }));
 }
 
+/** Elements whose text a reader of the page never sees. */
+const HIDDEN_ELEMENTS = new Set([
+  "head",
+  "style",
+  "script",
+  "template",
+  "noscript",
+  "defs",
+]);
+
+/** Elements that start and end a paragraph of the visible text. */
+const BREAKING_ELEMENT =
+  /^(address|article|aside|blockquote|br|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|td|th|tr|ul)$/;
+
+/**
+ * The text a reader of the page sees, in document order: one paragraph per
+ * block element, slide or section, separated by a blank line. Never the
+ * markup, the `<head>`, a stylesheet, a script or SVG `<defs>`. Same parser
+ * as {@link locateHtmlBlocks}.
+ */
+export function htmlReadableText(html: string): string {
+  const paragraphs: string[] = [];
+  const hidden: boolean[] = [];
+  let hiddenDepth = 0;
+  let current = "";
+  const flush = () => {
+    const text = current.replace(/\s+/g, " ").trim();
+    if (text) paragraphs.push(text);
+    current = "";
+  };
+  const breaks = (name: string, attribs: Record<string, string>) =>
+    BREAKING_ELEMENT.test(name) ||
+    HTML_BLOCK_ID_ATTRIBUTE in attribs ||
+    HTML_SLIDE_ATTRIBUTE in attribs;
+  const breaking: boolean[] = [];
+
+  const parser = new Parser(
+    {
+      onopentag(name, attribs) {
+        const isHidden = HIDDEN_ELEMENTS.has(name);
+        hidden.push(isHidden);
+        if (isHidden) hiddenDepth += 1;
+        const isBreak = breaks(name, attribs);
+        breaking.push(isBreak);
+        if (isBreak && hiddenDepth === 0) flush();
+      },
+      ontext(text) {
+        if (hiddenDepth === 0) current += text;
+      },
+      onclosetag() {
+        if (hidden.pop()) hiddenDepth -= 1;
+        if (breaking.pop() && hiddenDepth === 0) flush();
+      },
+    },
+    { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true }
+  );
+  parser.write(html);
+  parser.end();
+  flush();
+  return paragraphs.join("\n\n");
+}
+
 /** A `replace_block` the page cannot take; the message says what to do next. */
 export class HtmlBlockError extends Error {
   constructor(message: string) {

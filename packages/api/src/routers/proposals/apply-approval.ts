@@ -608,6 +608,8 @@ export async function applyProposalApproval(args: {
     identityResolutionByRef?: Record<string, IdentityResolutionInput>;
     /** Composite: one answer for every twin no per-ref choice covers. */
     identityResolutionForTwins?: "keep_existing" | "separate";
+    /** A path status move: approve up to this step (`entity/transition`). */
+    stopAt?: string;
   };
   ctx: Context;
   /**

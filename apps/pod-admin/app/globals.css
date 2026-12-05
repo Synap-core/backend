@@ -298,3 +298,37 @@ body {
     border-radius: var(--heroui-radius-medium);
   }
 }
+
+/* ----------------------------------------------------------------------
+ * The beside panel (`app/_lib/beside/beside-panel.tsx`) arrives once, when
+ * it appears; replacing its object does not play it again. Its TIMING is the
+ * `slide-in-side` enter token (motion.md §2); the 8 px slide and the fade
+ * are this file's own keyframes. Under reduced motion the movement is
+ * dropped and the fade stays.
+ * ------------------------------------------------------------------- */
+.beside-panel {
+  animation: beside-slide-in var(--synap-transition-slide-in-side-enter) both;
+}
+@keyframes beside-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes beside-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .beside-panel {
+    animation-name: beside-fade-in;
+  }
+}

@@ -95,36 +95,68 @@ export async function readSessionInteractions(
   // primary-key index, so every probe scanned `automation_runs` and every
   // chunk of `events`. A malformed metadata value is NULL there, a non-match,
   // never a uuid cast error: the same rows the text compare matched.
+  //
+  // TWO steps, so `events` is read only for a run that names its trigger:
+  // first the page's runs and the event each names (focus_sessions and
+  // automation_runs by primary key), then those events by id. The default
+  // map leaves out every session an automation opened (decision 90897bca),
+  // so its page holds no run and `events` is not read at all; joined in one
+  // statement, the planner hashed every page session's events (~395 ms a
+  // call on the live pod, 0 rows, finding cf5143ee).
   // No time bound on `events`: nothing proves the triggering event's
   // timestamp lies in a window this query can name, so each chunk's key
-  // index is probed instead.
+  // index is probed instead, for the named events only.
   const triggerEventText = drizzleSql<string>`coalesce(${automationRuns.triggerEventId}::text, ${focusSessions.metadata}->'automationChainContext'->>'triggerEventId')`;
-  const triggered = database
-    .select({
-      from: events.sessionId,
-      to: focusSessions.id,
-      n: count(),
-      last: max(events.timestamp),
-    })
-    .from(focusSessions)
-    .leftJoin(
-      automationRuns,
-      eq(
-        automationRuns.id,
-        uuidFromTextSql(
-          drizzleSql`${focusSessions.metadata}->>'automationRunId'`
+  const triggerEvent = uuidFromTextSql(triggerEventText);
+  const runIdText = drizzleSql<string>`${focusSessions.metadata}->>'automationRunId'`;
+  const triggered = (async () => {
+    const runs = await database
+      .select({
+        to: focusSessions.id,
+        trigger: drizzleSql<string>`${triggerEvent}`,
+      })
+      .from(focusSessions)
+      .leftJoin(
+        automationRuns,
+        eq(automationRuns.id, uuidFromTextSql(runIdText))
+      )
+      .where(
+        and(
+          inArray(focusSessions.id, page),
+          drizzleSql`${triggerEvent} IS NOT NULL`
         )
-      )
-    )
-    .innerJoin(events, eq(events.id, uuidFromTextSql(triggerEventText)))
-    .where(
-      and(
-        inArray(focusSessions.id, page),
-        inArray(events.sessionId, page),
-        ne(events.sessionId, focusSessions.id)
-      )
-    )
-    .groupBy(events.sessionId, focusSessions.id);
+      );
+    if (runs.length === 0) return [];
+    const fired = await database
+      .select({ id: events.id, from: events.sessionId, at: events.timestamp })
+      .from(events)
+      .where(
+        and(
+          inArray(events.id, [...new Set(runs.map((r) => r.trigger))]),
+          inArray(events.sessionId, page)
+        )
+      );
+    const byId = new Map(fired.map((e) => [String(e.id), e]));
+    // One row per (writer, run), as the grouped join counted them.
+    const pairs = new Map<
+      string,
+      { from: string; to: string; n: number; last: Date | null }
+    >();
+    for (const r of runs) {
+      const e = byId.get(String(r.trigger));
+      if (!e?.from || e.from === r.to) continue;
+      const key = `${e.from}|${r.to}`;
+      const at = e.at ? new Date(e.at) : null;
+      const seen = pairs.get(key);
+      if (seen) {
+        seen.n += 1;
+        if (at && (!seen.last || at > seen.last)) seen.last = at;
+      } else {
+        pairs.set(key, { from: e.from, to: r.to, n: 1, last: at });
+      }
+    }
+    return [...pairs.values()];
+  })();
 
   // UPDATED — B's writes on the outputs A produced.
   const updated = database

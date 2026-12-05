@@ -45,6 +45,7 @@ import {
   type EntityListOrderBy,
 } from "../../../utils/entity-list-sort.js";
 import { fullUuidError, toolError } from "../tool-errors.js";
+import { parseTimeWindow } from "../tools/time-window-input.js";
 import { fitReply } from "./fit-reply.js";
 
 import { parseEntityListFiltersInput } from "../../../utils/entity-list-filters-input.js";
@@ -54,6 +55,7 @@ import {
 } from "../../../utils/relation-types.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { reviewSetUrl } from "../../../utils/pod-admin-origin.js";
 import {
   listPersonChannels,
   listProposedMessages,
@@ -341,6 +343,56 @@ export const readHandlers = {
   synap_get_entities: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
+    // THE TIME WINDOW (decision 34706bfd): every record dated in [from, to)
+    // across kinds, through the one window door (`entities.window`).
+    if (args.window) {
+      if (args.profileSlug || args.type || args.facetSlug || args.filters) {
+        return ok({
+          error:
+            "window reads every kind at once: drop profileSlug, facetSlug and filters (or list one kind without window).",
+        });
+      }
+      if (!args.workspaceId && !args.projectId) {
+        return ok({
+          error:
+            "window needs a scope: workspaceId (a space), projectId (a project), or both.",
+        });
+      }
+      const parsedWindow = parseTimeWindow(args.window);
+      if (!parsedWindow.ok) return toolError(parsedWindow.error);
+      const window = parsedWindow.window;
+      const from = new Date(window.from);
+      const to = new Date(window.to);
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+        return ok({
+          error: "window.from and window.to must be ISO-8601 dates.",
+        });
+      }
+      const result = await caller.entities.windowEntities({
+        userId,
+        ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}),
+        ...(args.projectId ? { projectId: args.projectId } : {}),
+        from,
+        to,
+        ...(window.statusCategory?.length
+          ? { statusCategory: window.statusCategory }
+          : {}),
+        limit: pageLimit(args.limit, 200, 1000),
+        ...(args.detail === "full" ? { detail: "full" as const } : {}),
+      });
+      return ok({
+        ...result,
+        count: result.items.length,
+        ...(result.items.length === 0
+          ? {
+              note:
+                result.temporalFields === 0
+                  ? "No kind in this scope declares when its records happen (a temporal role), so nothing can be dated: this is not proof nothing is planned."
+                  : `Nothing dated in this window across ${result.temporalFields} dated field(s).`,
+            }
+          : {}),
+      });
+    }
     const profileSlug = args.profileSlug || args.type;
     const limit = pageLimit(args.limit, 50, ENTITIES_PAGE_MAX);
     const offset = pageOffset(args.offset);
@@ -1061,9 +1113,16 @@ export const readHandlers = {
       return ok(rows.map(withProposalClass));
     }
     const summarized = (rows as Record<string, unknown>[]).map(toProposalBasic);
+    // One link the person opens to approve this page of pending proposals in
+    // one press (pod admin's set page; every floor still runs per item).
+    const setUrl =
+      (args.status ?? "pending") === "pending"
+        ? reviewSetUrl(summarized.flatMap((p) => (isUuid(p.id) ? [p.id] : [])))
+        : null;
     return ok({
       proposals: summarized,
       ...propPaging,
+      ...(setUrl ? { reviewSetUrl: setUrl } : {}),
       detail: "summary",
       note: "Compact rows. Call again with detail:'full' (and a small limit) to inspect a proposal's full payload.",
     });

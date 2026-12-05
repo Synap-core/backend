@@ -24,7 +24,12 @@ import {
 export interface AccessInput {
   version: 2;
   permissions: string[];
-  read: { spaces: string[] | "all"; projects: string[] | "all" };
+  read: {
+    spaces: string[] | "all";
+    projects: string[] | "all";
+    /** Under All spaces: reads held only in the app's declared spaces. */
+    pinned?: { permissions: string[]; spaces: string[] };
+  };
   write: { spaces: string[]; projects: string[] };
 }
 
@@ -40,15 +45,28 @@ export function accessInput(a: {
   read: {
     spaces: "all" | readonly string[];
     projects: "all" | readonly string[];
+    pinned?: {
+      permissions: readonly string[];
+      spaces: readonly string[];
+    };
   };
   write: { spaces: readonly string[]; projects: readonly string[] };
 }): AccessInput {
+  const pinned = a.read.spaces === "all" ? a.read.pinned : undefined;
   return {
     version: 2,
     permissions: [...a.permissions],
     read: {
       spaces: a.read.spaces === "all" ? "all" : [...a.read.spaces],
       projects: a.read.projects === "all" ? "all" : [...a.read.projects],
+      ...(pinned && pinned.permissions.length > 0 && pinned.spaces.length > 0
+        ? {
+            pinned: {
+              permissions: [...pinned.permissions],
+              spaces: [...pinned.spaces],
+            },
+          }
+        : {}),
     },
     write: { spaces: [...a.write.spaces], projects: [...a.write.projects] },
   };

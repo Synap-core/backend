@@ -82,6 +82,18 @@ export const workspaceHandlers = {
       return ok({ handedToYou: await readHandedToYou(userId, agentUserId) });
     }
     const { discover } = await import("../../../services/discover/discover.js");
+    // The brand card of the project in focus (orient's projectId, else the
+    // session's project, else the agent's project focus): read beside the
+    // briefing, so it adds no wait; absent when there is no project or the
+    // project has no brand of its own.
+    const { readOrientBrand } =
+      await import("../../../services/brand/brand-card.js");
+    const brandRead = readOrientBrand({
+      userId,
+      projectId: args.projectId ?? null,
+      sessionId: ctx.sessionId ?? null,
+      agentUserId: agentUserId ?? null,
+    });
     const { statusOfIncludeInput, statusOfInput } =
       await import("../../../services/status/status-read.js");
     // More than 10 ids, or a part `statusOf` does not know, is refused (a
@@ -112,7 +124,8 @@ export const workspaceHandlers = {
       (view) => aiAvailabilityForAgents(view),
       () => ({ status: "unavailable" as const })
     );
-    return ok({ ...result, aiAvailability });
+    const brand = await brandRead;
+    return ok({ ...result, ...(brand ? { brand } : {}), aiAvailability });
   },
   synap_set_workspace_focus: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, caller } = ctx;

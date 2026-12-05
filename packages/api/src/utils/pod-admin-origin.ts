@@ -1,3 +1,4 @@
+import { REVIEW_SET_MAX_IDS } from "@synap-core/types/proposals";
 import { consoleHostForPod } from "@synap-core/types/tenancy";
 import { configuredPodAdminBase } from "./pod-admin-url.js";
 
@@ -60,6 +61,26 @@ export function accessRequestReviewUrl(id: string): string | null {
   if (!origin) return null;
   try {
     return `${toPodAdminOrigin(origin)}/access/requests/${encodeURIComponent(id)}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ONE link to a set of pending proposals in pod admin (`/review?ids=<a>,<b>`):
+ * the page lists exactly that set and approves what is safe to sweep in one
+ * press. The link only narrows a view: every proposal is still read and
+ * approved through the person's own floors. Null when the pod has no public
+ * URL, the set is empty, or it names more than `REVIEW_SET_MAX_IDS` ids (the
+ * page would leave the rest out, so no link is offered).
+ */
+export function reviewSetUrl(ids: readonly string[]): string | null {
+  const origin = process.env.PUBLIC_URL;
+  const set = [...new Set(ids)];
+  if (!origin || set.length === 0 || set.length > REVIEW_SET_MAX_IDS)
+    return null;
+  try {
+    return `${toPodAdminOrigin(origin)}/review?ids=${set.map(encodeURIComponent).join(",")}`;
   } catch {
     return null;
   }

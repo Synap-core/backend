@@ -36,6 +36,8 @@ import {
 } from "react";
 import type { ConsoleRole } from "../../../lib/route-policy";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
+import { BesideHost } from "../../_lib/beside/beside-host";
+import { BesideSlot } from "../../_lib/beside/beside-panel";
 import { AllToolsProvider } from "./all-tools";
 import { SearchModal } from "./search-modal";
 import { NavDrawer, SideNav } from "./side-nav";
@@ -99,14 +101,18 @@ export function AdminShell({
               onOpenSearch={openSearch}
               onOpenNav={() => setNavOpen(true)}
             />
-            <div className="flex min-h-0 flex-1">
-              <SideNav />
-              <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-                <MemberPreviewBanner />
-                <DeviceLinkRequests placement="banner" />
-                {children}
-              </main>
-            </div>
+            <BesideHost email={operatorEmail} canSwitchOff>
+              <div className="flex min-h-0 flex-1">
+                <SideNav />
+                <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+                  <MemberPreviewBanner />
+                  <DeviceLinkRequests placement="banner" />
+                  {children}
+                </main>
+                {/* An object a page opens, beside it (`app/_lib/beside`). */}
+                <BesideSlot placement="shell" />
+              </div>
+            </BesideHost>
             <NavDrawer
               isOpen={navOpen}
               onClose={closeNav}

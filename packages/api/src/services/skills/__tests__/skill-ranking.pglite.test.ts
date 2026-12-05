@@ -336,6 +336,21 @@ describe("S1 — rarer query words weigh more", () => {
     );
   });
 
+  it("French glue words ('un', 'sur', 'la', 'des') add nothing to the SQL ranking or the candidate set", async () => {
+    const plain = await searchInstructionSkills({
+      userId: RANK_USER,
+      q: "project views",
+      limit: 10,
+    });
+    const glued = await searchInstructionSkills({
+      userId: RANK_USER,
+      q: "Crée-moi un project sur la views des",
+      limit: 10,
+    });
+    expect(glued.total).toBe(plain.total);
+    expect(names(glued.rows)).toEqual(names(plain.rows));
+  });
+
   it("measures rarity over the gated candidate set, not the whole table", async () => {
     const { rows, total } = await searchInstructionSkills({
       userId: GATE_USER,

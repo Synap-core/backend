@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   permCalls: [] as Array<Record<string, unknown>>,
   sets: [] as Array<Record<string, unknown>>,
   existing: null as Record<string, unknown> | null,
+  suffixMatches: [] as Array<{ slug: string }>,
+  lookups: 0,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -34,7 +36,10 @@ vi.mock("@synap/database", async (importOriginal) => {
             body: h.existing.body ?? null,
           },
         ]
-      : [];
+      : // the slug lookup finds nothing; the suffix query after it answers
+        ++h.lookups > 1
+        ? h.suffixMatches
+        : [];
   const db = {
     select: () => selectChain,
     update: () => ({
@@ -100,6 +105,8 @@ beforeEach(() => {
   h.perm = { granted: true };
   h.permCalls.length = 0;
   h.sets.length = 0;
+  h.suffixMatches = [];
+  h.lookups = 0;
   h.existing = {
     id: SKILL_ID,
     slug: "biz/house-style",
@@ -149,6 +156,17 @@ describe("synap_update_skill", () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain("nope");
     expect(h.permCalls).toHaveLength(0);
+  });
+
+  it("a stem that is not a slug names the full slug, and writes nothing", async () => {
+    h.existing = null;
+    h.suffixMatches = [{ slug: "media/real-sfx" }];
+    const r = await call({ slug: "real-sfx", body: "# x" }, AGENT);
+
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("Did you mean 'media/real-sfx'");
+    expect(h.permCalls).toHaveLength(0);
+    expect(h.sets).toHaveLength(0);
   });
 
   it("refuses a call with nothing to change", async () => {

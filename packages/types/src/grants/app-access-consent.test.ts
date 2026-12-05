@@ -750,3 +750,235 @@ describe("reconsentProposal — a re-consent pre-fill is never wider than the ol
     ).toEqual([]);
   });
 });
+
+describe("pinned reads — All spaces keeps a read with no pod-wide form in the app's declared spaces (founder, 4 Dec 2026, option 3)", () => {
+  // A is declared (made from one of the app's templates) and readable; B is
+  // readable but not declared; C is declared but the person may not read it.
+  const DECLARED: AppAccessCeiling = { ...CEILING, pinnedReadSpaces: [A, C] };
+  const R_UNASKED = "entity.zz.read";
+  /**
+   * The oracle, independent of the code under test: under All spaces the
+   * app may read the reads it declared pod-wide (and that are pod-wide
+   * reads) everywhere, any read it asked only in the declared spaces the
+   * person may read (A), and write where the ceiling lets it.
+   */
+  const pinnedOracle: Scope[] = [
+    { permissions: [R_NOTE] },
+    { permissions: [R_NOTE, R_TASK, R_SKILL], workspaceIds: [A] },
+    { permissions: [W_NOTE], workspaceIds: [A] },
+    { permissions: [W_NOTE], projectIds: [P] },
+  ];
+  const oracleTable = permitsTable(pinnedOracle);
+  const oraclePlaces = placement(pinnedOracle);
+
+  function* pinnedUniverse(): Generator<AppAccess> {
+    const pinnedSpaces = [[], [A], [B], [A, B], [C], [A, C]];
+    for (const permissions of subsets([R_NOTE, R_TASK, R_SKILL, W_NOTE]))
+      for (const pinned of subsets([
+        R_NOTE,
+        R_TASK,
+        R_SKILL,
+        R_UNASKED,
+        W_NOTE,
+      ]))
+        for (const spaces of pinnedSpaces)
+          for (const ws of [[], [A], [B]])
+            yield {
+              version: 2,
+              permissions,
+              read: {
+                spaces: "all",
+                projects: [],
+                pinned: { permissions: pinned, spaces },
+              },
+              write: { spaces: ws, projects: [] },
+            };
+  }
+  const universe = [...pinnedUniverse()];
+
+  it("covers the whole pinned universe", () => {
+    expect(universe.length).toBe(16 * 32 * 6 * 3);
+  });
+
+  it("every access it lets through reads a pinned read only in a declared space the person may read, nothing wider (exhaustive)", () => {
+    let valid = 0;
+    let pinnedValid = 0;
+    for (const access of universe) {
+      if (appAccessBeyond(access, DECLARED).length > 0) continue;
+      valid++;
+      if (normalizeAppAccess(access).read.pinned) pinnedValid++;
+      const grants = mint(access);
+      const table = permitsTable(grants);
+      if (!subsetOf(table, oracleTable))
+        throw new Error(
+          `widens: ${JSON.stringify(access)} permits ${[...table].filter((x) => !oracleTable.has(x)).join(", ")}`
+        );
+      if (!placedWithin(placement(grants), oraclePlaces))
+        throw new Error(`places beyond: ${JSON.stringify(access)}`);
+      const doc = permitsTable(documentScopes(access, ALL_PROJECTS));
+      if ([...doc].sort().join() !== [...table].sort().join())
+        throw new Error(`document ≠ grants: ${JSON.stringify(access)}`);
+    }
+    expect(valid).toBeGreaterThan(100);
+    expect(pinnedValid).toBeGreaterThan(50);
+  });
+
+  it("is not vacuous: every pinned access that would widen is refused", () => {
+    let widening = 0;
+    for (const access of universe) {
+      const grants = mint(access);
+      if (
+        subsetOf(permitsTable(grants), oracleTable) &&
+        placedWithin(placement(grants), oraclePlaces)
+      )
+        continue;
+      widening++;
+      expect(appAccessBeyond(access, DECLARED).length).toBeGreaterThan(0);
+    }
+    expect(widening).toBeGreaterThan(1000);
+  });
+
+  it("mints the exact rows: pod-wide reads pod-wide, pinned reads only in their declared space, writes where chosen", () => {
+    const access: AppAccess = {
+      version: 2,
+      permissions: [R_NOTE, W_NOTE],
+      read: {
+        spaces: "all",
+        projects: [],
+        pinned: { permissions: [R_SKILL, R_TASK], spaces: [A] },
+      },
+      write: { spaces: [A], projects: [] },
+    };
+    expect(appAccessBeyond(access, DECLARED)).toEqual([]);
+    expect(mint(access)).toEqual([
+      { permissions: [R_NOTE] },
+      { permissions: [R_SKILL, R_TASK], workspaceIds: [A] },
+      { permissions: [W_NOTE], workspaceIds: [A] },
+    ]);
+    const table = permitsTable(mint(access));
+    expect(table.has(`${R_SKILL}@${A}/-`)).toBe(true);
+    expect(table.has(`${R_SKILL}@${B}/-`)).toBe(false);
+    expect(table.has(`${R_TASK}@${B}/-`)).toBe(false); // never pod-wide
+    expect(table.has(`${R_TASK}@-/${P}`)).toBe(false); // never a project
+    expect(pairsOfAccess(access)).toEqual({
+      pairs: [
+        { permission: R_NOTE, workspaceId: null },
+        { permission: W_NOTE, workspaceId: A },
+        { permission: R_SKILL, workspaceId: A },
+        { permission: R_TASK, workspaceId: A },
+      ],
+      // Pinned pairs never lift back to this access: a short ask adds
+      // through v2.
+      exact: false,
+    });
+  });
+
+  it("names why: a space the app did not declare, one the person may not read, a read it never asked", () => {
+    const at = (spaces: string[], permissions = [R_SKILL]): AppAccess => ({
+      version: 2,
+      permissions: [R_NOTE],
+      read: { spaces: "all", projects: [], pinned: { permissions, spaces } },
+      write: { spaces: [], projects: [] },
+    });
+    expect(appAccessBeyond(at([A]), DECLARED)).toEqual([]);
+    expect(appAccessBeyond(at([B]), DECLARED)).toEqual([
+      {
+        reason: "not-declared-space",
+        permission: null,
+        where: { kind: "space", id: B },
+        tier: "read",
+      },
+    ]);
+    expect(appAccessBeyond(at([C]), DECLARED).map((b) => b.reason)).toEqual([
+      "not-declared-space",
+    ]);
+    expect(
+      appAccessBeyond(at([A], [R_UNASKED]), DECLARED).map((b) => b.reason)
+    ).toEqual(["not-asked"]);
+    // A ceiling with no declared space pins nothing (fail closed).
+    expect(appAccessBeyond(at([A]), CEILING).map((b) => b.reason)).toEqual([
+      "not-declared-space",
+    ]);
+  });
+
+  it("holds only under All spaces, never for a write, never twice; a stored one parses back whole or not at all", () => {
+    const picked = normalizeAppAccess({
+      version: 2,
+      permissions: [R_NOTE],
+      read: {
+        spaces: [A],
+        projects: [],
+        pinned: { permissions: [R_SKILL], spaces: [B] },
+      },
+      write: { spaces: [], projects: [] },
+    });
+    expect(picked.read.pinned).toBeUndefined();
+    expect(grantScopesForAccess(picked)).toEqual([
+      { permissions: [R_NOTE], workspaceIds: [A] },
+    ]);
+    const all = normalizeAppAccess({
+      version: 2,
+      permissions: [R_NOTE],
+      read: {
+        spaces: "all",
+        projects: [],
+        pinned: { permissions: [R_NOTE, W_NOTE, R_SKILL], spaces: [A, A] },
+      },
+      write: { spaces: [], projects: [] },
+    });
+    expect(all.read.pinned).toEqual({ permissions: [R_SKILL], spaces: [A] });
+    expect(parseAppAccess(JSON.parse(JSON.stringify(all)))).toEqual(all);
+    expect(
+      parseAppAccess({
+        ...all,
+        read: {
+          ...all.read,
+          pinned: { permissions: [R_SKILL], spaces: "all" },
+        },
+      })
+    ).toBeNull();
+    expect(
+      parseAppAccess({ ...all, read: { ...all.read, pinned: [R_SKILL] } })
+    ).toBeNull();
+    // An access with no pinned read reads exactly as before (no key).
+    expect(
+      "pinned" in
+        normalizeAppAccess({
+          version: 2,
+          permissions: [R_NOTE],
+          read: { spaces: "all", projects: [] },
+          write: { spaces: [], projects: [] },
+        }).read
+    ).toBe(false);
+    expect(
+      appAccessGivesAnything({
+        version: 2,
+        permissions: [],
+        read: {
+          spaces: "all",
+          projects: [],
+          pinned: { permissions: [R_SKILL], spaces: [A] },
+        },
+        write: { spaces: [], projects: [] },
+      })
+    ).toBe(true);
+  });
+
+  it("a re-consent pre-fill keeps a pinned read only within the ceiling", () => {
+    const access: AppAccess = {
+      version: 2,
+      permissions: [R_NOTE],
+      read: {
+        spaces: "all",
+        projects: [],
+        pinned: { permissions: [R_SKILL, R_UNASKED], spaces: [A, B] },
+      },
+      write: { spaces: [], projects: [] },
+    };
+    expect(clampAppAccess(access, DECLARED).read.pinned).toEqual({
+      permissions: [R_SKILL],
+      spaces: [A],
+    });
+    expect(clampAppAccess(access, CEILING).read.pinned).toBeUndefined();
+  });
+});

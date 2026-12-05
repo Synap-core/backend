@@ -159,6 +159,10 @@ import {
 } from "./morning-brief-worker.js";
 import { handlePodHealth, POD_HEALTH_QUEUE } from "./pod-health-worker.js";
 import {
+  handleHealthMetrics,
+  HEALTH_METRICS_QUEUE,
+} from "./health-metrics-worker.js";
+import {
   handlePresenceChallengeSweep,
   PRESENCE_CHALLENGE_SWEEP_QUEUE,
 } from "./presence-challenge-sweep.js";
@@ -438,6 +442,8 @@ const ALL_QUEUES = [
   MORNING_BRIEF_QUEUE,
   // The pod health check (every 2 min; handler slot, IoC).
   POD_HEALTH_QUEUE,
+  // The pod health metrics tick (every 15 min; handler slot, IoC).
+  HEALTH_METRICS_QUEUE,
   // Proof of presence: the hourly sweep of expired challenges.
   PRESENCE_CHALLENGE_SWEEP_QUEUE,
   SYNC_PUSH_QUEUE,
@@ -1073,6 +1079,10 @@ export async function registerAllWorkers(): Promise<void> {
   // The pod health check (every 2 min; handler slot filled by the api layer).
   await boss.work(POD_HEALTH_QUEUE, async () => handlePodHealth());
   logger.info("Registered worker: pod-health-check");
+
+  // The pod health metrics tick (every 15 min; handler slot filled by api).
+  await boss.work(HEALTH_METRICS_QUEUE, async () => handleHealthMetrics());
+  logger.info("Registered worker: health-metrics-tick");
 
   // Proof of presence: delete the challenges past their retention (hourly).
   await boss.work(PRESENCE_CHALLENGE_SWEEP_QUEUE, async () =>

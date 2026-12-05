@@ -26,6 +26,8 @@ export const en = {
     "The pod is stalling for lack of memory since {time}",
   "state.disk.warning": "{disk} is filling up since {time}",
   "state.disk.critical": "{disk} is nearly full since {time}",
+  "state.disk.daysLeft":
+    "{disk} will be full in about {days, plural, one {# day} other {# days}}",
   "state.postgresConnections.warning":
     "Database connections are running out since {time}",
   "state.postgresConnections.critical":
@@ -74,6 +76,8 @@ export const en = {
   "detail.memory": "{available} available of {total}",
   "detail.swap": "{total} in all",
   "detail.disk": "{free} free of {total}",
+  "detail.disk.daysLeft":
+    "{free} free of {total}, full in about {days, plural, one {# day} other {# days}} at its recent rate",
   "detail.postgres": "{used} of {max} connections",
   "detail.memoryPressure": "Time the pod waited on memory, last minute",
   "detail.cpuPressure": "Time work waited for the processor, last minute",
@@ -148,7 +152,7 @@ export const en = {
   "thresholds.warn": "Warn at",
   "thresholds.critical": "Critical at",
   "thresholds.diskNote":
-    "A disk with under 5 GB free is critical, whatever its percentage.",
+    "A disk with under 5 GB free is critical, whatever its percentage. It also warns under 10 GB free, and when its last two weeks’ growth would fill it within 30 days (critical within 7).",
   "thresholds.save": "Save thresholds",
   "thresholds.saved": "Thresholds saved",
   "thresholds.failed": "The thresholds weren’t saved. Try again.",
@@ -186,6 +190,8 @@ export const fr: Catalog<typeof en> = {
     "Le pod est ralenti faute de mémoire depuis {time}",
   "state.disk.warning": "{disk} se remplit depuis {time}",
   "state.disk.critical": "{disk} est presque plein depuis {time}",
+  "state.disk.daysLeft":
+    "{disk} sera plein dans environ {days, plural, one {# jour} other {# jours}}",
   "state.postgresConnections.warning":
     "Les connexions à la base de données s’épuisent depuis {time}",
   "state.postgresConnections.critical":
@@ -237,6 +243,8 @@ export const fr: Catalog<typeof en> = {
   "detail.memory": "{available} disponibles sur {total}",
   "detail.swap": "{total} au total",
   "detail.disk": "{free} libres sur {total}",
+  "detail.disk.daysLeft":
+    "{free} libres sur {total}, plein dans environ {days, plural, one {# jour} other {# jours}} au rythme récent",
   "detail.postgres": "{used} connexions sur {max}",
   "detail.memoryPressure":
     "Temps d’attente du pod sur la mémoire, dernière minute",
@@ -314,7 +322,7 @@ export const fr: Catalog<typeof en> = {
   "thresholds.warn": "Alerte à",
   "thresholds.critical": "Critique à",
   "thresholds.diskNote":
-    "Un disque avec moins de 5 Go libres est critique, quel que soit son pourcentage.",
+    "Un disque avec moins de 5 Go libres est critique, quel que soit son pourcentage. Il alerte aussi sous 10 Go libres, et quand sa croissance des deux dernières semaines le remplirait en moins de 30 jours (critique sous 7).",
   "thresholds.save": "Enregistrer les seuils",
   "thresholds.saved": "Seuils enregistrés",
   "thresholds.failed": "Les seuils n’ont pas été enregistrés. Réessayez.",

@@ -124,6 +124,10 @@
             "description": "Rows also carry their role facets.",
             "type": "boolean"
           },
+          "window": {
+            "description": "Everything DATED in [from, to) across EVERY kind: {from, to: ISO-8601, at most 93 days apart; statusCategory?: (open|active|paused|done|lost)[]}. Needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role.",
+            "type": "object"
+          },
           "limit": {
             "description": "Page size, 1–999.",
             "type": "number",
@@ -346,7 +350,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Understand what's happening / what's wrong — the pod's health door (the third door, alongside ask + capture). The MODE is derived from what you pass (never a tool name you choose): NO ARGS → whole-pod health (stuck runs, failed flows, review backlog + age, duplicate-proposal clusters, capability posture, agents hitting the daily cap) with a plain-language summary; `type` → a class as a surface (type:\"proposal\" = the review queue: pending count, oldest, duplicate clusters; type:\"session\" = stuck sessions; type:\"agent\" = agent roster + quality; type:\"capability\" = which installed verbs are turned on and which are not (a verb that is not turned on refuses to run); type:\"run\" = per-flow failure counts; type:\"workspace\" = the workspace landscape: per-workspace entity counts + which kinds live in each, PAIRWISE profile-slug overlap between workspaces, and flags for empty / duplicate-named / no-authored-identity workspaces — the \"do I have too many workspaces?\" read; type:\"usage\" = API calls per key / client / conversation / limiter class / outcome over a window (`since`, `groupBy`, `apiKeyId`, `client`; pod owner or admin only)); `id` → auto-detects what the id is (proposal / session / capability / automation-run / playbook-run / agent / entity / view / document / workspace) and explains its state + WHY; `agentId` → an agent's behavioural scorecard over its last 7 days (`window`): approve/reject/revise counts and rates, top rejection reasons, a duplicate rate read from a sample (`duplicateSample`), daily-cap posture. Backward-compatible: `runId`+`flowType` → that run's activity timeline (a capture's decision + trace events, each with a machine-readable reason + fixHint); `flowType`/`flowId` → the run feed. USER-scoped automatically. A scoped key may diagnose a space its grant names (pass `id`) and the modes it reads; a refused mode says what is allowed.",
+      "description": "Understand what's happening / what's wrong — the pod's health door (the third door, alongside ask + capture). The MODE is derived from what you pass (never a tool name you choose): NO ARGS → whole-pod health (stuck runs, failed flows, review backlog + age, duplicate-proposal clusters, capability posture, agents hitting the daily cap) with a plain-language summary; `type` → a class as a surface (type:\"proposal\" = the review queue: pending count, oldest, duplicate clusters; type:\"session\" = stuck sessions; type:\"agent\" = agent roster + quality; type:\"capability\" = which installed verbs are turned on and which are not (a verb that is not turned on refuses to run); type:\"run\" = per-flow failure counts; type:\"workspace\" = the workspace landscape: per-workspace entity counts + which kinds live in each, PAIRWISE profile-slug overlap between workspaces, and flags for empty / duplicate-named / no-authored-identity workspaces — the \"do I have too many workspaces?\" read; type:\"usage\" = API calls per key / client / conversation / limiter class / outcome over a window (`since`, `groupBy`, `apiKeyId`, `client`; pod owner or admin only); type:\"work\" / \"reactions\" = pod health marks with 14-day trends (owner or admin)); `id` → auto-detects what the id is (proposal / session / capability / automation-run / playbook-run / agent / entity / view / document / workspace) and explains its state + WHY; `agentId` → an agent's behavioural scorecard over its last 7 days (`window`): approve/reject/revise counts and rates, top rejection reasons, a duplicate rate read from a sample (`duplicateSample`), daily-cap posture. Backward-compatible: `runId`+`flowType` → that run's activity timeline (a capture's decision + trace events, each with a machine-readable reason + fixHint); `flowType`/`flowId` → the run feed. USER-scoped automatically. A scoped key may diagnose a space its grant names (pass `id`) and the modes it reads; a refused mode says what is allowed.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -361,7 +365,9 @@
               "entity",
               "run",
               "workspace",
-              "usage"
+              "usage",
+              "work",
+              "reactions"
             ]
           },
           "since": {
@@ -5439,7 +5445,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "THE write door for everything worth remembering, in whatever shape you have it: never classify first, send as much structure as you have.\n• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n• + `workspaces[]` / `kinds[]` / `lifecycles[]` / `playbooks[]` / `views[]` / `cells[]` / `renderers[]` → a whole DOMAIN in the same plan, approved once.\n• + `projects[]` / `tracks[]` / `sessions[]` / `documents[]` / `links[]` → a CONNECTED PLAN: build a project, its sessions (parent = `parentRef`, dependencies = `blockedByRefs`, or edges in `links[]`), a spec document and the entities they are about — ONE proposal, refs across all of it, applied ALL-OR-NONE on approval. Reference plan items by REF; ids exist only after approval (the receipt lists each step with `id: null`; once applied, `synap_list_proposals` shows `materializedIds` ref → id). To change the plan, revise it (full updated operations, re-validated by the pod) — never file a second proposal that points at pending items.\nCOUNT BEFORE YOU FILE: if you are about to make a SECOND `synap_create_*` call for objects that reference each other (a kind and the playbook using it, a project and its sessions, a skill and the automation calling it), they belong in ONE call here. N proposals for connected objects exhaust your pending cap; re-sending a capped write elsewhere lands the playbook twice. Give each `sessions[]` step its `expectedOutputs`: the definition of done, so the person sees what is owed.\nCall it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. `global:true` stores a pod-wide runbook (text only).\nDEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n\nEXAMPLES: synap_load_skill(\"system/synap/multi-entity-capture\").\nALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: \"proposed\"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. \"Queued that for your review: [Review proposal](<reviewUrl>)\" — never report a proposed write as simply done, and never withhold the link.\n`status: \"partial\"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\nA REJECTION is a CORRECT outcome — do not retry it: `status: \"rejected\"` with reason \"already-known\" (a lone entity carrying nothing but identity signals that already resolve to an existing one — its id is returned; re-send with content / extra properties / relations to ENRICH it instead), \"no-durable-content\" (nothing storable was sent). When the AI structurer is DOWN the text lane no longer rejects — it saves your text as a plain unstructured note and returns `degraded: true` with a `degradedNotice`: the note LANDED, but it is NOT the person/task/decision it describes, so relay that notice to the user instead of reporting a normal capture.",
+      "description": "THE write door for everything worth remembering, in whatever shape you have it: never classify first, send as much structure as you have.\n• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill(\"system/synap/from-intent\").\nCall it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. `global:true` stores a pod-wide runbook (text only).\nDEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n\nEXAMPLES: synap_load_skill(\"system/synap/multi-entity-capture\").\nALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: \"proposed\"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. \"Queued that for your review: [Review proposal](<reviewUrl>)\" — never report a proposed write as simply done, and never withhold the link.\n`status: \"partial\"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\nA REJECTION is a CORRECT outcome — do not retry it: `status: \"rejected\"` with reason \"already-known\" (a lone entity carrying nothing but identity signals that already resolve to an existing one — its id is returned; re-send with content / extra properties / relations to ENRICH it instead), \"no-durable-content\" (nothing storable was sent). When the AI structurer is DOWN the text lane no longer rejects — it saves your text as a plain unstructured note and returns `degraded: true` with a `degradedNotice`: the note LANDED, but it is NOT the person/task/decision it describes, so relay that notice to the user instead of reporting a normal capture.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -10234,7 +10240,29 @@
       "group": "entry"
     },
     "synap_start_session": {
-      "group": "entry"
+      "group": "entry",
+      "inputGroups": {
+        "launch": "sessions",
+        "forceCreate": "sessions",
+        "trackStage": "sessions",
+        "subjectRef": "sessions",
+        "correlationId": "sessions",
+        "channelId": "sessions",
+        "agentIds": "sessions",
+        "playbookName": "sessions",
+        "handToAgentId": "sessions",
+        "runner": "sessions",
+        "stageRunners": "sessions",
+        "startAnother": "sessions",
+        "reasoning": "sessions",
+        "criteria": "sessions",
+        "targets": "sessions",
+        "blockedByEntityIds": "sessions",
+        "blockedByTrackIds": "sessions",
+        "suspendedIntent": "sessions",
+        "forOutput": "sessions",
+        "expectedOutputs": "sessions"
+      }
     },
     "synap_run_playbook": {
       "group": "build",
@@ -10242,7 +10270,26 @@
       "reason": "A launch is a start with launch: true (review B2 F5); the old name stays frozen on the connector as pod__run_playbook, with its argument names."
     },
     "synap_update_session": {
-      "group": "entry"
+      "group": "entry",
+      "inputGroups": {
+        "criteria": "sessions",
+        "expectedStage": "sessions",
+        "stageRunner": "sessions",
+        "moveToWorkspaceId": "sessions",
+        "trackStage": "sessions",
+        "expectedOutputs": "sessions",
+        "addOutput": "sessions",
+        "addAgentId": "sessions",
+        "followPlaybookId": "sessions",
+        "params": "sessions",
+        "followStageKey": "sessions",
+        "targets": "sessions",
+        "addBlockedByEntityIds": "sessions",
+        "removeBlockedByEntityIds": "sessions",
+        "addBlockedByTrackIds": "sessions",
+        "removeBlockedByTrackIds": "sessions",
+        "alsoServesTrackIds": "sessions"
+      }
     },
     "synap_evaluate_session": {
       "group": "sessions"
@@ -10352,7 +10399,27 @@
       "group": "data"
     },
     "synap_capture": {
-      "group": "entry"
+      "group": "entry",
+      "inputGroups": {
+        "table": "data",
+        "projects": "tracks",
+        "sessions": "tracks",
+        "documents": "tracks",
+        "tracks": "tracks",
+        "links": "tracks",
+        "edits": "tracks",
+        "skills": "build",
+        "automations": "build",
+        "rules": "build",
+        "workspaces": "build",
+        "kinds": "build",
+        "lifecycles": "build",
+        "playbooks": "build",
+        "views": "build",
+        "cells": "build",
+        "renderers": "build",
+        "updates": "tracks"
+      }
     },
     "synap_create_workspace": {
       "group": "spaces"
@@ -10598,7 +10665,7 @@
       "diagnostics": ["read"],
       "governance": ["governance"],
       "governance-rules": ["governance"],
-      "from-intent": ["schema", "spaces"],
+      "from-intent": ["schema", "spaces", "tracks", "build"],
       "workspace-design": ["schema", "spaces"],
       "workspace-edges": ["spaces"],
       "lenses": ["spaces"],

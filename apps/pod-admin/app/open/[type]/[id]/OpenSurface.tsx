@@ -13,6 +13,8 @@
  */
 
 import { ConsoleRoleProvider } from "../../../(admin)/components/side-nav-role";
+import { BesideHost } from "../../../_lib/beside/beside-host";
+import { BesideSlot } from "../../../_lib/beside/beside-panel";
 import { ReceiverIdentityProvider } from "../../../_lib/receiver-shell";
 import {
   SURFACE_ANCHOR_HOST_TYPES,
@@ -80,7 +82,18 @@ export function OpenSurface({
       canGoHome={canGoHome}
     >
       <ConsoleRoleProvider role={props.viewerIsPodAdmin ? "admin" : "member"}>
-        <OpenSurfaceBody {...props} />
+        {/* A frame on this page opens an object beside it, as in the
+            console (`app/_lib/beside`). */}
+        {/* Turning it off is offered only to a reader with the console:
+            its side nav turns it back on (the same choice, per person). */}
+        <BesideHost email={identity} canSwitchOff={canGoHome === true}>
+          <div className="flex">
+            <div className="min-w-0 flex-1">
+              <OpenSurfaceBody {...props} />
+            </div>
+            <BesideSlot placement="page" />
+          </div>
+        </BesideHost>
       </ConsoleRoleProvider>
     </ReceiverIdentityProvider>
   );

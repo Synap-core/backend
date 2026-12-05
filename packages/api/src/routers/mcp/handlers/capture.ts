@@ -105,20 +105,27 @@ const PENDING_MATCH_LIMIT = 5;
 /**
  * The caller's own pending proposals whose text looks like the graph's new
  * entities: one scan per titled new entity (the first
- * {@link PENDING_MATCH_TITLES}), each proposal kept once at its best score.
+ * {@link PENDING_MATCH_TITLES}), each proposal kept once at its best score,
+ * and only a pending create of the same kind as the scanned entity.
  */
 export async function findCapturePendingMatches(
   scan: (query: string) => Promise<PendingTextMatch[]>,
   graphEntities: Array<Record<string, unknown>>
 ): Promise<PendingTextMatch[]> {
-  const titles = graphEntities
+  const scanned = graphEntities
     .filter((e) => !e.existingEntityId)
-    .map((e) => (typeof e.title === "string" ? e.title.trim() : ""))
-    .filter((t) => t.length > 0)
+    .map((e) => ({
+      title: typeof e.title === "string" ? e.title.trim() : "",
+      profileSlug: typeof e.profileSlug === "string" ? e.profileSlug : null,
+    }))
+    .filter((e) => e.title.length > 0)
     .slice(0, PENDING_MATCH_TITLES);
   const best = new Map<string, PendingTextMatch>();
-  for (const title of titles) {
+  for (const { title, profileSlug } of scanned) {
     for (const match of await scan(title)) {
+      // A twin is a pending create of the same kind: a summary-only row (a
+      // deploy approval) or another kind's create sharing one word is noise.
+      if (match.profileSlug !== profileSlug) continue;
       const seen = best.get(match.proposalId);
       if (!seen || match.score > seen.score) best.set(match.proposalId, match);
     }

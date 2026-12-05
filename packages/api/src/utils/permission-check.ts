@@ -1206,6 +1206,13 @@ export interface PermissionCheckBaseOpts {
    */
   heldAsDraft?: boolean;
   /**
+   * With `heldAsDraft`: `runPlaybook` holds the whole run (not a one-shot
+   * `generate` run, which makes its model call at once), so the agent's
+   * "writes need approval" switch yields to the draft too. Set ONLY by
+   * `playbooks.run`.
+   */
+  heldBeforeAnyEffect?: boolean;
+  /**
    * The ONE object this write acts on and its version (0420), for a rule that
    * names it: `playbooks.run` passes the playbook and `playbooks.version`.
    * Only a rule naming this subject at this version matches it, and then the
@@ -1221,12 +1228,15 @@ export interface PermissionCheckBaseOpts {
    */
   possibleDuplicate?: boolean;
   /**
-   * The session update's door PROVED the session is the acting agent's OWN
-   * (plan d679e92c C6, founder 2026-10-31): an agent session the agent is on
-   * and no person ever wrote on (`isAgentsOwnSession`, update-session.ts).
-   * Its criteria change then applies directly — with a revertible line in the
-   * room — instead of being floored to a `CRITERIA_CHANGE` proposal. Set ONLY
-   * by `updateFocusSession`; every other floor and rule still decides.
+   * The session update's door PROVED this criteria change is the acting
+   * agent's OWN to make (`isOwnSessionCriteriaChange`, update-session.ts): an
+   * undoable change on a session the agent started that adds no capability
+   * check and edits or drops no criterion its playbook gave or a person may
+   * own. It then applies directly — with a revertible line in the room —
+   * instead of being floored to a `CRITERIA_CHANGE` proposal. Set ONLY by the
+   * two session update doors (`updateFocusSession`, Hub
+   * `PATCH /focus-sessions/:id`), from that one predicate; every other floor
+   * and rule still decides.
    */
   ownSessionCriteria?: boolean;
   /**
@@ -1587,6 +1597,7 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     // B6: only an attributed agent's run is held as the person's draft
     // (`runPlaybook` holds on `agentUserId`); an unattributed write never is.
     heldAsDraft: undefined,
+    heldBeforeAnyEffect: undefined,
     // The pod's floor switches yield 2.08 / 2.09 for an ATTRIBUTED agent
     // only: an unattributed write keeps both floors.
     floorsYield: undefined,
@@ -2248,6 +2259,7 @@ async function evaluatePermission(
         // forcePropose above wins at 2.1); the proof only reaches the store.
         ownWorkOrganise: opts.ownWorkOrganise,
         heldAsDraft: opts.heldAsDraft,
+        heldBeforeAnyEffect: opts.heldBeforeAnyEffect,
         ...(opts.ruleSubject ? { ruleSubject: opts.ruleSubject } : {}),
         podAdminSchemaChange,
         agentHtmlPage,

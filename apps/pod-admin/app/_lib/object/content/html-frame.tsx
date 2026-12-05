@@ -64,6 +64,7 @@ import {
 } from "./use-frame-context";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import type { PreparedContent } from "./markdown-model";
+import { useFillHeight } from "./fill-height";
 
 /**
  * A page that is not run, said as a state: a mark, one short line, the host's
@@ -179,6 +180,7 @@ export function HtmlFrame({
   title,
   refusedAction,
   fullSize,
+  fill = false,
   bridge = true,
   anchor,
   surface,
@@ -204,6 +206,12 @@ export function HtmlFrame({
   /** The box the section's Full size button shows full screen. */
   fullSize?: FullSize;
   /**
+   * The page IS the page's body (its own `/open` page, full size by default):
+   * the box takes the window's height left under it and the frame fills it,
+   * as in the Full size state, with no ring around it.
+   */
+  fill?: boolean;
+  /**
    * Answer the page's pod reads (default). `false` runs the page with NO
    * bridge: a preview of something nobody has approved yet (a proposal)
    * draws, but reads nothing of the viewer's pod.
@@ -212,6 +220,17 @@ export function HtmlFrame({
 }) {
   const client = trpc.useUtils().client;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  // The box: measured when it fills, and the element Full size shows full
+  // screen when the section offers it.
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const fullSizeBox = fullSize?.boxRef;
+  const setBox = useCallback(
+    (el: HTMLDivElement | null) => {
+      boxRef.current = el;
+      if (fullSizeBox) fullSizeBox.current = el;
+    },
+    [fullSizeBox]
+  );
   const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
@@ -254,6 +273,12 @@ export function HtmlFrame({
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
   const waiting = context.state === "loading";
+  // Measured once the box is drawn (not while the context loads, the page
+  // left or it is refused: then there is no box), so its first measure sees it.
+  const fillHeight = useFillHeight(
+    boxRef,
+    fill && !fullSize?.isFull && !waiting && !left && !refusal
+  );
   // A new srcdoc replaces the document in this same iframe: forget the old
   // document's reply port (it dies with it) in the commit that sets the new
   // one, before the new document can say hello, so no answer is posted down
@@ -351,18 +376,22 @@ export function HtmlFrame({
   // The frame sits in a box the section's Full size button shows full
   // screen. The box, not the frame, goes full screen: the frame is neither
   // moved nor remounted, so the page keeps its state and its bridge, and the
-  // frame's own `allow=""` stays as it is.
+  // frame's own `allow=""` stays as it is. A filling page wears the same
+  // full-size box, at the height left under it in the window.
+  const filled = Boolean(fullSize?.isFull) || fill;
   return (
     <div
-      ref={fullSize?.boxRef}
-      className={fullSize?.isFull ? "h-full w-full bg-white" : undefined}
+      ref={setBox}
+      data-frame-fill={fill ? "" : undefined}
+      style={fillHeight === undefined ? undefined : { height: fillHeight }}
+      className={filled ? "h-full w-full bg-white" : undefined}
     >
       <SandboxedFrame
         key={run}
         frameRef={frameRef}
         title={title}
         srcDoc={srcDoc}
-        fill={fullSize?.isFull}
+        fill={filled}
         reads={reads}
         onLoad={() => {
           // The srcdoc's own load is the first; any later one is the frame
@@ -422,21 +451,33 @@ export function HtmlPageBody({
   sourceBody,
   onShowSource,
   fullSize,
+  fill,
   bridge,
   anchor,
   surface,
-}: {
-  view: HtmlPageView;
+}: (
+  | {
+      view: "source";
+      source: PreparedContent;
+      /** How the console draws escaped source (`ContentBody`). */
+      sourceBody: (prepared: PreparedContent) => ReactNode;
+    }
+  | {
+      /** The page: it needs no source (its "View source" asks the host). */
+      view: "page";
+      source?: PreparedContent;
+      sourceBody?: (prepared: PreparedContent) => ReactNode;
+    }
+) & {
   html: string;
   bytes: number;
   tooLarge: boolean;
   workspaceId: string | null;
-  source: PreparedContent;
   title: string;
-  /** How the console draws escaped source (`ContentBody`). */
-  sourceBody: (prepared: PreparedContent) => ReactNode;
   onShowSource?: () => void;
   fullSize?: FullSize;
+  /** `HtmlFrame`'s `fill`: the page is its own page's body, full size. */
+  fill?: boolean;
   /** `HtmlFrame`'s `bridge`: `false` for a page nobody has approved yet. */
   bridge?: boolean;
   /** `HtmlFrame`'s `anchor`: what the page is about. */
@@ -470,6 +511,7 @@ export function HtmlPageBody({
       title={title}
       refusedAction={viewSource}
       fullSize={fullSize}
+      fill={fill}
       bridge={bridge}
       anchor={anchor}
       surface={surface}

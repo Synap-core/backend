@@ -37,6 +37,9 @@ const NULLABLE =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const TIME_WINDOW =
+  "window added to synap_get_entities for the cross-kind time window (decision 34706bfd, backend#1577), after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -97,9 +100,12 @@ const ACCEPTED: Record<string, string> = {
   "synap_run_capability.properties.parameters.additionalProperties":
     VACUOUS_OPEN,
   "synap_run_capability.properties.parameters.propertyNames": VACUOUS_KEYS,
+  "synap_diagnose.properties.type.enum":
+    "pod health W1 (plan 8e355eba): diagnose types work and reactions",
   "synap_revise_proposal.properties.patch.description": TEXT_EDITS,
   "synap_revise_proposal.properties.patch.properties.textEdits": TEXT_EDITS,
   "synap_revise_proposal.properties.patch.required": TEXT_EDITS,
+  "synap_get_entities.properties.window": TIME_WINDOW,
   ...Object.fromEntries(
     ["synap_create_rule", "synap_update_rule"].flatMap((tool) => {
       const s = `${tool}.properties.sentence.properties`;

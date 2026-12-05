@@ -51,6 +51,11 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     prReaders: [] as { lens?: unknown }[],
+    /** Every PR-state read asked, with when it started and settled. */
+    prReads: [] as { by: string; start: number; end: number }[],
+    /** Every statement drizzle sends to the PGlite client. */
+    seen: [] as string[],
+    tick: 0,
     failEdges: false,
     failThings: false,
     async init(): Promise<unknown> {
@@ -61,6 +66,15 @@ const h = vi.hoisted(() => {
         // through the access layer's relational `findMany`.
         const schema = await import("@synap/database/schema");
         const client = new PGlite();
+        const query = client.query.bind(client);
+        (client as unknown as { query: unknown }).query = (
+          sql: string,
+          params?: unknown[],
+          opts?: unknown
+        ) => {
+          state.seen.push(sql);
+          return query(sql, params, opts as never);
+        };
         state.client = client as unknown as typeof state.client;
         state.db = drizzle(client, { schema });
       }
@@ -101,7 +115,25 @@ vi.mock("../dev-loop/pr-state.js", async (importOriginal) => {
       ...args: Parameters<typeof actual.readPullRequestStates>
     ) => {
       h.prReaders.push(args[1] as { lens?: unknown });
-      return actual.readPullRequestStates(...args);
+      // Who asks, from the synchronous call chain: the PR nodes
+      // (`readGraphPullRequests`) or the next move (`attachPathSections`).
+      const stack = new Error().stack ?? "";
+      // The open-PR and holder reads (`readOpenWorkUnits`) are told apart
+      // first: an async stack trace may also name their awaiting callers.
+      const by = /readOpenWorkUnits/.test(stack)
+        ? "open-units"
+        : /readGraphPullRequests/.test(stack)
+          ? "nodes"
+          : /withPullRequestStatesFor[\s\S]*attachPathSections/.test(stack)
+            ? "move"
+            : "other";
+      const read = { by, start: h.tick++, end: -1 };
+      h.prReads.push(read);
+      try {
+        return await actual.readPullRequestStates(...args);
+      } finally {
+        read.end = h.tick++;
+      }
     },
   };
 });
@@ -651,6 +683,31 @@ describe("buildWorkGraph — PR facts under a workspace-bound key", () => {
     h.prReaders.length = 0;
     await graph(WAVE);
     expect(h.prReaders.every((r) => r.lens === undefined)).toBe(true);
+  });
+});
+
+describe("buildWorkGraph — its reads run together (finding cf5143ee)", () => {
+  it("the next move's PR read runs WHILE the PR nodes' read does, and joins it", async () => {
+    h.prReads.length = 0;
+    h.seen.length = 0;
+    const g = await graph(WAVE);
+    // Non-vacuity: the wave records a PR, so both sections ask for it, and
+    // the call chain names each asker.
+    expect(g.pullRequests).toHaveLength(1);
+    const nodes = h.prReads.filter((r) => r.by === "nodes");
+    const move = h.prReads.filter((r) => r.by === "move");
+    expect(nodes).toHaveLength(1);
+    expect(move).toHaveLength(1);
+    // They run together: each started before the other settled. Awaited in
+    // turn (before cf5143ee), the next move's read settled first.
+    expect(move[0]!.start).toBeLessThan(nodes[0]!.end);
+    expect(nodes[0]!.start).toBeLessThan(move[0]!.end);
+    // And they share ONE query of the PR facts: fewer queries than asks.
+    const factQueries = h.seen.filter(
+      (q) => /from "events"/.test(q) && /\|\| '#' \|\|/.test(q)
+    );
+    expect(factQueries.length).toBeGreaterThan(0);
+    expect(factQueries.length).toBeLessThan(h.prReads.length);
   });
 });
 

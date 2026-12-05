@@ -51,6 +51,8 @@ import {
   MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRight,
+  PanelRightDashed,
   Plug,
   RefreshCw,
   ScrollText,
@@ -80,6 +82,8 @@ import {
 } from "../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { useAllTools } from "./all-tools";
+import { useBeside } from "../../_lib/beside/beside-host";
+import { CATALOGS as BESIDE_CATALOGS } from "../../_lib/beside/copy";
 import { useMemberPreview } from "./member-preview";
 import { en, fr } from "./copy";
 import {
@@ -208,6 +212,10 @@ export function SideNav() {
   const t = useT(CATALOGS);
   const [allTools, setAllTools] = useAllTools();
   const preview = useMemberPreview();
+  // The beside panel's switch: the one place it always comes back on
+  // (`app/_lib/beside`), for every viewer.
+  const beside = useBeside();
+  const tb = useT(BESIDE_CATALOGS);
   const badges = useConsoleBadges();
   const pathname = usePathname() ?? "";
   const active = activeNavId(pathname);
@@ -262,6 +270,18 @@ export function SideNav() {
             hint={t("nav.allTools.hint")}
             on={allTools}
             onToggle={() => setAllTools(!allTools)}
+            rail={rail}
+          />
+        )}
+        {beside && (
+          <NavToggle
+            // The shape says the state too, not the fill alone: a drawn
+            // panel when on, a dashed one when off.
+            Icon={beside.on ? PanelRight : PanelRightDashed}
+            label={tb("nav.switch")}
+            hint={tb("nav.switch.hint")}
+            on={beside.on}
+            onToggle={() => beside.setOn(!beside.on)}
             rail={rail}
           />
         )}

@@ -823,6 +823,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "slug",
     addedBy: "0471_personalities.sql",
   },
+  // Pod health (0476): the 15-min health tick writes every due metric's
+  // reading here and diagnose `work` / `reactions` read it; a missing table
+  // fails both.
+  {
+    table: "health_snapshots",
+    column: "metric_key",
+    addedBy: "0476_health_snapshots.sql",
+  },
+  {
+    table: "health_snapshots",
+    column: "mark",
+    addedBy: "0476_health_snapshots.sql",
+  },
+  {
+    table: "health_snapshots",
+    column: "detail",
+    addedBy: "0476_health_snapshots.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {
@@ -2269,6 +2287,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "profile_properties",
     column: "is_lifecycle",
     addedBy: "0319_lifecycle_columns.sql",
+  },
+  // The temporal role (0477). Absence 500s every effective-property read
+  // (the link is selected whole) and the window read.
+  {
+    table: "profile_properties",
+    column: "temporal_role",
+    addedBy: "0477_temporal_role.sql",
   },
   // The transition outbox (0324, D8). Absence means every status move fails:
   // `applyStatusMove` inserts its owed event here inside the CAS transaction.
