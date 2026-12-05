@@ -5302,12 +5302,13 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
 };
 
 /**
- * document.generate: render a DRAFT estimate's pinned template into the
- * estimate's body document (estimate slice one, decision e480340b). A WRITE:
- * absent from READ_ONLY_BUILTIN_VERBS, and the body is written through THE
- * document patch door (`applyDocumentPatch`, `checkPermissionOrPropose`), so
- * an agent's run is a proposal. Reads, refusals and the data a template is
- * written against: `services/document-generate/generate-estimate-document.ts`.
+ * document.generate: render a record's pinned document template into the
+ * record's body document, domain-blind (the template's own `template-config`
+ * binds its fields to the record). A WRITE: absent from
+ * READ_ONLY_BUILTIN_VERBS, and the body is written through THE document patch
+ * door (`applyDocumentPatch`, `checkPermissionOrPropose`), so an agent's run is
+ * a proposal. Reads, bindings, the freeze and the refusals:
+ * `services/document-generate/generate-document.ts`.
  */
 const documentGenerateParams = z
   .object({
@@ -5317,9 +5318,9 @@ const documentGenerateParams = z
 
 const documentGenerateHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = documentGenerateParams.parse(params);
-  const { generateEstimateDocument } =
-    await import("../document-generate/generate-estimate-document.js");
-  return generateEstimateDocument({
+  const { generateDocument } =
+    await import("../document-generate/generate-document.js");
+  return generateDocument({
     userId: ctx.userId,
     entityId: input.entityId,
     // The writer, derived here only: the ambient acting agent, else the
@@ -5682,7 +5683,7 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "library.add_status": libraryAddStatusHandler,
   // Render a stored snippet (text with variables) once: { text, misses }.
   "snippet.render": snippetRenderHandler,
-  // Render a draft estimate's pinned template into its body (governed write).
+  // Render a record's pinned template into its body (governed write).
   "document.generate": documentGenerateHandler,
   // PDF tools (W1): pod PDFs in, a new governed pod file out (+ derived_from).
   "pdf.ocr": pdfOcrHandler,

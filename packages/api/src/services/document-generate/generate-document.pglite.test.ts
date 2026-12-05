@@ -3,17 +3,23 @@
  * access floor (no mocked `scopedDb`, the `snippet.render` pattern). Only the
  * byte store and the write door are stubbed: the template's bytes come from a
  * map, and `applyDocumentPatch` (the governed patch door, held to its own
- * tests) records what it was asked to write.
+ * tests) records what it was asked to write, or throws a FORBIDDEN.
  *
- * Negative controls (devbox, riding the positive job at the PR's head; the
- * refs and runs are listed in the PR): each protection removed on its own
- * branch, each red on the test that names it: the draft-only refusal; the
- * caller's floor on the estimate read, on the template read and on the
- * references read; the references' kinds; the failed-render path writing
- * nothing; the missing-template refusals; the guarded currency comparison;
+ * The verb is domain-blind; the fixtures are an estimate (the first kind
+ * that pins a template), and every estimate word lives in the template's
+ * `template-config` bindings and the record's data, as on a real pod.
+ *
+ * Negative controls (devbox, riding the positive job at the PR's head; refs
+ * and runs listed in the PR): each protection removed on its own branch, each
+ * red on the test that names it: the open-category freeze; the caller's floor
+ * on the record read; the floor on the read of the records it names (the
+ * template and the references); the references' kinds; the failed-render path
+ * writing nothing; the no-template refusal; the guarded currency comparison;
  * the patch door's FORBIDDEN as a named refusal.
  *
- * Not covered here: the floor of a SPACE (every fixture is pod-personal), and
+ * Not covered here: the floor of a SPACE (every fixture is pod-personal); the
+ * kind-check read's own floor (behind the named-records read, which refuses
+ * an unreadable reference first: defense in depth, not separately testable);
  * the patch door's own governance (stubbed; held by its own tests).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -117,11 +123,13 @@ const TEMPLATE = [
   "Notes: {notes}",
 ].join("\n");
 
-const SCHEMA = {
+/** The template's config, as a real estimate template would carry it. */
+const CONFIG = {
   currency: { code: "EUR", minorDigits: 2 },
   fields: [
     { name: "number", type: "string", required: true },
     { name: "version", type: "number" },
+    { name: "currency", type: "string" },
     { name: "client.name", type: "string", required: true },
     { name: "deal.name", type: "string" },
     { name: "issued_on", type: "date", required: true },
@@ -138,6 +146,22 @@ const SCHEMA = {
       ],
     },
   ],
+  bindings: {
+    number: { from: "property", property: "estimate-number" },
+    version: { from: "property", property: "estimate-version" },
+    currency: { from: "property", property: "estimate-currency" },
+    "client.name": {
+      from: "reference",
+      property: "estimate-client",
+      kind: "client",
+    },
+    // No kind on purpose: the read's floor is then the only protection of
+    // this reference (the floor test below).
+    "deal.name": { from: "reference", property: "estimate-deal" },
+    issued_on: { from: "property", property: "issued-date" },
+    vat_bp: { from: "property", property: "estimate-vat-bp" },
+    lines: { from: "property", property: "estimate-lines" },
+  },
 };
 
 async function insertEntity(opts: {
@@ -146,19 +170,21 @@ async function insertEntity(opts: {
   type: string;
   title: string;
   status?: string | null;
+  statusCategory?: string | null;
   documentId?: string | null;
   properties?: Record<string, unknown>;
 }): Promise<string> {
   const id = opts.id ?? randomUUID();
   await q(
-    `insert into entities (id, user_id, workspace_id, type, title, status, document_id, properties, created_at, updated_at)
-     values ($1, $2, null, $3, $4, $5, $6, $7::jsonb, now(), now())`,
+    `insert into entities (id, user_id, workspace_id, type, title, status, status_category, document_id, properties, created_at, updated_at)
+     values ($1, $2, null, $3, $4, $5, $6, $7, $8::jsonb, now(), now())`,
     [
       id,
       opts.user,
       opts.type,
       opts.title,
       opts.status ?? null,
+      opts.statusCategory ?? null,
       opts.documentId ?? null,
       JSON.stringify(opts.properties ?? {}),
     ]
@@ -190,7 +216,7 @@ async function insertTemplate(user: string, text: string, config: unknown) {
 
 let CLIENT_ROLE = "";
 
-/** A company wearing the `client` role (the kind a client reference needs). */
+/** A company wearing the `client` role. */
 async function insertClient(user: string, title: string): Promise<string> {
   const id = await insertEntity({ user, type: "company", title });
   await q(
@@ -204,7 +230,14 @@ let A_TEMPLATE = "";
 let A_CLIENT = "";
 let A_DEAL = "";
 
-/** A draft estimate of user A with every field the template reads. */
+const CATEGORY: Record<string, string> = {
+  draft: "open",
+  sent: "active",
+  accepted: "done",
+  declined: "lost",
+};
+
+/** An estimate of user A, in `draft` (category open), every field set. */
 async function estimate(
   overrides: {
     user?: string;
@@ -214,11 +247,13 @@ async function estimate(
   } = {}
 ) {
   const user = overrides.user ?? A;
+  const status = overrides.status === undefined ? "draft" : overrides.status;
   return insertEntity({
     user,
     type: "estimate",
     title: "Website estimate",
-    status: overrides.status === undefined ? "draft" : overrides.status,
+    status,
+    statusCategory: status ? (CATEGORY[status] ?? null) : null,
     documentId:
       overrides.documentId === undefined
         ? await insertDocument(user, "old body")
@@ -258,7 +293,7 @@ beforeAll(async () => {
     `insert into profiles (id, slug, display_name, profile_kind) values ($1, 'client', 'client', 'role')`,
     [CLIENT_ROLE]
   );
-  A_TEMPLATE = await insertTemplate(A, TEMPLATE, SCHEMA);
+  A_TEMPLATE = await insertTemplate(A, TEMPLATE, CONFIG);
   A_CLIENT = await insertClient(A, "Acme");
   A_DEAL = await insertEntity({ user: A, type: "deal", title: "New website" });
 });
@@ -288,8 +323,11 @@ const generate = (
     { userId: user, workspaceId: null, ...extra }
   ) as Promise<Out>;
 
+const content = () =>
+  (h.writes[0]!.ops as Array<{ content: string }>)[0]!.content;
+
 describe("document.generate through the real access floor", () => {
-  it("renders a draft estimate into its body through the patch door, as the agent", async () => {
+  it("renders an open record into its body through the patch door, as the agent", async () => {
     const id = await estimate();
     const out = await generate(A, id, { agentUserId: AGENT });
 
@@ -311,7 +349,7 @@ describe("document.generate through the real access floor", () => {
     // 2 x 1500.00 + 1 x 6000.00 = 9000.00, + 20 % VAT = 10800.00
     expect(md).toContain("3000.00");
     expect(md).toContain("Total: 10800.00");
-    // The optional `notes` has no value: a miss, returned.
+    // The optional `notes` has no binding: a miss, returned.
     expect(out.misses).toContainEqual(
       expect.objectContaining({ kind: "optional-empty", path: "notes" })
     );
@@ -324,43 +362,40 @@ describe("document.generate through the real access floor", () => {
     expect(h.writes[0]!.systemAuthor).toBe("verb:document.generate");
   });
 
-  it("an issued date stored as a UTC-midnight instant is that day", async () => {
+  it("a date stored as a UTC-midnight instant is that day", async () => {
     const id = await estimate({
       properties: { "issued-date": "2026-12-03T00:00:00.000Z" },
     });
     await generate(A, id);
-    expect(
-      (h.writes[0]!.ops as Array<{ content: string }>)[0]!.content
-    ).toContain("Issued: 2026-12-03");
+    expect(content()).toContain("Issued: 2026-12-03");
   });
 
-  // Negative control: the draft-only refusal.
-  it("refuses an estimate that is not a draft, and writes nothing", async () => {
+  // Negative control: the open-category freeze.
+  it("refuses a record whose status is not in the open category, and writes nothing", async () => {
     for (const status of ["sent", "accepted", null]) {
       const id = await estimate({ status });
       await expect(generate(A, id)).rejects.toMatchObject({
         name: "VerbRefusal",
-        code: "estimate_not_draft",
+        code: "not_open",
         errorClass: "conflict",
       });
     }
     expect(h.writes).toHaveLength(0);
   });
 
-  // Negative control: the caller's floor on the estimate.
-  it("another user cannot generate a private estimate by id", async () => {
+  // Negative control: the caller's floor on the record.
+  it("another user cannot generate a private record by id", async () => {
     const id = await estimate();
     await expect(generate(B, id)).rejects.toMatchObject({
       name: "VerbRefusal",
-      code: "estimate_not_found",
+      code: "record_not_found",
     });
     expect(h.writes).toHaveLength(0);
   });
 
-  // Negative control: the caller's floor on the template read.
-  it("a template the caller cannot read is refused", async () => {
+  // Negative control: the floor on the read of the records it names.
+  it("a template the caller cannot read is no template", async () => {
     const bClient = await insertClient(B, "B Co");
-    // B's own estimate, pinning A's private template.
     const pinsForeign = await estimate({
       user: B,
       properties: {
@@ -370,17 +405,16 @@ describe("document.generate through the real access floor", () => {
       },
     });
     await expect(generate(B, pinsForeign)).rejects.toMatchObject({
-      code: "template_not_found",
+      code: "template_not_pinned",
     });
     expect(h.writes).toHaveLength(0);
   });
 
-  // Negative control: the caller's floor on the references read. A deal is
-  // a kind (no role facet whose own visibility would hide it), so the floor
-  // is the only thing between B and A's private deal.
+  // Negative control: the same read's floor, for a reference bound without a
+  // kind (nothing else stands between B and A's private deal).
   it("a referenced record the caller cannot read is refused", async () => {
     const bClient = await insertClient(B, "B Co");
-    const bTemplate = await insertTemplate(B, TEMPLATE, SCHEMA);
+    const bTemplate = await insertTemplate(B, TEMPLATE, CONFIG);
     const namesForeign = await estimate({
       user: B,
       properties: {
@@ -395,22 +429,16 @@ describe("document.generate through the real access floor", () => {
     expect(h.writes).toHaveLength(0);
   });
 
-  // Negative control: the references' kinds.
+  // Negative control: the kind a binding names.
   it("a reference to a readable record of another kind is refused", async () => {
     const plain = await insertEntity({
       user: A,
       type: "company",
       title: "Not a client",
     });
-    const cases: Array<Record<string, unknown>> = [
-      // A deal named as the client; a client named as the deal.
-      { "estimate-client": A_DEAL, "estimate-deal": null },
-      { "estimate-client": null, "estimate-deal": A_CLIENT },
-      // A company that wears no client role.
-      { "estimate-client": plain, "estimate-deal": null },
-    ];
-    for (const properties of cases) {
-      const id = await estimate({ properties });
+    // A deal named as the client; a company that wears no client role.
+    for (const client of [A_DEAL, plain]) {
+      const id = await estimate({ properties: { "estimate-client": client } });
       await expect(generate(A, id)).rejects.toMatchObject({
         code: "reference_unreadable",
       });
@@ -445,8 +473,8 @@ describe("document.generate through the real access floor", () => {
     expect(h.writes).toHaveLength(0);
   });
 
-  // Negative control: the missing-template refusal.
-  it("an estimate with no pinned template is refused, never an empty document", async () => {
+  // Negative control: the no-template refusal.
+  it("a record that names no template is refused, never an empty document", async () => {
     const none = await estimate({ properties: { "estimate-template": null } });
     await expect(generate(A, none)).rejects.toMatchObject({
       code: "template_not_pinned",
@@ -455,17 +483,36 @@ describe("document.generate through the real access floor", () => {
       properties: { "estimate-template": randomUUID() },
     });
     await expect(generate(A, gone)).rejects.toMatchObject({
-      code: "template_not_found",
+      code: "template_not_pinned",
     });
     expect(h.writes).toHaveLength(0);
   });
 
-  it("an empty template, a broken schema or another currency is refused", async () => {
-    const empty = await insertTemplate(A, "  \n", SCHEMA);
-    const broken = await insertTemplate(A, TEMPLATE, "{not json");
+  it("a record that names two templates is refused", async () => {
+    const second = await insertTemplate(A, TEMPLATE, CONFIG);
+    const id = await estimate({ properties: { "other-template": second } });
+    await expect(generate(A, id)).rejects.toMatchObject({
+      code: "template_ambiguous",
+    });
+    expect(h.writes).toHaveLength(0);
+  });
+
+  it("an empty template, a broken config or another currency is refused", async () => {
+    const empty = await insertTemplate(A, "  \n", CONFIG);
+    const notJson = await insertTemplate(A, TEMPLATE, "{not json");
+    const undeclared = await insertTemplate(A, TEMPLATE, {
+      ...CONFIG,
+      bindings: { ...CONFIG.bindings, nope: { from: "title" } },
+    });
+    const badFrom = await insertTemplate(A, TEMPLATE, {
+      ...CONFIG,
+      bindings: { ...CONFIG.bindings, notes: { from: "code" } },
+    });
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ "estimate-template": empty }, "template_empty"],
-      [{ "estimate-template": broken }, "template_config_invalid"],
+      [{ "estimate-template": notJson }, "template_config_invalid"],
+      [{ "estimate-template": undeclared }, "template_config_invalid"],
+      [{ "estimate-template": badFrom }, "template_config_invalid"],
       [{ "estimate-currency": "USD" }, "currency_mismatch"],
     ];
     for (const [properties, code] of cases) {
@@ -478,7 +525,7 @@ describe("document.generate through the real access floor", () => {
   // Negative control: the currency comparison reads only a code stated as text.
   it("a malformed template currency is the core's bad-currency, not a crash", async () => {
     for (const currency of ["EUR", {}]) {
-      const t = await insertTemplate(A, TEMPLATE, { ...SCHEMA, currency });
+      const t = await insertTemplate(A, TEMPLATE, { ...CONFIG, currency });
       const id = await estimate({ properties: { "estimate-template": t } });
       const out = await generate(A, id);
       expect(out.status).toBe("not_rendered");
@@ -508,11 +555,9 @@ describe("document.generate through the real access floor", () => {
     );
   });
 
-  it("an estimate with no body document is refused", async () => {
+  it("a record with no body document is refused", async () => {
     const id = await estimate({ documentId: null });
-    await expect(generate(A, id)).rejects.toMatchObject({
-      code: "estimate_no_body",
-    });
+    await expect(generate(A, id)).rejects.toMatchObject({ code: "no_body" });
     expect(h.writes).toHaveLength(0);
   });
 });
