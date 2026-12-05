@@ -388,10 +388,24 @@ function budget(i: SpaceHealthInputs): Partial_ {
   const owned = rows.filter((p) => !p.podWide);
   const podWide = rows.length - owned.length;
   // The kinds the space handles: every entry of `intent.produces` (helpers
-  // included) and the primary when it is not among them, as the contract
-  // counts them (`totals.kinds.total`).
+  // included, deduplicated) and the primary when it is not among them, as the
+  // contract counts them (`totals.kinds.total`). A space the contract could not
+  // read says nothing about its kinds: the budget never tightens on a failed
+  // read (an empty result and a failed read are different facts).
+  const kindsRead = i.contract.objects.status !== "unavailable";
   const kinds = i.contract.totals.kinds.total;
-  const budgetOf = playbookBudgetFor(kinds);
+  const budgetOf = kindsRead ? playbookBudgetFor(kinds) : PLAYBOOK_BUDGET;
+  if (
+    !kindsRead &&
+    owned.length > PLAYBOOK_BUDGET &&
+    owned.length <= PLAYBOOK_BUDGET_MANY_KINDS
+  )
+    return {
+      status: "cannot_tell",
+      reason: `the space's kinds were not read: ${owned.length} playbooks is within budget only for a space that handles 3 or more kinds (up to ${PLAYBOOK_BUDGET_MANY_KINDS}), above it for one that handles fewer (up to ${PLAYBOOK_BUDGET}): not "within budget"`,
+      notes: [],
+      findings: [],
+    };
   if (owned.length <= budgetOf) {
     return truncated
       ? {
@@ -402,6 +416,11 @@ function budget(i: SpaceHealthInputs): Partial_ {
         }
       : done([], []);
   }
+  const tier = !kindsRead
+    ? `this space's kinds were not read: the guideline is up to ${PLAYBOOK_BUDGET}, or ${PLAYBOOK_BUDGET_MANY_KINDS} for a space that handles ${MANY_KINDS} or more kinds`
+    : kinds === 0
+      ? `this space declares no kind: the guideline is up to ${budgetOf}`
+      : `this space handles ${kinds} kind${kinds === 1 ? "" : "s"}: the guideline is up to ${budgetOf}`;
   return done(
     [],
     [
@@ -409,7 +428,7 @@ function budget(i: SpaceHealthInputs): Partial_ {
         {
           key: "playbook-budget",
           tier: "warn",
-          what: `${owned.length}${truncated ? "+" : ""} playbooks belong to this space${podWide > 0 ? ` (${podWide} pod-wide ones are also usable in it, not counted)` : ""}; ${kinds >= MANY_KINDS ? `this space handles ${kinds} kinds` : kinds === 0 ? "this space declares no kind" : `this space handles ${kinds} kind${kinds === 1 ? "" : "s"}`}: the guideline is up to ${budgetOf}.`,
+          what: `${owned.length}${truncated ? "+" : ""} playbooks belong to this space${podWide > 0 ? ` (${podWide} pod-wide ones are also usable in it, not counted)` : ""}; ${tier}.`,
           evidence: owned.map((p) => ({
             kind: "playbook" as const,
             id: p.id,

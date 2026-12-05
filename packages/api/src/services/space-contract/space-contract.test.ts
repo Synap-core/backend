@@ -317,6 +317,33 @@ describe("space contract: a space with no lifecycle", () => {
 
   // Passes on the old code too: it pins the shape the health checks rely on
   // (every kind is an `output`, none is dropped).
+  it("the kinds total counts a kind once: a duplicate in `produces`, and a primary outside it plus two listed = 3", async () => {
+    const dup = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: "post",
+          produces: ["post", "post", "campaign", "campaign"],
+          helpers: ["campaign"],
+        }),
+      })
+    );
+    expect(dup.totals.kinds.total).toBe(2);
+    const outside = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: "invoice",
+          produces: ["post", "campaign", "post"],
+          helpers: [],
+        }),
+      })
+    );
+    expect(outside.totals.kinds.total).toBe(3);
+  });
+
   it("several kinds in `produces` and no `primary` are derived: the contract needs no single main kind to answer objects", async () => {
     const c = await assembleSpaceContract(
       WS,
