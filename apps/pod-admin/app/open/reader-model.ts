@@ -12,9 +12,15 @@
  * document the reader cannot see or a file only the app opens.
  *
  *   fill      full width, the body owns the scroll (page grammar §2, View
- *             template): views, bento, whiteboard
+ *             template): views, bento, whiteboard, a document drawn by
+ *             Synap's editor (its frame draws the browser's document page,
+ *             which sets its own reading measure and keeps its table of
+ *             contents in sight while the text scrolls), and a stored HTML
+ *             page, which reads FULL SIZE by default (founder, 4 Dec 2026:
+ *             the Full size state is the page, never a button in its body)
  *   document  80% of the window from 1024px, at most 72rem, running text at
- *             the prose measure (page grammar §2): documents, HTML pages
+ *             the prose measure (page grammar §2): a document the console's
+ *             own renderer reads (markdown, text)
  */
 
 export type ReaderLayout = "fill" | "document";
@@ -30,6 +36,11 @@ const READER_LAYOUTS: ReadonlyMap<string, ReaderLayout> = new Map<
 export interface ReaderSubject {
   /** The object's content is drawn on this page (a renderer runs it, or its body reads here). */
   drawn: boolean;
+  /**
+   * A document that brings its own page: drawn by the renderers' document
+   * page (Synap's editor), or a stored HTML page run full size.
+   */
+  page?: boolean;
 }
 
 /** The reader's layout for this object, or null when it keeps the card. */
@@ -38,6 +49,7 @@ export function readerLayout(
   object: ReaderSubject
 ): ReaderLayout | null {
   if (!object.drawn) return null;
+  if (type === "document" && object.page) return "fill";
   return READER_LAYOUTS.get(type) ?? null;
 }
 
@@ -45,6 +57,12 @@ export function readerLayout(
 export function isReaderObject(type: string, object: ReaderSubject): boolean {
   return readerLayout(type, object) !== null;
 }
+
+/*
+ * These classes are the document page's DEFAULT width, the one place it is
+ * decided. The page reads no stored width yet (`uiPreferences.documentPage
+ * .width`, backend #1589, `null` = this default).
+ */
 
 /**
  * The document frame's width classes: the receiver's `lg` reading width

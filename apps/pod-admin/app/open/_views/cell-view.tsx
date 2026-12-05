@@ -57,6 +57,7 @@ import {
 type CellRow = {
   name?: unknown;
   description?: unknown;
+  typeKey?: unknown;
   reads?: unknown;
   writes?: unknown;
 };
@@ -143,8 +144,12 @@ export function CellView({
   }
 
   const row = query.data as CellRow;
-  const title = cellTitle(key, row);
-  const openInApp = <OpenInAppLink type="cell" id={key} />;
+  // Opened by a row id (what an approved proposal landed): the cell's own
+  // type key is what the frame, the key line and the app door address.
+  const typeKey =
+    typeof row.typeKey === "string" && row.typeKey ? row.typeKey : key;
+  const title = cellTitle(typeKey, row);
+  const openInApp = <OpenInAppLink type="cell" id={typeKey} />;
   const source = moduleCellSource(query.data);
   const read = cellEmbedRead({
     isLoading: false,
@@ -189,9 +194,9 @@ export function CellView({
           primaryAction: openInApp,
         }}
         facts={facts}
-        advanced={{ ids: [{ label: t("cell.keyLabel"), value: key }] }}
+        advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
       >
-        <CellPlacements cellKey={key} />
+        <CellPlacements cellKey={typeKey} />
       </OpenObject>
     );
   }
@@ -207,12 +212,12 @@ export function CellView({
         secondaryActions: openInApp,
       }}
       facts={facts}
-      advanced={{ ids: [{ label: t("cell.keyLabel"), value: key }] }}
+      advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
     >
       {source ? (
         <ModuleCell
           source={source}
-          identity={{ typeKey: key }}
+          identity={{ typeKey }}
           title={title}
           fill
           door={openInApp}
@@ -222,11 +227,11 @@ export function CellView({
           html={page.html}
           workspaceId={page.workspaceId}
           title={title}
-          surface={{ kind: "cell", typeKey: key }}
+          surface={{ kind: "cell", typeKey }}
           refusedAction={openInApp}
         />
       ) : null}
-      <CellPlacements cellKey={key} />
+      <CellPlacements cellKey={typeKey} />
     </OpenObject>
   );
 }

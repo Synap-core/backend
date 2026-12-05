@@ -34,6 +34,9 @@ import {
   workUnitActorOf,
   writeSessionPatch,
   personTouchedSubjectIds,
+  playbookRuns,
+  playbooks,
+  SESSION_STARTED_BY_AGENT_KEY,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import {
@@ -44,10 +47,14 @@ import {
   BLOCKED_REASONS,
   OUTPUT_RETIRED_REASONS,
   OUTPUT_REF_KINDS,
+  collectPlaybookCriteria,
   type ExpectedOutput,
   type SessionCriterion,
 } from "@synap/playbooks";
-import { storedSessionCriteriaSchema } from "../../schemas/session-criteria.js";
+import {
+  sessionCriterionSchema,
+  storedSessionCriteriaSchema,
+} from "../../schemas/session-criteria.js";
 import { outputLandingSchema } from "../../schemas/playbook-definition.js";
 import { openLink } from "../../utils/deep-links.js";
 import { isHttpUrl } from "@synap/shared-utils";
@@ -108,6 +115,10 @@ import {
 } from "./same-question.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
 import { sessionGoalPayload } from "./session-update-goal.js";
+import {
+  FOLLOWED_AT_METADATA_KEY,
+  UNFOLLOWED_AT_METADATA_KEY,
+} from "./follow-markers.js";
 import {
   gateSessionFiling,
   hasSessionFiling,
@@ -2314,21 +2325,195 @@ export function sessionMoveRefusal(
 }
 
 /**
- * Is this session the acting agent's OWN (plan d679e92c C6, founder
- * 2026-10-31)? An AGENT-opened session the agent is on, that no person ever
- * wrote on. On it, the agent's criteria changes apply directly with a
- * revertible line in the room, instead of a `CRITERIA_CHANGE` proposal: they
- * were 15 of the 49 proposals waiting on the founder, all housekeeping. A
- * person's session, or one a person wrote on, keeps the proposal: its criteria
- * are the person's contract. Fail-closed: a failed read proposes.
+ * Did the acting agent START this session, and is it still on it? The stored
+ * fact first: `metadata.startedByAgentId` (`session-started-by.ts`), stamped
+ * by every door that seeds the roster with its acting agent — a playbook run
+ * the agent started included — and server-owned (a client metadata write
+ * never carries it, `withoutServerOwnedSessionMetadata`). A row stamped before
+ * the stamp existed keeps the older test: `origin: "agent"`. Pure.
  */
-export async function isAgentsOwnSession(
-  session: { id: string; origin: string | null; agentIds: string[] | null },
+export function agentStartedSession(
+  session: {
+    origin: string | null;
+    agentIds: string[] | null;
+    metadata: unknown;
+  },
   agentUserId: string | null | undefined
-): Promise<boolean> {
-  if (!agentUserId || session.origin !== "agent") return false;
+): boolean {
+  if (!agentUserId) return false;
   if (!(session.agentIds ?? []).includes(agentUserId)) return false;
+  const meta =
+    session.metadata && typeof session.metadata === "object"
+      ? (session.metadata as Record<string, unknown>)
+      : {};
+  const stamp = meta[SESSION_STARTED_BY_AGENT_KEY];
+  if (typeof stamp === "string" && stamp.length > 0) {
+    return stamp === agentUserId;
+  }
+  return session.origin === "agent";
+}
+
+/**
+ * How a criteria list moves the stored one, by key: ADDED (a key the stored
+ * list lacks), EDITED (same key, another criterion), DROPPED (a stored entry
+ * the new list leaves out). Each entry is compared in the form the write
+ * schema stores ONE criterion (`sessionCriterionSchema`: a statement trimmed,
+ * an evidence check's key filled — a playbook's copied list has none), RAW when
+ * that schema refuses it, which reads as edited: the fail-closed side. A
+ * stored entry with no key is dropped (a new list never holds it). Pure.
+ */
+export function criteriaChangeKeys(
+  stored: unknown,
+  next: readonly SessionCriterion[]
+): { added: string[]; edited: string[]; dropped: string[] } {
+  const canonical = (c: unknown): unknown => {
+    const parsed = sessionCriterionSchema.safeParse(c);
+    return parsed.success ? parsed.data : c;
+  };
+  const keyOf = (c: unknown): string | null => {
+    const key = (c as { key?: unknown } | null)?.key;
+    return typeof key === "string" ? key : null;
+  };
+  const before = new Map<string, unknown>();
+  const dropped: string[] = [];
+  for (const c of Array.isArray(stored) ? stored : []) {
+    const key = keyOf(c);
+    if (key === null) dropped.push("(no key)");
+    else before.set(key, canonical(c));
+  }
+  const added: string[] = [];
+  const edited: string[] = [];
+  const kept = new Set<string>();
+  for (const c of next) {
+    kept.add(c.key);
+    if (!before.has(c.key)) added.push(c.key);
+    else if (!isDeepStrictEqual(before.get(c.key), canonical(c))) {
+      edited.push(c.key);
+    }
+  }
+  for (const key of before.keys()) if (!kept.has(key)) dropped.push(key);
+  return { added, edited, dropped };
+}
+
+/** Check kinds an agent may ADD or EDIT on its own: none of them runs a verb. */
+const OWN_CRITERION_CHECK_KINDS: ReadonlySet<string> = new Set([
+  "evidence",
+  "human",
+  "judge",
+]);
+
+/**
+ * The keys of every criterion a playbook has given this session, from LASTING
+ * facts: the definition snapshot of each playbook run the session has had
+ * (`playbook_runs.definition_snapshot`, kept after a release), plus the live
+ * definition of the playbook it follows now. Never from the session's stored
+ * list or the caller.
+ *
+ * `null` when the session has followed a playbook (it follows one, was born
+ * from one, was released from one, or has a run) but no run snapshot proves
+ * which criteria came from it: nothing proven. An empty set when it never
+ * followed one.
+ */
+async function playbookCriterionKeys(session: {
+  id: string;
+  origin: string | null;
+  playbookId: string | null;
+  metadata: unknown;
+}): Promise<Set<string> | null> {
+  const runs = await db
+    .select({ snapshot: playbookRuns.definitionSnapshot })
+    .from(playbookRuns)
+    .where(eq(playbookRuns.sessionId, session.id));
+  const meta =
+    session.metadata && typeof session.metadata === "object"
+      ? (session.metadata as Record<string, unknown>)
+      : {};
+  const followed =
+    !!session.playbookId ||
+    session.origin === "playbook" ||
+    meta[FOLLOWED_AT_METADATA_KEY] !== undefined ||
+    meta[UNFOLLOWED_AT_METADATA_KEY] !== undefined ||
+    runs.length > 0;
+  if (!followed) return new Set();
+  // Every run must prove its criteria: one with no saved definition (a run
+  // from before 0198) leaves its criteria unknown, so nothing is proven.
+  const snapshots = runs.map((r) => r.snapshot);
+  if (
+    snapshots.length === 0 ||
+    snapshots.some((snap) => !snap || typeof snap !== "object")
+  ) {
+    return null;
+  }
+  const keys = new Set<string>();
+  for (const snap of snapshots) {
+    for (const c of collectPlaybookCriteria(snap as Record<string, unknown>)) {
+      keys.add(c.key);
+    }
+  }
+  if (session.playbookId) {
+    const [live] = await db
+      .select({ criteria: playbooks.criteria, stages: playbooks.stages })
+      .from(playbooks)
+      .where(eq(playbooks.id, session.playbookId))
+      .limit(1);
+    if (live) for (const c of collectPlaybookCriteria(live)) keys.add(c.key);
+  }
+  return keys;
+}
+
+/**
+ * Is this criteria change the acting agent's OWN to apply? Then it applies
+ * directly, on a receipt with a line in the room and an Undo, instead of a
+ * `CRITERIA_CHANGE` proposal. All of these must hold:
+ *
+ *  - the agent STARTED the session and is still on it
+ *    ({@link agentStartedSession}), a playbook run it started included;
+ *  - every change in the patch can be undone (`isUndoableSessionPatch`), so
+ *    the receipt carries the Undo;
+ *  - every criterion it adds or edits is checked by evidence, a person or a
+ *    judge: a capability check runs a verb with its own params when graded;
+ *  - an EDIT or a DROP touches no criterion a playbook gave the session
+ *    ({@link playbookCriterionKeys}: the person's contract; unprovable is
+ *    protected), and no person ever wrote on the session
+ *    (`personTouchedSubjectIds`). A pure addition needs neither.
+ *
+ * Everything else proposes; a failed read proposes. The ONE predicate for both
+ * session update doors (`updateFocusSession`, Hub `PATCH /focus-sessions/:id`);
+ * the engine floor (`isFocusSessionCriteriaUpdate`, rung 2.1) lifts only on the
+ * `ownSessionCriteria` this proves.
+ */
+export async function isOwnSessionCriteriaChange(input: {
+  session: {
+    id: string;
+    origin: string | null;
+    agentIds: string[] | null;
+    metadata: unknown;
+    playbookId: string | null;
+    criteria: unknown;
+  };
+  next: readonly SessionCriterion[];
+  agentUserId: string | null | undefined;
+  /** The whole patch the criteria ride in, as the door will write it. */
+  patch: object;
+}): Promise<boolean> {
+  const { session, next, agentUserId } = input;
+  if (!agentStartedSession(session, agentUserId)) return false;
+  if (!isUndoableSessionPatch(input.patch)) return false;
+  const { added, edited, dropped } = criteriaChangeKeys(session.criteria, next);
+  const written = new Set([...added, ...edited]);
+  if (
+    next.some(
+      (c) => written.has(c.key) && !OWN_CRITERION_CHECK_KINDS.has(c.check.kind)
+    )
+  ) {
+    return false;
+  }
+  const lowered = [...edited, ...dropped];
+  if (lowered.length === 0) return true;
   try {
+    const fromPlaybook = await playbookCriterionKeys(session);
+    if (!fromPlaybook) return false;
+    if (lowered.some((key) => fromPlaybook.has(key))) return false;
     const touched = await personTouchedSubjectIds(db, "focus_session", [
       session.id,
     ]);
@@ -2362,6 +2547,43 @@ export function ownCriteriaChangeLine(input: {
     ? ` To put the previous criteria back, open ${input.receiptLink} and choose Undo.`
     : "";
   return `The agent changed this session's criteria (its own session, so the change applied directly). Before: ${list(input.before)}. Now: ${list(input.after)}.${undo}`;
+}
+
+/**
+ * Post the room line of an applied own-session criteria change (C6), once per
+ * write. `receiptId` only when the write was stamped with its Undo. Never
+ * throws: the change is already written. Shared by both session update doors.
+ */
+export async function postOwnCriteriaChangeNotice(input: {
+  sessionId: string;
+  before: unknown;
+  after: SessionCriterion[];
+  receiptId: string | undefined;
+  updatedAt: Date | string | null;
+}): Promise<void> {
+  const before = Array.isArray(input.before)
+    ? (input.before as SessionCriterion[])
+    : [];
+  // Dynamic on purpose: binding-call imports `executeCapability`, whose graph
+  // reaches `propose-capability-enable` → `permission-check`. A static edge
+  // here put that cycle inside permission-check's own graph, so a test's
+  // permission-check mock no longer reached its importers (backend#611 CI).
+  const { postSessionNotice } =
+    await import("../agent-dispatch/binding-call.js");
+  await postSessionNotice(
+    input.sessionId,
+    ownCriteriaChangeLine({
+      before,
+      after: input.after,
+      receiptLink: input.receiptId ? openLink(input.receiptId) : null,
+    }),
+    `own-criteria-change:${input.receiptId ?? input.sessionId}:${input.updatedAt ? new Date(input.updatedAt).toISOString() : ""}`
+  ).catch((err: unknown) =>
+    logger.warn(
+      { err, sessionId: input.sessionId },
+      "own-criteria room line not posted"
+    )
+  );
 }
 
 /**
@@ -2581,6 +2803,16 @@ export async function updateFocusSession(
   ) {
     params = { ...params, workspaceId: undefined };
   }
+  // The same for deliverables: the MCP `outcomes` merge re-sends the whole
+  // stored list, so a criteria-only declaration carried an unchanged list,
+  // which made the patch look like more than criteria (a split, a second
+  // receipt, no Undo). An echo of the stored list writes nothing.
+  if (
+    params.expectedOutputs !== undefined &&
+    isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs)
+  ) {
+    params = { ...params, expectedOutputs: undefined };
+  }
   // Criteria are a CONTROL: refused whole when malformed, never half-applied,
   // and carried on as the write schema's output (an evidence check's key
   // filled in), the form they are stored in.
@@ -2604,9 +2836,16 @@ export async function updateFocusSession(
   const criteriaChange =
     params.criteria !== undefined &&
     criteriaDiffer(existing.criteria, params.criteria);
-  // C6: on the agent's OWN session, a criteria change applies directly.
+  // C6: a criteria change that is the agent's OWN to make applies directly.
   const ownSessionCriteria =
-    criteriaChange && (await isAgentsOwnSession(existing, agentUserId));
+    criteriaChange &&
+    params.criteria !== undefined &&
+    (await isOwnSessionCriteriaChange({
+      session: existing,
+      next: params.criteria,
+      agentUserId,
+      patch: params,
+    }));
   // SPLIT: an agent's criteria change that is not its own to apply is filed
   // ALONE; the rest of the patch takes its own decision first
   // (`updateSplittingCriteria`). The compare-and-set keys are preconditions,
@@ -3187,7 +3426,11 @@ export async function updateFocusSession(
         action: "update",
         source: "intelligence",
         ...(undoable ? {} : { sessionReceipt: "activity" as const }),
-        ...(retiresHumanSlot ? { forcePropose: true } : {}),
+        // An agent letting a playbook go is the person's call: proposed.
+        ...(retiresHumanSlot ||
+        (agentUserId && params.followPlaybookId === null)
+          ? { forcePropose: true }
+          : {}),
         ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
         data: {
           id: sessionId,
@@ -3470,26 +3713,13 @@ export async function updateFocusSession(
   }
   // C6: the own-session criteria change says so in the room, with its Undo.
   if (ownSessionCriteria && params.criteria) {
-    const before = Array.isArray(existing.criteria)
-      ? (existing.criteria as SessionCriterion[])
-      : [];
-    // Dynamic on purpose: binding-call imports `executeCapability`, whose graph
-    // reaches `propose-capability-enable` → `permission-check`. A static edge
-    // here put that cycle inside permission-check's own graph, so a test's
-    // permission-check mock no longer reached its importers (backend#611 CI).
-    const { postSessionNotice } =
-      await import("../agent-dispatch/binding-call.js");
-    await postSessionNotice(
+    await postOwnCriteriaChangeNotice({
       sessionId,
-      ownCriteriaChangeLine({
-        before,
-        after: params.criteria,
-        receiptLink: receiptId && undoable ? openLink(receiptId) : null,
-      }),
-      `own-criteria-change:${receiptId ?? sessionId}:${updated?.updatedAt ? new Date(updated.updatedAt).toISOString() : ""}`
-    ).catch((err: unknown) =>
-      logger.warn({ err, sessionId }, "own-criteria room line not posted")
-    );
+      before: existing.criteria,
+      after: params.criteria,
+      receiptId: receiptId && undoable ? receiptId : undefined,
+      updatedAt: updated?.updatedAt ?? null,
+    });
   }
   // The tree, when its filing rode this write (a person's, or an agent's
   // filing granted with nothing else to decide): on the same receipt.

@@ -32,8 +32,26 @@ const OLD = "a".repeat(40);
 const NEW = "b".repeat(40);
 const DIR = "synap-control-plane-api";
 const PINS = new Map([[DIR, OLD]]);
-// The fakes below pin control-plane-api alone: they roll its row only.
-const CP_ONLY = SIBLINGS.filter((r: { dir: string }) => r.dir === DIR);
+// The fakes below pin control-plane-api alone. It has no mirror today (its
+// tool names derive from each tool's definition), so the mirror mechanics
+// run on a synthetic row under its name: generate, format, then check.
+const CP_ONLY = [
+  {
+    dir: DIR,
+    repo: "Synap-core/control-plane-api",
+    mirrors: [
+      {
+        id: "m",
+        outputs: ["m.generated.ts"],
+        regenerate: [
+          { cwd: "packages/api", argv: ["gen-m"] },
+          { cwd: ".", argv: ["prettier", "m.generated.ts"] },
+        ],
+        check: [{ cwd: "packages/api", argv: ["gen-m", "--check"] }],
+      },
+    ],
+  },
+];
 const pinsText = (ref: string) =>
   `${JSON.stringify(
     {
@@ -122,15 +140,10 @@ describe("the registry agrees with the repo", () => {
     ).toEqual([]);
   });
 
-  it("registers door-tool-names with the generator, prettier, then --check", () => {
-    const m = CP_ONLY[0].mirrors[0];
-    expect(
-      m.regenerate.map((s: { argv: string[] }) => s.argv.join(" "))
-    ).toEqual([
-      "npx tsx src/routers/mcp/gen-door-tool-names.ts",
-      "npx prettier --write packages/api/src/routers/mcp/door-tool-names.generated.ts",
-    ]);
-    expect(m.check[0].argv.at(-1)).toBe("--check");
+  it("pins the control plane with no mirror, and says why", () => {
+    const cp = SIBLINGS.find((r: { dir: string }) => r.dir === DIR);
+    expect(cp.mirrors).toEqual([]);
+    expect(cp.noMirror).toMatch(/tests read it at the pin/);
   });
 
   it("names a pinned sibling with no registry row", () => {
@@ -152,7 +165,7 @@ describe("the registry agrees with the repo", () => {
 
   it("names a mirror whose output file is missing", () => {
     expect(
-      registryProblems(SIBLINGS, PINS, { exists: () => false }).join()
+      registryProblems(CP_ONLY, PINS, { exists: () => false }).join()
     ).toContain("does not exist");
   });
 
@@ -206,9 +219,9 @@ describe("apply", () => {
     const done = await apply(io, {}, CP_ONLY);
     expect(done).toEqual([{ dir: DIR, from: OLD, to: NEW }]);
     expect(calls.map((c) => c.argv.join(" "))).toEqual([
-      "npx tsx src/routers/mcp/gen-door-tool-names.ts",
-      "npx prettier --write packages/api/src/routers/mcp/door-tool-names.generated.ts",
-      "npx tsx src/routers/mcp/gen-door-tool-names.ts --check",
+      "gen-m",
+      "prettier m.generated.ts",
+      "gen-m --check",
     ]);
     expect(calls[0].cwd).toBe("/r/packages/api");
     expect(writes).toEqual([["sibling-pins.json", pinsText(NEW)]]);
@@ -224,7 +237,7 @@ describe("apply", () => {
   });
 
   it("a failing regenerate or check leaves the pins file alone", async () => {
-    for (const failOn of ["prettier", "--check", "gen-door-tool-names"]) {
+    for (const failOn of ["prettier", "--check", "gen-m"]) {
       const { io, writes } = fakeIo({ failOn });
       await expect(apply(io, {}, CP_ONLY)).rejects.toThrow(/exited 1/);
       expect(writes).toEqual([]);

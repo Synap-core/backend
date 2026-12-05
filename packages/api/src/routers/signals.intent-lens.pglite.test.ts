@@ -38,10 +38,18 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  // `profileSlugRows` reads `db.query.profiles` (relational API).
+  // `profileSlugRows` reads `db.query.profiles` (relational API). The proposal
+  // read redaction's by-id gate asks `isPodAdmin`, which reads
+  // `db.query.workspaces` and `db.query.workspaceMembers`.
   return {
     ...actual,
-    db: drizzle(client, { schema: { profiles: actual.profiles as never } }),
+    db: drizzle(client, {
+      schema: {
+        profiles: actual.profiles as never,
+        workspaces: actual.workspaces as never,
+        workspaceMembers: actual.workspaceMembers as never,
+      },
+    }),
   };
 });
 
@@ -124,6 +132,7 @@ import {
   spaceAccess,
   profileProperties,
   propertyDefs,
+  documents,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
 
@@ -245,6 +254,10 @@ beforeAll(async () => {
     // lifecycle links and their property defs).
     profileProperties,
     propertyDefs,
+    // A proposal that targets a document (here, a pending document create) is
+    // put through the proposal read redaction, which first asks which of the
+    // targeted documents exist.
+    documents,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

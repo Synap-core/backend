@@ -18,6 +18,8 @@ export const en = {
   "head.label": "Who is asking",
   "head.for": "for",
   "head.forYou": "for you",
+  // A person's automation an AI set off: the AI is the cause, not the asker.
+  "head.setOffBy": "set off by {agent}",
   "head.statusAgo": "{status} · {ago}",
   "story.you": "you",
   "story.fullTimeline": "See the whole story",
@@ -161,6 +163,7 @@ export const fr: Catalog<typeof en> = {
   "head.label": "Qui demande",
   "head.for": "pour",
   "head.forYou": "pour vous",
+  "head.setOffBy": "déclenchée par {agent}",
   "head.statusAgo": "{status} · {ago}",
   "story.you": "vous",
   "story.fullTimeline": "Voir toute l’histoire",

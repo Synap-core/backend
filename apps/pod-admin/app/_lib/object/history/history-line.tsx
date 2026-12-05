@@ -7,8 +7,10 @@
  *
  *   [1 proposed change ↗] · [⟲ Updated 2h ago by Claude ⌄]
  *
- * The change waiting on the reader leads (the present before the past), a
- * door to its request page; deciding it in place comes later. Open: the
+ * The change waiting on the reader leads (the present before the past). On
+ * a page that decides it in place (`proposed`, wave 7 slice 4) the chip is
+ * the object door's own (`ProposedChangesChip`): it opens the change on the
+ * page; elsewhere it is a door to its request page. Open: the
  * waiting change on top in the request page's dashed proposed frame, then the
  * 5 newest acts (one act one row, repeats grouped, rejected and undone ones
  * muted), the rest folded behind "Show all N changes" (the full History,
@@ -52,6 +54,11 @@ import { AgentMark, Pill, PersonAvatar } from "../provenance-chips";
 import { kindIcon } from "../kind-icon";
 import { HISTORY_LINE_CATALOGS, type en } from "./copy";
 import {
+  ProposedChangesChip,
+  type ProposedChanges,
+} from "../proposed/proposed-changes";
+import { pendingChangesInput } from "../proposed/proposed-changes-model";
+import {
   HISTORY_LINE_READ,
   historyLineModel,
   type HistoryAct,
@@ -60,9 +67,6 @@ import {
 
 type T = TFunction<typeof en>;
 const SessionIcon = kindIcon("session");
-
-/** Waiting changes read at once; more than this says "More than N". */
-const WAITING_READ = 10;
 
 /** The slice of a `proposals.list` row the waiting change is drawn from. */
 export interface WaitingProposal {
@@ -98,17 +102,21 @@ export type WaitingRead =
 export function HistoryLine({
   subject,
   showAllHref,
+  proposed,
 }: {
   subject: { kind: "entity" | "document"; id: string };
   /** The full History, narrowed to this object. */
   showAllHref: string;
+  /** The page decides its waiting changes in place: the chip opens them there. */
+  proposed?: ProposedChanges;
 }) {
   const acts = trpc.activity.list.useQuery(
     { subject, limit: HISTORY_LINE_READ },
     { staleTime: 30_000 }
   );
+  // The object door's read (`pendingChangesInput`): one answer for both.
   const waiting = trpc.proposals.list.useQuery(
-    { targetId: subject.id, status: "pending", limit: WAITING_READ },
+    pendingChangesInput(subject.id),
     { staleTime: 30_000 }
   );
   const [open, setOpen] = useState(false);
@@ -156,6 +164,7 @@ export function HistoryLine({
       open={open}
       onToggle={() => setOpen((o) => !o)}
       showAllHref={showAllHref}
+      proposed={proposed}
     />
   );
 }
@@ -167,12 +176,14 @@ export function HistoryLineView({
   open,
   onToggle,
   showAllHref,
+  proposed,
 }: {
   acts: ActsRead;
   waiting: WaitingRead;
   open: boolean;
   onToggle: () => void;
   showAllHref: string;
+  proposed?: ProposedChanges;
 }) {
   const t = useT(HISTORY_LINE_CATALOGS);
   const panelId = useId();
@@ -225,12 +236,16 @@ export function HistoryLineView({
       >
         {pending.length > 0 && (
           <>
-            <WaitingChip
-              items={pending}
-              more={waiting.status === "ok" && waiting.more}
-              onOpen={onToggle}
-              t={t}
-            />
+            {proposed ? (
+              <ProposedChangesChip changes={proposed} />
+            ) : (
+              <WaitingChip
+                items={pending}
+                more={waiting.status === "ok" && waiting.more}
+                onOpen={onToggle}
+                t={t}
+              />
+            )}
             <span aria-hidden className="text-foreground/40">
               ·
             </span>

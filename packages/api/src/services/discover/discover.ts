@@ -63,6 +63,7 @@ import {
   loadTeamRosterForCapture,
 } from "../team-roster-context.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import {
   resolveProfileDescription,
   resolveProfileIcon,
@@ -866,10 +867,17 @@ export async function discover(
   // collapsed wsIds to [] and every section below then fell out empty *by
   // construction*, reporting an inaccessible workspace as an empty pod.
   const wsIds = await getUserAccessibleWorkspaceIds(userId);
-  if (workspaceId && !wsIds.includes(workspaceId)) {
-    throw await workspaceNotAccessible(workspaceId, wsIds);
+  // The pin REVEALS the space's own content (brief, contract, start block),
+  // read with raw `db` the grant seam never reaches: the key's grant must name
+  // the space as well as the person's floor. A refused pin answers as one that
+  // does not exist, and its candidates are the granted spaces only. The
+  // unpinned lens (workspaces[], counts, the team roster) is the granted
+  // spaces too: each row carries a space's purpose, goal or people.
+  const pinnable = spacesWithinRequestGrant(wsIds);
+  if (workspaceId && !pinnable.includes(workspaceId)) {
+    throw await workspaceNotAccessible(workspaceId, pinnable);
   }
-  const lensWsIds = workspaceId ? [workspaceId] : wsIds;
+  const lensWsIds = workspaceId ? [workspaceId] : pinnable;
 
   // The briefing reads below need nothing the workspace and project sections
   // compute, so they START here and run beside them; each is awaited where its
@@ -1191,25 +1199,29 @@ export async function discover(
   const pinnedRow = workspaceId
     ? wsRaw.find((w) => w.id === workspaceId)
     : undefined;
-  // ONE contract read (shared and briefly kept: `space-start-read.ts`) feeds
-  // both `start` and, on a full orient, `contract`. A failure is named on both.
-  const contractRead =
+  // TWO reads of the shared, kept contract (`space-start-read.ts`): the START
+  // scope feeds `start` (the main kind's flow only, warm on almost every call),
+  // and on a full orient the FULL scope feeds `contract`, apart: a slow full
+  // read never takes `start` down with it. Each failure is named on its own
+  // part. The pin was checked above (person's floor and key grant), so the
+  // reads skip their own access re-check.
+  const contractReader = {
+    userId,
+    agentUserId: params.agentUserId ?? null,
+    isHubProtocol: true,
+  };
+  const readContractPart = (scope: "start" | "full") =>
     workspaceId && want("workspaces")
-      ? readSpaceContractShared(
-          {
-            userId,
-            agentUserId: params.agentUserId ?? null,
-            isHubProtocol: true,
-          },
-          workspaceId,
-          // A full orient reads the definitions again; light reuses a recent read.
-          { fresh: detail === "full", timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS }
-        ).then(
+      ? readSpaceContractShared(contractReader, workspaceId, {
+          scope,
+          accessChecked: true,
+          timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS,
+        }).then(
           (c) => ({ ok: true as const, c }),
           (err: unknown) => {
             // Named, never swallowed: a wrong read must not look like "no contract".
             logger.warn(
-              { err, workspaceId },
+              { err, workspaceId, scope },
               "orient: space contract NOT derived: unavailable"
             );
             return {
@@ -1219,7 +1231,10 @@ export async function discover(
           }
         )
       : Promise.resolve(undefined);
-  const [who, startHere, brief, contractOut] = await Promise.all([
+  const contractRead = readContractPart("start");
+  const fullContractRead =
+    detail === "full" ? readContractPart("full") : Promise.resolve(undefined);
+  const [who, startHere, brief, contractOut, fullOut] = await Promise.all([
     whoRead,
     startHereRead,
     workspaceId
@@ -1233,16 +1248,17 @@ export async function discover(
         })
       : Promise.resolve(undefined),
     contractRead,
+    fullContractRead,
   ]);
   const unavailableMark = (error: string) => ({
     status: "unavailable" as const,
     error,
   });
   const contract =
-    contractOut && detail === "full"
-      ? contractOut.ok
-        ? contractOut.c
-        : unavailableMark(contractOut.error)
+    fullOut && detail === "full"
+      ? fullOut.ok
+        ? fullOut.c
+        : unavailableMark(fullOut.error)
       : undefined;
   let start: SpaceStart | ReturnType<typeof unavailableMark> | undefined;
   if (contractOut) {

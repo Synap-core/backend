@@ -36,6 +36,7 @@ import {
   lastInteractionWindowFields,
 } from "../../utils/entity-list-sort.js";
 import { EntityListFiltersSchema } from "../../utils/entity-list-filters.js";
+import { entityWindowInput } from "../entities/window.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { lifecycleConflictOf } from "../../services/lifecycle/conflict.js";
 import {
@@ -183,6 +184,34 @@ export const entitiesRouter = router({
       });
 
       return result.entities;
+    }),
+
+  /**
+   * The cross-kind time window (decision 34706bfd): every record dated in
+   * `[from, to)` in a space or a project, with which temporal field matched
+   * and its role. Forwards to the regular `window` as the real user (the read
+   * floor is theirs). Hub `GET /entities/window`, MCP `synap_get_entities`
+   * with `window`.
+   * Requires: hub-protocol.read scope
+   */
+  windowEntities: scopedProcedure(["hub-protocol.read"])
+    .input(entityWindowInput.extend({ userId: z.string() }))
+    .query(async ({ input, ctx }) => {
+      assertMayActAs(ctx, input.userId);
+      const callerContext = await createHubProtocolCallerContext(
+        input.userId,
+        ctx.scopes || [],
+        input.workspaceId ?? null
+      );
+      return regularEntitiesRouter.createCaller(callerContext).window({
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        from: input.from,
+        to: input.to,
+        statusCategory: input.statusCategory,
+        limit: input.limit,
+        detail: input.detail,
+      });
     }),
 
   /**

@@ -77,6 +77,15 @@ export interface IsDelegationGrant {
    * a grant the pod already checked; the hub validates its shape again.
    */
   appGrant?: Record<string, unknown> | null;
+  /**
+   * An APP's chat turn acting as the person's Synap AI (`ceiling_required`
+   * claim): the hub bounds it by the person's Synap AI ceiling ONLY and
+   * refuses it when there is none, never the full-access delegation grant.
+   * The app's own grant is NOT carried (founder, 2 Dec 2026, pod ask
+   * "chat-turn-grant-model": the AI's reads have no logic tied to the app's
+   * grant). Unset: the person's own turn, as before.
+   */
+  ceilingRequired?: boolean;
 }
 
 /** The biggest `app_grant` claim a delegation may carry (bytes of JSON). */
@@ -90,6 +99,8 @@ export interface VerifiedIsDelegation {
   scopes: string[];
   /** The `app_grant` claim, or null for a delegation with no app grant. */
   appGrant: Record<string, unknown> | null;
+  /** The `ceiling_required` claim: an app's turn as the person's Synap AI. */
+  ceilingRequired: boolean;
   /** The IS origin the token was minted for. */
   audience: string;
   jti: string;
@@ -151,6 +162,7 @@ export function mintIsDelegationToken(
       ...(grant.agentUserId ? { act: { sub: grant.agentUserId } } : {}),
       ...(grant.channelId ? { channel_id: grant.channelId } : {}),
       ...(grant.runId ? { run_id: grant.runId } : {}),
+      ...(grant.ceilingRequired ? { ceiling_required: true } : {}),
       scope: IS_DELEGATION_SCOPES.join(" "),
       max_exp: maxExp,
     },
@@ -277,6 +289,14 @@ export async function verifyIsDelegationToken(
       throw invalid("carries an invalid app grant");
     appGrant = raw as Record<string, unknown>;
   }
+  // FAIL CLOSED: anything but `true` present is a refused token, never read
+  // as "not required" (which would let the turn fall to the full grant).
+  if (
+    payload.ceiling_required !== undefined &&
+    payload.ceiling_required !== true
+  )
+    throw invalid("carries an invalid ceiling requirement");
+  const ceilingRequired = payload.ceiling_required === true;
 
   return {
     operatorUserId: sub,
@@ -285,6 +305,7 @@ export async function verifyIsDelegationToken(
     runId,
     scopes,
     appGrant,
+    ceilingRequired,
     audience,
     jti: payload.jti as string,
     expiresAt: exp,
@@ -332,6 +353,7 @@ export async function refreshIsDelegationToken(
       runId: previous.runId,
       maxExpiresAt: previous.maxExpiresAt,
       appGrant: previous.appGrant,
+      ceilingRequired: previous.ceilingRequired,
     },
     now
   );

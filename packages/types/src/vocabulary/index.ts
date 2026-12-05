@@ -4082,6 +4082,7 @@ export const SPACE_BRIEF_FIELD_LABELS: Readonly<
   rules: "Rules",
   skills: "Skills",
   fetch: "Where to look",
+  intents: "Requests it takes",
 };
 
 /** The label for a brief field; an unknown key humanizes rather than leaks. */
@@ -4243,6 +4244,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "admin-actions": "Admin actions always ask",
     "force-propose": "A change of scope or identity",
     "project-filing": "Filing into a project",
+    "agent-set-off-automation": "Your automation, set off by an AI",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",

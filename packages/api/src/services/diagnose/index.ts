@@ -42,7 +42,24 @@ import {
   automations,
   ProposalStatus,
   notAnAppAgent,
+  getRequestGrant,
+  type KeyGrant,
 } from "@synap/database";
+import {
+  REFUSAL_AGENT_ID,
+  REFUSAL_FEED_WITHOUT_FLOW_TYPE,
+  REFUSAL_RUN_ID,
+  diagnoseUnknownMode,
+  refusalForClass,
+  refusalForFlowType,
+  FENCED_CLASS_MODES,
+  FENCED_FLOW_TYPES,
+} from "./fenced-modes.js";
+import {
+  grantHoldsAction,
+  isFencedGrant,
+} from "../../access/grant-door-fence.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "../../connectors/external-dispatch-constants.js";
 import { authoredByUser } from "../agent-identity-service.js";
 import type { ProposalRevision } from "@synap/database";
@@ -59,6 +76,7 @@ import {
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { listRuns, listRunGroups, getRun } from "../runs/index.js";
 import { readUsageForCaller } from "../usage/read-usage.js";
+import { diagnoseHealthSection } from "./health-section.js";
 import { TRPCError } from "@trpc/server";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../proposals/proposal-class.js";
 import { findProposalTwins } from "../proposals/twin-key.js";
@@ -90,6 +108,7 @@ import { readPlaybookSkillReadiness } from "../playbooks/playbook-skill-prefligh
 import { openLink } from "../../utils/deep-links.js";
 import { isFullUuid, resolveObjectKind } from "./resolve-object-kind.js";
 import {
+  diagnoseGrantedSpace,
   diagnoseWorkspaceClass,
   diagnoseWorkspaceObject,
 } from "./workspace.js";
@@ -101,7 +120,9 @@ import type {
   CapabilityComposition,
   ObjectKind,
   FlowType,
+  GrantedRunRow,
 } from "./types.js";
+import type { UnifiedRun } from "../runs/types.js";
 
 const CLASS_VALUES: DiagnoseClass[] = [
   "proposal",
@@ -112,6 +133,8 @@ const CLASS_VALUES: DiagnoseClass[] = [
   "run",
   "workspace",
   "usage",
+  "work",
+  "reactions",
 ];
 
 /* `CAPABILITY_RUN_PROPOSAL_TYPE` — the agnostic-capability last-mile executor's
@@ -175,6 +198,8 @@ function boundDiagnoseValue(value: unknown): unknown {
 export interface DiagnoseInput {
   /** The caller's human user floor. */
   userId: string;
+  /** The agent acting for the caller, when a key is an agent's (space health reads under it). */
+  agentUserId?: string | null;
   // ── new grammar ──
   /** Explicit agent-quality scorecard. */
   agentId?: string;
@@ -202,10 +227,34 @@ export interface DiagnoseInput {
   client?: string;
 }
 
+/** `since` as a date; a value that is not one is left out (the default window applies). */
+function parseSince(v: string | undefined): Date | undefined {
+  if (!v) return undefined;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
+/** What a bare id answers when nothing diagnosable is behind it. */
+function absentIdError(id: string): { error: string } {
+  return {
+    error: isFullUuid(id)
+      ? `No diagnosable object found for id ${id}`
+      : `"${id}" is not a full id — pass the complete UUID (the list tools return it verbatim)`,
+  };
+}
+
 export async function diagnoseRouter(
   input: DiagnoseInput
 ): Promise<DiagnoseResult> {
   const { userId } = input;
+
+  // A key the grant FENCES is answered per mode (`fenced-modes.ts`): the
+  // health of a space its grant names, and the modes whose every query goes
+  // through the grant. Everything below reads the whole pod on the person's
+  // floor, which no grant bounds, so it is never reached (the door admits the
+  // key, this is where the mode narrows: `DIAGNOSE` in grant-door-fence.ts).
+  const grant = getRequestGrant();
+  if (grant && isFencedGrant(grant)) return diagnoseFenced(input, grant);
 
   // 1. Explicit agent-quality intent.
   if (input.agentId) {
@@ -229,13 +278,7 @@ export async function diagnoseRouter(
   // 3. Bare id → auto-detect kind, explain state + why.
   if (input.id) {
     const resolved = await resolveObjectKind(input.id, userId);
-    if (!resolved) {
-      return {
-        error: isFullUuid(input.id)
-          ? `No diagnosable object found for id ${input.id}`
-          : `"${input.id}" is not a full id — pass the complete UUID (the list tools return it verbatim)`,
-      };
-    }
+    if (!resolved) return absentIdError(input.id);
     // An agent-user id is really "OBJECT where kind=agent" → the quality view.
     // Use `resolved.id`, not `input.id`: the correlationId fallback in
     // resolveObjectKind resolves a stamped correlationId to the underlying
@@ -244,7 +287,10 @@ export async function diagnoseRouter(
     if (resolved.kind === "agent") {
       return agentScorecard({ userId, agentId: resolved.id });
     }
-    return diagnoseObject(userId, resolved.kind, resolved.id);
+    return diagnoseObject(userId, resolved.kind, resolved.id, {
+      agentUserId: input.agentUserId ?? null,
+      since: input.since,
+    });
   }
 
   // 4. A diagnosable class as a surface.
@@ -278,6 +324,136 @@ export async function diagnoseRouter(
   });
 }
 
+const refuse = (message: string): never => {
+  throw new TRPCError({ code: "FORBIDDEN", message });
+};
+
+/** `<subject>.read` is not held by any scope: the answer is withheld, not 0. */
+const withheldClass = (type: DiagnoseClass, subject: string): ClassReport => ({
+  mode: "class",
+  type,
+  summary: `Withheld: this key's grant does not read ${subject}s, so they cannot be counted here (this is not "none").`,
+  detail: { withheld: true, needs: `${subject}.read` },
+});
+
+/** What every fenced answer says it covers: never a bare "none". */
+const OF_WHAT_THE_KEY_READS = "of what this key's grant reads";
+
+/**
+ * A fenced answer is a count over what the grant reads, not over the pod: an
+ * empty one says so (`<subject>.read` is held by SOME scope, which may reach
+ * nothing: a pinned scope with no matching row).
+ */
+function ofWhatTheKeyReads(report: ClassReport): ClassReport {
+  if (report.detail.withheld === true) return report;
+  return {
+    ...report,
+    summary: `Of what this key reads: ${report.summary}`,
+    detail: { ...report.detail, scope: OF_WHAT_THE_KEY_READS },
+  };
+}
+
+async function fencedClass(
+  userId: string,
+  grant: KeyGrant,
+  type: DiagnoseClass,
+  workspaceId: string | undefined
+): Promise<ClassReport | { error: string }> {
+  const mode = FENCED_CLASS_MODES[type];
+  if (
+    mode.allowed &&
+    mode.subject &&
+    !grantHoldsAction(grant, mode.subject, "read")
+  )
+    return withheldClass(type, mode.subject);
+  const report = await diagnoseClass(userId, type, workspaceId);
+  return "mode" in report ? ofWhatTheKeyReads(report) : report;
+}
+
+/** The fields of a feed row the grant bounds (see `GrantedRunRow`). */
+const toGrantedRunRow = (r: UnifiedRun): GrantedRunRow => ({
+  id: r.id,
+  flowType: r.flowType,
+  flowId: r.flowId,
+  flowName: r.flowName,
+  status: r.status,
+  startedAt: r.startedAt,
+  completedAt: r.completedAt,
+  lastActivityAt: r.lastActivityAt,
+  workspaceId: r.workspaceId,
+});
+
+async function diagnoseFenced(
+  input: DiagnoseInput,
+  grant: KeyGrant
+): Promise<DiagnoseResult> {
+  const { userId } = input;
+  // The MCP door only casts its arguments (the Hub door validates): every
+  // value is checked for its type here, and a malformed one is refused.
+  const workspaceId =
+    typeof input.workspaceId === "string" ? input.workspaceId : undefined;
+  if (input.agentId) return refuse(REFUSAL_AGENT_ID);
+  if (input.runId) return refuse(REFUSAL_RUN_ID);
+  if (input.id) {
+    if (typeof input.id !== "string")
+      return refuse(diagnoseUnknownMode("id", input.id));
+    const report = await diagnoseGrantedSpace(userId, input.id, {
+      reader: {
+        userId,
+        agentUserId: input.agentUserId ?? null,
+        isHubProtocol: true,
+      },
+      since:
+        typeof input.since === "string" ? parseSince(input.since) : undefined,
+    });
+    return report ?? absentIdError(input.id);
+  }
+  if (input.type) {
+    const refused = refusalForClass(input.type);
+    if (refused) return refuse(refused);
+    return fencedClass(userId, grant, input.type, workspaceId);
+  }
+  if (input.flowType || input.flowId) {
+    if (!input.flowType) return refuse(REFUSAL_FEED_WITHOUT_FLOW_TYPE);
+    const refused = refusalForFlowType(input.flowType);
+    if (refused) return refuse(refused);
+    const mode = FENCED_FLOW_TYPES[input.flowType];
+    if (
+      mode.allowed &&
+      mode.subject &&
+      !grantHoldsAction(grant, mode.subject, "read")
+    )
+      return {
+        error: `Withheld: this key's grant does not read ${mode.subject}s, so this run feed cannot be listed (this is not "none").`,
+      };
+    const runs = await listRuns({
+      userId,
+      flowType: input.flowType,
+      flowId: typeof input.flowId === "string" ? input.flowId : undefined,
+      limit: typeof input.limit === "number" ? input.limit : undefined,
+    });
+    return {
+      mode: "granted-run-feed",
+      scope: OF_WHAT_THE_KEY_READS,
+      runs: runs.map(toGrantedRunRow),
+    };
+  }
+  // No arguments: a summary over what the grant reads. Not the whole-pod
+  // health, whose reads (capabilities, agents, the review queue on the
+  // person's floor) no grant bounds.
+  const [proposals, sessions] = await Promise.all([
+    fencedClass(userId, grant, "proposal", workspaceId),
+    fencedClass(userId, grant, "session", workspaceId),
+  ]);
+  if (!("mode" in proposals) || !("mode" in sessions))
+    return { error: "The summary could not be read." };
+  return {
+    mode: "granted-summary",
+    summary: `${proposals.summary} ${sessions.summary}`,
+    detail: { proposals, sessions },
+  };
+}
+
 /** The session ids a run approval's receipt (`data.runResult.started[]`) names. */
 function readStartedSessionIds(runResult: unknown): string[] {
   const started = (runResult as { started?: unknown } | null | undefined)
@@ -293,7 +469,8 @@ function readStartedSessionIds(runResult: unknown): string[] {
 async function diagnoseObject(
   userId: string,
   kind: ObjectKind,
-  id: string
+  id: string,
+  reader?: { agentUserId?: string | null; since?: string }
 ): Promise<ObjectReport | CapabilityComposition | { error: string }> {
   switch (kind) {
     // Runs already have the richest "why" — reuse today's getRun verbatim.
@@ -659,7 +836,14 @@ async function diagnoseObject(
     // inlined, so OBJECT and CLASS mode read the SAME landscape loader and can
     // never report two different pictures of the same workspace.
     case "workspace":
-      return diagnoseWorkspaceObject(userId, id);
+      return diagnoseWorkspaceObject(userId, id, {
+        reader: {
+          userId,
+          agentUserId: reader?.agentUserId ?? null,
+          isHubProtocol: true,
+        },
+        since: parseSince(reader?.since),
+      });
 
     // A completed external-dispatch send — resolved by `resolveObjectKind`'s
     // correlationId fallback (no row of its own; `id` here IS the
@@ -955,10 +1139,15 @@ async function diagnoseClass(
     // The review queue as a product: backlog + duplicate clusters (real twins:
     // the same change proposed twice, `findProposalTwins`).
     case "proposal": {
+      // The key's grant (`grantReadPredicate`, absent for an unfenced caller)
+      // narrows every proposal read here: a fenced key counts only the
+      // proposals its grant reads.
+      const grantWhere = grantReadPredicate(proposals);
       const lensWhere = and(
         userVisibleWhere(proposals.workspaceId, userId),
         eq(proposals.status, ProposalStatus.PENDING),
-        workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined
+        workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined,
+        grantWhere
       );
       // EXACT count + oldest: the scan below is capped and feeds only the
       // duplicate clusters, so its length is never the number reported.
@@ -999,7 +1188,8 @@ async function diagnoseClass(
           and(
             authoredByUser(userId),
             eq(proposals.status, ProposalStatus.PENDING),
-            workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined
+            workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined,
+            grantWhere
           )
         );
       // Twins, not the review fingerprint's groups: seven runs of one delete
@@ -1233,6 +1423,12 @@ async function diagnoseClass(
     // `workspaceId` narrows it to one lens, exactly like every other class arm.
     case "workspace":
       return diagnoseWorkspaceClass(userId, workspaceId);
+
+    // Pod health sections (plan 8e355eba W1): pod-wide, pod admins only;
+    // `workspaceId` does not narrow them (no metric is per space yet).
+    case "work":
+    case "reactions":
+      return diagnoseHealthSection(userId, type);
 
     // Entities are diagnosed per-id (OBJECT), not as a health surface.
     case "entity":

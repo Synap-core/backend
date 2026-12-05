@@ -57,9 +57,14 @@ import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import type { PackageUpdateReceipt } from "@synap-core/types/package-updates";
+import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import { assertOfficialDefinition } from "../capabilities/official-catalog-trust.js";
 import { recordPackageUpdateReceipt } from "../package-updates/receipts.js";
 import { clearAfterRendererBundleInstall } from "./renderer-bundle-update-state.js";
+import {
+  startRendererInstallTimer,
+  type RendererInstallTimer,
+} from "./install-timing.js";
 import {
   installRendererBundle,
   type InstalledRendererBundle,
@@ -78,6 +83,12 @@ export const RENDERER_BUNDLE_PLAN_REQUIRED =
   "renderer_bundle_plan_required" as const;
 export const RENDERER_BUNDLE_POD_NOT_LIVE =
   "renderer_bundle_pod_not_live" as const;
+/**
+ * The control plane keeps ONE row per bundle (its version is updated in
+ * place), so an exact version it no longer holds was replaced by a newer one.
+ */
+export const RENDERER_BUNDLE_VERSION_GONE =
+  "renderer_bundle_version_gone" as const;
 
 /** The CP's refusal code for a live pod no Synap plan covers. */
 const CP_PLAN_REQUIRED = "OFFICIAL_BUNDLE_PLAN_REQUIRED";
@@ -156,6 +167,7 @@ async function requestOfficialRendererBundle(input: {
   slug: string;
   version?: string | null;
   meta?: boolean;
+  timer?: RendererInstallTimer;
 }): Promise<Record<string, unknown> | null> {
   const base = controlPlaneBaseUrl();
   if (!base) {
@@ -196,15 +208,17 @@ async function requestOfficialRendererBundle(input: {
     : encodeURIComponent(input.slug);
   let res: Response;
   try {
-    res = await fetch(
-      `${base.replace(/\/$/, "")}/internal/renderer-bundles/${path}${
-        input.meta ? "?meta=1" : ""
-      }`,
-      {
-        headers: auth.headers,
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      }
-    );
+    const doFetch = () =>
+      fetch(
+        `${base.replace(/\/$/, "")}/internal/renderer-bundles/${path}${
+          input.meta ? "?meta=1" : ""
+        }`,
+        {
+          headers: auth.headers,
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        }
+      );
+    res = await (input.timer ? input.timer.time("fetch", doFetch) : doFetch());
   } catch (err) {
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
@@ -213,10 +227,10 @@ async function requestOfficialRendererBundle(input: {
       }). Retry the install later; nothing was installed.`,
     });
   }
-  const body = (await res.json().catch(() => null)) as Record<
-    string,
-    unknown
-  > | null;
+  const parseBody = () => res.json().catch(() => null);
+  const body = (await (input.timer
+    ? input.timer.time("parse", parseBody)
+    : parseBody())) as Record<string, unknown> | null;
   if (res.status === 403 && body?.code === CP_PLAN_REQUIRED) {
     throw refused(
       RENDERER_BUNDLE_PLAN_REQUIRED,
@@ -232,12 +246,17 @@ async function requestOfficialRendererBundle(input: {
   if (res.status === 403 && body?.code === CP_POD_JWT_REQUIRED) {
     throw notEnrolled();
   }
+  if (res.status === 404 && input.version) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Version ${input.version} of the renderer bundle "${input.slug}" is no longer at the control plane: a newer version replaced it. Nothing was installed.`,
+      cause: { reasonCode: RENDERER_BUNDLE_VERSION_GONE },
+    });
+  }
   if (res.status === 404) {
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: `The control plane has no renderer bundle "${input.slug}"${
-        input.version ? ` at ${input.version}` : ""
-      }.`,
+      message: `The control plane has no renderer bundle "${input.slug}".`,
     });
   }
   if (!res.ok) {
@@ -253,6 +272,7 @@ async function requestOfficialRendererBundle(input: {
 export async function fetchOfficialRendererBundle(input: {
   slug: string;
   version?: string | null;
+  timer?: RendererInstallTimer;
 }): Promise<FetchedRendererBundle> {
   const body = await requestOfficialRendererBundle(input);
   const pkg = body?.package as
@@ -316,13 +336,14 @@ export async function fetchOfficialRendererBundleMeta(input: {
 /**
  * Is this the bundle asked for, and does Synap's signed index vouch for it?
  * Throws PRECONDITION_FAILED (`MARKET_OFFICIAL_UNVERIFIED`) when not.
+ * Returns the definition's content hash, computed once, for the install.
  */
 export async function admitOfficialRendererBundle(input: {
   slug: string;
   /** The version asked, if any. */
   version?: string | null;
   fetched: FetchedRendererBundle;
-}): Promise<void> {
+}): Promise<string> {
   const { definition, version } = input.fetched;
   const meta = definition._meta as { slug?: unknown } | undefined;
   const namedSlug = meta && typeof meta === "object" ? meta.slug : undefined;
@@ -336,12 +357,18 @@ export async function admitOfficialRendererBundle(input: {
       `The control plane served "${input.slug}" at "${version}", not "${input.version}". Nothing was installed.`
     );
   }
+  // The ONE hash of the definition (106-182 ms on the 7.8 MB bundle): the
+  // signed-index check reads it, and the install records it. Computed from
+  // the definition here, never taken from the CP's say-so.
+  const contentHash = officialContentHash(RENDERER_BUNDLE_KIND, definition);
   await assertOfficialDefinition({
     kind: RENDERER_BUNDLE_KIND,
     slug: input.slug,
     version,
     definition,
+    contentHash,
   });
+  return contentHash;
 }
 
 export const RENDERER_BUNDLE_KIT_REMOVED =
@@ -412,23 +439,37 @@ export async function installOfficialRendererBundle(input: {
 }): Promise<
   InstalledRendererBundle & { receipt: PackageUpdateReceipt | null }
 > {
-  const fetched = await fetchOfficialRendererBundle(input);
-  await admitOfficialRendererBundle({ ...input, fetched });
-  if (input.holdKitRemoval) {
-    const used = await kitExportsStillUsed(input.slug, fetched.definition);
-    if (used.length > 0) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: `This version drops ${used.join(", ")} from the kit, which another cell on this pod may use. It waits for a person to apply it. Nothing was installed.`,
-        cause: { reasonCode: RENDERER_BUNDLE_KIT_REMOVED, names: used },
-      });
+  const timer = startRendererInstallTimer(input.slug);
+  let installed: InstalledRendererBundle;
+  try {
+    const fetched = await fetchOfficialRendererBundle({ ...input, timer });
+    const contentHash = await timer.time("admit", () =>
+      admitOfficialRendererBundle({ ...input, fetched })
+    );
+    if (input.holdKitRemoval) {
+      const used = await timer.time("kitRemoval", () =>
+        kitExportsStillUsed(input.slug, fetched.definition)
+      );
+      if (used.length > 0) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `This version drops ${used.join(", ")} from the kit, which another cell on this pod may use. It waits for a person to apply it. Nothing was installed.`,
+          cause: { reasonCode: RENDERER_BUNDLE_KIT_REMOVED, names: used },
+        });
+      }
     }
+    installed = await installRendererBundle(fetched.definition, {
+      userId: input.userId,
+      source: OFFICIAL_SOURCE_ID,
+      version: fetched.version,
+      contentHash,
+      timer,
+    });
+    timer.finish("installed", { version: installed.version });
+  } catch (err) {
+    timer.finish("failed");
+    throw err;
   }
-  const installed = await installRendererBundle(fetched.definition, {
-    userId: input.userId,
-    source: OFFICIAL_SOURCE_ID,
-    version: fetched.version,
-  });
   await clearAfterRendererBundleInstall(installed.slug);
   const from = installed.previousVersion;
   const receipt =

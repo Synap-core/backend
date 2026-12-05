@@ -361,6 +361,12 @@ export interface AppAccessCeiling {
 	 * AND a pod-wide read (`isPodWideReadPermission`).
 	 */
 	readonly allSpacesReads: readonly string[];
+	/**
+	 * Where a read with no pod-wide form may hold under All spaces (pinned
+	 * reads): the spaces the person may read that the app DECLARED, made from
+	 * one of its `synap_templates`. Absent or empty: none (fail closed).
+	 */
+	readonly pinnedReadSpaces?: readonly string[];
 	/** Where the person may give a read. */
 	readonly read: {
 		readonly projects: readonly string[];
@@ -391,6 +397,11 @@ export interface NamedAppAccess {
 	readonly version: typeof APP_ACCESS_VERSION;
 	readonly permissions: readonly string[];
 	readonly read: {
+		/** Under All spaces: the reads that stay in their declared spaces. */
+		readonly pinned?: {
+			readonly permissions: readonly string[];
+			readonly spaces: readonly NamedSpace[];
+		};
 		/** "all" under All spaces too (Q1: every project is included). */
 		readonly projects: "all" | readonly NamedProject[];
 		readonly spaces: "all" | readonly NamedSpace[];
@@ -826,6 +837,13 @@ export interface TrackKpi {
 	/** The user (or agent) id that stated `current`. */
 	updatedBy?: string;
 }
+declare const FORWARD_REFUSALS: readonly [
+	"moved_back",
+	"other_branch",
+	"at_or_past_target",
+	"not_declared"
+];
+export type ForwardRefusal = (typeof FORWARD_REFUSALS)[number];
 declare const TRANSITION_SUBJECT_TYPES: readonly [
 	"entity",
 	"track",
@@ -4840,6 +4858,13 @@ export interface SpaceBriefSkillRef {
 	mode: SpaceSkillMode;
 	when?: string;
 }
+/** One request a space takes, in the owner's words. */
+export interface SpaceBriefIntent {
+	/** The request as a short phrase ("write a LinkedIn post"). */
+	phrase: string;
+	/** The language it is written in (BCP 47: `en`, `fr`, `pt-BR`). Optional. */
+	locale?: string;
+}
 /** The brief, as stored at `settings.onboarding`. */
 export interface SpaceBrief {
 	/** What this space is for, day to day (steady state). */
@@ -4868,6 +4893,14 @@ export interface SpaceBrief {
 	skills?: SpaceBriefSkillRef[];
 	/** Where to look before acting. */
 	fetch?: SpaceBriefFetchHint[];
+	/**
+	 * The requests this space takes, in its owner's words (at most
+	 * `SPACE_INTENT_COUNT_CAP`, each at most `SPACE_INTENT_PHRASE_CAP`
+	 * characters). `find` ranks spaces on them. NOT part of the built brief
+	 * orient serves under the 2 KB budget: the space contract and the start
+	 * block carry them, capped.
+	 */
+	intents?: SpaceBriefIntent[];
 }
 export interface SpaceBriefFieldChange {
 	field: keyof SpaceBrief;
@@ -7476,6 +7509,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "attention.needsYou": readonly [
 		"profileSlug",
+		"profileSlugs",
 		"trackId",
 		"limit"
 	];
@@ -7509,6 +7543,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "flow.of": readonly [
 		"profileSlug",
+		"profileSlugs",
 		"trackId",
 		"windowDays",
 		"firstN",
@@ -7549,7 +7584,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"count"
 	];
 	readonly "playbook.process": readonly [
-		"playbookId"
+		"playbookId",
+		"playbookIds"
 	];
 	readonly "playbook.scorecard": readonly [
 		"playbookId"
@@ -10828,6 +10864,13 @@ export type RendererRef = {
 	kind: "source-app";
 	title?: string;
 };
+declare const TEMPORAL_ROLES: readonly [
+	"at",
+	"start",
+	"end",
+	"due"
+];
+export type TemporalRole = (typeof TEMPORAL_ROLES)[number];
 export interface EffectiveProperty extends PropertyDef {
 	required: boolean;
 	defaultValue: unknown;
@@ -10838,6 +10881,14 @@ export interface EffectiveProperty extends PropertyDef {
 	 * (`nearestLifecycleLink`). Read it; never guess from a select's name.
 	 */
 	isLifecycle: boolean;
+	/**
+	 * When this DATE property says the profile's records happen
+	 * (`at | start | end | due`, `utils/temporal-role.ts`), from the link that
+	 * declares it — the NEAREST profile in the hierarchy wins, as for the
+	 * lifecycle. Null = no role. Optional only so hand-built fixtures keep
+	 * compiling; `getEffectiveProperties` always sets it.
+	 */
+	temporalRole?: TemporalRole | null;
 }
 /**
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
@@ -11698,6 +11749,39 @@ export interface ProposalToolRun {
 	 */
 	parameters: ProposalToolRunParameter[];
 }
+/** A pod object a flow names, to open. */
+export interface OutboundRef {
+	kind: "channel" | "entity";
+	id: string;
+}
+/**
+ * The pod's projection of where a message or a tool run goes
+ * (`review.outbound`, built by the pod's request read): the joins a client
+ * cannot make. Within the viewer's read floor: an account that is not theirs
+ * and a recipient they cannot read are `null`. Never a secret, a token or an
+ * external id.
+ */
+export interface ProposalOutbound {
+	/** The service it lands on (`resolveServiceIdFor`), or null when none is known. */
+	serviceId: string | null;
+	/** The destination's own name when no known service names it (a tool's name). */
+	name: string | null;
+	/** The web address it calls, when the tool declares one. */
+	host: string | null;
+	/**
+	 * The account it acts as: `{label}` (a messaging account's name), `{label:
+	 * null}` (the viewer's own connection, which carries no name), or null (no
+	 * account, or not one the viewer holds).
+	 */
+	account: {
+		label: string | null;
+	} | null;
+	/** Who receives it, when the viewer can read them. */
+	recipient: {
+		name: string;
+		ref: OutboundRef | null;
+	} | null;
+}
 /**
  * Governance grant-option derivation — "always approve for…" menu.
  *
@@ -11710,10 +11794,11 @@ export interface ProposalToolRun {
  * offerable and the exact `governanceRules.create` payload each one writes.
  *
  * Pure, no UI/runtime dependencies — safe to import from any frontend
- * (browser, Electron, Next.js) or server context. This is the SINGLE SOURCE
- * for the derivation: `synap-app`'s `GovernanceMenu` (end-user "Always
- * approve for…") and `pod-admin`'s `AlwaysApproveMenu` ("Approve & always…")
- * both call it — see those files for the two `GovernanceGrantMode`s they use.
+ * (browser, Electron, Next.js) or server context. `synap-app`'s
+ * `GovernanceMenu` (end-user "Always approve for…") calls it. Pod admin's
+ * "Always" sheet no longer does: it reads the ONE always derivation,
+ * `deriveAlwaysRuleOptions` (`../trust-ladder/always-rules.ts`, design
+ * c38564eb), which the desktop app and Relay adopt next.
  */
 /** The exact `governanceRules.create` input shape (see
  * `packages/api/src/routers/governance-rules.ts`'s `CreateInputSchema`). */
@@ -12493,6 +12578,13 @@ export interface ProposalReviewModel {
 	 * leave the pod) — see {@link ProposalToolRun}.
 	 */
 	toolRun?: ProposalToolRun;
+	/**
+	 * Present ONLY for a message sent outside or a tool run: where it lands, as
+	 * the pod joins it (the service, the account's label, the recipient), within
+	 * the viewer's read floor. Never a secret, a token or an external id — see
+	 * {@link ProposalOutbound}.
+	 */
+	outbound?: ProposalOutbound;
 	events: ProposalReviewEvent[];
 }
 /**
@@ -13299,7 +13391,7 @@ export type PropertyRelationRefusedReason =
  | "exposure-relation"
 /** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
  | "shared-property-def"
-/** Another property of this template already declares the same relation. */
+/** Another property of the SAME kind already declares the same relation. */
  | "duplicate-relation"
 /** Reading the live defs failed (transient) — retried on the next reconcile. */
  | "read-failed"
@@ -13330,7 +13422,8 @@ declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"openingQuestions",
 	"doneWhen",
 	"anchors",
-	"fetch"
+	"fetch",
+	"intents"
 ];
 export type SpaceBriefSeededField = (typeof SPACE_BRIEF_SEEDED_FIELDS)[number];
 export type BriefFieldOutcome = "adopted" | "kept" | "removed" | "updated" | "written";
@@ -13725,6 +13818,8 @@ declare const SESSION_KINDS: readonly [
 	"receipt"
 ];
 export type SessionKind = (typeof SESSION_KINDS)[number];
+/** Who a standing answer covers: this AI, or every AI on the pod. */
+export type AlwaysRuleLevel = "agent" | "pod";
 declare const TRUST_RUNGS: readonly [
 	"ask",
 	"propose",
@@ -16842,6 +16937,88 @@ export interface PlanStepSummary {
 	/** A skill step's slug — the ref `synap_load_skill` resolves. */
 	slug?: string;
 }
+/** A space the caller can see that holds an active kind with the slug. */
+export interface KindElsewhere {
+	workspaceId: string;
+	/** The space's name. */
+	name: string;
+}
+/** What a person needs to understand a missing kind. */
+export interface KindMissingDetail {
+	/** The slug the write named. */
+	profileSlug: string;
+	/** The kind's display name where it exists (first match), when known. */
+	kindName?: string;
+	/** The space the kind was looked up in (null = no space lens). */
+	workspaceId: string | null;
+	/** That space's name, when known. */
+	workspaceName?: string;
+	/** Other spaces the caller can see where the kind exists. Empty = nowhere. */
+	foundIn: KindElsewhere[];
+}
+declare const MEMBER_FIX_KINDS: readonly [
+	"share_kind",
+	"file_elsewhere",
+	"create_kind",
+	"connect"
+];
+export type MemberFixKind = (typeof MEMBER_FIX_KINDS)[number];
+/** One fix a person can press for one failed member. */
+export interface MemberFix {
+	kind: MemberFixKind;
+	/** The kind the member names (its display name, else its slug). */
+	kindName?: string;
+	profileSlug?: string;
+	/**
+	 * The space the fix acts on: the request's space for `share_kind` and
+	 * `create_kind`, the space where the kind exists for `file_elsewhere`.
+	 */
+	spaceId?: string;
+	spaceName?: string;
+	/** `share_kind`: the space the kind lives in now. */
+	fromSpaceId?: string;
+	fromSpaceName?: string;
+	/** `connect`: the service to connect. */
+	provider?: string;
+}
+/** One member of the request that could not be filed, with its fixes. */
+export interface ProposalMemberRepair {
+	/** The member's key (`byOp` key: its ref, or `$opN`). */
+	key: string;
+	/** Its index in the request's operations. */
+	opIndex: number;
+	title?: string;
+	errorClass: string;
+	/** The safe sentence of why it was not filed. */
+	reason: string;
+	/** What the person can press, first = the one to offer first. */
+	fixes: MemberFix[];
+	/** The links that wait for it. */
+	waiting: Array<{
+		key: string;
+		title?: string;
+	}>;
+}
+/**
+ * What a capture that applied part of itself answers its approver: how much
+ * landed, what needs the person (each failed member with the fix to offer
+ * first) and how many links wait. The receipt says it in the person's words
+ * ("1 of 5 filed · 1 needs you: make Source usable in Content OS").
+ */
+export interface ProposalPartialApply {
+	/** Every item of the request. */
+	total: number;
+	/** Items that landed, now or in an earlier attempt. */
+	filed: number;
+	needsYou: Array<{
+		errorClass: string;
+		fix?: MemberFix;
+		key: string;
+		title?: string;
+	}>;
+	/** Links waiting for one of those items. */
+	waiting: number;
+}
 export interface StoredCaptureScope {
 	workspaceId: string | null;
 	projectId: string | null;
@@ -16987,6 +17164,20 @@ export interface SubmitCaptureGraphResult {
 	 * can have failed. Omitted when nothing failed.
 	 */
 	relationsFailed?: MaterializeRelationFailure[];
+	/**
+	 * A capture that applied PART of itself (`writeReceipt.state: "partial"`,
+	 * founder 3 Dec 2026): what landed (`filed` of `total`), each member that
+	 * could not be filed with the fix to offer and why, and how many links
+	 * wait on them. Omitted when the whole graph landed.
+	 */
+	partial?: ProposalPartialApply & {
+		failed: Array<{
+			errorClass: string;
+			key: string;
+			reason: string;
+			title?: string;
+		}>;
+	};
 	writeReceipt: {
 		/** applied path only: fresh-created vs linked-existing counts + ids. */
 		created?: number;
@@ -17198,6 +17389,42 @@ export type UndoPromotePropertyToBodyResult = {
 	reason: UndoPromoteToBodyRefusal;
 	status: "refused";
 };
+export interface TimeWindowMatch {
+	/** ISO-8601 instant. */
+	at: string;
+	/** The property slug that matched. */
+	field: string;
+	role: TemporalRole;
+	/** `kind`: the record's own date; `role`: a date on one of its facets. */
+	via: "kind" | "role";
+	/** With `via: "role"`: which role, which facet, and that facet's status. */
+	roleSlug?: string;
+	facetId?: string;
+	status?: string | null;
+	statusCategory?: string | null;
+}
+export interface TimeWindowItem {
+	id: string;
+	title: string | null;
+	kind: string;
+	workspaceId: string | null;
+	status: string | null;
+	statusCategory: string | null;
+	/** Earliest first. */
+	matched: TimeWindowMatch[];
+	properties?: Record<string, unknown>;
+	createdAt?: string;
+	updatedAt?: string;
+}
+export interface TimeWindowResult {
+	from: string;
+	to: string;
+	items: TimeWindowItem[];
+	/** More matches exist past `limit`: narrow the window or raise `limit`. */
+	truncated: boolean;
+	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
+	temporalFields: number;
+}
 /**
  * @synap/playbooks — Playbooks & Capability Substrate contracts
  *
@@ -19517,6 +19744,24 @@ export interface ProposalStatusMove {
 	 */
 	from?: ProposalStatusOption | null;
 	to: ProposalStatusOption;
+	/**
+	 * Every step, in order, the last one `to`: present only for a move of
+	 * several steps (two moves an AI asked one after the other, merged at
+	 * filing, `merge-pending-move.ts`).
+	 */
+	path?: ProposalStatusOption[];
+	/**
+	 * A PENDING request whose subject moved after it was filed (its status is
+	 * no longer `from`): where it stands now, and whether approving still
+	 * applies from there (`planPathApproval`, the decision the approval itself
+	 * takes). `remaining`: the steps approving would still take, in order.
+	 */
+	movedSince?: {
+		applies: boolean;
+		now: ProposalStatusOption | null;
+		refusal?: ForwardRefusal;
+		remaining?: string[];
+	};
 	/** The role slug for a facet move, else the entity's kind (profile slug). */
 	subjectKind: string | null;
 	subjectName: string | null;
@@ -19641,6 +19886,12 @@ export interface ProposalGovernanceRule {
 	targetPattern: string;
 	/** The agent the rule trusts — its NAME only; absent when it has none. */
 	agentName?: string;
+	/** Who, what and which answer, so a surface names the rule in the words
+	 *  its "Always" said (`alwaysRuleName`, `@synap-core/types/trust-ladder`). */
+	principalKind?: string;
+	targetKind?: string;
+	targetProfile?: string;
+	verdict?: string;
 }
 /** One distinct origin behind a cluster's proposals. */
 export interface ProposalClusterSource {
@@ -19987,6 +20238,14 @@ export interface ProposalExecutorResult {
 	 */
 	refusals?: string[];
 	/**
+	 * A capture that applied PART of itself (`success: false`): how much
+	 * landed, each member that could not be filed with the fix to offer first,
+	 * and how many links wait on them. The request stays undecided
+	 * (`approval_failed`) with the same on its record, so approving it again
+	 * after a fix files the rest (`member-fixes.ts`).
+	 */
+	partial?: ProposalPartialApply;
+	/**
 	 * Relation ops of an approved composite graph that did NOT land, each with
 	 * the reason the create door gave. Entities are created before edges and each
 	 * edge fails ALONE, so `success: true` with a non-empty list is a PARTIAL
@@ -20138,6 +20397,47 @@ export interface ApprovalRunTwin {
 	/** The record's kind (profile slug). */
 	kind: string;
 }
+/** The thing work would be about: an entity the viewer can read. */
+export interface StartWorkSubject {
+	kind: "entity";
+	id: string;
+	/** Its kind (profile slug). */
+	profileSlug: string;
+	/** Its own name; null when it has none. */
+	name: string | null;
+}
+/** The door an agent calls to take an offer (it adds its own `goal`). */
+export interface StartWorkDoor {
+	tool: "synap_start_session";
+	args: {
+		subjectEntityId: string;
+		templateId?: string;
+	};
+}
+export type StartWorkOffer = {
+	kind: "process";
+	/** The playbook's name, as the viewer may read it. */
+	name: string;
+	playbookId: string;
+	/** Why it is offered (the ranker's one line). */
+	reason: string;
+	start: StartWorkDoor;
+	subject: StartWorkSubject;
+} | {
+	kind: "blank";
+	start: StartWorkDoor;
+	subject: StartWorkSubject;
+};
+export type StartWorkOffers = {
+	offers: StartWorkOffer[];
+	status: "ok";
+} | {
+	reason: "not_applied" | "nothing_landed";
+	status: "none";
+} | {
+	error: string;
+	status: "failed";
+};
 /** What "allow today" raised the agent's daily write ceiling to. */
 export interface AllowedToday {
 	ceilingId: string;
@@ -20208,6 +20508,14 @@ export interface ProposalRepair {
 	 * Absent for a proposal that takes no input.
 	 */
 	setup?: ProposalRepairSetup;
+	/**
+	 * A capture that applied part of itself: each member that could not be
+	 * filed, with the fixes a person can press (make the kind usable here,
+	 * file it where the kind exists, create the kind, connect a service) and
+	 * the links that wait on it (`member-fixes.ts`). Acted on through
+	 * `proposals.repair` `member`. Absent when no member is waiting on a fix.
+	 */
+	members?: ProposalMemberRepair[];
 }
 /** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
 export type SectionOwner = "ai" | "human";
@@ -20319,6 +20627,16 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	notRun?: MaterializedOpRef[];
 	/** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
 	skipped?: MaterializedSkippedOp[];
+	/**
+	 * A capture that applied what it could (`applyWhatItCan`): EVERY member
+	 * that could not be filed, each with its own reason and class (`failedOp`
+	 * is the first of them). They stay pending on the request: approving it
+	 * again (after a fix) files them, and links what already landed
+	 * ({@link resumeStoppedOperations}).
+	 */
+	failedOps?: MaterializedFailedOp[];
+	/** Ops not tried because they wait on a failed member: `on` = its keys. */
+	waiting?: MaterializedWaitingOp[];
 }
 /** One op of a run, addressed the way `byOp` keys it. */
 export interface MaterializedOpRef {
@@ -20335,6 +20653,14 @@ export interface MaterializedFailedOp extends MaterializedOpRef {
 	reason: string;
 	/** `data.failure.errorClass` of the same failure. */
 	errorClass: string;
+	/** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
+	kindMissing?: KindMissingDetail;
+	/** For a connection class: the provider to connect. */
+	providerRef?: string;
+}
+export interface MaterializedWaitingOp extends MaterializedOpRef {
+	/** The `byOp` keys of the failed members it waits on. */
+	on: string[];
 }
 export interface MaterializedSkippedOp extends MaterializedOpRef {
 	/** Why it was left out — redacted at write. */
@@ -20400,6 +20726,19 @@ export interface MaterializedOpRecord {
 	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
 	revertedAt?: string;
 	revertedBy?: string;
+}
+export interface RepairMemberResult {
+	/** The revision to approve: the one this fix made, or the one the reader saw. */
+	revision: number;
+	/**
+	 * `done`: the fix landed, approve now. `sent_for_approval`: the person may
+	 * not make it alone, so it was filed as a request of its own; this one
+	 * waits.
+	 */
+	member: {
+		fixed: "done" | "sent_for_approval";
+		key: string;
+	};
 }
 declare const SystemEventTypes: {
 	readonly WEBHOOK_DELIVERY: "webhooks.deliver.requested";
@@ -21197,6 +21536,12 @@ export interface AccessPlacesOffer {
 	read: {
 		/** Every asked read may ride All spaces. */
 		allSpaces: boolean;
+		/**
+		 * The read spaces the app DECLARED (made from one of its
+		 * `synap_templates`): where a read with no pod-wide form stays under
+		 * All spaces (pinned reads, founder 4 Dec 2026). [] = none.
+		 */
+		declaredSpaceIds: string[];
 		projects: NamedProject[];
 		spaces: NamedSpace[];
 	};
@@ -24177,6 +24522,14 @@ export interface SynthesisSource {
 	substrate: string;
 	id: string;
 	title: string;
+	/**
+	 * The attached document's id, when this is an entity row whose body lives in
+	 * a document (the semantic substrate is made of such rows). ABSENT (never
+	 * null) when the row has none, as library and procedural items never do, so a
+	 * caller can `synap_get_document` it without first fetching the entity to
+	 * learn the id.
+	 */
+	documentId?: string;
 }
 /**
  * A short passage of a runbook the answer would have been composed from,
@@ -24205,8 +24558,9 @@ export interface SupersededSource extends SynthesisSource {
  * `omitted`/`total` alone told a caller only that its answer was partial, with
  * no door to complete it: the agent read "16 of 20 items are not shown" and had
  * no cursor, no id and no follow-up call. `omittedSources` closes that — every
- * dropped item's `{substrate, id, title}`, the SAME shape `sources` already
- * carries, so the agent completes the answer with a tool it already has
+ * dropped item's `{substrate, id, title}` (plus `documentId` when the row has
+ * one), the SAME shape `sources` already carries, so the agent completes the
+ * answer with a tool it already has
  * (`synap_get_entity` / `synap_get_entities` on those ids). No cursor and no
  * server-side paging state: the ids were already computed before the budget
  * check ran, so naming them costs nothing new.
@@ -24961,6 +25315,23 @@ export interface SpaceIntentMatch {
 		hit: number;
 		of: number;
 	};
+	/**
+	 * WHY this space ranked, when it did so on a request it DECLARES
+	 * (`brief.intents`): the phrase its owner wrote, and whether the request
+	 * contained it whole (`phrase`) or shared at least half of its words
+	 * (`words`). Absent when the space ranked on name, kinds or purpose alone.
+	 */
+	intent?: {
+		locale?: string;
+		match: "phrase" | "words";
+		phrase: string;
+		words: string[];
+	};
+}
+/** Spaces that declare the same request equally well: the caller must not pick silently. */
+export interface SpaceTie {
+	workspaceIds: string[];
+	note: string;
 }
 /**
  * The spaces block. `matches` and `error` are mutually exclusive: a failed
@@ -24968,6 +25339,7 @@ export interface SpaceIntentMatch {
  */
 export type FindSpaces = {
 	matches: SpaceIntentMatch[];
+	tie?: SpaceTie;
 } | {
 	error: string;
 };
@@ -28099,6 +28471,18 @@ export type RuleGrantResult = {
 	outcome: "needs_admin";
 	proposalId: string;
 };
+/** The waiting requests one level's rule would decide. */
+export interface AlwaysCovered {
+	level: AlwaysRuleLevel;
+	/** The ids, newest first, never the request the sheet was opened on. */
+	proposalIds: string[];
+}
+export interface AlwaysFor {
+	/** The kind the rule names, or null when the write names none. */
+	kind: string | null;
+	/** Per approve level the derivation offers; empty on a floored request. */
+	covered: AlwaysCovered[];
+}
 export interface ActionModeRow {
 	/** The action's name (the verb id). */
 	action: string;
@@ -28782,7 +29166,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "swap";
+export type ReadingKind = "backup" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "search" | "swap";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -30108,6 +30492,10 @@ export type DecisionFilingOutcome = {
 } | {
 	decisionId: string;
 	status: "updated";
+} | {
+	decisionId?: string;
+	proposalId: string;
+	status: "proposed";
 } | {
 	reason: string;
 	status: "failed";
@@ -34694,6 +35082,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access?: {
 					permissions: string[];
 					read: {
+						pinned?: {
+							permissions: string[];
+							spaces: string[];
+						} | undefined;
 						projects: string[] | "all";
 						spaces: string[] | "all";
 					};
@@ -36021,6 +36413,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access: {
 					permissions: string[];
 					read: {
+						pinned?: {
+							permissions: string[];
+							spaces: string[];
+						} | undefined;
 						projects: string[] | "all";
 						spaces: string[] | "all";
 					};
@@ -42350,7 +42746,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					type: string;
 					updatedAt: Date;
 					userId: string;
-					workingState: string | null;
 					workingStateRevision: number | null;
 					workingStateUpdatedAt: Date | null;
 					workspaceId: string | null;
@@ -43794,6 +44189,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: UpdateEntitiesResult;
+		}>;
+		window: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				detail?: "full" | "lean" | undefined;
+				from: unknown;
+				limit?: number | undefined;
+				projectId?: string | undefined;
+				statusCategory?: string[] | undefined;
+				to: unknown;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: TimeWindowResult;
 		}>;
 	}>>;
 	events: import("@trpc/server").TRPCBuiltRouter<{
@@ -47971,6 +48379,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kinds: NextRungProjection[];
 				readable: boolean;
 			};
+		}>;
+		alwaysFor: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				proposalId: string;
+			};
+			meta: object;
+			output: AlwaysFor;
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -57006,6 +57421,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		updateDocumentPage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				width: number | null;
+			};
+			meta: object;
+			output: {
+				documentPage: {
+					width: number | null;
+				};
+			};
+		}>;
 		updateReview: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				groupBy: "agent" | "package" | "time" | "work";
@@ -57914,6 +58340,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
 		}>;
@@ -57944,6 +58371,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
 		}>;
@@ -59587,9 +60015,31 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					action: "refuse";
 				}>> | undefined;
 				proposalId: string;
+				stopAt?: string | undefined;
 			};
 			meta: object;
-			output: ProposalExecutorResult | {
+			output: {
+				alreadyApproved?: boolean;
+				approvalRun?: ApprovalRunView;
+				created?: number;
+				effect?: ProposalEffect;
+				entitiesSkipped?: MaterializeSkippedTwin[];
+				identities?: Array<IdentityReceipt & {
+					ref: string;
+				}>;
+				identity?: IdentityReceipt;
+				joined?: boolean;
+				linked?: number;
+				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
+				primaryId?: string;
+				primaryKind?: ProposalLandedKind | null;
+				primaryRole?: ProposalLandedRole;
+				queued?: true;
+				refusals?: string[];
+				relationsFailed?: MaterializeRelationFailure[];
+				success: boolean;
+			} | {
 				allowedWithoutReview: {
 					failed: string;
 					verb: string;
@@ -59605,6 +60055,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59628,6 +60080,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59648,6 +60102,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				identity?: IdentityReceipt;
 				joined?: boolean;
 				linked?: number;
+				offers: StartWorkOffers;
+				partial?: ProposalPartialApply;
 				primaryId?: string;
 				primaryKind?: ProposalLandedKind | null;
 				primaryRole?: ProposalLandedRole;
@@ -59707,9 +60163,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
+					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
-					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+					reasonCode?: "ENTITY_WEAK_DEDUP" | "PARTIAL_APPLY" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
 					refusals?: ProposalExecutorResult["refusals"];
 					relationsFailed?: ProposalExecutorResult["relationsFailed"];
 					success: boolean;
@@ -59779,9 +60236,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					identity?: ProposalExecutorResult["identity"];
 					opRef?: string;
 					outcome?: PlanStepOutcome;
+					partial?: ProposalExecutorResult["partial"];
 					proposalId: string;
 					queued?: true;
-					reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+					reasonCode?: "ENTITY_WEAK_DEDUP" | "PARTIAL_APPLY" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
 					refusals?: ProposalExecutorResult["refusals"];
 					relationsFailed?: ProposalExecutorResult["relationsFailed"];
 					success: boolean;
@@ -60192,6 +60650,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		offers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				proposalId: string;
+			};
+			meta: object;
+			output: StartWorkOffers;
+		}>;
 		reject: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				proposalId: string;
@@ -60231,6 +60696,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value: string;
 				} | undefined;
 				expectedRevision: number;
+				member?: {
+					fix: "create_kind" | "file_elsewhere" | "share_kind";
+					key: string;
+					spaceId?: string | undefined;
+				} | undefined;
 				proposalId: string;
 				set?: Record<string, unknown> | undefined;
 				setup?: Record<string, {
@@ -60245,7 +60715,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}> | undefined;
 			};
 			meta: object;
-			output: {
+			output: RepairMemberResult | {
 				revision: number;
 				secretsCreated: number;
 			} | {
@@ -60350,6 +60820,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[];
 					facetIds?: string[];
 					failedOp?: MaterializedFailedOp;
+					failedOps?: MaterializedFailedOp[];
 					linkIds?: string[];
 					merge?: {
 						deletedRelationIds?: string[];
@@ -60386,6 +60857,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					stampedAt?: string;
 					trackIds?: string[];
 					viewIds?: string[];
+					waiting?: MaterializedWaitingOp[];
 					workspaceIds?: string[];
 				};
 				revertedAt?: undefined;
@@ -69101,6 +69573,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | null | undefined;
 					framing?: string | null | undefined;
 					goal?: string | null | undefined;
+					intents?: {
+						locale?: string | undefined;
+						phrase: string;
+					}[] | null | undefined;
 					openingQuestions?: string[] | null | undefined;
 					purpose?: string | null | undefined;
 				};

@@ -50,7 +50,9 @@ describe("OpenObject: the card or the reader", () => {
     expect(bar.indexOf("<svg")).toBeGreaterThan(-1);
     expect(bar.indexOf("<svg")).toBeLessThan(bar.indexOf("Roadmap board"));
     expect(bar).toContain(">View<");
-    expect(bar).toContain("Share");
+    // It copies the link and says so: "Share" waits for the real Share menu.
+    expect(bar).toContain("Copy link");
+    expect(bar).not.toMatch(/>Share</);
     expect(bar).toContain('aria-label="More about Roadmap board"');
   });
 
@@ -101,18 +103,80 @@ describe("OpenObject: the card or the reader", () => {
     expect(out).toContain(">Synap<");
   });
 
-  it("a document's sentence stays in sight above its body", () => {
+  it("a page's sentence never floats in the bar or over the body: it waits in ⋯, for every kind", () => {
+    for (const reader of ["document", "fill"] as const) {
+      for (const kind of ["document", "view"]) {
+        const out = renderToStaticMarkup(
+          <OpenObject
+            reader={reader}
+            header={{ ...header, kind, summary: "A sentence about it." }}
+          >
+            <p>body</p>
+          </OpenObject>
+        );
+        // ⋯ mounts its content only when opened.
+        expect(out, `${reader} ${kind}`).not.toContain("A sentence about it.");
+      }
+    }
+  });
+
+  it("at a phone's width the title gives way, never to nothing: it truncates at a minimum, keeps its whole text, and the state mark folds into ⋯", () => {
     const out = renderToStaticMarkup(
       <OpenObject
-        reader="document"
-        header={{ ...header, kind: "document", summary: "A copy to read." }}
+        reader="fill"
+        header={{
+          ...header,
+          kind: "document",
+          status: { kind: "healthy", label: "Live" },
+        }}
       >
-        <p>body</p>
+        <p>page</p>
       </OpenObject>
     );
-    expect(out).toContain("A copy to read.");
-    expect(out.indexOf("A copy to read.")).toBeLessThan(
-      out.indexOf("<p>body</p>")
+    const bar = out.slice(0, out.indexOf("</header>"));
+    expect(bar).toMatch(
+      /<h1 title="Roadmap board" class="min-w-16 truncate[^"]*">Roadmap board<\/h1>/
     );
+    // The mark shows from `sm` only; below it, it is in ⋯ (mounted when opened).
+    expect(bar).toMatch(
+      /<span class="hidden shrink-0 sm:inline-flex">[^]*?Live/
+    );
+  });
+
+  it("the page's modes sit on the title row as one radio group, after the title, before Copy link", () => {
+    let chosen = "";
+    const out = renderToStaticMarkup(
+      <OpenObject
+        reader="fill"
+        header={{ ...header, kind: "document" }}
+        modes={{
+          label: "How to show this document",
+          options: [
+            { key: "read", label: "Read" },
+            { key: "source", label: "Source" },
+          ],
+          active: "read",
+          onSelect: (key) => {
+            chosen = key;
+          },
+        }}
+      >
+        <p>page</p>
+      </OpenObject>
+    );
+    const bar = out.slice(0, out.indexOf("</header>"));
+    const group = bar.indexOf('role="radiogroup"');
+    expect(group).toBeGreaterThan(bar.indexOf("Roadmap board"));
+    expect(group).toBeLessThan(bar.indexOf("Copy link"));
+    expect(bar).toMatch(/role="radio" aria-checked="true"[^>]*>.*?Read</);
+    expect(bar).toMatch(/role="radio" aria-checked="false"[^>]*>Source</);
+    expect(chosen).toBe("");
+    // No modes: no group.
+    const plain = renderToStaticMarkup(
+      <OpenObject reader="fill" header={header}>
+        <p>page</p>
+      </OpenObject>
+    );
+    expect(plain).not.toContain('role="radiogroup"');
   });
 });

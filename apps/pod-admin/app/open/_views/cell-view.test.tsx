@@ -126,6 +126,22 @@ describe("/open/cell/<key>", () => {
     expect(out).not.toContain("couldn’t be found");
   });
 
+  it("opened by its row id (what an approved proposal landed), it is read as its own type key", () => {
+    const ROW_ID = "32401d0d-808f-497a-8465-4e932d3f45eb";
+    reads.cell = {
+      data: {
+        typeKey: KEY,
+        rendererType: "iframe",
+        rendererSource: "<!doctype html><p>hi</p>",
+      },
+    };
+    const out = renderToStaticMarkup(<CellView id={ROW_ID} />);
+    expect(frames(out)).toHaveLength(1);
+    // Named from the cell's type key, never from the id it was opened by.
+    expect(out).toContain("Deal card");
+    expect(out).not.toContain("couldn’t be found");
+  });
+
   it("a cell with no name is named from its key", () => {
     expect(cellTitle("cell:crm:deal-board", {})).toBe("Deal board");
   });

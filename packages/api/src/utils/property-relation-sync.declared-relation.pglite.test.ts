@@ -46,7 +46,10 @@ import {
   RelationDefRepository,
   resolvePropertyRelationDefs,
 } from "@synap/database";
-import { syncPropertyToRelations } from "./property-relation-sync.js";
+import {
+  syncPropertyToRelations,
+  syncRelationToPropertyOnCreate,
+} from "./property-relation-sync.js";
 
 const USER = randomUUID();
 const WS = randomUUID();
@@ -166,5 +169,94 @@ describe("a declared relation links the property's value", () => {
 
     await setCampaign(CAMPAIGN, null);
     expect(await edges("part_of_campaign")).toBe(0);
+  });
+});
+
+describe("two kinds declare the same relation: each links its own rows", () => {
+  const IDEA_PROFILE = randomUUID();
+  const IDEA = randomUUID();
+  const OTHER_CAMPAIGN = randomUUID();
+  const prop = (slug: string) => ({
+    slug,
+    valueType: "entity_id",
+    targetProfileSlug: "campaign",
+    relation: "part_of_campaign",
+  });
+  const count = async (source: string, target: string) =>
+    (
+      await q<{ n: number }>(
+        `select count(*)::int as n from relations where source_entity_id = $1 and target_entity_id = $2 and type = 'part_of_campaign'`,
+        [source, target]
+      )
+    ).rows[0]!.n;
+
+  beforeAll(async () => {
+    await q(
+      `insert into property_defs (id, slug, profile_id, workspace_id, value_type)
+       values ($1, 'idea-campaign', $2, null, 'entity_id')`,
+      [randomUUID(), IDEA_PROFILE]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
+       values ($1, $2, $3, $4, 'idea', 'An idea', '{}'::jsonb)`,
+      [IDEA, USER, WS, IDEA_PROFILE]
+    );
+    const db = h.db as never;
+    const report = await resolvePropertyRelationDefs({
+      definition: {
+        profiles: [
+          { slug: "post", properties: [prop("post-campaign")] },
+          { slug: "idea", properties: [prop("idea-campaign")] },
+        ],
+      } as never,
+      workspaceId: WS,
+      profileMap: { post: POST_PROFILE, idea: IDEA_PROFILE },
+      propDefRepo: new PropertyDefRepository(db),
+      relDefRepo: new RelationDefRepository(db),
+    });
+    expect(report.refused).toEqual([]);
+  });
+
+  it("a post and an idea pointing at one campaign each hold their own edge; clearing one leaves the other", async () => {
+    await setCampaign(null, CAMPAIGN);
+    await syncPropertyToRelations(
+      IDEA,
+      IDEA_PROFILE,
+      WS,
+      USER,
+      {},
+      { "idea-campaign": CAMPAIGN }
+    );
+    expect(await count(POST, CAMPAIGN)).toBe(1);
+    expect(await count(IDEA, CAMPAIGN)).toBe(1);
+
+    await syncPropertyToRelations(
+      IDEA,
+      IDEA_PROFILE,
+      WS,
+      USER,
+      { "idea-campaign": CAMPAIGN },
+      { "idea-campaign": OTHER_CAMPAIGN }
+    );
+    expect(await count(IDEA, CAMPAIGN)).toBe(0);
+    expect(await count(IDEA, OTHER_CAMPAIGN)).toBe(1);
+    expect(await count(POST, CAMPAIGN)).toBe(1); // the post's row is untouched
+  });
+
+  it("a part_of_campaign relation written from an idea sets the IDEA's property, from the idea's own kind", async () => {
+    await syncRelationToPropertyOnCreate(
+      IDEA,
+      CAMPAIGN,
+      "part_of_campaign",
+      WS
+    );
+    const row = (
+      await q<{ p: Record<string, string> }>(
+        `select properties as p from entities where id = $1`,
+        [IDEA]
+      )
+    ).rows[0]!;
+    expect(row.p["idea-campaign"]).toBe(CAMPAIGN);
+    expect(row.p["post-campaign"]).toBeUndefined();
   });
 });

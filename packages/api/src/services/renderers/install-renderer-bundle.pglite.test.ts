@@ -49,7 +49,50 @@ const h = vi.hoisted(() => ({
   failOnKey: null as string | null,
   /** Runs inside the install's transaction, before the first cell. */
   inTx: null as null | ((tx: unknown) => Promise<unknown>),
+  /** Digest passes (one `canonicalDefinitionJson` per `officialContentHash`). */
+  hashPasses: 0,
+  /** What the install timing logger was told. */
+  logs: [] as Array<{ obj: Record<string, unknown>; msg: string }>,
 }));
+// Counts every digest pass across modules (a spy on `officialContentHash`
+// itself would miss a call inside its own module).
+vi.mock("@synap-core/types/marketplace-source", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@synap-core/types/marketplace-source")
+    >();
+  return {
+    ...actual,
+    canonicalDefinitionJson: (
+      ...args: Parameters<typeof actual.canonicalDefinitionJson>
+    ) => {
+      h.hashPasses += 1;
+      return actual.canonicalDefinitionJson(...args);
+    },
+  };
+});
+// The install's timing line, captured (the real logger still runs).
+vi.mock("@synap-core/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap-core/core")>();
+  return {
+    ...actual,
+    createLogger: (bindings: Parameters<typeof actual.createLogger>[0]) => {
+      const real = actual.createLogger(bindings);
+      if (
+        (bindings as { module?: string }).module !== "renderer-bundle-install"
+      )
+        return real;
+      return new Proxy(real, {
+        get(target, key, receiver) {
+          if (key !== "info") return Reflect.get(target, key, receiver);
+          return (obj: Record<string, unknown>, msg: string) => {
+            h.logs.push({ obj, msg });
+          };
+        },
+      });
+    },
+  };
+});
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -89,6 +132,7 @@ vi.mock("../cells/install-cell-from-definition.js", async (importOriginal) => {
 import { sql } from "drizzle-orm";
 import { rendererBindings, widgetDefinitions } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
+import { cellDeclaresInput } from "@synap-core/types/cell-bridge";
 import {
   installRendererBundle,
   rendererSetSha256,
@@ -215,6 +259,8 @@ beforeEach(async () => {
   h.emitted.length = 0;
   h.failOnKey = null;
   h.inTx = null;
+  h.hashPasses = 0;
+  h.logs.length = 0;
 });
 
 describe("installRendererBundle", () => {
@@ -837,5 +883,146 @@ describe("kit layers and the live room (frame contract v6)", () => {
         knownSetSha256: def.setSha256,
       })
     ).toEqual({ notModified: true, setSha256: def.setSha256 });
+  });
+});
+
+describe("declared inputs: the proposed state (frame contract v9)", () => {
+  /** Today's bundle, its entity card declaring `inputs`. */
+  function declaring(inputs: unknown) {
+    const def = bundle();
+    return {
+      ...def,
+      cells: def.cells.map((cell) =>
+        cell.key === "entity-card" ? { ...cell, inputs } : cell
+      ),
+    };
+  }
+  const configOf = async (typeKey: string) =>
+    (
+      await h.client!.query<{ default_config: unknown }>(
+        `select default_config from widget_definitions where type_key = $1`,
+        [typeKey]
+      )
+    ).rows[0]?.default_config;
+  const CARD = "cell:synap-renderers:entity-card";
+
+  it("stores a cell's declared inputs in its config, where every host reads them", async () => {
+    await installRendererBundle(declaring(["proposed"]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    });
+    const config = await configOf(CARD);
+    expect(config).toEqual({ inputs: ["proposed"] });
+    expect(cellDeclaresInput({ defaultConfig: config }, "proposed")).toBe(true);
+    // The cell that declared nothing carries nothing.
+    expect(await configOf("cell:synap-renderers:board")).toEqual({});
+  });
+
+  it("an update that drops the declaration drops it from the cell", async () => {
+    await installRendererBundle(declaring(["proposed"]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    });
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.1",
+    });
+    expect(
+      cellDeclaresInput({ defaultConfig: await configOf(CARD) }, "proposed")
+    ).toBe(false);
+  });
+
+  it("a malformed declaration is refused as invalid, nothing written", async () => {
+    const err = await installRendererBundle(declaring(["proposed", "draft"]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    }).catch((e: unknown) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_INVALID);
+    expect(
+      (err as { cause?: { problems?: Array<{ path: string }> } }).cause
+        ?.problems?.[0]?.path
+    ).toBe("cells[0].inputs");
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+  });
+});
+
+describe("installRendererBundle: one hash, and where the time goes", () => {
+  const opts = { userId: "user-1", source: "synap", version: "1.0.0" };
+
+  it("hashes the definition once when the caller has not", async () => {
+    await installRendererBundle(bundle(), opts);
+    expect(h.hashPasses).toBe(1);
+  });
+
+  it("reuses the hash the caller passes: no second pass, and it is what is stored", async () => {
+    const def = bundle();
+    const contentHash = officialContentHash(
+      "renderer-bundle",
+      def as unknown as Record<string, unknown>
+    );
+    h.hashPasses = 0;
+    const out = await installRendererBundle(def, { ...opts, contentHash });
+    expect(h.hashPasses).toBe(0);
+    expect(out.contentHash).toBe(contentHash);
+  });
+
+  it("a tampered source is still refused when the caller passes a hash", async () => {
+    const def = bundle();
+    const contentHash = officialContentHash(
+      "renderer-bundle",
+      def as unknown as Record<string, unknown>
+    );
+    def.cells[0]!.code += "\n// changed";
+    const err = await installRendererBundle(def, {
+      ...opts,
+      contentHash,
+    }).catch((e: unknown) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_HASH_MISMATCH);
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+  });
+
+  it("logs ONE timing line carrying every phase and the event loop delay", async () => {
+    await installRendererBundle(bundle(), opts);
+    expect(h.logs).toHaveLength(1);
+    const { obj, msg } = h.logs[0]!;
+    expect(msg).toBe("renderer bundle install timing");
+    expect(obj).toMatchObject({
+      slug: "synap-renderers",
+      outcome: "installed",
+    });
+    expect(Object.keys(obj.phasesMs as object).sort()).toEqual(
+      [
+        "contentHash",
+        "emit",
+        "hashCheck",
+        "requirements",
+        "validate",
+        "writes",
+      ].sort()
+    );
+    expect(typeof obj.totalMs).toBe("number");
+    expect(typeof obj.eventLoopMaxDelayMs).toBe("number");
+  });
+
+  it("logs the line for a refused install too, with the phases it reached", async () => {
+    const def = bundle();
+    def.cells[0]!.code += "\n// changed";
+    await installRendererBundle(def, opts).catch(() => undefined);
+    expect(h.logs).toHaveLength(1);
+    expect(h.logs[0]!.obj).toMatchObject({ outcome: "failed" });
+    expect(Object.keys(h.logs[0]!.obj.phasesMs as object)).toContain(
+      "hashCheck"
+    );
+    expect(Object.keys(h.logs[0]!.obj.phasesMs as object)).not.toContain(
+      "writes"
+    );
   });
 });

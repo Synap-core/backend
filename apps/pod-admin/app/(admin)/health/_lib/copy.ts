@@ -26,10 +26,13 @@ export const en = {
     "The pod is stalling for lack of memory since {time}",
   "state.disk.warning": "{disk} is filling up since {time}",
   "state.disk.critical": "{disk} is nearly full since {time}",
+  "state.disk.daysLeft":
+    "{disk} will be full in about {days, plural, one {# day} other {# days}}",
   "state.postgresConnections.warning":
     "Database connections are running out since {time}",
   "state.postgresConnections.critical":
     "The database is nearly out of connections since {time}",
+  "state.search.critical": "Search is down since {time}",
   "state.readings.stale": "The host stopped reporting its readings at {time}",
   "state.readings.unreadable": "The host’s readings can’t be read",
   "state.other.warning": "A resource is running high since {time}",
@@ -54,6 +57,7 @@ export const en = {
   "reading.databaseSize": "Database size",
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
+  "reading.search": "Search",
 
   "disk.data": "The data disk",
   "disk.docker": "The Docker disk",
@@ -72,6 +76,8 @@ export const en = {
   "detail.memory": "{available} available of {total}",
   "detail.swap": "{total} in all",
   "detail.disk": "{free} free of {total}",
+  "detail.disk.daysLeft":
+    "{free} free of {total}, full in about {days, plural, one {# day} other {# days}} at its recent rate",
   "detail.postgres": "{used} of {max} connections",
   "detail.memoryPressure": "Time the pod waited on memory, last minute",
   "detail.cpuPressure": "Time work waited for the processor, last minute",
@@ -82,6 +88,9 @@ export const en = {
   "detail.backup.stale": "Last backup {when}, older than a day",
   "detail.backup.failed": "The last backup failed",
   "detail.backup.never": "No backup yet",
+  "detail.search.ready": "Answering",
+  "detail.search.notReady":
+    "Not answering. The host restarts it by itself; if it stays down, run synap doctor on the host",
   "detail.readings.fresh": "Last reading {when}",
   "detail.readings.stale": "Last reading {when}",
   "detail.readings.unreadable": "The readings file can’t be read",
@@ -143,7 +152,7 @@ export const en = {
   "thresholds.warn": "Warn at",
   "thresholds.critical": "Critical at",
   "thresholds.diskNote":
-    "A disk with under 5 GB free is critical, whatever its percentage.",
+    "A disk with under 5 GB free is critical, whatever its percentage. It also warns under 10 GB free, and when its last two weeks’ growth would fill it within 30 days (critical within 7).",
   "thresholds.save": "Save thresholds",
   "thresholds.saved": "Thresholds saved",
   "thresholds.failed": "The thresholds weren’t saved. Try again.",
@@ -181,10 +190,13 @@ export const fr: Catalog<typeof en> = {
     "Le pod est ralenti faute de mémoire depuis {time}",
   "state.disk.warning": "{disk} se remplit depuis {time}",
   "state.disk.critical": "{disk} est presque plein depuis {time}",
+  "state.disk.daysLeft":
+    "{disk} sera plein dans environ {days, plural, one {# jour} other {# jours}}",
   "state.postgresConnections.warning":
     "Les connexions à la base de données s’épuisent depuis {time}",
   "state.postgresConnections.critical":
     "La base de données n’a presque plus de connexions depuis {time}",
+  "state.search.critical": "La recherche est en panne depuis {time}",
   "state.readings.stale": "L’hôte a cessé d’envoyer ses mesures à {time}",
   "state.readings.unreadable": "Les mesures de l’hôte sont illisibles",
   "state.other.warning": "Une ressource est élevée depuis {time}",
@@ -212,6 +224,7 @@ export const fr: Catalog<typeof en> = {
   "reading.databaseSize": "Taille de la base de données",
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
+  "reading.search": "Recherche",
 
   "disk.data": "Le disque des données",
   "disk.docker": "Le disque Docker",
@@ -230,6 +243,8 @@ export const fr: Catalog<typeof en> = {
   "detail.memory": "{available} disponibles sur {total}",
   "detail.swap": "{total} au total",
   "detail.disk": "{free} libres sur {total}",
+  "detail.disk.daysLeft":
+    "{free} libres sur {total}, plein dans environ {days, plural, one {# jour} other {# jours}} au rythme récent",
   "detail.postgres": "{used} connexions sur {max}",
   "detail.memoryPressure":
     "Temps d’attente du pod sur la mémoire, dernière minute",
@@ -241,6 +256,9 @@ export const fr: Catalog<typeof en> = {
   "detail.backup.stale": "Dernière sauvegarde {when}, il y a plus d’un jour",
   "detail.backup.failed": "La dernière sauvegarde a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
+  "detail.search.ready": "Répond",
+  "detail.search.notReady":
+    "Ne répond pas. L’hôte la redémarre de lui-même ; si elle reste en panne, lancez synap doctor sur l’hôte",
   "detail.readings.fresh": "Dernière mesure {when}",
   "detail.readings.stale": "Dernière mesure {when}",
   "detail.readings.unreadable": "Le fichier des mesures est illisible",
@@ -304,7 +322,7 @@ export const fr: Catalog<typeof en> = {
   "thresholds.warn": "Alerte à",
   "thresholds.critical": "Critique à",
   "thresholds.diskNote":
-    "Un disque avec moins de 5 Go libres est critique, quel que soit son pourcentage.",
+    "Un disque avec moins de 5 Go libres est critique, quel que soit son pourcentage. Il alerte aussi sous 10 Go libres, et quand sa croissance des deux dernières semaines le remplirait en moins de 30 jours (critique sous 7).",
   "thresholds.save": "Enregistrer les seuils",
   "thresholds.saved": "Seuils enregistrés",
   "thresholds.failed": "Les seuils n’ont pas été enregistrés. Réessayez.",

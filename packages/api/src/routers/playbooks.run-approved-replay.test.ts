@@ -116,6 +116,7 @@ vi.mock("../services/playbooks/playbook-skill-preflight.js", () => ({
   findUnenabledPlaybookSkills: mockFindUnenabled,
 }));
 
+import { decideAgentPolicy } from "@synap/governance-policy";
 import { playbooksRouter } from "./playbooks.js";
 
 const PLAYBOOK_IN_A = {
@@ -213,5 +214,50 @@ describe("playbooks.run — an approved replay is the approver's decision", () =
     expect(mockProposeEnable).not.toHaveBeenCalled();
     expect(mockCheckPermission).not.toHaveBeenCalled();
     expect(mockRunPlaybook).not.toHaveBeenCalled();
+  });
+
+  // Decision 70205778: an agent whose writes need approval reaches the held
+  // draft only when `runPlaybook` really holds the run. A one-shot
+  // (`executor: "generate"`) makes its model call at once, so it must still
+  // be asked. Drives the door's REAL gate input into the REAL engine; the
+  // forwarding through `checkPermissionOrPropose` and the resolver is not
+  // covered here (a dropped field fails closed: rung 5 proposes).
+  it("an agent whose writes need approval: a held run lands as the draft, a one-shot still asks; without the flag nothing changes", async () => {
+    const verdict = async (
+      executor: string | undefined,
+      writesRequireProposal: boolean
+    ) => {
+      mockCheckPermission.mockClear();
+      mockScopedFindFirst.mockResolvedValue({
+        ...PLAYBOOK_IN_A,
+        ...(executor ? { executor } : {}),
+      });
+      await playbooksRouter
+        .createCaller(ctx())
+        .run({ playbookId: PB_ID, agentUserId: AGENT });
+      const asked = (mockCheckPermission.mock.calls[0] as unknown[])[0] as {
+        subjectType: string;
+        action: string;
+        heldAsDraft?: boolean;
+        heldBeforeAnyEffect?: boolean;
+      };
+      return decideAgentPolicy({
+        subjectType: asked.subjectType,
+        action: asked.action,
+        heldAsDraft: asked.heldAsDraft,
+        heldBeforeAnyEffect: asked.heldBeforeAnyEffect,
+        writesRequireProposal,
+      });
+    };
+    // Flag on: a held run → the draft; a one-shot → asked (rung 5).
+    expect(await verdict("is-agent", true)).toEqual({ verdict: "execute" });
+    expect(await verdict(undefined, true)).toEqual({ verdict: "execute" });
+    expect(await verdict("generate", true)).toMatchObject({
+      verdict: "propose",
+      reasonCode: "WRITES_REQUIRE_PROPOSAL",
+    });
+    // Flag off: as before this change (rung 9 yields for both).
+    expect(await verdict("is-agent", false)).toEqual({ verdict: "execute" });
+    expect(await verdict("generate", false)).toEqual({ verdict: "execute" });
   });
 });

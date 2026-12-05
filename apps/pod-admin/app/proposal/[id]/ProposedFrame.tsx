@@ -17,23 +17,33 @@
 
 import { useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
-import { Check, Pencil, Plus, X } from "lucide-react";
+import { ArrowRight, Check, Pencil, Plus, Trash2, X } from "lucide-react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { formatRelative } from "@synap-core/types/value-format";
 import { ExitLink } from "../../../lib/exit-link";
 import { openIn } from "../../../lib/open-in";
 import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
 import { toneMarkClass } from "../../_lib/tone";
-import { UNDO_WINDOW_MS } from "../../_lib/receipt/decision-receipt";
-import { useUndoDecision } from "../../_lib/receipt/decision-receipt-toast";
+import Link from "next/link";
+import {
+  UNDO_WINDOW_MS,
+  typedDetail,
+  type DecisionError,
+} from "../../_lib/receipt/decision-receipt";
+import {
+  showReceipt,
+  useUndoDecision,
+} from "../../_lib/receipt/decision-receipt-toast";
+import { trpc } from "../../../lib/trpc";
+import { navHref } from "../../../lib/console-nav";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { proposalPageT } from "./copy";
 import {
-  cornerMarkWords,
   undoNeedsConfirm,
-  type DecidedLineView,
-  type DocumentLayerOp,
   type FrameState,
-} from "./document-layer-model";
+  type ObjectLayerOp,
+} from "@synap-core/types/proposals/readings";
+import { cornerMarkWords, type DecidedLineView } from "./document-layer-model";
 
 const FRAME_CLASS: Record<FrameState, string> = {
   proposed: "rq-proposed",
@@ -42,8 +52,15 @@ const FRAME_CLASS: Record<FrameState, string> = {
 };
 
 /** The corner mark: the change's glyph and its words, never colour alone. */
-export function CornerMark({ layer }: { layer: DocumentLayerOp }) {
-  const Glyph = layer.op === "create" ? Plus : Pencil;
+export function CornerMark({ layer }: { layer: ObjectLayerOp }) {
+  const Glyph =
+    layer.op === "create"
+      ? Plus
+      : layer.op === "move"
+        ? ArrowRight
+        : layer.op === "delete"
+          ? Trash2
+          : Pencil;
   return (
     <span
       data-proposed-mark={layer.op}
@@ -63,7 +80,7 @@ export function ProposedFrame({
 }: {
   state: FrameState;
   /** What the request does: its corner mark, drawn while it is to decide. */
-  layer: DocumentLayerOp;
+  layer: ObjectLayerOp;
   /** The top row's other end: the object's door, the drift mark. */
   aside?: ReactNode;
   children: ReactNode;
@@ -151,6 +168,7 @@ export function DecidedLine({
           />
         </>
       )}
+      {view.rule && <RuleDoors ruleId={view.rule.id} onUndone={onUndone} />}
       {open && (
         <>
           <Dot />
@@ -167,6 +185,77 @@ export function DecidedLine({
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * The doors of the rule that decided a request (design c38564eb §4): "Undo
+ * rule" takes the rule back through the existing door
+ * (`governanceRules.revoke`) and leaves this request as it is (it keeps its
+ * own Undo); "Edit rule" opens it in Approvals. A pod admin's: the rule door
+ * refuses anyone else, so a member reads the rule's name only.
+ */
+function RuleDoors({
+  ruleId,
+  onUndone,
+}: {
+  ruleId: string;
+  onUndone: () => void;
+}) {
+  const t = proposalPageT();
+  const mayRule = useConsoleRole() === "admin";
+  const revoke = trpc.governanceRules.revoke.useMutation();
+  const [gone, setGone] = useState(false);
+  if (!mayRule) return null;
+  const undoRule = async () => {
+    try {
+      await revoke.mutateAsync({ id: ruleId });
+      setGone(true);
+      showReceipt({
+        title: t("decided.ruleUndone"),
+        description: t("decided.ruleUndoneHint"),
+        tone: "success",
+        undo: false,
+      });
+      onUndone();
+    } catch (err) {
+      showReceipt({
+        title: t("decided.ruleUndoFailed"),
+        ...(typedDetail(err as DecisionError)
+          ? { description: typedDetail(err as DecisionError) }
+          : {}),
+        tone: "danger",
+        undo: false,
+      });
+    }
+  };
+  return (
+    <>
+      {!gone && (
+        <>
+          <Dot />
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            data-verb="undo-rule"
+            className="h-7 min-w-0 px-2 text-[13px]"
+            isLoading={revoke.isPending}
+            onPress={() => void undoRule()}
+          >
+            {t("decided.undoRule")}
+          </Button>
+        </>
+      )}
+      <Dot />
+      <Link
+        data-rule-open={ruleId}
+        href={navHref("approvals", { focus: ruleId })}
+        className="text-[13px] text-foreground/80 underline-offset-2 hover:underline"
+      >
+        {t("decided.editRule")}
+      </Link>
+    </>
   );
 }
 

@@ -19,6 +19,7 @@ import {
   eq,
   entities,
   documents,
+  documentReadColumns,
   materializeEntity,
   resolveImportEntityPlacement,
   eventRepository,
@@ -347,7 +348,7 @@ export async function storeDocumentFromBuffer(params: {
   // Re-read the inserted row so the return keeps the FULL `documents` record its
   // callers expect (title/type/metadata/…), not just the id the service returns.
   const [document] = await db
-    .select()
+    .select(documentReadColumns)
     .from(documents)
     .where(eq(documents.id, result.documentId as string))
     .limit(1);

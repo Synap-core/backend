@@ -38,7 +38,7 @@ import { TextDiff } from "../../_lib/object/content/document-changes";
 import type { DocumentChange } from "../../_lib/object/content/document-changes-model";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { proposalPageT } from "./copy";
-import { isApplied } from "./document-layer-model";
+import { isApplied } from "@synap-core/types/proposals/readings";
 import { liveDocument, placeRegions } from "./place-regions";
 import {
   htmlPages,

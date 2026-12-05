@@ -15,6 +15,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const send = vi.fn(async (..._args: unknown[]) => "job-id");
 
 vi.mock("../boss.js", () => ({ getBoss: () => ({ send }) }));
+// The pod has an outbound subscriber here: this file is about `origin`, the
+// no-subscriber skip is side-effects.webhook-subscriber.test.ts.
+vi.mock("../outbound-webhook-subscribers.js", () => ({
+  hasOutboundWebhookSubscriber: async () => true,
+}));
 
 // TOTAL mock, deliberately: importing the real `@synap-core/core` loads and
 // validates the full pod config (DATABASE_URL …) at module load. side-effects.ts

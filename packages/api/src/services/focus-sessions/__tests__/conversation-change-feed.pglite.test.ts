@@ -92,6 +92,7 @@ import {
   setSessionStatus,
 } from "@synap/database";
 import { sessionHandlers } from "../../../routers/mcp/handlers/session.js";
+import { parseToolArgs } from "../../../routers/mcp/define-tool.js";
 import { startSessionChangedListener } from "../../../utils/session-changed-listener.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -758,8 +759,16 @@ describe("the conversation change feed", () => {
     expect(minted.error).toMatch(/names no conversation/);
     const noEvents = await wait({});
     expect(noEvents.error).toMatch(/needs `events`/);
-    const bad = await wait({ scope: "everything", events: ["all"] });
-    expect(bad.error).toMatch(/scope must be/);
+    // `scope` is the tool's enum: an off-vocabulary value is refused at the
+    // door (define-tool's input check) before the handler runs.
+    const bad = parseToolArgs("synap_wait_for_answer", {
+      scope: "everything",
+      events: ["all"],
+    });
+    expect(bad.ok).toBe(false);
+    expect(!bad.ok && (bad.result.content[0] as { text: string }).text).toMatch(
+      /NOTHING WAS CHANGED[\s\S]*scope/
+    );
     const stage = await wait({ events: ["stage_moved", "proposal_decided"] });
     expect(stage.notCovered).toEqual(["stage_moved"]);
   });

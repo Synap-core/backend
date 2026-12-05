@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
   base: "https://cp.test" as string | null,
   auth: null as null | Record<string, unknown>,
   authCalls: 0,
+  hashPasses: 0,
   signature: null as Record<string, unknown> | null,
   digests: new Map<string, { version: string; contentHash: string }>(),
   install: vi.fn(async (_def: unknown, opts: { version: string }) => ({
@@ -63,6 +64,24 @@ vi.mock("@synap/database", async (importOriginal) => ({
       : null;
   },
 }));
+// Counts every digest pass: `officialContentHash` canonicalises exactly once
+// per hash, and the canonical form is imported across modules (a spy on
+// `officialContentHash` itself would miss the call inside the index check).
+vi.mock("@synap-core/types/marketplace-source", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@synap-core/types/marketplace-source")
+    >();
+  return {
+    ...actual,
+    canonicalDefinitionJson: (
+      ...args: Parameters<typeof actual.canonicalDefinitionJson>
+    ) => {
+      h.hashPasses += 1;
+      return actual.canonicalDefinitionJson(...args);
+    },
+  };
+});
 vi.mock("@synap-core/core/control-plane-url", () => ({
   controlPlaneBaseUrl: () => h.base,
 }));
@@ -82,6 +101,7 @@ import {
   RENDERER_BUNDLE_NO_CONTROL_PLANE,
   RENDERER_BUNDLE_PLAN_REQUIRED,
   RENDERER_BUNDLE_POD_NOT_ENROLLED,
+  RENDERER_BUNDLE_VERSION_GONE,
   RENDERER_BUNDLE_POD_NOT_LIVE,
 } from "./official-renderer-bundle.js";
 
@@ -188,6 +208,7 @@ beforeEach(() => {
     ],
   ]);
   h.install.mockClear();
+  h.hashPasses = 0;
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -281,6 +302,17 @@ describe("installOfficialRendererBundle: delivery", () => {
     expect((await refusal(install())).code).toBe("NOT_FOUND");
   });
 
+  it("an exact version the control plane no longer holds says a newer one replaced it", async () => {
+    answer(404, { error: "Renderer bundle not found" });
+    const err = (await install("h-gone").catch((e: unknown) => e)) as Error;
+    expect(await refusal(Promise.reject(err))).toEqual({
+      code: "NOT_FOUND",
+      reason: RENDERER_BUNDLE_VERSION_GONE,
+    });
+    expect(err.message).toContain("a newer version replaced it");
+    expect(err.message).toContain("h-gone");
+  });
+
   it("a row with no version is not installed", async () => {
     answer(200, { package: { definition: DEFINITION } });
     expect((await refusal(install())).code).toBe("INTERNAL_SERVER_ERROR");
@@ -300,6 +332,8 @@ describe("installOfficialRendererBundle: delivery", () => {
       userId: "user-1",
       source: "synap",
       version: VERSION,
+      contentHash: HASH,
+      timer: expect.objectContaining({ time: expect.any(Function) }),
     });
 
     served();
@@ -317,6 +351,24 @@ describe("installOfficialRendererBundle: authenticity (the signed index)", () =>
     const out = await install();
     expect(out.version).toBe(VERSION);
     expect(h.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforce: the definition is hashed ONCE, and the install gets that hash", async () => {
+    signed(true);
+    served();
+    h.hashPasses = 0;
+    await install();
+    expect(h.hashPasses).toBe(1);
+    expect(h.install.mock.calls[0]?.[1]).toMatchObject({ contentHash: HASH });
+  });
+
+  it("no trust anchor: still hashed once, for the install", async () => {
+    h.digests.clear();
+    served();
+    h.hashPasses = 0;
+    await install();
+    expect(h.hashPasses).toBe(1);
+    expect(h.install.mock.calls[0]?.[1]).toMatchObject({ contentHash: HASH });
   });
 
   it("enforce: a definition changed after signing is refused", async () => {

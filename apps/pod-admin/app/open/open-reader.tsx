@@ -10,21 +10,25 @@
  *   bar   left: the Synap mark (Home, only for a member or an admin:
  *         `canGoHome`), then the trail back when the page opened from
  *         another object (its parents, each a door: a surface opened on its
- *         object), then the title and its kind noun. Right: Share (copy
- *         this page's link), the page's own doors ("Open in app"), and ⋯.
- *         The title is never a door: the mark is.
- *   ⋯     what the card showed around the content: its facts, who is signed
- *         in and on which pod, and Advanced; a view's sentence too. Below `sm`
- *         it also holds Share and the doors, which leave the bar to the title.
- *         A document's sentence stays in sight, one quiet line above its
- *         body: it says whether this is the document or a copy of a live one
- *         (founder Q8, 3 Nov 2026), which a reader must not have to dig for.
+ *         object), then the title and its kind noun, then the page's MODES
+ *         when it has some (a document's Read · Source switch, founder 4 Dec
+ *         2026, design V1 f742f9cc: on the title row, at every width).
+ *         Right: Copy link (it copies this page's address, which asks the
+ *         reader to sign in: it shares nothing by itself, so it says what it
+ *         does until the Share menu lands), the page's own doors ("Open in
+ *         app"), and ⋯. The title is never a door: the mark is.
+ *   ⋯     what the card showed around the content: its sentence, its facts,
+ *         who is signed in and on which pod, and Advanced. Below `sm` it also
+ *         holds Copy link and the doors, which leave the bar to the title.
  *   body  the rest of the window, owning its scroll: no card, no box inside a
- *         box, no second scrollbar. A view fills the width; a document reads
- *         at the document frame (page grammar §2).
+ *         box, no second scrollbar. A view and a stored HTML page fill the
+ *         width; a document the console reads reads at the document frame
+ *         (page grammar §2).
  *
- * Keyboard: the bar's order is mark → actions → ⋯ (the title is text); the ⋯
- * popover closes on Esc and gives focus back to its button (React Aria).
+ * Keyboard: the bar's order is mark → modes → actions → ⋯ (the title is
+ * text); the modes are one radio group (one tab stop, arrows move the
+ * choice); the ⋯ popover closes on Esc and gives focus back to its button
+ * (React Aria).
  */
 
 import { useEffect, useState } from "react";
@@ -32,6 +36,10 @@ import Link from "next/link";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
 import { StatusPill } from "../(admin)/components/status-pill";
+import {
+  SegmentedChoice,
+  type SegmentedOption,
+} from "../(admin)/components/segmented-choice";
 import { CopyButton } from "../_lib/copy-button";
 import { HostName } from "../_lib/host-name";
 import { SynapLockup } from "../_lib/brand/synap-mark";
@@ -40,7 +48,7 @@ import { AdvancedPanel } from "../_lib/object/advanced-panel";
 import { FactsGrid } from "../_lib/object/facts-grid";
 import { kindLabel } from "../_lib/object/kind-icon";
 import type { ObjectPageProps } from "../_lib/object/object-page";
-import { FillBottomGapContext } from "../_lib/object/content/module-frame";
+import { FillBottomGapContext } from "../_lib/object/content/fill-height";
 import { navHref } from "../../lib/console-nav";
 import { openT } from "./copy";
 import {
@@ -56,14 +64,29 @@ function usePageHref(): string {
   return href;
 }
 
+/**
+ * How the page's body can be looked at (a document: Read · Source): exactly
+ * one chosen, drawn on the title row as one radio group. Words come from the
+ * page's catalog.
+ */
+export interface ReaderModes {
+  /** The group's accessible name. */
+  label: string;
+  options: readonly SegmentedOption<string>[];
+  active: string;
+  onSelect: (key: string) => void;
+}
+
 export function OpenReader({
   layout,
   header,
   facts,
   advanced,
+  modes,
   children,
 }: Pick<ObjectPageProps, "header" | "facts" | "advanced" | "children"> & {
   layout: ReaderLayout;
+  modes?: ReaderModes | null;
 }) {
   const t = openT();
   const { podHost, identity, canGoHome } = useReceiverIdentity();
@@ -78,12 +101,20 @@ export function OpenReader({
         {header.secondaryActions}
       </>
     ) : null;
-  const share = (
+  const statusPill = header.status ? (
+    <StatusPill
+      kind={header.status.kind}
+      label={header.status.label}
+      icon={header.status.icon}
+      className="shrink-0"
+    />
+  ) : null;
+  const copyLink = (
     <CopyButton
       text={href}
-      label={t("reader.share")}
-      copiedLabel={t("reader.shareCopied")}
-      ariaLabel={t("reader.share.aria")}
+      label={t("reader.copyLink")}
+      copiedLabel={t("reader.linkCopied")}
+      ariaLabel={t("reader.copyLink.aria")}
       variant="light"
     />
   );
@@ -125,7 +156,13 @@ export function OpenReader({
               ))}
             </nav>
           )}
-          <h1 className="min-w-0 truncate text-[14px] font-medium text-foreground">
+          {/* The title is the part that gives way: it truncates, never below
+              a readable minimum, and keeps its whole text for assistive
+              technology (truncation is visual) and on hover. */}
+          <h1
+            title={header.title}
+            className="min-w-16 truncate text-[14px] font-medium text-foreground"
+          >
             {header.title}
           </h1>
           {header.title !== noun && (
@@ -133,17 +170,24 @@ export function OpenReader({
               {noun}
             </span>
           )}
-          {header.status && (
-            <StatusPill
-              kind={header.status.kind}
-              label={header.status.label}
-              icon={header.status.icon}
+          {/* Below `sm` the state mark folds into ⋯ (with Copy link and the
+              doors), so a phone's bar keeps the title and the modes. */}
+          {statusPill && (
+            <span className="hidden shrink-0 sm:inline-flex">{statusPill}</span>
+          )}
+          {modes && (
+            <SegmentedChoice
+              radio
+              ariaLabel={modes.label}
+              options={modes.options}
+              active={modes.active}
+              onSelect={modes.onSelect}
               className="shrink-0"
             />
           )}
         </div>
         <div className="hidden shrink-0 items-center gap-2 sm:flex">
-          {share}
+          {copyLink}
           {doors}
         </div>
         <Popover placement="bottom-end">
@@ -162,10 +206,11 @@ export function OpenReader({
           <PopoverContent className="min-w-[260px] max-w-[min(92vw,420px)] p-0">
             <div className="flex w-full flex-col gap-4 p-4">
               <div className="flex flex-wrap items-center gap-2 sm:hidden">
-                {share}
+                {statusPill}
+                {copyLink}
                 {doors}
               </div>
-              {header.summary && layout === "fill" && (
+              {header.summary && (
                 <p className="text-[13px] leading-relaxed text-foreground/70">
                   {header.summary}
                 </p>
@@ -199,14 +244,7 @@ export function OpenReader({
               {children}
             </FillBottomGapContext.Provider>
           ) : (
-            <>
-              {header.summary && (
-                <p className="mb-4 text-[13px] leading-relaxed text-foreground/65">
-                  {header.summary}
-                </p>
-              )}
-              {children}
-            </>
+            children
           )}
         </div>
       </main>

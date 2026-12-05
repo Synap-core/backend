@@ -272,11 +272,14 @@ describe("kit layers, the document default and declared writes (contract v6)", (
   });
 
   it("the layer budget is the official build's: under the 4 MB ceiling, not an install rule", () => {
-    // 2,814,113 bytes: the editor as a self-contained kit:editor layer, as
-    // measured on 2 Dec 2026 (devbox metafile). A budget under it would
-    // refuse the official build; at the ceiling it would budget nothing.
-    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBe(3 * 1024 * 1024);
-    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBeGreaterThan(2_814_113);
+    // 3,964,650 bytes: the whiteboard layer drawing the browser's canvas, as
+    // measured on 3 Dec 2026 (devbox size report; the editor layer was
+    // 2,814,113 on 2 Dec). A budget under it would refuse the official
+    // build; at the ceiling it would budget nothing.
+    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBe(
+      Math.floor(3.9 * 1024 * 1024)
+    );
+    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBeGreaterThan(3_964_650);
     expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBeLessThan(
       RENDERER_BUNDLE_MAX_MODULE_BYTES
     );
@@ -503,5 +506,33 @@ describe("rendererSetDigestText (what setSha256 hashes)", () => {
     expect(createHash("sha256").update(text, "utf8").digest("hex")).toBe(
       "7d6b29b997caf12b40c34dd273169797afbe782e5dc150757ad28ff5611e39c9"
     );
+  });
+});
+
+describe("a cell's declared inputs (frame contract v9, the proposed input)", () => {
+  const withInputs = (inputs: unknown) => {
+    const d = bundle() as unknown as { cells: Array<Record<string, unknown>> };
+    d.cells[0]!.inputs = inputs;
+    return d;
+  };
+
+  it("a cell may declare it draws a proposed state, or declare nothing", () => {
+    expect(paths(withInputs(["proposed"]))).toEqual([]);
+    expect(paths(withInputs([]))).toEqual([]);
+    expect(paths(bundle())).toEqual([]);
+  });
+
+  it("refuses a malformed declaration: not a list, an unknown input, one named twice", () => {
+    for (const inputs of [
+      "proposed",
+      { proposed: true },
+      ["proposed", "draft"],
+      [42],
+      ["proposed", "proposed"],
+    ]) {
+      expect(paths(withInputs(inputs))).toEqual(["cells[0].inputs"]);
+    }
+    const [problem] = validateRendererBundleDefinition(withInputs(["draft"]));
+    expect(problem!.message).toContain('"draft" is not an input');
   });
 });

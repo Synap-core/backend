@@ -79,6 +79,20 @@ const WORKER_SIDE = ["all", "worker"] as const;
 export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
   // ── boot phase ─────────────────────────────────────────────────────────────
   {
+    key: "person-lookup",
+    runsIn: ALL_ROLES,
+    phase: "boot",
+    why: "access floors are built in both processes (requests and jobs)",
+    // Lets every access floor name a person's membership holder as a literal
+    // once read, instead of a subquery Postgres plans on every statement
+    // (`membershipHolderIds`, owner-person.ts). Until it runs, floors keep the
+    // subquery.
+    async start() {
+      const { db, registerPersonLookup } = await import("@synap/database");
+      registerPersonLookup(db);
+    },
+  },
+  {
     key: "event-loop-watch",
     runsIn: ALL_ROLES,
     phase: "boot",
@@ -698,6 +712,17 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         const { runPodHealthCheck } = await import("@synap/api");
         registerPodHealthHandler(() => runPodHealthCheck());
         log.info("Registered pod health handler (IoC)");
+      }
+
+      // IoC: the pod health metrics tick (every 15 min, plan 8e355eba W1).
+      // jobs owns the queue and its cron; the metrics read the pod through
+      // api services and store their readings in health_snapshots.
+      {
+        const { registerHealthMetricsHandler } =
+          await import("@synap/jobs/workers/health-metrics-worker.js");
+        const { runHealthTick } = await import("@synap/api");
+        registerHealthMetricsHandler(() => runHealthTick());
+        log.info("Registered health metrics handler (IoC)");
       }
 
       // IoC: fill the capability / signal / feed-runner slots owned by

@@ -8,7 +8,8 @@
  *     this revision, else checked now); `null` + `diagnosticsError` when the
  *     check could not run;
  *   - `format` — `raw` (the stored markdown) or `readable` (every embed replaced
- *     by its markdown fallback: what relay, exports and other agents read).
+ *     by its markdown fallback: what relay, exports and other agents read; an
+ *     HTML page's visible text).
  */
 
 import { WIDGET_BY_KEY, fallbackFor } from "@synap-core/types/renderables";
@@ -28,6 +29,7 @@ import {
   storedRunTimeDiagnostics,
   type DiagnosticsOutcome,
 } from "./apply-document-patch.js";
+import { htmlReadableText } from "./html-blocks.js";
 
 export const DOCUMENT_READ_FORMATS = ["raw", "readable"] as const;
 
@@ -248,8 +250,16 @@ export function projectAgentDocument(
     refreshAutomationId: doc.refreshAutomationId ?? null,
     format,
     // A file or an oversized document is never parsed (`readsAsMarkdown`):
-    // its content comes back as stored, with no sections.
-    content: format === "readable" && parsed ? readableMarkdown(raw) : raw,
+    // its content comes back as stored, with no sections. An HTML page reads
+    // as the text it shows, within the same size bound.
+    content:
+      format !== "readable"
+        ? raw
+        : parsed
+          ? readableMarkdown(raw)
+          : doc.type === "html" && raw.length <= MARKDOWN_READ_MAX_CHARS
+            ? htmlReadableText(raw)
+            : raw,
     revision: doc.contentRevision,
     version: doc.currentVersion,
     sections: parsed ? listDocumentSections(raw) : [],

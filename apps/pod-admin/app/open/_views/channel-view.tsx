@@ -55,7 +55,6 @@ export function ChannelView({ id }: { id: string }) {
       header={{
         kind: "channel",
         title: row.title?.trim() || "Untitled conversation",
-        summary: "You can read it here. Reply in the Synap app.",
         primaryAction: openInApp,
       }}
       facts={

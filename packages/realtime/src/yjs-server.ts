@@ -372,6 +372,7 @@ class DatabasePersistence {
         return;
       }
 
+      // read-guard: the room load, the ONE reader of the saved Y.Doc (`planDocumentRoomLoad` below)
       const doc = await db.query.documents.findFirst({
         where: eq(documents.id, documentId),
       });
@@ -536,6 +537,7 @@ class DatabasePersistence {
     const documentId = parseRoomName(roomName);
     if (!documentId) return "no-document";
     const doc = await db.query.documents.findFirst({
+      columns: { workingState: false },
       where: eq(documents.id, documentId),
     });
     if (!doc) return "no-document";
@@ -716,6 +718,7 @@ class DatabasePersistence {
       if (!documentId) return;
 
       const doc = await db.query.documents.findFirst({
+        columns: { workingState: false },
         where: eq(documents.id, documentId),
       });
 
@@ -769,6 +772,7 @@ class DatabasePersistence {
       if (!documentId) return;
 
       const doc = await db.query.documents.findFirst({
+        columns: { workingState: false },
         where: eq(documents.id, documentId),
       });
 

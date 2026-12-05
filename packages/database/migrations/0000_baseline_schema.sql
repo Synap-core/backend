@@ -522,6 +522,11 @@ CREATE INDEX IF NOT EXISTS "idx_events_app_id"
   ON "events" ("app_id", "timestamp")
   WHERE "app_id" IS NOT NULL;
 
+-- Dev-loop facts read by type over a time range (migration 0474): PR facts,
+-- CI runs, deploys, repo snapshots, a session's devbox jobs.
+CREATE INDEX IF NOT EXISTS "idx_events_type_timestamp"
+  ON "events" ("type", "timestamp");
+
 -- ─── 4. profiles + profile_workspace_access ──────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS "profiles" (
@@ -3587,7 +3592,10 @@ CREATE TABLE IF NOT EXISTS "frame_read_log" (
   "params_hash"  text NOT NULL,
   "allowed"      boolean NOT NULL,
   "declared"     boolean NOT NULL,
-  "at"           timestamp with time zone NOT NULL DEFAULT now()
+  "at"           timestamp with time zone NOT NULL DEFAULT now(),
+  -- 0473: the project lens and how many of its spaces the read ran in.
+  "project_id"   uuid,
+  "spaces_read"  integer
 );
 CREATE INDEX IF NOT EXISTS "frame_read_log_surface_idx"
   ON "frame_read_log" ("surface_kind", "surface_key", "at");
@@ -5657,6 +5665,31 @@ CREATE INDEX IF NOT EXISTS "entities_profile_status_category_idx"
 CREATE INDEX IF NOT EXISTS "entity_facets_profile_status_category_idx"
   ON "entity_facets" ("profile_id", "status_category") WHERE "deleted_at" IS NULL;
 
+-- 0477: the temporal role — which date property says when a profile's records
+-- happen (at | start | end | due), one per role per profile; and the safe
+-- date cast the window read and the index backfill use.
+ALTER TABLE "profile_properties" ADD COLUMN IF NOT EXISTS "temporal_role" text;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_properties_temporal_role_check') THEN
+    ALTER TABLE "profile_properties" ADD CONSTRAINT "profile_properties_temporal_role_check"
+      CHECK ("temporal_role" IS NULL OR "temporal_role" IN ('at','start','end','due'));
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS "profile_properties_one_temporal_role_uniq"
+  ON "profile_properties" ("profile_id", "temporal_role")
+  WHERE "temporal_role" IS NOT NULL;
+CREATE OR REPLACE FUNCTION synap_try_timestamptz(v text) RETURNS timestamptz
+  LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF v IS NULL OR v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN
+    RETURN NULL;
+  END IF;
+  RETURN v::timestamptz;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END $$;
+
 -- 0323: (profile_id, status) for the board / lifecycle.list value groups, and
 -- the worker reads' focus_sessions(metadata->>'automationId') expression index.
 CREATE INDEX IF NOT EXISTS "entities_profile_status_idx"
@@ -6662,3 +6695,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS "personalities_person_slug_uidx"
   ON "personalities" ("owner_user_id", "slug") WHERE "scope" = 'person';
 CREATE INDEX IF NOT EXISTS "personalities_owner_idx"
   ON "personalities" ("owner_user_id");
+
+-- 0476: pod health snapshots — one stored reading per health metric per tick
+-- (plan 8e355eba, W1). Written by the health tick, read by diagnose
+-- `work` / `reactions`.
+CREATE TABLE IF NOT EXISTS "health_snapshots" (
+  "id"          uuid             PRIMARY KEY DEFAULT gen_random_uuid(),
+  "metric_key"  text             NOT NULL,
+  "section"     text             NOT NULL,
+  "value"       double precision,
+  "numerator"   bigint,
+  "denominator" bigint,
+  "exact"       boolean          NOT NULL DEFAULT true,
+  "mark"        text             NOT NULL,
+  "reason"      text             NOT NULL,
+  "detail"      jsonb            NOT NULL DEFAULT '{}',
+  "at"          timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "health_snapshots_mark_check"
+    CHECK ("mark" IN ('ok', 'attention', 'degraded', 'neutral'))
+);
+
+CREATE INDEX IF NOT EXISTS "health_snapshots_key_at_idx"
+  ON "health_snapshots" ("metric_key", "at" DESC);
+CREATE INDEX IF NOT EXISTS "health_snapshots_at_idx"
+  ON "health_snapshots" ("at");
