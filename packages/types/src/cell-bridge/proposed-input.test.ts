@@ -13,7 +13,7 @@ import {
   readCellFrameProposed,
 } from "./index.js";
 
-describe("proposedDocumentCreate: a document a request would create (contract 10)", () => {
+describe("proposedDocumentCreate: a document a request would create (contract 12)", () => {
   it("carries its title as the field it sets and its whole markdown body", () => {
     expect(
       proposedDocumentCreate({

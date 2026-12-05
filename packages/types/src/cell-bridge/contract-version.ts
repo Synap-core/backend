@@ -46,10 +46,10 @@
  *      would leave it: the fields the request sets, their values now and
  *      after); while it does, every write from the frame is answered denied.
  *      From 9 the shape also holds the declarable inputs and the proposed ops.
- *  10  a proposed BODY (`CellFrameProposed.content`, time-dimension plan
+ *  12  a proposed BODY (`CellFrameProposed.content`, time-dimension plan
  *      3c716c27 P1): a document a request would create has no id, so the
  *      document cell is handed its whole markdown and draws it read-only,
- *      with no room. From 10 the shape also holds the body's formats
+ *      with no room. From 12 the shape also holds the body's formats
  *      (`CELL_FRAME_PROPOSED_CONTENT_FORMATS`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 10;
+export const CELL_BRIDGE_CONTRACT_VERSION = 12;

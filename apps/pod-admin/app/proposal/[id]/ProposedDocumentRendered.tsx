@@ -8,7 +8,7 @@
  * renderer, not this card").
  *
  * The document has no id yet, so the cell is handed its whole body (frame
- * contract 10, `CellFrameProposed.content`, built by the one builder
+ * contract 12, `CellFrameProposed.content`, built by the one builder
  * `proposedDocumentCreate`) and draws it read-only: it joins no room and
  * every write from its frame is answered denied. Deciding stays the request
  * page's bar (`DecisionBar`, `proposals.approve` / `reject`), around it.

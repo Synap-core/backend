@@ -66,17 +66,17 @@ export interface CellFrameProposed {
   fields: CellFrameProposedField[];
   /** A status move: the lifecycle keys, from (null: none before) and to. */
   move?: { from: string | null; to: string; final: boolean };
-  /** A document's body as the request would leave it (contract 10). */
+  /** A document's body as the request would leave it (contract 12). */
   content?: CellFrameProposedContent;
 }
 
-/** The text forms a proposed body may carry (contract 10). */
+/** The text forms a proposed body may carry (contract 12). */
 export const CELL_FRAME_PROPOSED_CONTENT_FORMATS = ["markdown"] as const;
 export type CellFrameProposedContentFormat =
   (typeof CELL_FRAME_PROPOSED_CONTENT_FORMATS)[number];
 
 /**
- * A document's body as the request would leave it (contract 10): for a
+ * A document's body as the request would leave it (contract 12): for a
  * create, the whole text the document will hold. A stored HTML page is never
  * carried here: an unapproved page reads nothing and runs in no cell (the
  * host keeps it on its own preview).
