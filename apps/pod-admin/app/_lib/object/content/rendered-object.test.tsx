@@ -41,7 +41,12 @@ const { reads, query } = vi.hoisted(() => {
 
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
-    useUtils: () => ({ client: {} }),
+    useUtils: () => ({
+      client: {},
+      // No layer is cached: the kit reads its layers through `useQueries`.
+      renderers: { hostModules: { getData: () => undefined } },
+    }),
+    useQueries: () => [],
     // The frame's context (contract v3): none to wear here.
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
