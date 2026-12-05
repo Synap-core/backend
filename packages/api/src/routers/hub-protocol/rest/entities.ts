@@ -341,6 +341,55 @@ const EntityCountsSchema = z
   })
   .openapi("EntityCounts");
 
+/** `GET /entities/window`: the records dated in a window, across kinds. */
+const TimeWindowMatchSchema = z.object({
+  at: z.string().describe("ISO-8601 instant of the matched date."),
+  field: z.string().describe("The property that matched."),
+  role: z
+    .enum(["at", "start", "end", "due"])
+    .describe("What the date says: when it happens, starts, ends or is due."),
+  via: z
+    .enum(["kind", "role"])
+    .describe(
+      "kind = the record's own date; role = a date on one of its role facets."
+    ),
+  roleSlug: z.string().optional(),
+  facetId: z.string().optional(),
+  status: z.string().nullable().optional(),
+  statusCategory: z.string().nullable().optional(),
+});
+const TimeWindowSchema = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    items: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string().nullable(),
+        kind: z.string(),
+        workspaceId: z.string().nullable(),
+        status: z.string().nullable(),
+        statusCategory: z.string().nullable(),
+        matched: z.array(TimeWindowMatchSchema),
+        properties: z.record(z.string(), z.unknown()).optional(),
+        createdAt: z.string().optional(),
+        updatedAt: z.string().optional(),
+      })
+    ),
+    truncated: z
+      .boolean()
+      .describe(
+        "More matches exist past `limit`: narrow the window or raise it."
+      ),
+    temporalFields: z
+      .number()
+      .int()
+      .describe(
+        "How many (kind or role, date field) pairs were looked at. 0 = no kind declares when its records happen."
+      ),
+  })
+  .openapi("TimeWindow");
+
 export function registerEntitiesRoutes(app: HubHono): void {
   // ── GET /users/:userId/entities ─────────────────────────────────────────
   const listUserEntitiesRoute = createRoute({
@@ -778,6 +827,117 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json(counts, 200);
     } catch (err) {
       logger.error({ err, userId }, "GET /entities/counts failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      ) as never; // typed routes can't take a union status; every status it can return is declared via trpcErrorResponses
+    }
+  });
+
+  // ── GET /entities/window ────────────────────────────────────────────────
+  // The cross-kind time window (decision 34706bfd). Static path, so it is
+  // registered before GET /entities/:id.
+  const timeWindowRoute = createRoute({
+    method: "get",
+    path: "/entities/window",
+    tags: ["Entities"],
+    summary: "Everything dated in a window, across kinds",
+    description:
+      "The records whose dated fields (a date property its kind declares as " +
+      "when its records happen: at, start, end or due) fall in `[from, to)`, " +
+      "in a space (`workspaceId`), a project (`projectId`) or the project " +
+      "inside a space (both). One read across every kind; each record says " +
+      "which field matched and its role. A window spans at most 93 days. " +
+      "An empty window is `items: []`; `temporalFields: 0` means nothing " +
+      "declares a date yet.",
+    request: {
+      query: z.object({
+        workspaceId: uuidQueryParam.optional(),
+        projectId: uuidQueryParam.optional(),
+        from: z.string().describe("ISO-8601, inclusive."),
+        to: z.string().describe("ISO-8601, exclusive."),
+        statusCategory: z
+          .string()
+          .optional()
+          .describe(
+            "Comma-separated lifecycle categories (open, active, paused, done, lost)."
+          ),
+        limit: z.string().optional().describe("Matches, 1-1000 (default 200)."),
+        detail: z.enum(["lean", "full"]).optional(),
+      }),
+    },
+    responses: {
+      ...trpcErrorResponses,
+      200: {
+        description: "The window",
+        content: { "application/json": { schema: TimeWindowSchema } },
+      },
+      400: {
+        description:
+          "No scope, a malformed date, or a window that is inverted or over 93 days.",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      401: {
+        description: "Unauthorized",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      403: {
+        description: "Missing scope, or a workspace the caller cannot read",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+    },
+  });
+
+  app.openapi(timeWindowRoute, async (c) => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const userId = c.get("userId") as string;
+    if (!userId) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const query = c.req.valid("query");
+    const from = new Date(query.from);
+    const to = new Date(query.to);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      return c.json(
+        {
+          error:
+            "from and to must be ISO-8601 dates (e.g. 2026-12-04T00:00:00Z)",
+        },
+        400
+      );
+    }
+    const statusCategory = (query.statusCategory ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const limit = query.limit !== undefined ? Number(query.limit) : undefined;
+    if (limit !== undefined && !Number.isInteger(limit)) {
+      return c.json({ error: "limit must be an integer" }, 400);
+    }
+    const workspaceId = query.workspaceId || null;
+    try {
+      const caller = await getCaller(c, { workspaceId, userId });
+      const window = await caller.entities.windowEntities({
+        userId,
+        ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
+        ...(query.projectId ? { projectId: query.projectId } : {}),
+        from,
+        to,
+        ...(statusCategory.length
+          ? {
+              statusCategory: statusCategory as Array<
+                "open" | "active" | "paused" | "done" | "lost"
+              >,
+            }
+          : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(query.detail ? { detail: query.detail } : {}),
+      });
+      return c.json(window, 200);
+    } catch (err) {
+      logger.error({ err, userId }, "GET /entities/window failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err)

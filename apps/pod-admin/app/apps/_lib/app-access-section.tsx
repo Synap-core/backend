@@ -60,7 +60,17 @@ export function sameAccess(a: AccessInput, b: AccessInput): boolean {
       permissions: x.permissions
         .filter((p) => (isReadPermission(p) ? readPlace : writePlace))
         .sort(),
-      read: { spaces: sorted(x.read.spaces), projects: sorted(projects) },
+      read: {
+        spaces: sorted(x.read.spaces),
+        projects: sorted(projects),
+        pinned:
+          x.read.spaces === "all" && x.read.pinned
+            ? {
+                permissions: [...x.read.pinned.permissions].sort(),
+                spaces: [...x.read.pinned.spaces].sort(),
+              }
+            : null,
+      },
       write: {
         spaces: sorted(x.write.spaces),
         projects: sorted(x.write.projects),

@@ -1,10 +1,21 @@
 import { TRPCError } from "@trpc/server";
 import { db, proposals, and, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+import type { ProposalLandedKind } from "@synap-core/types/proposals/landed";
+import type { AttachableSurfaceType } from "@synap-core/types/surfaces";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved, storedProposalFields } from "./shared.js";
 import { applyApprovedSurfaceLink } from "../../../services/surfaces/attach.js";
 import { applyCreateSurface } from "../../../services/surfaces/create.js";
+
+/**
+ * The landed kind of each body a surface is stored as. A placed cell is a
+ * `cell_instances` row, not the defined cell the `cell` kind opens: null.
+ */
+const LANDED_KIND_OF_SURFACE: Record<
+  AttachableSurfaceType,
+  ProposalLandedKind | null
+> = { document: "document", view: "view", cell_instance: null };
 
 /**
  * Approve-executors for an ATTACHED surface:
@@ -35,6 +46,7 @@ export function registerSurfaceExecutors(): void {
 
         let rows: number;
         let primaryId: string | undefined;
+        let primaryKind: ProposalLandedKind | null = null;
         if (action === "create") {
           const made = await applyCreateSurface({
             ownerUserId: proposal.subjectUserId,
@@ -45,6 +57,7 @@ export function registerSurfaceExecutors(): void {
           if (!made.ok) throw refuse(made.why);
           rows = 1;
           primaryId = made.surface.id;
+          primaryKind = LANDED_KIND_OF_SURFACE[made.surface.type];
         } else {
           const applied = await applyApprovedSurfaceLink({
             action,
@@ -78,7 +91,7 @@ export function registerSurfaceExecutors(): void {
         );
         return {
           success: true,
-          ...(primaryId ? { primaryId } : {}),
+          ...(primaryId ? { primaryId, primaryKind } : {}),
           // `rows` is the statement's own count: `0` = already there / gone.
           effect: { applied: "verified" as const, rows, subject: "link" },
         };

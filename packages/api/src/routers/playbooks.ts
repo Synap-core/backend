@@ -3640,6 +3640,10 @@ export const playbooksRouter = router({
         });
       }
 
+      const heldWhole =
+        !!input.agentUserId &&
+        !approvedReplay &&
+        playbook.executor !== "generate";
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         // The approver's own check on an approved replay (see `approvedReplay`);
@@ -3655,6 +3659,10 @@ export const playbooksRouter = router({
         // e3c39721 §5: the draft was unreachable). Floors and rules above the
         // default still propose. Not on a replay: its approval was the accept.
         ...(input.agentUserId && !approvedReplay ? { heldAsDraft: true } : {}),
+        // Held WHOLE only when `runPlaybook` holds it: a one-shot
+        // (`executor: "generate"`) makes its model call at once, so an agent
+        // whose writes need approval must still be asked (rung 5).
+        ...(heldWhole ? { heldBeforeAnyEffect: true } : {}),
         // Pre-approval (founder, 10 Nov 2026): a rule a person made for THIS
         // playbook at THIS version may lift that hold; the grant then says so
         // (`preApprovedByRuleId`). A broad rule never does.

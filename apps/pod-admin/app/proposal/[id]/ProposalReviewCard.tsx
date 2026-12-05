@@ -961,7 +961,10 @@ export function ProposalReviewBody({
       ? duplicate.resolvable.length > 0
         ? { kind: "twin-verbs", review: duplicate }
         : { kind: "graph-choices", review: duplicate, choices: itemChoices }
-      : { kind: "plain" };
+      : move?.pathChoice
+        ? // A move of several steps: "Approve to Verified" or "Stop at Fixed".
+          { kind: "path", choice: move.pathChoice }
+        : { kind: "plain" };
   const itemByRef = new Map(
     (duplicate?.items ?? []).map((item) => [item.forRef, item])
   );

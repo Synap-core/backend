@@ -136,6 +136,12 @@ export interface PathSourceRow {
   userId: string;
   criteria: unknown;
   /**
+   * When the session began: bounds the page's work-unit state read in time
+   * (`WorkUnitStatesReadOpts.sessionsCreatedAt`). A row without it leaves
+   * the read unbounded.
+   */
+  createdAt?: Date | string | null;
+  /**
    * THE verdict, when the caller already attached it (`focusSessions.list`
    * rows come through `attachSessionVerdicts`): reused, never read twice.
    * Absent on a row with criteria ⇒ read here.
@@ -652,7 +658,8 @@ export async function attachPathSections<R extends PathSourceRow>(
     withPullRequestStatesFor(
       rows.map((r) => workUnitsSection(slotsOf(r), { uncapped: true })),
       { userId: opts.userId, roster: opts.roster, lens: opts.lens },
-      database
+      database,
+      { sessionsCreatedAt: rows.map((r) => r.createdAt) }
     ),
     // The current holds of the page's PAUSED sessions (rung 2c), one read.
     settle(

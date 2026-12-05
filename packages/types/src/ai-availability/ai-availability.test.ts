@@ -677,7 +677,7 @@ describe("the owner's monthly spending limit (limit_reached)", () => {
     expect(copy.cta).toBe("Raise the limit");
     expect(copy.composerHint).toBe("Monthly limit reached");
     expect(copy.detail).toBe(
-      "This pod reached the monthly AI spending limit its owner set, so chat and agents are paused. Captures still save. The limit resets on Jan 1. Raise the monthly limit, add credits or switch plan to continue."
+      "This pod reached the monthly AI spending limit its owner set, so chat and agents are paused. Captures still save. The limit resets on Jan 1. Raise or remove the monthly limit to continue."
     );
     expect(copy.label).toBe(STATUS_LABELS.limit_reached);
   });

@@ -60,6 +60,7 @@ import {
   inArray,
 } from "@synap/database";
 import { storage } from "@synap/storage";
+import { isUuid } from "@synap-core/types/property-render";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import type { focusSessions } from "@synap/database";
 import { listSessionOutputs } from "../session-outputs.js";
@@ -187,12 +188,38 @@ export async function loadProducedMaterial(params: {
   if (!joined) return [];
   const outputs = joined.outputs;
 
-  const docIds = outputs
-    .filter((o) => o.kind === "document" || o.kind === "capture")
-    .map((o) => o.refId);
-  const entityIds = outputs
-    .filter((o) => o.kind === "entity")
-    .map((o) => o.refId);
+  // A declared output's own `ref` to a document or an entity (an outcome
+  // pointed at work made outside the session, e.g. `synap doc create`): read
+  // like produced material, through the same floor, unless already joined.
+  const joinedIds = new Set(outputs.map((o) => o.refId));
+  const refSlots: Array<{
+    kind: "document" | "entity";
+    id: string;
+    label: string;
+  }> = [];
+  for (const slot of [
+    ...joined.pendingExpected,
+    ...outputs.flatMap((o) => (o.expected ? [o.expected] : [])),
+  ]) {
+    const ref = slot.ref;
+    if (!ref || !("kind" in ref) || slot.retiredAt) continue;
+    const kind = ref.kind;
+    if (kind !== "document" && kind !== "entity") continue;
+    if (!isUuid(ref.id) || joinedIds.has(ref.id)) continue;
+    joinedIds.add(ref.id);
+    refSlots.push({ kind, id: ref.id, label: slot.label });
+  }
+
+  const docIds = [
+    ...outputs
+      .filter((o) => o.kind === "document" || o.kind === "capture")
+      .map((o) => o.refId),
+    ...refSlots.filter((r) => r.kind === "document").map((r) => r.id),
+  ];
+  const entityIds = [
+    ...outputs.filter((o) => o.kind === "entity").map((o) => o.refId),
+    ...refSlots.filter((r) => r.kind === "entity").map((r) => r.id),
+  ];
 
   const entityRows = entityIds.length
     ? await db
@@ -238,6 +265,14 @@ export async function loadProducedMaterial(params: {
     docRows.map(async (d) => docText.set(d.id, await documentText(d)))
   );
   const entityById = new Map(entityRows.map((e) => [e.id, e]));
+  const entityText = (e: (typeof entityRows)[number]): string => {
+    const props =
+      e.properties && Object.keys(e.properties as object).length
+        ? `PROPERTIES: ${JSON.stringify(e.properties)}`
+        : "";
+    const body = e.documentId ? (docText.get(e.documentId) ?? "") : "";
+    return [e.preview ?? "", props, body].filter(Boolean).join("\n");
+  };
 
   const out: ProducedMaterial[] = [];
   for (const o of outputs) {
@@ -249,20 +284,33 @@ export async function loadProducedMaterial(params: {
     } else if (o.kind === "entity") {
       const e = entityById.get(o.refId);
       if (!e) continue;
-      const props =
-        e.properties && Object.keys(e.properties as object).length
-          ? `PROPERTIES: ${JSON.stringify(e.properties)}`
-          : "";
-      const body = e.documentId ? (docText.get(e.documentId) ?? "") : "";
       out.push({
         kind: "entity",
         title: e.title ?? o.title,
         slotLabel,
-        text: [e.preview ?? "", props, body].filter(Boolean).join("\n"),
+        text: entityText(e),
       });
     } else {
       // A view / cell / url: its title is all a text judge can use.
       out.push({ kind: o.kind, title: o.title, slotLabel, text: "" });
+    }
+  }
+  const docTitle = new Map(docRows.map((d) => [d.id, d.title]));
+  for (const r of refSlots) {
+    if (r.kind === "document") {
+      const text = docText.get(r.id);
+      if (text === undefined) continue; // not visible to the owner: dropped
+      const title = docTitle.get(r.id) ?? r.label;
+      out.push({ kind: "document", title, slotLabel: r.label, text });
+    } else {
+      const e = entityById.get(r.id);
+      if (!e) continue;
+      out.push({
+        kind: "entity",
+        title: e.title ?? r.label,
+        slotLabel: r.label,
+        text: entityText(e),
+      });
     }
   }
   return out;

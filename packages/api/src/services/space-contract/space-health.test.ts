@@ -350,6 +350,25 @@ describe("3 a rule with no reader", () => {
       findings: [],
     });
   });
+  it("a guidance ref of any type whose slug names the rule counts: kind:, skill:, a namespaced slug", () => {
+    for (const ref of ["kind:tone", "skill:tone", "skill:rules/tone"]) {
+      const h = run({ c: rules(["tone"], [ref], 1, 1) });
+      expect(check(h, "rule-without-reader"), ref).toMatchObject({
+        status: "ok",
+        findings: [],
+      });
+    }
+    // ...and none at all is a finding.
+    const none = run({ c: rules(["tone"], ["kind:voice"], 1, 1) });
+    expect(check(none, "rule-without-reader").findings).toHaveLength(1);
+  });
+  it("the fix text names every way to read a rule", () => {
+    const f = check(
+      run({ c: rules(["tone"], [], 0, 0) }),
+      "rule-without-reader"
+    ).findings[0]!;
+    for (const way of ["skill:<slug", "kind:"]) expect(f.fix).toContain(way);
+  });
   it("no declared rule is missing, not ok", () => {
     expect(check(run({}), "rule-without-reader").status).toBe("missing");
   });
@@ -414,6 +433,43 @@ describe("5 a status with no owner", () => {
     const r = check(run({ c }), "status-without-owner");
     expect(r.findings).toEqual([]);
     expect(r.notes.join()).toContain("moved by hand");
+  });
+  it("every kind a space handles but a helper is a main kind: an `output` kind's unowned statuses warn too (several in `produces`, no `primary`)", () => {
+    const c = contract();
+    if (c.objects.status !== "derived") throw new Error("x");
+    c.objects.value[0]!.role = "output";
+    const f = check(run({ c }), "status-without-owner").findings;
+    expect(f[0]!.tier).toBe("warn");
+  });
+  it("no check needs a `primary`: with no primary and two output kinds, BOTH are flagged warn and a helper stays info; no check is `missing` for want of a main kind", () => {
+    const c = contract();
+    if (c.objects.status !== "derived") throw new Error("x");
+    const [first] = c.objects.value;
+    const kindOf = (slug: string, role: "main" | "helper" | "output") => ({
+      ...first!,
+      profileSlug: slug,
+      role,
+    });
+    c.objects.value = [
+      kindOf("post", "output"),
+      kindOf("newsletter", "output"),
+      kindOf("story", "helper"),
+    ];
+    const h = run({ c });
+    const f = check(h, "status-without-owner").findings;
+    const tierOf = (slug: string) =>
+      f.find((x) => x.key === `status-without-owner:${slug}`)?.tier;
+    expect([tierOf("post"), tierOf("newsletter"), tierOf("story")]).toEqual([
+      "warn",
+      "warn",
+      "info",
+    ]);
+    for (const id of [
+      "status-without-owner",
+      "playbook-undeclared-status",
+      "items-stuck",
+    ])
+      expect(check(h, id).status, id).not.toBe("missing");
   });
   it("a helper kind's is only info", () => {
     const c = contract();

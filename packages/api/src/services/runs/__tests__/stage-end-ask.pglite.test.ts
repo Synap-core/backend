@@ -161,6 +161,7 @@ import {
   links,
   tools,
   playbookRuns,
+  proposals,
   sessionStageRuns,
   lifecycleTransitionOutbox,
 } from "@synap/database";
@@ -358,6 +359,9 @@ describe("the pod raises a stage's ask at the stage's end; runs never ask", () =
       relations,
       // Who works each step (0422): a completed turn reads it first.
       sessionStageRuns,
+      // Whether the session waits on the person (a pending gate): read at
+      // a completed turn with stages left.
+      proposals,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }

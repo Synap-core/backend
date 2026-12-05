@@ -499,7 +499,7 @@ export async function assembleSpaceContract(
     objects = derived(["space intent", "flow.of"], []);
   else if (!flows || flows.length === 0)
     objects = missing(
-      "The space declares no output kind (no main object, no supporting object)."
+      "The space declares no output kind. A space that moves work lists the kinds it handles in `intent.produces` (a list; `intent.primary` is optional); a library declares none on purpose."
     );
   else
     objects = derived(
@@ -512,7 +512,10 @@ export async function assembleSpaceContract(
   let governanceTotal = NONE;
   let governance: SpaceContract["governance"];
   if (!row) governance = spaceFail(["flow.of"]);
-  else if (!main) governance = missing("The space declares no main object.");
+  else if (!main)
+    governance = missing(
+      "No primary kind is declared (`intent.primary`): statuses are read per kind, not as one governed path."
+    );
   else if (!main[2].ok) governance = unavailable(["flow.of"], main[2].error);
   else if (!main[2].value)
     governance = missing(
@@ -561,7 +564,9 @@ export async function assembleSpaceContract(
   if (!row) automations = spaceFail(["flow.of"]);
   else if (light) automations = unavailable(["flow.of"], NOT_READ);
   else if (!flows || flows.length === 0)
-    automations = missing("The space declares no output kind.");
+    automations = missing(
+      "The space declares no output kind (a space that moves work lists them in `intent.produces`; a library declares none)."
+    );
   else {
     const failed = flows.find(([, , r]) => !r.ok);
     const withheld = flows

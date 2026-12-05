@@ -49,7 +49,7 @@ import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import type { LifecycleCategory } from "@synap-core/types/lifecycle";
 import { deriveTrackStages, type TrackStage } from "@synap-core/types/units";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import { pullRequestKey } from "../dev-loop/pr-state.js";
+import { prFactsSinceFor, pullRequestKey } from "../dev-loop/pr-state.js";
 import {
   DECISION_PROFILE_SLUG,
   isOpenDecisionAsk,
@@ -127,7 +127,11 @@ export interface WorkGraphGoal {
  * PR `unavailable` (the PRs stay listed: they are the nodes' own outcomes).
  */
 export async function readGraphPullRequests(
-  nodes: ReadonlyArray<Pick<FocusSession, "id" | "expectedOutputs">>,
+  nodes: ReadonlyArray<
+    Pick<FocusSession, "id" | "expectedOutputs"> & {
+      createdAt?: FocusSession["createdAt"] | string | null;
+    }
+  >,
   reader: { userId: string; roster: boolean; lens?: string },
   /**
    * Set when the caller may not read the recorded PR facts (a key narrowed
@@ -155,7 +159,11 @@ export async function readGraphPullRequests(
     ? null
     : await withPullRequestStates(
         { status: "ok", total: units.length, items: units },
-        reader
+        reader,
+        undefined,
+        // The nodes' own starts bound the PR facts in time: the same bound
+        // the next move's read of these PRs takes, so the two share ONE read.
+        { since: prFactsSinceFor(nodes.map((n) => n.createdAt)) }
       );
   const items = read?.status === "ok" ? read.items : units;
   const byKey = new Map<string, WorkGraphPullRequest>();

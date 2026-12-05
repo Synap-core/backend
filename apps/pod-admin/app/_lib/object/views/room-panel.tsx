@@ -53,9 +53,6 @@ export function RoomPanel({
           <h2 className="break-words text-[15px] font-medium text-foreground">
             {name}
           </h2>
-          <p className="text-[12px] font-normal text-foreground/65">
-            You can read it here. Reply in the Synap app.
-          </p>
         </DrawerHeader>
         <DrawerBody className="py-4">
           {/* Mounted only while open: a closed panel reads nothing. */}

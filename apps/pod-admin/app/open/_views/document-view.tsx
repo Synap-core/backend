@@ -19,21 +19,24 @@
  * artifact: its scripts execute in an isolated frame and it may read live
  * pod objects through the read-only bridge, answered with THIS viewer's
  * permissions and lensed to the page's own space (`content/html-frame`,
- * contract `@synap-core/types/cell-bridge`). Source is a toggle away.
+ * contract `@synap-core/types/cell-bridge`). It runs FULL SIZE by default,
+ * filling the window under the bar (founder, 4 Dec 2026).
  *
- * A LIVING document (`isLivingDocument`: it embeds live objects, reads
- * through a stored scope or has a bound refresher) leads with the app, where
- * its parts are drawn live; the body here is the second door, "a copy to
- * read" (founder Q8, 3 Nov 2026). A plain note still reads in place.
+ * The body stands bare: no "Content" row, no Full size button, no Page /
+ * Source tabs in it, and no sentence about where the document is read or
+ * edited (founder, 4 Dec 2026). The bar holds a Read · Source switch where
+ * there is a source to show (a stored page's HTML, a text's Markdown); Read
+ * is the default, and Source keeps Read mounted, hidden, so the running page
+ * or the editor keeps its state and scroll. A LIVING document
+ * (`isLivingDocument`) keeps its Live mark.
  *
  * A TEXT document (markdown, text) on a pod with Synap's renderers opens in
  * the bundle's document editor instead (frame contract v6, design 03ceae14
  * §3): the ONE resolution picks the bundle's `defaults.document` cell, which
  * runs in its frame and edits the document live through the room THIS page
  * relays (`roomDocumentId` is this route's id, never the frame's word).
- *   no bundle            the reader, and one line that editing comes with
- *                        Synap's renderers (only to a person who may edit)
- *   bundle without it    the reader, no line
+ *   no bundle            the reader
+ *   bundle without it    the reader
  *   status read failed   the failure with Retry, the reader under it
  *   room failed          "The live document couldn't open" + Retry, the
  *                        reader under it, read-only (`module-frame`)
@@ -44,9 +47,15 @@
  * (`proposed-changes.tsx`); once decided, the document is read again.
  */
 
+import { useState } from "react";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative, humanizeBytes } from "../../../lib/format";
-import { DocumentContentSection } from "../../_lib/object/content/content-block";
+import {
+  DocumentContentSection,
+  DocumentSourceBody,
+  documentSource,
+  type DocumentMode,
+} from "../../_lib/object/content/content-block";
 import { MediaView } from "../../_lib/media/media-view";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import {
@@ -62,7 +71,6 @@ import {
   RenderedObject,
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
-import { frameT } from "../../_lib/object/content/frame-copy";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
@@ -116,6 +124,8 @@ export function DocumentView({
   const proposed = useProposedChanges(id, {
     onLanded: () => void query.refetch(),
   });
+  // How the body shows: Read by default, Source from the bar's switch.
+  const [mode, setMode] = useState<DocumentMode>("read");
 
   if (query.isLoading) return <OpenLoading label="Loading document…" />;
   const content = documentContent(query.error, query.data);
@@ -153,56 +163,66 @@ export function DocumentView({
     EDITABLE_DOCUMENT_TYPES.has(doc.type) &&
     (content.kind === "content" || content.kind === "empty");
   // A body that reads here (text, a stored HTML page, an image, the live
-  // editor) opens in the full-window reader at the document frame; an empty,
-  // linked or failed body keeps the card, where its one sentence reads
-  // (`readerLayout`).
+  // editor) opens in the full-window reader; an empty, linked or failed body
+  // keeps the card, where its state reads ("Nothing written here yet", the
+  // link, the failure with Retry: `readerLayout`).
   const drawn =
     Boolean(media) ||
     content.kind === "page" ||
     content.kind === "content" ||
     (editable && editorDraws);
-  // Synap's editor draws the browser's document PAGE (its reading measure,
-  // its table of contents): it fills the window under the bar and scrolls
-  // inside, never a box at the prose frame.
-  const page = editable && editorDraws;
+  // A document that brings its own page fills the window under the bar and
+  // scrolls inside, never a box at the prose frame: Synap's editor (the
+  // browser's document page, its measure and table of contents), and a
+  // stored HTML page, run FULL SIZE by default (founder, 4 Dec 2026).
+  const editorPage = editable && editorDraws;
+  const page = editorPage || content.kind === "page";
   const title = doc.title?.trim() || "Untitled document";
+  // Read · Source on the title row, only where there is a source to show
+  // (a stored page's HTML, a text's Markdown): Read is the default. Never
+  // under Synap's editor: its edits go through the live room and this page
+  // reads the document once, so its Source would show the text as it was
+  // when the page opened, as if it were current.
+  const source = editorPage ? null : documentSource(content);
+  const showing: DocumentMode = source ? mode : "read";
+  const modes = source
+    ? {
+        label: t("document.modes.aria"),
+        options: [
+          { key: "read", label: t("document.mode.read") },
+          { key: "source", label: t("document.mode.source") },
+        ],
+        active: showing,
+        onSelect: (key: string) =>
+          setMode(key === "source" ? "source" : "read"),
+      }
+    : null;
+  // The body bare: no section, no "Content" row, no Full size or Page /
+  // Source inside it (they are the page's: its fill and its bar's switch).
   const reader = (
     <DocumentContentSection
-      title={living ? t("document.copy") : "Content"}
       content={content}
       openInApp={openInApp}
       measure="wide"
+      frameTitle={title}
       onRetry={() => void query.refetch()}
+      onShowSource={source ? () => setMode("source") : undefined}
     />
   );
   return (
     <OpenObject
       width={openWidth({ header: { kind: "document" } })}
       reader={readerLayout("document", { drawn, page })}
+      modes={modes}
       header={{
         kind: "document",
         title,
         breadcrumb,
+        // A living document keeps its mark; no sentence about where it is
+        // read or edited (founder, 4 Dec 2026).
         status: living
           ? { kind: "healthy", label: t("document.mark.live") }
           : null,
-        // The words follow what the body really lets this person do: under
-        // the bundle's editor a person who may edit edits HERE (the editor
-        // says itself when its room reads only); under the reader, the app.
-        summary:
-          editable && editorDraws
-            ? t(query.data?.canEdit ? "document.editsHere" : "document.read")
-            : living
-              ? t(
-                  query.data?.canEdit
-                    ? "document.liveEditable"
-                    : "document.live"
-                )
-              : t(
-                  query.data?.canEdit
-                    ? "document.readEditable"
-                    : "document.read"
-                ),
         primaryAction: openInApp,
         // The renderer drawing a text document, and the door to pick
         // another or the reader (absent when nothing can draw it here).
@@ -240,32 +260,31 @@ export function DocumentView({
       }}
     >
       <ProposedChangesDoor changes={proposed}>
-        {media ? (
-          <MediaView
-            media={media}
-            alt={mediaAlt(doc.title, null)}
-            size="full"
-          />
-        ) : editable ? (
-          <RenderedObject
-            subject={editorSubject}
-            workspaceId={workspaceId}
-            title={title}
-            roomDocumentId={id}
-            fill={page}
-            fallback={({ notInstalled }) => (
-              <div className="flex flex-col gap-3">
-                {notInstalled && query.data?.canEdit && (
-                  <p className="text-tiny text-foreground/60">
-                    {frameT()("document.editHere")}
-                  </p>
-                )}
-                {reader}
-              </div>
-            )}
-          />
-        ) : (
-          reader
+        {/* Source stays a switch away without tearing Read down: the read
+            body stays mounted (hidden), so a running page or the editor
+            keeps its state and its own scroll when the reader comes back. */}
+        <div hidden={showing === "source"} data-document-read="">
+          {media ? (
+            <MediaView
+              media={media}
+              alt={mediaAlt(doc.title, null)}
+              size="full"
+            />
+          ) : editable ? (
+            <RenderedObject
+              subject={editorSubject}
+              workspaceId={workspaceId}
+              title={title}
+              roomDocumentId={id}
+              fill={editorPage}
+              fallback={() => reader}
+            />
+          ) : (
+            reader
+          )}
+        </div>
+        {showing === "source" && source && (
+          <DocumentSourceBody prepared={source} openInApp={openInApp} />
         )}
       </ProposedChangesDoor>
     </OpenObject>

@@ -93,4 +93,50 @@ describe("revert of a status move", () => {
       })
     ).toBe(false);
   });
+
+  /*
+   * Forward moves (founder, 4 Dec 2026): an approval that applied from where
+   * the thing stood (it had moved forward since), or stopped part-way along a
+   * path, stamps what it really moved (`appliedMove`); Undo moves back over
+   * exactly that, never to the belief it was filed with.
+   */
+  const approvedWith = (appliedMove: unknown, payload = move) => ({
+    status: "approved",
+    targetType: "entity",
+    targetId: "e1",
+    proposalType: "transition",
+    data: {
+      requestId: "r",
+      targetType: "entity",
+      changeType: "transition",
+      data: payload,
+      appliedMove,
+    },
+  });
+
+  it("applied from where it stood: Undo goes back there, not to the filed belief", () => {
+    expect(
+      planProposalRevert(
+        approvedWith(
+          { from: "fixed", to: "verified" },
+          { ...move, expectedFrom: "fixing", to: "verified" }
+        )
+      )
+    ).toMatchObject({
+      kind: "move-status-back",
+      movedTo: "verified",
+      restoreTo: "fixed",
+    });
+  });
+
+  it("stopped part-way: Undo expects the step it stopped at", () => {
+    expect(
+      planProposalRevert(
+        approvedWith(
+          { from: "fixing", to: "fixed" },
+          { ...move, expectedFrom: "fixing", to: "verified" }
+        )
+      )
+    ).toMatchObject({ movedTo: "fixed", restoreTo: "fixing" });
+  });
 });

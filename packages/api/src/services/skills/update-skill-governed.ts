@@ -22,7 +22,8 @@
  * scope. Same gate as every other field; `skillCategoryChangeProblem` is the
  * one check, shared with `skills.update`.
  */
-import { and, db, eq, skills } from "@synap/database";
+import { and, db, drizzleSql, eq, skills } from "@synap/database";
+import { escapeLike } from "../../utils/term-match.js";
 import { skillKindAfterUpdate, skillsRouter } from "../../routers/skills.js";
 import {
   RULE_CATEGORY,
@@ -53,7 +54,8 @@ export interface SkillUpdatePatch {
 }
 
 export type UpdateSkillGovernedResult =
-  | { status: "not_found" }
+  /** `didYouMean`: full slugs ending in the slug that was sent (a stem). */
+  | { status: "not_found"; didYouMean?: string[] }
   /** Refused before the gate, in words the caller can act on. */
   | { status: "invalid"; message: string }
   | { status: "updated"; skillId: string; warnings?: string[] }
@@ -101,7 +103,28 @@ export async function updateSkillGoverned(input: {
       )
     )
     .limit(1);
-  if (!row) return { status: "not_found" };
+  if (!row) {
+    // `load_skill` resolves a stem; this door is exact. Name the full slug(s)
+    // so the caller retries with it; never write to a suffix match.
+    if (id || !slug) return { status: "not_found" };
+    const near = await db
+      .select({ slug: skills.slug })
+      .from(skills)
+      .where(
+        and(
+          drizzleSql`${skills.slug} LIKE ${`%/${escapeLike(slug)}`} ESCAPE '\\'`,
+          visibleSkillsWhere(input.userId, undefined, {
+            allSpaces: true,
+            includeExpired: true,
+          })
+        )
+      )
+      .limit(3);
+    const slugs = near.flatMap((n) => (n.slug ? [n.slug] : []));
+    return slugs.length > 0
+      ? { status: "not_found", didYouMean: slugs }
+      : { status: "not_found" };
+  }
 
   const { requiredTools, ...patch } = input.patch;
   // A prose skill is not turned into a runnable one by an edit: the router

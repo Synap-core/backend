@@ -159,6 +159,12 @@ export interface ProposalExecutorArgs {
      * (CONFLICT / ENTITY_WEAK_DEDUP when a same-kind same-name row exists).
      */
     identityResolution?: IdentityResolutionInput;
+    /**
+     * A PATH status move only (`entity/transition` with a `path`, two moves of
+     * one AI merged at filing): approve up to this step ("Stop at Fixed").
+     * Absent ⇒ every step. Other executors ignore it.
+     */
+    stopAt?: string;
   };
   ctx: Context;
   deps: ProposalExecutorDeps;

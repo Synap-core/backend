@@ -30,6 +30,7 @@ export * from "./services/property-reconciliation.js";
 export * from "./services/property-index-service.js";
 export * from "./services/view-filter-compiler.js";
 export * from "./services/property-merging-service.js";
+export { loadAgentDisplayName } from "./services/agent-display-name.js";
 export * from "./services/view-default-columns-service.js";
 export * from "./services/encryption-service.js";
 export * from "./services/entity-upsert-service.js";
@@ -521,6 +522,16 @@ export {
   type SetLifecycleInitialStatusResult,
 } from "./services/lifecycle/lifecycle-def-guard.js";
 export { declaredLifecycleProfilesStatement } from "./services/lifecycle/project-lifecycle-columns.js";
+export {
+  TEMPORAL_ROLES,
+  isTemporalRole,
+  type TemporalRole,
+} from "./utils/temporal-role.js";
+export {
+  declareTemporalRole,
+  backfillTemporalIndex,
+  type DeclareTemporalRoleResult,
+} from "./services/temporal/declare-temporal-role.js";
 export { expireProposalsStaleAfterMove } from "./services/lifecycle/stale-proposals.js";
 export {
   SessionStageConflictError,

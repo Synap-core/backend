@@ -73,7 +73,7 @@ describe("synap_capture carries the offers on every branch that landed", () => {
   const src = read("../../routers/mcp/handlers/capture.ts");
   const handler = slice(
     src,
-    "const captureHandler: McpToolHandler",
+    "const captureHandler = async (",
     "const organizeLibraryHandler"
   );
 

@@ -55,6 +55,7 @@ import {
   persistAssistantReply,
   agentOverridesForTurn,
   claimRun,
+  loadAgentDisplayName,
   drizzleSql,
   playbookRuns,
   stampMessagesSeenByAgent,
@@ -250,6 +251,16 @@ async function notifyA2AIFailure(input: {
     // Title/category/priority are NOT passed: they are the registry type's to
     // declare, and restating them here is how two producers of one type drift.
     // `{{agentName}}` / `{{errorMessage}}` fill the declared templates.
+    // The agent's NAME, never its type token ("meta encountered an error").
+    let agentName = input.agentType;
+    try {
+      agentName = await loadAgentDisplayName({
+        agentUserId: input.agentUserId,
+        agentType: input.agentType,
+      });
+    } catch {
+      // a failed name lookup must not drop the alert: the type still names it
+    }
     await createNotificationViaService({
       type: "agent.task_failed",
       userId: input.userId,
@@ -258,7 +269,7 @@ async function notifyA2AIFailure(input: {
       sourceId: input.turnId,
       groupKey,
       data: {
-        agentName: input.agentType,
+        agentName,
         errorMessage: input.errorMessage,
       },
     });

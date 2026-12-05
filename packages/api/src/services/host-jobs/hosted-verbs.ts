@@ -199,6 +199,12 @@ export interface QueueRecipeRunInput {
    * recipe the person updated in between is checked again by asking again.
    */
   expectRecipe?: string | null;
+  /**
+   * The library this run ADDS a file to (`library.add`, services/libraries/
+   * add.ts): kept on the job's spec, so the finish counts the add on that
+   * library once (`recordLibraryAdd`).
+   */
+  libraryAdd?: string | null;
 }
 
 export type QueueRecipeRunResult =
@@ -426,6 +432,9 @@ export async function queueRecipeRun(
         // What the approved recipe declares, for the runner (which may
         // confine a read) and for the read ceiling (`recipeRunRead`).
         ...(recipeEffect(recipe) === "read" ? { effect: "read" } : {}),
+        // The runner sends the printed JSON back only when the recipe says so.
+        ...(recipe.answer === "json" ? { answer: "json" } : {}),
+        ...(input.libraryAdd ? { libraryAdd: input.libraryAdd } : {}),
       },
       parameters: values,
     })
@@ -488,7 +497,7 @@ export async function readHostVerbAnswer(
   userId: string,
   hostJobId: string
 ): Promise<
-  | { state: "done"; result: HostVerbDoneResult }
+  | { state: "done"; result: HostVerbDoneResult; job: HostJobRow }
   | { state: "failed"; error: string; job: HostJobRow }
   | { state: "open"; job: HostJobRow }
   | null
@@ -527,6 +536,7 @@ export async function readHostVerbAnswer(
           runMs: msBetween(job.leasedAt, job.finishedAt),
         },
       },
+      job,
     };
   }
   if (job.status === "failed" || job.status === "stopped")

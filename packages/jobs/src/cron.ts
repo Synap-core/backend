@@ -170,6 +170,10 @@ import {
   POD_HEALTH_CRON,
 } from "./workers/pod-health-worker.js";
 import {
+  HEALTH_METRICS_QUEUE,
+  HEALTH_METRICS_CRON,
+} from "./workers/health-metrics-worker.js";
+import {
   PRESENCE_CHALLENGE_SWEEP_QUEUE,
   PRESENCE_CHALLENGE_SWEEP_CRON,
 } from "./workers/presence-challenge-sweep.js";
@@ -306,6 +310,11 @@ export async function registerCronSchedules(): Promise<void> {
   // pod's own numbers against the alert thresholds; handler slot, IoC)
   await scheduleSafe(boss, POD_HEALTH_QUEUE, POD_HEALTH_CRON, {});
   logger.info("Registered cron: pod-health-check (every 2min)");
+
+  // Pod health metrics (every 15 min — the due registered metrics, stored in
+  // health_snapshots for diagnose work/reactions; handler slot, IoC)
+  await scheduleSafe(boss, HEALTH_METRICS_QUEUE, HEALTH_METRICS_CRON, {});
+  logger.info("Registered cron: health-metrics-tick (every 15min)");
 
   // Presence challenge sweep (hourly at :17 — deletes the proof-of-presence
   // challenges that expired more than a day ago)

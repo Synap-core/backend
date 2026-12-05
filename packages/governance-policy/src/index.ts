@@ -86,11 +86,14 @@
  *                                    lists below never execute one)
  *   3. isAgentOwnedWorkspace      → execute (non-destructive) / propose (destructive)
  *   4. explicit autoApproveFor    → execute (overrides writesRequireProposal)
- *   5. writesRequireProposal      → propose on non-pure-read writes
+ *   5. writesRequireProposal      → propose on non-pure-read writes; yields
+ *                                    to rung 9's held draft when the door holds
+ *                                    the whole write (`heldBeforeAnyEffect`)
  *   6. agent-owned mode + destructive → propose
  *   7. per-channel capability gate → block / propose / (act → fall through)
  *   8. DEFAULT_AUTO_APPROVE       → execute
- *   9. default                    → propose
+ *   9. default                    → propose; a held draft → execute into the
+ *                                    hold (the person's accept starts it)
  */
 
 // ---------------------------------------------------------------------------
@@ -1778,6 +1781,17 @@ export interface AgentPolicyInput {
    */
   heldAsDraft?: boolean;
   /**
+   * With `heldAsDraft`: the door holds the WHOLE write — nothing happens (no
+   * run row, no model call) before the person accepts. Only then does the
+   * agent's "writes need approval" switch (rung 5) yield to the held draft
+   * too: the accept is the ask it wants. A one-shot run (`executor:
+   * "generate"`) is NOT held — `runPlaybook` makes its model call at once —
+   * so the door leaves this unset and rung 5 still proposes it. Every floor
+   * and rule above 5 still decides first, and the channel (7) still tightens.
+   * Server-set by the door, never from a request; absent = not held whole.
+   */
+  heldBeforeAnyEffect?: boolean;
+  /**
    * Server-resolved TRUST of the acting channel's ORIGIN — the #4
    * instruction-provenance signal, consumed at rung 2.55. `"untrusted"` for an
    * EXTERNAL / bridge / `source`-produced channel (a message authored outside
@@ -2524,7 +2538,12 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // 5. writesRequireProposal → propose on non-pure-read writes.
   if (
     input.writesRequireProposal === true &&
-    !isPureReadAction(subjectType, action, eventKey)
+    !isPureReadAction(subjectType, action, eventKey) &&
+    !(
+      input.heldAsDraft === true &&
+      input.heldBeforeAnyEffect === true &&
+      isHeldDraftWrite(eventKey)
+    )
   ) {
     return {
       verdict: "propose",

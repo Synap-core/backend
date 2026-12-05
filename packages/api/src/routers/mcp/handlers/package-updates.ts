@@ -23,13 +23,14 @@ import { applyPackageUpdate } from "../../../services/package-updates/apply.js";
 import { refusalReasonOf } from "../../../services/package-updates/refusals.js";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
 
-const text = (v: unknown): string | undefined =>
+// A blank string the input accepts reads as absent (kept: the schema takes "").
+const text = (v: string | undefined): string | undefined =>
   typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
 
 const refused = (code: string, error: string, extra?: object) =>
   ok({ status: "refused", code, error, ...extra });
 
-export const packageUpdateHandlers: McpHandlerMap = {
+export const packageUpdateHandlers = {
   synap_apply_package_update: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
     const slug = text(ctx.args.slug);
@@ -126,4 +127,4 @@ export const packageUpdateHandlers: McpHandlerMap = {
       });
     }
   },
-};
+} satisfies McpHandlerMap;
