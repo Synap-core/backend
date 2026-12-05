@@ -55,6 +55,12 @@ export interface HostResources {
   };
   load: { avg1: number; avg5: number | null; cores: number } | null;
   disks: DiskReading[];
+  /**
+   * Labels the host listed for a filesystem already in `disks` (one disk
+   * under two names): the alert of such a label is the kept disk's, so an
+   * old alert under it clears instead of hanging as "unavailable" for ever.
+   */
+  mergedLabels: string[];
   docker: {
     sampledAt: string | null;
     buildCacheBytes: number | null;
@@ -155,6 +161,7 @@ export function parseHostResources(raw: unknown): HostResources | null {
   // (the paths differ by contract, the filesystem does not) = one disk; the
   // first listed (`data`) is kept.
   const seen = new Set<string>();
+  const dropped = new Set<string>();
   const disks = (Array.isArray(r.disks) ? r.disks : [])
     .map(disk)
     .filter((x): x is DiskReading => {
@@ -168,11 +175,16 @@ export function parseHostResources(raw: unknown): HostResources | null {
           ? [`fs:${x.totalBytes}:${x.usedBytes}:${x.availBytes}`]
           : []),
       ];
-      if (keys.some((k) => seen.has(k))) return false;
+      if (keys.some((k) => seen.has(k))) {
+        dropped.add(x.label);
+        return false;
+      }
       keys.forEach((k) => seen.add(k));
       return true;
     })
     .slice(0, 8);
+  const kept = new Set(disks.map((d) => d.label));
+  const mergedLabels = [...dropped].filter((l) => !kept.has(l)).slice(0, 8);
   return {
     version: 1,
     sampledAt: new Date(sampledAt).toISOString(),
@@ -189,6 +201,7 @@ export function parseHostResources(raw: unknown): HostResources | null {
         ? { avg1, avg5: nonNegative(l?.avg5), cores }
         : null,
     disks,
+    mergedLabels,
     docker: d
       ? {
           sampledAt: str(d.sampledAt, 40),

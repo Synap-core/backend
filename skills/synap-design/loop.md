@@ -40,7 +40,7 @@ it designs. Components are optional; the tokens are always there.
 6. **Hand over the link the door returned**, exactly as returned: the reply's `link`. A `proposed`
    write's link opens the review page, where the person sees the page and approves it; an applied
    write's link opens the record on that page. Once a proposal is approved,
-   `synap_find_surfaces {anchor: {kind: "entity", id: <the record>}}` gives the page's `openUrl`. Never build a link by hand and never give a devbox, localhost or Design app address:
+   `synap_find_surfaces {kind: "entity", id: <the record>}` gives the page's `openUrl`. Never build a link by hand and never give a devbox, localhost or Design app address:
    the link opens pod admin, where the person signs in, on a phone too.
 7. **The person discusses, asks for changes and validates.** Revise the same page
    (`synap_update_document`, read it first for its `revision`); never a second copy.

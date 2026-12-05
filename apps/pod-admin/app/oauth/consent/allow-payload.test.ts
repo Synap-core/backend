@@ -6,7 +6,7 @@
  * this rule, `...payload`).
  */
 import { describe, expect, it } from "vitest";
-import { allowPayload, showsErrorScreen } from "./allow-payload";
+import { accessInput, allowPayload, showsErrorScreen } from "./allow-payload";
 import {
   firstDraft,
   offerOf,
@@ -60,6 +60,7 @@ const CONTRACT: ConsentContract = {
       allSpaces: false,
       spaces: [{ id: "w-a", name: "A", templateSlug: null }],
       projects: [],
+      declaredSpaceIds: [],
     },
     write: {
       spaces: [{ id: "w-a", name: "A", templateSlug: null }],
@@ -195,6 +196,25 @@ describe("what Allow sends", () => {
         askWrite: null,
       })
     ).toEqual({});
+  });
+
+  it("the v2 sent carries the reads pinned to declared spaces, only under All spaces", () => {
+    const pinned = { permissions: ["event.dev.read"], spaces: ["w-a"] };
+    expect(
+      accessInput({
+        permissions: ["track.read"],
+        read: { spaces: "all", projects: "all", pinned },
+        write: { spaces: [], projects: [] },
+      }).read
+    ).toEqual({ spaces: "all", projects: "all", pinned });
+    // Beside named spaces a pinned part means nothing: never sent.
+    expect(
+      accessInput({
+        permissions: ["track.read"],
+        read: { spaces: ["w-a"], projects: [], pinned },
+        write: { spaces: [], projects: [] },
+      }).read
+    ).toEqual({ spaces: ["w-a"], projects: [] });
   });
 
   it("C6: a pod app's failure is drawn inline, never also on its own screen", () => {

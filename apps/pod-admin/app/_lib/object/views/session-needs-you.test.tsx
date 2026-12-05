@@ -121,6 +121,11 @@ const {
     createdAt: new Date("2026-10-24T08:00:00.000Z"),
     agentActorName: "Claude-code",
     data: {},
+    // What `proposals.list` stamps on each row.
+    viewerCanReview: true,
+    revisionHistory: [],
+    class: "objectWork",
+    revertable: true,
   });
   return {
     SESSION_ID,
@@ -229,9 +234,12 @@ vi.mock("../../../../lib/trpc", () => {
           },
         },
       },
+      presence: {
+        sensitivity: { useQuery: () => ({ data: undefined }) },
+      },
       proposals: {
         list: {
-          useQuery: (input: { sessionId?: string }) => {
+          useQuery: (input: { sessionId?: string; proposalIds?: string[] }) => {
             calls.push(["proposals.list", input]);
             const all = seen.proposals as Array<{ id: string }>;
             const failed = seen.failed.proposals;
@@ -242,7 +250,9 @@ vi.mock("../../../../lib/trpc", () => {
                   : {
                       items: input.sessionId
                         ? all.filter((p) => p.id === proposalHere.id)
-                        : all,
+                        : input.proposalIds
+                          ? all.filter((p) => input.proposalIds!.includes(p.id))
+                          : all,
                       pagination: { hasMore: false },
                     },
               isLoading: false,
@@ -516,6 +526,49 @@ describe("Proposed changes — this session's pending proposals", () => {
     );
     expect(seenText).toContain("Draft the launch post");
     expect(seenText).toContain("couldn’t be read");
+  });
+});
+
+describe("Proposed changes over a review set (`/review?ids=`)", () => {
+  const skill = {
+    ...proposalHere,
+    id: "7a000000-0000-4000-8000-000000000003",
+    targetType: "skill",
+    targetName: "Post to LinkedIn",
+  };
+  const gone = "7a000000-0000-4000-8000-000000000009";
+
+  it("reads exactly the set, sweeps only what the shared rule takes, and lists the rest apart, each a door", () => {
+    seen.proposals = [proposalHere, proposalElsewhere, skill];
+    const ids = [proposalHere.id, skill.id, gone];
+    const html = render(<ProposedChangesSection proposalIds={ids} />);
+    expect(calls).toContainEqual([
+      "proposals.list",
+      expect.objectContaining({ proposalIds: ids, status: "pending" }),
+    ]);
+    const seenText = text(html);
+    // The page-only skill is not in the one press: Approve all takes 1.
+    expect(seenText).toContain("Approve all 1");
+    expect(seenText).toMatch(
+      /Needs its own review.*Post to LinkedIn.*Decided on its own page/
+    );
+    expect(html).toContain(`href="/proposal/${skill.id}"`);
+    expect(seenText).not.toContain("Another session's task");
+    // Named in the set, not listed: said, never folded into the count.
+    expect(seenText).toContain("1 of this set no longer waits for you");
+  });
+
+  it("a set with nothing left says so; a failed read says it failed", () => {
+    seen.proposals = [];
+    expect(
+      text(render(<ProposedChangesSection proposalIds={[gone]} />))
+    ).toContain("Nothing in this set waits for you.");
+    seen.failed.proposals = "first-read";
+    const failed = text(
+      render(<ProposedChangesSection proposalIds={[gone]} />)
+    );
+    expect(failed).toContain("This set couldn’t be read.");
+    expect(failed).not.toContain("Nothing in this set waits for you.");
   });
 });
 

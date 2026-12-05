@@ -1601,6 +1601,7 @@ export async function enrichProposalsForDisplay(
         ...(readable
           ? { subject: { name: meta.title ?? meta.preview ?? null } }
           : {}),
+        pending: row.status === "pending",
       };
     })
   );

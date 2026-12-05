@@ -5,6 +5,7 @@
  * Imports nothing of the tool registry, so any schema module may use it.
  */
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { McpToolGroupName } from "@synap-core/types/agents";
 import { z } from "zod";
 import { noteLimitClamped } from "./call-notices.js";
 
@@ -73,6 +74,29 @@ export function launchInput<T extends z.ZodType>(
 /** The launch mark of one input (`launchInput`), if any. */
 export function launchRole(schema: object): LaunchRole | undefined {
   return LAUNCH_ROLES.get(schema);
+}
+
+const INPUT_GROUPS = new WeakMap<object, McpToolGroupName>();
+
+/**
+ * Marks an input of an ENTRY tool that the entry list does not advertise:
+ * `tools/list` shows it to a key once that key unlocked `group`
+ * (`load_skill('tools:<group>')`), and the unlock reply carries its schema.
+ * It stays an input of the tool for every key: parsed and accepted whether
+ * or not it is listed (a profile narrows listing, never what a tool takes).
+ * The manifest names it under the tool's `exposure.inputGroups`.
+ */
+export function groupedInput<T extends z.ZodType>(
+  group: McpToolGroupName,
+  schema: T
+): T {
+  INPUT_GROUPS.set(schema, group);
+  return schema;
+}
+
+/** The group an input is listed under (`groupedInput`), if any. */
+export function inputGroup(schema: object): McpToolGroupName | undefined {
+  return INPUT_GROUPS.get(schema);
 }
 
 const UNBOUNDED = "x-synap-unbounded";

@@ -1583,6 +1583,79 @@
         },
         "required": ["total", "byProfile"]
       },
+      "TimeWindow": {
+        "type": "object",
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "title": { "type": ["string", "null"] },
+                "kind": { "type": "string" },
+                "workspaceId": { "type": ["string", "null"] },
+                "status": { "type": ["string", "null"] },
+                "statusCategory": { "type": ["string", "null"] },
+                "matched": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "at": {
+                        "type": "string",
+                        "description": "ISO-8601 instant of the matched date."
+                      },
+                      "field": {
+                        "type": "string",
+                        "description": "The property that matched."
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": ["at", "start", "end", "due"],
+                        "description": "What the date says: when it happens, starts, ends or is due."
+                      },
+                      "via": {
+                        "type": "string",
+                        "enum": ["kind", "role"],
+                        "description": "kind = the record's own date; role = a date on one of its role facets."
+                      },
+                      "roleSlug": { "type": "string" },
+                      "facetId": { "type": "string" },
+                      "status": { "type": ["string", "null"] },
+                      "statusCategory": { "type": ["string", "null"] }
+                    },
+                    "required": ["at", "field", "role", "via"]
+                  }
+                },
+                "properties": { "type": "object", "additionalProperties": {} },
+                "createdAt": { "type": "string" },
+                "updatedAt": { "type": "string" }
+              },
+              "required": [
+                "id",
+                "title",
+                "kind",
+                "workspaceId",
+                "status",
+                "statusCategory",
+                "matched"
+              ]
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More matches exist past `limit`: narrow the window or raise it."
+          },
+          "temporalFields": {
+            "type": "integer",
+            "description": "How many (kind or role, date field) pairs were looked at. 0 = no kind declares when its records happen."
+          }
+        },
+        "required": ["from", "to", "items", "truncated", "temporalFields"]
+      },
       "ListedEntity": {
         "allOf": [
           { "$ref": "#/components/schemas/Entity" },
@@ -11132,6 +11205,139 @@
           },
           "404": {
             "description": "A profileSlug or facetSlug this pod has no profile for",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/entities/window": {
+      "get": {
+        "tags": ["Entities"],
+        "summary": "Everything dated in a window, across kinds",
+        "description": "The records whose dated fields (a date property its kind declares as when its records happen: at, start, end or due) fall in `[from, to)`, in a space (`workspaceId`), a project (`projectId`) or the project inside a space (both). One read across every kind; each record says which field matched and its role. A window spans at most 93 days. An empty window is `items: []`; `temporalFields: 0` means nothing declares a date yet.",
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "workspaceId",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "projectId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "ISO-8601, inclusive."
+            },
+            "required": true,
+            "description": "ISO-8601, inclusive.",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "ISO-8601, exclusive."
+            },
+            "required": true,
+            "description": "ISO-8601, exclusive.",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated lifecycle categories (open, active, paused, done, lost)."
+            },
+            "required": false,
+            "description": "Comma-separated lifecycle categories (open, active, paused, done, lost).",
+            "name": "statusCategory",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Matches, 1-1000 (default 200)."
+            },
+            "required": false,
+            "description": "Matches, 1-1000 (default 200).",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["lean", "full"] },
+            "required": false,
+            "name": "detail",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The window",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TimeWindow" }
+              }
+            }
+          },
+          "400": {
+            "description": "No scope, a malformed date, or a window that is inverted or over 93 days.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or a workspace the caller cannot read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -54865,6 +55071,10 @@
                     "resolvedVia": {
                       "type": "string",
                       "enum": ["project", "default-flag", "only-brand"]
+                    },
+                    "card": {
+                      "type": ["string", "null"],
+                      "description": "The brand card agents see at session start: a few lines naming the brand, its grounds and primary colour, fonts, sonic logo and where to read more. Only for a project's own brand (`resolvedVia: project`); null otherwise."
                     }
                   },
                   "required": [
@@ -54874,7 +55084,8 @@
                     "brandWorkspaceId",
                     "brandIdentityId",
                     "projectId",
-                    "resolvedVia"
+                    "resolvedVia",
+                    "card"
                   ]
                 }
               }
@@ -60146,7 +60357,7 @@
       "post": {
         "tags": ["Runs"],
         "summary": "Diagnose — whole-pod health, a class surface, an object, or an agent",
-        "description": "The THIRD door (alongside ask + capture): mode is derived from payload shape, not a caller-chosen endpoint. {} → whole-pod health · {type} → a diagnosable class as a surface · {id} → auto-detect the object's kind and explain its state + why · {agentId} → agent behavioural scorecard · {runId,flowType} / {flowType,flowId} → today's run-detail/run-feed grammar. A key limited to some spaces can diagnose a space its grant names ({id}), the review queue and sessions it reads ({type: proposal|session}), the session and playbook run feeds, and {} gives a summary of those; every other mode reads the whole pod and is refused for it, naming what the key may use.",
+        "description": "The THIRD door (alongside ask + capture): mode is derived from payload shape, not a caller-chosen endpoint. {} → whole-pod health · {type} → a diagnosable class as a surface · {id} → auto-detect the object's kind and explain its state + why · {agentId} → agent behavioural scorecard · {runId,flowType} / {flowType,flowId} → today's run-detail/run-feed grammar. {type: work|reactions} → a pod health section: each metric's stored reading, its 14-day trend and the section's mark (pod owner or admin). A key limited to some spaces can diagnose a space its grant names ({id}), the review queue and sessions it reads ({type: proposal|session}), the session and playbook run feeds, and {} gives a summary of those; every other mode reads the whole pod and is refused for it, naming what the key may use.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -60166,7 +60377,9 @@
                       "entity",
                       "run",
                       "workspace",
-                      "usage"
+                      "usage",
+                      "work",
+                      "reactions"
                     ]
                   },
                   "workspaceId": { "type": ["string", "null"] },

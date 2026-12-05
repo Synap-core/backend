@@ -167,6 +167,8 @@ export interface ResolveAgentGovernanceInput {
    * (`heldAsDraft` on `decideAgentPolicy`). Automation omits.
    */
   heldAsDraft?: boolean;
+  /** With `heldAsDraft`: held whole, so rung 5 yields too (`decideAgentPolicy`). */
+  heldBeforeAnyEffect?: boolean;
   /**
    * Rungs 2.075 / 2.85 / 2.86 — the write MOVES a lifecycle status (work model
    * W14), classified by the `moveStatus` door from the option it enters.
@@ -2381,6 +2383,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     governanceRuleIsOwnOrganise:
       ruleMatch?.matchedPattern === OWN_ORGANISE_CLASS_PATTERN,
     heldAsDraft: input.heldAsDraft,
+    heldBeforeAnyEffect: input.heldBeforeAnyEffect,
     originTrust,
     bodyOfHumanOwnedEntity: lane.bodyOfHumanOwnedEntity,
     hostPass: input.hostPass,

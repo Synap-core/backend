@@ -65,10 +65,11 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  */
 /**
  * Top-level reply keys a tool's reply keeps WHOLE when the rest is fitted:
- * orient's `start` block (what to do first in a space) is never cut.
+ * orient's `start` block (what to do first in a space) and its `brand` card
+ * (capped at 600 characters, `services/brand/brand-card.ts`) are never cut.
  */
 export const PROTECTED_REPLY_KEYS: Readonly<Record<string, readonly string[]>> =
-  { synap_orient: ["start"] };
+  { synap_orient: ["start", "brand"] };
 
 export const WHOLE_READ_MARKS: readonly string[] = ["stagesRevision"];
 

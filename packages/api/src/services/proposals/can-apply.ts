@@ -118,8 +118,10 @@ async function playbookRefusal(
 /**
  * The entries. Each calls the function its approval runs:
  *   capability.run       → `recipeRunRefusalAtFiling` → `planRecipeRun`, which
- *                          the approval's `queueRecipeRun` runs (a recipe run
- *                          only; every other capability files as before)
+ *                          the approval's `queueRecipeRun` runs (a recipe run);
+ *                          `libraryAddRefusalAtFiling` → `prepareAdd`, which
+ *                          the approval's `addToLibrary` runs (an add to a
+ *                          library); every other capability files as before
  *   playbook/create|update → `assertRevisedPlaybookPayload` → the definition
  *                          check `playbooks.create` / `.update` run when the
  *                          approval replays them
@@ -128,6 +130,9 @@ async function playbookRefusal(
  *   focus_session/update → `detectServerStampedWrites`, which the approval's
  *                          `mergeExpectedOutputs` runs (a slot list only)
  */
+/** The builtin verb that adds to a library (`services/libraries/add.ts`). */
+const LIBRARY_ADD_VERB = "library.add";
+
 const CAN_APPLY: Readonly<Record<string, CanApplyCheck>> = {
   "capability.run": async (payload, input) => {
     const skillId = payload.skillId;
@@ -140,14 +145,28 @@ const CAN_APPLY: Readonly<Record<string, CanApplyCheck>> = {
       .limit(1);
     const { RUN_RECIPE_VERB } =
       await import("../host-jobs/hosted-verb-rules.js");
-    if (!skill || skill.kind !== "builtin" || skill.name !== RUN_RECIPE_VERB)
+    if (
+      !skill ||
+      skill.kind !== "builtin" ||
+      (skill.name !== RUN_RECIPE_VERB && skill.name !== LIBRARY_ADD_VERB)
+    )
       return null;
-    const { recipeRunRefusalAtFiling } =
+    const { recipeRunRefusalAtFiling, libraryAddRefusalAtFiling } =
       await import("../capabilities/builtin-verbs.js");
     const parameters =
       payload.parameters && typeof payload.parameters === "object"
         ? (payload.parameters as Record<string, unknown>)
         : {};
+    // An add to a library: the same checks its run makes (`prepareAdd`).
+    if (skill.name === LIBRARY_ADD_VERB)
+      return libraryAddRefusalAtFiling(parameters, {
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+        agentUserId: input.agentUserId ?? null,
+        sessionId: input.sessionId ?? null,
+        verbId: skill.id,
+        verbName: skill.name,
+      });
     return recipeRunRefusalAtFiling(parameters, {
       userId: input.userId,
       workspaceId: input.workspaceId,

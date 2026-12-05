@@ -19,7 +19,12 @@ import {
   type SessionCriterion,
 } from "@synap/playbooks";
 import { storedSessionCriteriaSchema } from "../../../schemas/session-criteria.js";
-import { criteriaDiffer, criteriaSplitMessage } from "../update-session.js";
+import {
+  agentStartedSession,
+  criteriaChangeKeys,
+  criteriaDiffer,
+  criteriaSplitMessage,
+} from "../update-session.js";
 
 /** As `collectPlaybookCriteria` stores it: no `evidenceKey`. */
 const STORED = [
@@ -122,5 +127,86 @@ describe("criteriaSplitMessage", () => {
         { status: "not_filed", reason: "Is the session still open?" }
       )
     ).toContain("not filed: Is the session still open? Send");
+  });
+});
+
+/**
+ * `criteriaChangeKeys` — what the C6 predicate reads: a PURE ADDITION (nothing
+ * edited or dropped) is the agent's own on a session it started; an edit or a
+ * drop needs more. Same canonical form as `criteriaDiffer`, per criterion.
+ */
+describe("criteriaChangeKeys", () => {
+  it("an echo of a playbook-copied list moves nothing (the filled evidenceKey is no edit)", () => {
+    const echo = parsed(JSON.parse(JSON.stringify(STORED)));
+    expect(criteriaChangeKeys(STORED, echo)).toEqual({
+      added: [],
+      edited: [],
+      dropped: [],
+    });
+  });
+
+  it("names what was added, edited and dropped, by key", () => {
+    const next = parsed([
+      { ...STORED[0], statement: "Typecheck passes in api" },
+      { key: "notes", statement: "Notes exist", check: { kind: "human" } },
+    ]);
+    expect(criteriaChangeKeys(STORED, next)).toEqual({
+      added: ["notes"],
+      edited: ["typecheck"],
+      dropped: ["deployed"],
+    });
+  });
+
+  it("a stored entry the schema refuses reads as EDITED when re-sent (fail-closed)", () => {
+    const broken = [{ key: "odd", statement: "", check: { kind: "human" } }];
+    const next = parsed([
+      { key: "odd", statement: "Odd", check: { kind: "human" } },
+    ]);
+    expect(criteriaChangeKeys(broken, next).edited).toEqual(["odd"]);
+  });
+
+  it("a stored entry with no key is DROPPED (a new list never holds it)", () => {
+    expect(criteriaChangeKeys([{ statement: "x" }], []).dropped).toHaveLength(
+      1
+    );
+  });
+});
+
+/** `agentStartedSession` — the stored stamp first, `origin` only without one. */
+describe("agentStartedSession", () => {
+  const A = "agent-a";
+  it.each([
+    [
+      "its stamp, a playbook run",
+      { origin: "playbook", metadata: { startedByAgentId: A } },
+      true,
+    ],
+    [
+      "another agent's stamp, even with origin agent",
+      { origin: "agent", metadata: { startedByAgentId: "agent-b" } },
+      false,
+    ],
+    [
+      "no stamp, origin agent (a row from before the stamp)",
+      { origin: "agent", metadata: {} },
+      true,
+    ],
+    [
+      "no stamp, origin playbook",
+      { origin: "playbook", metadata: null },
+      false,
+    ],
+    ["no stamp, origin human", { origin: "human", metadata: {} }, false],
+  ])("%s", (_label, row, expected) => {
+    expect(agentStartedSession({ ...row, agentIds: [A] }, A)).toBe(expected);
+  });
+
+  it("CONTROL: its own stamp, but no longer on the roster", () => {
+    expect(
+      agentStartedSession(
+        { origin: "playbook", metadata: { startedByAgentId: A }, agentIds: [] },
+        A
+      )
+    ).toBe(false);
   });
 });

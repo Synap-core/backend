@@ -38,7 +38,14 @@ export type DiagnoseClass =
    * API USAGE (0364) — calls per key / client / conversation / limiter class /
    * outcome over a window (`api_usage_buckets`). Pod admins only.
    */
-  | "usage";
+  | "usage"
+  /**
+   * POD HEALTH sections (plan 8e355eba, W1): the stored readings of the
+   * registered health metrics of the section, each with its daily trend,
+   * and the section's mark (`./health-section.ts`). Pod admins only.
+   */
+  | "work"
+  | "reactions";
 
 /** The kinds `resolveObjectKind` can detect for a bare id. */
 export type ObjectKind =

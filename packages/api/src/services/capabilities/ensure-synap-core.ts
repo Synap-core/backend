@@ -1032,6 +1032,54 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
         },
       },
     },
+    // ── Add to a library — the write door of a library ─────────────────────
+    {
+      name: "library.add",
+      kind: "builtin",
+      scope: "pod",
+      // DECLARED none: no member of the intent vocabulary means "add an item
+      // to a library" (L2 of the library-recording wave; the founder may add
+      // one later, which is a vocabulary change on both sides).
+      intent: null,
+      description:
+        "Add ONE item to a library (an entity wearing the library role). A write: an agent's call is a proposal the person approves. " +
+        "You must be able to edit the library (its owner, an editor of its space). " +
+        "A library on a computer: `path` names a file already on that computer, relative to _incoming/ under the library's location (no .., no absolute path, no backslash, no leading -); its engine's write recipe (the role's addVerb, default library-add; it must declare answer: json) indexes it there with `meta` (an object of values the engine records; screenlib requires startedAt). The door waits up to 10 s; past that it answers added:false with a hostJobId: read it with library.add_status. " +
+        "A library in the pod: `itemId` names an entity you can read, of the library's item kind; it becomes part_of the library (store a file first with store_file). A provider library is not added to here. " +
+        "An add that did not happen (the recipe failed, the engine refused, the computer sent no answer, the library or its tool is not ready) is refused with why; added:false is only still running (hostJobId), already held by the engine, or a link waiting for review. " +
+        "Returns { added, library: { id, title, storage, itemCount, indexedAt }, row? (the engine's row: key, title, kind, values, location: { path }), itemId?, hostJobId?, reason? (when added is false) }. " +
+        "Args: library (an id from find, catalog libraries); path + meta (computer) or itemId (pod).",
+      parameters: {
+        type: "object",
+        required: ["library"],
+        properties: {
+          library: { type: "string" },
+          path: { type: "string" },
+          meta: { type: "object" },
+          itemId: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "library.add_status",
+      kind: "builtin",
+      scope: "pod",
+      intent: null,
+      description:
+        "Read an add to a computer library that was still running when library.add answered (added:false with a hostJobId). Reads only: your own add, of that library. " +
+        "Returns the same answer library.add gives once it is done: { added, library, row?, hostJobId, reason? }; still running: added:false, read again in a few seconds. " +
+        "Args: library, hostJobId (both required).",
+      parameters: {
+        type: "object",
+        required: ["library", "hostJobId"],
+        properties: {
+          library: { type: "string" },
+          hostJobId: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+    },
     // ── Read a public JSON API on an allowed host ────────────────────────────
     {
       name: "http.get_json",
