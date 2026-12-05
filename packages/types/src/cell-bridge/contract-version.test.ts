@@ -43,6 +43,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   7: "78caea9c4841c495824574a924f236a78d8665d4134a779639121cf6bcc7f7c7",
   8: "fadd33b7210fbd1d313a9a37b533caf4444da02bc22ada460ace89c8258129ff",
   9: "4e4930fed49a81ebe86ac79af39d66d1e24854520dca9132bf58a88d4baba70e",
+  10: "cbeffb7ba9b7c75db7f39077b2a6c5a9067f9514cea2bae2df26b9d517821304",
 };
 
 describe("the frame contract's version", () => {
