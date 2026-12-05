@@ -269,6 +269,50 @@ describe("2 playbook budget", () => {
     expect(f[0]!.what).toContain("20 playbooks belong to this space");
     expect(f[0]!.evidenceTotal).toBe(20);
   });
+  describe("the budget scales with what the space handles (founder, 5 Dec: 8, or 12 with 3+ kinds)", () => {
+    const handling = (kinds: number, playbooks: ReturnType<typeof many>) => {
+      const c = contract();
+      c.totals = { ...c.totals, kinds: { total: kinds, shown: kinds } };
+      return run({ c, playbooks });
+    };
+    it("2 kinds: 8 is quiet, 9 warns and says up to 8", () => {
+      expect(check(handling(2, many(8)), "playbook-budget").status).toBe("ok");
+      const f = check(handling(2, many(9)), "playbook-budget").findings[0]!;
+      expect(f.what).toContain("this space handles 2 kinds");
+      expect(f.what).toContain("up to 8");
+    });
+    it("3 kinds: 12 is quiet, 13 warns and says up to 12", () => {
+      expect(check(handling(3, many(12)), "playbook-budget").status).toBe("ok");
+      const f = check(handling(3, many(13)), "playbook-budget").findings[0]!;
+      expect(f.what).toContain("this space handles 3 kinds");
+      expect(f.what).toContain("up to 12");
+      expect(f.what).not.toContain("up to 8");
+    });
+    it("0 kinds (a library) keeps 8 and says it declares no kind", () => {
+      expect(check(handling(0, many(8)), "playbook-budget").status).toBe("ok");
+      const f = check(handling(0, many(9)), "playbook-budget").findings[0]!;
+      expect(f.what).toContain("declares no kind");
+      expect(f.what).toContain("up to 8");
+    });
+    it("a capped read below the larger budget is still cannot_tell, never ok", () => {
+      const capped = run({
+        c: (() => {
+          const c = contract();
+          c.totals = { ...c.totals, kinds: { total: 4, shown: 4 } };
+          return c;
+        })(),
+        playbooks: {
+          ok: true,
+          value: {
+            rows: Array.from({ length: 10 }, (_, i) => pb({ id: `p${i}` })),
+            truncated: true,
+            schedulesUnread: null,
+          },
+        },
+      });
+      expect(check(capped, "playbook-budget").status).toBe("cannot_tell");
+    });
+  });
   it("pod-wide playbooks the owner cannot fix are shown, not counted", () => {
     // 12 usable, 5 pod-wide: 7 are the space's own, within budget.
     expect(

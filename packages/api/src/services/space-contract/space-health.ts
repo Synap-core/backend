@@ -63,8 +63,20 @@ export const HEALTH_CHECK_IDS = [
 ] as const;
 export type HealthCheckId = (typeof HEALTH_CHECK_IDS)[number];
 
-/** Soft lint (founder guideline: 5 to 8 playbooks per space). */
+/**
+ * Soft lint on the playbooks a space owns. The floor of 5 is never checked.
+ * Founder answer 5 Dec 2026 (tier by declared kinds): the warn threshold is 8,
+ * or 12 for a space that handles 3 or more kinds.
+ */
 export const PLAYBOOK_BUDGET = 8;
+export const PLAYBOOK_BUDGET_MANY_KINDS = 12;
+/** A space handling this many kinds or more earns the larger budget. */
+export const MANY_KINDS = 3;
+
+/** The warn threshold for a space that handles `kinds` kinds. */
+export function playbookBudgetFor(kinds: number): number {
+  return kinds >= MANY_KINDS ? PLAYBOOK_BUDGET_MANY_KINDS : PLAYBOOK_BUDGET;
+}
 export const DEFAULT_SINCE_DAYS = 7;
 /** Findings and evidence a check carries before it sheds whole lines. */
 export const FINDINGS_PER_CHECK = 6;
@@ -375,7 +387,12 @@ function budget(i: SpaceHealthInputs): Partial_ {
   // in the space are shown beside, never counted against it.
   const owned = rows.filter((p) => !p.podWide);
   const podWide = rows.length - owned.length;
-  if (owned.length <= PLAYBOOK_BUDGET) {
+  // The kinds the space handles: every entry of `intent.produces` (helpers
+  // included) and the primary when it is not among them, as the contract
+  // counts them (`totals.kinds.total`).
+  const kinds = i.contract.totals.kinds.total;
+  const budgetOf = playbookBudgetFor(kinds);
+  if (owned.length <= budgetOf) {
     return truncated
       ? {
           status: "cannot_tell",
@@ -392,7 +409,7 @@ function budget(i: SpaceHealthInputs): Partial_ {
         {
           key: "playbook-budget",
           tier: "warn",
-          what: `${owned.length}${truncated ? "+" : ""} playbooks belong to this space${podWide > 0 ? ` (${podWide} pod-wide ones are also usable in it, not counted)` : ""}; the guideline is 5 to 8.`,
+          what: `${owned.length}${truncated ? "+" : ""} playbooks belong to this space${podWide > 0 ? ` (${podWide} pod-wide ones are also usable in it, not counted)` : ""}; ${kinds >= MANY_KINDS ? `this space handles ${kinds} kinds` : kinds === 0 ? "this space declares no kind" : `this space handles ${kinds} kind${kinds === 1 ? "" : "s"}`}: the guideline is up to ${budgetOf}.`,
           evidence: owned.map((p) => ({
             kind: "playbook" as const,
             id: p.id,
