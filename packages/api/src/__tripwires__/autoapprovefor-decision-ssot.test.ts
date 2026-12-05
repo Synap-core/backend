@@ -33,9 +33,9 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *
  * SCOPE: `packages/api/src`, `packages/database/src`, and `packages/jobs/src`
  * (the automation governance door) — see SCAN_ROOTS below.
- * `packages/governance-policy/src` (the `decideAgentPolicy` engine, which takes
- * `autoApproveFor` as a plain function parameter, never reads the JSONB itself)
- * is out of scope.
+ * `packages/governance-policy/src` (the `decideAgentPolicy` engine: it takes
+ * no `autoApproveFor` input and reads no JSONB; its matcher helpers take a
+ * pattern list as a plain parameter) is out of scope.
  */
 
 // Repo-root-relative path → one-line reason this file's `autoApproveFor`

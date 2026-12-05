@@ -5,7 +5,7 @@
  *
  *   POST /host-jobs/lease            {capacity?, os?, arch?}  → {job | null}
  *   POST /host-jobs/:id/heartbeat    {leaseId, phase}         → {leaseExpiresAt, stopRequested, logsRequested}
- *   POST /host-jobs/:id/report       {leaseId, health?, verify?, observedVersion?, os?, arch?, log?} → {installationId, status}
+ *   POST /host-jobs/:id/report       {leaseId, health?, verify?, toolState?, observedVersion?, os?, arch?, log?} → {installationId, status}
  *   POST /host-jobs/:id/uploads      {leaseId, filename, mimeType, size} → presigned PUT (a hosted verb's output)
  *   POST /host-jobs/:id/finish       {leaseId, status, files?, …} → {id, status, installationStatus, files?}
  *   GET  /host-jobs/:id/logs                                  → {id, status, log, logReceivedAt, logsRequestedAt}
@@ -83,6 +83,7 @@ function observedFrom(b: {
   os?: string;
   arch?: string;
   verify?: HostObserved["verify"];
+  toolState?: HostObserved["toolState"];
 }): HostObserved {
   return {
     ...(b.observedVersion !== undefined
@@ -91,6 +92,7 @@ function observedFrom(b: {
     ...(b.os !== undefined ? { os: b.os } : {}),
     ...(b.arch !== undefined ? { arch: b.arch } : {}),
     ...(b.verify !== undefined ? { verify: b.verify } : {}),
+    ...(b.toolState !== undefined ? { toolState: b.toolState } : {}),
   };
 }
 

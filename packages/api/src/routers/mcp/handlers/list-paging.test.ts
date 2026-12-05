@@ -118,13 +118,21 @@ beforeAll(async () => {
   // order stable across pages.
   for (let i = 0; i < SESSION_COUNT; i++) {
     await h.client!.query(
-      `insert into focus_sessions (id, user_id, goal, status, started_at, created_at, updated_at, track_id)
-       values (gen_random_uuid(), $1, $2, 'active', $3, now(), now(), $4)`,
+      `insert into focus_sessions (id, user_id, goal, status, started_at, created_at, updated_at, track_id, metadata)
+       values (gen_random_uuid(), $1, $2, 'active', $3, now(), now(), $4, $5)`,
       [
         USER,
         `Goal ${i}`,
         new Date(Date.UTC(2026, 9, 1, 0, Math.floor(i / 2))),
         i < TRACK_SESSION_COUNT ? TRACK : null,
+        // One planned step (B5): its dates ride on metadata.
+        i === 0
+          ? JSON.stringify({
+              plannedFor: "2027-01",
+              dueBy: "2027-01-31",
+              prompt: "long prompt",
+            })
+          : null,
       ]
     );
   }
@@ -266,6 +274,17 @@ describe("synap_list_sessions — pages past 50", () => {
     );
     expect(out.count).toBe(TRACK_SESSION_COUNT);
     for (const r of out.sessions) expect(r.trackId).toBe(TRACK);
+    // A planned step's dates are on its lean row (ticket d37eed); a step with
+    // none carries no date key, and the row never carries metadata.
+    const dated = out.sessions.filter(
+      (r: Record<string, unknown>) => "plannedFor" in r
+    );
+    expect(dated).toHaveLength(1);
+    expect(dated[0]).toMatchObject({
+      plannedFor: "2027-01",
+      dueBy: "2027-01-31",
+    });
+    expect(dated[0]).not.toHaveProperty("metadata");
   });
 
   it("lean is the default row; full keeps every column", async () => {

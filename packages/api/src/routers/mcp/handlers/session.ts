@@ -13,6 +13,7 @@ import { projectSessionRecall } from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
   stepDateRefusal,
+  stepTimeOf,
   stepTimePatch,
 } from "@synap-core/types/units";
 import { readRunCost } from "../../../services/runs/run-cost.js";
@@ -43,7 +44,7 @@ import { requestClientKey } from "../../../services/focus-sessions/resolve-work-
 import { newSessionClientKey } from "../../../services/focus-sessions/session-client-binding.js";
 import { sessionWriteEcho } from "./session-write-echo.js";
 import { launchInputs, launchPlaybook } from "./build.js";
-import { toolError } from "../tool-errors.js";
+import { fullUuidError, toolError } from "../tool-errors.js";
 import { fitReply } from "./fit-reply.js";
 import {
   waitForConversationChanges,
@@ -736,6 +737,8 @@ export const sessionHandlers = {
   synap_complete_session: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
+    const badId = fullUuidError(toolName, "sessionId", args.sessionId);
+    if (badId) return badId;
     const {
       completeFocusSession,
       isOpenQuestionsAtCloseError,
@@ -1265,6 +1268,12 @@ export const sessionHandlers = {
               projectId: r.projectId,
               workspaceId: r.workspaceId,
               updatedAt: r.updatedAt,
+              // The step's time (B5), only when the session has one.
+              ...Object.fromEntries(
+                Object.entries(stepTimeOf(r.metadata)).filter(
+                  ([, v]) => v !== null
+                )
+              ),
               ...Object.fromEntries(
                 extra.map((f) => [f, (r as Record<string, unknown>)[f]])
               ),

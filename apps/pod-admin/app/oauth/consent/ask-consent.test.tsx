@@ -149,7 +149,12 @@ describe("the short consent", () => {
     const contract: ConsentContract = {
       asked: { permissions: [], templates: [] },
       places: {
-        read: { allSpaces: false, spaces: [], projects: [] },
+        read: {
+          allSpaces: false,
+          spaces: [],
+          projects: [],
+          declaredSpaceIds: [],
+        },
         write: { spaces: [], projects: [], suggestedSpaceIds: [] },
       },
       current: {

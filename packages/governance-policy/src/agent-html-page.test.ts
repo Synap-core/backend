@@ -58,7 +58,6 @@ describe("rung 2.09 (page) — an agent's html page always proposes", () => {
         agentHtmlPage: true,
         governanceRuleVerdict: "auto",
         isAgentOwnedWorkspace: true,
-        autoApproveFor: ["document.*", "*"],
         floorsYield: { agentBuildsStructure: true },
       })
     ).toEqual(FLOORED);

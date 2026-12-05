@@ -14,8 +14,8 @@
  * tools are absent, never shown as "none".
  */
 
-import { Chip, Input } from "@heroui/react";
-import { LayoutGrid, List, Search } from "lucide-react";
+import { Input } from "@heroui/react";
+import { Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -38,6 +38,8 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { StatusPill } from "../../components/status-pill";
+import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
+import { ViewSwitch } from "../../components/view-switch";
 import { TOOLS_CATALOGS } from "./copy";
 import type { CardLike, CompositionLike } from "./installed-model";
 import {
@@ -208,7 +210,17 @@ export function ToolsList() {
             options={typeOptions}
           />
         }
-        tabs={<ViewSwitch view={view} onChange={chooseView} />}
+        tabs={
+          <ViewSwitch
+            view={view}
+            onChange={chooseView}
+            labels={{
+              aria: t("view.aria"),
+              list: t("view.list"),
+              gallery: t("view.gallery"),
+            }}
+          />
+        }
       />
 
       {compositions.isError && (
@@ -234,7 +246,7 @@ export function ToolsList() {
       ) : bothFailed ? null : shown.length === 0 ? (
         <ResourceRowEmpty message={emptyMessage} />
       ) : view === "gallery" ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className={GALLERY_GRID}>
           {shown.map((item) => (
             <ToolCard
               key={item.key}
@@ -268,53 +280,8 @@ export function ToolsList() {
   );
 }
 
-function ViewSwitch({
-  view,
-  onChange,
-}: {
-  view: ToolsView;
-  onChange: (v: ToolsView) => void;
-}) {
-  const t = useT(TOOLS_CATALOGS);
-  const options = [
-    { key: "list" as const, label: t("view.list"), Icon: List },
-    { key: "gallery" as const, label: t("view.gallery"), Icon: LayoutGrid },
-  ];
-  return (
-    <div
-      role="group"
-      aria-label={t("view.aria")}
-      className="inline-flex items-center gap-0.5 rounded-md bg-foreground/[0.04] p-0.5 ring-1 ring-inset ring-foreground/10"
-    >
-      {options.map(({ key, label, Icon }) => {
-        const pressed = key === view;
-        return (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={pressed}
-            aria-label={label}
-            title={label}
-            onClick={() => onChange(key)}
-            className={[
-              "inline-flex h-7 w-8 items-center justify-center rounded-[5px] transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-              pressed
-                ? "bg-foreground/[0.08] text-foreground"
-                : "text-foreground/55 hover:text-foreground",
-            ].join(" ")}
-          >
-            <Icon size={14} aria-hidden />
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function ToolCard({ item, where }: { item: ToolItem; where: string }) {
   const t = useT(TOOLS_CATALOGS);
-  const Icon = item.type === "capability" ? CapabilityIcon : SkillIcon;
   const chip =
     item.type === "capability"
       ? t("chip.capability")
@@ -322,47 +289,24 @@ function ToolCard({ item, where }: { item: ToolItem; where: string }) {
         ? t("chip.instruction")
         : t("chip.code");
   return (
-    <Link
+    <GalleryCard
       href={item.href}
-      // Many cards at once, and every prefetch is a gate run in `proxy.ts`
-      // (the catalog tab's lesson): the tool page reads client-side anyway.
-      prefetch={false}
-      className="
-        group flex flex-col gap-2 rounded-2xl p-4
-        bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10
-        transition-colors hover:bg-foreground/[0.07]
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40
-      "
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06] text-foreground/70">
-            <Icon size={14} aria-hidden />
+      Icon={item.type === "capability" ? CapabilityIcon : SkillIcon}
+      title={item.name}
+      chip={chip}
+      description={
+        readableDescription(item.description) ?? t("card.noDescription")
+      }
+      foot={
+        <>
+          <StatusPill kind={item.status.kind} label={item.status.label} />
+          <span className="truncate">
+            {item.addOnOf
+              ? `${addOnOfLine(item.addOnOf.name)} · ${where}`
+              : where}
           </span>
-          <span className="truncate text-[13.5px] font-medium tracking-tight text-foreground">
-            {item.name}
-          </span>
-        </div>
-        <Chip
-          size="sm"
-          radius="sm"
-          variant="flat"
-          className="shrink-0 text-[11px]"
-        >
-          {chip}
-        </Chip>
-      </div>
-      <p className="line-clamp-2 text-[12px] leading-relaxed text-foreground/65">
-        {readableDescription(item.description) ?? t("card.noDescription")}
-      </p>
-      <div className="mt-auto flex min-w-0 items-center gap-2 pt-1 text-[11px] text-foreground/65">
-        <StatusPill kind={item.status.kind} label={item.status.label} />
-        <span className="truncate">
-          {item.addOnOf
-            ? `${addOnOfLine(item.addOnOf.name)} · ${where}`
-            : where}
-        </span>
-      </div>
-    </Link>
+        </>
+      }
+    />
   );
 }

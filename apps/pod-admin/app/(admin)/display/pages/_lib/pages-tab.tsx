@@ -27,7 +27,11 @@ import {
   ListSearch,
   useDebouncedQuery,
 } from "../../../components/list-search-box";
+import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
+import { StatusPill } from "../../../components/status-pill";
+import { DisplayToolbarEnd } from "../../_lib/display-toolbar";
+import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./copy";
 import {
   pageSecondary,
@@ -42,6 +46,11 @@ const LIMIT = 50;
 const POD_WIDE = "pod-wide";
 const PageIcon = kindIcon("document");
 
+/** A page's own page: where it runs in its sandboxed frame. */
+function pageHref(row: AdminPageRow): string {
+  return openIn({ kind: "object", objectKind: "document", id: row.id }).href;
+}
+
 export function PagesTab() {
   const t = useT(CATALOGS);
   const searchBox = useDebouncedQuery();
@@ -49,6 +58,7 @@ export function PagesTab() {
   const [type, setType] = useState<PageTypeFilter | null>(null);
   const [attached, setAttached] = useState<AttachedFilter | null>(null);
   const [offset, setOffset] = useState(0);
+  const { layout } = useDisplayLayout();
 
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
@@ -145,6 +155,7 @@ export function PagesTab() {
             />
           </>
         }
+        tabs={<DisplayToolbarEnd />}
       />
 
       <ListCard
@@ -166,49 +177,69 @@ export function PagesTab() {
           onOffsetChange: setOffset,
         }}
       >
-        <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
-          {rows.map((row) => {
-            const title = pageTitle(row, t("row.untitled"));
-            return (
-              <div key={row.id} data-row-id={row.id}>
-                <ResourceRow
+        {layout === "gallery" ? (
+          <div className={GALLERY_GRID}>
+            {rows.map((row) => (
+              <div key={row.id} data-row-id={row.id} className="contents">
+                <GalleryCard
+                  href={pageHref(row)}
                   Icon={PageIcon}
-                  primary={title}
-                  secondary={pageSecondary(
+                  title={pageTitle(row, t("row.untitled"))}
+                  chip={row.type === "html" ? words.html : words.document}
+                  description={pageSecondary(
                     row,
                     formatRelative(row.updatedAt),
-                    words
+                    words,
+                    { withType: false }
                   )}
-                  status={
-                    row.attachedCount > 0
-                      ? { kind: "healthy", label: t("mark.attached") }
-                      : undefined
-                  }
-                  wrap
-                  actions={
-                    <Button
-                      as={Link}
-                      href={
-                        openIn({
-                          kind: "object",
-                          objectKind: "document",
-                          id: row.id,
-                        }).href
-                      }
-                      size="sm"
-                      variant="light"
-                      radius="md"
-                      className="text-foreground/65"
-                      aria-label={`${t("action.open")} ${title}`}
-                    >
-                      {t("action.open")}
-                    </Button>
+                  foot={
+                    row.attachedCount > 0 ? (
+                      <StatusPill kind="healthy" label={t("mark.attached")} />
+                    ) : undefined
                   }
                 />
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+            {rows.map((row) => {
+              const title = pageTitle(row, t("row.untitled"));
+              return (
+                <div key={row.id} data-row-id={row.id}>
+                  <ResourceRow
+                    Icon={PageIcon}
+                    primary={title}
+                    secondary={pageSecondary(
+                      row,
+                      formatRelative(row.updatedAt),
+                      words
+                    )}
+                    status={
+                      row.attachedCount > 0
+                        ? { kind: "healthy", label: t("mark.attached") }
+                        : undefined
+                    }
+                    wrap
+                    actions={
+                      <Button
+                        as={Link}
+                        href={pageHref(row)}
+                        size="sm"
+                        variant="light"
+                        radius="md"
+                        className="text-foreground/65"
+                        aria-label={`${t("action.open")} ${title}`}
+                      >
+                        {t("action.open")}
+                      </Button>
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
       </ListCard>
     </>
   );

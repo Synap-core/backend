@@ -10,24 +10,25 @@ import { describe, expect, it, vi } from "vitest";
 // reading useSearchParams must add it here, or these renders throw.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
-  usePathname: () => "/display/renderers",
+  usePathname: () => "/display/blocks/renderers",
 }));
 vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 
 import { AttentionStrip, DisplayTabNav } from "./display-frame";
-import { DISPLAY_TABS, displayTabHref } from "./display-tabs";
+import { DISPLAY_TABS, displayTabLanding } from "./display-tabs";
 import { en } from "./copy";
 
 describe("DisplayTabNav", () => {
   it("links every tab of the list and marks the current one", () => {
-    const out = renderToStaticMarkup(<DisplayTabNav active="renderers" />);
+    const out = renderToStaticMarkup(<DisplayTabNav active="blocks" />);
+    expect(DISPLAY_TABS).toHaveLength(4);
     for (const tab of DISPLAY_TABS) {
-      expect(out).toContain(`href="${displayTabHref(tab.key)}"`);
+      expect(out).toContain(`href="${displayTabLanding(tab.key)}"`);
       expect(out).toContain(en[tab.label]);
     }
     expect(out.match(/aria-current="page"/g)).toHaveLength(1);
     const current = out.match(/<a[^>]*aria-current="page"[^>]*>/)?.[0];
-    expect(current).toContain(`href="${displayTabHref("renderers")}"`);
+    expect(current).toContain(`href="${displayTabLanding("blocks")}"`);
   });
 
   it("marks no tab on a path that is not one", () => {

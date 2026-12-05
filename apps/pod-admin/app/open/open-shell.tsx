@@ -18,7 +18,7 @@ import { OpenInAppLink } from "../_lib/object/open-in-app-link";
 import { objectReadsWide } from "../_lib/object/object-width";
 import type { ObjectFrame } from "../_lib/object/views/object-frame";
 import { labelForOpenType } from "./open-params";
-import { OpenReader } from "./open-reader";
+import { OpenReader, type ReaderModes } from "./open-reader";
 import type { ReaderLayout } from "./reader-model";
 
 export function OpenCard({
@@ -52,8 +52,14 @@ export function OpenLoading({ label = "Loading…" }: { label?: string }) {
 export function OpenObject({
   width,
   reader,
+  modes,
   ...props
-}: ObjectPageProps & { width?: ReceiverWidth; reader?: ReaderLayout | null }) {
+}: ObjectPageProps & {
+  width?: ReceiverWidth;
+  reader?: ReaderLayout | null;
+  /** The reader bar's modes (a document's Read · Source); reader only. */
+  modes?: ReaderModes | null;
+}) {
   if (reader) {
     return (
       <OpenReader
@@ -61,6 +67,7 @@ export function OpenObject({
         header={props.header}
         facts={props.facts}
         advanced={props.advanced}
+        modes={modes}
       >
         {props.children}
       </OpenReader>

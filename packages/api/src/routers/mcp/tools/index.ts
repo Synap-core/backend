@@ -142,6 +142,7 @@ import {
   yourToolsBlock,
 } from "../tool-guidance.js";
 import { CALL_TOOL_NAME } from "../call-tool-name.js";
+import { TIME_WINDOW_WIRE_DESCRIPTION } from "./time-window-input.js";
 import {
   canonicalToolName,
   defineTool,
@@ -933,6 +934,12 @@ export function toolDefinitions() {
       narrow:
         "Lower `limit`, pass `fields`, and page with `offset` (use `nextOffset`).",
       teaches: ["list_entities"],
+      refusedArgs: Object.fromEntries(
+        ["search", "query", "q"].map((k) => [
+          k,
+          `synap_get_entities has no \`${k}\` text search — NOTHING WAS CHANGED. Pass filters: [{ field: 'title', operator: 'contains', value: '<text>' }] (with profileSlug to scope a kind), or use synap_ask detail: 'sources' to search by meaning.`,
+        ])
+      ),
       annotations: {
         title: "List entities",
         readOnlyHint: true,
@@ -1016,20 +1023,11 @@ export function toolDefinitions() {
           .boolean()
           .optional()
           .describe("Rows also carry their role facets."),
+        // Loose on the wire, strict in the handler (`time-window-input.ts`).
         window: z
-          .object({
-            from: z.string().describe("ISO-8601, inclusive."),
-            to: z
-              .string()
-              .describe("ISO-8601, exclusive; at most 93 days after from."),
-            statusCategory: z
-              .array(z.enum(["open", "active", "paused", "done", "lost"]))
-              .optional(),
-          })
+          .record(z.string(), z.unknown())
           .optional()
-          .describe(
-            "Everything DATED in [from, to) across EVERY kind, in one call: needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role (at, start, end, due). `temporalFields: 0` = no kind declares a date."
-          ),
+          .describe(TIME_WINDOW_WIRE_DESCRIPTION),
         limit: z
           .number()
           .meta({ default: 50 })
@@ -7523,6 +7521,12 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe("For update: the version to move to."),
+        settings: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "Install/update: the tool's settings by key (market.search `settings`)."
+          ),
       }),
     }),
     defineTool({

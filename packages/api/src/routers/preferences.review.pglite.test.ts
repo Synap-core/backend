@@ -107,3 +107,19 @@ describe("preferences.updateReview", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("preferences.updateViewMode for the Display page", () => {
+  it("keeps the person's gallery or list choice under `display`, beside the others", async () => {
+    const V = randomUUID();
+    await h.client!.query(`insert into users (id, email) values ($1,$2)`, [
+      V,
+      `${V}@x.io`,
+    ]);
+    await as(V).updateViewMode({ context: "entities", mode: "table" });
+    await as(V).updateViewMode({ context: "display", mode: "list" });
+    const modes = await as(V).getViewModes();
+    expect(modes).toMatchObject({ display: "list", entities: "table" });
+    await as(V).updateViewMode({ context: "display", mode: "grid" });
+    expect((await as(V).getViewModes()).display).toBe("grid");
+  });
+});

@@ -3,7 +3,9 @@
  * strip), as catalogs (`@synap-core/types/i18n`): English is the source and
  * the type. DRAFT French ("vous"), awaiting the founder's review. Each tab
  * keeps its own words in its folder (`renderers/_lib/copy.ts`, …); a tab's
- * label is here, as `tab.<key>`, beside the tab list (`display-tabs.ts`).
+ * label is here, as `tab.<key>`, and a part's as `part.<key>`, beside the
+ * tab list (`display-tabs.ts`); the gallery / list switch's words are
+ * `layout.*`.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
@@ -12,10 +14,18 @@ export const en = {
   "tabs.label": "Display sections",
   "tab.views": "Views and boards",
   "tab.pages": "Pages",
-  "tab.kinds": "How kinds look",
-  "tab.surfaces": "Attached surfaces",
-  "tab.cells": "Cells",
-  "tab.renderers": "Renderers",
+  "tab.looks": "Looks",
+  "tab.blocks": "Building blocks",
+  "parts.label": "Show",
+  "part.kinds": "Each kind",
+  "part.surfaces": "Single objects",
+  "part.cells": "Cells",
+  "part.renderers": "Renderers",
+  "layout.label": "Show as",
+  "layout.gallery": "Gallery",
+  "layout.list": "List",
+  "layout.notSaved":
+    "Couldn’t keep your choice. It applies on this page until you leave.",
   "attention.title": "Needs attention",
   "attention.open": "Open",
 } as const;
@@ -26,10 +36,18 @@ export const fr: Catalog<typeof en> = {
   "tabs.label": "Sections de l’apparence",
   "tab.views": "Vues et tableaux",
   "tab.pages": "Pages",
-  "tab.kinds": "Apparence des types",
-  "tab.surfaces": "Surfaces attachées",
-  "tab.cells": "Cellules",
-  "tab.renderers": "Affichages",
+  "tab.looks": "Apparences",
+  "tab.blocks": "Briques",
+  "parts.label": "Afficher",
+  "part.kinds": "Chaque type",
+  "part.surfaces": "Objets seuls",
+  "part.cells": "Cellules",
+  "part.renderers": "Affichages",
+  "layout.label": "Afficher en",
+  "layout.gallery": "Galerie",
+  "layout.list": "Liste",
+  "layout.notSaved":
+    "Impossible de garder votre choix. Il vaut sur cette page jusqu’à ce que vous la quittiez.",
   "attention.title": "À traiter",
   "attention.open": "Ouvrir",
 };

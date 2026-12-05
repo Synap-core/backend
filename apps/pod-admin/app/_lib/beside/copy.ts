@@ -23,7 +23,7 @@ export const en = {
   // The same switch in the console's side nav (pressed = on).
   "nav.switch": "Open beside the page",
   "nav.switch.hint":
-    "A record, a session, a goal or a process a page opens shows beside it",
+    "A record, a session, a goal, a process or a room a page opens shows beside it",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -40,7 +40,7 @@ export const fr: Catalog<typeof en> = {
   "panel.switch.onDone": "Les éléments s’ouvrent maintenant à côté de la page.",
   "nav.switch": "Ouvrir à côté de la page",
   "nav.switch.hint":
-    "Une fiche, une session, un objectif ou un processus qu’une page ouvre s’affiche à côté d’elle",
+    "Une fiche, une session, un objectif, un processus ou un canal qu’une page ouvre s’affiche à côté d’elle",
 };
 
 export const CATALOGS = { en, fr };

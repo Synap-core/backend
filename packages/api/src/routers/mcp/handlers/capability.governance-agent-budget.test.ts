@@ -93,6 +93,17 @@ describe("synap_governance — the calling agent's proposal budget", () => {
     process.env.PUBLIC_URL = "https://pod.test";
   });
 
+  it("reads the policy in the CALLING agent's lens", async () => {
+    mockCountPendingAgentProposals.mockResolvedValue(0);
+    mockAgentProposalCap.mockResolvedValue(10);
+
+    await callGovernance();
+
+    expect(mockGetEffectiveGovernance).toHaveBeenCalledWith(WS, {
+      agentUserId: "agent-1",
+    });
+  });
+
   it("reports cap, pending count and blocked=false while under the cap", async () => {
     mockCountPendingAgentProposals.mockResolvedValue(3);
     mockAgentProposalCap.mockResolvedValue(10);

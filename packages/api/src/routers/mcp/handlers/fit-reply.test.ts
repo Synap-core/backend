@@ -244,4 +244,25 @@ describe("the lean session header", () => {
     expect((header.goal as string).length).toBe(LEAN_HEADER_TEXT_MAX);
     expect(json).not.toMatch(/runTurns|prompt|criteria/);
   });
+
+  it("carries a planned step's dates (plannedFor, dueBy) off its metadata, still without the prompt", () => {
+    const header = projectLeanSessionHeader({
+      id: "s-2",
+      status: "forming",
+      metadata: {
+        plannedFor: "2027-01",
+        dueBy: "2027-01-31",
+        prompt: "p".repeat(500),
+      },
+    });
+    expect(header).toMatchObject({
+      plannedFor: "2027-01",
+      dueBy: "2027-01-31",
+    });
+    expect(JSON.stringify(header)).not.toMatch(/prompt/);
+    expect(projectLeanSessionHeader({ id: "s-3" })).toMatchObject({
+      plannedFor: null,
+      dueBy: null,
+    });
+  });
 });
