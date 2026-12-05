@@ -9260,6 +9260,655 @@ declare const boxRuns: import("drizzle-orm/pg-core").PgTableWithColumns<{
 }>;
 export type BoxRunRow = typeof boxRuns.$inferSelect;
 /**
+ * What the host runner last reported (`/host-jobs/:id/report`): the services'
+ * health for a `service`, the verify result for a `tool`.
+ */
+export interface InstallationHealth {
+	/** Per service id: its health check verdict, in plain words. */
+	services?: Record<string, {
+		checkedAt?: string;
+		detail?: string;
+		healthy: boolean;
+	}>;
+	/** Per service id: the running image digest and upstream version. */
+	versions?: Record<string, {
+		digest?: string;
+		version?: string;
+	}>;
+	/** Ports bound on the computer (always 127.0.0.1). */
+	ports?: Array<{
+		host: string;
+		port: number;
+		service: string;
+	}>;
+	/** Disk the installation uses on the computer, and what is free. */
+	disk?: {
+		freeMb?: number;
+		usedMb?: number;
+	};
+	/**
+	 * A tool's last verify, as the runner sent it (masked): whether it passed,
+	 * the check's exit code (null: the program never started or timed out), an
+	 * output excerpt and its hash, and the optional smoke run.
+	 */
+	verify?: {
+		excerpt?: string;
+		exitCode: number | null;
+		ok: boolean;
+		outputSha256?: string;
+		smoke?: {
+			excerpt?: string;
+			exitCode?: number | null;
+			ok: boolean;
+		};
+	};
+	/**
+	 * What the tool last said about ITSELF (`@synap-core/types/host-jobs`
+	 * `TOOL_STATES`, decision 8023c577): running, paused by the person, or
+	 * stopped with a reason a person reads ("only 2.8 GB free"). `stopped`
+	 * reads `degraded`. `reportedAt` is when the pod received it.
+	 */
+	tool?: {
+		reason?: string;
+		reportedAt: string;
+		since?: string;
+		state: "paused" | "running" | "stopped";
+	};
+}
+declare const installations: import("drizzle-orm/pg-core").PgTableWithColumns<{
+	columns: {
+		agentUserId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "agent_user_id";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		apiKeyId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "api_key_id";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		approvedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "approved_at";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		approvedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "approved_by";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		capabilityId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "capability_id";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		capabilityKey: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "capability_key";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		capabilityVersion: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "capability_version";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		createdAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "created_at";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		desiredState: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "installed" | "removed";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				"installed",
+				"removed"
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "desired_state";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		desiredVersion: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "desired_version";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		digests: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: Record<string, string>;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "digests";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {
+			$type: Record<string, string>;
+		}>;
+		health: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: InstallationHealth;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "health";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {
+			$type: InstallationHealth;
+		}>;
+		id: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: true;
+			name: "id";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		installedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "installed_at";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		kind: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "service" | "tool";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				"service",
+				"tool"
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "kind";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		lastReportAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "last_report_at";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		machineUserId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "machine_user_id";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		manifest: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: Record<string, unknown>;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "manifest";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {
+			$type: Record<string, unknown>;
+		}>;
+		observedArch: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "observed_arch";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		observedOs: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "observed_os";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		observedVersion: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "observed_version";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		proposalId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "proposal_id";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		removedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "removed_at";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		settings: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: Record<string, unknown>;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "settings";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {
+			$type: Record<string, unknown>;
+		}>;
+		status: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: "failed" | "installed" | "installing" | "planned" | "removed" | "removing" | "updating";
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				"planned",
+				"installing",
+				"installed",
+				"updating",
+				"removing",
+				"removed",
+				"failed"
+			];
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "status";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		statusDetail: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "status_detail";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "updated_at";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		upstreamVersion: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "upstream_version";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		userId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "user_id";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {}>;
+		verifiedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "verified_at";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+		workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "workspace_id";
+			notNull: false;
+			tableName: "installations";
+		}, {}, {}>;
+	};
+	dialect: "pg";
+	name: "installations";
+	schema: undefined;
+}>;
+export type InstallationRow = typeof installations.$inferSelect;
+/**
  * Server Faults Schema (0392)
  *
  * The exact cause of each 5xx, keyed by the `errorId` the client was given.
@@ -24871,6 +25520,22 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 	version: z.ZodOptional<z.ZodNumber>;
 }, z.core.$strict>;
 export type SettingsDeclaration = z.infer<typeof settingsDeclarationSchema>;
+/** One problem with a set of values, by setting key (`null` = the whole set). */
+export interface SettingsProblem {
+	key: string | null;
+	message: string;
+}
+declare const COMPUTER_OSES: readonly [
+	"darwin",
+	"linux",
+	"win32"
+];
+export type ComputerOs = (typeof COMPUTER_OSES)[number];
+declare const osPostInstallSchema: z.ZodObject<{
+	steps: z.ZodArray<z.ZodString>;
+	url: z.ZodOptional<z.ZodString>;
+}, z.core.$strict>;
+export type PostInstall = z.infer<typeof osPostInstallSchema>;
 /**
  * What can start agents on a computer: its runner, online or not, and the
  * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
@@ -24941,6 +25606,64 @@ export interface AdminMachineView extends MachineView {
 	/** null = the approver's row is gone (or was never recorded). */
 	owner: MachineOwnerView | null;
 }
+declare const INSTALLATION_HEALTH_VERDICTS: readonly [
+	"ok",
+	"degraded",
+	"drifted",
+	"stale",
+	"unknown",
+	"failed"
+];
+export type InstallationHealthVerdict = (typeof INSTALLATION_HEALTH_VERDICTS)[number];
+/** An installation as the doors return it. */
+export interface InstallationView {
+	id: string;
+	computerId: string;
+	computerName: string;
+	capabilityKey: string;
+	kind: "service" | "tool";
+	/** The lifecycle, as stored. */
+	status: InstallationRow["status"];
+	statusDetail: string | null;
+	desiredState: InstallationRow["desiredState"];
+	desiredVersion: string | null;
+	approvedAt: string | null;
+	observedVersion: string | null;
+	observedOs: string | null;
+	observedArch: string | null;
+	verifiedAt: string | null;
+	/** Derived at read, never stored; null while the lifecycle has not run. */
+	health: InstallationHealthVerdict | null;
+	healthDetail: string | null;
+	/**
+	 * What the person entered for this tool on this computer, as approved
+	 * (`installations.settings`, checked against `manifest.settings`). `{}`
+	 * when it declares none.
+	 */
+	settings: Record<string, unknown>;
+	/**
+	 * The steps the person does once it is installed (`manifest.postInstall`),
+	 * for this computer's system (observed, else as the computer reported it);
+	 * null when it declares none for that system (or its block is broken:
+	 * `postInstallProblem` then says why, never read as "none").
+	 */
+	postInstall: PostInstall | null;
+	/** The approved snapshot's `postInstall` block does not pass the contract: why. */
+	postInstallProblem: string | null;
+	/**
+	 * What the tool last said about ITSELF (`health.tool`): running, paused by
+	 * the person, or stopped with its reason. Null when it said nothing, or
+	 * when what it said is older than its check window (`toolStateFresh`, the
+	 * same rule the health reads), so a stale "stopped" is never shown.
+	 */
+	toolState: {
+		reason: string | null;
+		reportedAt: string;
+		since: string | null;
+		state: "paused" | "running" | "stopped";
+	} | null;
+	updatedAt: string;
+}
 /** A computer as an agent chooses among them. */
 export interface ComputerChoice {
 	id: string;
@@ -24975,6 +25698,28 @@ export interface CatalogPlacement {
 	 */
 	settingsProblem?: string;
 }
+export type CannotInstallReason = "INSTALLS_FROM_POD_OFF" | "RUNS_ON_COMPUTER" | "RUNS_ON_POD" | "UNSUPPORTED_COMPUTER";
+export type InstallationAsk = {
+	installationId: string;
+	jobId: string | null;
+	status: "approved";
+} | {
+	message: string;
+	proposalId: string;
+	reviewUrl?: string;
+	status: "proposed";
+} | {
+	code: "BROKEN_DEFINITION" | "CANNOT_INSTALL" | "DENIED" | "INVALID_SETTINGS" | "NOT_INSTALLABLE" | "NOT_INSTALLED" | "NOT_IN_CATALOG";
+	error: string;
+	httpStatus: 400 | 403 | 404 | 409;
+	/** The computer blocks it was checked against, for `computerChoices`. */
+	manifest?: Record<string, unknown>;
+	/** For INVALID_SETTINGS: each problem, by setting key. */
+	problems?: SettingsProblem[];
+	/** For CANNOT_INSTALL: which check refused it. */
+	reason?: CannotInstallReason;
+	status: "refused";
+};
 declare const RUN_RECIPE_VERB = "computer.run_recipe";
 /** One recipe of a tool installed on one of the person's computers, ready to run. */
 export interface InstalledRecipeMatch {
@@ -28458,6 +29203,73 @@ export interface AgentMoveTargets {
 		name: string;
 	}>;
 }
+export type ConsentStep = {
+	kind: "package";
+	/** The package manager that installs it. */
+	manager: "apt" | "brew" | "dnf" | "npm" | "pip" | "uv" | "winget";
+	name: string;
+	/** A step that REMOVES a package (an install that replaces one). */
+	removes: boolean;
+} | {
+	/** The host and file of its https url, or the model's id on its hub. */
+	from: string;
+	kind: "download";
+	/** Checked against its sha256 before it is used. */
+	pinned: boolean;
+	sizeMb: number | null;
+	what: "archive" | "binary" | "file" | "model";
+} | {
+	kind: "script";
+	/** The script's file name; it is shown to the person before it runs. */
+	name: string;
+};
+export interface InstallConsent {
+	systems: Array<{
+		os: ComputerOs;
+		steps: ConsentStep[];
+	}>;
+	folders: Array<{
+		access: "r" | "rw";
+		path: string;
+		/** The setting the path is, when it is exactly `{setting:<key>}`. */
+		settingKey: string | null;
+	}>;
+	network: string[];
+	devices: string[];
+	loginItem: {
+		name: string;
+		restart: "always" | "never" | "on-failure";
+		systems: ComputerOs[];
+	} | null;
+	postInstall: Array<{
+		os: ComputerOs;
+		steps: string[];
+		url: string | null;
+	}>;
+	/** Why the blocks cannot be read (they fail the contract); null when fine. */
+	problem: string | null;
+}
+/** What `request` answers: the ask's outcome, without its internals. */
+export type InstallationRequestAnswer = {
+	/** The capability was added to the pod from Synap's catalog first. */
+	addedToPod: boolean;
+	installationId: string;
+	jobId: string | null;
+	status: "approved";
+} | {
+	message: string;
+	proposalId: string;
+	reviewUrl: string | null;
+	status: "proposed";
+} | {
+	code: Extract<InstallationAsk, {
+		status: "refused";
+	}>["code"];
+	error: string;
+	problems: SettingsProblem[];
+	reason: string | null;
+	status: "refused";
+};
 /** What a reader gets (the tRPC list and the Hub door, one shape). */
 export interface PersonalityView {
 	id: string;
@@ -50229,6 +51041,123 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ImportStageResult;
+		}>;
+	}>>;
+	installations: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		forCapability: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				capabilityKey: string;
+			};
+			meta: object;
+			output: {
+				capabilityKey: string;
+				computers: {
+					arch: string | null;
+					canInstall?: boolean;
+					id: string;
+					installsFromPod: boolean;
+					name: string;
+					os: string | null;
+					system: string | null;
+					why?: string;
+				}[];
+				consent: InstallConsent;
+				installations: InstallationView[];
+				kind: "service" | "tool";
+				onPod: boolean;
+				runsOn: ("computer" | "pod")[];
+				settings: {
+					fields: {
+						choicesFrom?: {
+							recipe: string;
+						} | undefined;
+						default?: unknown;
+						description?: string | undefined;
+						integer?: boolean | undefined;
+						items?: {
+							type: "choice";
+						} | {
+							fields: {
+								default?: unknown;
+								description?: string | undefined;
+								integer?: boolean | undefined;
+								key: string;
+								label: string;
+								max?: number | undefined;
+								min?: number | undefined;
+								options?: {
+									label?: string | undefined;
+									value: string;
+								}[] | undefined;
+								required?: boolean | undefined;
+								type: "boolean" | "choice" | "number" | "text";
+							}[];
+							type: "object";
+						} | undefined;
+						key: string;
+						label: string;
+						max?: number | undefined;
+						maxItems?: number | undefined;
+						min?: number | undefined;
+						options?: {
+							label?: string | undefined;
+							value: string;
+						}[] | undefined;
+						required?: boolean | undefined;
+						type: "boolean" | "choice" | "folder" | "list" | "number" | "text";
+					}[];
+					version?: number | undefined;
+				} | null;
+				settingsProblem: string | null;
+				systems: string[];
+			} | null;
+		}>;
+		list: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				computerId?: string | undefined;
+			};
+			meta: object;
+			output: InstallationView[];
+		}>;
+		request: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				action: "install" | "remove" | "update" | "verify";
+				capabilityKey: string;
+				computerId: string;
+				settings?: Record<string, unknown> | undefined;
+				version?: string | undefined;
+			};
+			meta: object;
+			output: InstallationRequestAnswer;
 		}>;
 	}>>;
 	integrations: import("@trpc/server").TRPCBuiltRouter<{
