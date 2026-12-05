@@ -235,7 +235,7 @@ export function buildSpaceStart(
       .some((k) => k.lifecycle.status === "unavailable");
     const main =
       declaredMain ??
-      (firstDerived !== -1 && !unreadBefore ? handled[firstDerived]! : null);
+      (firstDerived !== -1 ? handled[firstDerived]! : null);
     const handles = declaredMain
       ? undefined
       : handled.map((k) => ({
