@@ -69,6 +69,8 @@ export type PropertyRelationRefusedReason =
   | "shared-property-def"
   /** Another property of the SAME kind already declares the same relation. */
   | "duplicate-relation"
+  /** `keepExisting`: the def already holds ANOTHER relation; a pod-wide declaration never re-points it. */
+  | "relation-already-set"
   /** Reading the live defs failed (transient) — retried on the next reconcile. */
   | "read-failed"
   /** The UPDATE failed — retried on the next reconcile. */
@@ -94,7 +96,12 @@ export interface PropertyRelationResolutionReport {
 
 export interface ResolvePropertyRelationsOptions {
   definition: Pick<WorkspaceDefinitionInput, "profiles">;
-  workspaceId: string;
+  /**
+   * The lens the relation slug and the defs resolve in. `null` = pod-wide: a
+   * SYSTEM kind's declaration (`applySystemPropertyRelations`), which reads only
+   * pod-wide relation defs and base property defs, never a space's own rows.
+   */
+  workspaceId: string | null;
   /** slug → profileId for everything the profile loop resolved or created. */
   profileMap: Record<string, string>;
   propDefRepo: PropertyDefRepository;
@@ -103,6 +110,13 @@ export interface ResolvePropertyRelationsOptions {
   foreignProfileSlugs?: ReadonlySet<string>;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
+  /**
+   * A def that holds a DIFFERENT relation is refused (`relation-already-set`),
+   * never re-pointed. Set by the pod-wide (system kind) pass: a base def is
+   * shared by every space, so an operator's or a space's choice is not
+   * overwritten on boot.
+   */
+  keepExisting?: boolean;
 }
 
 const EXPOSURE_RELATIONS = new Set(["visible_to", "belongs_to_project"]);
@@ -125,6 +139,8 @@ const MESSAGES: Record<
     `property ${e.profile}.${e.slug} is a def shared by every space; relation "${e.relation}" belongs to this space only, so it was not set (use a pod-wide relation or a space overlay)`,
   "duplicate-relation": (e) =>
     `property ${e.profile}.${e.slug} declares relation "${e.relation}", which another property of this kind already creates`,
+  "relation-already-set": (e) =>
+    `property ${e.profile}.${e.slug} already creates another relation; the pod-wide declaration "${e.relation}" does not re-point it`,
   "read-failed": (e) =>
     `reading property ${e.profile}.${e.slug} or relation "${e.relation}" failed; retried on the next apply`,
   "write-failed": (e) =>
@@ -202,6 +218,10 @@ export async function resolvePropertyRelationDefs(
         continue;
       }
       if (live.relationDefId === relDefId) continue;
+      if (live.relationDefId && opts.keepExisting) {
+        refuse(entry, "relation-already-set");
+        continue;
+      }
       if (
         live.workspaceId == null &&
         relDef.workspaceId != null &&

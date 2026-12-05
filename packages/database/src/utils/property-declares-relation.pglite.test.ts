@@ -60,6 +60,9 @@ import * as schema from "../schema/index.js";
 import { createWorkspaceFromDefinition } from "./create-workspace-from-definition.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import { seedPropertyRelationMappings } from "./seed-property-relation-mappings.js";
+import { applySystemPropertyRelations } from "./apply-system-property-relations.js";
+import { SYSTEM_PROPERTY_RELATIONS } from "./ensure-system-profiles.js";
+import { DEFAULT_RELATION_DEFS } from "./default-relation-defs.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -457,5 +460,172 @@ describe("a template property declares the relation it creates", () => {
     );
     expect(assignee!.relation_def_id).toBe(assignedTo);
     expect(await relationOf(tag)).toBe("part_of_campaign");
+  });
+});
+
+describe("a SYSTEM kind's property declares the relation it creates", () => {
+  /** A pod-wide system kind with one entity_id base def and a pod-wide relation. */
+  async function system(tag: string, opts: { relation?: boolean } = {}) {
+    const kind = `${tag}-sys`;
+    const rel = `sysrel_${tag}`;
+    if (opts.relation !== false)
+      await q(
+        `insert into relation_defs (id, slug, display_name, workspace_id, user_id)
+         values (gen_random_uuid(), $1, 'Sys rel', null, 'system')`,
+        [rel]
+      );
+    const [profile] = await q<{ id: string }>(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, is_active)
+       values (gen_random_uuid(), $1, 'Sys', 'system', null, $2, true) returning id`,
+      [kind, USER]
+    );
+    const [def] = await q<{ id: string }>(
+      `insert into property_defs (id, slug, value_type, profile_id, workspace_id)
+       values (gen_random_uuid(), 'owner', 'entity_id', $1, null) returning id`,
+      [profile!.id]
+    );
+    const declarations = [
+      { profileSlug: kind, propertySlug: "owner", relation: rel },
+    ];
+    return { kind, rel, declarations, profileId: profile!.id, defId: def!.id };
+  }
+  const defRow = async (id: string) =>
+    (
+      await q<{ rel: string | null; updated_at: string }>(
+        `select rd.slug as rel, pd.updated_at::text as updated_at
+           from property_defs pd left join relation_defs rd on rd.id = pd.relation_def_id
+          where pd.id = $1`,
+        [id]
+      )
+    )[0]!;
+
+  it("applies the declared relation on a system profile's base def", async () => {
+    const t = await system(uniq());
+    const report = await applySystemPropertyRelations({
+      declarations: t.declarations,
+    });
+    expect(report).toEqual({
+      set: [{ profile: t.kind, slug: "owner", relation: t.rel }],
+      refused: [],
+    });
+    expect((await defRow(t.defId)).rel).toBe(t.rel);
+  });
+
+  it("is idempotent: a re-apply is a pure read", async () => {
+    const t = await system(uniq());
+    await applySystemPropertyRelations({ declarations: t.declarations });
+    const before = await defRow(t.defId);
+    expect(before.rel).toBe(t.rel);
+    const again = await applySystemPropertyRelations({
+      declarations: t.declarations,
+    });
+    expect(again).toEqual({ set: [], refused: [] });
+    expect(await defRow(t.defId)).toEqual(before);
+  });
+
+  it("refuses a relation slug that resolves nowhere, with a reason, and writes nothing", async () => {
+    const t = await system(uniq(), { relation: false });
+    const report = await applySystemPropertyRelations({
+      declarations: t.declarations,
+    });
+    expect(report.set).toEqual([]);
+    expect(report.refused.map((r) => r.reason)).toEqual([
+      "relation-def-not-found",
+    ]);
+    expect(report.refused[0]!.message).toContain(t.rel);
+    expect((await defRow(t.defId)).rel).toBeNull();
+  });
+
+  it("refuses (never throws) a kind that is not a system profile or a def the kind lacks", async () => {
+    const t = await system(uniq());
+    const ghost = await applySystemPropertyRelations({
+      declarations: [{ ...t.declarations[0]!, profileSlug: "no-such-kind" }],
+    });
+    expect(ghost.refused.map((r) => r.reason)).toEqual([
+      "owner-profile-unresolved",
+    ]);
+    const lacking = await applySystemPropertyRelations({
+      declarations: [{ ...t.declarations[0]!, propertySlug: "absent" }],
+    });
+    expect(lacking.refused.map((r) => r.reason)).toEqual([
+      "property-def-not-found",
+    ]);
+    // a workspace-scoped kind of the same slug is not the system kind
+    const wsKind = `${uniq()}-wskind`;
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, is_active)
+       values (gen_random_uuid(), $1, 'W', 'workspace', $2, $3, true)`,
+      [wsKind, randomUUID(), USER]
+    );
+    const scoped = await applySystemPropertyRelations({
+      declarations: [{ ...t.declarations[0]!, profileSlug: wsKind }],
+    });
+    expect(scoped.refused.map((r) => r.reason)).toEqual([
+      "owner-profile-unresolved",
+    ]);
+  });
+
+  it("leaves spaces that did not opt in alone: a space's own relation and its overlay def", async () => {
+    const t = await system(uniq());
+    const ws = randomUUID();
+    const own = randomUUID();
+    await q(
+      `insert into relation_defs (id, slug, display_name, workspace_id, user_id)
+       values ($1, $2, 'Space rel', $3, 'u')`,
+      [own, `space_${t.rel}`, ws]
+    );
+    // a space overlay def of the same slug keeps its (absent) relation
+    const [overlay] = await q<{ id: string }>(
+      `insert into property_defs (id, slug, value_type, profile_id, workspace_id)
+       values (gen_random_uuid(), 'owner', 'entity_id', $1, $2) returning id`,
+      [t.profileId, ws]
+    );
+    await applySystemPropertyRelations({ declarations: t.declarations });
+    expect((await defRow(overlay!.id)).rel).toBeNull();
+    // a space-local relation slug is not looked up: refused, not resolved
+    const local = await system(uniq(), { relation: false });
+    await q(
+      `insert into relation_defs (id, slug, display_name, workspace_id, user_id)
+       values (gen_random_uuid(), $1, 'Local', $2, 'u')`,
+      [local.rel, ws]
+    );
+    const r = await applySystemPropertyRelations({
+      declarations: local.declarations,
+    });
+    expect(r.refused.map((x) => x.reason)).toEqual(["relation-def-not-found"]);
+  });
+
+  it("never re-points a base def that already holds another relation", async () => {
+    const t = await system(uniq());
+    const other = randomUUID();
+    await q(
+      `insert into relation_defs (id, slug, display_name, workspace_id, user_id)
+       values ($1, $2, 'Other', null, 'system')`,
+      [other, `other_${t.rel}`]
+    );
+    await q(`update property_defs set relation_def_id = $1 where id = $2`, [
+      other,
+      t.defId,
+    ]);
+    const r = await applySystemPropertyRelations({
+      declarations: t.declarations,
+    });
+    expect(r.set).toEqual([]);
+    expect(r.refused.map((x) => x.reason)).toEqual(["relation-already-set"]);
+    expect((await defRow(t.defId)).rel).toBe(`other_${t.rel}`);
+  });
+
+  it("the shipped declarations name pod-wide relation types, one property per relation per kind", () => {
+    const pod = new Set(DEFAULT_RELATION_DEFS.map((d) => d.slug));
+    const seen = new Set<string>();
+    for (const d of SYSTEM_PROPERTY_RELATIONS) {
+      expect(pod.has(d.relation), `${d.relation} is not a pod-wide type`).toBe(
+        true
+      );
+      const key = `${d.profileSlug}:${d.relation}`;
+      expect(seen.has(key), `duplicate ${key}`).toBe(false);
+      seen.add(key);
+    }
+    expect(SYSTEM_PROPERTY_RELATIONS.length).toBeGreaterThan(0);
   });
 });

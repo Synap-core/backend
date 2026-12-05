@@ -15,6 +15,7 @@ import {
   and,
   inArray,
   ensureSystemProfiles,
+  applySystemPropertyRelations,
   reportEnsureSystemProfilesResult,
   ensureTeamMemberRoleProfile,
   ensureLibraryRoleProfile,
@@ -701,6 +702,24 @@ async function runStartupHooksInner(): Promise<void> {
     logger.warn(
       { err },
       "Failed to seed system profiles on startup (non-fatal)"
+    );
+  }
+
+  // A system kind's properties that declare the relation they create
+  // (`SYSTEM_PROPERTY_RELATIONS`). Pure read when converged; a declaration that
+  // does not resolve is reported, never thrown. Writes no relations row.
+  try {
+    const rel = await applySystemPropertyRelations();
+    if (rel.set.length > 0 || rel.refused.length > 0) {
+      logger.info(
+        { set: rel.set, refused: rel.refused },
+        "System property relations applied on startup"
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to apply system property relations on startup (non-fatal)"
     );
   }
 

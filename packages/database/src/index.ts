@@ -353,6 +353,12 @@ export {
   type PropertyRelationResolutionReport,
 } from "./utils/resolve-property-relation-defs.js";
 
+// A system kind's declared property relations → relation_def_id (every boot)
+export {
+  applySystemPropertyRelations,
+  type SystemPropertyRelationsResult,
+} from "./utils/apply-system-property-relations.js";
+
 // Export default relation defs constants
 export {
   DEFAULT_RELATION_DEFS,
