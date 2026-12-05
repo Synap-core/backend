@@ -144,13 +144,6 @@ export const DEFAULT_RELATION_DEFS = [
     uiHints: { category: "workflow", inverseLabel: "Has Deal" },
   },
   {
-    slug: "deal_with_company",
-    displayName: "Deal With Company",
-    description: "Sales deal with a company",
-    isDirectional: true,
-    uiHints: { category: "workflow", inverseLabel: "Has Deal" },
-  },
-  {
     slug: "advances",
     displayName: "Advances",
     description: "advances the company's Foundation mission/vision goal",

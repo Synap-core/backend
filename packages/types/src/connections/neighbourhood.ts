@@ -284,7 +284,6 @@ export const RELATION_EDGE_ROLES = {
   references: RELATED,
   works_at: RELATED,
   deal_for: RELATED,
-  deal_with_company: RELATED,
   advances: { outgoing: "servesAndBlocks", incoming: "work" },
   met_at: RELATED,
   // person --works_on--> X: a PERSON is not a worker kind, but this edge says
