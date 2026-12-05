@@ -281,6 +281,13 @@ export interface SpaceContract {
    */
   governance: ContractField<
     Array<{
+      /**
+       * The kind the status belongs to: ONLY when the space declares no
+       * `primary` and several kinds, whose statuses are then read per kind
+       * (`produces` order, helpers excluded). Absent with a `primary`: the
+       * primary's statuses, as ever.
+       */
+      kind?: string;
       status: string;
       humanOnly: boolean;
       gates: string[];
@@ -448,14 +455,31 @@ export async function assembleSpaceContract(
     if (!space.ok || !space.value) return null;
     const { primaryOutput, produces, helpers } = space.value;
     const all: Array<[string, ContractKindPath["role"]]> = [];
-    if (primaryOutput) all.push([primaryOutput, "main"]);
-    for (const k of produces)
-      if (k !== primaryOutput && helpers.includes(k)) all.push([k, "helper"]);
-    for (const k of produces)
-      if (k !== primaryOutput && !helpers.includes(k)) all.push([k, "output"]);
-    // The start scope reads the main kind's flow only (the block renders no other).
-    const kinds = all.slice(0, light ? 1 : CONTRACT_KIND_CAP);
-    if (light && kinds[0]?.[1] !== "main")
+    const outputs = produces.filter(
+      (k) => k !== primaryOutput && !helpers.includes(k)
+    );
+    const helperKinds = produces.filter(
+      (k) => k !== primaryOutput && helpers.includes(k)
+    );
+    if (primaryOutput) {
+      all.push([primaryOutput, "main"]);
+      for (const k of helperKinds) all.push([k, "helper"]);
+      for (const k of outputs) all.push([k, "output"]);
+    } else {
+      // No primary: the kinds the space handles come first, in `produces`
+      // order (they carry the path and the governance), the helpers after.
+      for (const k of outputs) all.push([k, "output"]);
+      for (const k of helperKinds) all.push([k, "helper"]);
+    }
+    // The start scope reads the main kind's flow only (the block renders no
+    // other); with no primary it reads the kinds the space handles (helpers
+    // excluded), to find the first that carries a lifecycle.
+    const kinds = primaryOutput
+      ? all.slice(0, light ? 1 : CONTRACT_KIND_CAP)
+      : all
+          .filter(([, role]) => !light || role !== "helper")
+          .slice(0, CONTRACT_KIND_CAP);
+    if (light && primaryOutput && kinds[0]?.[1] !== "main")
       return { totalKinds: all.length, kinds: [] };
     const reads = await Promise.all(
       kinds.map(([slug]) => settle(() => src.flow(slug)))
@@ -512,11 +536,71 @@ export async function assembleSpaceContract(
   let governanceTotal = NONE;
   let governance: SpaceContract["governance"];
   if (!row) governance = spaceFail(["flow.of"]);
-  else if (!main)
-    governance = missing(
-      "No primary kind is declared (`intent.primary`): statuses are read per kind, not as one governed path."
-    );
-  else if (!main[2].ok) governance = unavailable(["flow.of"], main[2].error);
+  else if (!main) {
+    // No primary: the statuses are read PER KIND, for every kind the space
+    // handles (`produces` order, helpers excluded).
+    const handled = (flows ?? []).filter(([, role]) => role !== "helper");
+    if (handled.length === 0)
+      governance = missing(
+        "No primary kind is declared (`intent.primary`): statuses are read per kind, not as one governed path."
+      );
+    else {
+      const failed = handled.find(([, , r]) => !r.ok);
+      const withheld = handled
+        .map(([, , r]) =>
+          r.ok && r.value ? withheldReason(r.value, ["flows"]) : null
+        )
+        .find((w): w is string => w !== null);
+      if (failed && !failed[2].ok)
+        governance = unavailable(["flow.of"], failed[2].error);
+      else if (withheld) governance = unavailable(["flow.of"], withheld);
+      else {
+        const governed: Array<{
+          kind: string;
+          status: string;
+          humanOnly: boolean;
+          gates: string[];
+          executors: string[];
+        }> = [];
+        const noLifecycle: string[] = [];
+        for (const [kind, , read] of handled) {
+          if (!read.ok || !read.value) {
+            noLifecycle.push(kind);
+            continue;
+          }
+          for (const s of read.value.states) {
+            const gates: string[] = [];
+            const executors: string[] = [];
+            for (const o of s.owners) {
+              if (o.gate !== null && !gates.includes(o.gate))
+                gates.push(o.gate);
+              if (!executors.includes(o.executor)) executors.push(o.executor);
+            }
+            if (s.humanOnly || gates.length > 0)
+              governed.push({
+                kind,
+                status: s.key,
+                humanOnly: s.humanOnly,
+                gates,
+                executors,
+              });
+          }
+        }
+        const c = capped(governed);
+        governanceTotal = c.total;
+        const none =
+          noLifecycle.length > 0
+            ? ` (no lifecycle: ${noLifecycle.join(", ")})`
+            : "";
+        governance =
+          governed.length > 0
+            ? derived(["flow.of"], c.items)
+            : missing(
+                `No status of the kinds this space handles (${handled.map(([k]) => k).join(", ")}) is human-only or behind a gate${none}.`
+              );
+      }
+    }
+  } else if (!main[2].ok) governance = unavailable(["flow.of"], main[2].error);
   else if (!main[2].value)
     governance = missing(
       `"${main[0]}" declares no lifecycle: no status to govern.`

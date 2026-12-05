@@ -79,6 +79,17 @@ export interface SpaceStart {
     mainNoun: string;
     steps: StartStep[];
     stepsTotal: number;
+    /**
+     * ONLY when the space declares no `primary`: the kinds it handles, in
+     * `produces` order (helpers excluded). `main` is then the first of them
+     * that carries a lifecycle. Absent with a `primary` (the block is
+     * unchanged).
+     */
+    handles?: Array<{
+      kind: string;
+      noun: string;
+      lifecycle: "declared" | "none" | "unreadable";
+    }>;
   }>;
   /** Things standing before a step only a person can take. */
   waitsOnPerson: ContractField<
@@ -202,13 +213,50 @@ export function buildSpaceStart(
     path = f;
     waits = f;
   } else {
-    const main = contract.objects.value.find((k) => k.role === "main");
+    const objects = contract.objects.value;
+    const declaredMain = objects.find((k) => k.role === "main");
+    // No primary: the path is the FIRST kind the space handles (`produces`
+    // order, helpers excluded) that carries a lifecycle; the others are listed.
+    const handled = objects.filter((k) => k.role !== "helper");
+    const main =
+      declaredMain ??
+      handled.find((k) => k.lifecycle.status === "derived") ??
+      null;
+    const handles = declaredMain
+      ? undefined
+      : handled.map((k) => ({
+          kind: ident(k.profileSlug),
+          noun: oneLine(resolveObjectNoun(k.profileSlug), 60),
+          lifecycle:
+            k.lifecycle.status === "derived"
+              ? ("declared" as const)
+              : k.lifecycle.status === "missing"
+                ? ("none" as const)
+                : ("unreadable" as const),
+        }));
     if (!main) {
-      path = {
-        status: "missing",
-        reason:
-          "No primary kind is declared (`intent.primary`), so the start block shows no single path.",
-      };
+      if (handled.length === 0) {
+        path = {
+          status: "missing",
+          reason:
+            "No primary kind is declared (`intent.primary`), so the start block shows no single path.",
+        };
+      } else {
+        const names = handled.map((k) => ident(k.profileSlug)).join(", ");
+        const unread = handled.some(
+          (k) => k.lifecycle.status === "unavailable"
+        );
+        path = unread
+          ? {
+              status: "unavailable",
+              from,
+              error: `The space handles ${names}; a lifecycle could not be read.`,
+            }
+          : {
+              status: "missing",
+              reason: `The space handles ${names} and declares no primary; none of them declares a lifecycle.`,
+            };
+      }
       waits = path as ContractField<never>;
     } else if (main.lifecycle.status !== "derived") {
       const f = main.lifecycle as ContractField<never>;
@@ -249,6 +297,7 @@ export function buildSpaceStart(
         mainNoun: oneLine(resolveObjectNoun(main.profileSlug), 60),
         steps: steps.slice(0, START_CAPS.steps),
         stepsTotal: steps.length,
+        ...(handles ? { handles } : {}),
       });
       const waiting = steps.flatMap((s) => {
         const next = nextMainPathStep(decl, s.key);
@@ -390,6 +439,22 @@ export function buildSpaceStart(
 
 /** What to do first, from the path alone: never a path the space lacks. */
 function firstGesture(path: SpaceStart["path"]): string {
+  if (path.status === "derived" && path.value.handles) {
+    const kinds = path.value.handles.map((h) => h.kind).join(", ");
+    const noun = path.value.mainNoun || path.value.main;
+    const several = path.value.handles.length > 1;
+    return (
+      (several
+        ? `This space handles several kinds (${kinds}) and declares no primary one. `
+        : `This space handles one kind (${kinds}) and declares no primary one. `) +
+      `Read \`path\`: it is the path of ${several ? "the first of them with a lifecycle" : "that kind"}, a ${noun} (kind ${path.value.main}); ` +
+      (several ? `\`handles\` says which of the others have none. ` : "") +
+      `New work is one of these kinds, not a generic note or task. ` +
+      `Move a status only through the status-move door, passing the status you read as the expected one. ` +
+      `A step marked person is the person's move: propose it, never force it. ` +
+      `Check \`waitsOnPerson\` before starting something new.`
+    );
+  }
   if (path.status === "derived") {
     const noun = path.value.mainNoun || path.value.main;
     return (
@@ -452,6 +517,19 @@ function skillLines(
 
   if (start.path.status === "derived") {
     const { steps, stepsTotal, mainNoun, main } = start.path.value;
+    const handles = start.path.value.handles;
+    if (handles)
+      add(
+        `**Kinds this space handles:** ${handles
+          .map(
+            (h) =>
+              `${h.kind}${h.lifecycle === "declared" ? "" : h.lifecycle === "none" ? " (no lifecycle)" : " (lifecycle not readable)"}`
+          )
+          .join(
+            ", "
+          )}. No primary is declared; the path below is the first with a lifecycle.`,
+        0
+      );
     add(`**Path of a ${quoted(mainNoun || main)}:**`, 0);
     const shown = steps.slice(0, stepsMax);
     for (const s of shown) {

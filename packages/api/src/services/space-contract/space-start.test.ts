@@ -246,16 +246,76 @@ describe("start block: honest about what the space does not declare", () => {
     });
   });
 
-  it("kinds declared but no primary: the path says no primary kind is declared, not that the space is broken", async () => {
+  it("one kind and no primary: the path is that kind's, and the block says the space handles one kind", async () => {
     const start = buildSpaceStart(
       await contractOf({
         space: async () => ({ ...SPACE, primaryOutput: null }),
       })
     );
-    expect(start.path).toMatchObject({
-      status: "missing",
-      reason: expect.stringContaining("No primary kind is declared"),
+    if (start.path.status !== "derived") throw new Error("path");
+    expect(start.path.value.main).toBe("post");
+    expect(start.path.value.handles).toEqual([
+      { kind: "post", noun: expect.any(String), lifecycle: "declared" },
+    ]);
+    expect(start.first).toMatch(/handles one kind \(post\)/);
+  });
+
+  describe("several kinds and no primary (founder decision b18c2e7e)", () => {
+    const several = (flow: ContractSources["flow"]) =>
+      contractOf({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: null,
+          produces: ["campaign", "story", "post"],
+          helpers: ["story"],
+        }),
+        flow,
+      });
+    it("the path is the FIRST kind that carries a lifecycle, the handled kinds are listed (a kind with no lifecycle says so), the helper is excluded", async () => {
+      const start = buildSpaceStart(
+        await several(async (slug) => (slug === "campaign" ? null : FLOW))
+      );
+      if (start.path.status !== "derived") throw new Error("path");
+      expect(start.path.value.main).toBe("post");
+      expect(
+        start.path.value.handles?.map((h) => [h.kind, h.lifecycle])
+      ).toEqual([
+        ["campaign", "none"],
+        ["post", "declared"],
+      ]);
+      expect(start.first).toMatch(/handles several kinds \(campaign, post\)/);
+      expect(start.waitsOnPerson.status).toBe("derived");
+      const body = renderHowWeWorkHere(start).body;
+      expect(body).toContain("campaign (no lifecycle)");
+      expect(body).not.toContain("story");
     });
+    it("the first kind with a lifecycle leads when it comes first in produces order", async () => {
+      const start = buildSpaceStart(await several(async () => FLOW));
+      if (start.path.status !== "derived") throw new Error("path");
+      expect(start.path.value.main).toBe("campaign");
+    });
+    it("none declares a lifecycle: missing, naming what the space handles", async () => {
+      const start = buildSpaceStart(await several(async () => null));
+      expect(start.path).toMatchObject({
+        status: "missing",
+        reason: expect.stringContaining("campaign, post"),
+      });
+      expect(start.path).toMatchObject({
+        reason: expect.stringContaining("none of them declares a lifecycle"),
+      });
+    });
+  });
+
+  it("with a primary the path is unchanged: no `handles` key, the same four fields", async () => {
+    const start = buildSpaceStart(await contractOf());
+    if (start.path.status !== "derived") throw new Error("path");
+    expect(Object.keys(start.path.value).sort()).toEqual([
+      "main",
+      "mainNoun",
+      "steps",
+      "stepsTotal",
+    ]);
+    expect(start.first).not.toMatch(/handles/);
   });
 
   it("a FAILED flow read is unavailable, never missing", async () => {

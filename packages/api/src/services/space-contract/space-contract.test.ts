@@ -302,17 +302,21 @@ describe("space contract: a space with no lifecycle", () => {
     expect(c.automations.reason).toContain("a library declares none");
   });
 
-  it("no `primary` is said as a fact about the primary, not as a broken space", async () => {
+  it("no primary and only helpers: governance still says no primary is declared (nothing handled to read)", async () => {
     const c = await assembleSpaceContract(
       WS,
       sources({
-        space: async () => ({ ...SPACE, primaryOutput: null, helpers: [] }),
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: null,
+          produces: ["campaign"],
+          helpers: ["campaign"],
+        }),
       })
     );
     if (c.governance.status !== "missing") throw new Error("governance");
     expect(c.governance.reason).toContain("No primary kind is declared");
     expect(c.governance.reason).toContain("read per kind");
-    expect(c.governance.reason).not.toContain("no main object");
   });
 
   // Passes on the old code too: it pins the shape the health checks rely on
@@ -337,16 +341,55 @@ describe("space contract: a space with no lifecycle", () => {
     ]);
   });
 
-  it("a library (declares outputs, none main) has no governance to show", async () => {
+  it("outputs but no primary: governance is read PER KIND, in `produces` order, helpers excluded (each item names its kind)", async () => {
     const c = await assembleSpaceContract(
       WS,
       sources({
-        space: async () => ({ ...SPACE, primaryOutput: null, helpers: [] }),
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: null,
+          produces: ["post", "story", "campaign"],
+          helpers: ["story"],
+        }),
+        flow: async (slug) => flowOf(slug, true),
       })
     );
-    expect(c.governance.status).toBe("missing");
+    if (c.governance.status !== "derived") throw new Error("governance");
+    expect(c.governance.value.map((g) => [g.kind, g.status])).toEqual([
+      ["post", "approved"],
+      ["campaign", "approved"],
+    ]);
     if (c.objects.status !== "derived") throw new Error("objects");
-    expect(c.objects.value.every((o) => o.role === "output")).toBe(true);
+    expect(c.objects.value.map((o) => [o.profileSlug, o.role])).toEqual([
+      ["post", "output"],
+      ["campaign", "output"],
+      ["story", "helper"],
+    ]);
+  });
+
+  it("with a primary, governance is the primary's alone and carries no `kind` (unchanged)", async () => {
+    const c = await assembleSpaceContract(WS, sources());
+    if (c.governance.status !== "derived") throw new Error("governance");
+    expect(c.governance.value.length).toBeGreaterThan(0);
+    for (const g of c.governance.value) expect(g).not.toHaveProperty("kind");
+  });
+
+  it("no primary and no kind with a lifecycle: governance says what the space handles and which have no lifecycle, never hidden", async () => {
+    const c = await assembleSpaceContract(
+      WS,
+      sources({
+        space: async () => ({
+          ...SPACE,
+          primaryOutput: null,
+          produces: ["post", "campaign"],
+          helpers: [],
+        }),
+        flow: async () => null,
+      })
+    );
+    if (c.governance.status !== "missing") throw new Error("governance");
+    expect(c.governance.reason).toContain("post, campaign");
+    expect(c.governance.reason).toContain("no lifecycle: post, campaign");
   });
 });
 
@@ -672,9 +715,14 @@ describe("space contract: the start scope reads only what the start block render
     );
   });
 
-  it("a space with outputs but no main kind reads no flow and says 'no main', not 'no output kind'", async () => {
+  it("a space with outputs but no primary reads the flows of the kinds it handles (helpers excluded) in the start scope, and the start block is the same from either scope", async () => {
     const flowReads: string[] = [];
-    const noMain = { ...SPACE, primaryOutput: null };
+    const noMain = {
+      ...SPACE,
+      primaryOutput: null,
+      produces: ["post", "story", "campaign"],
+      helpers: ["story"],
+    };
     const read = (scope?: "start") =>
       assembleSpaceContract(
         WS,
@@ -690,7 +738,7 @@ describe("space contract: the start scope reads only what the start block render
     const full = await read();
     flowReads.length = 0;
     const light = await read("start");
-    expect(flowReads).toEqual([]);
+    expect(flowReads.sort()).toEqual(["campaign", "post"]);
     expect(buildSpaceStart(light, NOW.getTime())).toEqual(
       buildSpaceStart(full, NOW.getTime())
     );
