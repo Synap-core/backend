@@ -60349,6 +60349,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				rejected: number;
 				rejectedIds: string[];
+				results: {
+					error?: string;
+					errorCode?: import("@trpc/server").TRPCError["code"];
+					outcome: "failed" | "rejected" | "skipped";
+					proposalId: string;
+					success: boolean;
+				}[];
 				success: boolean;
 			};
 		}>;
