@@ -64,6 +64,7 @@ import {
 } from "./computer-modals";
 import { ComputerWrites, useAgentsOnComputer } from "./computer-writes-section";
 import { ComputerAccessSection } from "./computer-access-section";
+import { InstalledHere } from "../../../_lib/tool-install/installed-here";
 import { agentModeOnComputer } from "./computer-writes";
 import { computersT, en, fr } from "./copy";
 import {
@@ -500,6 +501,12 @@ export function ComputerObject({
                       </Button>
                     </div>
                   </SectionCard>
+                )}
+                {!revoked && (
+                  <InstalledHere
+                    computer={c}
+                    isOwn={ownerWords(c, viewerId) === "you"}
+                  />
                 )}
                 {!revoked && (
                   <SectionCard title="Wakes agents">

@@ -52,6 +52,7 @@ import { profileRelationsRouter } from "./routers/profile-relations.js";
 import { intelligenceRouter } from "./routers/intelligence.js";
 import { agentUsersRouter } from "./routers/agent-users.js";
 import { machinesRouter } from "./routers/machines.js";
+import { installationsRouter } from "./routers/installations.js";
 import { devicesRouter } from "./routers/devices.js";
 import { fleetRouter } from "./routers/fleet.js";
 import { personalitiesRouter } from "./routers/personalities.js";
@@ -194,6 +195,9 @@ export const coreRouter = router({
   agentUsers: agentUsersRouter,
   // Computers (MACHINE-IDENTITY-PLAN W5): Connected › Computers.
   machines: machinesRouter,
+  // What is installed on the person's computers, and the one install flow
+  // of a tool onto one of them (decision 8023c577): pod admin's door.
+  installations: installationsRouter,
   // Signed-in devices of the Synap apps.
   devices: devicesRouter,
   // The devices registry: the Devices page. `fleet`, because `devices`

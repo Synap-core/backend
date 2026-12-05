@@ -116,6 +116,17 @@ const InstallationSchema = z
       .describe(
         "The approved snapshot's post-install block no longer passes the computer contract: why. Null when it is fine"
       ),
+    toolState: z
+      .object({
+        state: z.enum(["running", "paused", "stopped"]),
+        reason: z.string().nullable(),
+        since: z.string().nullable(),
+        reportedAt: z.string(),
+      })
+      .nullable()
+      .describe(
+        "What the tool last said about itself (running, paused by the person, or stopped with its reason); null when it said nothing or what it said is older than its check window"
+      ),
     updatedAt: z.string(),
   })
   .openapi("Installation");
