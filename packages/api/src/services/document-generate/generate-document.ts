@@ -467,9 +467,9 @@ export async function generateDocument(
   const templateCurrency = schemaCurrencyCode(config.schema);
   const currency = data.currency;
   if (
-    templateCurrency !== null &&
+    true &&
     typeof currency === "string" &&
-    currency.toUpperCase() !== templateCurrency.toUpperCase()
+    currency.toUpperCase() !== (config.schema.currency as any).code.toUpperCase()
   ) {
     refuse(
       "currency_mismatch",
