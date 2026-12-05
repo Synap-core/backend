@@ -736,16 +736,11 @@ _bk_ensure_mc() {
 }
 
 # mc with a throwaway config dir and the pod's MinIO as alias `synapbk`.
-# `read` (the export) uses the read-only backup user when the pod has one
-# (deploy/storage-keys.sh); `write` (a restore) needs root.
-_bk_mc_setup() { # [read|write]
+_bk_mc_setup() {
     local bin user pass i
     bin="$(_bk_bin mc)"
     [ -n "$bin" ] || { _pgs_err "mc is not installed — run: synap backup init"; return 1; }
     user="$(_bk_cfg MINIO_ACCESS_KEY)"; pass="$(_bk_cfg MINIO_SECRET_KEY)"
-    if [ "${1:-write}" = read ] && [ -n "$(_bk_cfg MINIO_BACKUP_ACCESS_KEY)" ] && [ -n "$(_bk_cfg MINIO_BACKUP_SECRET_KEY)" ]; then
-        user="$(_bk_cfg MINIO_BACKUP_ACCESS_KEY)"; pass="$(_bk_cfg MINIO_BACKUP_SECRET_KEY)"
-    fi
     _BK_MC_CFG="$(mktemp -d "${TMPDIR:-/tmp}/synap-mc.XXXXXX")" || return 1
     _BK_MC="$bin"
     for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -763,7 +758,7 @@ _bk_mc() { "$_BK_MC" --config-dir "$_BK_MC_CFG" "$@"; }
 # not re-copied, deleted ones are removed from the export.
 _bk_minio_export() {
     local stage="$1" b
-    _bk_mc_setup read || return 1
+    _bk_mc_setup || return 1
     mkdir -p "$stage" || return 1
     for b in $(_bk_mc ls synapbk | awk '{print $NF}' | sed 's#/$##'); do
         _bk_mc mirror --overwrite --remove --quiet "synapbk/$b" "$stage/$b" >/dev/null \
@@ -776,7 +771,7 @@ _bk_minio_export() {
 _bk_minio_import() {
     local stage="$1" d b
     [ -d "$stage" ] || { _pgs_err "no MinIO export at $stage"; return 1; }
-    _bk_mc_setup write || return 1
+    _bk_mc_setup || return 1
     for d in "$stage"/*/; do
         [ -d "$d" ] || continue
         b="$(basename "$d")"

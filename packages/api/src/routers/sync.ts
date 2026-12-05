@@ -14,7 +14,6 @@
  */
 
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import {
@@ -42,8 +41,6 @@ import {
   storedVersionValues,
   uploadDocumentVersionSnapshot,
   openSyncPeerToken,
-  planReceivedFile,
-  peerMayWriteWorkspace,
 } from "@synap/database";
 import {
   intelligenceServices,
@@ -200,16 +197,14 @@ const app = new Hono();
 
 // ── Global body size limit (20 MB) ─────────────────────────────────────────
 // Prevents DoS via oversized payloads on all sync endpoints.
-// Hono's bodyLimit counts the bytes actually read, so a chunked body with no
-// Content-Length is bounded too (the old check read only the header).
 const MAX_BODY_SIZE = 20 * 1024 * 1024;
-app.use(
-  "*",
-  bodyLimit({
-    maxSize: MAX_BODY_SIZE,
-    onError: (c) => c.json({ error: "Payload too large" }, 413),
-  })
-);
+app.use("*", async (c, next): Promise<void | Response> => {
+  const contentLength = c.req.header("content-length");
+  if (contentLength && parseInt(contentLength, 10) > MAX_BODY_SIZE) {
+    return c.json({ error: "Payload too large" }, 413);
+  }
+  await next();
+});
 
 // ── Max batch sizes ─────────────────────────────────────────────────────────
 const MAX_EVENT_BATCH = 1000;
@@ -1454,7 +1449,7 @@ app.post("/receive-supplementary", async (c) => {
 // ─── File Sync Endpoints ───────────────────────────────────────────────────
 
 const filePayloadSchema = z.object({
-  documentId: z.string().uuid(),
+  documentId: z.string(),
   storageKey: z.string(),
   mimeType: z.string().default("application/octet-stream"),
   size: z.number().optional(),
@@ -1466,8 +1461,8 @@ const filePayloadSchema = z.object({
 });
 
 const fileVersionPayloadSchema = z.object({
-  versionId: z.string().uuid(),
-  documentId: z.string().uuid(),
+  versionId: z.string(),
+  documentId: z.string(),
   version: z.number().optional(),
   content: z.string().nullable().optional(),
   contentBase64: z.string().optional(),
@@ -1508,43 +1503,19 @@ app.post("/receive-file", async (c) => {
     return c.json({ error: "Invalid payload" }, 400);
   }
 
-  // What this peer may write (sync-replica-scope.ts, finding 1da8d312): the
-  // object key is derived under the peer's own namespace, never taken as sent,
-  // and both the space the body claims and the space of the document it would
-  // overwrite must be in the peer's scope. Decided BEFORE anything is stored.
-  let plan: ReturnType<typeof planReceivedFile>;
-  try {
-    const existing = await db.query.documents.findFirst({
-      columns: { id: true, workspaceId: true },
-      where: eq(documents.id, body.documentId),
-    });
-    plan = planReceivedFile({
-      peer: authResult,
-      remoteKey: body.storageKey,
-      claimedWorkspaceId: body.workspaceId ?? null,
-      existing: existing ?? null,
-    });
-  } catch (err) {
-    logger.error(
-      { err, documentId: body.documentId },
-      "Could not check a received file against the peer's scope"
-    );
-    return c.json({ received: false, error: "Storage failed" }, 500);
+  // Validate storageKey before passing to storage layer
+  if (
+    !/^[a-zA-Z0-9_\-/.]+$/.test(body.storageKey) ||
+    body.storageKey.includes("..")
+  ) {
+    return c.json({ error: "Invalid storageKey" }, 400);
   }
-  if (!plan.ok) {
-    logger.warn(
-      { peerId: authResult.peerId, documentId: body.documentId },
-      `Refused a received file: ${plan.error}`
-    );
-    return c.json({ error: plan.error }, plan.status);
-  }
-  const storageKey = plan.storageKey;
 
   try {
     // Store content in local S3/MinIO
     const buffer = Buffer.from(body.contentBase64, "base64");
     const { storage } = await import("@synap/storage");
-    await storage.upload(storageKey, buffer, {
+    await storage.upload(body.storageKey, buffer, {
       contentType: body.mimeType,
     });
 
@@ -1555,7 +1526,7 @@ app.post("/receive-file", async (c) => {
       workspaceId: body.workspaceId ?? null,
       title: body.title ?? "Synced Document",
       type: body.type ?? "document",
-      storageKey,
+      storageKey: body.storageKey,
       mimeType: body.mimeType,
       size: body.size ?? buffer.length,
       currentVersion: body.currentVersion ?? 1,
@@ -1567,18 +1538,12 @@ app.post("/receive-file", async (c) => {
       currentVersion: docValues.currentVersion,
       updatedAt: new Date(),
     };
-    // The scope holds in the statement too: a row that appeared in another
-    // space between the check above and this write is left untouched.
-    const scope = authResult.workspaceIds;
     await db
       .insert(documents)
       .values(docValues)
       .onConflictDoUpdate({
         target: [documents.id],
         set: docUpdateSet,
-        ...(scope && scope.length > 0
-          ? { setWhere: inArray(documents.workspaceId, scope) }
-          : {}),
       });
 
     logger.debug({ documentId: body.documentId }, "File received and stored");
@@ -1616,37 +1581,16 @@ app.post("/receive-file-version", async (c) => {
       columns: { workingState: false },
       where: eq(documents.id, body.documentId),
     });
-    // A version belongs to a document this peer may write (its space in the
-    // peer's scope), and an existing version is never re-uploaded: its object
-    // key is derived from the version id, so a re-sent id would overwrite the
-    // stored snapshot of whatever document owns it (finding 1da8d312).
-    if (
-      !existingDoc ||
-      !peerMayWriteWorkspace(authResult.workspaceIds, existingDoc.workspaceId)
-    ) {
-      logger.warn(
-        { peerId: authResult.peerId, documentId: body.documentId },
-        "Refused a received file version: no document this peer may write"
-      );
-      return c.json({ error: "This peer may not write to that document" }, 403);
-    }
-    const existingVersion = await db.query.documentVersions.findFirst({
-      columns: { id: true },
-      where: eq(documentVersions.id, body.versionId),
-    });
-    if (existingVersion) {
-      return c.json({ received: true, backpressure: false });
-    }
     const contentBuffer = body.contentBase64
       ? Buffer.from(body.contentBase64, "base64")
       : Buffer.from(body.content ?? "", "utf-8");
     const snapshot = await uploadDocumentVersionSnapshot({
-      userId: existingDoc.userId,
+      userId: existingDoc?.userId ?? "sync",
       documentId: body.documentId,
       versionId: body.versionId,
-      documentType: existingDoc.type,
+      documentType: existingDoc?.type,
       mimeType:
-        body.mimeType ?? existingDoc.mimeType ?? "application/octet-stream",
+        body.mimeType ?? existingDoc?.mimeType ?? "application/octet-stream",
       content: contentBuffer,
     });
     const versionValues: typeof documentVersions.$inferInsert = {

@@ -38,11 +38,8 @@ x-backend-env: &backend-env
   KRATOS_WEBHOOK_SECRET: ${KRATOS_WEBHOOK_SECRET}
   STORAGE_PROVIDER: minio
   MINIO_ENDPOINT: http://minio:9000
-  # The bucket-scoped APP user, never root (deploy/storage-keys.sh, finding
-  # e9bd271a): it is the key id every signed file URL carries. `synap install`
-  # / `synap update` mint it; until then the root key keeps the pod working.
-  MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
-  MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
+  MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+  MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
   MINIO_BUCKET: synap-storage
   MINIO_USE_SSL: false
   # Presigned upload/download URLs are signed for THIS origin (SigV4 signs host
@@ -457,9 +454,8 @@ services:
       KRATOS_PUBLIC_URL: http://kratos:4433
       STORAGE_PROVIDER: minio
       MINIO_ENDPOINT: http://minio:9000
-      # The scoped app user, like the backend (deploy/storage-keys.sh).
-      MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
-      MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
       MINIO_BUCKET: synap-storage
       MINIO_USE_SSL: false
     depends_on:
@@ -560,11 +556,10 @@ services:
       # a default MinIO credential. Migrations never touch storage, but the eager
       # validation does, so the migrate runner needs the SAME MinIO creds as the
       # backend service or `node migrate.js` throws at loadConfig before running.
-      # The scoped app user, never root (deploy/storage-keys.sh).
       STORAGE_PROVIDER: minio
       MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
-      MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
     # Run migrations then seed hub protocol API keys in one shot
     # (Merged from former backend-init service to avoid orphaned container issues)
     #
@@ -820,9 +815,6 @@ services:
     restart: always
     command: server /data --console-address ":9001"
     environment:
-      # ROOT: only this container, `synap storage-keys` (which reads it here,
-      # inside the container) and the operator's restore/reset hold it. The
-      # services use scoped IAM users (deploy/storage-keys.sh).
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
     volumes:
