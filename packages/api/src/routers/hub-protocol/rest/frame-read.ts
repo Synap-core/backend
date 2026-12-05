@@ -2,6 +2,7 @@
  * Hub Protocol REST — THE frame read door.
  *
  * POST /frame/read  { surface: {kind:"cell", typeKey} | {kind:"document", id}
+ *                              | {kind:"board", documentId}
  *                              | {kind:"draft", draftId},
  *                     op, params?, workspaceId? }
  *
@@ -17,7 +18,7 @@
  *       the draft is another person's (`FRAME_DRAFT_NOT_YOURS`), the caller
  *       cannot read the space it names, or the page is in another space than
  *       the one the caller's key is bound to (`FRAME_SPACE_FORBIDDEN`)
- *   404 the cell type or html page is not found for this caller
+ *   404 the cell type, html page or board is not found for this caller
  *   5xx a failed read, never an empty answer
  *
  * A POST that READS (`GRANT_REST_POST_READS`, `access/grant-door-fence.ts`):
@@ -47,6 +48,9 @@ const FrameReadBodySchema = z.object({
   surface: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("cell"), typeKey: z.string().min(1).max(200) }),
     z.object({ kind: z.literal("document"), id: z.string().uuid() }),
+    // A whiteboard drawn outside a renderer frame (an SDK app's board), by
+    // its board document: reads in the board's own space.
+    z.object({ kind: z.literal("board"), documentId: z.string().uuid() }),
     // A person's own unsaved draft (a preview): reads with their access.
     z.object({ kind: z.literal("draft"), draftId: z.string().uuid() }),
   ]),
@@ -69,7 +73,7 @@ export function registerFrameReadRoutes(app: HubHono): void {
     tags: ["Surfaces"],
     summary: "A framed surface's read, checked against what it declares",
     description:
-      'The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:"cell", typeKey}`, `{kind:"document", id}` for an html page, or `{kind:"draft", draftId}` for the caller\'s own unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). ' +
+      'The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:"cell", typeKey}`, `{kind:"document", id}` for an html page, `{kind:"board", documentId}` for a whiteboard drawn outside a frame (an SDK app\'s board, by its board document: the caller must be able to read its view), or `{kind:"draft", draftId}` for the caller\'s own unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a page and a board read in their own space). ' +
       "A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). " +
       "The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). " +
       `Surface kinds: ${FRAME_SURFACE_KINDS.join(", ")}.`,

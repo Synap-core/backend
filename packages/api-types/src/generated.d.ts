@@ -64218,6 +64218,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					id: string;
 					kind: "document";
 				} | {
+					documentId: string;
+					kind: "board";
+				} | {
 					draftId: string;
 					kind: "draft";
 				};
