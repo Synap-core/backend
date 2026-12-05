@@ -226,6 +226,19 @@ Best for: brainstorming, sketches, visual thinking. Make a whiteboard when the i
 
 ---
 
+## `map`
+
+Geographic map of entity locations, with optional route lines between them (`mapView` in `packages/types/src/renderables/views.ts`; its config shape is `map: { locationField?: string; showRoutes?: boolean }` in `renderables/types.ts`).
+
+```ts
+config: {
+  locationField?: string,   // the property that holds each entity's location
+  showRoutes?: boolean      // draw a route between the locations
+}
+```
+
+Best for: places, venues, sites, trips: data where where it is matters.
+
 ## Picking a view type
 
 Work from the data, not from the request:
