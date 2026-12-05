@@ -71,6 +71,13 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     action: "file_entities",
     forcePropose: true,
   },
+  // The confused-deputy guard: a person's automation an AI's change set off.
+  AGENT_SET_OFF_AUTOMATION: {
+    subjectType: "entity",
+    action: "update",
+    forcePropose: true,
+    setOffAutomation: true,
+  },
   CRITERIA_CHANGE: {
     subjectType: "focus_session",
     action: "update",

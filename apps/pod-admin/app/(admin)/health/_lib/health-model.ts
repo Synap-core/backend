@@ -313,7 +313,10 @@ const RANK: Record<"warning" | "critical", number> = {
  */
 export function stateSentence(
   t: T,
-  view: Pick<PodHealthView, "alerts" | "hostState" | "hostSampledAt">,
+  view: Pick<
+    PodHealthView,
+    "alerts" | "hostState" | "hostSampledAt" | "readings"
+  >,
   locale: Locale,
   now: number = Date.now()
 ): { sentence: string; more: string | null } {
@@ -337,13 +340,18 @@ function alertSentence(
   t: T,
   a: OpenAlert,
   time: string,
-  view: Pick<PodHealthView, "hostState" | "hostSampledAt">,
+  view: Pick<PodHealthView, "hostState" | "hostSampledAt" | "readings">,
   locale: Locale,
   now: number
 ): string {
   const crit = a.level === "critical";
   if (a.metric.startsWith("disk:")) {
     const disk = diskName(t, a.metric.slice(5));
+    // When the pod can forecast it, WHEN it fills says more than since when.
+    const days = num(
+      view.readings.find((r) => r.key === a.metric)?.detail.daysLeft
+    );
+    if (days !== null) return t("state.disk.daysLeft", { disk, days });
     return crit
       ? t("state.disk.critical", { disk, time })
       : t("state.disk.warning", { disk, time });
@@ -365,6 +373,9 @@ function alertSentence(
       return crit
         ? t("state.postgresConnections.critical", { time })
         : t("state.postgresConnections.warning", { time });
+    case "search":
+      // Search raises critical only (a yes/no reading: down or not).
+      return t("state.search.critical", { time });
     case "readings":
       return view.hostState === "unreadable"
         ? t("state.readings.unreadable")
@@ -415,6 +426,7 @@ function readingName(t: T, r: Reading): string {
     case "databaseSize":
     case "eventLoop":
     case "backup":
+    case "search":
       return t(`reading.${r.kind}`);
     default:
       return humanizeToken(r.kind);
@@ -472,9 +484,11 @@ function readingDetail(
     case "disk": {
       const free = bytes(d.availBytes, locale);
       const total = bytes(d.totalBytes, locale);
-      return r.value !== null && free && total
-        ? t("detail.disk", { free, total })
-        : null;
+      const days = num(d.daysLeft);
+      if (r.value === null || !free || !total) return null;
+      return days !== null
+        ? t("detail.disk.daysLeft", { free, total, days })
+        : t("detail.disk", { free, total });
     }
     case "postgresConnections": {
       const used = num(d.used);
@@ -500,6 +514,11 @@ function readingDetail(
     }
     case "eventLoop":
       return r.value !== null ? t("detail.eventLoop") : null;
+    case "search": {
+      const status = str(d.status);
+      if (status === "ready") return t("detail.search.ready");
+      return status === "not_ready" ? t("detail.search.notReady") : null;
+    }
     case "backup": {
       const status = str(d.status);
       if (status === "never" || !status) return t("detail.backup.never");

@@ -4967,6 +4967,147 @@ const librarySearchHandler: BuiltinVerbHandler = async (params, ctx) => {
   return reply;
 };
 
+// ── Add to a library ("library.add", "library.add_status") ─────────────────────
+//
+// The write door of a library (`services/libraries/add.ts`). A WRITE: not in
+// READ_ONLY_BUILTIN_VERBS, so the capability gate decided this run before it
+// got here (a person's own key runs, an agent's call was the proposal the
+// person approved). The handler queues a computer library's WRITE recipe
+// itself (`queueRecipeRun`), never through `computer.run_recipe`'s gate,
+// which would gate the same add twice. An add that did not happen THROWS its
+// refusal with its retry class (as `computer.run_recipe` does), so an
+// approval is never spent on a silent "not added"; only "still running" (its
+// `hostJobId`), "already there" and "waits for review" are answers.
+// `library.add_status` reads an add still running: reads only (the count is
+// taken when the job closes), the caller's own job.
+
+const libraryAddParams = z
+  .object({
+    library: z.string().uuid(),
+    /** Computer storage: the file, relative to `_incoming/` under its location. */
+    path: z.string().min(1).max(1000).optional(),
+    /** Computer storage: what the engine records with the file. */
+    meta: z.record(z.string(), z.unknown()).optional(),
+    /** Pod storage: the entity that becomes an item of the library. */
+    itemId: z.string().uuid().optional(),
+  })
+  .strict();
+
+/** Each library add refusal's retry class; the plan's own codes read `RECIPE_REFUSAL_CLASS`. */
+const LIBRARY_ADD_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
+  INVALID: "validation",
+  NO_LIBRARY: "target_missing",
+  NO_ITEM: "target_missing",
+  NO_ADD: "target_missing",
+  NOT_EDITABLE: "permission",
+  PROVIDER_LIBRARY: "validation",
+  NO_ENGINE: "target_missing",
+  BAD_LOCATION: "validation",
+  NOT_A_WRITE: "validation",
+  NO_JSON_ANSWER: "target_missing",
+  RECIPE_FAILED: "provider",
+  ENGINE_REFUSED: "provider",
+  NO_ANSWER: "provider",
+  LINK_REFUSED: "permission",
+};
+
+/** A library door's refusal: a definite not-done, its sentence and retry class. */
+function libraryRefusal(result: { code: string; error: string }): never {
+  throw new VerbRefusal(
+    result.error,
+    RECIPE_REFUSAL_CLASS[result.code] ??
+      LIBRARY_ADD_REFUSAL_CLASS[result.code] ??
+      "validation",
+    result.code
+  );
+}
+
+/** The add a `library.add` call asks for, read the same way when it is filed and when it runs. */
+function libraryAddInput(
+  input: z.infer<typeof libraryAddParams>,
+  ctx: BuiltinVerbContext
+) {
+  return {
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    sessionId: ctx.automationRun?.sessionId ?? ctx.sessionId ?? null,
+    workspaceId: ctx.workspaceId,
+    proposalId: ctx.proposalId ?? null,
+    skillId: ctx.verbId ?? null,
+    ...input,
+  };
+}
+
+const libraryAddHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = libraryAddParams.parse(params);
+  const { addToLibrary } = await import("../libraries/add.js");
+  const result = await addToLibrary(libraryAddInput(input, ctx));
+  if (!result.ok) libraryRefusal(result);
+  const { ok: _ok, ...reply } = result;
+  return reply;
+};
+
+/**
+ * The refusals an agent's `library.add` gets when it is FILED: CONFIGURATION
+ * facts no approval changes and the agent can act on (a call of the wrong
+ * shape, no such library or item, a provider library, no engine or location,
+ * an add recipe that is not a write or sends no answer, not installed or not
+ * on that computer, values that do not fill it). Each maps to a configuration
+ * class (`LIBRARY_ADD_REFUSAL_CLASS`, `RECIPE_REFUSAL_CLASS`), so the filing
+ * refusal carries no enable-link (`capability-refusal-carries-enable-link`).
+ * Every other refusal files as before, and the run decides it: a library the
+ * person may not edit (`NOT_EDITABLE`, a permission), a computer not ready.
+ */
+const LIBRARY_ADD_REFUSED_AT_FILING: ReadonlySet<string> = new Set([
+  "INVALID",
+  "NO_LIBRARY",
+  "NO_ITEM",
+  "PROVIDER_LIBRARY",
+  "NO_ENGINE",
+  "BAD_LOCATION",
+  "NOT_A_WRITE",
+  "NO_JSON_ANSWER",
+  "NOT_INSTALLED",
+  "UNKNOWN_RECIPE",
+  "BAD_PARAMS",
+]);
+
+/**
+ * The filing check of `library.add` (the one filing check's `capability.run`
+ * entry, `can-apply.ts`): the SAME checks its run makes (`libraryAddRefusal`
+ * → `prepareAdd`), read-only, refusing only with the configuration codes of
+ * `LIBRARY_ADD_REFUSED_AT_FILING`. `null` = file it. A read that fails
+ * THROWS: the filing door files as before.
+ */
+export async function libraryAddRefusalAtFiling(
+  params: Record<string, unknown>,
+  ctx: BuiltinVerbContext
+): Promise<{ reasonCode: string; message: string } | null> {
+  // A call the handler's schema refuses is the parameter check's to answer.
+  const parsed = libraryAddParams.safeParse(params);
+  if (!parsed.success) return null;
+  const { libraryAddRefusal } = await import("../libraries/add.js");
+  const refusal = await libraryAddRefusal(libraryAddInput(parsed.data, ctx));
+  if (!refusal || !LIBRARY_ADD_REFUSED_AT_FILING.has(refusal.code)) return null;
+  return { reasonCode: refusal.code, message: refusal.error };
+}
+
+const libraryAddStatusParams = z
+  .object({
+    library: z.string().uuid(),
+    hostJobId: z.string().uuid(),
+  })
+  .strict();
+
+const libraryAddStatusHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = libraryAddStatusParams.parse(params);
+  const { readLibraryAdd } = await import("../libraries/add.js");
+  const result = await readLibraryAdd({ userId: ctx.userId, ...input });
+  if (!result.ok) libraryRefusal(result);
+  const { ok: _ok, ...reply } = result;
+  return reply;
+};
+
 /**
  * snippet.render: render a stored snippet (text with variables) once and
  * return `{ text, misses }`. READ-ONLY: it mutates nothing, so it is in
@@ -5504,6 +5645,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   // Search the web through a named installed provider (its own gate + meter).
   "web.search": webSearchHandler,
   "library.search": librarySearchHandler,
+  "library.add": libraryAddHandler,
+  "library.add_status": libraryAddStatusHandler,
   // Render a stored snippet (text with variables) once: { text, misses }.
   "snippet.render": snippetRenderHandler,
   // PDF tools (W1): pod PDFs in, a new governed pod file out (+ derived_from).
@@ -5601,6 +5744,8 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "http.allow_host": httpAllowHostParams,
   "web.search": webSearchParams,
   "library.search": librarySearchParams,
+  "library.add": libraryAddParams,
+  "library.add_status": libraryAddStatusParams,
   "snippet.render": snippetRenderParams,
   "pdf.ocr": pdfOcrParams,
   "pdf.compress": pdfCompressParams,
@@ -5721,6 +5866,11 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // own gate with suppressProposal (a recipe that is not a trusted read is
   // refused, never filed). Mutates nothing in the pod.
   "library.search",
+  // library.add_status — reads the caller's own add job (still running when
+  // library.add answered) and the library through the caller's floor. The
+  // count was taken when the job closed: it writes nothing. library.add
+  // itself is a write and stays gated.
+  "library.add_status",
   // http.get_json — a GET to a host on the pod's allow-list, parsed JSON
   // back. Mutates nothing in the pod. Adding a host (http.allow_host) is a
   // write and stays gated.

@@ -21,8 +21,12 @@ import {
   automationRunsAnswer,
   automationsListAnswer,
   capabilitiesListAnswer,
+  CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
+  cellBridgeListKeys,
   cellBridgeReadRefusal,
+  type CellBridgeBatchAnswer,
+  type CellBridgeBatchItem,
   connectionsListAnswer,
   type CellBridgeProjectAnswer,
   type CellBridgeProjectSpaceAnswer,
@@ -66,6 +70,78 @@ function badRequest(message: string): TRPCError {
 function required(op: string, name: string, v: string | undefined): string {
   if (!v) throw badRequest(`"${op}" needs ${name}.`);
   return v;
+}
+
+/**
+ * The keys of a batch read (frame contract 8): the list param `list`
+ * (`profileSlugs`, `playbookIds`), or null when the frame asked for one key
+ * with `single`. Both at once, or a list that holds no key or more than
+ * `CELL_BRIDGE_BATCH_MAX`, is the frame's error.
+ */
+function batchKeys(
+  op: string,
+  p: Params,
+  list: string,
+  single: string
+): string[] | null {
+  const raw = str(p[list]);
+  if (raw === undefined) return null;
+  if (str(p[single]) !== undefined) {
+    throw badRequest(`"${op}" takes ${single} or ${list}, not both.`);
+  }
+  const keys = cellBridgeListKeys(raw);
+  if (!keys) {
+    throw badRequest(
+      `"${op}" ${list} holds 1 to ${CELL_BRIDGE_BATCH_MAX} keys.`
+    );
+  }
+  return keys;
+}
+
+/** How many keys of one batch read run at once (in one space). */
+export const FRAME_BATCH_CONCURRENCY = 4;
+
+/**
+ * Run one read per key, at most `FRAME_BATCH_CONCURRENCY` at once, and answer
+ * a `CellBridgeBatchAnswer` in the order asked: each key its own outcome.
+ * A key whose object is not there (or not the caller's to read) is
+ * `not_found`; a key whose read failed is `unavailable` with its code and
+ * reason, and the other keys still answer. Never thrown, never folded into
+ * an empty answer. `run` reads one key; a parameter, so it is tested alone.
+ */
+export async function runFrameBatch(
+  keys: readonly string[],
+  run: (key: string) => Promise<unknown>
+): Promise<CellBridgeBatchAnswer> {
+  const items: CellBridgeBatchItem[] = new Array(keys.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < keys.length) {
+      const i = next++;
+      const key = keys[i]!;
+      try {
+        items[i] = { key, status: "ok", answer: await run(key) };
+      } catch (err) {
+        items[i] =
+          err instanceof TRPCError && err.code === "NOT_FOUND"
+            ? { key, status: "not_found" }
+            : {
+                key,
+                status: "unavailable",
+                code:
+                  err instanceof TRPCError ? err.code : "INTERNAL_SERVER_ERROR",
+                error: spaceErrorText(err),
+              };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(FRAME_BATCH_CONCURRENCY, keys.length) },
+      worker
+    )
+  );
+  return { items };
 }
 
 /**
@@ -150,17 +226,23 @@ export async function runFrameReadOp(
     }
     case "flow.of": {
       const { flowRouter } = await import("../../routers/flow.js");
+      const caller = flowRouter.createCaller(ctx);
       const days = int(p.windowDays, 1, 366);
-      return flowRouter.createCaller(ctx).of(
-        defined({
-          profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
-          trackId: str(p.trackId),
-          window: days ? { days } : undefined,
-          firstN: int(p.firstN, 0, 50),
-          properties: bool(p.properties),
-          workspaceId: ws,
-        })
-      );
+      const one = (profileSlug: string) =>
+        caller.of(
+          defined({
+            profileSlug,
+            trackId: str(p.trackId),
+            window: days ? { days } : undefined,
+            firstN: int(p.firstN, 0, 50),
+            properties: bool(p.properties),
+            workspaceId: ws,
+          })
+        );
+      const keys = batchKeys(op, p, "profileSlugs", "profileSlug");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "a profileSlug", str(p.profileSlug)));
     }
     case "lifecycle.throughput": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -184,15 +266,21 @@ export async function runFrameReadOp(
     }
     case "attention.needsYou": {
       const { signalsRouter } = await import("../../routers/signals.js");
-      return signalsRouter.createCaller(ctx).list(
-        defined({
-          lens: "needs-you" as const,
-          profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
-          trackId: str(p.trackId),
-          limit: int(p.limit, 1, 100),
-          workspaceId: ws,
-        }) as never
-      );
+      const caller = signalsRouter.createCaller(ctx);
+      const one = (profileSlug: string) =>
+        caller.list(
+          defined({
+            lens: "needs-you" as const,
+            profileSlug,
+            trackId: str(p.trackId),
+            limit: int(p.limit, 1, 100),
+            workspaceId: ws,
+          }) as never
+        );
+      const keys = batchKeys(op, p, "profileSlugs", "profileSlug");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "a profileSlug", str(p.profileSlug)));
     }
     case "attention.count": {
       const { signalsRouter } = await import("../../routers/signals.js");
@@ -271,10 +359,15 @@ export async function runFrameReadOp(
         .getLean({ id: required(op, "an id", str(p.id)) });
     }
     case "playbook.process": {
+      // By id, whatever the lens: the process reads the playbook on the
+      // caller's floor and each part in the playbook's OWN space.
       const { playbooksRouter } = await import("../../routers/playbooks.js");
-      return playbooksRouter.createCaller(ctx).process({
-        playbookId: required(op, "a playbookId", str(p.playbookId)),
-      });
+      const caller = playbooksRouter.createCaller(ctx);
+      const one = (playbookId: string) => caller.process({ playbookId });
+      const keys = batchKeys(op, p, "playbookIds", "playbookId");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "a playbookId", str(p.playbookId)));
     }
     case "playbook.scorecard": {
       const { playbooksRouter } = await import("../../routers/playbooks.js");
@@ -470,12 +563,15 @@ function spaceErrorText(err: unknown): string {
  *
  * At most `CELL_BRIDGE_PROJECT_MAX_SPACES` spaces are read; the rest are
  * counted in `omitted`. `run` reads one space (`runFrameReadOp` in the door);
- * it is a parameter so the fold is tested on its own.
+ * it is a parameter so the fold is tested on its own. `names` names each
+ * space (the door reads them once, `hydrateUsedWorkspaces`); a space it does
+ * not name is `name: null`.
  */
 export async function runAcrossProjectSpaces(
   projectId: string,
   spaces: readonly string[],
-  run: (workspaceId: string) => Promise<unknown>
+  run: (workspaceId: string) => Promise<unknown>,
+  names: ReadonlyMap<string, string> = new Map()
 ): Promise<CellBridgeProjectAnswer> {
   const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
   const settled = await Promise.allSettled(read.map((ws) => run(ws)));
@@ -483,8 +579,9 @@ export async function runAcrossProjectSpaces(
   let notFound = 0;
   settled.forEach((result, i) => {
     const workspaceId = read[i]!;
+    const name = names.get(workspaceId) ?? null;
     if (result.status === "fulfilled") {
-      out.push({ workspaceId, status: "ok", answer: result.value });
+      out.push({ workspaceId, name, status: "ok", answer: result.value });
       return;
     }
     const err: unknown = result.reason;
@@ -495,6 +592,7 @@ export async function runAcrossProjectSpaces(
     }
     out.push({
       workspaceId,
+      name,
       status: "unavailable",
       error: spaceErrorText(err),
     });

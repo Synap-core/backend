@@ -65,6 +65,7 @@ import {
   withSiblingPinReaders,
   movedPins,
   namesSibling,
+  siblingReaderFiles,
   // @ts-expect-error — plain ESM script, no declarations
 } from "./ci-changes.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -843,7 +844,12 @@ describe("ci-changes: the PR tier on the real graph", () => {
   });
 
   it("a selection comes with its shard plan: 1 shard when small, more when large, never above the cap", () => {
-    const small = pr(["apps/pod-admin/app/(admin)/review/_lib/review-rows.ts"]);
+    // "Small" = a leaf whose selection is the tripwires plus its own test, so
+    // it stays one shard as the graph grows. A review-page file was the seed
+    // until backend#1532 added one more request-page test and its selection
+    // (514 files) crossed into 2 shards; a leaf near the tripwire floor
+    // (495 files on 3 Dec 2026) does not move when a feature adds tests.
+    const small = pr(["apps/pod-admin/lib/member-console-words.ts"]);
     expect(small.selection?.shards).toBe(1);
     const large = pr(["packages/governance-policy/src/index.ts"]);
     expect(large.selection?.shards).toBeGreaterThan(1);
@@ -886,16 +892,48 @@ describe("ci-changes: the PR tier on the real graph", () => {
 // every PR runs every tripwire.
 // Plan b5820982 §2 P0: a bump of sibling-pins.json changes the commit every
 // test reading that sibling reads, though none of them reads the pins file.
+// The scan behind a pin bump (`siblingReaderFiles`): every code file is read
+// once, and only a file whose raw text holds the directory name is stripped
+// and matched. Rows rule out "the cheap pass drops a reader" (a string, a
+// path segment), "a name in a comment or a longer name is a read", and "a
+// file is read once per sibling" (the cost that ran past 5 s on CI).
+describe("ci-changes: the sibling reader scan", () => {
+  it("finds the readers of each sibling, reading each file once", () => {
+    const files: Record<string, string> = {
+      "a.ts": 'const p = join(root, "../synap-app/packages/x");',
+      "b.mjs": "const d = `../../synap-control-plane-api/src`;",
+      "c.ts": '// reads "synap-app" only in a comment\nexport const x = 1;',
+      "d.ts": 'export const id = "synap-app-ids";',
+      "e.ts": "export const nothing = 1;",
+      "f.md": '"synap-app"',
+      "g.d.ts": 'declare const x: "synap-app";',
+    };
+    const reads: string[] = [];
+    const read = (f: string) => {
+      reads.push(f);
+      return files[f]!;
+    };
+    expect(
+      siblingReaderFiles(["synap-app", "synap-control-plane-api"], {
+        codeFiles: Object.keys(files),
+        read,
+      })
+    ).toEqual([
+      ["synap-app", ["a.ts"]],
+      ["synap-control-plane-api", ["b.mjs"]],
+    ]);
+    expect(reads.sort()).toEqual(["a.ts", "b.mjs", "c.ts", "d.ts", "e.ts"]);
+  });
+});
+
 describe("ci-changes: a sibling pin bump runs the tests that read the sibling", () => {
   const withPins = (files: string[]) =>
     withSiblingPinReaders(files, {
       root: REPO,
       codeFiles: graph.imports.files,
     });
-  // The tests that read ../synap-control-plane-api (directly, or through
-  // gen-door-tool-names.ts), found by hand on 2026-11-12.
+  // Tests that read ../synap-control-plane-api, found by hand on 2026-11-12.
   const CP_READERS = [
-    "packages/api/src/routers/mcp/door-tool-names.freshness.test.ts",
     "packages/api/src/__tripwires__/cp-pod-content-kind-parity.test.ts",
     "packages/api/src/__tripwires__/cp-pod-package-schema-parity.test.ts",
     "packages/api/src/__tripwires__/synap-app-ids-reserved.tripwire.test.ts",
@@ -905,11 +943,10 @@ describe("ci-changes: a sibling pin bump runs the tests that read the sibling", 
     const d = pr(withPins(["sibling-pins.json"]));
     expect(d.scope).toBe("selected");
     expect(tests(d)).toEqual(expect.arrayContaining(CP_READERS));
-    // the freshness test is no tripwire: only the pin reaches it
-    expect(isTripwire(CP_READERS[0])).toBe(false);
-    const other = pr(["packages/governance-policy/src/index.ts"]);
-    expect(other.scope).toBe("selected");
-    expect(tests(other)).not.toContain(CP_READERS[0]);
+    // Every CP reader left is a tripwire (every PR runs it); before the
+    // door-tool-name mirror was deleted, a non-tripwire reader was pinned
+    // here as reached only through the pin.
+    expect(CP_READERS.every(isTripwire)).toBe(true);
   });
 
   it("CI's tier (tierOfCheckout) selects through it", () => {
@@ -945,7 +982,8 @@ describe("ci-changes: a sibling pin bump runs the tests that read the sibling", 
     const app = pr(bumpOf("synap-app"));
     expect(app.scope).toBe("selected");
     expect(tests(app)).toContain(APP_PATH_READER);
-    expect(tests(app)).not.toContain(CP_READERS[0]);
+    // Every CP reader is a tripwire (every PR runs it), so only the app side
+    // can show what a bump of the OTHER sibling leaves out (below).
     const cp = pr(bumpOf("synap-control-plane-api"));
     expect(cp.scope).toBe("selected");
     expect(tests(cp)).toEqual(expect.arrayContaining(CP_READERS));

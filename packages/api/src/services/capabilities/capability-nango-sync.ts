@@ -212,6 +212,22 @@ export async function syncNangoConnectionsToRegistry(
           provider: providerConfigKey,
           connectionId: created.id,
         });
+        // ...or the one a failed request of theirs was waiting for (decision
+        // A6): it applies by itself with their approval, no second click.
+        // Never throws: the mirror stands either way.
+        await import("../proposals/auto-apply-failed.js")
+          .then((m) =>
+            m.applyRequestsWaitingOnConnection({
+              userId: actorUserId,
+              provider: providerConfigKey,
+            })
+          )
+          .catch((err: unknown) =>
+            logger.warn(
+              { err, capabilityId },
+              "requests waiting on this connection were not looked up"
+            )
+          );
       }
     }
   }

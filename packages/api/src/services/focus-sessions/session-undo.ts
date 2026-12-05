@@ -77,6 +77,10 @@ const UNDOABLE_KEYS: ReadonlySet<string> = new Set<string>([
   // The open sub-sessions a filing carries (`session-tree-filing.ts`): each
   // one's filing columns are stamped as its own row patch on the same record.
   "subSessionIds",
+  // Compare-and-set preconditions: they write nothing. The move or stage
+  // they guard (`status`, `currentStage`) is not undoable on its own key.
+  "expectedStatus",
+  "expectedStage",
 ]);
 
 const TRACK_FILING_KEYS: ReadonlySet<string> = new Set<string>(

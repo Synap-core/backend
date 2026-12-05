@@ -6,12 +6,18 @@
  */
 
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { getRequestGrant } from "@synap/database";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
 import { skillsRouter as regularSkillsRouter } from "../skills.js";
 import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
 import { readHowWeWorkHere } from "../../services/space-contract/space-start-read.js";
+import {
+  skillReadableByGrant,
+  skillsOutsideGrantMessage,
+} from "../../access/grant-door-fence.js";
 
 /** Contract wait of the skills read; the IS gives the whole read 5 s. */
 export const GENERATED_SKILL_WAIT_MS = 1_500;
@@ -35,6 +41,18 @@ export const skillsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       assertMayActAs(ctx, input.userId);
+      // A bounded key (an AI turn under the person's Synap AI grant, an app)
+      // reads only the skills its `skill.read` reaches (EXECUTABLE_SKILLS,
+      // access/grant-door-fence.ts). A place no scope reaches is refused,
+      // naming the permission, before anything is read.
+      const grant = getRequestGrant();
+      const askedPlace = input.workspaceId ?? null;
+      if (!skillReadableByGrant(grant, askedPlace)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: skillsOutsideGrantMessage(askedPlace),
+        });
+      }
       const callerContext = await createHubProtocolCallerContext(
         input.userId,
         ctx.scopes || [],
@@ -144,7 +162,14 @@ export const skillsRouter = router({
           });
         }
       }
-      return sorted;
+      // Every page was read, so dropping a row the grant does not reach here
+      // cannot cost another row its place (as the box filter above).
+      return sorted.filter((r) =>
+        skillReadableByGrant(
+          grant,
+          (r.workspaceId as string | null | undefined) ?? null
+        )
+      );
     }),
 
   /**
@@ -173,6 +198,16 @@ export const skillsRouter = router({
         workspaceId: input.workspaceId,
       });
 
+      // A skill the key's `skill.read` does not reach is absent to it, as a
+      // row the floor hides (EXECUTABLE_SKILLS).
+      if (
+        !skillReadableByGrant(
+          getRequestGrant(),
+          result.skill.workspaceId ?? null
+        )
+      ) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
+      }
       return result.skill;
     }),
 

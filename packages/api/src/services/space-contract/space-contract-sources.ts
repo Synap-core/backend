@@ -20,7 +20,10 @@ import { parseGuidanceRef } from "@synap-core/types/guidance";
 import { readSpaceBrief } from "@synap-core/types/space-brief";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
-import { readUsesPurpose } from "../../utils/project-workspace.js";
+import {
+  listProjectsUsingWorkspace,
+  readUsesPurpose,
+} from "../../utils/project-workspace.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { resolveSpacePurpose } from "../discover/space-brief.js";
@@ -30,6 +33,7 @@ import {
   assembleSpaceContract,
   CONTRACT_LIST_CAP,
   isNoLifecycleError,
+  type ContractScope,
   type ContractSources,
   type SpaceContract,
 } from "./space-contract.js";
@@ -198,10 +202,19 @@ export function spaceContractSources(
     },
 
     uses: async () => {
-      // Not `listProjectsUsingWorkspace`: that floors on owner/private only,
-      // while this read runs under the caller's access context (lens and key
-      // grant), the same floor as every other field of the contract.
-      // The literal keeps this reader visible to the `links-type-ssot` scan.
+      // WHO uses the space is ONE derivation: `listProjectsUsingWorkspace`
+      // (the person's floor, the same answer `synap_list_workspaces` gives).
+      // It is NOT narrowed by the workspace lens: a project is homed in
+      // another space than the one it uses, so the lens (this space) hid
+      // every such project and the start block said "no project uses this
+      // space" (finding 088f525e). The KEY's grant still narrows the names
+      // (`scopedDb` without the lens), so a project the key cannot read is
+      // never named. The literal below keeps the edge reader visible to the
+      // `links-type-ssot` scan (it adds the purpose and the order).
+      const usingIds = new Set(
+        await listProjectsUsingWorkspace(db, workspaceId, reader.userId)
+      );
+      if (usingIds.size === 0) return { rows: [], truncated: false };
       const edges = await db
         .select({ projectId: links.fromId, metadata: links.metadata })
         .from(links)
@@ -210,16 +223,14 @@ export function spaceContractSources(
             eq(links.linkType, "uses"),
             eq(links.fromType, "project"),
             eq(links.toType, "workspace"),
-            eq(links.toId, workspaceId)
+            eq(links.toId, workspaceId),
+            inArray(links.fromId, [...usingIds])
           )
         )
         .orderBy(asc(links.createdAt), asc(links.id))
         .limit(USES_READ_CAP + 1);
       const truncated = edges.length > USES_READ_CAP;
-      if (edges.length === 0) return { rows: [], truncated: false };
-      // Names come through the project floor: a project the reader cannot see
-      // is not listed (its id never leaves).
-      const visible = await scopedDb(access).findMany<{
+      const visible = await scopedDb(AccessContext.from(reader)).findMany<{
         id: string;
         name: string;
       }>(projects, {
@@ -266,10 +277,12 @@ export function spaceContractSources(
 /** The ONE entry: the contract of a space, from the real reads. */
 export async function readSpaceContract(
   reader: SpaceContractReader,
-  workspaceId: string
+  workspaceId: string,
+  opts: { scope?: ContractScope } = {}
 ): Promise<SpaceContract> {
   return await assembleSpaceContract(
     workspaceId,
-    spaceContractSources(reader, workspaceId)
+    spaceContractSources(reader, workspaceId),
+    opts
   );
 }

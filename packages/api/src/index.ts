@@ -64,7 +64,7 @@ export {
   getAgentIdBySlug,
 } from "./utils/personal-channel.js";
 export { mcpHttpApp } from "./routers/mcp/http-handler.js";
-export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/tools/index.js";
+export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/define-tool.js";
 // Pod-as-OAuth-2.1-authorization-server (Path B): /.well-known/*, /register,
 // /authorize, /token. Mounted at the pod root in apps/api/src/index.ts.
 export { oauthApp } from "./routers/oauth/routes.js";
@@ -520,6 +520,9 @@ export {
 // Pod health (plan P3, G10): the 2-min resource check (@synap/jobs'
 // `registerPodHealthHandler` IoC slot), the event-loop reader apps/api fills,
 // and the read the provision status reports.
+// Pod health metrics (plan 8e355eba W1): the 15-min tick that stores the
+// registered metrics' readings (@synap/jobs' `registerHealthMetricsHandler`).
+export { runHealthTick } from "./services/health/tick.js";
 export {
   runPodHealthCheck,
   readPodHealth,
@@ -527,6 +530,13 @@ export {
   podResourcesStatus,
   registerEventLoopP99Reader,
 } from "./services/pod-health/index.js";
+// Search readiness (finding 31554d20): /health's `search` field reads the same
+// derivation as the pod's `search` resource alert.
+export {
+  cachedSearchReadiness,
+  checkSearchReadiness,
+  type SearchReadiness,
+} from "@synap/search";
 // Plan "Pod resilience" G7b: apps/api reads deploy/state/events.jsonl and
 // hands the host heal's events here (the same mount and audience as U4).
 export {

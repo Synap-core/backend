@@ -223,6 +223,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // on a person's computer it changes nothing. The code alone cannot tell
   // which, so it is never offered (fail closed).
   HOST_ASKS_FIRST: "ambiguous",
+  // Rung 2.1 (the confused-deputy guard): a person's automation set off by an
+  // AI's change always asks, above the rules (finding 1ea9774b).
+  AGENT_SET_OFF_AUTOMATION: "floor",
 } as const satisfies Record<string, "floor" | "rule" | "below" | "ambiguous">;
 
 export type GovernanceReasonRuleReach =
@@ -628,3 +631,6 @@ export function earnedStreak(
     since: oldest === null ? null : new Date(oldest).toISOString(),
   };
 }
+
+// ─── Always (pod admin's sheet; the desktop app and Relay next) ────────────
+export * from "./always-rules.js";

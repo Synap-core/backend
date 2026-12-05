@@ -52,6 +52,7 @@ import {
   type AgentPostureName,
 } from "@synap/governance-policy/postures";
 import { filterUncoveredActions } from "./floor-covered-actions.js";
+import { isUuid } from "@synap-core/types/property-render";
 import {
   readFloorsYield,
   readReversibleDefault,
@@ -144,6 +145,12 @@ export interface ResolveAgentGovernanceInput {
   forcePropose?: boolean;
   /** Rung 2.1's words when the force stands for a batch member's reason (`capture.execute`). Automation omits. */
   forcedForMemberReason?: string;
+  /**
+   * Rung 2.1's words when the force is the CONFUSED-DEPUTY GUARD's: a person's
+   * automation an AI's change set off (`checkAutomationWriteOrPropose`).
+   * Names `AGENT_SET_OFF_AUTOMATION`; never forces anything by itself.
+   */
+  setOffAutomation?: boolean;
   /** Rung 2.1 (criteria) — an AI write that CHANGES a focus session's criteria (chat door). Automation omits. */
   criteriaChange?: boolean;
   /** Rung 2.1 (duplicate) — an AI create the duplicate door found a possible twin of. Automation omits. */
@@ -160,6 +167,8 @@ export interface ResolveAgentGovernanceInput {
    * (`heldAsDraft` on `decideAgentPolicy`). Automation omits.
    */
   heldAsDraft?: boolean;
+  /** With `heldAsDraft`: held whole, so rung 5 yields too (`decideAgentPolicy`). */
+  heldBeforeAnyEffect?: boolean;
   /**
    * Rungs 2.075 / 2.85 / 2.86 — the write MOVES a lifecycle status (work model
    * W14), classified by the `moveStatus` door from the option it enters.
@@ -658,6 +667,14 @@ export interface ResolveGovernanceRuleInput {
   ownWorkOrganise?: boolean;
   /** The write's subject, for a rule that names one (0420). */
   ruleSubject?: RuleSubject | null;
+  /**
+   * The subject's STORED kind, read only when `profileSlug` is absent and a
+   * candidate row names a kind. An entity update's payload names a kind only
+   * when it changes it, so without this a rule naming the kind ("let Claude
+   * Code update changes", agent × `entity.update` × `change`) never fired on
+   * the updates it names (pod admin's "Always", design c38564eb).
+   */
+  storedProfileSlug?: () => Promise<string | null | undefined>;
 }
 
 /** A stored rule's verdict: `deny` is a person's "Never" (0381). */
@@ -719,7 +736,7 @@ export async function resolveGovernanceRule(
     workspaceId,
     subjectType,
     action,
-    profileSlug,
+    profileSlug: givenProfileSlug,
     capabilityId,
     capabilityVerbName,
     capabilityContainerIds: givenContainerIds = null,
@@ -727,6 +744,7 @@ export async function resolveGovernanceRule(
     includeAgentPrincipal = true,
     ownWorkOrganise = false,
     ruleSubject = null,
+    storedProfileSlug,
   } = input;
   const eventKey = `${subjectType}.${action}`;
   const capabilityContainerIds =
@@ -780,6 +798,15 @@ export async function resolveGovernanceRule(
         )
       )
     )) as GovernanceRuleCandidate[];
+
+  // The kind a kind-naming row is matched against: the payload's, else the
+  // subject's stored kind, read once and only when such a row is a candidate.
+  const profileSlug =
+    givenProfileSlug ??
+    (storedProfileSlug &&
+    candidates.some((r) => r.targetKind === "profile" || !!r.targetProfile)
+      ? ((await storedProfileSlug()) ?? null)
+      : givenProfileSlug);
 
   let best:
     | {
@@ -1976,6 +2003,40 @@ export async function resolvePendingProposalCap(
 }
 
 /**
+ * Entities' stored kinds (each one's profile slug, else its `type`), by id:
+ * the kind the rule store matches a write that names none against. ONE read
+ * for any number of ids; an id with no row is absent from the map. Read by
+ * the resolver and by the "Always" dry run over waiting requests
+ * (`governanceRules.alwaysFor`), so both see the same kind.
+ */
+export async function storedEntityKinds(
+  db: DbHandle,
+  entityIds: readonly string[]
+): Promise<Map<string, string>> {
+  const ids = [...new Set(entityIds)].filter(isUuid);
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: entities.id, slug: profiles.slug, type: entities.type })
+    .from(entities)
+    .leftJoin(profiles, eq(entities.profileId, profiles.id))
+    .where(inArray(entities.id, ids));
+  const kinds = new Map<string, string>();
+  for (const r of rows) {
+    const kind = r.slug ?? r.type;
+    if (kind) kinds.set(r.id, kind);
+  }
+  return kinds;
+}
+
+/** An entity's stored kind, or undefined. */
+async function storedEntityKind(
+  db: DbHandle,
+  entityId: string
+): Promise<string | undefined> {
+  return (await storedEntityKinds(db, [entityId])).get(entityId);
+}
+
+/**
  * The subject's kind for a KIND-LIMITED agent capability (`entity.<kind>.*`).
  * The payload's slug when it carried one; else, only when the agent actually
  * holds a kind-limited entity capability, the stored kind of the entity the
@@ -1996,13 +2057,7 @@ async function capabilityKind(args: {
     return segs[0] === "entity" && segs.length === 3 && segs[1] !== "*";
   });
   if (!kindLimited) return undefined;
-  const [row] = await args.db
-    .select({ slug: profiles.slug, type: entities.type })
-    .from(entities)
-    .leftJoin(profiles, eq(entities.profileId, profiles.id))
-    .where(eq(entities.id, args.subjectEntityId))
-    .limit(1);
-  return row?.slug ?? row?.type ?? undefined;
+  return storedEntityKind(args.db, args.subjectEntityId);
 }
 
 /**
@@ -2253,6 +2308,14 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     subjectType: lane.subjectType,
     action: lane.action,
     profileSlug: input.subjectProfileSlug,
+    // An entity write whose payload names no kind (an update that does not
+    // change it): its rules are matched on the entity's stored kind.
+    storedProfileSlug:
+      subjectType === "entity" &&
+      !input.subjectProfileSlug &&
+      input.subjectEntityId
+        ? () => storedEntityKind(db, input.subjectEntityId!)
+        : undefined,
     includeAgentPrincipal: input.preferAgentMetadataAutoApproveFor,
     ownWorkOrganise: input.ownWorkOrganise,
     ruleSubject: input.ruleSubject,
@@ -2306,6 +2369,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     subjectUoValidated: input.subjectUoValidated,
     forcePropose: input.forcePropose,
     forcedForMemberReason: input.forcedForMemberReason,
+    setOffAutomation: input.setOffAutomation,
     criteriaChange: input.criteriaChange,
     possibleDuplicate: input.possibleDuplicate,
     lifecycleMove: input.lifecycleMove,
@@ -2319,6 +2383,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     governanceRuleIsOwnOrganise:
       ruleMatch?.matchedPattern === OWN_ORGANISE_CLASS_PATTERN,
     heldAsDraft: input.heldAsDraft,
+    heldBeforeAnyEffect: input.heldBeforeAnyEffect,
     originTrust,
     bodyOfHumanOwnedEntity: lane.bodyOfHumanOwnedEntity,
     hostPass: input.hostPass,
@@ -2666,6 +2731,8 @@ export function reasonToRung(reason: string): string {
       return "force-propose";
     case PROPOSE_REASON.PROJECT_FILING:
       return "project-filing";
+    case PROPOSE_REASON.AGENT_SET_OFF_AUTOMATION:
+      return "agent-set-off-automation";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:

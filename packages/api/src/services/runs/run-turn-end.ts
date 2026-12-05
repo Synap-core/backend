@@ -49,9 +49,10 @@
  * it, ONE completed turn completed the whole run however many stages were
  * left (session 12dbd086: one turn, still on `brief`, run completed, session
  * swept closed). Not a stop, and why: a session that is not active (a gate or
- * a hold waits; the run stays live), a run with no tool to advance its stage
- * (`update_run`: it could never get there), and a run whose person answered
- * NO to keeping it going (they stopped it).
+ * a hold waits; the run stays live), a session that already waits on the
+ * person, whoever started the run (their answer wakes it), a run with no tool
+ * to advance its stage (`update_run`: it could never get there), and a run
+ * whose person answered NO to keeping it going (they stopped it).
  *
  * NO PERSON IN THE LOOP (founder decision E3, 2026-10-27). A run an automation
  * started (its schedule included) has nobody watching it, so step 2 never
@@ -60,6 +61,12 @@
  * founder F3), a pod notice in the room says why, and its session closes
  * `failed` (never `closed`: the run did not finish its work). Asking would put "Keep
  * the run going" in a person's Needs you for a run they never started.
+ * Narrowed by the founder on 4 Dec 2026 (ticket 200521) to runs with nobody
+ * to wait on: a completed turn with stages left, in a session that already
+ * waits on the person (a slot owed, a room question open, a gate pending),
+ * is not a stop for an automation's run either. It is neither continued nor
+ * ended: it sleeps until the answer wakes it (`stagesAtTurnEnd` → `waits`).
+ * A `stopped` turn (budget, step limit) keeps the path above.
  *
  * WHAT IS RECORDED (`focus_sessions.metadata.runTurns`, server-owned): each
  * turn's end as the IS measured it — the budget ceiling, the input tokens
@@ -80,7 +87,9 @@ import {
   and,
   db,
   desc,
+  drizzleSql,
   eq,
+  focusSessionWaitsOnPersonWhere,
   focusSessions,
   liveRunStatusWhere,
   owedSlotWhere,
@@ -1657,7 +1666,12 @@ async function closeOneTurnRun(sessionId: string): Promise<void> {
  *     live one: a short run cannot move its stage, so asking it to would
  *     loop), or the person answered NO (or refused) "Keep the run going";
  *   - `waits`: the session is not active (paused at a gate or on a hold,
- *     forming, scheduled, stale). Something other than this turn moves it
+ *     forming, scheduled, stale), or the session already waits on the person
+ *     (`focusSessionWaitsOnPersonWhere`), whoever started the run (ticket
+ *     200521: two continuations, then a second ask beside the real one;
+ *     founder decision 4 Dec 2026 extends it to an automation's run, so E3
+ *     holds only for runs with nobody to wait on). Something other than
+ *     this turn moves it
  *     next, so the run stays LIVE; the reaper parks it `waiting_on_you` while
  *     the session waits on the person. A read that failed lands here too:
  *     never a false `completed`;
@@ -1679,6 +1693,7 @@ async function stagesAtTurnEnd(
         currentStage: focusSessions.currentStage,
         stages: focusSessions.stages,
         expectedOutputs: focusSessions.expectedOutputs,
+        waitsOnPerson: drizzleSql<boolean>`${focusSessionWaitsOnPersonWhere()}`,
       })
       .from(focusSessions)
       .where(eq(focusSessions.id, sessionId))
@@ -1729,6 +1744,11 @@ async function stagesAtTurnEnd(
       return { kind: "none" };
     }
     if (session.status !== "active") return { kind: "waits" };
+    // A session that already waits on the person (a slot owed, a question
+    // open, a gate pending), whoever started its run: their answer wakes it,
+    // so a continuation would only re-read and wait, then ask a second
+    // question or end the run under the open ask (founder, 4 Dec 2026).
+    if (session.waitsOnPerson === true) return { kind: "waits" };
     return { kind: "stages_left", stages: left };
   } catch (err) {
     logger.error(

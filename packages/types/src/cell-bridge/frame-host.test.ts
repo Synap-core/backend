@@ -12,11 +12,13 @@ import {
   CELL_BRIDGE_WRITE_REFUSED,
   CELL_FRAME_NO_READS,
   CELL_FRAME_NO_WRITES,
+  CELL_FRAME_PROPOSED_WRITE_REFUSED,
   cellBridgeUnknownOp,
   createCellFrameHost,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
   type CellFrameHostOptions,
+  type CellFrameProposed,
   type CellFrameWriteRequest,
 } from "./index.js";
 
@@ -351,6 +353,99 @@ describe("reads", () => {
     expect(posted).toHaveLength(CELL_BRIDGE_MAX_IN_FLIGHT + 1);
   });
 
+  // A page frame runs the page SDK, which asks an unanswered read again with
+  // the SAME message (`sdk.ts` `RETRY_AFTER_MS`, `__synapOnChannelReady`).
+  describe("a read the frame asks again", () => {
+    function slowReads() {
+      const waiting: Array<{
+        resolve: (v: unknown) => void;
+        reject: (e: unknown) => void;
+      }> = [];
+      const read = vi.fn(
+        () =>
+          new Promise<unknown>((resolve, reject) =>
+            waiting.push({ resolve, reject })
+          )
+      );
+      return { waiting, read };
+    }
+    const ask = (id: string, operation = "entities.list", params = {}) => ({
+      type: "synap:query",
+      id,
+      operation,
+      params,
+    });
+
+    it("a copy sent while its read runs starts no second read; one answer", async () => {
+      const slow = slowReads();
+      const { posted, send } = setup({ read: slow.read });
+      const runs = [send(ask("synap-1-abc")), send(ask("synap-1-abc"))];
+      runs.push(send(ask("synap-1-abc")));
+      expect(slow.read).toHaveBeenCalledTimes(1);
+      slow.waiting[0]!.resolve({ items: [1] });
+      await Promise.all(runs);
+      expect(posted.map((p) => p.message)).toEqual([
+        { type: "synap:query:result", id: "synap-1-abc", data: { items: [1] } },
+      ]);
+    });
+
+    it(`a read asked 5 times counts once toward the ${CELL_BRIDGE_MAX_IN_FLIGHT} in flight`, async () => {
+      const slow = slowReads();
+      const { posted, send } = setup({ read: slow.read });
+      const runs = Array.from({ length: 5 }, () => send(ask("board")));
+      for (let i = 1; i < CELL_BRIDGE_MAX_IN_FLIGHT; i++)
+        runs.push(send(ask(`other-${i}`)));
+      expect(slow.read).toHaveBeenCalledTimes(CELL_BRIDGE_MAX_IN_FLIGHT);
+      expect(posted).toEqual([]);
+      runs.push(send(ask("one-too-many")));
+      expect(posted.map((p) => p.message)).toEqual([
+        {
+          type: "synap:query:result",
+          id: "one-too-many",
+          error: "Too many requests at once. Wait for the others to finish.",
+        },
+      ]);
+      slow.waiting.forEach((w) => w.resolve({ ok: true }));
+      await Promise.all(runs);
+      expect(posted.filter((p) => p.message.id === "board")).toHaveLength(1);
+      expect(posted).toHaveLength(CELL_BRIDGE_MAX_IN_FLIGHT + 1);
+    });
+
+    it("a read is let go once answered and once failed: the same message asked later is read again", async () => {
+      const slow = slowReads();
+      const { posted, send } = setup({ read: slow.read });
+      const first = send(ask("q1"));
+      slow.waiting[0]!.resolve({ ok: 1 });
+      await first;
+      const second = send(ask("q1"));
+      expect(slow.read).toHaveBeenCalledTimes(2);
+      slow.waiting[1]!.reject(new Error("The pod is down."));
+      await second;
+      const third = send(ask("q1"));
+      expect(slow.read).toHaveBeenCalledTimes(3);
+      slow.waiting[2]!.resolve({ ok: 3 });
+      await third;
+      expect(posted.map((p) => p.message)).toEqual([
+        { type: "synap:query:result", id: "q1", data: { ok: 1 } },
+        { type: "synap:query:result", id: "q1", error: "The pod is down." },
+        { type: "synap:query:result", id: "q1", data: { ok: 3 } },
+      ]);
+    });
+
+    it("two different reads that share an id both run (the two module SDKs number from 1 each)", async () => {
+      const slow = slowReads();
+      const { send } = setup({ read: slow.read });
+      const runs = [
+        send(ask("1", "entities.list", { limit: 5 })),
+        send(ask("1", "entities.list", { limit: 10 })),
+        send(ask("1", "views.list")),
+      ];
+      expect(slow.read).toHaveBeenCalledTimes(3);
+      slow.waiting.forEach((w) => w.resolve({ ok: true }));
+      await Promise.all(runs);
+    });
+  });
+
   it("an answer for a frame that was torn down meanwhile is dropped", async () => {
     let finish: (v: unknown) => void = () => {};
     const h = setup({ read: () => new Promise((r) => (finish = r)) });
@@ -495,5 +590,99 @@ describe("writes", () => {
       status: "denied",
       error: "FORBIDDEN: not yours",
     });
+  });
+});
+
+describe("a frame drawing a proposed state (frame contract v9)", () => {
+  /** A rename and a new value, as the request sets them, with their befores. */
+  const PROPOSED: CellFrameProposed = {
+    op: "update",
+    fields: [
+      {
+        path: "title",
+        op: "change",
+        before: "Acme",
+        after: "Acme Corp",
+        drift: "unchanged",
+      },
+      {
+        path: "properties.website",
+        op: "add",
+        after: "https://acme.example",
+        drift: "unchanged",
+      },
+    ],
+  };
+  const proposedInit = () => ({
+    workspaceId: SPACE,
+    entityId: ENTITY,
+    theme: "dark" as const,
+    proposed: PROPOSED,
+  });
+
+  it("its init carries exactly what the host was handed", async () => {
+    const { posted, send } = setup({ init: proposedInit });
+    await send({ type: "synap:ready" });
+    const init = posted[0]!.message as { context: Record<string, unknown> };
+    expect(init.context.proposed).toEqual(PROPOSED);
+  });
+
+  it("every write from it is answered denied, and nothing reaches the pod", async () => {
+    const { posted, write, send } = setup({ init: proposedInit });
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "update_entity",
+      payload: { id: ENTITY, properties: { website: "x" } },
+    });
+    await send({
+      type: "synap:mutate",
+      id: "m2",
+      operation: "create_entity",
+      payload: { profileSlug: "task" },
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(posted.map((p) => p.message)).toEqual([
+      {
+        type: "synap:mutate:result",
+        id: "m1",
+        status: "denied",
+        error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
+      },
+      {
+        type: "synap:mutate:result",
+        id: "m2",
+        status: "denied",
+        error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
+      },
+    ]);
+  });
+
+  it("its reads still work, on the viewer's floor", async () => {
+    const { posted, read, send } = setup({ init: proposedInit });
+    await send({
+      type: "synap:query",
+      id: "q1",
+      operation: "entities.get",
+      params: { id: ENTITY },
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+    });
+  });
+
+  it("the same frame drawing the object as it is writes as before", async () => {
+    const { write, send } = setup({
+      init: () => ({ workspaceId: SPACE, entityId: ENTITY, theme: "dark" }),
+    });
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "update_entity",
+      payload: { id: ENTITY, properties: { website: "x" } },
+    });
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });

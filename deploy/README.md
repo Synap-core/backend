@@ -122,7 +122,10 @@ after the merge; the nightly publishes the newest such commit if none did, and
 `synap update --from-source` of a clean checkout whose commit has such a
 release applies that release instead of building (pull first,
 `SYNAP_SOURCE_PULL_FIRST=0` to always build); without one it says so and
-builds, each image bounded by `SYNAP_BUILD_TIMEOUT_SEC` (default 2400).
+builds, each image bounded by `SYNAP_BUILD_TIMEOUT_SEC` (default 2400) and by
+disk: the build is stopped when less than `SYNAP_BUILD_MIN_FREE_MB` (default
+3072) stays free where the pod writes, so a build never fills the disk the
+database and search live on.
 
 A build is refused, before anything is built or changed, when the host cannot
 carry it: under `SYNAP_BUILD_MIN_AVAIL_MB` (default 6144) of available memory,
@@ -178,6 +181,25 @@ synap config list               # the one validated writer of deploy/.env
 synap config set KEY=VALUE      # then `synap apply` to recreate services with it
 synap users list                # pod users (also add-admin, reset-password, delete)
 ```
+
+### Self-heal
+
+`synap heal` (`synap-heal.timer`, every 2 minutes) restarts a container
+Docker marks **unhealthy**, at most 3 times in 30 minutes per service (never
+`postgres` or `postgres-backup`), and the backend tells the pod's owner and
+admins about each restart, or that it gave up. A healthcheck therefore has to
+test that the service can do its job, not only that its port is open:
+Typesense's asks `GET /health` for `{"ok":true}` (on 1 Dec 2026 a full disk
+left it running with its port open and every search failing for two days).
+The backend also reads search readiness itself: `/health` reports `search`
+(`not_ready` makes `status` "degraded"), and Pod health raises a critical
+**Search** alert after about 6 minutes down. Index writes missed meanwhile
+are recorded in the database and reindexed once search is ready again.
+
+The disk is guarded the same way: a host image build (`--from-source`) stops
+itself when less than `SYNAP_BUILD_MIN_FREE_MB` (3072) would stay free, and
+when less than `SYNAP_DISK_LOW_MB` (5120) is free the heal tick runs the disk
+hygiene below at once (at most every 30 minutes) instead of once a day.
 
 ### Host resources and clean-ups
 

@@ -21,6 +21,7 @@
  * Pure: the page reads the live document and passes it in.
  */
 
+import { isApplied } from "@synap-core/types/proposals/readings";
 import { isHtmlPageSource } from "@synap-core/types/renderables";
 
 /** A whole-body replacement that could be an HTML page: the one shape drawn. */
@@ -86,11 +87,6 @@ export interface HtmlPages {
   after: string;
   /** The old page, or null when it cannot be known honestly. */
   before: string | null;
-}
-
-/** An approved proposal's body is now the document itself, not its "before". */
-function isApplied(status: string): boolean {
-  return status === "approved" || status === "auto_approved";
 }
 
 /**

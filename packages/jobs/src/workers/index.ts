@@ -16,6 +16,7 @@ import {
   handleBulkIndex,
   handleFullReindex,
   enqueueSearchReindexIfBehind,
+  seedSearchMissTracking,
 } from "./search-worker.js";
 import { handleWorkspaceInit } from "./workspace-init.js";
 import { handleCrossChannelNotify } from "./cross-channel-notifier.js";
@@ -157,6 +158,10 @@ import {
   MORNING_BRIEF_QUEUE,
 } from "./morning-brief-worker.js";
 import { handlePodHealth, POD_HEALTH_QUEUE } from "./pod-health-worker.js";
+import {
+  handleHealthMetrics,
+  HEALTH_METRICS_QUEUE,
+} from "./health-metrics-worker.js";
 import {
   handlePresenceChallengeSweep,
   PRESENCE_CHALLENGE_SWEEP_QUEUE,
@@ -340,6 +345,8 @@ import {
   CONTEXT_CARD_REFRESH_QUEUE,
 } from "./context-card-refresh.js";
 
+import { applyWorkPolicy } from "./work-policy.js";
+
 const logger = createLogger({ module: "workers" });
 
 /**
@@ -435,6 +442,8 @@ const ALL_QUEUES = [
   MORNING_BRIEF_QUEUE,
   // The pod health check (every 2 min; handler slot, IoC).
   POD_HEALTH_QUEUE,
+  // The pod health metrics tick (every 15 min; handler slot, IoC).
+  HEALTH_METRICS_QUEUE,
   // Proof of presence: the hourly sweep of expired challenges.
   PRESENCE_CHALLENGE_SWEEP_QUEUE,
   SYNC_PUSH_QUEUE,
@@ -651,6 +660,9 @@ export async function createAllQueues(): Promise<void> {
  */
 export async function registerAllWorkers(): Promise<void> {
   const boss = getBoss();
+  // Every `boss.work` below polls as work-policy.ts says: the hot event
+  // queues drain their backlog, schedule-only queues poll slowly (95a2b0fb).
+  applyWorkPolicy(boss);
 
   // Reconcile system-owned profile contracts on every worker deployment, not
   // just when a new workspace is created. This lets existing pods receive
@@ -730,12 +742,20 @@ export async function registerAllWorkers(): Promise<void> {
       "Typesense collection init failed — search unavailable until Typesense is reachable"
     );
   }
+  // Writes missed before misses were tracked durably: mark every collection
+  // once (a DB write; it needs no Typesense), and the search-bulk-index cron
+  // reindexes them when search is ready.
+  try {
+    await seedSearchMissTracking();
+  } catch (err) {
+    logger.warn({ err }, "Search miss tracking seed failed (non-fatal)");
+  }
 
   // Search indexing
   await boss.work("search-index", async ([job]: any[]) =>
     handleSearchIndex(job)
   );
-  await boss.work("search-bulk-index", async () => handleBulkIndex());
+  await boss.work("search-bulk-index", async () => handleBulkIndex(boss));
   logger.info("Registered worker: search-index, search-bulk-index");
 
   // Workspace initialization (default project, views, commands)
@@ -1059,6 +1079,10 @@ export async function registerAllWorkers(): Promise<void> {
   // The pod health check (every 2 min; handler slot filled by the api layer).
   await boss.work(POD_HEALTH_QUEUE, async () => handlePodHealth());
   logger.info("Registered worker: pod-health-check");
+
+  // The pod health metrics tick (every 15 min; handler slot filled by api).
+  await boss.work(HEALTH_METRICS_QUEUE, async () => handleHealthMetrics());
+  logger.info("Registered worker: health-metrics-tick");
 
   // Proof of presence: delete the challenges past their retention (hourly).
   await boss.work(PRESENCE_CHALLENGE_SWEEP_QUEUE, async () =>

@@ -83,6 +83,12 @@ export const RENDERER_BUNDLE_PLAN_REQUIRED =
   "renderer_bundle_plan_required" as const;
 export const RENDERER_BUNDLE_POD_NOT_LIVE =
   "renderer_bundle_pod_not_live" as const;
+/**
+ * The control plane keeps ONE row per bundle (its version is updated in
+ * place), so an exact version it no longer holds was replaced by a newer one.
+ */
+export const RENDERER_BUNDLE_VERSION_GONE =
+  "renderer_bundle_version_gone" as const;
 
 /** The CP's refusal code for a live pod no Synap plan covers. */
 const CP_PLAN_REQUIRED = "OFFICIAL_BUNDLE_PLAN_REQUIRED";
@@ -240,12 +246,17 @@ async function requestOfficialRendererBundle(input: {
   if (res.status === 403 && body?.code === CP_POD_JWT_REQUIRED) {
     throw notEnrolled();
   }
+  if (res.status === 404 && input.version) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Version ${input.version} of the renderer bundle "${input.slug}" is no longer at the control plane: a newer version replaced it. Nothing was installed.`,
+      cause: { reasonCode: RENDERER_BUNDLE_VERSION_GONE },
+    });
+  }
   if (res.status === 404) {
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: `The control plane has no renderer bundle "${input.slug}"${
-        input.version ? ` at ${input.version}` : ""
-      }.`,
+      message: `The control plane has no renderer bundle "${input.slug}".`,
     });
   }
   if (!res.ok) {

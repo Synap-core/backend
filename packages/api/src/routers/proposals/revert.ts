@@ -26,6 +26,7 @@ import {
   type DocumentEditRecord,
 } from "../../services/document-patch/document-edit-undo.js";
 import { DOCUMENT_PATCH_PROPOSAL_TYPES } from "@synap-core/types/proposals/intent";
+import { readAppliedMove } from "./applied-move.js";
 
 // ---------------------------------------------------------------------------
 // Revert planning (pure — no DB, fully unit-testable)
@@ -435,8 +436,11 @@ export function planProposalRevert(
         : proposal.data
     ) as Record<string, unknown> | null | undefined;
     const entityId = move?.entityId ?? move?.id;
-    const movedTo = move?.to;
-    const restoreTo = move?.expectedFrom;
+    // What the approval really moved, when it says (it applied from where
+    // the thing stood, or stopped part-way): else the move as filed.
+    const applied = readAppliedMove(proposal.data);
+    const movedTo = applied ? applied.to : move?.to;
+    const restoreTo = applied ? applied.from : move?.expectedFrom;
     if (
       typeof entityId === "string" &&
       typeof movedTo === "string" &&

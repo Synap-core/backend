@@ -35,6 +35,7 @@ import {
 } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ContractField, SpaceContract } from "./space-contract.js";
+import { refReadsRule } from "./space-health.js";
 
 /** The slug the generated skill is served under (never a stored row). */
 export const HOW_WE_WORK_SLUG = "space-how-we-work-here";
@@ -67,6 +68,8 @@ export interface SpaceStart {
   workspaceId: string;
   name: string;
   derivedAt: string;
+  /** Seconds between `derivedAt` and this answer: an agent has no clock. */
+  ageSeconds: number;
   /** What to do first, in words (no tool names). */
   first: string;
   purpose: ContractField<{ purpose: string | null; persona: string | null }>;
@@ -183,7 +186,10 @@ const asOptions = (
   })),
 });
 
-export function buildSpaceStart(contract: SpaceContract): SpaceStart {
+export function buildSpaceStart(
+  contract: SpaceContract,
+  now: number = Date.now()
+): SpaceStart {
   const from = ["space.contract"];
 
   // ── path: the MAIN object's lifecycle, on the shared main-path rule ──
@@ -200,7 +206,8 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
     if (!main) {
       path = {
         status: "missing",
-        reason: "The space declares no main object, so it has no path.",
+        reason:
+          "No primary kind is declared (`intent.primary`), so the start block shows no single path.",
       };
       waits = path as ContractField<never>;
     } else if (main.lifecycle.status !== "derived") {
@@ -270,7 +277,7 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
           const { declared, readers } = contract.rules.value;
           const readBy = (key: string) =>
             readers
-              .filter((r) => r.ref === `skill:${key}`)
+              .filter((r) => refReadsRule(r.ref, key))
               .flatMap((r) => r.playbooks)
               .map((p) => oneLine(p, 60));
           const { readers: r } = contract.totals;
@@ -350,6 +357,10 @@ export function buildSpaceStart(contract: SpaceContract): SpaceStart {
     workspaceId: contract.workspaceId,
     name: oneLine(contract.name, 80),
     derivedAt: contract.derivedAt,
+    ageSeconds: Math.max(
+      0,
+      Math.round((now - Date.parse(contract.derivedAt)) / 1000)
+    ),
     first,
     purpose:
       contract.purpose.status === "derived"

@@ -86,11 +86,14 @@
  *                                    lists below never execute one)
  *   3. isAgentOwnedWorkspace      → execute (non-destructive) / propose (destructive)
  *   4. explicit autoApproveFor    → execute (overrides writesRequireProposal)
- *   5. writesRequireProposal      → propose on non-pure-read writes
+ *   5. writesRequireProposal      → propose on non-pure-read writes; yields
+ *                                    to rung 9's held draft when the door holds
+ *                                    the whole write (`heldBeforeAnyEffect`)
  *   6. agent-owned mode + destructive → propose
  *   7. per-channel capability gate → block / propose / (act → fall through)
  *   8. DEFAULT_AUTO_APPROVE       → execute
- *   9. default                    → propose
+ *   9. default                    → propose; a held draft → execute into the
+ *                                    hold (the person's accept starts it)
  */
 
 // ---------------------------------------------------------------------------
@@ -1603,6 +1606,16 @@ export interface AgentPolicyInput {
    */
   forcedForMemberReason?: string;
   /**
+   * The force is the CONFUSED-DEPUTY GUARD's (`checkAutomationWriteOrPropose`,
+   * `@synap/jobs`): a person's automation is about to write because an AI's
+   * change fired its trigger, and the write is judged against that AI with
+   * `forcePropose`. Rung 2.1 then names `AGENT_SET_OFF_AUTOMATION` instead of
+   * the generic scope/identity reason, which is not true of a plain field
+   * patch (the "Changes its kind" mislabel, finding 1ea9774b). Words only:
+   * read with `forcePropose` alone, it never forces or widens anything.
+   */
+  setOffAutomation?: boolean;
+  /**
    * An agent is CHANGING a focus session's acceptance criteria — the standard
    * its own work is graded against. Same floor as `forcePropose` (rung 2.1:
    * after CBAC and ADMIN, before every execute path), but its OWN reason,
@@ -1767,6 +1780,17 @@ export interface AgentPolicyInput {
    * door that holds the draft, never from a request.
    */
   heldAsDraft?: boolean;
+  /**
+   * With `heldAsDraft`: the door holds the WHOLE write — nothing happens (no
+   * run row, no model call) before the person accepts. Only then does the
+   * agent's "writes need approval" switch (rung 5) yield to the held draft
+   * too: the accept is the ask it wants. A one-shot run (`executor:
+   * "generate"`) is NOT held — `runPlaybook` makes its model call at once —
+   * so the door leaves this unset and rung 5 still proposes it. Every floor
+   * and rule above 5 still decides first, and the channel (7) still tightens.
+   * Server-set by the door, never from a request; absent = not held whole.
+   */
+  heldBeforeAnyEffect?: boolean;
   /**
    * Server-resolved TRUST of the acting channel's ORIGIN — the #4
    * instruction-provenance signal, consumed at rung 2.55. `"untrusted"` for an
@@ -1952,6 +1976,15 @@ function memberReasonOf(
     typeof code === "string" &&
     Object.hasOwn(PROPOSE_REASON, code)
     ? (code as keyof typeof PROPOSE_REASON)
+    : undefined;
+}
+
+/** The confused-deputy guard's force: a person's automation an AI set off. */
+function setOffAutomationReason(
+  input: AgentPolicyInput
+): "AGENT_SET_OFF_AUTOMATION" | undefined {
+  return input.forcePropose === true && input.setOffAutomation === true
+    ? "AGENT_SET_OFF_AUTOMATION"
     : undefined;
 }
 
@@ -2173,6 +2206,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     // write itself (never from the caller), so the review says the real why.
     const ownReason =
       FORCED_WRITE_REASON[`${input.subjectType}.${input.action}`] ??
+      setOffAutomationReason(input) ??
       memberReasonOf(input);
     if (ownReason) {
       return {
@@ -2504,7 +2538,12 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // 5. writesRequireProposal → propose on non-pure-read writes.
   if (
     input.writesRequireProposal === true &&
-    !isPureReadAction(subjectType, action, eventKey)
+    !isPureReadAction(subjectType, action, eventKey) &&
+    !(
+      input.heldAsDraft === true &&
+      input.heldBeforeAnyEffect === true &&
+      isHeldDraftWrite(eventKey)
+    )
   ) {
     return {
       verdict: "propose",

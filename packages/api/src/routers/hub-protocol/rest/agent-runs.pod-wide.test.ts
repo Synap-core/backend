@@ -26,10 +26,14 @@ const appended: any[] = [];
 
 // PARTIAL mock via importOriginal — a whole-module factory nulls every sibling
 // export and this graph pulls in far more of @synap/database than we stub.
+const loadName = vi.hoisted(() => vi.fn());
+
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
+    // The loader reads the package's own db, not this mock: stub the door.
+    loadAgentDisplayName: loadName,
     eventRepository: {
       append: async (e: any) => {
         appended.push(e);
@@ -40,7 +44,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     // the notification is never suppressed by the storm guard.
     db: {
       select: () => ({
-        from: () => ({ where: () => ({ limit: async () => [] }) }),
+        from: () => ({
+          where: () => ({ limit: async () => [] }),
+        }),
       }),
     },
   };
@@ -89,6 +95,8 @@ const baseRun = {
 
 beforeEach(() => {
   appended.length = 0;
+  loadName.mockReset();
+  loadName.mockResolvedValue("Brand reviewer");
   createForWorkspace.mockClear();
   create.mockClear();
 });
@@ -135,6 +143,34 @@ describe("POST /agent-runs — failed-run notification routing", () => {
     // Collapse scope is the RECIPIENT — keying on `pod:` alone would let one
     // user's cooldown suppress another user's alert for the same agent id.
     expect(arg.groupKey).toBe(`pod:${USER}:agent.task_failed:agent-1`);
+  });
+
+  it("the notification names the agent, never its type token", async () => {
+    await post({
+      ...baseRun,
+      workspaceId: null,
+      runStatus: "failed",
+      errorMessage: "boom",
+    });
+    expect(loadName).toHaveBeenCalledWith({
+      agentUserId: "agent-1",
+      agentType: "meta",
+    });
+    expect((create.mock.calls[0][0] as any).data.agentName).toBe(
+      "Brand reviewer"
+    );
+  });
+
+  it("a failed name lookup still raises the alert, named by the type", async () => {
+    loadName.mockRejectedValue(new Error("db down"));
+    const res = await post({
+      ...baseRun,
+      workspaceId: null,
+      runStatus: "failed",
+      errorMessage: "boom",
+    });
+    expect(res.status).toBe(200);
+    expect((create.mock.calls[0][0] as any).data.agentName).toBe("meta");
   });
 
   it("a failed WORKSPACE run still fans out to members", async () => {

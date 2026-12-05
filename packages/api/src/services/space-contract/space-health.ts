@@ -176,7 +176,24 @@ export interface SpaceHealthInputs {
   }>;
   /** `settings.healthIgnores` as stored (any shape: it is parsed here). */
   ignores: Read<unknown>;
+  /**
+   * Why the reader's key may not read this space's playbooks whole (its
+   * grant), or absent/null when it may. The playbook rows, and the contract's
+   * own playbook-derived parts (statuses an owner holds, readers of a rule),
+   * are then a PARTIAL picture: every check that rests on them says
+   * `cannot_tell` with this reason, never `ok` and never a count of 0.
+   */
+  playbooksWithheld?: string | null;
 }
+
+/** The checks that rest on the space's playbooks (rows or the contract's reads of them). */
+const PLAYBOOK_DERIVED: ReadonlySet<HealthCheckId> = new Set([
+  "playbook-overlap",
+  "playbook-budget",
+  "rule-without-reader",
+  "status-without-owner",
+  "playbook-undeclared-status",
+]);
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -404,11 +421,13 @@ function ruleReaders(i: SpaceHealthInputs): Partial_ {
     return { status: "missing", reason: r.reason, notes: [], findings: [] };
   const t = i.contract.totals.readers;
   const complete = t.shown === t.total && !t.atLeast;
+  // A reader of a rule is a playbook guidance ref (`skill:`, `kind:`...) whose
+  // slug names the rule (equals its key or ends `/<key>`): `refReadsRule`.
   const unread = r.value.declared.filter(
     (key) => !r.value.readers.some((x) => refReadsRule(x.ref, key))
   );
   if (unread.length === 0) return done([], []);
-  // `entity:<id>` refs name a rule row by id, and the contract carries rule
+  // `entity:<id>` refs name an entity by id, and the contract carries rule
   // KEYS only: one of them may be this rule. `space-start` matches on the raw
   // `skill:<key>` alone; here the doubt lowers the tier instead.
   const viaEntity = r.value.readers.some((x) => x.ref.startsWith("entity:"));
@@ -428,7 +447,7 @@ function ruleReaders(i: SpaceHealthInputs): Partial_ {
           tier: viaEntity ? ("info" as const) : ("warn" as const),
           what: `The space declares the rule "${key}" but no playbook names it in a guidance ref${viaEntity ? " (some read an entity ref, which may be it)" : ""}.`,
           evidence: [{ kind: "rule", name: key }],
-          fix: `Add a guidance ref (skill:<slug of ${key}>) to the playbook that must follow it, or drop the rule.`,
+          fix: `Add a guidance ref to the playbook that must follow it (skill:<slug of ${key}>, or a kind: ref whose slug is ${key}), or drop the rule.`,
         },
         i.since
       )
@@ -542,7 +561,9 @@ function ownerless(i: SpaceHealthInputs): Partial_ {
       finding(
         {
           key: `status-without-owner:${k.profileSlug}`,
-          tier: k.role === "main" ? "warn" : "info",
+          // Every kind the space handles but a helper is a main kind (a space may
+          // declare several in `intent.produces`; `primary` is optional).
+          tier: k.role !== "helper" ? "warn" : "info",
           what: `${unowned.length} status(es) of "${k.profileSlug}" are moved by nobody declared (no stage enters or reaches them, and they are not human-only): ${unowned.map((s) => s.key).join(", ")}.`,
           evidence: unowned.map((s) => ({
             kind: "status" as const,
@@ -725,7 +746,15 @@ export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
   const checks: HealthCheck[] = HEALTH_CHECK_IDS.map((id) => {
     let part: Partial_;
     try {
-      part = RUN[id](i);
+      part =
+        i.playbooksWithheld && PLAYBOOK_DERIVED.has(id)
+          ? {
+              status: "cannot_tell",
+              reason: `${i.playbooksWithheld}: not "ok" and not "none"`,
+              notes: [],
+              findings: [],
+            }
+          : RUN[id](i);
     } catch (e) {
       part = {
         status: "unavailable",

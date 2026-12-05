@@ -347,3 +347,13 @@ export {
   type ThingStatusRole,
   type ThingStatusStrip,
 } from "./thing.js";
+
+export {
+  FORWARD_REFUSALS,
+  decideForwardMove,
+  movePathOf,
+  planPathApproval,
+  mergeMovePath,
+  type ForwardRefusal,
+  type ForwardMoveDecision,
+} from "./forward.js";

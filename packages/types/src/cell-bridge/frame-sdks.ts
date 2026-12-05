@@ -227,7 +227,9 @@ export const SYNAP_VIEW_SDK: string = `
           // frame is about: surfaceContextInitFields), only when sent. Without
           // them a document editor frame never learned its document (founder,
           // 3 Dec 2026: "This renderer was opened without anything to show").
-          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand'];
+          // Contract v9's 'proposed' (the object as a pending request would
+          // leave it) too: a host sends it only to a cell that declared it.
+          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed'];
           for (var i = 0; i < V3_FIELDS.length; i++) {
             if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
           }

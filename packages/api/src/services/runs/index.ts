@@ -59,6 +59,7 @@ import {
 import { authoredByUser } from "../agent-identity-service.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import {
   runSubjectColumn,
   runSubjectMatches,
@@ -559,6 +560,10 @@ async function listPlaybookRuns(
     .where(
       and(
         userVisibleWhere(playbookRuns.workspaceId, userId),
+        // The key's grant (`playbook` subject; absent for an unfenced caller):
+        // the run row names the playbook and carries its summary, so the
+        // session half's own readability (the join above) is not enough.
+        grantReadPredicate(playbookRuns),
         exactRunId ? eq(playbookRuns.id, exactRunId) : undefined,
         flowId ? eq(playbookRuns.playbookId, flowId) : undefined,
         scope.workspaceId

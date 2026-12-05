@@ -32,6 +32,11 @@ export interface ApproveChoice {
    * without review (`proposals.approve` `allowWithoutReview`).
    */
   allowWithoutReview?: boolean;
+  /**
+   * A move of several steps: approve only up to this one ("Stop at Fixed",
+   * `proposals.approve` `stopAt`). Absent: every step.
+   */
+  stopAt?: string;
 }
 
 /**
@@ -68,6 +73,7 @@ export function approveInput(
       ? { identityResolutionForTwins: choice.identityResolutionForTwins }
       : {}),
     ...(choice.allowWithoutReview ? { allowWithoutReview: true } : {}),
+    ...(choice.stopAt ? { stopAt: choice.stopAt } : {}),
   };
 }
 

@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  /** Every statement drizzle sends, so a test can read the real SQL. */
+  seen: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -30,6 +32,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
+  const query = client.query.bind(client);
+  (client as unknown as { query: unknown }).query = (
+    sql: string,
+    params?: unknown[],
+    opts?: unknown
+  ) => {
+    h.seen.push(sql);
+    return query(sql, params, opts as never);
+  };
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client);
   return { ...actual, db, getDb: async () => db };
@@ -42,6 +53,8 @@ import { db } from "@synap/database";
 import {
   FOLLOW_UP_LEAD_MS,
   LIVE_BUILD_LOOKBACK_MS,
+  PR_FACT_LEAD_MS,
+  prFactsSinceFor,
   pullRequestKey,
   readPullRequestStates,
 } from "../pr-state.js";
@@ -362,6 +375,118 @@ describe("readPullRequestStates — the load it puts on the events hypertable", 
       counted
     );
     expect(selects).toBe(8);
+  });
+});
+
+describe("readPullRequestStates — one read per request, bounded, projected", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const counting = () => {
+    const box = { selects: 0 };
+    const counted = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === "select") {
+          return (...args: unknown[]) => {
+            box.selects += 1;
+            return Reflect.apply(target.select, target, args);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    return { box, counted };
+  };
+
+  it("a read asking a SUBSET of a running read's PRs joins it, and gets only its own PRs", async () => {
+    const { box, counted } = counting();
+    const [all, one] = await Promise.all([
+      readPullRequestStates(
+        [
+          { repo: REPO, number: 285 },
+          { repo: REPO, number: 286 },
+        ],
+        reader,
+        counted
+      ),
+      readPullRequestStates([{ repo: REPO, number: 285 }], reader, counted),
+    ]);
+    // One PR-facts query and one follow-up, for both callers.
+    expect(box.selects).toBe(2);
+    expect([...one.keys()]).toEqual([
+      pullRequestKey({ repo: REPO, number: 285 }),
+    ]);
+    expect(one.get(pullRequestKey({ repo: REPO, number: 285 }))).toEqual(
+      all.get(pullRequestKey({ repo: REPO, number: 285 }))
+    );
+  });
+
+  it("a read bounded EARLIER than the running one, or asking a PR it lacks, reads on its own", async () => {
+    const { box, counted } = counting();
+    const late = new Date(Date.UTC(2026, 9, 1));
+    const early = new Date(Date.UTC(2026, 8, 1));
+    await Promise.all([
+      readPullRequestStates([{ repo: REPO, number: 285 }], reader, counted, {
+        since: late,
+      }),
+      // Earlier bound: the running read may lack its older facts.
+      readPullRequestStates([{ repo: REPO, number: 285 }], reader, counted, {
+        since: early,
+      }),
+      // A PR the running read does not ask.
+      readPullRequestStates(
+        [
+          { repo: REPO, number: 285 },
+          { repo: REPO, number: 286 },
+        ],
+        reader,
+        counted,
+        { since: late }
+      ),
+    ]);
+    expect(box.selects).toBe(6);
+  });
+
+  it("`since` bounds the PR facts: a PR whose facts all precede it is not read", async () => {
+    const ref = { repo: REPO, number: 285 };
+    // #285's facts are on 27 Oct 2026 (`at`).
+    const after = await readPullRequestStates([ref], reader, db, {
+      since: new Date(Date.UTC(2026, 9, 28)),
+    });
+    expect(after.has(pullRequestKey(ref))).toBe(false);
+    const before = await readPullRequestStates([ref], reader, db, {
+      since: new Date(Date.UTC(2026, 9, 26)),
+    });
+    expect(before.get(pullRequestKey(ref))?.state).toBe("merged");
+  });
+
+  it("reads only the JSON keys the fold uses, never the whole payload", async () => {
+    h.seen.length = 0;
+    const states = await readPullRequestStates(
+      [{ repo: REPO, number: 285 }],
+      reader
+    );
+    // The fold still gets what it needs (state, checks, deployed).
+    expect(
+      states.get(pullRequestKey({ repo: REPO, number: 285 }))
+    ).toMatchObject({ state: "merged", checks: "failed", deployed: true });
+    const facts = h.seen.filter((q) => /from "events"/.test(q));
+    // Non-vacuity: the PR facts query and its follow-up.
+    expect(facts.length).toBeGreaterThanOrEqual(2);
+    for (const q of facts.filter((q) => !/'live'/.test(q))) {
+      expect(q).toMatch(/jsonb_build_object\('repo'/);
+      expect(q).not.toMatch(/select "type", "timestamp", "data" from/);
+    }
+  });
+
+  it("prFactsSinceFor: the earliest session's start less the lead; unknown when a start is", () => {
+    const a = new Date(Date.UTC(2026, 11, 1));
+    const b = "2026-12-03T00:00:00.000Z";
+    expect(prFactsSinceFor([b, a])?.getTime()).toBe(
+      a.getTime() - PR_FACT_LEAD_MS
+    );
+    expect(PR_FACT_LEAD_MS).toBe(7 * DAY);
+    expect(prFactsSinceFor([a, null])).toBeUndefined();
+    expect(prFactsSinceFor([a, "not a date"])).toBeUndefined();
+    expect(prFactsSinceFor([])).toBeUndefined();
   });
 });
 

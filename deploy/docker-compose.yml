@@ -852,15 +852,31 @@ services:
       - synap-net
     ports:
       - "127.0.0.1:8108:8108"
+    # READINESS, not an open port: GET /health must answer {"ok":true}.
+    # On 1 Dec 2026 a full disk failed a raft snapshot and the node went to
+    # braft STATE_ERROR, which it never leaves without a restart: the port kept
+    # accepting, /health said {"ok":false} (503), every search failed for two
+    # days, and a TCP check kept the container "healthy". Unhealthy is what
+    # `synap heal` (synap-heal.timer) restarts, within its budget, and tells
+    # the owner about. 6 failures x 30 s = 3 min unready before Docker says
+    # unhealthy; start_period covers loading a large index after a (re)start.
+    # The image has bash and coreutils, no curl. Daemon-free test:
+    # deploy/__tests__/typesense-readiness.test.sh.
     healthcheck:
       test:
-        [
-          "CMD-SHELL",
-          "timeout 1 bash -c 'cat < /dev/null > /dev/tcp/localhost/8108' || exit 1",
-        ]
-      interval: 10s
+        - CMD
+        - timeout
+        - "4"
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8108 &&
+          printf 'GET /health HTTP/1.0\r\n\r\n' >&3 &&
+          grep -q '"ok":true' <&3
+      interval: 30s
       timeout: 5s
-      retries: 3
+      retries: 6
+      start_period: 10m
 
   # ============================================================================
   # ORY KRATOS (Authentication)

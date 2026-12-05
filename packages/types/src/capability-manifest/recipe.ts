@@ -12,6 +12,8 @@
  *                       against its verify record before a run)
  *   gotchas             what goes wrong, in plain words
  *   effect              `read` or `write` (absent: `write`), see RECIPE_EFFECTS
+ *   answer              `json`: the run's printed JSON is its answer, sent to
+ *                       the pod (absent: a write's stdout is not sent)
  *
  * Placeholders in `args` are `{name}` (the agent-wake grammar): a declared param,
  * `{workdir}` (the run's scratch folder), `{script:<file>}` (the path the runner
@@ -54,6 +56,16 @@ export type RecipeParamType = (typeof RECIPE_PARAM_TYPES)[number];
  */
 export const RECIPE_EFFECTS = ["read", "write"] as const;
 export type RecipeEffect = (typeof RECIPE_EFFECTS)[number];
+
+/**
+ * What a recipe's run sends back as its answer: `json` = the one JSON value
+ * it prints on stdout, which the runner sends to the pod (synap-cli #135).
+ * A write recipe sends nothing printed unless it declares this (a security
+ * review: stdout of a write is not shipped by default); the pod forwards it
+ * on the job's spec (`answer`), and `library.add` requires it.
+ */
+export const RECIPE_ANSWERS = ["json"] as const;
+export type RecipeAnswer = (typeof RECIPE_ANSWERS)[number];
 
 /** Placeholders the runner fills, never the caller. */
 export const RECIPE_RESERVED = ["workdir"] as const;
@@ -177,6 +189,8 @@ export const recipeSchema = z
       .optional(),
     gotchas: z.array(z.string().min(1)).min(1),
     effect: z.enum(RECIPE_EFFECTS).optional(),
+    /** `json`: the printed JSON is the run's answer, sent to the pod. */
+    answer: z.enum(RECIPE_ANSWERS).optional(),
   })
   .strict()
   .superRefine((r, ctx) => {

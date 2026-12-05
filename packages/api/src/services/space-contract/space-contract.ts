@@ -149,6 +149,17 @@ export const CONTRACT_LIST_CAP = 20;
 /** Kinds whose flow is read: the main one, its helpers, then the other outputs. */
 export const CONTRACT_KIND_CAP = 8;
 
+/**
+ * What a read of the contract derives. `full` = everything (a full orient, the
+ * health checks). `start` = only what the start block and the generated skill
+ * render: the MAIN kind's flow (not every output kind's), and no surfaces and
+ * no automations. ONE derivation: the same sources and rules, fewer reads.
+ * A `start` contract answers the fields it does not read as `unavailable`
+ * ("not read in this scope"), never as a fact, and is never served to a caller
+ * that asked for `full` (`space-start-read.ts` keys its cache by scope).
+ */
+export type ContractScope = "full" | "start";
+
 /** How many of a list the contract carries, and how many exist. */
 export interface ContractTotal {
   total: number;
@@ -419,13 +430,16 @@ const NONE: ContractTotal = { total: 0, shown: 0 };
  */
 export async function assembleSpaceContract(
   workspaceId: string,
-  src: ContractSources
+  src: ContractSources,
+  opts: { scope?: ContractScope } = {}
 ): Promise<SpaceContract> {
+  const light = opts.scope === "start";
+  const NOT_READ = "not read in the start scope: read the full contract";
   // Everything that needs nothing from the others starts NOW, together.
   const spaceRead = settle(src.space);
   const playbooksRead = settle(src.playbooks);
   const usesRead = settle(src.uses);
-  const surfacesRead = settle(src.surfaces);
+  const surfacesRead = light ? Promise.resolve(null) : settle(src.surfaces);
 
   // The kinds' flows wait only on the space's declared outputs, then run
   // together (one read per kind, never one after another). The main kind,
@@ -439,7 +453,10 @@ export async function assembleSpaceContract(
       if (k !== primaryOutput && helpers.includes(k)) all.push([k, "helper"]);
     for (const k of produces)
       if (k !== primaryOutput && !helpers.includes(k)) all.push([k, "output"]);
-    const kinds = all.slice(0, CONTRACT_KIND_CAP);
+    // The start scope reads the main kind's flow only (the block renders no other).
+    const kinds = all.slice(0, light ? 1 : CONTRACT_KIND_CAP);
+    if (light && kinds[0]?.[1] !== "main")
+      return { totalKinds: all.length, kinds: [] };
     const reads = await Promise.all(
       kinds.map(([slug]) => settle(() => src.flow(slug)))
     );
@@ -476,9 +493,13 @@ export async function assembleSpaceContract(
   // ── objects (main, helpers, outputs) ──
   let objects: SpaceContract["objects"];
   if (!row) objects = spaceFail(["space intent", "flow.of"]);
+  else if (light && flowsAll && flowsAll.totalKinds > 0 && !flows?.length)
+    // The start scope read no flow because the space has no MAIN kind: the
+    // kinds exist, so this is "no main", never "declares no output kind".
+    objects = derived(["space intent", "flow.of"], []);
   else if (!flows || flows.length === 0)
     objects = missing(
-      "The space declares no output kind (no main object, no supporting object)."
+      "The space declares no output kind. A space that moves work lists the kinds it handles in `intent.produces` (a list; `intent.primary` is optional); a library declares none on purpose."
     );
   else
     objects = derived(
@@ -491,7 +512,10 @@ export async function assembleSpaceContract(
   let governanceTotal = NONE;
   let governance: SpaceContract["governance"];
   if (!row) governance = spaceFail(["flow.of"]);
-  else if (!main) governance = missing("The space declares no main object.");
+  else if (!main)
+    governance = missing(
+      "No primary kind is declared (`intent.primary`): statuses are read per kind, not as one governed path."
+    );
   else if (!main[2].ok) governance = unavailable(["flow.of"], main[2].error);
   else if (!main[2].value)
     governance = missing(
@@ -538,8 +562,11 @@ export async function assembleSpaceContract(
   let automationsTotal = NONE;
   let automations: SpaceContract["automations"];
   if (!row) automations = spaceFail(["flow.of"]);
+  else if (light) automations = unavailable(["flow.of"], NOT_READ);
   else if (!flows || flows.length === 0)
-    automations = missing("The space declares no output kind.");
+    automations = missing(
+      "The space declares no output kind (a space that moves work lists them in `intent.produces`; a library declares none)."
+    );
   else {
     const failed = flows.find(([, , r]) => !r.ok);
     const withheld = flows
@@ -666,16 +693,18 @@ export async function assembleSpaceContract(
               });
         })();
 
-  const surfacesField: SpaceContract["surfaces"] = !surfaces.ok
-    ? unavailable(["surfacesForObject"], surfaces.error)
-    : surfaces.value.rows.length === 0 &&
-        surfaces.value.unavailable.length === 0
-      ? missing("The space carries no surface.")
-      : derived(["surfacesForObject"], {
-          total: surfaces.value.rows.length,
-          rows: surfaces.value.rows.slice(0, CONTRACT_LIST_CAP),
-          unavailable: surfaces.value.unavailable,
-        });
+  const surfacesField: SpaceContract["surfaces"] = !surfaces
+    ? unavailable(["surfacesForObject"], NOT_READ)
+    : !surfaces.ok
+      ? unavailable(["surfacesForObject"], surfaces.error)
+      : surfaces.value.rows.length === 0 &&
+          surfaces.value.unavailable.length === 0
+        ? missing("The space carries no surface.")
+        : derived(["surfacesForObject"], {
+            total: surfaces.value.rows.length,
+            rows: surfaces.value.rows.slice(0, CONTRACT_LIST_CAP),
+            unavailable: surfaces.value.unavailable,
+          });
 
   const versions = playbooks.ok
     ? capped(playbooks.value.rows.map((p) => [p.id, p.version] as const))

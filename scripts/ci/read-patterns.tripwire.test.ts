@@ -1,5 +1,5 @@
 /**
- * TRIPWIRE (per-file ratchet) — three slow read patterns are never written again.
+ * TRIPWIRE (per-file ratchet) — four slow read patterns are never written again.
  *
  * The pod-latency wave (founder, 27 Nov 2026) fixed each one by hand on a
  * live pod; this makes a NEW occurrence fail CI. The detector is the one
@@ -12,6 +12,9 @@
  *   (backend#1341; cast the value with `uuidFromTextSql`).
  * - `proposal-data-whole`: a list or aggregate read selects the whole
  *   `proposals.data` (backend#1345; project the key the caller reads).
+ * - `document-working-state`: a read loads the whole `documents` row, with
+ *   `working_state` (the live room's base64 Y.Doc, megabytes) in it; name the
+ *   columns (`documentReadColumns`) or `columns: { workingState: false }`.
  *
  * Scanned set: DERIVED, every `.ts`/`.tsx` under `packages/<pkg>/src` and
  * `apps/<app>/src` minus tests, declarations and build output.
@@ -96,7 +99,7 @@ const sitesIn = (src: string, pattern: ReadPattern) =>
     (s) => s.pattern === pattern
   );
 
-const IMPORTS = `import { automationRuns, events, focusSessions, links, proposals, secrets } from "@synap/database";
+const IMPORTS = `import { automationRuns, documents, events, focusSessions, links, proposals, secrets } from "@synap/database";
 import { and, eq, gte, inArray } from "drizzle-orm";
 import { sql as drizzleSql } from "drizzle-orm";
 `;
@@ -385,6 +388,102 @@ await db
     });
   });
 
+  describe("document-working-state", () => {
+    const n = (src: string) =>
+      sitesIn(`${IMPORTS}${src}`, "document-working-state").length;
+
+    it("flags a whole-row read: select(), a whole-table property, getTableColumns, the relational API", () => {
+      expect(
+        n(
+          "await db.select().from(documents).where(eq(documents.id, id)).limit(1);"
+        )
+      ).toBe(1);
+      expect(
+        n(
+          "await db.select().from(focusSessions).innerJoin(documents, eq(documents.id, focusSessions.id));"
+        )
+      ).toBe(1);
+      expect(n("await db.select({ doc: documents }).from(documents);")).toBe(1);
+      expect(
+        n(
+          "await db.select({ ...getTableColumns(documents), n: x }).from(documents);"
+        )
+      ).toBe(1);
+      expect(
+        n(
+          "await db.query.documents.findFirst({ where: eq(documents.id, id) });"
+        )
+      ).toBe(1);
+      expect(
+        n(
+          "await db.query.documents.findMany({ columns: { id: true, workingState: true } });"
+        )
+      ).toBe(1);
+      expect(
+        n(
+          "await db.update(documents).set({ title: t }).where(eq(documents.id, id)).returning();"
+        )
+      ).toBe(1);
+      expect(
+        sitesIn(
+          "await client.query(`SELECT * FROM documents WHERE id = $1`, [id]);",
+          "document-working-state"
+        )
+      ).toHaveLength(1);
+    });
+
+    it("passes a named column list, the shared read columns, and a column left out", () => {
+      expect(
+        n(
+          "await db.select({ id: documents.id, title: documents.title }).from(documents);"
+        )
+      ).toBe(0);
+      expect(n("await db.select(documentReadColumns).from(documents);")).toBe(
+        0
+      );
+      expect(
+        n(
+          "const COLS = { id: documents.id } as const;\nawait db.select(COLS).from(documents);"
+        )
+      ).toBe(0);
+      expect(
+        n(
+          "await db.query.documents.findFirst({ where: w, columns: { workingState: false } });"
+        )
+      ).toBe(0);
+      expect(
+        n(
+          "await db.query.documents.findFirst({ where: w, columns: { id: true, title: true } });"
+        )
+      ).toBe(0);
+      expect(
+        n(
+          "await db.update(documents).set({ title: t }).returning(documentReadColumns);"
+        )
+      ).toBe(0);
+      // A new row has no live state: an insert's returning is not a read of it.
+      expect(n("await db.insert(documents).values(v).returning();")).toBe(0);
+      // Another table is not documents.
+      expect(
+        n(
+          "await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);"
+        )
+      ).toBe(0);
+    });
+
+    it("a marker justifies the room load that needs the value", () => {
+      const r = findReadPatternSites(
+        "fixture.ts",
+        `${IMPORTS}
+// read-guard: the room load reads the saved Y.Doc
+const doc = await db.query.documents.findFirst({ where: w });`
+      );
+      expect(r.sites).toMatchObject([
+        { pattern: "document-working-state", justified: true },
+      ]);
+    });
+  });
+
   describe("the read-guard marker", () => {
     it("justifies the site it sits on or above; an empty or orphan marker is reported", () => {
       const src = `${IMPORTS}
@@ -462,8 +561,10 @@ const FIXED: Array<{
   {
     pattern: "key-cast-to-text",
     file: "packages/api/src/services/focus-sessions/session-interactions.ts",
-    fixed: "eq(events.id, uuidFromTextSql(triggerEventText))",
-    regressed: "eq(drizzleSql`${events.id}::text`, triggerEventText)",
+    // The triggering events are probed by the ids the runs named (a value
+    // list, no cast); the run itself is still probed through its key.
+    fixed: "eq(automationRuns.id, uuidFromTextSql(runIdText))",
+    regressed: "eq(drizzleSql`${automationRuns.id}::text`, runIdText)",
   },
   {
     pattern: "proposal-data-whole",
@@ -479,6 +580,30 @@ const FIXED: Array<{
       "drizzleSql<unknown>`jsonb_build_object('dispositions', ${proposals.data} -> 'dispositions')`",
     regressed: "proposals.data",
   },
+  {
+    pattern: "document-working-state",
+    file: "packages/jobs/src/workers/snapshot-worker.ts",
+    fixed: "columns: { workingState: false },",
+    regressed: "",
+  },
+  {
+    pattern: "document-working-state",
+    file: "packages/api/src/routers/file-upload.ts",
+    fixed: ".select(documentReadColumns)",
+    regressed: ".select()",
+  },
+  {
+    pattern: "document-working-state",
+    file: "packages/database/src/repositories/document-repository.ts",
+    fixed: ".returning(documentReadColumns)",
+    regressed: ".returning()",
+  },
+  {
+    pattern: "document-working-state",
+    file: "packages/search/src/services/indexing-service.ts",
+    fixed: "columns: { workingState: false },",
+    regressed: "",
+  },
 ];
 
 /** One real offender per pattern the scan must keep seeing (fix it: pin another). */
@@ -489,6 +614,8 @@ const KNOWN_POSITIVE: Record<ReadPattern, string> = {
     "packages/api/src/services/diagnose/automation-dispatch.ts",
   "proposal-data-whole":
     "packages/database/src/repositories/proposal-repository.ts",
+  // The room load is the one justified reader of `working_state` (a marker).
+  "document-working-state": "packages/realtime/src/yjs-server.ts",
 };
 
 describe("read-patterns: the scan reaches the tree (non-vacuity)", () => {
@@ -537,7 +664,12 @@ describe("read-patterns: the scan reaches the tree (non-vacuity)", () => {
         (s) => s.pattern === pattern
       ).length
     ).toBeGreaterThanOrEqual(1);
-    expect(scan.counts[pattern][file] ?? 0).toBeGreaterThanOrEqual(1);
+    const marked = scan.justified.filter(
+      (j) => j.startsWith(`${file}:`) && j.includes(`[${pattern}]`)
+    ).length;
+    expect((scan.counts[pattern][file] ?? 0) + marked).toBeGreaterThanOrEqual(
+      1
+    );
   });
 });
 

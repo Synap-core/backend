@@ -29,9 +29,14 @@
  *     space and the frame has none (`cellBridgeReadRefusal`), with only its
  *     own params (`pickBridgeParams`), at most 8 in flight, an answer of at
  *     most 1 M characters (`cellBridgeAnswer`); a failed read is an ERROR;
- *   - a write: refused for a page and for a frame without a type
- *     (`cellBridgeWriteRefusal`), only an op of `CELL_BRIDGE_WRITE_OPS` with a
- *     checked payload (`pickBridgeWritePayload`), stamped by the HOST with
+ *     a read asked again while it runs (the page SDK's retry) is read,
+ *     counted and answered once (`cellBridgeReadKey`);
+ *   - a write: refused, every one, while the frame draws a proposed state
+ *     (its init carries `proposed`, contract v9: a pending request is
+ *     read-only, deciding it is the host's bar); refused for a page and for
+ *     a frame without a type (`cellBridgeWriteRefusal`), only an op of
+ *     `CELL_BRIDGE_WRITE_OPS` with a checked payload
+ *     (`pickBridgeWritePayload`), stamped by the HOST with
  *     `viewContext`, `source: "user"` and its lens; the frame reads what the
  *     pod answered (approved, proposed or denied), never an optimistic yes;
  *   - `synap:context` → the host's context (`context()`, frame contract v3),
@@ -52,6 +57,7 @@ import {
   cellBridgeAnswer,
   cellBridgeContextAnswer,
   cellBridgeErrorText,
+  cellBridgeReadKey,
   type CellBridgeEventLike,
   type CellBridgeTarget,
 } from "./host.js";
@@ -79,6 +85,7 @@ import {
   type CellFrameErrorReason,
 } from "./messages.js";
 import type { CellFrameInitContext } from "./module-frame.js";
+import { CELL_FRAME_PROPOSED_WRITE_REFUSED } from "./proposed-input.js";
 import type { SurfaceContext } from "./surface-context.js";
 
 /** The lens the host stamps on every read and write: never the frame's. */
@@ -194,6 +201,8 @@ function mutateAnswer(
 /** The `message` handler for one running module frame (one per frame load). */
 export function createCellFrameHost(options: CellFrameHostOptions) {
   let inFlight = 0;
+  // The reads running now, by `cellBridgeReadKey`.
+  const running = new Set<string>();
   let ready = false;
   let mounted = false;
   const mechanism = options.mechanism ?? "module";
@@ -280,21 +289,24 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           fail(CELL_FRAME_NO_READS);
           return;
         }
+        const params = pickBridgeParams(msg.operation, msg.params);
+        const key = cellBridgeReadKey(msg.id, msg.operation, params);
+        // A copy of a read that is running: the read in flight answers it.
+        if (running.has(key)) return;
         if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
           fail(BUSY);
           return;
         }
         inFlight += 1;
+        running.add(key);
         try {
-          const data = await options.read(
-            msg.operation,
-            pickBridgeParams(msg.operation, msg.params)
-          );
+          const data = await options.read(msg.operation, params);
           post(cellBridgeAnswer(msg.id, data));
         } catch (err) {
           fail(cellBridgeErrorText(err));
         } finally {
           inFlight -= 1;
+          running.delete(key);
         }
         return;
       }
@@ -306,6 +318,11 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
             status: "denied",
             error,
           });
+        // A frame drawing a pending request writes nothing (contract v9).
+        if (options.init().proposed !== undefined) {
+          deny(CELL_FRAME_PROPOSED_WRITE_REFUSED);
+          return;
+        }
         const refusal = cellBridgeWriteRefusal(msg.operation, {
           mechanism,
           identity: options.identity,

@@ -28,6 +28,7 @@ import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
 import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.js";
 import { kitLayersImportedBy } from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
+import type { CellFrameProposed } from "./proposed-input.js";
 import {
   frameTokensWithBrand,
   type SurfaceContextAnchor,
@@ -134,6 +135,13 @@ export interface CellFrameInitContext {
   filters?: Record<string, unknown>;
   /** The project's brand; its CSS is already in the frame's tokens. */
   brand?: SurfaceContextBrand | null;
+  /**
+   * Frame contract v9 (`proposed-input.ts`): the object as a pending request
+   * would leave it, only the fields the request sets. Sent ONLY to a cell
+   * that declared the `proposed` input; while it is set, every write from
+   * the frame is answered denied. Absent: the frame draws the object as it is.
+   */
+  proposed?: CellFrameProposed;
 }
 
 const BASE64 =
