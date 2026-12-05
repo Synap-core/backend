@@ -35,15 +35,77 @@ describe("stampAskProvenance — the one stamp", () => {
     expect(s!.askedBy).toBe(AGENT);
   });
 
-  it("a re-ask by ANOTHER agent re-stamps; an unchanged owed slot keeps its asker", () => {
+  it("a re-ask by ANOTHER agent keeps who handed it over; an unchanged owed slot keeps its asker", () => {
     const stored = owedBy(AGENT);
     const [kept] = stampAskProvenance([stored], [{ ...stored }], {
       askedBy: OTHER,
     });
     expect(kept!.askedBy).toBe(AGENT);
+    // Rewording someone else's question does not make it yours: the asker
+    // may withdraw its own question at once (`isOwnAsk`).
     const reasked = { ...stored, ask: { mode: "confirm" as const } };
     const [moved] = stampAskProvenance([stored], [reasked], { askedBy: OTHER });
-    expect(moved!.askedBy).toBe(OTHER);
+    expect(moved!.askedBy).toBe(AGENT);
+  });
+
+  it("an agent re-posing keeps the pod's cause and never lowers a commitment", () => {
+    const cause = { kind: "gate" as const };
+    const raised = { ...owedBy(AGENT), askedBy: undefined, askCause: cause };
+    const [s1] = stampAskProvenance(
+      [raised],
+      [{ ...raised, ask: { mode: "confirm" as const, prompt: "Go?" } }],
+      { askedBy: AGENT }
+    );
+    expect(s1!.askCause).toEqual(cause);
+    expect(s1!.askedBy).toBeUndefined();
+
+    const commitment = {
+      ...owedBy(AGENT),
+      ask: {
+        mode: "confirm" as const,
+        prompt: "Deploy?",
+        stakes: "commitment" as const,
+      },
+    };
+    const [s2] = stampAskProvenance(
+      [commitment],
+      [
+        {
+          ...commitment,
+          ask: { mode: "confirm" as const, prompt: "Deploy now?" },
+        },
+      ],
+      { askedBy: AGENT }
+    );
+    expect(s2!.ask).toMatchObject({
+      prompt: "Deploy now?",
+      stakes: "commitment",
+    });
+    // Its own ROUTINE question it may reword freely, still its own.
+    const [s3] = stampAskProvenance(
+      [owedBy(AGENT)],
+      [
+        {
+          ...owedBy(AGENT),
+          ask: { mode: "confirm" as const, prompt: "Test key?" },
+        },
+      ],
+      { askedBy: AGENT }
+    );
+    expect(s3!.askedBy).toBe(AGENT);
+    expect((s3!.ask as { stakes?: string }).stakes).toBeUndefined();
+  });
+
+  it("a system producer re-posing names its new cause", () => {
+    const old = { kind: "decision" as const, at: "2026-11-01" };
+    const raised = { ...owedBy(AGENT), askedBy: undefined, askCause: old };
+    const fresh = { kind: "decision" as const, at: "2026-12-01" };
+    const [s] = stampAskProvenance(
+      [raised],
+      [{ ...raised, ask: { mode: "confirm" as const, prompt: "Accept?" } }],
+      { askCause: fresh }
+    );
+    expect(s!.askCause).toEqual(fresh);
   });
 
   it("the person handing it to themselves names NOBODY (an old asker never rides)", () => {

@@ -19,7 +19,9 @@
  * M6 — an agent's `retireOutput` on a slot it handed to the PERSON (`owner:
  * "human"`) is that person's gate: it is proposed, never applied. The
  * discriminating input is the real engine: `focus_session.update` is on the
- * default auto list, so without the door's floor it executes.
+ * default auto list, so without the door's floor it executes. A question
+ * the agent posed itself that is not a step only the person may take
+ * applies, with a line in the room.
  *
  * M5 — an agent's `expectedOutputs` proposal stores the list AS SENT, so
  * approving it applies the add-or-update against the row as it is THEN
@@ -62,6 +64,16 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     focus: null as string | null,
+    // Runs inside the own-ask check, before the gate: a write landing there
+    // is the race the row lock must catch.
+    race: null as null | (() => Promise<void>),
+    notices: {
+      posted: [] as string[],
+      post: async (_sessionId: unknown, content: string) => {
+        state.notices.posted.push(content);
+        return true;
+      },
+    },
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -143,7 +155,23 @@ vi.mock("../block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   guidanceForBlockedSlots: vi.fn(async () => undefined),
 }));
-// The room line of an own criteria change (C6): captured, not delivered.
+vi.mock("../session-answer.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../session-answer.js")>();
+  return {
+    ...actual,
+    slotKeepsPersonsStep: async (
+      p: Parameters<typeof actual.slotKeepsPersonsStep>[0]
+    ) => {
+      const keeps = await actual.slotKeepsPersonsStep(p);
+      if (h.race) await h.race();
+      return keeps;
+    },
+  };
+});
+// The room line a door posts: recorded twice over, not delivered (the session
+// room is not minted here). `h.notices.posted` holds the content (an agent
+// withdrawing its own ask); `notices` holds the session id too (an own
+// criteria change, C6).
 const notices = vi.hoisted(
   () => [] as Array<{ sessionId: string; content: string }>
 );
@@ -151,7 +179,7 @@ vi.mock("../../agent-dispatch/binding-call.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   postSessionNotice: vi.fn(async (sessionId: string, content: string) => {
     notices.push({ sessionId, content });
-    return true;
+    return h.notices.post(sessionId, content);
   }),
 }));
 
@@ -311,6 +339,8 @@ beforeEach(async () => {
   await h.client!.exec(migration("0282_governance_reversible_default.sql"));
   await h.client!.exec(migration("0346b_governance_own_organise_default.sql"));
   h.focus = null;
+  h.notices.posted.length = 0;
+  h.race = null;
 });
 
 describe("criteria: an evidence check with no evidenceKey", () => {
@@ -513,6 +543,463 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     expect(
       (await slot(sessionId, "founder-approves")).retiredAt
     ).toBeUndefined();
+  });
+
+  // WHO ASKED decides. Each row rules out one wrong rule: "any person-owned
+  // slot proposes" (the own question), "askedBy alone" (the pod's cause, a
+  // commitment, another agent, a grade, a relayed answer, the relay door's
+  // facts), "the stamp as last written" (the two-patch rewording). Each
+  // fixture differs from the own question by ONE field or fact.
+  const QUESTION = {
+    key: "pick-name",
+    kind: "decision",
+    label: "Pick the release name",
+    status: "pending",
+    owner: "human",
+    owedSince: "2026-12-01T10:00:00.000Z",
+    ask: { mode: "confirm", prompt: "Call it Aurora?" },
+  };
+  async function seedQuestion(
+    extra: Record<string, unknown>,
+    channelId: string | null = null
+  ): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions
+         (id, user_id, title, goal, status, origin, project_id, expected_outputs, criteria, metadata, agent_ids, channel_id, started_at, created_at, updated_at)
+       values ($1, $2, 'Release', 'Name the release', 'active', 'agent', null,
+               $3::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', $4, now(), now(), now())`,
+      [
+        id,
+        USER,
+        JSON.stringify([{ ...QUESTION, ...extra }, AGENT_SLOT]),
+        channelId,
+      ]
+    );
+    return id;
+  }
+  const pendingProposal = (p: {
+    sessionId?: string | null;
+    targetId: string;
+    proposalType: string;
+    governanceReason?: string;
+  }) =>
+    q(
+      `insert into proposals (id, target_type, target_id, proposal_type, status, session_id, governance_reason, data, created_at, updated_at)
+       values ($1, 'entity', $2, $3, 'pending', $4, $5, '{}'::jsonb, now(), now())`,
+      [
+        randomUUID(),
+        p.targetId,
+        p.proposalType,
+        p.sessionId ?? null,
+        p.governanceReason ?? null,
+      ]
+    );
+  const reasonsOf = async (sessionId: string) =>
+    (
+      await q<{ governance_reason: string | null }>(
+        `select governance_reason from proposals where target_id = $1 and status = 'pending'`,
+        [sessionId]
+      )
+    ).rows.map((r) => r.governance_reason);
+  const retire = (sessionId: string) =>
+    updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "pick-name",
+    });
+
+  it("its OWN question applies directly, and the room says so", async () => {
+    const sessionId = await seedQuestion({ askedBy: AGENT });
+    const res = await retire(sessionId);
+    expect(res.status).toBe("updated");
+    expect(
+      (res as { retireOutput?: { result: string } }).retireOutput?.result
+    ).toBe("retired");
+    expect((await slot(sessionId, "pick-name")).retiredReason).toBe(
+      "withdrawn"
+    );
+    expect(await reasonsOf(sessionId)).toEqual([]);
+    expect(h.notices.posted).toEqual([
+      'The agent withdrew its own question "Pick the release name": it no longer needs your answer, so it left your list. Nothing else changed.',
+    ]);
+  });
+
+  it("the pod-posed gate (no asker) proposes, named for what it is", async () => {
+    const sessionId = await seedWithSlots();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "founder-approves",
+    });
+    expect(res.status).toBe("proposed");
+    expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+    expect(h.notices.posted).toEqual([]);
+  });
+
+  for (const [name, extra] of [
+    ["another agent's question", { askedBy: randomUUID() }],
+    [
+      "a question the pod raised (askCause), even stamped with this agent",
+      { askedBy: AGENT, askCause: { kind: "decision" } },
+    ],
+    [
+      "its own COMMITMENT",
+      {
+        askedBy: AGENT,
+        ask: { ...QUESTION.ask, stakes: "commitment" },
+      },
+    ],
+    [
+      "a grade of its work (a criterion slot), even stamped with this agent",
+      { askedBy: AGENT, kind: "criterion", criterionKey: "named" },
+    ],
+    [
+      "its own question whose answer waits for the person's tap",
+      {
+        askedBy: AGENT,
+        pendingRelay: {
+          text: "yes",
+          relayedBy: AGENT,
+          relayedAt: "2026-12-01T11:00:00.000Z",
+        },
+      },
+    ],
+  ] as const) {
+    it(`${name} still proposes, and stays owed`, async () => {
+      const sessionId = await seedQuestion(extra);
+      const res = await retire(sessionId);
+      expect(res.status).toBe("proposed");
+      expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+      expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+      expect(h.notices.posted).toEqual([]);
+    });
+  }
+
+  // The relay door's rule, shared (`slotKeepsPersonsStep`): its own routine
+  // question still proposes when the pod's facts make it the person's step.
+  it("its own question that is an approval card (confirmationId) still proposes", async () => {
+    const channelId = randomUUID();
+    await q(
+      `insert into messages (id, channel_id, content, author_type, metadata, timestamp)
+       values ($1, $2, 'Call it Aurora?', 'ai_agent', $3::jsonb, now())`,
+      [
+        randomUUID(),
+        channelId,
+        JSON.stringify({
+          roomPost: {
+            kind: "question",
+            slotLabel: QUESTION.label,
+            confirmationId: "conf-1",
+          },
+        }),
+      ]
+    );
+    const sessionId = await seedQuestion({ askedBy: AGENT }, channelId);
+    const res = await retire(sessionId);
+    expect(res.status).toBe("proposed");
+    expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+  });
+
+  it("its own question while the session waits at its plan gate still proposes", async () => {
+    const sessionId = await seedQuestion({ askedBy: AGENT });
+    await pendingProposal({
+      sessionId,
+      targetId: sessionId,
+      proposalType: "dev.plan_approval",
+    });
+    const res = await retire(sessionId);
+    expect(res.status).toBe("proposed");
+    expect(await reasonsOf(sessionId)).toContain("WITHDRAWS_PERSONS_ASK");
+  });
+
+  it("its own question about a thing with a pending human-only move still proposes", async () => {
+    const DEAL = randomUUID();
+    await pendingProposal({
+      targetId: DEAL,
+      proposalType: "entity.update",
+      governanceReason: "HUMAN_ONLY_STATUS",
+    });
+    const sessionId = await seedQuestion({
+      askedBy: AGENT,
+      ask: { ...QUESTION.ask, lookedAt: [{ kind: "entity", id: DEAL }] },
+    });
+    const res = await retire(sessionId);
+    expect(res.status).toBe("proposed");
+    expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+  });
+
+  // TWO PATCHES: reword the question first (an agent may re-pose an owed
+  // slot), then withdraw it. The rewording must not make it the agent's own.
+  for (const [name, extra] of [
+    ["a question the pod raised", { askCause: { kind: "gate" } }],
+    ["another agent's question", { askedBy: randomUUID() }],
+    [
+      "its own commitment",
+      { askedBy: AGENT, ask: { ...QUESTION.ask, stakes: "commitment" } },
+    ],
+  ] as const) {
+    it(`${name}, reworded then withdrawn, still proposes`, async () => {
+      const sessionId = await seedQuestion(extra);
+      const reworded = await updateFocusSession({
+        sessionId,
+        userId: USER,
+        agentUserId: AGENT,
+        expectedOutputs: [
+          {
+            key: QUESTION.key,
+            kind: QUESTION.kind,
+            label: QUESTION.label,
+            owner: "human",
+            ask: { mode: "confirm", prompt: "Call it Borealis?" },
+          },
+        ] as never,
+      });
+      expect(reworded.status).toBe("updated");
+      expect(
+        ((await slot(sessionId, "pick-name")).ask as { prompt: string }).prompt
+      ).toBe("Call it Borealis?");
+      const res = await retire(sessionId);
+      expect(res.status).toBe("proposed");
+      expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+      expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+    });
+  }
+
+  // RENAMED: the merge finds the stored slot by its KEY, so the stamp must
+  // too, or a new label reads as a new question posed by this agent.
+  for (const [name, extra, ask] of [
+    [
+      "a question the pod raised",
+      { askCause: { kind: "gate" } },
+      { mode: "confirm", prompt: "Call it Borealis?" },
+    ],
+    [
+      "another agent's question",
+      { askedBy: randomUUID() },
+      { mode: "confirm", prompt: "Call it Borealis?" },
+    ],
+    [
+      "its own commitment (stakes omitted)",
+      { askedBy: AGENT, ask: { ...QUESTION.ask, stakes: "commitment" } },
+      { mode: "confirm", prompt: "Call it Borealis?" },
+    ],
+  ] as const) {
+    it(`${name}, renamed then withdrawn by key, still proposes`, async () => {
+      const sessionId = await seedQuestion(extra);
+      const renamed = await updateFocusSession({
+        sessionId,
+        userId: USER,
+        agentUserId: AGENT,
+        expectedOutputs: [
+          {
+            key: QUESTION.key,
+            kind: QUESTION.kind,
+            label: "Pick the release codename",
+            owner: "human",
+            ask,
+          },
+        ] as never,
+      });
+      expect(renamed.status).toBe("updated");
+      expect((await slot(sessionId, "pick-name")).label).toBe(
+        "Pick the release codename"
+      );
+      const res = await retire(sessionId);
+      expect(res.status).toBe("proposed");
+      expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+      expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+    });
+  }
+
+  // ONE CALL: rename a slot and withdraw it by its new label. Decided on the
+  // list as the call leaves it, not the stored one.
+  it("a pod-raised question renamed and withdrawn in ONE call still proposes", async () => {
+    const sessionId = await seedQuestion({ askCause: { kind: "gate" } });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          key: QUESTION.key,
+          kind: QUESTION.kind,
+          label: "Zzz",
+          owner: "human",
+          ask: { mode: "confirm", prompt: "Call it Borealis?" },
+        },
+      ] as never,
+      retireOutput: "Zzz",
+    });
+    expect(res.status).toBe("proposed");
+    expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+    expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+  });
+
+  it("a pod-raised question renamed to its own question's label, withdrawn in ONE call, still proposes", async () => {
+    const id = randomUUID();
+    const MINE = {
+      key: "mine",
+      kind: "decision",
+      label: "Mine",
+      status: "pending",
+      owner: "human",
+      owedSince: "2026-12-01T10:00:00.000Z",
+      ask: { mode: "confirm", prompt: "Ship Friday?" },
+      askedBy: AGENT,
+    };
+    await q(
+      `insert into focus_sessions
+         (id, user_id, title, goal, status, origin, project_id, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
+       values ($1, $2, 'Release', 'Name the release', 'active', 'agent', null,
+               $3::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now())`,
+      [
+        id,
+        USER,
+        JSON.stringify([{ ...QUESTION, askCause: { kind: "gate" } }, MINE]),
+      ]
+    );
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          key: QUESTION.key,
+          kind: QUESTION.kind,
+          label: "Mine",
+          owner: "human",
+          ask: { mode: "confirm", prompt: "Call it Borealis?" },
+        },
+      ] as never,
+      retireOutput: "Mine",
+    });
+    expect(res.status).toBe("proposed");
+    expect((await slot(id, "pick-name")).retiredAt).toBeUndefined();
+    expect((await slot(id, "mine")).retiredAt).toBeUndefined();
+  });
+
+  // THE OTHER DOOR: the Hub REST PATCH runs the same ask stamp, so lowering
+  // its own commitment there does not make it withdrawable over MCP.
+  it("its own commitment lowered through the Hub PATCH, then withdrawn, still proposes", async () => {
+    const sessionId = await seedQuestion({
+      askedBy: AGENT,
+      ask: { ...QUESTION.ask, stakes: "commitment" },
+    });
+    const { OpenAPIHono } = await import("@hono/zod-openapi");
+    const { registerFocusSessionsRoutes } =
+      await import("../../../routers/hub-protocol/rest/focus-sessions.js");
+    const app = new OpenAPIHono();
+    app.use("/*", async (c, next) => {
+      c.set("userId" as never, USER as never);
+      c.set("agentUserId" as never, AGENT as never);
+      c.set(
+        "scopes" as never,
+        ["hub-protocol.read", "hub-protocol.write"] as never
+      );
+      await next();
+    });
+    registerFocusSessionsRoutes(app as never);
+    const patched = await app.request(`/focus-sessions/${sessionId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expectedOutputs: [
+          {
+            key: QUESTION.key,
+            kind: QUESTION.kind,
+            label: QUESTION.label,
+            owner: "human",
+            ask: { mode: "confirm", prompt: "Call it Borealis?" },
+          },
+        ],
+      }),
+    });
+    expect(patched.status).toBe(200);
+    const after = (await slot(sessionId, "pick-name")).ask as {
+      prompt: string;
+      stakes?: string;
+    };
+    expect(after.prompt).toBe("Call it Borealis?");
+    expect(after.stakes).toBe("commitment");
+    const res = await retire(sessionId);
+    expect(res.status).toBe("proposed");
+    expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+  });
+
+  // THE RACE: the person's answer is relayed after the own-ask check and
+  // before the row lock. The lock re-checks the slot: nothing is withdrawn.
+  it("an answer relayed between the check and the write withdraws nothing", async () => {
+    const sessionId = await seedQuestion({ askedBy: AGENT });
+    h.race = async () => {
+      h.race = null;
+      await q(
+        `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,pendingRelay}', $2::jsonb) where id = $1`,
+        [
+          sessionId,
+          JSON.stringify({
+            text: "yes",
+            relayedBy: AGENT,
+            relayedAt: "2026-12-04T10:00:00.000Z",
+          }),
+        ]
+      );
+    };
+    const res = await retire(sessionId);
+    expect(
+      (res as { retireOutput?: { result: string } }).retireOutput?.result
+    ).toBe("refused");
+    expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+    expect(h.notices.posted).toEqual([]);
+  });
+
+  it("CONTROL: its own routine question, reworded then withdrawn, applies", async () => {
+    const sessionId = await seedQuestion({ askedBy: AGENT });
+    const reworded = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          key: QUESTION.key,
+          kind: QUESTION.kind,
+          label: QUESTION.label,
+          owner: "human",
+          ask: { mode: "confirm", prompt: "Call it Borealis?" },
+        },
+      ] as never,
+    });
+    expect(reworded.status).toBe("updated");
+    const res = await retire(sessionId);
+    expect(res.status).toBe("updated");
+    expect((await slot(sessionId, "pick-name")).retiredReason).toBe(
+      "withdrawn"
+    );
+  });
+
+  // Green with and without the own-ask change: the refusal comes from the
+  // older stamp floor at filing (`fileableExpectedOutputs`). It guards that
+  // floor; the two-patch tests above guard this one.
+  it("an askedBy the agent sends for itself is never trusted: refused, nothing withdrawn", async () => {
+    const sessionId = await seedQuestion({});
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [{ ...QUESTION, askedBy: AGENT }] as never,
+      retireOutput: "pick-name",
+    });
+    expect(res).toMatchObject({
+      status: "denied",
+      reason: expect.stringMatching(/"Pick the release name"\.askedBy/),
+    });
+    const stored = await slot(sessionId, "pick-name");
+    expect(stored.retiredAt).toBeUndefined();
+    expect(stored.askedBy).toBeUndefined();
+    expect(await proposalsFor(sessionId)).toEqual([]);
+    expect(h.notices.posted).toEqual([]);
   });
 });
 
