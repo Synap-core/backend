@@ -361,6 +361,12 @@ export interface AppAccessCeiling {
 	 * AND a pod-wide read (`isPodWideReadPermission`).
 	 */
 	readonly allSpacesReads: readonly string[];
+	/**
+	 * Where a read with no pod-wide form may hold under All spaces (pinned
+	 * reads): the spaces the person may read that the app DECLARED, made from
+	 * one of its `synap_templates`. Absent or empty: none (fail closed).
+	 */
+	readonly pinnedReadSpaces?: readonly string[];
 	/** Where the person may give a read. */
 	readonly read: {
 		readonly projects: readonly string[];
@@ -391,6 +397,11 @@ export interface NamedAppAccess {
 	readonly version: typeof APP_ACCESS_VERSION;
 	readonly permissions: readonly string[];
 	readonly read: {
+		/** Under All spaces: the reads that stay in their declared spaces. */
+		readonly pinned?: {
+			readonly permissions: readonly string[];
+			readonly spaces: readonly NamedSpace[];
+		};
 		/** "all" under All spaces too (Q1: every project is included). */
 		readonly projects: "all" | readonly NamedProject[];
 		readonly spaces: "all" | readonly NamedSpace[];
@@ -826,6 +837,13 @@ export interface TrackKpi {
 	/** The user (or agent) id that stated `current`. */
 	updatedBy?: string;
 }
+declare const FORWARD_REFUSALS: readonly [
+	"moved_back",
+	"other_branch",
+	"at_or_past_target",
+	"not_declared"
+];
+export type ForwardRefusal = (typeof FORWARD_REFUSALS)[number];
 declare const TRANSITION_SUBJECT_TYPES: readonly [
 	"entity",
 	"track",
@@ -10846,6 +10864,13 @@ export type RendererRef = {
 	kind: "source-app";
 	title?: string;
 };
+declare const TEMPORAL_ROLES: readonly [
+	"at",
+	"start",
+	"end",
+	"due"
+];
+export type TemporalRole = (typeof TEMPORAL_ROLES)[number];
 export interface EffectiveProperty extends PropertyDef {
 	required: boolean;
 	defaultValue: unknown;
@@ -10856,6 +10881,14 @@ export interface EffectiveProperty extends PropertyDef {
 	 * (`nearestLifecycleLink`). Read it; never guess from a select's name.
 	 */
 	isLifecycle: boolean;
+	/**
+	 * When this DATE property says the profile's records happen
+	 * (`at | start | end | due`, `utils/temporal-role.ts`), from the link that
+	 * declares it — the NEAREST profile in the hierarchy wins, as for the
+	 * lifecycle. Null = no role. Optional only so hand-built fixtures keep
+	 * compiling; `getEffectiveProperties` always sets it.
+	 */
+	temporalRole?: TemporalRole | null;
 }
 /**
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
@@ -17356,6 +17389,62 @@ export type UndoPromotePropertyToBodyResult = {
 	reason: UndoPromoteToBodyRefusal;
 	status: "refused";
 };
+export interface TimeWindowMatch {
+	/** ISO-8601 instant (an all-day date: its UTC midnight). */
+	at: string;
+	/** An all-day date: its day (YYYY-MM-DD), to place by day, not by `at`. */
+	day?: string;
+	/** The property slug that matched. */
+	field: string;
+	role: TemporalRole;
+	/** `kind`: the record's own date; `role`: a date on one of its facets. */
+	via: "kind" | "role";
+	/** With `via: "role"`: which role, which facet, and that facet's status. */
+	roleSlug?: string;
+	facetId?: string;
+	status?: string | null;
+	statusCategory?: string | null;
+}
+export interface TimeWindowItem {
+	id: string;
+	title: string | null;
+	kind: string;
+	workspaceId: string | null;
+	status: string | null;
+	statusCategory: string | null;
+	/** The dates inside the window, earliest first. */
+	matched: TimeWindowMatch[];
+	/**
+	 * The record's start → end span, when it covers the whole window (it began
+	 * before and ends after it, so neither date is inside): overlap is
+	 * `start < to AND end >= from`.
+	 */
+	span?: TimeWindowSpan;
+	properties?: Record<string, unknown>;
+	createdAt?: string;
+	updatedAt?: string;
+}
+export interface TimeWindowSpan {
+	start: {
+		at: string;
+		day?: string;
+		field: string;
+	};
+	end: {
+		at: string;
+		day?: string;
+		field: string;
+	};
+}
+export interface TimeWindowResult {
+	from: string;
+	to: string;
+	items: TimeWindowItem[];
+	/** More matches exist past `limit`: narrow the window or raise `limit`. */
+	truncated: boolean;
+	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
+	temporalFields: number;
+}
 /**
  * @synap/playbooks — Playbooks & Capability Substrate contracts
  *
@@ -19675,6 +19764,24 @@ export interface ProposalStatusMove {
 	 */
 	from?: ProposalStatusOption | null;
 	to: ProposalStatusOption;
+	/**
+	 * Every step, in order, the last one `to`: present only for a move of
+	 * several steps (two moves an AI asked one after the other, merged at
+	 * filing, `merge-pending-move.ts`).
+	 */
+	path?: ProposalStatusOption[];
+	/**
+	 * A PENDING request whose subject moved after it was filed (its status is
+	 * no longer `from`): where it stands now, and whether approving still
+	 * applies from there (`planPathApproval`, the decision the approval itself
+	 * takes). `remaining`: the steps approving would still take, in order.
+	 */
+	movedSince?: {
+		applies: boolean;
+		now: ProposalStatusOption | null;
+		refusal?: ForwardRefusal;
+		remaining?: string[];
+	};
 	/** The role slug for a facet move, else the entity's kind (profile slug). */
 	subjectKind: string | null;
 	subjectName: string | null;
@@ -21449,6 +21556,12 @@ export interface AccessPlacesOffer {
 	read: {
 		/** Every asked read may ride All spaces. */
 		allSpaces: boolean;
+		/**
+		 * The read spaces the app DECLARED (made from one of its
+		 * `synap_templates`): where a read with no pod-wide form stays under
+		 * All spaces (pinned reads, founder 4 Dec 2026). [] = none.
+		 */
+		declaredSpaceIds: string[];
 		projects: NamedProject[];
 		spaces: NamedSpace[];
 	};
@@ -24698,6 +24811,64 @@ export interface AskResult {
 	 */
 	queue?: AskQueueBlock;
 }
+declare const settingsDeclarationSchema: z.ZodObject<{
+	fields: z.ZodArray<z.ZodObject<{
+		choicesFrom: z.ZodOptional<z.ZodObject<{
+			recipe: z.ZodString;
+		}, z.core.$strict>>;
+		default: z.ZodOptional<z.ZodUnknown>;
+		description: z.ZodOptional<z.ZodString>;
+		integer: z.ZodOptional<z.ZodBoolean>;
+		items: z.ZodOptional<z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				type: z.ZodLiteral<"choice">;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				fields: z.ZodArray<z.ZodObject<{
+					default: z.ZodOptional<z.ZodUnknown>;
+					description: z.ZodOptional<z.ZodString>;
+					integer: z.ZodOptional<z.ZodBoolean>;
+					key: z.ZodString;
+					label: z.ZodString;
+					max: z.ZodOptional<z.ZodNumber>;
+					min: z.ZodOptional<z.ZodNumber>;
+					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+						label: z.ZodOptional<z.ZodString>;
+						value: z.ZodString;
+					}, z.core.$strict>>>;
+					required: z.ZodOptional<z.ZodBoolean>;
+					type: z.ZodEnum<{
+						boolean: "boolean";
+						choice: "choice";
+						number: "number";
+						text: "text";
+					}>;
+				}, z.core.$strict>>;
+				type: z.ZodLiteral<"object">;
+			}, z.core.$strict>
+		], "type">>;
+		key: z.ZodString;
+		label: z.ZodString;
+		max: z.ZodOptional<z.ZodNumber>;
+		maxItems: z.ZodOptional<z.ZodNumber>;
+		min: z.ZodOptional<z.ZodNumber>;
+		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			label: z.ZodOptional<z.ZodString>;
+			value: z.ZodString;
+		}, z.core.$strict>>>;
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			boolean: "boolean";
+			choice: "choice";
+			folder: "folder";
+			list: "list";
+			number: "number";
+			text: "text";
+		}>;
+	}, z.core.$strict>>;
+	version: z.ZodOptional<z.ZodNumber>;
+}, z.core.$strict>;
+export type SettingsDeclaration = z.infer<typeof settingsDeclarationSchema>;
 /**
  * What can start agents on a computer: its runner, online or not, and the
  * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
@@ -24787,6 +24958,20 @@ export interface CatalogPlacement {
 	systems?: string[];
 	licence?: string | null;
 	computers?: ComputerChoice[];
+	/**
+	 * The settings a person (or an agent's ask) gives when it installs
+	 * (`manifest.settings`): each field's key, label, type, default and
+	 * choices. Absent when it declares none. A `choicesFrom` field's choices
+	 * come from the computer once the tool is installed: on a first install it
+	 * takes a typed value or its default.
+	 */
+	settings?: SettingsDeclaration;
+	/**
+	 * The capability's `settings` block does not pass the computer contract:
+	 * why (it cannot be installed until its definition is fixed). Never read
+	 * as "it declares none".
+	 */
+	settingsProblem?: string;
 }
 declare const RUN_RECIPE_VERB = "computer.run_recipe";
 /** One recipe of a tool installed on one of the person's computers, ready to run. */
@@ -34989,6 +35174,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access?: {
 					permissions: string[];
 					read: {
+						pinned?: {
+							permissions: string[];
+							spaces: string[];
+						} | undefined;
 						projects: string[] | "all";
 						spaces: string[] | "all";
 					};
@@ -36316,6 +36505,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access: {
 					permissions: string[];
 					read: {
+						pinned?: {
+							permissions: string[];
+							spaces: string[];
+						} | undefined;
 						projects: string[] | "all";
 						spaces: string[] | "all";
 					};
@@ -44088,6 +44281,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: UpdateEntitiesResult;
+		}>;
+		window: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				detail?: "full" | "lean" | undefined;
+				from: unknown;
+				limit?: number | undefined;
+				projectId?: string | undefined;
+				statusCategory?: string[] | undefined;
+				timeZone?: string | undefined;
+				to: unknown;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: TimeWindowResult;
 		}>;
 	}>>;
 	events: import("@trpc/server").TRPCBuiltRouter<{
@@ -57307,6 +57514,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		updateDocumentPage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				width: number | null;
+			};
+			meta: object;
+			output: {
+				documentPage: {
+					width: number | null;
+				};
+			};
+		}>;
 		updateReview: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				groupBy: "agent" | "package" | "time" | "work";
@@ -57372,7 +57590,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updateViewMode: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				context: "documents" | "entities" | "views";
+				context: "display" | "documents" | "entities" | "views";
 				mode: "grid" | "list" | "table";
 			};
 			meta: object;
@@ -58215,6 +58433,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
 		}>;
@@ -58245,6 +58464,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
 		}>;
@@ -59888,6 +60108,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					action: "refuse";
 				}>> | undefined;
 				proposalId: string;
+				stopAt?: string | undefined;
 			};
 			meta: object;
 			output: {

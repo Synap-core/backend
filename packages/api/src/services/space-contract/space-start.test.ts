@@ -229,7 +229,7 @@ describe("start block: honest about what the space does not declare", () => {
     expect(start.first).not.toMatch(/Read `path`/);
   });
 
-  it("a space with no main object says so", async () => {
+  it("a space with no primary kind says so, as a fact about the primary", async () => {
     const start = buildSpaceStart(
       await contractOf({
         space: async () => ({
@@ -240,6 +240,22 @@ describe("start block: honest about what the space does not declare", () => {
       })
     );
     expect(start.path).toMatchObject({ status: "missing" });
+    // No kind at all: the objects answer (a library declares none).
+    expect(start.path).toMatchObject({
+      reason: expect.stringContaining("a library declares none on purpose"),
+    });
+  });
+
+  it("kinds declared but no primary: the path says no primary kind is declared, not that the space is broken", async () => {
+    const start = buildSpaceStart(
+      await contractOf({
+        space: async () => ({ ...SPACE, primaryOutput: null }),
+      })
+    );
+    expect(start.path).toMatchObject({
+      status: "missing",
+      reason: expect.stringContaining("No primary kind is declared"),
+    });
   });
 
   it("a FAILED flow read is unavailable, never missing", async () => {
@@ -414,6 +430,37 @@ describe("start block: identifiers verbatim, prose quoted as data, worst case ca
     expect(renderHowWeWorkHere(start).body).toMatch(
       /brand_voice \(read by «Write»\)/
     );
+  });
+
+  it("a rule is read by a guidance ref the way the health check reads it (one rule): a namespaced skill slug and a kind: ref count", async () => {
+    const start = buildSpaceStart(
+      await contractOf({
+        space: async () => ({ ...SPACE, rules: ["brand_voice"] }),
+        playbooks: async () => ({
+          rows: [
+            {
+              id: "pb1",
+              name: "Write",
+              version: 1,
+              subjectProfile: "post",
+              guidanceRefs: ["skill:rules/brand_voice"],
+            },
+            {
+              id: "pb2",
+              name: "Caption",
+              version: 1,
+              subjectProfile: "post",
+              guidanceRefs: ["kind:brand_voice"],
+            },
+          ],
+          truncated: false,
+        }),
+      })
+    );
+    if (start.rules.status !== "derived") throw new Error("rules");
+    expect(start.rules.value.items).toEqual([
+      { key: "brand_voice", readBy: ["Caption", "Write"] },
+    ]);
   });
 
   it("strips line separators, role markers, fences and zero-width marks; clips by code point", () => {

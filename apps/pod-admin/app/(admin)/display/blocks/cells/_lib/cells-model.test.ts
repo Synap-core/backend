@@ -12,6 +12,7 @@ import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
 import {
   USES_NAMED,
   builtInCells,
+  cellHref,
   cellRows,
   cellsListState,
   usesSummary,
@@ -189,5 +190,18 @@ describe("the Cells page", () => {
     expect(page).toMatch(/<ConfirmModal\b/);
     // The retire door names the cell's own space.
     expect(page).toMatch(/context: \{ workspaceId: row\.workspaceId \}/);
+  });
+});
+
+describe("cellHref", () => {
+  it("is the cell's own page, its key encoded, for a built-in and a custom cell", () => {
+    expect(cellHref({ key: "greeting" })).toBe("/open/cell/greeting");
+    expect(cellHref({ key: "cell:crm:deal-board" })).toBe(
+      "/open/cell/cell%3Acrm%3Adeal-board"
+    );
+  });
+
+  it("is no door for a key no link can carry", () => {
+    expect(cellHref({ key: "not a key/../x" })).toBeNull();
   });
 });

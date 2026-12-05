@@ -281,6 +281,23 @@ export function objectRendererState(input: {
   };
 }
 
+/**
+ * The bindings read for a record (`profiles.getEffectiveRenderers`): one
+ * input, so the switch's Save reads the very answer the drawing used.
+ */
+export function effectiveRenderersInput(
+  subject: RendererSubject,
+  lens: { workspaceId: string | null }
+) {
+  const entity = subject.kind === "entity" ? subject : null;
+  return {
+    profileSlug: entity?.profileSlug ?? "",
+    contentKind: entity?.slot ?? ("entity-detail" as const),
+    workspaceId: lens.workspaceId,
+    ...(entity ? { subjectId: entity.entityId } : {}),
+  };
+}
+
 /** Which renderer draws `subject`, read on the viewer's own floor. */
 export function useObjectRenderer(
   subject: RendererSubject,
@@ -293,12 +310,7 @@ export function useObjectRenderer(
   const worthReading =
     entity !== null && parsed !== null && couldDrawHere(parsed, subject);
   const effective = trpc.profiles.getEffectiveRenderers.useQuery(
-    {
-      profileSlug: entity?.profileSlug ?? "",
-      contentKind: entity?.slot ?? "entity-detail",
-      workspaceId: lens.workspaceId,
-      ...(entity ? { subjectId: entity.entityId } : {}),
-    },
+    effectiveRenderersInput(subject, lens),
     { enabled: worthReading, retry: false }
   );
   return objectRendererState({

@@ -20,17 +20,32 @@
  * `widensCredential` makes the dispatch refuse a Synap app's device session
  * (`assertFreshAuthentication`), so it is approved on the console. It mints
  * no key today; a `service` installation will (plan 64072312 U6).
+ *
+ * Settings (decision 8023c577): the ask carries only the keys it changes
+ * (`settingsAsked`) and the installation's settings it was made against
+ * (`settingsBase`). Approving refuses when the person changed one of those
+ * keys since, checks the asked keys again against the definition it applies
+ * (BEFORE anything is added from the catalog, so a refusal leaves nothing
+ * half done), and applies only them over the live settings: a change the
+ * person made meanwhile to another key is kept.
  */
 
 import { TRPCError } from "@trpc/server";
 import { db, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import {
+  ComputerBlockError,
+  resolveSettingsFor,
+  settingsDeclarationOf,
+  type SettingsDeclaration,
+} from "@synap-core/types/capability-manifest";
+import {
   applyInstallationRequest,
   INSTALLATION_REQUEST_ACTIONS,
   installRefusal,
   isInstallationRequestApproved,
   loadInstallableCapability,
+  loadLiveInstallation,
   loadPersonsComputer,
   whyNotPersonsComputer,
 } from "../../../services/installations/installations.js";
@@ -44,6 +59,7 @@ import {
   attachFailureMeta,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import { deepEqual } from "../../../services/capabilities/market-source.js";
 
 function cannotApply(message: string) {
   return attachFailureMeta(
@@ -113,31 +129,32 @@ export function registerInstallationExecutors(): void {
       // definition as it is NOW, so a computer that no longer fits gets
       // nothing added.
       const catalog = catalogAdditionOf(data.catalog);
-      if (
-        !capability &&
-        catalog?.slug === capabilityKey &&
-        action === "install"
-      ) {
-        const current = await loadCatalogCapability(catalog.slug);
+      const addition =
+        !capability && catalog?.slug === capabilityKey && action === "install"
+          ? catalog
+          : null;
+      let catalogManifest: Record<string, unknown> | null = null;
+      if (addition) {
+        const current = await loadCatalogCapability(addition.slug);
         if (!current?.installable)
           throw cannotApply(
             `Couldn't apply — ${capabilityKey} is no longer in Synap's marketplace as something to install on a computer. Nothing was added.`
           );
         // The person approves the version the card showed, never another.
-        if (catalog.version && current.version !== catalog.version)
+        if (addition.version && current.version !== addition.version)
           throw cannotApply(
-            `Couldn't apply — ${capabilityKey} changed in the marketplace since it was asked for (${catalog.version} → ${current.version ?? "unknown"}). Nothing was added: ask again.`
+            `Couldn't apply — ${capabilityKey} changed in the marketplace since it was asked for (${addition.version} → ${current.version ?? "unknown"}). Nothing was added: ask again.`
           );
         const refusal = installRefusal(current.installable, computer);
         if (refusal)
           throw cannotApply(`Couldn't apply — ${refusal} Nothing was added.`);
-        capability = await addCatalogCapability(catalog, userId);
+        catalogManifest = current.installable.manifest;
       }
-      if (!capability)
+      if (!capability && !catalogManifest)
         throw cannotApply(
           `Couldn't apply — ${capabilityKey} is no longer a capability this pod can install. Nothing was asked of the computer.`
         );
-      if (action !== "remove") {
+      if (capability && action !== "remove") {
         const refusal = installRefusal(capability, computer);
         if (refusal) throw cannotApply(`Couldn't apply — ${refusal}`);
       }
@@ -148,12 +165,57 @@ export function registerInstallationExecutors(): void {
       if (
         action === "update" &&
         "to" in definition &&
-        (definition.to ?? null) !== capability.version
+        (definition.to ?? null) !== (capability?.version ?? null)
       ) {
         throw cannotApply(
           `Couldn't apply — ${capabilityKey} changed on the pod since this update was asked for. Nothing was asked of the computer: ask for the update again.`
         );
       }
+      // The settings the card showed, checked BEFORE anything is added or
+      // written: against the definition this approval applies, over the
+      // installation's settings as they are NOW.
+      let settings: Record<string, unknown> | undefined;
+      if (action !== "remove") {
+        const manifest = capability?.manifest ?? catalogManifest!;
+        const live = capability
+          ? await loadLiveInstallation(computer.id, capabilityKey)
+          : null;
+        const asked = asRecord(data.settingsAsked);
+        const base = asRecord(data.settingsBase);
+        const liveSettings = live?.settings ?? {};
+        let decl: SettingsDeclaration | null = null;
+        try {
+          decl = settingsDeclarationOf(manifest);
+        } catch (err) {
+          if (!(err instanceof ComputerBlockError)) throw err;
+          throw cannotApply(
+            `Couldn't apply — ${capabilityKey}: ${err.message}. Nothing was asked of the computer.`
+          );
+        }
+        // The person changed a key this ask changes, after it was asked:
+        // their value stands; the agent asks again over it.
+        const moved = Object.keys(asked).filter(
+          (k) => !deepEqual(liveSettings[k] ?? null, base[k] ?? null)
+        );
+        if (moved.length > 0) {
+          const label = (k: string) =>
+            decl?.fields.find((f) => f.key === k)?.label ?? k;
+          throw cannotApply(
+            `Couldn't apply — ${moved.map(label).join(", ")} changed on ${computer.name} since this was asked for. Nothing was asked of the computer: ask again over the current settings.`
+          );
+        }
+        const resolved = resolveSettingsFor(manifest, asked, liveSettings);
+        if (!resolved.ok)
+          throw cannotApply(
+            `Couldn't apply — the settings asked for ${capabilityKey} are not valid any more: ${resolved.problems.map((p) => p.message).join("; ")}. Nothing was asked of the computer: ask again.`
+          );
+        settings = resolved.values;
+      }
+      if (addition) capability = await addCatalogCapability(addition, userId);
+      if (!capability)
+        throw cannotApply(
+          `Couldn't apply — ${capabilityKey} is no longer a capability this pod can install. Nothing was asked of the computer.`
+        );
       const out = await applyInstallationRequest({
         computer,
         capability,
@@ -161,6 +223,7 @@ export function registerInstallationExecutors(): void {
         version: typeof data.version === "string" ? data.version : null,
         approverId: userId,
         proposalId: input.proposalId,
+        ...(settings !== undefined ? { settings } : {}),
       });
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,

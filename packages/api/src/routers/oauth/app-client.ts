@@ -29,6 +29,7 @@ import {
   normalizeAppAccess,
   pairsOfAccess,
   parseRequestPlace,
+  pinnedReadsOf,
   placeSpaceIds,
   scopesWithinBound,
   summarizeGrant,
@@ -389,6 +390,7 @@ export async function appSignInGrant(
     a.read.projects === "all"
       ? both(owner.readProjects, owner.readProjects, person.readProjects)
       : [];
+  const pinned = pinnedReadsOf(a);
   const access = normalizeAppAccess({
     version: 2,
     permissions,
@@ -403,6 +405,12 @@ export async function appSignInGrant(
         a.read.projects === "all"
           ? "all"
           : both(a.read.projects, owner.readProjects, person.readProjects),
+      // Pinned reads (under All spaces only): their declared spaces, cut
+      // to the same floors as every other place.
+      pinned: {
+        permissions: pinned.permissions,
+        spaces: both(pinned.spaces, owner.readSpaces, person.readSpaces),
+      },
     },
     write: {
       spaces: both(a.write.spaces, owner.writeSpaces, person.readSpaces),

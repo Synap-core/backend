@@ -13,6 +13,7 @@ import {
   toolExposure,
   toolGroupMembers,
   toolTeachingKeys,
+  undeclaredArgsMessage,
   unlistedToolNames,
   wireTools,
 } from "./define-tool.js";
@@ -46,6 +47,24 @@ describe("the input check", () => {
     expect(text).toContain("NOTHING WAS CHANGED");
     expect(text).toContain("did you mean `sortBy`?");
     expect(text).toMatch(/Valid inputs: .*profileSlug/);
+  });
+
+  it("a prefixed name points at the declared key it ends with", () => {
+    const text = undeclaredArgsMessage(
+      "synap_move_entities",
+      ["targetWorkspaceId"],
+      ["entityIds", "workspaceId"],
+      ["workspaceId"]
+    );
+    expect(text).toContain("did you mean `workspaceId`?");
+  });
+
+  it("synap_get_entities refuses `search`, `query` and `q` and names the title filter", () => {
+    for (const k of ["search", "query", "q"]) {
+      const text = refusal("synap_get_entities", { [k]: "plane" });
+      expect(text).toContain(`no \`${k}\` text search`);
+      expect(text).toContain("field: 'title', operator: 'contains'");
+    }
   });
 
   it("a wrong type is refused with its path, before the handler", () => {

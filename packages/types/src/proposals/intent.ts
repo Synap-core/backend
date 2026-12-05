@@ -57,6 +57,7 @@ import {
   normalizeAppAccess,
   pairsOfAccess,
   parseAppAccess,
+  pinnedReadsOf,
   parseRequestPlace,
   PlaceError,
   placeKey,
@@ -787,8 +788,13 @@ export function summarizeAppAccessProposal(input: {
   };
   const reads = access.permissions.filter(isReadPermission);
   const writes = access.permissions.filter((x) => !isReadPermission(x));
-  if (access.read.spaces === "all") line(reads, { kind: "pod" }, null);
-  else {
+  if (access.read.spaces === "all") {
+    line(reads, { kind: "pod" }, null);
+    // The reads that stay in their declared spaces: one line per space.
+    const pinned = pinnedReadsOf(access);
+    for (const id of pinned.spaces)
+      line(pinned.permissions, { kind: "spaces", ids: [id] }, id);
+  } else {
     for (const id of access.read.spaces)
       line(reads, { kind: "spaces", ids: [id] }, id);
     if (access.read.projects === "all") {

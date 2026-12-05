@@ -41,7 +41,6 @@ import {
   createDocumentWithContent,
   EntityBodyService,
   ProfileResolutionService,
-  PropertyIndexService,
   getActingAgentUserId,
 } from "@synap/database";
 import { entities, documents } from "@synap/database/schema";
@@ -332,7 +331,7 @@ export async function undoPromotePropertyToBody(input: {
   };
 }
 
-/** The timeline + fan-out record and the property index, after the commit. */
+/** The timeline + fan-out record, after the commit. */
 async function afterEntityWrite(opts: {
   userId: string;
   entityId: string;
@@ -341,21 +340,8 @@ async function afterEntityWrite(opts: {
   properties: Record<string, unknown>;
   changedKeys: string[];
 }): Promise<void> {
-  if (opts.profileId) {
-    new PropertyIndexService(db)
-      .reindexEntity(
-        opts.entityId,
-        opts.properties,
-        opts.profileId,
-        opts.workspaceId
-      )
-      .catch((err: unknown) =>
-        logger.warn(
-          { err, entityId: opts.entityId },
-          "[promote-property-to-body] property reindex failed"
-        )
-      );
-  }
+  // The property index follows the write by itself: the database keeps it
+  // on every entity write (migration 0479).
   await recordDomainMutation({
     subjectType: "entity",
     action: "update",

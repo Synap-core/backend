@@ -1851,7 +1851,14 @@ export function registerWorkspacesRoutes(app: HubHono): void {
     try {
       const { getEffectiveGovernance } =
         await import("../../../utils/permission-check.js");
-      const policy = await getEffectiveGovernance(workspaceId);
+      // The same lens `synap_governance` reads: the agent named in the query,
+      // else the calling agent key, else every AI agent.
+      const policy = await getEffectiveGovernance(workspaceId, {
+        agentUserId:
+          dryRun.agentUserId ??
+          (c.get("agentUserId") as string | undefined) ??
+          null,
+      });
 
       if (dryRun.agentUserId && dryRun.subjectType && dryRun.action) {
         const { dryRunAgentGovernanceDecision } =

@@ -268,29 +268,20 @@ export async function executeOutputStep(
         // Materializing at propose time instead would orphan a document + storage
         // object whenever the proposal is rejected.
         //
-        // ⚠️ KNOWN PRE-EXISTING BUG, NOT INTRODUCED HERE, and it gates this
-        // branch end-to-end: `proposeAutomationWrite` persists `data` FLAT
-        // (jobs/src/utils/automation-governance.ts), while the entity/create
-        // approve executor reads a NESTED envelope (`proposal.data?.data`,
-        // approve-executors.ts) — the nesting the canonical chat door
-        // (`checkPermissionOrPropose`) produces and the automation path bypasses.
-        // Verified against live pod proposals, which are nested. So approving ANY
-        // automation entity_create proposal currently throws "missing profileSlug",
-        // body or not. Not reached on the default path because `entity.create` IS
-        // in DEFAULT_AUTO_APPROVE (automations execute entity writes directly);
-        // it bites `forceProposeWrites` sessions and tightened workspaces.
-        // When the shape is fixed, `content` must land at `data.data.content` —
-        // it sits alongside the other keys here, so a nesting fix carries it.
+        // `proposeAutomationWrite` (jobs/src/utils/automation-governance.ts)
+        // stores this payload in the request-shaped envelope `proposal.data.data`,
+        // the one the entity/create executor reads (api
+        // routers/proposals/executors/entity.ts, nested first with a flat
+        // fallback), and that executor reads `content`.
         data: {
           profileSlug,
           title,
           properties,
           ...(bodyText ? { content: bodyText } : {}),
-          // Carried on the proposal so a force-propose workspace doesn't
-          // SILENTLY lose the stamp. ⚠️ The entity/create approve executor
-          // (api, approve-executors.ts) does not read this key yet — same
-          // situation as `content` above; when the flat-vs-nested payload bug
-          // there is fixed, `systemData` must be read alongside it. Omitted
+          // Carried on the proposal so a force-propose workspace keeps the
+          // stamp. ⚠️ The entity/create executor (api
+          // routers/proposals/executors/entity.ts) does not read `systemData`
+          // yet, so an approved proposal still lands without it. Omitted
           // entirely when unset, so the payload is unchanged for every
           // existing flow.
           ...(systemData ? { systemData } : {}),

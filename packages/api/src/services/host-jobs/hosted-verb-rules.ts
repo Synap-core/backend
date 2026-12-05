@@ -16,7 +16,9 @@ import {
   recipeEffect,
   recipeSchema,
   renderRecipe,
+  settingRefs,
   type Recipe,
+  type SettingsDeclaration,
 } from "@synap-core/types/capability-manifest";
 import { isUuid } from "@synap-core/types/property-render";
 import type { ReadRecipeTrust } from "@synap/database";
@@ -255,12 +257,31 @@ export function recipeValuesProblem(
       stand[name] = `/run/out/${v as string}`;
     }
   }
+  // A `{setting:<key>}` is the installation's, checked when it was
+  // approved and filled on the computer: a stand-in here, so a recipe that
+  // reads a setting is judged on its params only.
+  const settingKeys = [
+    ...new Set(
+      recipe.steps.flatMap((step) => step.args.flatMap((a) => settingRefs(a)))
+    ),
+  ];
+  const settingsDeclaration = {
+    fields: settingKeys.map((key) => ({
+      key,
+      label: key,
+      type: "text" as const,
+      required: true,
+    })),
+  } as SettingsDeclaration;
   try {
     renderRecipe(recipe, stand, {
       workdir: "/run",
       scripts: Object.fromEntries(
         (recipe.scripts ?? []).map((s) => [s.name, `/run/scripts/${s.name}`])
       ),
+      settings: Object.fromEntries(settingKeys.map((k) => [k, "setting"])),
+      settingsDeclaration,
+      home: "/home/person",
     });
     return null;
   } catch (err) {

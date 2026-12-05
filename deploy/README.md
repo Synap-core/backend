@@ -127,6 +127,15 @@ disk: the build is stopped when less than `SYNAP_BUILD_MIN_FREE_MB` (default
 3072) stays free where the pod writes, so a build never fills the disk the
 database and search live on.
 
+A build is refused, before anything is built or changed, when the host cannot
+carry it: under `SYNAP_BUILD_MIN_AVAIL_MB` (default 6144) of available memory,
+or memory pressure above `SYNAP_BUILD_MAX_MEM_PRESSURE` percent (default 20,
+the `some avg60` of `/proc/pressure/memory`, which an LXC reads from its host).
+It names the release path instead. Setting either to `0` switches that check
+off. BuildKit has no memory cap, so not starting is the only protection: on
+3 Dec 2026 a 34-minute build inside a 16 GB container pushed the running
+backend into swap and the pod stopped answering.
+
 Disk hygiene runs by itself: once a day the heal timer does what
 `synap clean images` does (release images older than the current and previous
 release, this pod's dangling images, the build cache down to 2 GB, pre-update
@@ -252,7 +261,22 @@ synap update                     # SYNAP_UPDATE_CHANNEL from deploy/.env, else s
 synap update --release fast      # the latest green main build
 synap update --release v1.1.3    # one specific release
 synap update --from-source       # build this checkout, apply it as a release (heavy; warns)
+synap update --status            # is an update running, in which phase, can it be stopped
+synap update --follow            # watch the running update again
+synap update --cancel            # stop it while that changes nothing on the pod
+synap update --release fast --replace   # stop a running update, then run this one
 ```
+
+A person's `synap update` runs on its own and the terminal only watches it
+(Ctrl-C stops the watching, never the update). The engine writes
+`deploy/state/update-run` with its phase: `resolve`, `build`, `checks`, `pull`
+and `backup` change nothing on the pod, so `--cancel` (and `--replace`) stop
+the update there and record `stopped by an operator`. From `apply` (migrations,
+swap) on, a stop is a rollback, which the engine does by itself on a failure:
+`--cancel` refuses, and says so. A word that is not a release id or a channel
+(`synap update help`, a typo) is refused before anything starts, and
+`synap update --help` never waits for the lock. When another operation holds
+the lock, the message names the phase and the commands above.
 
 Every update takes a lock, reads the release manifest, runs preflight checks,
 pulls images by digest, takes a verified backup, runs the migrations, starts a

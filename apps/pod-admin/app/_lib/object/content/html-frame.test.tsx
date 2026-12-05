@@ -325,3 +325,65 @@ describe("Full size (the browser's full screen, on the frame's box)", () => {
     expect(attr(filled, "class")).toBe("block h-full w-full bg-white");
   });
 });
+
+describe("a document's own page: the stored page full size by default (founder, 4 Dec 2026)", () => {
+  const bare = (page: string, tooLarge = false) =>
+    html(
+      <DocumentContentSection
+        content={{
+          kind: "page",
+          html: page,
+          bytes: page.length,
+          tooLarge,
+          workspaceId: "ws-1",
+          documentId: "d1",
+          source: prepareContent(page, "source"),
+        }}
+        frameTitle="Q3 report"
+        onShowSource={() => {}}
+      />
+    );
+
+  it("runs in the full-size box with no section, no Full size button and no Page / Source tabs", () => {
+    const out = bare(PAGE);
+    const frames = iframes(out);
+    expect(frames).toHaveLength(1);
+    // The Full size state's own frame, isolation unchanged.
+    expect(attr(frames[0]!, "class")).toBe("block h-full w-full bg-white");
+    expect(attr(frames[0]!, "sandbox")).toBe("allow-scripts");
+    expect(attr(frames[0]!, "title")).toBe("Q3 report");
+    expect(attr(frames[0]!, "data-frame-reads")).toBe("document:d1");
+    expect(out).toMatch(
+      /<div data-frame-fill=""[^>]*style="height:\d+px"[^>]*class="h-full w-full bg-white"/
+    );
+    expect(out).not.toContain("Full size");
+    expect(out).not.toContain(">Content<");
+    expect(out).not.toContain('role="tablist"');
+  });
+
+  it("a page too large to run says why and offers the source, which the page's switch shows", () => {
+    const out = bare(PAGE, true);
+    expect(iframes(out)).toHaveLength(0);
+    expect(out).toContain("View source");
+  });
+
+  it("the titled section elsewhere (an entity's body, a session) is unchanged: Full size and its toggle stay", () => {
+    const out = html(
+      <DocumentContentSection
+        title="Content"
+        content={{
+          kind: "page",
+          html: PAGE,
+          bytes: PAGE.length,
+          tooLarge: false,
+          workspaceId: "ws-1",
+          documentId: "d1",
+          source: prepareContent(PAGE, "source"),
+        }}
+      />
+    );
+    expect(out).toContain("Full size");
+    expect(out).toContain('role="tablist"');
+    expect(out).not.toContain("data-frame-fill");
+  });
+});

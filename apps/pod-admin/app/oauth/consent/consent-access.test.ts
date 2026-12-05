@@ -23,6 +23,7 @@ import {
   cantGive,
   draftBlockedReason,
   draftHeadline,
+  draftOf,
   firstDraft,
   heldAccessOf,
   inPhrase,
@@ -31,6 +32,8 @@ import {
   newAllowed,
   notEverywhere,
   offerOf,
+  pinnedSentence,
+  pinnedUnderAll,
   placeNames,
   readChoices,
   readProjectsMode,
@@ -556,6 +559,9 @@ describe("the W3d consent contract (be6caecc v1)", () => {
         allSpaces: false,
         spaces: [sp("w-b", "Builder"), sp("w-c", "Content OS", "content-os")],
         projects: [{ id: "p-l", name: "Launch", workspaceId: "w-b" }],
+        // This app's spaces from its templates are not sent: under All
+        // spaces a read with no pod-wide form has nowhere to stay.
+        declaredSpaceIds: [] as string[],
       },
       write: {
         spaces: [sp("w-c", "Content OS", "content-os")],
@@ -664,6 +670,186 @@ describe("the W3d consent contract (be6caecc v1)", () => {
     expect(heldOfContract({ ...contract, current })).toEqual({
       kind: "access",
       access: accessOfNamed(current),
+    });
+  });
+
+  describe("All spaces keeps the reads it cannot make pod-wide in the app's own spaces (founder, 4 Dec 2026, option 3)", () => {
+    /** The same app, with Content OS made from its declared template. */
+    const both = {
+      ...contract,
+      places: {
+        ...contract.places,
+        read: { ...contract.places.read, declaredSpaceIds: ["w-c"] },
+      },
+    };
+    const names = { "w-b": "Builder", "w-c": "Content OS" };
+
+    it("pod-wide reads are pod-wide, the others stay in its declared spaces: what Allow sends, exactly", () => {
+      const offer = offerOfContract(both);
+      const d = contractDraft(both, offer);
+      expect(d.read.spaces).toBe("all");
+      expect(toAccess(d, offer)).toEqual({
+        version: 2,
+        permissions: ["entity.task.read", "session.update"],
+        read: {
+          spaces: "all",
+          projects: "all",
+          pinned: { permissions: ["track.read"], spaces: ["w-c"] },
+        },
+        write: { spaces: ["w-c"], projects: [] },
+      });
+      // Today's pairs: the pinned read in its declared space only, never in
+      // every space it is offered in (Builder).
+      expect(toApprovedPairs(d, offer)).toEqual([
+        { permission: "entity.task.read", workspaceId: null },
+        { permission: "track.read", workspaceId: "w-c" },
+        { permission: "session.update", workspaceId: "w-c" },
+      ]);
+      // The warning is gone for the read now carried.
+      expect(notEverywhere(d, canRows(offer, "person"), offer)).toEqual([]);
+    });
+
+    it("says it in plain words: across all your spaces, and only in the declared ones", () => {
+      const offer = offerOfContract(both);
+      const d = contractDraft(both, offer);
+      const rows = canRows(offer, "person");
+      expect(pinnedUnderAll(d, rows, offer, names)).toEqual({
+        reads: ["goals"],
+        spaces: [{ kind: "workspace", id: "w-c", name: "Content OS" }],
+      });
+      expect(pinnedSentence(d, rows, offer, names)).toBe(
+        "Across all your spaces: records (1 kind). Only in Content OS: goals."
+      );
+      const headline = draftHeadline(d, offer, rows, names);
+      expect(headline).toMatch(
+        /^Sees records \(1 kind\) everywhere in your pod, and goals only in Content OS\./
+      );
+      expect(draftBlockedReason(d, offer, rows)).toBeNull();
+      // Only the pinned read on: still something to give.
+      const onlyGoals: ConsentDraft = {
+        ...d,
+        permissions: new Set(["track.read"]),
+      };
+      expect(draftBlockedReason(onlyGoals, offer, rows)).toBeNull();
+      expect(draftHeadline(onlyGoals, offer, rows, names)).toBe(
+        "Sees goals in Content OS."
+      );
+    });
+
+    it("the person can still untick it, and nothing of it is sent", () => {
+      const offer = offerOfContract(both);
+      const d = setPermission(contractDraft(both, offer), "track.read", false);
+      const access = toAccess(d, offer);
+      expect(access.read).toEqual({ spaces: "all", projects: "all" });
+      expect(pinnedSentence(d, canRows(offer, "person"), offer, names)).toBe(
+        null
+      );
+    });
+
+    it("a declared space the person may not read pins nothing: dropped, and said, as before", () => {
+      for (const declaredSpaceIds of [[], ["w-gone"]]) {
+        const c = {
+          ...contract,
+          places: {
+            ...contract.places,
+            read: { ...contract.places.read, declaredSpaceIds },
+          },
+        };
+        const offer = offerOfContract(c);
+        const d = contractDraft(c, offer);
+        const access = toAccess(d, offer);
+        expect(access.permissions).toEqual([
+          "entity.task.read",
+          "session.update",
+        ]);
+        expect(access.read.pinned).toBeUndefined();
+        expect(notEverywhere(d, canRows(offer, "person"), offer)).toEqual([
+          "goals",
+        ]);
+      }
+    });
+
+    it("'Only the spaces I pick' is unchanged: every read in the picked spaces, nothing pinned", () => {
+      const withDeclared = offerOfContract(both);
+      const without = offerOfContract(contract);
+      const d = toggleReadSpace(
+        setReadSpacesMode(
+          contractDraft(both, withDeclared),
+          withDeclared,
+          "pick"
+        ),
+        "w-b"
+      );
+      expect(d.read.spaces).toEqual(["w-c", "w-b"]);
+      const access = toAccess(d, withDeclared);
+      expect(access).toEqual(toAccess(d, without));
+      expect(access.read.pinned).toBeUndefined();
+      expect(access.permissions).toEqual([
+        "entity.task.read",
+        "track.read",
+        "session.update",
+      ]);
+      expect(access.read.spaces).toEqual(["w-c", "w-b"]);
+    });
+
+    it("never pins a read beyond its declared spaces, never a write, and the app page reads it back as sent", () => {
+      const offer = offerOfContract(both);
+      const d = contractDraft(both, offer);
+      const access = toAccess(d, offer);
+      // A write is never pinned and never "all".
+      expect(access.read.pinned?.permissions).toEqual(["track.read"]);
+      expect(Array.isArray(access.write.spaces)).toBe(true);
+      // Round trip: what the connection holds drafts the same access.
+      expect(toAccess(draftOf(access), offer)).toEqual(access);
+      const named = {
+        version: 2 as const,
+        permissions: ["entity.task.read"],
+        read: {
+          spaces: "all" as const,
+          projects: "all" as const,
+          pinned: {
+            permissions: ["track.read"],
+            spaces: [sp("w-c", "Content OS", "content-os")],
+          },
+        },
+        write: { spaces: [], projects: [] },
+      };
+      expect(accessOfNamed(named).read.pinned).toEqual({
+        permissions: ["track.read"],
+        spaces: ["w-c"],
+      });
+      expect(namesOfNamed(named)).toEqual({ "w-c": "Content OS" });
+      expect(draftOf(accessOfNamed(named)).permissions).toEqual(
+        new Set(["entity.task.read", "track.read"])
+      );
+    });
+
+    it("what the connection holds names its own pinned spaces, never a declared space made since", () => {
+      // Builder is now made from the app's template too.
+      const later = {
+        ...contract,
+        places: {
+          ...contract.places,
+          read: { ...contract.places.read, declaredSpaceIds: ["w-b", "w-c"] },
+        },
+      };
+      const offer = offerOfContract(later);
+      const held = toAccess(
+        contractDraft(both, offerOfContract(both)),
+        offerOfContract(both)
+      );
+      const d = draftOf(held);
+      expect(toAccess(d, offer).read.pinned).toEqual({
+        permissions: ["track.read"],
+        spaces: ["w-c"],
+      });
+      expect(draftHeadline(d, offer, canRows(offer, "person"), names)).toMatch(
+        /goals only in Content OS\./
+      );
+      // A first consent offers every declared space.
+      expect(
+        toAccess(contractDraft(later, offer), offer).read.pinned?.spaces
+      ).toEqual(["w-b", "w-c"]);
     });
   });
 });
@@ -814,6 +1000,7 @@ describe("review fixes (#1198 review, C3–C10, U2, U8)", () => {
           allSpaces: false,
           spaces: [sp("a", "A"), sp("b", "B")],
           projects: [],
+          declaredSpaceIds: [],
         },
         write: { spaces: [], projects: [], suggestedSpaceIds: [] },
       },

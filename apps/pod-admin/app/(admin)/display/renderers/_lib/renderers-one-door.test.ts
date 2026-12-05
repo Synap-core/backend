@@ -24,7 +24,7 @@ describe("the Renderers card has one door", () => {
     const importers = sources(ADMIN)
       .filter((f) => /renderers-card["']/.test(readFileSync(f, "utf8")))
       .map((f) => relative(ADMIN, f));
-    expect(importers).toEqual(["display/renderers/page.tsx"]);
+    expect(importers).toEqual(["display/blocks/renderers/page.tsx"]);
   });
 
   it("is linked from Pod updates, which no longer draws it", () => {

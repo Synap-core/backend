@@ -120,7 +120,7 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
   AGENT_OWNED_DESTRUCTIVE: {
     subjectType: "entity",
     action: DESTRUCTIVE_ACTIONS[0]!,
-    governanceMode: "agent-owned",
+    isAgentOwnedWorkspace: true,
     allowDestructiveAutoApprove: true,
   },
   WRITES_REQUIRE_PROPOSAL: {

@@ -87,6 +87,18 @@ export interface InstallationHealth {
     outputSha256?: string;
     smoke?: { ok: boolean; exitCode?: number | null; excerpt?: string };
   };
+  /**
+   * What the tool last said about ITSELF (`@synap-core/types/host-jobs`
+   * `TOOL_STATES`, decision 8023c577): running, paused by the person, or
+   * stopped with a reason a person reads ("only 2.8 GB free"). `stopped`
+   * reads `degraded`. `reportedAt` is when the pod received it.
+   */
+  tool?: {
+    state: "running" | "paused" | "stopped";
+    reason?: string;
+    since?: string;
+    reportedAt: string;
+  };
 }
 
 export const installations = pgTable(
@@ -125,6 +137,16 @@ export const installations = pgTable(
     /** Service id → image digest (`sha256:…`), pinned at approval. */
     digests: jsonb("digests")
       .$type<Record<string, string>>()
+      .notNull()
+      .default({}),
+    /**
+     * What the person entered for this tool on this computer, checked against
+     * the manifest's `settings` declaration when asked (0478). Changed only by
+     * an approved `update`; leased to the computer with the manifest. Never a
+     * secret. `{}` when it declares none.
+     */
+    settings: jsonb("settings")
+      .$type<Record<string, unknown>>()
       .notNull()
       .default({}),
     /** ASKED: what the person wants on the computer. */

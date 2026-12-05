@@ -40,7 +40,10 @@ vi.mock("../../../lib/trpc", () => ({
         () => renderers.cell,
         () => renderers.cellError
       ),
+      // The header's renderer switch: the cells' names.
+      listMeta: answered(() => []),
     },
+    workspaces: { list: answered(() => []) },
     profiles: { getEffectiveRenderers: answered(() => undefined) },
     views: {
       get: {
@@ -420,10 +423,10 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain('data-reader="fill"');
-    // The bar: the mark, the title, Share and the ⋯ menu.
+    // The bar: the mark, the title, Copy link and the ⋯ menu.
     expect(out).toContain("<svg");
     expect(out).toMatch(/<h1[^>]*>Finding pipeline<\/h1>/);
-    expect(out).toContain("Share");
+    expect(out).toContain("Copy link");
     expect(out).toContain('aria-label="More about Finding pipeline"');
     // No receiver card around it: the card's page and its facts grid are gone.
     expect(out).not.toContain("min-h-screen");

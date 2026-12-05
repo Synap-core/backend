@@ -47,6 +47,16 @@ export const FENCED_CLASS_MODES: Record<DiagnoseClass, FencedMode> = {
     allowed: false,
     reads: "API usage per key and client across the pod",
   },
+  // Pod health sections (plan 8e355eba W1, Q8 default): every metric reads
+  // the whole pod.
+  work: {
+    allowed: false,
+    reads: "pod-wide health numbers, which no grant bounds yet",
+  },
+  reactions: {
+    allowed: false,
+    reads: "pod-wide health numbers, which no grant bounds yet",
+  },
 };
 
 export const FENCED_FLOW_TYPES: Record<FlowType, FencedMode> = {

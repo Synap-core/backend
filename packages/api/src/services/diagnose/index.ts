@@ -76,6 +76,7 @@ import {
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { listRuns, listRunGroups, getRun } from "../runs/index.js";
 import { readUsageForCaller } from "../usage/read-usage.js";
+import { diagnoseHealthSection } from "./health-section.js";
 import { TRPCError } from "@trpc/server";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../proposals/proposal-class.js";
 import { findProposalTwins } from "../proposals/twin-key.js";
@@ -132,6 +133,8 @@ const CLASS_VALUES: DiagnoseClass[] = [
   "run",
   "workspace",
   "usage",
+  "work",
+  "reactions",
 ];
 
 /* `CAPABILITY_RUN_PROPOSAL_TYPE` — the agnostic-capability last-mile executor's
@@ -1420,6 +1423,12 @@ async function diagnoseClass(
     // `workspaceId` narrows it to one lens, exactly like every other class arm.
     case "workspace":
       return diagnoseWorkspaceClass(userId, workspaceId);
+
+    // Pod health sections (plan 8e355eba W1): pod-wide, pod admins only;
+    // `workspaceId` does not narrow them (no metric is per space yet).
+    case "work":
+    case "reactions":
+      return diagnoseHealthSection(userId, type);
 
     // Entities are diagnosed per-id (OBJECT), not as a health surface.
     case "entity":

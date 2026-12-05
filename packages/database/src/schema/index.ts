@@ -307,3 +307,7 @@ export * from "./status-wait-episode.js";
 // Inbound webhook deliveries + observation keys (0372, pipeline-health W1):
 // stored before the door answers, and one row per observed fact.
 export * from "./inbound-deliveries.js";
+
+// Health snapshots (0476, pod health W1): one stored reading per registered
+// health metric per tick.
+export * from "./health-snapshots.js";

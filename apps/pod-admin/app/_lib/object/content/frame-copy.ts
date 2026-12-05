@@ -74,9 +74,6 @@ export const en = {
     "The live connection failed. Its saved text is below, read-only.",
   "room.failed.violation":
     "The editor broke the live room’s rules, so it was stopped. Its saved text is below, read-only.",
-  // A text document on a pod without Synap's renderers.
-  "document.editHere":
-    "Editing here comes with Synap’s renderers; open it in the app to edit.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -144,8 +141,6 @@ export const fr: Catalog<typeof en> = {
     "La connexion en direct a échoué. Son texte enregistré est ci-dessous, en lecture seule.",
   "room.failed.violation":
     "L’éditeur n’a pas respecté les règles du document en direct : il a été arrêté. Son texte enregistré est ci-dessous, en lecture seule.",
-  "document.editHere":
-    "L’édition ici vient avec les moteurs d’affichage de Synap ; ouvrez-le dans l’app pour le modifier.",
 };
 
 /** What a renderer draws, as the words choose (`renderer.loading`, `renderer.failed`). */
