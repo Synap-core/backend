@@ -22,16 +22,17 @@
  *                  (governed: `proposed` is success), at the scope that
  *                  ANSWERS today (yours, the space's, the pod's); nobody
  *                  chose: the pod
- *     a view       the view's own binding (`config.rendererRef`, the field
- *                  the desktop's view settings write), through `views.update`
+ *     a view       the view's own binding, written by the one module
+ *                  (`viewConfigWithCellBinding`), through `views.update`
  *     a document   nothing: no store binds a document's renderer
  *     Basic        nothing: no stored ref means "the basic look"
  *   Where nothing can be saved, Save is absent, never disabled.
  */
 
-import type {
-  RendererResolution,
-  RendererSubject,
+import {
+  viewConfigWithCellBinding,
+  type RendererResolution,
+  type RendererSubject,
 } from "@synap-core/types/renderer-resolution";
 import {
   lookWriteOutcome,
@@ -374,36 +375,6 @@ export function rendererSaveDoor(
   return null;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
-/**
- * A view's config with its renderer bound to `cellKey`: the whole config
- * (the door replaces it), its flat `rendererRef` set, as the desktop's view
- * settings write it (`ViewConfigInspector`).
- */
-export function viewConfigWithBinding(
-  config: unknown,
-  cellKey: string
-): Record<string, unknown> {
-  return {
-    ...(isRecord(config) ? config : {}),
-    rendererRef: { kind: "cell", cellKey },
-  };
-}
-
-/**
- * The part of a view's config the one resolution reads its binding from
- * (`render.rendererRef`). The desktop reads the config ITSELF as `render`
- * and its settings write `config.rendererRef`; an older nesting
- * `config.render.rendererRef` is read when there is no flat one.
- */
-export function viewBindingRender(config: unknown): unknown {
-  if (!isRecord(config)) return undefined;
-  if (config.rendererRef !== undefined) return config;
-  return config.render;
-}
-
 /** The pod doors a Save may call: exactly one per subject. */
 export interface RendererSaveClient {
   profiles: {
@@ -472,7 +443,7 @@ export async function saveRendererDefault(
   }
   await client.views.update.mutate({
     id: door.viewId,
-    config: viewConfigWithBinding(context.viewConfig, door.cellKey),
+    config: viewConfigWithCellBinding(context.viewConfig, door.cellKey),
   });
   return { kind: "applied" };
 }

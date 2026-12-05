@@ -21,6 +21,7 @@
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative } from "../../../lib/format";
 import { shortDescription } from "../../_lib/object/object-summaries";
@@ -39,7 +40,6 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { frameT } from "../../_lib/object/content/frame-copy";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
-import { viewBindingRender } from "../../_lib/object/content/renderer-switch-model";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { readerLayout } from "../reader-model";

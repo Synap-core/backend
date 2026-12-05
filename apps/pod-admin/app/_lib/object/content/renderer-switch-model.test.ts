@@ -18,8 +18,6 @@ import {
   rendererSaveDoor,
   rendererSwitchState,
   saveRendererDefault,
-  viewBindingRender,
-  viewConfigWithBinding,
   type RendererSaveClient,
 } from "./renderer-switch-model";
 import type { RenderersStatus } from "./use-object-renderer";
@@ -376,23 +374,5 @@ describe("Save: the one door per subject", () => {
       })
     ).toEqual({ kind: "noSpace" });
     expect(kind).not.toHaveBeenCalled();
-  });
-});
-
-describe("a view's binding, read as both hosts write it", () => {
-  it("the flat field the desktop writes wins; else the nested one", () => {
-    const flat = { rendererRef: { kind: "cell", cellKey: SPRINT } };
-    expect(viewBindingRender(flat)).toBe(flat);
-    const nested = {
-      render: { rendererRef: { kind: "cell", cellKey: BOARD } },
-    };
-    expect(viewBindingRender(nested)).toBe(nested.render);
-    expect(viewBindingRender(undefined)).toBeUndefined();
-  });
-  it("Save's config is read back as the binding it wrote", () => {
-    const written = viewConfigWithBinding({ render: { x: 1 } }, SPRINT);
-    expect(
-      (viewBindingRender(written) as { rendererRef: unknown }).rendererRef
-    ).toEqual({ kind: "cell", cellKey: SPRINT });
   });
 });
