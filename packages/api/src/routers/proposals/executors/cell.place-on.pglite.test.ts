@@ -30,6 +30,11 @@ const h = vi.hoisted(() => ({
   events: [] as string[],
 }));
 
+// The approver may make a cell live (owner/admin, founder 7 Dec 2026): the
+// rule itself is `cell-live-authority`'s, pinned in its own tests.
+vi.mock("../../../services/cells/cell-live-authority.js", () => ({
+  cellLiveRefusal: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");

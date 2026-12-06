@@ -11,18 +11,26 @@
  *     deleted, and the cell row points at the one it holds now
  *     (`widget_definitions.live_version`). No `draft` / `proposed` status row
  *     is written: a proposed cell is a pending `cell/define` proposal.
- *  2. Who makes a version live: an owner or admin of the cell's space (a pod
- *     admin for a pod-wide cell), any version including their own. An agent
- *     always proposes: `defineCell` refuses an acting agent before it writes,
- *     so no version is ever recorded by one. Until the approve act exists
- *     (slice V3), every version is made live by the write that records it,
- *     and `created_by` / `proposal_id` say whose write and which approval.
+ *  2. Who makes a version live (ENFORCED since slice V3, founder 7 Dec 2026):
+ *     an owner or admin of the cell's space (a pod admin for a pod-wide
+ *     cell), any version including their own. An agent always proposes:
+ *     `defineCell` refuses an acting agent before it writes, so no version is
+ *     ever recorded by one. A space editor proposes too: the governance gate
+ *     asks `manage` of a person for `cell/define`, and the review ladder's
+ *     cell rung admits only an owner or admin (`cell-live-rule.ts`). Installs
+ *     a person approves (`installed`) keep their own gates. `created_by` /
+ *     `proposal_id` say whose write and which approval.
+ *  3. A DRAFT (0482) is a version kept beside the live one: the row and its
+ *     pointer do not move ({@link recordCellDraft}). Approving it writes the
+ *     cell through `defineCell`, whose {@link recordCellVersion} keeps a NEW
+ *     live version naming the draft (`approved_from`); the draft stays a
+ *     draft. The lifecycle doors: `cell-version-lifecycle.ts`.
  *
- * ONE WRITER: {@link recordCellVersion}, called by `defineCell` in the
- * transaction of the write it records. The tripwire
- * `__tripwires__/cell-versions-append-only.test.ts` holds it: no other
- * insert, no update or delete of a version, and `live_version` set only here
- * (peer sync may only clear it).
+ * ONE FILE WRITES VERSIONS: {@link recordCellVersion}, called by `defineCell`
+ * in the transaction of the write it records, and {@link recordCellDraft}.
+ * The tripwire `__tripwires__/cell-versions-append-only.test.ts` holds it: no
+ * other insert, no update or delete of a version, and `live_version` set only
+ * here (peer sync may only clear it).
  */
 
 import {
@@ -119,7 +127,12 @@ export interface RecordedCellVersion {
 export async function recordCellVersion(
   tx: DbOrTx,
   cellId: string,
-  by: { createdBy?: string | null; proposalId?: string | null }
+  by: {
+    createdBy?: string | null;
+    proposalId?: string | null;
+    /** The draft this write approves (`approved_from`). */
+    approvedFrom?: number | null;
+  }
 ): Promise<RecordedCellVersion> {
   const [row] = await tx
     .select()
@@ -150,13 +163,7 @@ export async function recordCellVersion(
     }
   }
 
-  const [latest] = await tx
-    .select({ version: widgetDefinitionVersions.version })
-    .from(widgetDefinitionVersions)
-    .where(eq(widgetDefinitionVersions.widgetDefinitionId, cellId))
-    .orderBy(desc(widgetDefinitionVersions.version))
-    .limit(1);
-  const version = (latest?.version ?? 0) + 1;
+  const version = (await latestVersionNumber(tx, cellId)) + 1;
   await tx.insert(widgetDefinitionVersions).values({
     widgetDefinitionId: cellId,
     version,
@@ -164,10 +171,62 @@ export async function recordCellVersion(
     contentSha256: row.contentSha256 ?? null,
     createdBy: by.createdBy || null,
     proposalId: by.proposalId ?? null,
+    draft: false,
+    approvedFrom: by.approvedFrom ?? null,
   });
   await tx
     .update(widgetDefinitions)
     .set({ liveVersion: version })
     .where(eq(widgetDefinitions.id, cellId));
   return { version, recorded: true };
+}
+
+/** The highest version number kept for a cell (drafts included), 0 when none. */
+async function latestVersionNumber(tx: DbOrTx, cellId: string) {
+  const [latest] = await tx
+    .select({ version: widgetDefinitionVersions.version })
+    .from(widgetDefinitionVersions)
+    .where(eq(widgetDefinitionVersions.widgetDefinitionId, cellId))
+    .orderBy(desc(widgetDefinitionVersions.version))
+    .limit(1);
+  return latest?.version ?? 0;
+}
+
+/**
+ * Keep `definition` as a DRAFT version of the cell row `cellId`: the next
+ * number, `draft` true. The row and its live pointer are NOT touched: a draft
+ * is never live. The caller built and checked the definition
+ * (`cell-version-lifecycle.ts`). Locks the cell row first, so two drafts of
+ * one cell, or a draft and a live write, number one after the other.
+ */
+export async function recordCellDraft(
+  tx: DbOrTx,
+  cellId: string,
+  draft: {
+    definition: Record<CellVersionField, unknown>;
+    contentSha256: string | null;
+    createdBy: string;
+  }
+): Promise<{ version: number }> {
+  const [row] = await tx
+    .select({ id: widgetDefinitions.id })
+    .from(widgetDefinitions)
+    .where(eq(widgetDefinitions.id, cellId))
+    .for("update")
+    .limit(1);
+  if (!row) {
+    throw new Error(`recordCellDraft: cell ${cellId} is not there`);
+  }
+  const version = (await latestVersionNumber(tx, cellId)) + 1;
+  await tx.insert(widgetDefinitionVersions).values({
+    widgetDefinitionId: cellId,
+    version,
+    definition: draft.definition,
+    contentSha256: draft.contentSha256,
+    createdBy: draft.createdBy,
+    proposalId: null,
+    draft: true,
+    approvedFrom: null,
+  });
+  return { version };
 }

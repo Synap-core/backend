@@ -19,6 +19,7 @@ import { getDb, and, eq, or, isNull, asc } from "@synap/database";
 import { widgetDefinitions, CONTENT_KINDS } from "@synap/database/schema";
 import { scopedDb, accessFor } from "../access/index.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { cellLiveRuleMessage } from "../services/cells/cell-live-rule.js";
 // SECURITY: `compileWidgetSource` is UN-ROUTED from this router — its only
 // caller was the `native` branch below. The import is REMOVED (not left
 // unused); the function itself is kept on disk at `../utils/widget-compiler.ts`
@@ -99,13 +100,12 @@ function buildCellCodegenPrompt(
     .join("\n\n");
 }
 
-function requireAdminRole(role: string | undefined | null) {
+function requireAdminRole(
+  role: string | undefined | null,
+  message = "Only workspace owners and admins can manage widget definitions."
+) {
   if (!["owner", "admin"].includes(role ?? "")) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "Only workspace owners and admins can manage widget definitions.",
-    });
+    throw new TRPCError({ code: "FORBIDDEN", message });
   }
 }
 
@@ -445,7 +445,10 @@ export const widgetDefinitionsRouter = router({
     .input(WidgetUpsertSchema)
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
-      requireAdminRole(ctx.workspaceRole);
+      // Writing a cell makes its version live: an owner or admin of the
+      // space only (founder, 7 Dec 2026, `cell-live-rule.ts`). Anyone else
+      // reads who can and the draft route.
+      requireAdminRole(ctx.workspaceRole, cellLiveRuleMessage("space"));
       // A key bound to one space writes cells in that space only (review H3).
       const workspaceId = resolveConfinedWorkspace(
         ctx.keyType,

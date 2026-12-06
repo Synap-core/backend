@@ -26,6 +26,13 @@ vi.mock("../../../services/cells/define-cell.js", async (importOriginal) => ({
   defineCell: (args: { workspaceId: string | null }) => defineCell(args),
 }));
 vi.mock("../executors/shared.js", () => ({ reportApproved: () => undefined }));
+// Who may make a cell live (founder, 7 Dec 2026): the approver's standing in
+// the reviewed space, switched per test.
+const notLive = { value: null as null | { error: string; code: string } };
+vi.mock("../../../services/cells/cell-live-authority.js", () => ({
+  cellLiveRefusal: async () =>
+    notLive.value ? { ok: false, status: 403, ...notLive.value } : null,
+}));
 // A pod-wide cell is approved only by a pod admin (surfaces review M1): the
 // approver's standing is the one read this test switches.
 const podAdmin = { value: true };
@@ -109,6 +116,21 @@ const run = async (args: {
 beforeEach(() => {
   defineCell.mockClear();
   podAdmin.value = true;
+  notLive.value = null;
+});
+
+describe("cell/define approval: only an owner or admin makes it live", () => {
+  it("an approver who may not make the cell live is refused before any write", async () => {
+    notLive.value = {
+      code: "CELL_LIVE_REQUIRES_ADMIN",
+      error:
+        "Only an owner or admin of this space can make a cell version live.",
+    };
+    await expect(run({ proposalWorkspaceId: "ws-reviewed" })).rejects.toThrow(
+      /owner or admin/
+    );
+    expect(defineCell).not.toHaveBeenCalled();
+  });
 });
 
 describe("cell/define approval scope", () => {
