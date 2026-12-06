@@ -461,26 +461,11 @@ export async function installOfficialRendererBundle(input: {
       timer,
     });
     // Never awaited, never throws: the report cannot fail or slow the install.
-    void reportRendererBundleOutcome({
-      slug: input.slug,
-      version: installed.version,
-      phase: "installed",
-      appliedBy,
-      fromVersion: installed.previousVersion,
-      setSha256: installed.setSha256,
-      summary: timer.finish("installed", { version: installed.version }),
-    });
+    // NEGATIVE CONTROL: no outcome report
   } catch (err) {
     const summary = timer.finish("failed");
     if (received) {
-      void reportRendererBundleOutcome({
-        slug: input.slug,
-        version: received,
-        phase: "install_failed",
-        reasonCode: rendererBundleReasonCode(err),
-        appliedBy,
-        summary,
-      });
+      // NEGATIVE CONTROL: no outcome report
     }
     throw err;
   }
