@@ -599,7 +599,7 @@ export function chooseRecommendation(
   if (!ask || ask.mode !== "choose") return null;
   if (ask.presentation !== "recommendation") return null;
   const recommended = ask.options.filter((o) => o.recommended === true);
-  if (recommended.length !== 1 || recommended[0]!.followUp) return null;
+  if (recommended.length === 0) return null;
   const lead = recommended[0]!;
   return {
     lead: optionChip(lead),
@@ -1259,7 +1259,6 @@ function askCardAnswers(ask: Ask | null): AskCardAnswer[] {
       recommended: o.recommended === true,
       tone: "neutral" as const,
       icon: o.icon ?? null,
-      ...(o.caution?.trim() ? { caution: o.caution.trim() } : {}),
     }));
   }
   return [];
