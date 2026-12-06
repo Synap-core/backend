@@ -21,7 +21,11 @@
 # field 2 still entities, so pre-existing `-daily` dumps still gate); good
 # dumps are named `-auto` (the cadence is hourly) and legacy `-daily` ones
 # rotate with them. Off-host push/drill are covered in backup-offhost.test.sh.
-# NOT covered: real pg_dump/pg_restore, the healthcheck command itself.
+# 2026-12-06 (finding 8e977380, decision D4 109ff6c8): the dump runs under
+# nice/ionice; a scheduled run with an unchanged write signature on the same
+# UTC day dumps nothing and says "unchanged since <ts>"; the compose
+# healthcheck (extracted, run for real) accepts that run as fresh.
+# NOT covered: real pg_dump/pg_restore, whether the kernel honours ionice.
 # ============================================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,6 +62,7 @@ grep -q "$T/deploy/pgdata-safety.sh loop" "$T/loop.sh" && grep -q "^SYNAP_BACKUP
 cat > "$T/bin/psql" <<'SH'
 #!/bin/sh
 case "$*" in
+  *pg_stat_user_tables*) [ -n "${FAKE_SIG:-}" ] && echo "$FAKE_SIG" || exit 1 ;;
   *pg_database*) printf 'synap\nkratos\n' ;;
   *"from api_keys"*) echo "${FAKE_USERS:-0}|${FAKE_ENTS:-0}|1" ;;
   *"insert into backup_runs"*) printf '%s\n' "$*" >> "$RUNS_LOG" ;;
@@ -69,6 +74,16 @@ printf '#!/bin/sh\ncat >/dev/null; exit 0\n' > "$T/bin/pg_restore"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/pg_isready"
 printf '#!/bin/sh\necho "restic must not run without a repository: $*" >> "$RUNS_LOG"; exit 1\n' > "$T/bin/restic"
 printf '#!/bin/sh\nkill -TERM $PPID\n' > "$T/bin/sleep"            # one iteration only
+# nice / ionice log their argv to $PRIO_LOG, then run the rest (the kernel's
+# answer is not what is tested here: what the script ASKS for is).
+printf '#!/bin/sh\necho "nice $*" >> "$PRIO_LOG"; [ "$1" = -n ] && shift 2; exec "$@"\n' > "$T/bin/nice"
+cat > "$T/bin/ionice" <<'SH'
+#!/bin/sh
+echo "ionice $*" >> "$PRIO_LOG"
+[ -n "${FAKE_IONICE_IDLE_REFUSED:-}" ] && [ "$1 $2" = "-c 3" ] && exit 1
+while [ "${1#-}" != "$1" ]; do shift 2; done
+exec "$@"
+SH
 # GNU `head -n -K` (drop last K) is used by the loop; BSD head lacks it — shim it.
 cat > "$T/bin/head" <<'SH'
 #!/usr/bin/env python3
@@ -82,6 +97,7 @@ else:
 SH
 chmod +x "$T/bin/"*
 export RUNS_LOG="$T/runs.log"; : > "$RUNS_LOG"
+export PRIO_LOG="$T/prio.log"; : > "$PRIO_LOG"
 
 run() {  # users ents
     sleep 1.1   # distinct timestamps (real sleep; PATH not yet patched)
@@ -90,6 +106,7 @@ run() {  # users ents
     wait $! 2>/dev/null || true   # the fake `sleep` TERMs the loop after one pass
 }
 dailies() { ls -1d "$T/backups/"*-auto 2>/dev/null | wc -l | tr -d ' '; }
+newest() { ls -1d "$T/backups/"*-auto 2>/dev/null | tail -n 1; }
 suspects() { ls -1d "$T/backups/"*-SUSPECT 2>/dev/null | wc -l | tr -d ' '; }
 
 echo "── first dumps / rotation"
@@ -134,6 +151,58 @@ run 0 130
 echo "── recovery"
 run 6 125
 [ ! -e "$T/backups/.alarm" ] && [ "$(dailies)" = 2 ] && ok "good dump clears the alarm and resumes rotation" || bad "recovery: alarm=$([ -e "$T/backups/.alarm" ] && echo y || echo n) dailies=$(dailies)"
+
+echo "── lowest priority (finding 8e977380)"
+: > "$PRIO_LOG"; run 6 130
+grep -qx 'nice -n 19 ionice -c 3 pg_dump -U synap -Fc synap' "$PRIO_LOG" && grep -qx 'nice -n 19 ionice -c 3 pg_dump -U synap -Fc kratos' "$PRIO_LOG" \
+    && grep -qx 'nice -n 19 ionice -c 3 pg_restore -l' "$PRIO_LOG" \
+    && ok "the hourly dump and its read-back run under nice -n 19 + ionice idle" || bad "dump priority: $(cat "$PRIO_LOG")"
+: > "$PRIO_LOG"; FAKE_IONICE_IDLE_REFUSED=1 run 6 131
+grep -qx 'nice -n 19 ionice -c 2 -n 7 pg_dump -U synap -Fc synap' "$PRIO_LOG" \
+    && ok "idle I/O class refused → best-effort level 7, the dump still runs" || bad "ionice fallback: $(cat "$PRIO_LOG")"
+
+echo "── unchanged since the last dump (decision D4 109ff6c8)"
+FAKE_SIG="a/3/100" run 6 132; ref="$(newest)"
+[ "$(cat "$ref/writes" 2>/dev/null)" = "synap=a/3/100;kratos=a/3/100;" ] \
+    && ok "a dump records the write signature read before it (writes)" || bad "writes file: $(cat "$ref/writes" 2>&1)"
+: > "$RUNS_LOG"; FAKE_SIG="a/3/100" run 6 133
+since="$(basename "$ref" | sed 's/^\(....\)\(..\)\(..\)T\(..\)\(..\)\(..\)Z.*/\1-\2-\3T\4:\5:\6Z/')"
+[ "$(newest)" = "$ref" ] && [ "$(cat "$T/backups/.unchanged" 2>/dev/null)" = "unchanged since $since" ] \
+    && grep -q "'backup', 'ok'.*'6|132|1'.*'unchanged since $since'" "$RUNS_LOG" && grep -q "unchanged since $since" "$T/out" \
+    && ok "same signature, same day: no dump; an ok run 'unchanged since $since' (the dump's fingerprint), .unchanged touched" \
+    || bad "unchanged run: newest=$(newest) ref=$ref marker=$(cat "$T/backups/.unchanged" 2>&1) runs=$(cat "$RUNS_LOG") $(cat "$T/out")"
+FAKE_SIG="a/3/101" run 6 134
+[ "$(newest)" != "$ref" ] && [ ! -e "$T/backups/.unchanged" ] && ok "one more row written → the next run dumps (and clears .unchanged)" || bad "changed signature: newest=$(newest)"
+ref="$(newest)"; run 6 135
+[ "$(newest)" != "$ref" ] && ok "signature unreadable → dumps (a failed read is never 'unchanged')" || bad "unreadable signature skipped the dump"
+FAKE_SIG="c/3/1" run 6 136; ref="$(newest)"; echo "test alarm" > "$T/backups/.alarm"
+FAKE_SIG="c/3/1" run 6 137
+[ "$(newest)" != "$ref" ] && ok "an alarm pending → dumps even when unchanged" || bad "skipped with an alarm pending"
+ref="$(newest)"; sleep 1.1
+( set -a; . "$T/env"; set +a; FAKE_SIG="c/3/1" FAKE_USERS=6 FAKE_ENTS=138 PATH="$T/bin:$PATH" sh "$T/deploy/pgdata-safety.sh" run ) >"$T/out" 2>&1
+[ "$(newest)" != "$ref" ] && ok "a manual run (synap backup push) always dumps" || bad "manual run skipped: $(cat "$T/out")"
+# One dump a day whatever happens: the newest dump is from yesterday.
+mkdir -p "$T/aside"; mv "$T/backups/"*-auto "$T/aside/"
+y="$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(days=1)).strftime("%Y%m%d"))')"
+mkdir -p "$T/backups/${y}T230000Z-auto"; echo "6|139|1" > "$T/backups/${y}T230000Z-auto/fingerprint"
+echo "synap=c/3/1;kratos=c/3/1;" > "$T/backups/${y}T230000Z-auto/writes"
+FAKE_SIG="c/3/1" run 6 139
+case "$(basename "$(newest)")" in "$(date -u +%Y%m%d)"T*) ok "unchanged, but the newest dump is yesterday's → today's daily dump is taken" ;; *) bad "no daily dump: newest=$(newest)" ;; esac
+
+echo "── the healthcheck's freshness (compose postgres-backup)"
+python3 - "$COMPOSE_FILE" "$T/hc.sh" <<'PY'
+import sys, yaml
+t = yaml.safe_load(open(sys.argv[1]))["services"]["postgres-backup"]["healthcheck"]["test"]
+open(sys.argv[2], "w").write(t[1].replace("$$", "$"))
+PY
+mkdir -p "$T/hc/20000101T000000Z-auto"; touch -t 200001010000 "$T/hc/20000101T000000Z-auto"
+sed -i.bak "s#/backups#$T/hc#g" "$T/hc.sh"
+hc() { BACKUP_INTERVAL_SECONDS=3600 sh "$T/hc.sh"; }
+! hc && ok "only an old dump → unhealthy (non-vacuity)" || bad "an old dump alone reads healthy"
+echo "unchanged since 2000-01-01T00:00:00Z" > "$T/hc/.unchanged"
+hc && ok "a fresh 'unchanged' run → healthy (no new -auto dump needed)" || bad "a fresh .unchanged reads unhealthy: $(cat "$T/hc.sh")"
+touch -t 200001010000 "$T/hc/.unchanged"
+! hc && ok "an old 'unchanged' marker → unhealthy" || bad "an old .unchanged reads healthy"
 
 echo "── run lock (flock — a dead holder releases it; mkdir fallback cleared at startup)"
 # flock(1) shim: flock(2) on the INHERITED fd, exactly what util-linux does, so
