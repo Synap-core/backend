@@ -25668,7 +25668,10 @@ export interface InstallationView {
 export interface ComputerChoice {
 	id: string;
 	name: string;
+	/** Its system as a person reads it ("macOS"). */
 	system: string | null;
+	/** Its system as `process.platform` ("darwin"): what install steps are keyed by. */
+	os: string | null;
 	arch: string | null;
 	installsFromPod: boolean;
 	/** Can this capability go on it? Absent when no capability is in question. */
@@ -29249,7 +29252,10 @@ export interface InstallConsent {
 	/** Why the blocks cannot be read (they fail the contract); null when fine. */
 	problem: string | null;
 }
-/** What `request` answers: the ask's outcome, without its internals. */
+export type AskCode = Extract<InstallationAsk, {
+	status: "refused";
+}>["code"];
+/** What `request` and `maintain` answer: the ask's outcome, without its internals. */
 export type InstallationRequestAnswer = {
 	/** The capability was added to the pod from Synap's catalog first. */
 	addedToPod: boolean;
@@ -29262,9 +29268,12 @@ export type InstallationRequestAnswer = {
 	reviewUrl: string | null;
 	status: "proposed";
 } | {
-	code: Extract<InstallationAsk, {
-		status: "refused";
-	}>["code"];
+	/**
+	 * It was added to the pod from the catalog before this refusal: the
+	 * pod has it now, it is not on the computer.
+	 */
+	addedToPod: boolean;
+	code: AskCode | "DEFINITION_CHANGED" | "FAILED";
 	error: string;
 	problems: SettingsProblem[];
 	reason: string | null;
@@ -51080,19 +51089,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				capabilityKey: string;
-				computers: {
-					arch: string | null;
-					canInstall?: boolean;
-					id: string;
-					installsFromPod: boolean;
-					name: string;
-					os: string | null;
-					system: string | null;
-					why?: string;
-				}[];
+				computers: ComputerChoice[];
 				consent: InstallConsent;
+				definitionDigest: string;
 				installations: InstallationView[];
 				kind: "service" | "tool";
+				name: string;
 				onPod: boolean;
 				runsOn: ("computer" | "pod")[];
 				settings: {
@@ -51146,13 +51148,81 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				computerId?: string | undefined;
 			};
 			meta: object;
-			output: InstallationView[];
+			output: {
+				approvedAt: string | null;
+				capabilityKey: string;
+				capabilityName: string | null;
+				computerId: string;
+				computerName: string;
+				desiredState: InstallationRow["desiredState"];
+				desiredVersion: string | null;
+				health: InstallationHealthVerdict | null;
+				healthDetail: string | null;
+				id: string;
+				kind: "service" | "tool";
+				observedArch: string | null;
+				observedOs: string | null;
+				observedVersion: string | null;
+				postInstall: PostInstall | null;
+				postInstallProblem: string | null;
+				settings: Record<string, unknown>;
+				status: InstallationRow["status"];
+				statusDetail: string | null;
+				toolState: {
+					reason: string | null;
+					reportedAt: string;
+					since: string | null;
+					state: "paused" | "running" | "stopped";
+				} | null;
+				updatedAt: string;
+				verifiedAt: string | null;
+			}[];
+		}>;
+		maintain: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				action: "remove" | "verify";
+				capabilityKey: string;
+				computerId: string;
+			};
+			meta: object;
+			output: InstallationRequestAnswer;
 		}>;
 		request: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				action: "install" | "remove" | "update" | "verify";
+				action: "install" | "update";
 				capabilityKey: string;
 				computerId: string;
+				definitionDigest: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
 				settings?: Record<string, unknown> | undefined;
 				version?: string | undefined;
 			};
@@ -53452,6 +53522,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				objectKind: string;
 				official: boolean;
 				openUrl: string | null;
+				runsOn: ("computer" | "pod")[] | null;
 				slug: string;
 				source: string;
 				sourceName: string;
@@ -58625,7 +58696,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {

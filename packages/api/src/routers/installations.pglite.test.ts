@@ -67,7 +67,15 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { PRESENCE_REQUIRED } from "@synap-core/types/presence";
 import { writePresenceMode } from "../services/presence/mode.js";
 import { definitionDigestOf } from "../services/installations/install-consent.js";
+import { router } from "../trpc.js";
 import { installationsRouter } from "./installations.js";
+
+/**
+ * Mounted as the pod mounts it, so each call's path is `installations.<proc>`:
+ * the step-up gate reads `SENSITIVE_ACTIONS` by that full path (a caller of
+ * the bare router would name it `request`, and no gate would run).
+ */
+const served = router({ installations: installationsRouter });
 
 const here = dirname(fileURLToPath(import.meta.url));
 const RECORDER = JSON.parse(
@@ -92,20 +100,20 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
 
 const signedIn = (userId: string) =>
-  installationsRouter.createCaller({
+  served.createCaller({
     authenticated: true,
     userId,
     session: { id: "s" },
-  } as never);
+  } as never).installations;
 
 /** An agent's session: the person's id, acting agent set. */
 const agentSession = () =>
-  installationsRouter.createCaller({
+  served.createCaller({
     authenticated: true,
     userId: PERSON,
     agentUserId: AGENT,
     session: { id: "s" },
-  } as never);
+  } as never).installations;
 
 const install = {
   capabilityKey: KEY,

@@ -101,7 +101,15 @@ vi.mock("../services/capabilities/marketplace-install.js", () => ({
   },
 }));
 
+import { router } from "../trpc.js";
 import { installationsRouter } from "./installations.js";
+
+/**
+ * Mounted as the pod mounts it, so each call's path is `installations.<proc>`:
+ * the step-up gate reads `SENSITIVE_ACTIONS` by that full path (a caller of
+ * the bare router would name it `request`, and no gate would run).
+ */
+const served = router({ installations: installationsRouter });
 import { definitionDigestOf } from "../services/installations/install-consent.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -116,11 +124,11 @@ const RECORDER = JSON.parse(
 ) as Record<string, unknown>;
 
 const caller = (userId = "person-1", signedIn = true) =>
-  installationsRouter.createCaller({
+  served.createCaller({
     authenticated: true,
     userId,
     ...(signedIn ? { session: { id: "s" } } : { keyType: "user_pat" }),
-  } as never);
+  } as never).installations;
 
 const ASK = {
   capabilityKey: "screen-recorder",
