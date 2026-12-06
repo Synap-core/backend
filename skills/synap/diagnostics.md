@@ -30,6 +30,10 @@ Each `capture_trace` activity item names a pipeline stage (`component`), why it 
 
 If a run carries a `channelId` (playbook / session / automation), its message-level story lives in that channel — the timeline points you there rather than duplicating it.
 
+## The whole pod, not one run
+
+`synap_diagnose({ type: "work" })` and `({ type: "reactions" })` read the pod's health marks (owner and admins only). Reading them and filing one cleanup pack from them is its own skill: `system/synap/pod-health`.
+
 ## Why this matters
 
 The point of the flywheel is that mistakes are **visible and fixable**, not silent. If you can see what happened, you can correct it — and every correction teaches the routing. Reach for `synap_diagnose` before you conclude "it didn't work."
