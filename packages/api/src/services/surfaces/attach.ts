@@ -63,6 +63,10 @@ import {
   type AttachedLooks,
 } from "@synap-core/types/renderer-resolution";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
+import {
+  presentationFromUiHints,
+  type ProfilePresentation,
+} from "@synap-core/types/presentation";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import { createLogger } from "@synap-core/core";
 import { RENDERER_SLOTS } from "../profiles/renderer-slots.js";
@@ -899,10 +903,44 @@ async function lookOfRow(
   };
 }
 
+/** The kind's declared presentation, read off its profile; null when none. */
+async function kindPresentation(
+  profileId: string | null
+): Promise<ProfilePresentation | null> {
+  if (!profileId) return null;
+  const [row] = await db
+    .select({ uiHints: profiles.uiHints })
+    .from(profiles)
+    .where(eq(profiles.id, profileId))
+    .limit(1);
+  return presentationFromUiHints(row?.uiHints);
+}
+
+/**
+ * Which attached row is the entity's detail look: the one in its `detail`
+ * slot; else, when its KIND leads its page with an attached page
+ * (`presentation.detail: attached-page`, a design's pages), its first
+ * attached HTML page (the rows come in position order). The kind is read
+ * only when such a page is attached.
+ */
+export async function detailLookRow(
+  rows: readonly SurfaceRow[],
+  presentation: () => Promise<ProfilePresentation | null>
+): Promise<SurfaceRow | undefined> {
+  const slotted = rows.find((r) => r.slot === "detail");
+  if (slotted) return slotted;
+  const page = rows.find(
+    (r) => r.relation === "attached" && r.body === "html" && !r.slot
+  );
+  if (!page) return undefined;
+  return (await presentation())?.detail === "attached-page" ? page : undefined;
+}
+
 /**
  * ONE entity's own look per slot: the first surface attached to it in its
  * `detail` and `card` slots, read by `readAttachedSurfaces` under the
- * READER's floors. What `profiles.getEffectiveRenderers` answers as
+ * READER's floors; with nothing in its `detail` slot, its first attached
+ * HTML page when its kind leads its page with one (`detailLookRow`). What `profiles.getEffectiveRenderers` answers as
  * `attached` when the caller names the object, and what the one resolution
  * (`resolveObjectRenderer`) reads ahead of the kind's binding (decision D2:
  * the per-object look is the attached surface).
@@ -925,17 +963,26 @@ export async function readEntityLooks(
     id: string;
     workspaceId: string | null;
     systemData: unknown;
+    profileId: string | null;
   }>(entities, {
     where: eq(entities.id, entityId),
-    columns: { id: true, workspaceId: true, systemData: true },
+    columns: {
+      id: true,
+      workspaceId: true,
+      systemData: true,
+      profileId: true,
+    },
   });
   if (!entity) return null;
   const rows = await readAttachedSurfaces(access, {
     kind: "entity",
     id: entityId,
   });
+  const detailRow = await detailLookRow(rows, () =>
+    kindPresentation(entity.profileId)
+  );
   const [detail, card] = await Promise.all([
-    lookOfRow(rows.find((r) => r.slot === "detail")),
+    lookOfRow(detailRow),
     lookOfRow(rows.find((r) => r.slot === "card")),
   ]);
   const legacy = entity.workspaceId

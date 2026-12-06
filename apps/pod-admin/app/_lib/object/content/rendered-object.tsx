@@ -31,6 +31,10 @@
  *                  (`ModuleFrame`'s own state)
  *   not drawn      the cell says it does not draw this object: the page's
  *                  own content, as with no renderer, never a failure
+ *   attached       the object opens on a surface attached to it (the
+ *                  resolution's `surface`): the page's `attachedLook` draws
+ *                  it (a record's page: its HTML page run in the isolated
+ *                  frame), else the page's own content
  *
  * A PROPOSED state (frame contract v9, `proposed`): the object as a pending
  * request would leave it. Only a cell that DECLARED the `proposed` input
@@ -42,7 +46,10 @@
 
 import { useMemo, type ReactNode } from "react";
 import { Button } from "@heroui/react";
-import type { RendererSubject } from "@synap-core/types/renderer-resolution";
+import type {
+  AttachedSurfaceRef,
+  RendererSubject,
+} from "@synap-core/types/renderer-resolution";
 import {
   cellDeclaresInput,
   cellModuleKitLayers,
@@ -371,6 +378,14 @@ export function useDrawsCell(
   return state.state === "resolved" && drawn.cellKey !== null;
 }
 
+/** A surface the object opens on, as the page is handed it to draw. */
+export interface AttachedLookToDraw {
+  surface: AttachedSurfaceRef;
+  /** Its body: `html`, `document`, `view`, `bento`… */
+  body: string;
+  title: string | null;
+}
+
 /** What the page's own content is told: whether no bundle is on this pod. */
 export interface FallbackContext {
   notInstalled: boolean;
@@ -389,6 +404,7 @@ export function RenderedObject({
   drawnFooter,
   roomDocumentId,
   proposed,
+  attachedLook,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -409,6 +425,13 @@ export function RenderedObject({
    * page's own `fallback` does.
    */
   proposed?: CellFrameProposed | null;
+  /**
+   * The object opens on a surface attached to it (the one resolution's
+   * `surface` answer: a page in its `detail` slot, or its kind's attached
+   * page): what the page draws for it, or null to keep its own `fallback`.
+   * Absent: the fallback.
+   */
+  attachedLook?: (look: AttachedLookToDraw) => ReactNode | null;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -453,6 +476,14 @@ export function RenderedObject({
     );
   }
   const { resolution, status } = state;
+  if (resolution.kind === "surface" && attachedLook) {
+    const look = attachedLook({
+      surface: resolution.surface,
+      body: resolution.body,
+      title: resolution.title ?? null,
+    });
+    if (look) return <>{look}</>;
+  }
   const partly = resolution.readFailed ? <PartlyRead /> : null;
   // The one resolution's cell, or the one the person picked over it.
   const cellKey = drawn.cellKey;
