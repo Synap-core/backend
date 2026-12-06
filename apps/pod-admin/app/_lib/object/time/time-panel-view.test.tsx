@@ -11,6 +11,22 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import type { ActivityRow } from "@synap-core/types/activity";
 
+// The language comes from `users.me` through a provider; here the test sets it.
+const locale = vi.hoisted(() => ({ current: "en" as "en" | "fr" }));
+vi.mock("../../../../lib/i18n/locale-provider", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const i18n = await import("@synap-core/types/i18n");
+  return {
+    ...actual,
+    useConsoleLocale: () => locale.current,
+    useT: (catalogs: Parameters<typeof i18n.createT>[1]) =>
+      i18n.createT(locale.current, catalogs),
+  };
+});
+// The filter chip rewrites the address only when picked; drawn, it needs no router.
+vi.mock("../../../../lib/use-replace-params", () => ({
+  useReplaceParams: () => () => undefined,
+}));
 vi.mock("../../receipt/decision-receipt-toast", () => ({
   UndoDecisionButton: ({ proposalId }: { proposalId: string }) => (
     <button type="button" data-undo={proposalId}>
@@ -109,7 +125,10 @@ const draw = (
     />
   );
 
-beforeEach(() => setAmbientCatalogLocale("en"));
+beforeEach(() => {
+  locale.current = "en";
+  setAmbientCatalogLocale("en");
+});
 
 describe("the time panel, in every state", () => {
   it("draws the feed: a waiting change leading as a door to its request, then the past", () => {
@@ -126,15 +145,14 @@ describe("the time panel, in every state", () => {
     expect(html).not.toMatch(/>Refuse</);
   });
 
-  it("counts each filter on its button", () => {
+  it("the filter is ONE chip (page grammar 9), not a row of pressed buttons", () => {
     const html = draw(timeModel(full, "u-1"));
-    for (const f of ["all", "comments", "changes", "versions"]) {
-      expect(html).toContain(`data-time-filter="${f}"`);
-    }
-    expect(html).toMatch(/data-time-filter="all"[\s\S]*?data-time-count="4"/);
-    expect(html).toMatch(
-      /data-time-filter="changes"[\s\S]*?data-time-count="2"/
-    );
+    expect(html).toContain("data-time-filter-chip");
+  });
+
+  it("the chip names the filter chosen", () => {
+    const html = draw(timeModel(full, "u-1"), { filter: "comments" });
+    expect(html).toContain(en["filter.comments"]);
   });
 
   it("a filter shows only its rows", () => {
@@ -239,6 +257,7 @@ describe("the time panel, in every state", () => {
   });
 
   it("speaks French with vous", () => {
+    locale.current = "fr";
     setAmbientCatalogLocale("fr");
     const html = draw(timeModel({ ...full, waiting: ok([]) }, "u-1"));
     expect(html).toContain(fr["head.clear"]);

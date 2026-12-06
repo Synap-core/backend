@@ -33,6 +33,7 @@ import type { TFunction } from "@synap-core/types/i18n";
 import { formatDate, formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
+import { FilterChip } from "../../../(admin)/components/filter-chip";
 import { Item, type Mark } from "../../request/request-story-view";
 import { HISTORY_LINE_CATALOGS } from "../history/copy";
 import { ActBody } from "../history/history-line";
@@ -51,6 +52,11 @@ import {
 } from "./time-panel-model";
 
 type T = TFunction<typeof en>;
+
+/** The filter's values; "All" is the chip's own neutral. */
+const FILTER_VALUES = TIME_FILTERS.filter(
+  (f): f is Exclude<TimeFilter, "all"> => f !== "all"
+);
 
 export function TimePanelView({
   model,
@@ -159,34 +165,22 @@ export function TimePanelView({
         )
       )}
 
-      <div
-        role="group"
-        aria-label={t("filter.label")}
-        className="flex flex-wrap gap-1.5"
-      >
-        {TIME_FILTERS.map((f) => (
-          <Button
-            key={f}
-            size="sm"
-            radius="full"
-            variant={filter === f ? "solid" : "flat"}
-            color={filter === f ? "primary" : "default"}
-            aria-pressed={filter === f}
-            data-time-filter={f}
-            onPress={() => {
-              onFilter(f);
-              setAll(false);
-            }}
-          >
-            {t(`filter.${f}` as keyof typeof en)}
-            <span
-              data-time-count={model.counts[f]}
-              className="ml-1 tabular-nums opacity-70"
-            >
-              {model.counts[f]}
-            </span>
-          </Button>
-        ))}
+      <div data-time-filter-chip="" className="flex">
+        <FilterChip<Exclude<TimeFilter, "all">>
+          label={t("filter.label")}
+          options={FILTER_VALUES.map((f) => ({
+            id: f,
+            label: t(`filter.${f}` as keyof typeof en),
+            count: model.counts[f],
+          }))}
+          value={filter === "all" ? null : filter}
+          allLabel={t("filter.all")}
+          allCount={model.counts.all}
+          onChange={(next) => {
+            onFilter(next ?? "all");
+            setAll(false);
+          }}
+        />
       </div>
 
       {nothingAtAll ? (
