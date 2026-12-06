@@ -2,7 +2,10 @@
  * read-patterns.mjs — THE detector for three slow read patterns the pod-latency
  * wave (27 Nov 2026) fixed one by one. Each was proven slow on a live pod:
  *
- * 1. `events-unbounded`: a read of `events` with no time bound. `events` is a
+ * 1. `events-unbounded`: a read of `events` with no constant LOWER time bound
+ *    (`gte`/`gt`/`between` on `timestamp`; an upper bound alone, `lt`/`lte`, does
+ *    not exclude the old chunks the planner would otherwise touch: rule
+ *    read-performance). `events` is a
  *    TimescaleDB hypertable (weekly chunks, most compressed); a read with no
  *    constant `timestamp` predicate plans over every chunk (~75-110 ms of
  *    PLANNING per call on a 46-chunk pod). Fix: backend#1347
@@ -57,8 +60,8 @@
  * - a query built across files (a `where` from a helper in another module,
  *   a select object exported from elsewhere); same-file `const` initializers
  *   and `<name>.push(…)` arguments ARE followed, one level deep;
- * - events: any comparison on `events.timestamp` in a drizzle chain counts as
- *   a bound, even one against another table's column (a correlated bound does
+ * - events: any LOWER-bound comparison (`gte`/`gt`/`between`) on `events.timestamp`
+ *   in a drizzle chain counts as a bound, even one against another table's column (a correlated bound does
  *   not exclude chunks at plan time), except one on a single branch of a
  *   ternary whose other branch is `undefined`, `null` or `[]` (a bound whose
  *   condition holds an optional chain, `opts?.since ? …`, is still counted);
@@ -382,7 +385,7 @@ function sqlTextBounded(text, alias, evSpellings, imported) {
     String.raw`(?<![\w."])`,
   ].join("|");
   const fwd = new RegExp(
-    String.raw`(?:${prefix})"?timestamp"?\s*\}?\s*(?:>=|>|<=|<|BETWEEN\b)\s*`,
+    String.raw`(?:${prefix})"?timestamp"?\s*\}?\s*(?:>=|>|BETWEEN\b)\s*`,
     "gi"
   );
   for (const m of text.matchAll(fwd)) {
@@ -392,7 +395,7 @@ function sqlTextBounded(text, alias, evSpellings, imported) {
     return true;
   }
   const rev = new RegExp(
-    String.raw`(?:>=|>|<=|<)\s*(?:${prefix})"?timestamp"?\b`,
+    String.raw`(?:<=|<)\s*(?:${prefix})"?timestamp"?\b`,
     "i"
   );
   return rev.test(text);
@@ -434,18 +437,18 @@ export function findReadPatternSites(fileName, text) {
     const argText = optionalEvBound ? text.replace(optionalEvBound, "") : text;
     if (evSpell) {
       const a = new RegExp(
-        String.raw`\b(?:gte|gt|lte|lt|between)\(\s*(?:${evSpell})\.timestamp\b`
+        String.raw`\b(?:gte|gt|between)\(\s*(?:${evSpell})\.timestamp\b`
       );
       const b = new RegExp(
-        String.raw`\$\{\s*(?:${evSpell})\.timestamp\s*\}\s*(?:>=|>|<=|<|BETWEEN\b)`,
+        String.raw`\$\{\s*(?:${evSpell})\.timestamp\s*\}\s*(?:>=|>|BETWEEN\b)`,
         "i"
       );
       const c = new RegExp(
-        String.raw`(?:>=|>|<=|<)\s*\$\{\s*(?:${evSpell})\.timestamp\s*\}`
+        String.raw`(?:<=|<)\s*\$\{\s*(?:${evSpell})\.timestamp\s*\}`
       );
       if (a.test(argText) || b.test(argText) || c.test(argText)) return true;
     }
-    return /(?<![\w."])"?timestamp"?\s*(?:>=|>|<=|<|BETWEEN\b)\s*(?:\$\{|\$\d|now\(|'|current_)/i.test(
+    return /(?<![\w."])"?timestamp"?\s*(?:>=|>|BETWEEN\b)\s*(?:\$\{|\$\d|now\(|'|current_)/i.test(
       argText
     );
   };
@@ -607,7 +610,7 @@ export function findReadPatternSites(fileName, text) {
       if (
         table === "events" &&
         (method === "findMany" || method === "findFirst") &&
-        !/\b(?:gte|gt|lte|lt|between)\(\s*[\w.]*\btimestamp\b/.test(argText) &&
+        !/\b(?:gte|gt|between)\(\s*[\w.]*\btimestamp\b/.test(argText) &&
         !drizzleEvBound(argText)
       )
         add("events-unbounded", line, `query.events.${method}`);
