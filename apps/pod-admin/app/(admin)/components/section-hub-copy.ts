@@ -41,6 +41,8 @@ export const en = {
   "page.errors": "The exact cause of each server error.",
   "page.audit": "Every change made on your pod, newest first.",
   "list.label": "Pages in {section}",
+  "empty.member":
+    "No page of {section} is open to members yet. A member reaches only what their own access allows.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -82,4 +84,6 @@ export const fr: Catalog<typeof en> = {
   "page.audit":
     "Chaque changement fait sur votre pod, du plus récent au plus ancien.",
   "list.label": "Pages de {section}",
+  "empty.member":
+    "Aucune page de {section} n’est encore ouverte aux membres. Un membre n’atteint que ce que ses accès permettent.",
 };

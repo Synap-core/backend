@@ -21,7 +21,7 @@ vi.mock("./side-nav-badges", () => ({
 }));
 
 import { en } from "./copy";
-import { SideNav } from "./side-nav";
+import { isSectionOpen, SideNav, toggleSectionChoice } from "./side-nav";
 import { ConsoleRoleProvider } from "./side-nav-role";
 
 function draw(role: "admin" | "member", at: string): string {
@@ -65,7 +65,12 @@ describe("the side nav's sections", () => {
     expect(html).toMatch(
       /aria-expanded="true" aria-controls="nav-list-people"/
     );
-    expect(html).toMatch(/aria-expanded="false" aria-controls="nav-list-pod"/);
+    // A closed list is not in the page: its arrow names no element.
+    const podArrow = html.match(
+      /<button[^>]*aria-label="Show the pages in Pod"[^>]*>/
+    )?.[0];
+    expect(podArrow).toContain('aria-expanded="false"');
+    expect(podArrow).not.toContain("aria-controls");
     expect(link(html, "/audit"), "a closed list draws no rows").toBeNull();
   });
 
@@ -87,5 +92,45 @@ describe("the side nav's sections", () => {
     for (const href of ["/pod", "/data", "/devices", "/applications"]) {
       expect(link(html, href), href).toBeNull();
     }
+  });
+
+  it("marks Display's part, not Display's row, on a part's page", () => {
+    const html = draw("admin", "/display/views");
+    expect(link(html, "/display/views")).toContain('aria-current="page"');
+    expect(link(html, "/display")).not.toContain("aria-current");
+  });
+
+  it("lights Requests on History, the past one step behind the present", () => {
+    const html = draw("admin", "/history");
+    expect(link(html, "/review")).toContain('aria-current="page"');
+    expect(link(html, "/history"), "History has no row").toBeNull();
+  });
+
+  it("marks a member's own Devices row current on their devices page", () => {
+    const html = draw("member", "/my-devices");
+    expect(link(html, "/my-devices")).toContain('aria-current="page"');
+  });
+});
+
+describe("which section lists are open", () => {
+  it("opens the section you are in, and only it, until an arrow is pressed", () => {
+    expect(isSectionOpen({}, "people", "people")).toBe(true);
+    expect(isSectionOpen({}, "pod", "people")).toBe(false);
+    expect(isSectionOpen({}, "pod", null)).toBe(false);
+  });
+
+  it("remembers only what the arrows chose: visiting a section never pins it open", () => {
+    // Open Pod by its arrow while on People, then move to Data.
+    const choices = toggleSectionChoice({}, "pod", "people");
+    expect(choices).toEqual({ pod: true });
+    expect(isSectionOpen(choices, "pod", "data")).toBe(true);
+    // People was open only because you were in it.
+    expect(isSectionOpen(choices, "people", "data")).toBe(false);
+  });
+
+  it("closes the section you are in when its arrow says so, and keeps it closed", () => {
+    const choices = toggleSectionChoice({}, "people", "people");
+    expect(choices).toEqual({ people: false });
+    expect(isSectionOpen(choices, "people", "people")).toBe(false);
   });
 });

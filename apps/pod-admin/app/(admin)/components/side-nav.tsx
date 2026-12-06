@@ -53,6 +53,7 @@ import {
   type NavGroupView,
   type NavId,
   type NavItem,
+  type NavSection,
   type NavSectionView,
 } from "../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
@@ -98,7 +99,10 @@ function useNavWords() {
   const locale = useConsoleLocale();
   return {
     group: (id: string) => t(`nav.group.${id}` as ShellKey),
-    section: (id: string) => t(`nav.section.${id}` as ShellKey),
+    section: (section: NavSection) =>
+      section.kind
+        ? resolveObjectNounPlural(section.kind, locale)
+        : t(`nav.section.${section.id}` as ShellKey),
     page: (item: NavItem) =>
       item.kind
         ? resolveObjectNounPlural(item.kind, locale)
@@ -133,55 +137,81 @@ function sectionBadge(
   return view.section.landing ? badges[view.section.landing] : undefined;
 }
 
+/** What the arrows chose: a section opened (true) or closed (false) by hand. */
+export type NavOpenChoices = Readonly<Record<string, boolean>>;
+
 /**
- * Which section lists are open. The active section's list is open on first
- * paint (server and client alike); the arrows' choices are read once mounted
- * and remembered per browser. Storage can be absent or throw: the lists then
- * start from the active one and still open and close.
+ * PURE: whether a section's list is open. Your choice wins; with none, the
+ * list of the section you are in is open and the others are closed. Only
+ * the arrows write choices, so visiting a section never pins its list open.
+ */
+export function isSectionOpen(
+  choices: NavOpenChoices,
+  id: string,
+  activeSection: string | null
+): boolean {
+  return choices[id] ?? id === activeSection;
+}
+
+/** PURE: the choices once the arrow of `id` is pressed. */
+export function toggleSectionChoice(
+  choices: NavOpenChoices,
+  id: string,
+  activeSection: string | null
+): NavOpenChoices {
+  return { ...choices, [id]: !isSectionOpen(choices, id, activeSection) };
+}
+
+/** The remembered choices, read leniently: anything but booleans is dropped. */
+function readOpenChoices(): NavOpenChoices {
+  const raw = window.localStorage.getItem(NAV_OPEN_KEY);
+  const stored: unknown = raw ? JSON.parse(raw) : {};
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(stored).filter(
+      (e): e is [string, boolean] => typeof e[1] === "boolean"
+    )
+  );
+}
+
+/**
+ * Which section lists are open (`isSectionOpen`). First paint has no choices
+ * (server and client alike), so only the active section's list is open; the
+ * remembered choices are read once mounted. Storage can be absent or throw:
+ * the arrows then still open and close, unremembered.
  */
 function useOpenSections(
   activeSection: string | null
-): [ReadonlySet<string>, (id: string) => void] {
-  const [open, setOpen] = useState<ReadonlySet<string>>(
-    () => new Set(activeSection ? [activeSection] : [])
-  );
+): [(id: string) => boolean, (id: string) => void] {
+  const [choices, setChoices] = useState<NavOpenChoices>({});
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(NAV_OPEN_KEY);
-      const stored: unknown = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(stored)) {
-        setOpen(
-          (prev) =>
-            new Set([
-              ...prev,
-              ...stored.filter((x): x is string => typeof x === "string"),
-            ])
-        );
-      }
+      setChoices(readOpenChoices());
     } catch {
       // Not remembered: the lists start from the active section.
     }
   }, []);
-  useEffect(() => {
-    if (!activeSection) return;
-    setOpen((prev) =>
-      prev.has(activeSection) ? prev : new Set([...prev, activeSection])
-    );
-  }, [activeSection]);
-  const toggle = useCallback((id: string) => {
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      try {
-        window.localStorage.setItem(NAV_OPEN_KEY, JSON.stringify([...next]));
-      } catch {
-        // Not remembered this time; the list still opens and closes.
-      }
-      return next;
-    });
-  }, []);
-  return [open, toggle];
+  const toggle = useCallback(
+    (id: string) => {
+      setChoices((prev) => {
+        const next = toggleSectionChoice(prev, id, activeSection);
+        try {
+          window.localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(next));
+        } catch {
+          // Not remembered this time; the list still opens and closes.
+        }
+        return next;
+      });
+    },
+    [activeSection]
+  );
+  const isOpen = useCallback(
+    (id: string) => isSectionOpen(choices, id, activeSection),
+    [choices, activeSection]
+  );
+  return [isOpen, toggle];
 }
 
 // ─── Preferences ────────────────────────────────────────────────────
@@ -220,7 +250,7 @@ export function SideNav() {
   // (`app/_lib/beside`), for every viewer.
   const beside = useBeside();
   const tb = useT(BESIDE_CATALOGS);
-  const [open, toggle] = useOpenSections(activeSection);
+  const [listOpen, toggle] = useOpenSections(activeSection);
   const [collapsed, setCollapsed] = useCollapsedPreference();
   const wide = useMediaQuery(LG_UP);
   // The rail shows below lg always, and at lg when the owner collapsed it.
@@ -253,16 +283,16 @@ export function SideNav() {
               <li key={view.section.id}>
                 <SidebarSection
                   view={view}
-                  label={words.section(view.section.id)}
+                  label={words.section(view.section)}
                   pageLabel={words.page}
                   toggleLabel={words.toggle(
-                    open.has(view.section.id),
-                    words.section(view.section.id)
+                    listOpen(view.section.id),
+                    words.section(view.section)
                   )}
                   activeSection={activeSection}
                   activePage={activePage}
                   badge={sectionBadge(view, badges)}
-                  open={open.has(view.section.id)}
+                  open={listOpen(view.section.id)}
                   onToggle={() => toggle(view.section.id)}
                   rail={rail}
                 />
@@ -467,7 +497,7 @@ function SidebarSection({
             type="button"
             onClick={onToggle}
             aria-expanded={open}
-            aria-controls={listId}
+            aria-controls={open ? listId : undefined}
             aria-label={toggleLabel}
             className={[
               "h-8 w-7 shrink-0 items-center justify-center rounded-lg text-foreground/65 transition-colors",
@@ -559,7 +589,7 @@ export function NavDrawer({
   const words = useNavWords();
   const t = useT(CATALOGS);
   const preview = useMemberPreview();
-  const [open, toggle] = useOpenSections(activeSection);
+  const [listOpen, toggle] = useOpenSections(activeSection);
 
   const who = operatorName ?? operatorEmail ?? t("user.signedIn");
   const initial = who.charAt(0).toUpperCase();
@@ -616,16 +646,16 @@ export function NavDrawer({
                     <li key={view.section.id}>
                       <DrawerSection
                         view={view}
-                        label={words.section(view.section.id)}
+                        label={words.section(view.section)}
                         pageLabel={words.page}
                         toggleLabel={words.toggle(
-                          open.has(view.section.id),
-                          words.section(view.section.id)
+                          listOpen(view.section.id),
+                          words.section(view.section)
                         )}
                         activeSection={activeSection}
                         activePage={activePage}
                         badge={sectionBadge(view, badges)}
-                        open={open.has(view.section.id)}
+                        open={listOpen(view.section.id)}
                         onToggle={() => toggle(view.section.id)}
                         onNavigate={onClose}
                       />
@@ -771,7 +801,7 @@ function DrawerSection({
             type="button"
             onClick={onToggle}
             aria-expanded={open}
-            aria-controls={listId}
+            aria-controls={open ? listId : undefined}
             aria-label={toggleLabel}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-foreground/65 hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >

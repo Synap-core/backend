@@ -22,7 +22,29 @@ describe("the shell's catalogs", () => {
     }
     expect(NAV_SECTIONS.length).toBeGreaterThan(10);
     for (const s of NAV_SECTIONS) {
-      expect(en[`nav.section.${s.id}` as keyof typeof en], s.id).toBe(s.label);
+      const english = s.kind
+        ? resolveObjectNounPlural(s.kind, "en")
+        : en[`nav.section.${s.id}` as keyof typeof en];
+      expect(english, s.id).toBe(s.label);
+      // A kind-backed section has no catalog word to fork from the registry.
+      if (s.kind) {
+        expect(`nav.section.${s.id}` in en, s.id).toBe(false);
+      }
+    }
+  });
+
+  it("names a section after the kind of the page it lands on, unless it says why not", () => {
+    // Derived: every section landing on a kind-backed page. A new one joins
+    // the check by existing; only Apps is wider than its kind (it holds the
+    // apps made on your pod too, decision 8ec6b558).
+    const WIDER_THAN_ITS_KIND = ["apps"];
+    const kindBacked = NAV_SECTIONS.filter(
+      (s) => s.landing && navItem(s.landing).kind
+    );
+    expect(kindBacked.length).toBeGreaterThan(2);
+    for (const s of kindBacked) {
+      if (WIDER_THAN_ITS_KIND.includes(s.id) || !s.landing) continue;
+      expect(s.kind, s.id).toBe(navItem(s.landing).kind);
     }
   });
 
@@ -53,10 +75,12 @@ describe("the shell's catalogs", () => {
   it("says the client's words in French (audit 110dd4ab G1)", () => {
     const t = createT("fr", { en, fr });
     expect(
-      ["nav.section.home", "nav.section.review", "nav.page.members"].map((k) =>
+      ["nav.section.home", "nav.page.members"].map((k) =>
         t(k as keyof typeof en)
       )
-    ).toEqual(["Accueil", "Demandes", "Équipe"]);
+    ).toEqual(["Accueil", "Équipe"]);
+    // Requests is a kind's plural: the vocabulary says it in French.
+    expect(resolveObjectNounPlural("proposal", "fr")).toBe("Demandes");
   });
 
   it("gives every section with a page of its own its line, and each of its pages one", () => {

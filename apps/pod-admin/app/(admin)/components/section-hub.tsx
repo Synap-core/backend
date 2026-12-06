@@ -42,7 +42,7 @@ export function SectionHub({ id }: { id: HubSectionId }) {
   const locale = useConsoleLocale();
   const t = useT(CATALOGS);
   const ts = useT(SHELL_CATALOGS);
-  const view = sectionFor(navSection(id), role);
+  const pages = sectionFor(navSection(id), role)?.pages ?? [];
   const title = ts(`nav.section.${id}`);
   const pageName = (item: NavItem) =>
     item.kind
@@ -52,21 +52,29 @@ export function SectionHub({ id }: { id: HubSectionId }) {
   return (
     <PageShell>
       <PageHeader title={title} description={t(`about.${id}`)} />
-      <ul
-        aria-label={t("list.label", { section: title })}
-        className={GALLERY_GRID}
-      >
-        {(view?.pages ?? []).map((page) => (
-          <li key={page.id} className="flex flex-col">
-            <GalleryCard
-              href={page.href}
-              Icon={NAV_ICONS[page.icon]}
-              title={pageName(page)}
-              description={t(`page.${page.id}` as keyof typeof en)}
-            />
-          </li>
-        ))}
-      </ul>
+      {pages.length === 0 ? (
+        // Only reachable in an admin's member preview: the proxy refuses a
+        // member this page. Say so rather than draw an empty grid.
+        <p className="text-[13px] text-foreground/65">
+          {t("empty.member", { section: title })}
+        </p>
+      ) : (
+        <ul
+          aria-label={t("list.label", { section: title })}
+          className={GALLERY_GRID}
+        >
+          {pages.map((page) => (
+            <li key={page.id} className="flex flex-col">
+              <GalleryCard
+                href={page.href}
+                Icon={NAV_ICONS[page.icon]}
+                title={pageName(page)}
+                description={t(`page.${page.id}` as keyof typeof en)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </PageShell>
   );
 }

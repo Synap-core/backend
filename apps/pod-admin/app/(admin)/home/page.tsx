@@ -19,7 +19,7 @@
  *                      apart) and, on a desktop, one link to Work in the
  *                      desktop app (`_lib/requests-card.tsx`).
  *   4. Pod at a glance — sync, backups and contents as three compact rows;
- *                      the operator's, shown with "All tools" on.
+ *                      the operator's, shown to every admin.
  *
  * Members (D8) get 1–3 scoped to themselves: `diagnose` and `signals` are
  * user-floored, the sync peers and the glance band read admin-only

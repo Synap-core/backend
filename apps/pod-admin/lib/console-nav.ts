@@ -566,8 +566,14 @@ export function navVisibleTo(item: NavItem, role: NavAudience): boolean {
  */
 export interface NavSection {
   id: string;
-  /** English, equal to the shell catalog's `nav.section.<id>` (shell-copy.test). */
+  /**
+   * English. A section with a `kind` says that kind's plural (the
+   * vocabulary's, like a kind-backed page); any other, the shell catalog's
+   * `nav.section.<id>` (both pinned by shell-copy.test).
+   */
   label: string;
+  /** The vocabulary kind whose PLURAL noun this section's name is. */
+  kind?: string;
   icon: NavIconName;
   /** Where the row leads an admin: its own page, or its landing item's href. */
   href: string;
@@ -605,6 +611,7 @@ export const NAV_GROUPS = [
       {
         id: "review",
         label: "Requests",
+        kind: "proposal",
         icon: "Inbox",
         href: "/review",
         landing: "review",
@@ -621,6 +628,7 @@ export const NAV_GROUPS = [
       {
         id: "spaces",
         label: "Spaces",
+        kind: "workspace",
         icon: "Building2",
         href: "/workspaces",
         landing: "spaces",
@@ -666,6 +674,9 @@ export const NAV_GROUPS = [
     label: "Your network",
     sections: [
       {
+        // Not the `application` kind's plural ("Connected apps"), on
+        // purpose: the section holds the apps made on your pod too
+        // (decision 8ec6b558), a wider thing than the kind.
         id: "apps",
         label: "Apps",
         icon: "AppWindow",
@@ -686,6 +697,7 @@ export const NAV_GROUPS = [
       {
         id: "sources",
         label: "Sources",
+        kind: "source",
         icon: "Plug",
         href: "/sources",
         landing: "sources",
