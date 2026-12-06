@@ -51,6 +51,19 @@
  *    board"); a key bound to one space naming the person's board of another
  *    space: 403 FRAME_SPACE_FORBIDDEN, nothing logged (rules out "a board
  *    reads in its space whatever the key's binding").
+ *  - a PROPOSED cell in review (`{kind:"proposal", proposalId}`, the abuse
+ *    cases of security model 0d30aa11): an op its payload does not declare
+ *    is 403 FRAME_READ_UNDECLARED, logged `proposal` refused (rules out "a
+ *    candidate reads whatever its code asks"); the declared read is answered
+ *    as the viewer, in the proposal's own space whatever lens the host names
+ *    (rules out "the host chooses where code nobody approved reads"); a
+ *    declared op of something the viewer may not read is not answered (rules
+ *    out "declared means allowed"); a candidate that declares NOTHING reads
+ *    nothing, logged declared=false (rules out "an undeclared candidate reads
+ *    everything the viewer can", the stored-cell default); a proposal the
+ *    viewer may not see, a decided one, another kind or none: 404, nothing
+ *    logged (rules out "any proposal id is a surface"); a key bound to
+ *    another space: 403 FRAME_SPACE_FORBIDDEN.
  *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
  * same `frameRead`), every op of the table (`entities.list` and the machinery
@@ -846,6 +859,178 @@ describe("a pod app's board ({kind: board, documentId})", () => {
     const answer = await res.json();
     expect(answer).toMatchObject({ code: "FRAME_SPACE_FORBIDDEN" });
     expect(JSON.stringify(answer)).not.toContain(D_C);
+    expect(await logCount()).toBe(before);
+  });
+});
+
+describe("a proposed cell in review ({kind: proposal, proposalId})", () => {
+  const P_DECL = randomUUID(); // pending cell/define in A's space, declares deal reads
+  const P_GET = randomUUID(); // pending cell/define in A's space, declares entities.get
+  const P_OPEN = randomUUID(); // pending cell/define in A's space, declares nothing
+  const P_B = randomUUID(); // pending cell/define in B's space: A may not see it
+  const P_B_POD = randomUUID(); // B's pending pod-wide cell/define: A may not see it
+  const P_DONE = randomUUID(); // approved cell/define in A's space
+  const P_ENTITY = randomUUID(); // pending entity/create in A's space
+
+  const cell = (reads?: unknown) => ({
+    data: {
+      name: "Candidate",
+      rendererSource: "export default () => null",
+      ...(reads === undefined ? {} : { reads }),
+    },
+  });
+
+  beforeAll(async () => {
+    const getReads = [{ op: "entities.get" }];
+    const podWide = { ...cell(DECLARED), sourceId: B };
+    const entityData = { data: { reads: DECLARED } };
+    for (const [id, by, ws, target, type, status, data] of [
+      [P_DECL, A, WA, "cell", "define", "pending", cell(DECLARED)],
+      [P_GET, A, WA, "cell", "define", "pending", cell(getReads)],
+      [P_OPEN, A, WA, "cell", "define", "pending", cell()],
+      [P_B, B, WB, "cell", "define", "pending", cell(DECLARED)],
+      [P_B_POD, B, null, "cell", "define", "pending", podWide],
+      [P_DONE, A, WA, "cell", "define", "approved", cell(DECLARED)],
+      [P_ENTITY, A, WA, "entity", "create", "pending", entityData],
+    ] as const) {
+      await q(
+        `insert into proposals (id, created_by, status, workspace_id, target_type, target_id, proposal_type, data)
+         values ($1,$2,$3,$4,$5,'candidate',$6,$7::jsonb)`,
+        [id, by, status, ws, target, type, JSON.stringify(data)]
+      );
+    }
+  });
+
+  it("an op its payload does not declare (documents.get): 403 FRAME_READ_UNDECLARED, logged proposal refused", async () => {
+    const res = await read({
+      surface: { kind: "proposal", proposalId: P_DECL },
+      op: "documents.get",
+      params: { documentId: PAGE },
+    });
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(JSON.stringify(answer)).not.toContain("Page");
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "proposal",
+      surface_key: P_DECL,
+      op: "documents.get",
+      allowed: false,
+      declared: true,
+      user_id: A,
+      workspace_id: WA,
+    });
+  });
+
+  it("the declared op with another pinned value: 403", async () => {
+    const res = await read({
+      surface: { kind: "proposal", proposalId: P_DECL },
+      op: "entities.list",
+      params: { profileSlug: "person" },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+  });
+
+  it("the declared read: answered as the viewer, in the proposal's own space whatever lens the host names", async () => {
+    const res = await read({
+      surface: { kind: "proposal", proposalId: P_DECL },
+      op: "entities.list",
+      params: { profileSlug: "deal", limit: 50 },
+      workspaceId: WC,
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_A]);
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "proposal",
+      op: "entities.list",
+      allowed: true,
+      declared: true,
+      workspace_id: WA,
+    });
+  });
+
+  it("a declared op of something the viewer may not read is not answered (declared is not allowed)", async () => {
+    const own = await read({
+      surface: { kind: "proposal", proposalId: P_GET },
+      op: "entities.get",
+      params: { id: D_A },
+    });
+    expect(own.status).toBe(200);
+    expect(JSON.stringify(await own.json())).toContain(D_A);
+    const res = await read({
+      surface: { kind: "proposal", proposalId: P_GET },
+      op: "entities.get",
+      params: { id: D_B },
+    });
+    expect(res.status).not.toBe(200);
+    const answer = (await res.json()) as Record<string, unknown>;
+    expect(answer.id).toBeUndefined();
+    expect(answer.title).toBeUndefined();
+  });
+
+  it("a candidate that declares NO reads reads nothing: 403, logged declared=false", async () => {
+    const res = await read({
+      surface: { kind: "proposal", proposalId: P_OPEN },
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(JSON.stringify(answer)).not.toContain(D_A);
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "proposal",
+      surface_key: P_OPEN,
+      allowed: false,
+      declared: false,
+    });
+  });
+
+  it("a proposal the viewer may not see, a decided one, another kind, or none: 404, nothing logged or answered", async () => {
+    for (const proposalId of [P_B, P_B_POD, P_DONE, P_ENTITY, randomUUID()]) {
+      const before = await logCount();
+      const res = await read({
+        surface: { kind: "proposal", proposalId },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+      });
+      expect(res.status, proposalId).toBe(404);
+      const answer = JSON.stringify(await res.json());
+      expect(answer).not.toContain(D_A);
+      expect(answer).not.toContain(D_B);
+      expect(await logCount()).toBe(before);
+    }
+  });
+
+  it("B's own proposal, read by B: answered in B's space (the 404 is the viewer's)", async () => {
+    const res = await read(
+      {
+        surface: { kind: "proposal", proposalId: P_B },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+      },
+      B
+    );
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_B]);
+  });
+
+  it("a key bound to another space: 403 FRAME_SPACE_FORBIDDEN, nothing logged", async () => {
+    const before = await logCount();
+    const res = await read(
+      {
+        surface: { kind: "proposal", proposalId: P_DECL },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+      },
+      A,
+      WC
+    );
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_SPACE_FORBIDDEN" });
+    expect(JSON.stringify(answer)).not.toContain(D_A);
     expect(await logCount()).toBe(before);
   });
 });

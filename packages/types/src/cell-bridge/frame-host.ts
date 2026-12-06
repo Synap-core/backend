@@ -41,6 +41,11 @@
  *     pod answered (approved, proposed or denied), never an optimistic yes;
  *   - `synap:context` → the host's context (`context()`, frame contract v3),
  *     or an error when the host gives none;
+ *   - REVIEW MODE (`review`, `review-mode.ts`): a cell not approved yet.
+ *     Every write is denied first (`CELL_FRAME_REVIEW_WRITE_REFUSED`);
+ *     navigate, open-panel and surface:open reach no `on.*` (links off); a
+ *     candidate from outside the pod reads only `review.sample`, never
+ *     `read`;
  *   - navigate, toast, open-panel, surface:open, context-update → `on.*`; a
  *     web address is never handed to `on.navigate`: it goes to
  *     `on.openExternal` without its query and fragment, for the host to ask
@@ -86,6 +91,11 @@ import {
 } from "./messages.js";
 import type { CellFrameInitContext } from "./module-frame.js";
 import { CELL_FRAME_PROPOSED_WRITE_REFUSED } from "./proposed-input.js";
+import {
+  CELL_FRAME_REVIEW_WRITE_REFUSED,
+  cellFrameReviewRead,
+  type CellFrameReview,
+} from "./review-mode.js";
 import type { SurfaceContext } from "./surface-context.js";
 
 /** The lens the host stamps on every read and write: never the frame's. */
@@ -139,6 +149,12 @@ export interface CellFrameHostOptions {
   ) => Promise<unknown>;
   /** One checked write, through the pod's governed door. Absent: every write is denied. */
   write?: (request: CellFrameWriteRequest) => Promise<CellBridgeMutateResult>;
+  /**
+   * The frame runs a cell that is not approved yet (`review-mode.ts`): no
+   * write, no link, and for a candidate from outside the pod, sample reads
+   * only. Absent: the frame is not in review.
+   */
+  review?: CellFrameReview;
   on?: {
     status?: (status: CellFrameStatus) => void;
     resize?: (height: number) => void;
@@ -206,7 +222,19 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
   let ready = false;
   let mounted = false;
   const mechanism = options.mechanism ?? "module";
-  const on = options.on ?? {};
+  const review = options.review;
+  // In review, a candidate from outside the pod reads sample data only.
+  const read = cellFrameReviewRead(review, options.read);
+  // In review, nothing the frame asks leaves it: links reach no host door.
+  const on: NonNullable<CellFrameHostOptions["on"]> = review
+    ? {
+        ...options.on,
+        navigate: undefined,
+        openExternal: undefined,
+        openPanel: undefined,
+        openSurface: undefined,
+      }
+    : (options.on ?? {});
 
   return async function onMessage(event: CellBridgeEventLike): Promise<void> {
     const frame = options.frameWindow();
@@ -285,7 +313,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           fail(refusal);
           return;
         }
-        if (!options.read) {
+        if (!read) {
           fail(CELL_FRAME_NO_READS);
           return;
         }
@@ -300,7 +328,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         inFlight += 1;
         running.add(key);
         try {
-          const data = await options.read(msg.operation, params);
+          const data = await read(msg.operation, params);
           post(cellBridgeAnswer(msg.id, data));
         } catch (err) {
           fail(cellBridgeErrorText(err));
@@ -318,6 +346,11 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
             status: "denied",
             error,
           });
+        // A cell under review writes nothing, whatever it asks.
+        if (review) {
+          deny(CELL_FRAME_REVIEW_WRITE_REFUSED);
+          return;
+        }
         // A frame drawing a pending request writes nothing (contract v9).
         if (options.init().proposed !== undefined) {
           deny(CELL_FRAME_PROPOSED_WRITE_REFUSED);

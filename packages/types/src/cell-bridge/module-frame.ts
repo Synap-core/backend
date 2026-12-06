@@ -269,6 +269,13 @@ export interface CellModuleFrameInput {
   themeAttributes?: string;
   /** Origins an approved cell may reach (`connect-src`, `img-src`); none by default. */
   externalHosts?: readonly string[];
+  /**
+   * The cell is not approved yet (`review-mode.ts`): its `externalHosts` are
+   * NOT written into the policy, so a candidate reaches no network. The host
+   * also runs the frame in `CELL_FRAME_REVIEW_SANDBOX` and its host with
+   * `review`.
+   */
+  review?: boolean;
   /** The host's modules (React and the kit for a react frame) and its tokens. */
   hostModules: CellFrameModuleInputs;
   /** The project's brand CSS (`SurfaceContext.brand.css`), written after the host's tokens. */
@@ -352,7 +359,10 @@ export function buildCellModuleFrameSrcdoc(
     });
 `;
 
-  const csp = buildCellModuleFrameCsp(input.externalHosts ?? []);
+  // A cell in review reaches no host, whatever it would be granted once approved.
+  const csp = buildCellModuleFrameCsp(
+    input.review ? [] : (input.externalHosts ?? [])
+  );
   const htmlAttributes = input.themeAttributes ?? `data-theme="${theme}"`;
   // The host's tokens, then the brand's (`<\/` cannot end the element).
   const tokens = frameTokensWithBrand(hostModules.tokensCss, input.brandCss);

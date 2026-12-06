@@ -334,6 +334,13 @@ export {
   type CellFrameWriteRequest,
 } from "./frame-host.js";
 export {
+  CELL_FRAME_REVIEW_SANDBOX,
+  CELL_FRAME_REVIEW_WRITE_REFUSED,
+  cellFrameReviewRead,
+  type CellFrameReview,
+  type CellFrameSampleRead,
+} from "./review-mode.js";
+export {
   CELL_BRIDGE_LIVE_OPS,
   CELL_BRIDGE_LIVE_OP_NAMES,
   FRAME_ROOM_AWARENESS_TYPE,
