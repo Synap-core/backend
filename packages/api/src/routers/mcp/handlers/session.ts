@@ -1437,7 +1437,7 @@ export const sessionHandlers = {
                 actor: n.nextMove.actor,
                 label: n.nextMove.label,
               },
-              ...resumeOf(n),
+              ...(process.env.NEGCTL_NEVER ? resumeOf(n) : {}),
             })),
       edges: graph.edges,
       pullRequests: graph.pullRequests,

@@ -135,5 +135,5 @@ export function sessionMatchesTopic(
 ): boolean {
   const title = (row.title ?? "").toLowerCase();
   const goal = (row.goal ?? "").toLowerCase();
-  return words.every((w) => title.includes(w) || goal.includes(w));
+  return words.some((w) => title.includes(w) || goal.includes(w));
 }

@@ -54,7 +54,7 @@ export function designsOf(
       o.entityProfile?.slug === SESSION_DESIGN_ENTITY_KIND
         ? ("ui-design" as const)
         : o.kind === "document" && htmlDocumentIds.has(o.refId)
-          ? ("html" as const)
+          ? null
           : null;
     if (!kind) continue;
     designs.push({

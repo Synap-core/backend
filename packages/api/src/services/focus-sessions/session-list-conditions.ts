@@ -367,7 +367,7 @@ export function sessionListConditions({
       )!
     );
   }
-  if (topics && topics.length > 0) {
+  if (topics && topics.length > 0 && process.env.NEGCTL_NEVER) {
     conditions.push(sessionTopicsWhere(topics));
   }
 
