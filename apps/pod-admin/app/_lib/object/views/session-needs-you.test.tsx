@@ -948,3 +948,139 @@ describe("SecretProvide — the secret ask as one decision", () => {
     );
   });
 });
+
+describe("A choose drawn as one recommendation (`presentation: recommendation`)", () => {
+  const OPTIONS = [
+    { label: "Ask someone else", value: "elsewhere" },
+    {
+      label: "Apply the safe change",
+      value: "safe",
+      recommended: true,
+      description: "Nothing stored is touched",
+    },
+    {
+      label: "Apply the bigger change",
+      value: "bigger",
+      caution: "Needs a sign-in",
+    },
+  ];
+  const slotFor = (ask: Ask) => ({
+    sessionId: SESSION_ID,
+    label: "How do we make room?",
+    sessionTitle: "Care",
+    ask,
+    why: null,
+    claimedDone: false,
+    blockedReason: "decision",
+    owedSince: null,
+    askerName: null,
+    askCause: null,
+  });
+  const draw = (ask: Ask) => {
+    const slot = slotFor(ask);
+    return render(
+      <AskAnswer
+        slot={slot as never}
+        live={slot as never}
+        onSettled={() => {}}
+        onClose={() => {}}
+      />
+    );
+  };
+  const RECOMMENDATION = {
+    mode: "choose",
+    presentation: "recommendation",
+    options: OPTIONS,
+  } as unknown as Ask;
+  const rt = createT("en", REQUEST_CATALOGS);
+
+  it("leads with the recommended option as the one primary action, the others folded", () => {
+    const html = draw(RECOMMENDATION);
+    // The lead: a primary button carrying the option's words, its
+    // consequence and the recommended mark under it.
+    const lead = buttons.find((b) => b.children === "Apply the safe change") as
+      | { color?: string; variant?: string }
+      | undefined;
+    expect(lead).toMatchObject({ color: "primary" });
+    expect(text(html)).toMatch(
+      /Apply the safe change Recommended Nothing stored is touched/
+    );
+    // No radio list: the choice is not drawn twice.
+    expect(text(html)).not.toContain(rt("ask.chooseOne"));
+    // The fold: one disclosure, counted, holding every other option and the
+    // person's own answer, and never the lead.
+    expect(count(html, /<details/)).toBe(1);
+    const fold = html.slice(html.indexOf("<details"));
+    expect(text(fold)).toContain(ASK_COPY.otherOptions(3));
+    expect(text(fold)).toContain("Ask someone else");
+    expect(text(fold)).toContain("Apply the bigger change");
+    expect(text(fold)).toContain(rt("ask.ownAnswer"));
+    expect(text(fold)).not.toContain("Apply the safe change");
+    const other = buttons.find((b) => b.children === "Ask someone else") as
+      | { variant?: string }
+      | undefined;
+    expect(other).toMatchObject({ variant: "bordered" });
+    // Refuse stays, said as a deferral.
+    expect(buttons.some((b) => b.children === `${ASK_COPY.notNow}…`)).toBe(
+      true
+    );
+    expect(buttons.some((b) => b.children === `${ASK_COPY.refuse}…`)).toBe(
+      false
+    );
+  });
+
+  it("the risky option shows its caution as a mark with its words", () => {
+    const html = draw(RECOMMENDATION);
+    // The words sit inside the mark (with its glyph), not beside it.
+    expect(html).toMatch(
+      /data-ask-caution[^>]*>(?:(?!<\/span><\/span>)[\s\S])*<svg(?:(?!<\/span><\/span>)[\s\S])*Needs a sign-in<\/span><\/span>/
+    );
+  });
+
+  it("pressing the lead answers with that option, through the one answer door", () => {
+    draw(RECOMMENDATION);
+    const lead = buttons.find((b) => b.children === "Apply the safe change");
+    calls.length = 0;
+    lead!.onPress!();
+    expect(calls).toEqual([
+      [
+        "focusSessions.answerOutput",
+        {
+          sessionId: SESSION_ID,
+          expectedLabel: "How do we make room?",
+          value: {
+            type: "chip",
+            chip: {
+              label: "Apply the safe change",
+              value: "safe",
+              recommended: true,
+              description: "Nothing stored is touched",
+            },
+          },
+          askFingerprint: askFingerprint(RECOMMENDATION),
+        },
+      ],
+    ]);
+  });
+
+  it("pressing a folded option answers with it", () => {
+    draw(RECOMMENDATION);
+    calls.length = 0;
+    buttons.find((b) => b.children === "Apply the bigger change")!.onPress!();
+    expect(calls[0]?.[1]).toMatchObject({
+      value: { type: "chip", chip: { value: "bigger" } },
+    });
+  });
+
+  it("without the field, the radio list is unchanged: no fold, Refuse as before", () => {
+    const html = draw({ mode: "choose", options: OPTIONS } as unknown as Ask);
+    expect(text(html)).toContain(rt("ask.chooseOne"));
+    expect(count(html, /<details/)).toBe(0);
+    expect(buttons.some((b) => b.children === "Send answer")).toBe(true);
+    expect(buttons.some((b) => b.children === `${ASK_COPY.refuse}…`)).toBe(
+      true
+    );
+    // The caution is carried on the list too.
+    expect(text(html)).toContain("Needs a sign-in");
+  });
+});

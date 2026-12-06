@@ -860,6 +860,16 @@ export const AskConfirmAnswerSchema = z.object({
 });
 export type AskConfirmAnswer = z.infer<typeof AskConfirmAnswerSchema>;
 
+/**
+ * How a choose may ask to be drawn, beyond the plain list.
+ *   `recommendation` — the ONE recommended option leads as the primary action,
+ *                      its consequence and caution beside it; the other
+ *                      options fold under one disclosure. For an asker that
+ *                      has a clear best answer and wants a one-tap yes.
+ */
+export const ASK_CHOOSE_PRESENTATIONS = ["recommendation"] as const;
+export type AskChoosePresentation = (typeof ASK_CHOOSE_PRESENTATIONS)[number];
+
 const AskModesSchema = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("confirm"),
@@ -887,6 +897,12 @@ const AskModesSchema = z.discriminatedUnion("mode", [
      * whose answer code reads as a value (a typed playbook param).
      */
     allowOther: z.boolean().optional(),
+    /**
+     * How a host draws the choice ({@link ASK_CHOOSE_PRESENTATIONS}). Absent:
+     * the plain list, the recommended option pre-selected. Opt-in, and only
+     * honoured where it fits (`chooseRecommendation`, `./card.ts`).
+     */
+    presentation: z.enum(ASK_CHOOSE_PRESENTATIONS).optional(),
     ...lookedAtField,
     ...stakesField,
     ...ticketFields,
@@ -1816,6 +1832,8 @@ export {
   type AskRowRegion,
   type AskRowRegionOptions,
   type AskOptionChip,
+  chooseRecommendation,
+  type ChooseRecommendation,
   type ActView,
 } from "./card.js";
 

@@ -27,6 +27,7 @@ import {
   askCardView,
   askFingerprint,
   askOptionForChip,
+  chooseRecommendation,
   chooseTakesOwnAnswer,
   isRefusedAskField,
   relayRecordedAnswer,
@@ -180,7 +181,7 @@ export interface LookedAtItem {
 /** A choose option, as the card derives it (`AskCardAnswer`). */
 export type ChooseOptionView = Pick<
   AskCardAnswer,
-  "key" | "label" | "description" | "recommended"
+  "key" | "label" | "description" | "recommended" | "caution"
 >;
 
 /** The control a form field becomes. */
@@ -210,6 +211,12 @@ export type AskControlView =
       /** The agent's recommended option, pre-selected; else nothing. */
       initialKey: string | null;
       allowOther: boolean;
+      /**
+       * `recommendation`: the ask opted in and it fits (`chooseRecommendation`):
+       * the recommended option (`initialKey`) leads as the one primary action,
+       * the others fold. `list`: the radio list.
+       */
+      presentation: "list" | "recommendation";
     }
   | {
       mode: "form";
@@ -304,11 +311,13 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
       return { mode: "confirm", answers: card.answers };
     case "choose": {
       const options = card.answers.map(
-        ({ key, label, description, recommended }) => ({
+        ({ key, label, description, recommended, caution }) => ({
           key,
           label,
           description,
           recommended,
+          // A risky option keeps its caution, so the control can mark it.
+          ...(caution ? { caution } : {}),
         })
       );
       return {
@@ -317,6 +326,7 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
         initialKey: options.find((o) => o.recommended)?.key ?? null,
         // The pod's rule, not the flag alone: open unless closed.
         allowOther: chooseTakesOwnAnswer(ask),
+        presentation: chooseRecommendation(ask) ? "recommendation" : "list",
       };
     }
     case "form":
