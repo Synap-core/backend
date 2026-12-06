@@ -17,6 +17,7 @@ import {
   timestamp,
   jsonb,
   boolean,
+  integer,
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
@@ -352,6 +353,18 @@ export const widgetDefinitions = pgTable(
 
     /** The objects it may be anchored to (`AnchorKind`). NULL = any. */
     anchorKinds: jsonb("anchor_kinds").$type<AnchorKind[]>(),
+
+    /**
+     * The kept version this row holds now: `widget_definition_versions.version`
+     * of this cell (migration 0480). Set only by `recordCellVersion`
+     * (`@synap/api` `services/cells/cell-versions.ts`), in the transaction of
+     * the write it records.
+     *
+     * NULL = no kept version describes the row: a row replicated from another
+     * pod (`routers/sync.ts` clears it on every replicated write, as it clears
+     * `content_sha256`). Its next local write records the next version.
+     */
+    liveVersion: integer("live_version"),
 
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
       .defaultNow()

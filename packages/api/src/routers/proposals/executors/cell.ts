@@ -227,6 +227,8 @@ export async function applyCellDefineProposal(
     // longer parses is refused and the proposal stays pending. An agent's
     // approved define stays `generated` (no `trustLevel`): its writes propose.
     ...declaredFrameIoOf(innerData),
+    // The version this approval keeps names it (`widget_definition_versions`).
+    proposalId: input.proposalId,
     userId,
   });
 
