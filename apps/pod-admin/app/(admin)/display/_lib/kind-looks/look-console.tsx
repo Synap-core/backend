@@ -44,7 +44,7 @@ import {
 import { lookBadge } from "./look-badge";
 import { useLookStates, useLookWrite } from "./use-look-write";
 
-type LookView = "preview" | "real";
+export type LookView = "preview" | "real";
 
 export function LookConsole({
   row,
@@ -107,71 +107,18 @@ export function LookConsole({
       p.name
     );
 
-  const canvas =
-    look === null ? (
-      <div className="h-40 animate-pulse rounded-xl bg-foreground/[0.04]" />
-    ) : look === "failed" ? (
-      <p className="text-[12.5px] text-status-down">{t("row.failed")}</p>
-    ) : view === "preview" ? (
-      <div className="mx-auto flex max-w-xl flex-col gap-5">
-        {(["card", "detail"] as const).map((part) => (
-          <figure key={part} className="flex flex-col gap-2">
-            <figcaption className="text-center text-[12px] text-foreground/65">
-              {t("preview.part", {
-                part: partWord(part),
-                name: look[part].name,
-              })}
-            </figcaption>
-            {look[part].cellKey ? (
-              <CellPreview
-                cellKey={look[part].cellKey!}
-                title={look[part].name}
-              />
-            ) : (
-              <div className="h-28">
-                <IdentityMark Icon={Icon} label={t("preview.default")} />
-              </div>
-            )}
-          </figure>
-        ))}
-      </div>
-    ) : records.isLoading ? (
-      <div className="h-40 animate-pulse rounded-xl bg-foreground/[0.04]" />
-    ) : records.isError ? (
-      <ResourceRowError
-        message={t("real.failed")}
-        onRetry={() => void records.refetch()}
-      />
-    ) : !latest ? (
-      <p className="py-10 text-center text-[12.5px] text-foreground/65">
-        {t("real.none", { kind: row.name })}
-      </p>
-    ) : (
-      <div className="mx-auto flex max-w-xl flex-col gap-5">
-        {(["entity-card", "entity-detail"] as const).map((slot) => (
-          <figure key={slot} className="flex flex-col gap-2">
-            <figcaption className="text-center text-[12px] text-foreground/65">
-              {partWord(slot === "entity-card" ? "card" : "detail")}
-            </figcaption>
-            <RenderedObject
-              subject={{
-                kind: "entity",
-                slot,
-                entityId: latest.id,
-                profileSlug: row.slug,
-              }}
-              workspaceId={latest.workspaceId ?? null}
-              title={latest.title?.trim() || t("real.untitled")}
-              fallback={
-                <div className="h-28">
-                  <IdentityMark Icon={Icon} label={t("preview.default")} />
-                </div>
-              }
-            />
-          </figure>
-        ))}
-      </div>
-    );
+  const canvas = (
+    <LookCanvas
+      row={row}
+      view={view}
+      records={{
+        isLoading: records.isLoading,
+        isError: records.isError,
+        refetch: () => void records.refetch(),
+        latest,
+      }}
+    />
+  );
 
   const latestName = latest?.title?.trim() || t("real.untitled");
   const latestHref = latest ? objectPage("entity", latest.id) : null;
@@ -384,6 +331,100 @@ export function LookConsole({
         isPending={resetting !== null && isPending}
       />
     </>
+  );
+}
+
+/**
+ * The look's canvas. Preview: each part's cell, as its own page draws it
+ * (Synap's default has no cell: its mark). Real data: the kind's latest
+ * record drawn as its card and its detail by the one renderer resolution,
+ * the two frames mounted only on this view (the content-renderer tripwire
+ * lists this site).
+ */
+export function LookCanvas({
+  row,
+  view,
+  records,
+}: {
+  row: KindLookRow;
+  view: LookView;
+  records: {
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => void;
+    latest: {
+      id: string;
+      title?: string | null;
+      workspaceId?: string | null;
+    } | null;
+  };
+}) {
+  const t = kindLooksT();
+  const Icon = kindIcon(row.slug);
+  const look = row.look;
+  const latest = records.latest;
+  const partWord = (part: LookPart) =>
+    part === "card" ? t("change.part.card") : t("change.part.detail");
+  return look === null ? (
+    <div className="h-40 animate-pulse rounded-xl bg-foreground/[0.04]" />
+  ) : look === "failed" ? (
+    <p className="text-[12.5px] text-status-down">{t("row.failed")}</p>
+  ) : view === "preview" ? (
+    <div className="mx-auto flex max-w-xl flex-col gap-5">
+      {(["card", "detail"] as const).map((part) => (
+        <figure key={part} className="flex flex-col gap-2">
+          <figcaption className="text-center text-[12px] text-foreground/65">
+            {t("preview.part", {
+              part: partWord(part),
+              name: look[part].name,
+            })}
+          </figcaption>
+          {look[part].cellKey ? (
+            <CellPreview
+              cellKey={look[part].cellKey!}
+              title={look[part].name}
+            />
+          ) : (
+            <div className="h-28">
+              <IdentityMark Icon={Icon} label={t("preview.default")} />
+            </div>
+          )}
+        </figure>
+      ))}
+    </div>
+  ) : records.isLoading ? (
+    <div className="h-40 animate-pulse rounded-xl bg-foreground/[0.04]" />
+  ) : records.isError ? (
+    <ResourceRowError message={t("real.failed")} onRetry={records.refetch} />
+  ) : !latest ? (
+    <p className="py-10 text-center text-[12.5px] text-foreground/65">
+      {t("real.none", { kind: row.name })}
+    </p>
+  ) : (
+    <div className="mx-auto flex max-w-xl flex-col gap-5">
+      {(["entity-card", "entity-detail"] as const).map((slot) => (
+        <figure key={slot} className="flex flex-col gap-2">
+          <figcaption className="text-center text-[12px] text-foreground/65">
+            {partWord(slot === "entity-card" ? "card" : "detail")}
+          </figcaption>
+          <RenderedObject
+            subject={{
+              kind: "entity",
+              slot,
+              entityId: latest.id,
+              profileSlug: row.slug,
+            }}
+            workspaceId={latest.workspaceId ?? null}
+            title={latest.title?.trim() || t("real.untitled")}
+            fallback={
+              <div className="h-28">
+                <IdentityMark Icon={Icon} label={t("preview.default")} />
+              </div>
+            }
+          />
+        </figure>
+      ))}
+    </div>
   );
 }
 
