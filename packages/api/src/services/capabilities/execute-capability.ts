@@ -223,6 +223,12 @@ export type ExecuteCapabilityResult =
       proposalId: string;
       reviewUrl: string;
       ackState: WriteAckState;
+      /**
+       * A SELF-GATED verb's own answer, beside the proposal it filed (what
+       * `pod_hygiene.propose_pack` filed, refused and suppressed). Absent for a
+       * generic capability.run proposal: nothing ran.
+       */
+      result?: unknown;
     }
   | {
       kind: "deny";
@@ -1317,6 +1323,9 @@ async function runSelfGatedBuiltin(
       proposalId: result.proposalId,
       reviewUrl: openLink(result.proposalId),
       ackState: "proposed",
+      // The verb's own answer rides along: an agent filing a cleanup pack
+      // reads what was filed, refused and suppressed from it.
+      result: ran.result,
     };
   }
   // A retire door answers with the review that already waits for the same

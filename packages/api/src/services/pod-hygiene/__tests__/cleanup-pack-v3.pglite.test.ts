@@ -159,6 +159,7 @@ import {
   type CleanupActionParams,
 } from "@synap-core/types/pod-hygiene";
 import { proposeCleanupPack } from "../propose-pack.js";
+import { BUILTIN_VERBS } from "../../capabilities/builtin-verbs.js";
 import { revertCleanupPackItem } from "../revert-item.js";
 import { acceptedItemRefs, fileCleanupPacks } from "../cleanup-pack.js";
 import {
@@ -310,6 +311,37 @@ const mergeHandler: CleanupActionHandler<"merge_entities"> = {
   async revert(item, materialized) {
     if (calls.revertThrows) throw new Error("The winner is gone");
     calls.revert.push({ ref: item.ref, materialized });
+    // Long enough that a concurrent undo overlaps this one.
+    await new Promise((r) => setTimeout(r, 30));
+  },
+};
+
+/** A handler whose read FAILS: an unknown, never a "no". */
+const brokenReadHandler: CleanupActionHandler<"merge_playbooks"> = {
+  action: "merge_playbooks",
+  async inspect() {
+    throw new Error("connection reset");
+  },
+  async apply() {
+    throw new Error("never reached");
+  },
+};
+
+/** A test-only `humanApprovalOnly` handler (lane C's widen sets the flag). */
+const personOnlyHandler: CleanupActionHandler<"retire_agent"> = {
+  action: "retire_agent",
+  humanApprovalOnly: true,
+  async inspect({ subjectId }) {
+    return {
+      ok: true,
+      subjectName: `Agent ${subjectId}`,
+      evidence: { createdAt: OLD, lastActivityAt: null },
+      snapshot: { updatedAt: OLD },
+      params: {},
+    };
+  },
+  async apply(item, ctx) {
+    calls.apply.push({ ref: item.ref, ctx });
   },
 };
 
@@ -344,10 +376,14 @@ beforeAll(async () => {
   }
   registerPodHygieneExecutors();
   registerCleanupAction(mergeHandler);
+  registerCleanupAction(brokenReadHandler);
+  registerCleanupAction(personOnlyHandler);
 });
 
 afterAll(() => {
   unregisterCleanupAction("merge_entities");
+  unregisterCleanupAction("merge_playbooks");
+  unregisterCleanupAction("retire_agent");
 });
 
 beforeEach(async () => {
@@ -414,7 +450,9 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
     const out = await proposeCleanupPack({
       callerUserId: AGENT,
       agentUserId: AGENT,
-      sessionId: RUN,
+      // The run's own session (the server's context): the caller names none.
+      sessionId: null,
+      contextSessionId: RUN,
       items: [
         { action: "close_session", subjectId: stale, analysis },
         { action: "close_session", subjectId: active, analysis },
@@ -495,6 +533,7 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
     expect(out).toEqual({
       status: "nothing_to_file",
       suppressed: [],
+      failed: [],
       refused: [
         {
           ref: stableItemRef(
@@ -559,6 +598,7 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
     expect(out).toEqual({
       status: "nothing_to_file",
       refused: [],
+      failed: [],
       suppressed: [
         { ref: stableItemRef("close_session", stale), reason: "open" },
         { ref: M_REF("e1"), reason: "kept" },
@@ -799,6 +839,233 @@ describe("per-item undo (revertCleanupPackItem)", () => {
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
       message: "This item cannot be undone.",
+    });
+  });
+});
+
+// ── Review round 1 (lead, wave W2) ───────────────────────────────────────────
+
+describe("a read that fails is not a refusal", () => {
+  const brokenRef = (id: string) => stableItemRef("merge_playbooks", id);
+  const broken = (id: string) => ({
+    action: "merge_playbooks" as const,
+    subjectId: id,
+    params: { keepPlaybookId: "k" },
+    analysis,
+  });
+
+  it("nothing measured: `inspect_failed`, the failure apart from the refusals", async () => {
+    const out = await proposeCleanupPack({
+      callerUserId: A,
+      agentUserId: null,
+      sessionId: null,
+      items: [broken("p1"), merge("missing")],
+      now: NOW,
+    });
+    expect(out).toEqual({
+      status: "inspect_failed",
+      failed: [{ ref: brokenRef("p1"), reason: "It could not be measured" }],
+      refused: [{ ref: M_REF("missing"), reason: "No such record" }],
+      suppressed: [],
+    });
+    expect((await q(`select id from proposals`)).rows).toHaveLength(0);
+  });
+
+  it("some measured: the pack is filed and the failure is still named", async () => {
+    const out = await proposeCleanupPack({
+      callerUserId: A,
+      agentUserId: null,
+      sessionId: null,
+      items: [broken("p1"), merge("e1")],
+      now: NOW,
+    });
+    expect(out).toMatchObject({
+      status: "proposed",
+      filed: 1,
+      failed: [{ ref: brokenRef("p1") }],
+      refused: [],
+    });
+  });
+
+  it("the verb's run is a FAILED run, never an applied one", async () => {
+    await expect(
+      BUILTIN_VERBS["pod_hygiene.propose_pack"]!(
+        { items: [broken("p1")] },
+        { userId: A, workspaceId: null }
+      )
+    ).rejects.toThrow(
+      /Nothing was filed: 1 candidate\(s\) could not be measured/
+    );
+  });
+});
+
+describe("the filing records the person's session, owned by the person", () => {
+  it("keeps the person's own session; ignores another's and uses the run's", async () => {
+    const mine = await staleSession(A, "2026-09-10T00:00:00Z");
+    const theirs = await staleSession(M, "2026-09-10T00:00:00Z");
+    const kept = await proposeCleanupPack({
+      callerUserId: AGENT,
+      agentUserId: AGENT,
+      sessionId: mine,
+      contextSessionId: RUN,
+      items: [merge("e1")],
+      now: NOW,
+    });
+    if (kept.status !== "proposed") throw new Error("not filed");
+    expect(kept.sessionIgnored).toBeUndefined();
+    expect(await row(kept.proposalId)).toMatchObject({
+      session_id: mine,
+      // A person owns what an agent makes; the agent is the actor.
+      created_by: A,
+      agent_user_id: AGENT,
+    });
+
+    records.set("e2", { name: "Acme Ltd", updatedAt: OLD });
+    const ignored = await proposeCleanupPack({
+      callerUserId: AGENT,
+      agentUserId: AGENT,
+      sessionId: theirs,
+      contextSessionId: RUN,
+      items: [merge("e2")],
+      now: NOW,
+    });
+    if (ignored.status !== "proposed") throw new Error("not filed");
+    expect(ignored.sessionIgnored).toBe(true);
+    const r = await row(ignored.proposalId);
+    expect(r.session_id).toBe(RUN);
+    expect(r.data.filedBy.sessionId).toBe(RUN);
+  });
+});
+
+describe("humanApprovalOnly", () => {
+  const R_REF = (bot: string) => stableItemRef("retire_agent", bot);
+  async function filed(bot: string): Promise<string> {
+    const out = await proposeCleanupPack({
+      callerUserId: A,
+      agentUserId: null,
+      sessionId: null,
+      items: [{ action: "retire_agent", subjectId: bot, analysis }],
+      now: NOW,
+    });
+    if (out.status !== "proposed") throw new Error("not filed");
+    return out.proposalId;
+  }
+
+  it("is refused on an auto-approved pack, and when an agent approves", async () => {
+    const auto = await filed("bot-1");
+    await q(`update proposals set status = 'auto_approved' where id = $1`, [
+      auto,
+    ]);
+    await approve(auto, A);
+    expect((await row(auto)).data.outcomes[R_REF("bot-1")]).toMatchObject({
+      outcome: "refused",
+      reason: "Only a person's approval can apply this",
+    });
+
+    const byAgent = await filed("bot-2");
+    await approve(byAgent, AGENT);
+    expect((await row(byAgent)).data.outcomes[R_REF("bot-2")]).toMatchObject({
+      outcome: "refused",
+      reason: "Only a person's approval can apply this",
+    });
+    expect(calls.apply).toHaveLength(0);
+  });
+
+  it("is applied when a person approves", async () => {
+    const id = await filed("bot-3");
+    await approve(id, A);
+    expect((await row(id)).data.outcomes[R_REF("bot-3")].outcome).toBe(
+      "applied"
+    );
+    expect(calls.apply).toHaveLength(1);
+  });
+});
+
+describe("one undo at a time", () => {
+  async function appliedPack(loser = "e1"): Promise<string> {
+    records.set(loser, { name: `Dup ${loser}`, updatedAt: OLD });
+    const out = await proposeCleanupPack({
+      callerUserId: A,
+      agentUserId: null,
+      sessionId: null,
+      items: [merge(loser)],
+      now: NOW,
+    });
+    if (out.status !== "proposed") throw new Error("not filed");
+    await approve(out.proposalId, A);
+    return out.proposalId;
+  }
+
+  it("two concurrent undos run the handler exactly once; reverted is written only after it succeeds", async () => {
+    const id = await appliedPack();
+    const results = await Promise.allSettled([
+      revert(id, M_REF("e1")),
+      revert(id, M_REF("e1")),
+    ]);
+    expect(calls.revert).toHaveLength(1);
+    expect(results.map((r) => r.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    const lost = results.find((r) => r.status === "rejected") as
+      PromiseRejectedResult | undefined;
+    expect(lost?.reason).toMatchObject({ code: "CONFLICT" });
+    expect((await row(id)).data.outcomes[M_REF("e1")].outcome).toBe("reverted");
+  });
+
+  it("while the handler runs the item reads `reverting`, not `reverted`", async () => {
+    const id = await appliedPack();
+    let seen: string | undefined;
+    const original = mergeHandler.revert!;
+    mergeHandler.revert = async (item, materialized, ctx) => {
+      seen = (await row(id)).data.outcomes[M_REF("e1")].outcome;
+      return original(item, materialized, ctx);
+    };
+    try {
+      await revert(id, M_REF("e1"));
+    } finally {
+      mergeHandler.revert = original;
+    }
+    expect(seen).toBe("reverting");
+  });
+
+  it("a lapsed claim (its process died) is taken again", async () => {
+    const id = await appliedPack();
+    const appliedAt = (await row(id)).data.outcomes[M_REF("e1")].at;
+    await q(
+      `update proposals set data = jsonb_set(data, ARRAY['outcomes', $2::text], $3::jsonb) where id = $1`,
+      [
+        id,
+        M_REF("e1"),
+        JSON.stringify({
+          outcome: "reverting",
+          at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+          revertedBy: M,
+          appliedAt,
+        }),
+      ]
+    );
+    await expect(revert(id, M_REF("e1"))).resolves.toMatchObject({
+      outcome: "reverted",
+    });
+    expect(calls.revert).toHaveLength(1);
+    // A fresh claim is not.
+    const fresh = await appliedPack("e3");
+    await q(
+      `update proposals set data = jsonb_set(data, ARRAY['outcomes', $2::text], $3::jsonb) where id = $1`,
+      [
+        fresh,
+        M_REF("e3"),
+        JSON.stringify({
+          outcome: "reverting",
+          at: new Date().toISOString(),
+          revertedBy: M,
+          appliedAt,
+        }),
+      ]
+    );
+    await expect(revert(fresh, M_REF("e3"))).rejects.toMatchObject({
+      code: "CONFLICT",
     });
   });
 });

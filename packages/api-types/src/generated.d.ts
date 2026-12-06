@@ -26761,6 +26761,12 @@ export type ExecuteCapabilityResult = {
 	ackState: WriteAckState;
 	kind: "proposed";
 	proposalId: string;
+	/**
+	 * A SELF-GATED verb's own answer, beside the proposal it filed (what
+	 * `pod_hygiene.propose_pack` filed, refused and suppressed). Absent for a
+	 * generic capability.run proposal: nothing ran.
+	 */
+	result?: unknown;
 	reviewUrl: string;
 } | {
 	/**

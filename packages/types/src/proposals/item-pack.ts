@@ -25,11 +25,14 @@ import type { ProposalItemDisposition } from "./index.js";
 /**
  * What applying one pack item did. `reverted`: it was applied, then undone on
  * its own (`proposals.revertItem`, cleanup pack v3); the pack stays approved.
+ * `reverting`: an undo holds the item right now (a claim stamped `at`; it is
+ * still applied until the undo succeeds, and a lapsed claim is taken again).
  */
 export const ITEM_PACK_OUTCOMES = [
   "applied",
   "skipped_by_reviewer",
   "refused",
+  "reverting",
   "reverted",
 ] as const;
 export type ItemPackOutcome = (typeof ITEM_PACK_OUTCOMES)[number];
@@ -41,7 +44,7 @@ export interface StoredItemOutcome {
   reason?: string;
   /** ISO. For `reverted`, when it was undone. */
   at: string;
-  /** `reverted` only: who undid it, and when it had been applied (ISO). */
+  /** `reverting` / `reverted` only: who undoes it, and when it had been applied (ISO). */
   revertedBy?: string;
   appliedAt?: string;
 }

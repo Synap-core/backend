@@ -26,7 +26,13 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, eq, insertPendingProposal, users } from "@synap/database";
+import {
+  db,
+  eq,
+  focusSessions,
+  insertPendingProposal,
+  users,
+} from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   CLEANUP_ACTION_REVERSIBLE,
@@ -93,8 +99,14 @@ export interface ProposePackInput {
   callerUserId: string;
   /** The acting agent, when an agent files it. */
   agentUserId: string | null;
-  /** The session the analysis ran in. */
+  /**
+   * The session the caller says the analysis ran in. Kept only when it is
+   * the person's own session; otherwise ignored (`sessionIgnored`) and the
+   * context session is used.
+   */
   sessionId: string | null;
+  /** The session the request is attributed to by the server (the run's). */
+  contextSessionId?: string | null;
   items: readonly ProposePackCandidate[];
   now?: Date;
 }
@@ -104,24 +116,32 @@ export interface ProposePackRefusal {
   reason: string;
 }
 
+/** Every filing answers what it did not file, and why. */
+interface ProposePackLeftOut {
+  /** The pod measured it and said no (with the reason). */
+  refused: ProposePackRefusal[];
+  /** It could NOT be measured (a read failed): unknown, never a "no". */
+  failed: ProposePackRefusal[];
+  suppressed: Array<{ ref: string; reason: SuppressionReason }>;
+  /** The caller's `sessionId` was not the person's: the context session was used. */
+  sessionIgnored?: true;
+}
+
 export type ProposePackResult =
-  | {
+  | (ProposePackLeftOut & {
       status: "proposed";
       proposalId: string;
       /** Items filed in the pack. */
       filed: number;
-      refused: ProposePackRefusal[];
-      suppressed: Array<{ ref: string; reason: SuppressionReason }>;
       /** Packable but cut by the caps, per action. */
       truncated: Partial<Record<CleanupPackAction, number>>;
       /** Older analysis packs of this filer it replaced. */
       superseded: string[];
-    }
-  | {
-      status: "nothing_to_file";
-      refused: ProposePackRefusal[];
-      suppressed: Array<{ ref: string; reason: SuppressionReason }>;
-    };
+    })
+  /** Every candidate was measured and none is packable. */
+  | (ProposePackLeftOut & { status: "nothing_to_file" })
+  /** Nothing filed, and at least one candidate could not be measured. */
+  | (ProposePackLeftOut & { status: "inspect_failed" });
 
 /** The human a filing is for: the caller, or the person who made the agent. */
 async function resolvePerson(callerUserId: string): Promise<string | null> {
@@ -134,6 +154,26 @@ async function resolvePerson(callerUserId: string): Promise<string | null> {
 }
 
 type AnyInspect = (input: CleanupInspectInput) => Promise<CleanupInspection>;
+
+/**
+ * The session a filing is recorded on: the caller's, only when it is the
+ * person's own; else the server's context session.
+ */
+async function resolveFilingSession(
+  person: string,
+  requested: string | null,
+  context: string | null
+): Promise<{ sessionId: string | null; ignored: boolean }> {
+  if (!requested) return { sessionId: context, ignored: false };
+  const [row] = await db
+    .select({ userId: focusSessions.userId })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, requested))
+    .limit(1);
+  return row?.userId === person
+    ? { sessionId: requested, ignored: false }
+    : { sessionId: context, ignored: true };
+}
 
 /** File one analysis pack for the person. Never applies anything. */
 export async function proposeCleanupPack(
@@ -155,11 +195,17 @@ export async function proposeCleanupPack(
     });
   }
 
+  const session = await resolveFilingSession(
+    person,
+    input.sessionId,
+    input.contextSessionId ?? null
+  );
   const packRows = await loadPackRows(now);
   const suppressedBy = suppressedRefs(packRows, now);
   const scan = createScanInspectors(now);
 
   const refused: ProposePackRefusal[] = [];
+  const failed: ProposePackRefusal[] = [];
   const suppressed: Array<{ ref: string; reason: SuppressionReason }> = [];
   const candidates: CleanupCandidate[] = [];
   const seen = new Set<string>();
@@ -212,7 +258,9 @@ export async function proposeCleanupPack(
       });
     } catch (err) {
       logger.warn({ err, ref }, "propose-pack: inspect failed");
-      refused.push({ ref, reason: "It could not be measured" });
+      // A failed read is not a "no": it is reported apart, and a filing
+      // that measured nothing never reads as "nothing to tidy".
+      failed.push({ ref, reason: "It could not be measured" });
       continue;
     }
     if (!inspection.ok) {
@@ -256,14 +304,20 @@ export async function proposeCleanupPack(
   }
 
   if (candidates.length === 0) {
-    return { status: "nothing_to_file", refused, suppressed };
+    return {
+      status: failed.length > 0 ? "inspect_failed" : "nothing_to_file",
+      refused,
+      failed,
+      suppressed,
+      ...(session.ignored ? { sessionIgnored: true as const } : {}),
+    };
   }
 
   const { items, truncated } = buildCleanupPackItems(candidates);
   const data: CleanupPackData = {
     schema: CLEANUP_PACK_SCHEMA,
     origin: "analysis",
-    filedBy: { agentUserId: input.agentUserId, sessionId: input.sessionId },
+    filedBy: { agentUserId: input.agentUserId, sessionId: session.sessionId },
     sourceId: person,
     summary: buildCleanupPackSummary(items),
     reasoning: ANALYSIS_REASONING,
@@ -286,11 +340,13 @@ export async function proposeCleanupPack(
     targetId: person,
     proposalType: "cleanup_pack",
     data: data as unknown as Record<string, unknown>,
-    createdBy: input.agentUserId ?? person,
+    // A person owns what an agent makes; the agent is only the actor
+    // (`agentUserId`, 0442).
+    createdBy: person,
     // The HUMAN filer, NULL for an agent-authored row.
     proposedByUserId: input.agentUserId ? null : person,
     agentUserId: input.agentUserId,
-    sessionId: input.sessionId,
+    sessionId: session.sessionId,
     // OWNER FLOOR (0248): the owner IS the subject of their own pack.
     subjectUserId: person,
   });
@@ -330,7 +386,9 @@ export async function proposeCleanupPack(
     proposalId: proposal.id,
     filed: items.length,
     refused,
+    failed,
     suppressed,
+    ...(session.ignored ? { sessionIgnored: true as const } : {}),
     truncated: cut,
     superseded,
   };

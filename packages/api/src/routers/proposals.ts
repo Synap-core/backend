@@ -3089,6 +3089,21 @@ export const proposalsRouter = router({
         roster: rosterReadFor(ctx),
       });
       assertItemDoorWritable(proposal, input.itemRef);
+      // `accepted` ("keep it as it is") is a cleanup pack's don't-nag memory;
+      // on any other pack it would be a code nothing reads.
+      if (
+        input.reasonCode === "accepted" &&
+        !(
+          proposal.targetType === "pod_hygiene" &&
+          proposal.proposalType === "cleanup_pack"
+        )
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            '"accepted" (keep it as it is) is for an item of a cleanup pack only.',
+        });
+      }
 
       const disp = {
         status: "reject" as const,
@@ -3249,7 +3264,7 @@ export const proposalsRouter = router({
       }
       const { revertCleanupPackItem } =
         await import("../services/pod-hygiene/revert-item.js");
-      return revertCleanupPackItem({
+      const undone = await revertCleanupPackItem({
         proposal: {
           id: proposal.id,
           status: proposal.status,
@@ -3261,6 +3276,23 @@ export const proposalsRouter = router({
         ref: input.ref,
         userId,
       });
+      // The same audit record an item revert of a composite writes (`revert`
+      // with `opKey`): who undid which item of which proposal.
+      await auditLog({
+        subjectType: "proposal",
+        action: "delete",
+        phase: "completed",
+        subjectId: input.proposalId,
+        userId,
+        workspaceId: proposal.workspaceId ?? undefined,
+        data: {
+          reverted: true,
+          itemRef: input.ref,
+          sourceProposalId: input.proposalId,
+        },
+        source: "api",
+      });
+      return undone;
     }),
 
   /**

@@ -30,6 +30,7 @@ import {
   proposals,
   automations,
   focusSessions,
+  users,
   ProposalStatus,
   transitionProposal,
   UNDECIDED_PROPOSAL_STATUSES,
@@ -77,6 +78,7 @@ import {
 } from "../../../services/proposals/item-pack.js";
 import {
   CHANGED_SINCE_PROPOSED,
+  NEEDS_A_PERSON,
   getCleanupAction,
   snapshotDrifted,
 } from "../../../services/pod-hygiene/actions/index.js";
@@ -128,6 +130,30 @@ async function markApproved(
   );
 }
 
+/**
+ * A PERSON approves this pack now: the row is not an automatic approval, and
+ * the approver is not an agent principal (the approve doors refuse agents
+ * already; this is the executor's own floor for `humanApprovalOnly`).
+ */
+async function packDecidedByAPerson(
+  packId: string,
+  approverUserId: string
+): Promise<boolean> {
+  const [[row], [approver]] = await Promise.all([
+    db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, packId)),
+    db
+      .select({ type: users.userType })
+      .from(users)
+      .where(eq(users.id, approverUserId)),
+  ]);
+  return (
+    row?.status !== ProposalStatus.AUTO_APPROVED && approver?.type !== "agent"
+  );
+}
+
 /** The human a pack is for — every owner-scoped door runs as them. */
 function packOwner(proposal: ProposalExecutorArgs["proposal"]): string {
   const owner =
@@ -150,11 +176,20 @@ function packOwner(proposal: ProposalExecutorArgs["proposal"]): string {
  */
 export async function applyHandledItem(
   item: ReadCleanupPackItem,
-  ctx: { ownerUserId: string; approverUserId: string; packId: string }
+  ctx: {
+    ownerUserId: string;
+    approverUserId: string;
+    packId: string;
+    /** A person approved this pack (not an automatic approval, not an agent). */
+    decidedByAPerson: boolean;
+  }
 ): Promise<ItemApplyResult | void> {
   const handler = getCleanupAction(item.action);
   if (!handler || !item.item) {
     throw new Error("Nothing can apply this item");
+  }
+  if (handler.humanApprovalOnly && !ctx.decidedByAPerson) {
+    throw new Error(NEEDS_A_PERSON);
   }
   const now = await handler.inspect({
     ownerUserId: ctx.ownerUserId,
@@ -168,13 +203,22 @@ export async function applyHandledItem(
   }
   return handler.apply(
     item.item as unknown as CleanupPackItemOf<CleanupPackAction>,
-    ctx
+    {
+      ownerUserId: ctx.ownerUserId,
+      approverUserId: ctx.approverUserId,
+      packId: ctx.packId,
+    }
   );
 }
 
 async function applyPackItem(
   item: ReadCleanupPackItem,
-  ctx: { ownerUserId: string; approverUserId: string; packId: string }
+  ctx: {
+    ownerUserId: string;
+    approverUserId: string;
+    packId: string;
+    decidedByAPerson: boolean;
+  }
 ): Promise<ItemApplyResult | void> {
   const targetId = item.subject.id;
   // A registered handler decides for its action (the v3 actions have no
@@ -351,6 +395,7 @@ export async function applyCleanupPack(args: ProposalExecutorArgs): Promise<{
 }> {
   const { proposal, userId, input } = args;
   const ownerUserId = packOwner(proposal);
+  const decidedByAPerson = await packDecidedByAPerson(input.proposalId, userId);
   const read = readPackItems(proposal.data ?? {});
   const results = await applyItemPack({
     packId: input.proposalId,
@@ -361,6 +406,7 @@ export async function applyCleanupPack(args: ProposalExecutorArgs): Promise<{
         ownerUserId,
         approverUserId: userId,
         packId: input.proposalId,
+        decidedByAPerson,
       }),
   });
   const outcomes: ItemOutcome[] = results.map(({ item, outcome }) => ({

@@ -4829,12 +4829,29 @@ const podHygieneProposePackHandler: BuiltinVerbHandler = async (
 ) => {
   const input = podHygieneProposePackParams.parse(params);
   const { proposeCleanupPack } = await import("../pod-hygiene/propose-pack.js");
-  return proposeCleanupPack({
+  const filed = await proposeCleanupPack({
     callerUserId: ctx.userId,
     agentUserId: getActingAgentUserId() ?? ctx.agentUserId ?? null,
-    sessionId: input.sessionId ?? ctx.sessionId ?? null,
+    // The caller's session is kept only when it is the person's own; the
+    // run's own session otherwise (`resolveFilingSession`).
+    sessionId: input.sessionId ?? null,
+    contextSessionId: ctx.sessionId ?? null,
     items: input.items,
   });
+  // A read that failed is not "nothing to tidy": a filing that could measure
+  // none of what it was asked to is a FAILED run on every path (direct or
+  // self-gated), never an applied one.
+  if (filed.status === "inspect_failed") {
+    const refs = filed.failed.map((f) => f.ref).join(", ");
+    // A refusal (`verb-refusal.ts`), so the run door answers it as a failed
+    // run with its sentence, classed `transient`: the reads may work again.
+    throw new VerbRefusal(
+      `Nothing was filed: ${filed.failed.length} candidate(s) could not be measured (${refs}); ${filed.refused.length} refused, ${filed.suppressed.length} suppressed. Try again.`,
+      "transient",
+      "INSPECT_FAILED"
+    );
+  }
+  return filed;
 };
 
 // ── Read one link ("Any link → data") ──────────────────────────────────────────

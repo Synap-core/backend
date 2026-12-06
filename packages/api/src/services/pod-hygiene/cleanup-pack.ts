@@ -366,7 +366,11 @@ export async function acceptedItemRefs(
   opts: { ownerUserId?: string } = {}
 ): Promise<Set<string>> {
   const rows = await db
-    .select({ data: proposals.data })
+    // Only the key this reads (rule read-performance): never the whole
+    // `data` over every pack that ever kept an item.
+    .select({
+      data: drizzleSql<unknown>`jsonb_build_object('dispositions', ${proposals.data} -> 'dispositions')`,
+    })
     .from(proposals)
     .where(
       and(
@@ -409,7 +413,17 @@ export async function loadPackRows(now: Date): Promise<StoredPack[]> {
       status: proposals.status,
       createdAt: proposals.createdAt,
       reviewedAt: proposals.reviewedAt,
-      data: proposals.data,
+      // The keys the don't-nag rule and the supersede read, never the whole
+      // `data` (rule read-performance). `items` is whole: the shared reader
+      // validates each item before its ref counts (at most
+      // MAX_ITEMS_PER_PACK per pack).
+      data: drizzleSql<unknown>`jsonb_build_object(
+        'schema', ${proposals.data} -> 'schema',
+        'origin', ${proposals.data} -> 'origin',
+        'items', ${proposals.data} -> 'items',
+        'dispositions', ${proposals.data} -> 'dispositions',
+        'outcomes', ${proposals.data} -> 'outcomes'
+      )`,
       subjectUserId: proposals.subjectUserId,
       targetId: proposals.targetId,
       agentUserId: proposals.agentUserId,

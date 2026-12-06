@@ -3505,7 +3505,8 @@
           "ackState": {
             "type": "string",
             "enum": ["applied", "proposed", "duplicate-ignored"]
-          }
+          },
+          "result": {}
         },
         "required": [
           "status",

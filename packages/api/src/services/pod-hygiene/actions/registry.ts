@@ -78,8 +78,24 @@ export interface CleanupActionHandler<
   A extends CleanupPackAction = CleanupPackAction,
 > {
   action: A;
+  /**
+   * Only a PERSON's approval may apply this action (lane C sets it for
+   * `widen_auto_approve`: a rule that lets an agent act without asking is
+   * never granted by an automatic approval). The executor refuses such an
+   * item on an auto-approved pack, or one approved by an agent principal.
+   */
+  humanApprovalOnly?: boolean;
   inspect(input: CleanupInspectInput<A>): Promise<CleanupInspection<A>>;
-  /** Throw to refuse THIS item (its message is the reason the reviewer reads). */
+  /**
+   * Throw to refuse THIS item (its message is the reason the reviewer reads).
+   *
+   * MUST BE IDEMPOTENT. The outcome and `materialized` are written AFTER the
+   * act returns: a crash between the side effect and that write leaves the
+   * item un-recorded, and a re-approval runs `apply` again. The second run
+   * must find its own work done and succeed without a second effect; its
+   * `materialized` is then all the undo will see (the first run's is lost —
+   * an accepted, named limit).
+   */
   apply(
     item: CleanupPackItemOf<A>,
     ctx: CleanupActionContext
@@ -141,3 +157,6 @@ export function snapshotDrifted(
 
 /** The refusal a drifted item carries, word for word on every surface. */
 export const CHANGED_SINCE_PROPOSED = "Changed since it was proposed";
+
+/** The refusal of a `humanApprovalOnly` item no person approved. */
+export const NEEDS_A_PERSON = "Only a person's approval can apply this";

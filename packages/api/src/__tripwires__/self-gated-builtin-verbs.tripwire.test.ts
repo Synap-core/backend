@@ -30,6 +30,7 @@ const h = vi.hoisted(() => ({
   designInputs: [] as Array<Record<string, unknown>>,
   retireInputs: [] as Array<Record<string, unknown>>,
   packInputs: [] as Array<Record<string, unknown>>,
+  packAnswer: null as null | Record<string, unknown>,
   retireAnswer: { status: "proposed", proposalId: "inner-proposal" } as Record<
     string,
     unknown
@@ -144,15 +145,18 @@ vi.mock("../routers/property-defs.js", () => ({
 vi.mock("../services/pod-hygiene/propose-pack.js", () => ({
   proposeCleanupPack: async (input: Record<string, unknown>) => {
     h.packInputs.push(input);
-    return {
-      status: "proposed",
-      proposalId: "inner-proposal",
-      filed: 1,
-      refused: [],
-      suppressed: [],
-      truncated: {},
-      superseded: [],
-    };
+    return (
+      h.packAnswer ?? {
+        status: "proposed",
+        proposalId: "inner-proposal",
+        filed: 1,
+        refused: [],
+        failed: [],
+        suppressed: [],
+        truncated: {},
+        superseded: [],
+      }
+    );
   },
 }));
 vi.mock("../services/capabilities/market-sources.js", async (orig) => ({
@@ -250,6 +254,7 @@ beforeEach(() => {
   h.designInputs.length = 0;
   h.retireInputs.length = 0;
   h.packInputs.length = 0;
+  h.packAnswer = null;
   h.retireAnswer = { status: "proposed", proposalId: "inner-proposal" };
   h.capabilityProposals.length = 0;
   h.gateDecision = { decision: "propose", reasonCode: "APP_OUTWARD_INTENT" };
@@ -412,5 +417,93 @@ describe("a retire door's other answers, past a propose verdict", () => {
     expect(message).toContain("3 records still use it");
     expect(message).toContain("merge-1");
     expect(h.capabilityProposals).toHaveLength(0);
+  });
+});
+
+describe("pod_hygiene.propose_pack through the run door: the agent reads what was filed", () => {
+  const PACK = "pod_hygiene.propose_pack";
+  const params = {
+    items: [
+      {
+        action: "close_session",
+        subjectId: "77777777-7777-4777-8777-777777777777",
+        analysis: { verdict: "evidence", claim: "Idle since August." },
+      },
+    ],
+  };
+  const run = () => {
+    h.skillRow = {
+      id: "11111111-1111-4111-8111-111111111111",
+      name: PACK,
+      approved: true,
+      userId: "owner-1",
+      kind: "builtin",
+      providerSpec: null,
+      parameters: null,
+      metadata: null,
+    };
+    return executeCapability({
+      verbId: PACK,
+      parameters: params,
+      workspaceId: null,
+      userId: "owner-1",
+    });
+  };
+
+  it("a proposed filing returns filed, refused, failed, suppressed, truncated and superseded", async () => {
+    h.packAnswer = {
+      status: "proposed",
+      proposalId: "inner-proposal",
+      filed: 2,
+      refused: [{ ref: "close_session:x", reason: "Not idle" }],
+      failed: [],
+      suppressed: [{ ref: "close_session:y", reason: "open" }],
+      truncated: { close_session: 1 },
+      superseded: ["old-pack"],
+    };
+    const out = await run();
+    expect(out).toMatchObject({
+      kind: "proposed",
+      proposalId: "inner-proposal",
+      result: {
+        filed: 2,
+        refused: [{ ref: "close_session:x", reason: "Not idle" }],
+        failed: [],
+        suppressed: [{ ref: "close_session:y", reason: "open" }],
+        truncated: { close_session: 1 },
+        superseded: ["old-pack"],
+      },
+    });
+    expect(h.capabilityProposals).toHaveLength(0);
+  });
+
+  it("nothing to file is a run that wrote nothing, its reasons kept", async () => {
+    h.packAnswer = {
+      status: "nothing_to_file",
+      refused: [{ ref: "close_session:x", reason: "Not idle" }],
+      failed: [],
+      suppressed: [],
+    };
+    expect(await run()).toMatchObject({
+      kind: "run",
+      result: {
+        status: "nothing_to_file",
+        refused: [{ ref: "close_session:x", reason: "Not idle" }],
+      },
+    });
+  });
+
+  it("a filing that could measure nothing is a FAILED run, never applied", async () => {
+    h.packAnswer = {
+      status: "inspect_failed",
+      refused: [],
+      failed: [{ ref: "close_session:x", reason: "It could not be measured" }],
+      suppressed: [],
+    };
+    const out = await run();
+    expect(out.kind).toBe("error");
+    expect(out).toMatchObject({
+      message: expect.stringContaining("could not be measured"),
+    });
   });
 });
