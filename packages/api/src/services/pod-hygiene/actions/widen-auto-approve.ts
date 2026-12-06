@@ -98,6 +98,10 @@ function refusalOf(err: unknown): string | null {
 
 registerCleanupAction({
   action: "widen_auto_approve",
+  // Only a PERSON's approval applies it: a request that leads to a rule letting
+  // an agent act without asking is never filed by an automatic approval or an
+  // agent principal (the executor refuses it with NEEDS_A_PERSON).
+  humanApprovalOnly: true,
 
   async inspect({ ownerUserId, subjectId, params }) {
     const rule = params?.rule;

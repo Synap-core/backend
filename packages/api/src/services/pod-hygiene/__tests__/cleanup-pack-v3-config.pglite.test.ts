@@ -216,7 +216,11 @@ import {
 import { sensitiveApprovalReason } from "@synap-core/types/presence";
 import { proposeCleanupPack } from "../propose-pack.js";
 import { revertCleanupPackItem } from "../revert-item.js";
-import { getCleanupAction, CHANGED_SINCE_PROPOSED } from "../actions/index.js";
+import {
+  getCleanupAction,
+  CHANGED_SINCE_PROPOSED,
+  NEEDS_A_PERSON,
+} from "../actions/index.js";
 import { profileRelationId } from "../actions/propose-reaction.js";
 import { registerPodHygieneExecutors } from "../../../routers/proposals/executors/pod-hygiene.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
@@ -753,6 +757,40 @@ describe("widen_auto_approve", () => {
     await revert(out.proposalId, WIDEN_REF);
     expect(h.withdraws).toEqual([{ id: request.id, userId: A }]);
     expect((await row(request.id)).status).toBe("withdrawn");
+  });
+
+  it("only a person's approval applies it: an auto-approved pack or an agent approver files no request", async () => {
+    expect(getCleanupAction("widen_auto_approve")!.humanApprovalOnly).toBe(
+      true
+    );
+    await widenAgent();
+    await decisions(12);
+    const auto = await file("widen_auto_approve", AG, { rule: RULE });
+    if (auto.status !== "proposed") throw new Error("not filed");
+    await q(`update proposals set status = 'auto_approved' where id = $1`, [
+      auto.proposalId,
+    ]);
+    await approve(auto.proposalId, A);
+    expect((await row(auto.proposalId)).data.outcomes[WIDEN_REF]).toMatchObject(
+      { outcome: "refused", reason: NEEDS_A_PERSON }
+    );
+
+    await q(`delete from proposals where id = $1`, [auto.proposalId]);
+    const byAgent = await file("widen_auto_approve", AG, { rule: RULE });
+    if (byAgent.status !== "proposed") throw new Error("not filed");
+    await approve(byAgent.proposalId, FILER);
+    expect(
+      (await row(byAgent.proposalId)).data.outcomes[WIDEN_REF]
+    ).toMatchObject({ outcome: "refused", reason: NEEDS_A_PERSON });
+
+    expect(
+      (
+        await q(
+          `select id from proposals where proposal_type = 'settings.update'`
+        )
+      ).rows
+    ).toHaveLength(0);
+    expect((await q(`select id from governance_rules`)).rows).toHaveLength(0);
   });
 
   it("undo after the request was approved revokes exactly the rule it wrote", async () => {
