@@ -41,7 +41,7 @@ function ready(
   return {
     status: "ready",
     name: "Sales",
-    nav: spaceNav({ scope, ...over }),
+    nav: spaceNav({ ...over, scope }),
     retry,
   };
 }

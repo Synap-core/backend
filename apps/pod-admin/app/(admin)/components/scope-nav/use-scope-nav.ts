@@ -6,7 +6,7 @@
  * own pages: the space (`workspaces.adminGet`), the kinds it holds
  * (`entities.adminListProfiles`), the processes usable in it
  * (`playbooks.listAllPage`), its views (`views.adminList`, lean), its chats
- * (`channels.listChannels`, group rooms); for a project `projects.get`
+ * (`chat.listChannels`, group rooms); for a project `projects.get`
  * (with the spaces it uses), its goals (`tracks.list`) and its chats.
  *
  * States: `loading` until every read has answered; `failed` (Retry)
@@ -65,7 +65,7 @@ export function useScopeNav(scope: SpaceNavScope): ScopeNavState {
     { projectId: scope.id, limit: 50 },
     project
   );
-  const chats = trpc.channels.listChannels.useQuery(
+  const chats = trpc.chat.listChannels.useQuery(
     isSpace
       ? { workspaceId: scope.id, channelType: "group", limit: 50 }
       : { projectId: scope.id, channelType: "group", limit: 50 },
@@ -91,10 +91,9 @@ export function useScopeNav(scope: SpaceNavScope): ScopeNavState {
   }
 
   if (isSpace) {
-    const workspace = ws.data as {
-      name: string;
-      settings: Record<string, unknown>;
-    };
+    // `settings` is the stored jsonb, read field by field in `scope-shape`.
+    const data = ws.data!; // head === ws, answered above
+    const workspace = { name: data.name, settings: data.settings };
     const shape = workspaceShape(scope, {
       workspace: { data: workspace, failed: false },
       held: read(held),

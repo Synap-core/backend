@@ -19,7 +19,8 @@ export interface Read<T> {
   failed: boolean;
 }
 
-type Settings = Record<string, unknown> | null | undefined;
+/** The stored `settings` jsonb: read field by field, never trusted whole. */
+type Settings = unknown;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -94,7 +95,7 @@ export interface WorkspaceReads {
   }>;
   /** `views.list({ workspaceId })` */
   views: Read<{ items: { id: string; name: string }[] }>;
-  /** `channels.listChannels({ workspaceId, channelType: "group" })` */
+  /** `chat.listChannels({ workspaceId, channelType: "group" })` */
   chats: Read<{ channels: { id: string; title?: string | null }[] }>;
 }
 
@@ -135,7 +136,7 @@ export interface ProjectReads {
   }>;
   /** `tracks.list({ projectId })` */
   goals: Read<{ items: { id: string; name: string }[] }>;
-  /** `channels.listChannels({ projectId, channelType: "group" })` */
+  /** `chat.listChannels({ projectId, channelType: "group" })` */
   chats: Read<{ channels: { id: string; title?: string | null }[] }>;
 }
 
