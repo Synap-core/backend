@@ -7,13 +7,18 @@
  *
  * Numbers and codes only, never user data: the phase, the pod's machine
  * reason, who applied it, the phase timings of `install-timing.ts`, the set
- * the pod holds.
+ * the pod holds, the pod's build sha. The one text is a failed install's
+ * `message`: the sentence the POD wrote for it (a TRPCError's message),
+ * never a library's or the database's text, which could quote data. A
+ * failed install files ONE ticket with Synap on the control plane (founder,
+ * 3 Dec 2026: control-plane-api `lib/renderer-install-tickets.ts`).
  *
  * FAIL-SAFE. This never throws and is never awaited by the install: a CP
  * that is down, slow, refuses (a control plane without the route answers
  * 404) or a pod with no pod-signed credential only costs a debug log line.
  * The install's own outcome never depends on it.
  */
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { podCpAuthHeaders } from "@synap/database";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
@@ -28,6 +33,12 @@ const REPORT_TIMEOUT_MS = 5_000;
 /** What the CP accepts as a reason code; anything else is sent as `failed`. */
 const REASON_CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
+/** What the CP accepts as the pod's build (`/health` buildSha); else not sent. */
+const BUILD_SHA = /^[0-9a-f]{7,64}$/;
+
+/** The longest failure sentence sent (the CP refuses more than 500). */
+const MESSAGE_MAX = 300;
+
 export interface RendererBundleOutcomeReport {
   slug: string;
   /** The version the pod received (the install's target). */
@@ -35,6 +46,8 @@ export interface RendererBundleOutcomeReport {
   phase: "installed" | "install_failed";
   /** The machine reason of a failed install (`rendererBundleReasonCode`). */
   reasonCode?: string;
+  /** A failed install's own sentence (`rendererBundleFailureMessage`). */
+  message?: string;
   appliedBy: "person" | "automatic";
   /** The version installed before this attempt. */
   fromVersion?: string | null;
@@ -61,15 +74,38 @@ export function rendererBundleReasonCode(err: unknown): string {
   return "failed";
 }
 
+/**
+ * The sentence the pod wrote for a failed install: a TRPCError's message,
+ * trimmed to MESSAGE_MAX. Any other error (the database's, a library's) is
+ * not the pod's text and may quote data: nothing is sent.
+ */
+export function rendererBundleFailureMessage(err: unknown): string | undefined {
+  if (!(err instanceof TRPCError)) return undefined;
+  const text = err.message.replace(/\s+/g, " ").trim();
+  if (!text) return undefined;
+  return text.length > MESSAGE_MAX
+    ? `${text.slice(0, MESSAGE_MAX - 1)}…`
+    : text;
+}
+
+/** This pod's build (what `/health` reports as `buildSha`), when it is one. */
+function podBuildSha(): string | undefined {
+  const sha = process.env.SYNAP_GIT_SHA?.trim().toLowerCase();
+  return sha && BUILD_SHA.test(sha) ? sha : undefined;
+}
+
 /** The body the CP stores (routes/internal.ts `rendererBundleOutcomeSchema`). */
 export function rendererBundleOutcomeBody(
   report: RendererBundleOutcomeReport
 ): Record<string, unknown> {
   const s = report.summary;
+  const build = podBuildSha();
   return {
     phase: report.phase,
     appliedBy: report.appliedBy,
     ...(report.reasonCode ? { reasonCode: report.reasonCode } : {}),
+    ...(report.message ? { message: report.message } : {}),
+    ...(build ? { podBuildSha: build } : {}),
     ...(report.fromVersion !== undefined
       ? { fromVersion: report.fromVersion }
       : {}),
