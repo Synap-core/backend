@@ -3440,7 +3440,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "The map of YOUR work in one read, read-only: every OPEN session, every session settled in the last `windowHours` (any age for a goal or wave), and the far end of every edge. `nodes`, flat `edges` (`blocked_by` waiter→blocker, `serves` →goal, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`; `fromKind`/`toKind` when an end is not a session), `pullRequests`, `holds`, `goals` (with method), `decisions` (options, answer), `entities` (subjects), `sections` (a FAILED read is `unavailable`, never empty), `window` (`truncated` past 500). Use it, not one `synap_get_session` per session. Pod-wide unless narrowed by workspace, project, goal, wave, playbook or thing.",
+      "description": "The map of YOUR work in one read, read-only: every OPEN session, every session settled in the last `windowHours` (any age for a goal or wave), and the far end of every edge. `nodes`, flat `edges` (`blocked_by` waiter→blocker, `serves` →goal, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`; `fromKind`/`toKind` when an end is not a session), `pullRequests`, `holds`, `goals` (with method), `decisions` (options, answer), `entities` (subjects), `sections` (a FAILED read is `unavailable`, never empty), `window` (`truncated` past 500). Use it, not one `synap_get_session` per session. Pod-wide unless narrowed by workspace, project, goal, wave, playbook, thing or `query`. RESUME (where does the work I asked for stand, and what is its design): `query` + `detail:'resume'`.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3473,6 +3473,11 @@
             "description": "Optional: only sessions on this thing (subject, or worker target).",
             "type": "string"
           },
+          "query": {
+            "description": "Optional: only sessions found by these words, any age: topics split by commas, a topic matching when all its words (3+ letters) are in the title or goal. Words, not meaning. `topics[]` says what each found (matched 0 = none by these words, not 'not started').",
+            "type": "string",
+            "maxLength": 500
+          },
           "kind": {
             "description": "Population of the window. Omitted (default) = every kind EXCEPT the sessions an automation opened (kept with subjectEntityId); 'all' = no filter, automation sessions included. Far ends are any kind.",
             "type": "string",
@@ -3484,9 +3489,9 @@
             "enum": ["default", "triage", "all"]
           },
           "detail": {
-            "description": "'lean' (default) = per node id, title, status, kind, parentSessionId, trackId, trackStage, playbookId, currentStage(Name), playbookMatch, projectId, workspaceId, updatedAt, inWindow, next move. 'full' = the whole row: large.",
+            "description": "'lean' (default) = per node id, title, status, kind, parentSessionId, trackId, trackStage, playbookId, currentStage(Name), playbookMatch, projectId, workspaceId, updatedAt, inWindow, next move. 'resume' = lean + goal (the ask), live (working|idle), owedToYou, units (PRs, branches; their merge and check state is in the top-level list, by url), designs (ui-design, html). 'full' = the whole row: large.",
             "type": "string",
-            "enum": ["lean", "full"],
+            "enum": ["lean", "resume", "full"],
             "default": "lean"
           }
         }

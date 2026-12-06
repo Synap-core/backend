@@ -28,6 +28,7 @@ import {
   WORK_GRAPH_DEFAULT_WINDOW_HOURS,
   WORK_GRAPH_MAX_WINDOW_HOURS,
 } from "../../../services/focus-sessions/work-graph-window.js";
+import { SESSION_QUERY_MAX_CHARS } from "../../../services/focus-sessions/session-topics.js";
 import {
   CLOSE_QUESTION_DISPOSITIONS,
   ROOM_POST_KINDS,
@@ -4038,15 +4039,24 @@ export function toolDefinitions() {
       name: "synap_get_work_graph",
       group: "sessions",
       // The subjects of `GET /focus-sessions/graph`, read whole: the MCP door
-      // does not narrow (no pod app reads over MCP), the REST door does.
-      access: fence.READS(...fence.WORK_GRAPH_SUBJECTS),
+      // does not narrow (no pod app reads over MCP), the REST door does. Plus
+      // what `detail: 'resume'` reads of each node's outputs to name its
+      // designs (`session-designs.ts`: the session outputs' ledgers).
+      access: fence.READS(
+        ...fence.WORK_GRAPH_SUBJECTS,
+        "artifact",
+        "document",
+        "view",
+        "playbook",
+        "project"
+      ),
       annotations: {
         title: "Get the work graph",
         readOnlyHint: true,
         openWorldHint: false,
       },
       description:
-        "The map of YOUR work in one read, read-only: every OPEN session, every session settled in the last `windowHours` (any age for a goal or wave), and the far end of every edge. `nodes`, flat `edges` (`blocked_by` waiter→blocker, `serves` →goal, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`; `fromKind`/`toKind` when an end is not a session), `pullRequests`, `holds`, `goals` (with method), `decisions` (options, answer), `entities` (subjects), `sections` (a FAILED read is `unavailable`, never empty), `window` (`truncated` past 500). Use it, not one `synap_get_session` per session. Pod-wide unless narrowed by workspace, project, goal, wave, playbook or thing.",
+        "The map of YOUR work in one read, read-only: every OPEN session, every session settled in the last `windowHours` (any age for a goal or wave), and the far end of every edge. `nodes`, flat `edges` (`blocked_by` waiter→blocker, `serves` →goal, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`; `fromKind`/`toKind` when an end is not a session), `pullRequests`, `holds`, `goals` (with method), `decisions` (options, answer), `entities` (subjects), `sections` (a FAILED read is `unavailable`, never empty), `window` (`truncated` past 500). Use it, not one `synap_get_session` per session. Pod-wide unless narrowed by workspace, project, goal, wave, playbook, thing or `query`. RESUME (where does the work I asked for stand, and what is its design): `query` + `detail:'resume'`.",
       input: z.object({
         windowHours: z
           .number()
@@ -4087,6 +4097,13 @@ export function toolDefinitions() {
           .describe(
             "Optional: only sessions on this thing (subject, or worker target)."
           ),
+        query: z
+          .string()
+          .max(SESSION_QUERY_MAX_CHARS)
+          .optional()
+          .describe(
+            "Optional: only sessions found by these words, any age: topics split by commas, a topic matching when all its words (3+ letters) are in the title or goal. Words, not meaning. `topics[]` says what each found (matched 0 = none by these words, not 'not started')."
+          ),
         kind: z
           .enum([...SESSION_KINDS, "all"])
           .optional()
@@ -4100,11 +4117,11 @@ export function toolDefinitions() {
             "'all' (default). 'default' hides agent drafts no person accepted; 'triage' = only those."
           ),
         detail: z
-          .enum(["lean", "full"])
+          .enum(["lean", "resume", "full"])
           .meta({ default: "lean" })
           .optional()
           .describe(
-            "'lean' (default) = per node id, title, status, kind, parentSessionId, trackId, trackStage, playbookId, currentStage(Name), playbookMatch, projectId, workspaceId, updatedAt, inWindow, next move. 'full' = the whole row: large."
+            "'lean' (default) = per node id, title, status, kind, parentSessionId, trackId, trackStage, playbookId, currentStage(Name), playbookMatch, projectId, workspaceId, updatedAt, inWindow, next move. 'resume' = lean + goal (the ask), live (working|idle), owedToYou, units (PRs, branches; their merge and check state is in the top-level list, by url), designs (ui-design, html). 'full' = the whole row: large."
           ),
       }),
     }),

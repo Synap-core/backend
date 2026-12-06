@@ -99,6 +99,7 @@ import {
   type SessionFilingDecision,
 } from "../../../services/focus-sessions/session-filing-gate.js";
 import { sessionListConditions } from "../../../services/focus-sessions/session-list-conditions.js";
+import { SESSION_QUERY_MAX_CHARS } from "../../../services/focus-sessions/session-topics.js";
 import {
   buildWorkGraph,
   toWorkGraphHubNode,
@@ -1062,7 +1063,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "that follow a playbook: run from it, or filed in a goal whose method " +
       "it is (each window node's `playbookMatch` says which: `session` or " +
       "`goal`). `subjectEntityId` narrows it to the sessions on one thing " +
-      "(its subject, or a worker targeting it). Each goal carries its method " +
+      "(its subject, or a worker targeting it). `query` narrows it to the " +
+      "sessions found by words: topics separated by commas, every word of a " +
+      "topic in the session's title or goal, settled work of any age " +
+      "included; a query with no word to match is a 400. " +
+      "Each goal carries its method " +
       "(`playbookId`, `currentStage`, `stages`). For an unbound key, pod-wide when neither " +
       "`workspaceId` nor `projectId` is given. A workspace-bound key reads " +
       "its own workspace, far ends included, and another `workspaceId` is a " +
@@ -1100,6 +1105,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         rootSessionId: uuidQueryParam.optional(),
         playbookId: uuidQueryParam.optional(),
         subjectEntityId: uuidQueryParam.optional(),
+        // The resume read: topics split on commas, every word of a topic in
+        // the title or goal (`session-topics.ts`).
+        query: z.string().max(SESSION_QUERY_MAX_CHARS).optional(),
         // `lean` (default): each node as a pod app reads it; `full`: the row.
         detail: z.enum(WORK_GRAPH_HUB_DETAILS).optional(),
       }),
@@ -1788,7 +1796,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
   });
 
   /**
-   * GET /focus-sessions/graph?workspaceId=&projectId=&windowHours=&kind=&lens=&trackId=&rootSessionId=&playbookId=&subjectEntityId=&detail=
+   * GET /focus-sessions/graph?workspaceId=&projectId=&windowHours=&kind=&lens=&trackId=&rootSessionId=&playbookId=&subjectEntityId=&query=&detail=
    *
    * The work graph (`buildWorkGraph`); `trackId` narrows it to one goal,
    * `rootSessionId` to one wave (one or the other). STATIC, so it is registered before
@@ -1897,6 +1905,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         return c.json({ error: `${name} is not a valid id: ${value}` }, 400);
       }
     }
+    // Absent (or empty) = no narrow; one with no word to match is refused by
+    // the service (BAD_REQUEST → 400), never read as "nothing matches".
+    const query = c.req.query("query") || undefined;
+    if (query && query.length > SESSION_QUERY_MAX_CHARS) {
+      return c.json(
+        { error: `query is longer than ${SESSION_QUERY_MAX_CHARS} characters` },
+        400
+      );
+    }
 
     try {
       const graph = await buildWorkGraph({
@@ -1919,6 +1936,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             : undefined,
         playbookId,
         subjectEntityId,
+        query,
       });
       // Lean by default: what a pod app reads of each node
       // (`toWorkGraphHubNode`); `detail=full` sends the whole row.
