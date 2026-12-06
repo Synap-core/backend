@@ -74,6 +74,7 @@ import type { UpdateFocusSessionParams } from "../../../services/focus-sessions/
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
 import {
   ok,
+  untrusted,
   requireScope,
   resolveAmbientSession,
   OPEN_SESSION_STATUSES,
@@ -88,6 +89,7 @@ import {
 } from "./shared.js";
 import { moveHoldToolArgs } from "../../../services/lifecycle/hold-input.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { parseSessionQuery } from "../../../services/focus-sessions/session-topics.js";
 import {
   hasBlockerEdits,
   parseBlockerEdits,
@@ -1324,6 +1326,13 @@ export const sessionHandlers = {
       }
     }
     const detailArg = args.detail ?? "lean";
+    // The resume read's words (`session-topics.ts`). A query with no word to
+    // match is refused, never read as "nothing matches".
+    const queryArg = args.query ? args.query : undefined;
+    const parsedQuery = queryArg ? parseSessionQuery(queryArg) : null;
+    if (parsedQuery && !parsedQuery.ok) {
+      return ok({ error: parsedQuery.error });
+    }
     // The URL lens auto-injects workspaceId/projectId — honoured as lenses,
     // never as an authorization boundary (the floor is the owner). The
     // workspace lens is the CONFINED one (`adapter.ts`): a workspace-bound key
@@ -1354,12 +1363,50 @@ export const sessionHandlers = {
           : undefined,
       playbookId: playbookIdArg || undefined,
       subjectEntityId: subjectEntityIdArg || undefined,
+      query: queryArg,
       // Narrowed BEFORE it is built: the reply holds a few dozen nodes, so
       // enriching the window's hundreds (553 for 3.3 s, finding 912b545f) was
       // spent on nodes the reply budget then dropped.
       ceiling: MCP_WORK_GRAPH_CEILING,
     });
+    // RESUME (`work-graph-resume.ts`): the lean node plus the ask, liveness,
+    // what it owes the person, its PRs and branches, and its designs, read
+    // ONCE for the whole window before the reply is fitted.
+    const resumeModule =
+      detailArg === "resume" || parsedQuery
+        ? await import("../../../services/focus-sessions/work-graph-resume.js")
+        : null;
+    const resume = detailArg === "resume" ? resumeModule : null;
+    const designs = resume
+      ? await resume.readResumeDesigns(db, built.nodes)
+      : null;
+    const { openLink } = await import("../../../utils/deep-links.js");
+    const designFence =
+      "a design title (anyone who made it may have written it)";
+    const resumeOf = (n: (typeof built.nodes)[number]) => {
+      if (!resume) return {};
+      const fields = resume.resumeNodeFields(n);
+      return {
+        ...fields,
+        designs:
+          designs?.status === "ok"
+            ? (designs.byId.get(n.id) ?? []).map((d) => ({
+                kind: d.kind,
+                id: d.id,
+                title: untrusted(d.title, designFence),
+                openUrl: openLink(d.id),
+              }))
+            : null,
+      };
+    };
+    // Which topic found which session: from the whole window built, so a
+    // node the reply budget leaves out is still counted (`window.omitted`).
+    const topics =
+      parsedQuery?.ok && resumeModule
+        ? resumeModule.resumeTopics(parsedQuery.topics, built.nodes)
+        : undefined;
     const replyOf = (graph: typeof built) => ({
+      ...(topics ? { topics } : {}),
       // `lean` (default): enough to draw and to choose — a full node carries
       // goal, criteria, stages and metadata (the list measured 62 KB for 50).
       nodes:
@@ -1390,6 +1437,7 @@ export const sessionHandlers = {
                 actor: n.nextMove.actor,
                 label: n.nextMove.label,
               },
+              ...resumeOf(n),
             })),
       edges: graph.edges,
       pullRequests: graph.pullRequests,
@@ -1397,7 +1445,15 @@ export const sessionHandlers = {
       goals: graph.goals,
       decisions: graph.decisions,
       entities: graph.entities,
-      sections: graph.sections,
+      sections: designs
+        ? {
+            ...graph.sections,
+            designs:
+              designs.status === "ok"
+                ? { status: "ok" as const }
+                : { status: "unavailable" as const, reason: designs.reason },
+          }
+        : graph.sections,
       window: graph.window,
     });
     // Sized to the reply budget by whole NODES (with their edges, PRs and

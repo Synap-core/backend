@@ -46603,6 +46603,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lens?: "all" | "default" | "triage" | undefined;
 				playbookId?: string | undefined;
 				projectId?: string | string[] | null | undefined;
+				query?: string | undefined;
 				rootSessionId?: string | undefined;
 				subjectEntityId?: string | undefined;
 				trackId?: string | undefined;
