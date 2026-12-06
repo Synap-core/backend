@@ -363,7 +363,7 @@ describe("reactions.automation_success", () => {
 
   it("only in-flight runs: unmeasured, null", async () => {
     const ai = await automation("Just launched");
-    await child(await run(ai, "completed", 0), "running");
+    await child(await run(ai, "completed", 0.1), "running");
     const v = await automationSuccessMetric.read({ now });
     expect(v.value).toBeNull();
     expect(v.breakdown).toMatchObject({ inFlight: 1 });
