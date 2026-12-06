@@ -337,12 +337,13 @@ async function writeSlots(
 function uniqueLabel(
   base: string,
   disk: string,
-  outputs: ExpectedOutput[]
+  outputs: ExpectedOutput[],
+  again: PodCareCopyKey = "podCare.disk.labelAgain"
 ): string {
   const taken = new Set(outputs.map((o) => o?.label));
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) {
-    const l = podCareText("podCare.disk.labelAgain", { disk, n });
+    const l = podCareText(again, { disk, n });
     if (!taken.has(l)) return l;
   }
 }
@@ -630,7 +631,8 @@ export async function runPodCare(
       }
       // 2. Cards. Unbelievable readings move no card.
       if (facts) {
-        const labels = (): ExpectedOutput[] => [
+        // The stored slots plus those this pass filed (a retry above).
+        const slotsSoFar = (): ExpectedOutput[] => [
           ...s.outputs,
           ...out.flatMap((o) => (o.op === "file" ? [o.slot] : [])),
         ];
@@ -638,7 +640,7 @@ export async function runPodCare(
           const c = state.conditions[cond.metric];
           const open =
             c?.cardLabel != null &&
-            s.outputs.some((o) => o?.label === c.cardLabel && isOpenCard(o));
+            slotsSoFar().some((o) => o?.label === c.cardLabel && isOpenCard(o));
           if (cond.level === "ok") {
             if (!c) continue;
             if (open) {
@@ -688,11 +690,16 @@ export async function runPodCare(
           const label = uniqueLabel(
             podCareText("podCare.disk.label", { disk: cond.label }),
             cond.label,
-            labels()
+            slotsSoFar()
           );
           out.push({
             op: "file",
-            slot: cardSlot({ label, why, ask: diskAsk(offered), now }),
+            slot: cardSlot({
+              label,
+              why: diskWhy(cond),
+              ask: diskAsk(offered),
+              now,
+            }),
           });
           report.filed.push(label);
           state.conditions[cond.metric] = {
@@ -869,7 +876,8 @@ export async function applyPodCareAnswer(
     const outputLabel = uniqueLabel(
       podCareText("podCare.run.label", { disk }),
       disk,
-      s.outputs
+      s.outputs,
+      "podCare.run.labelAgain"
     );
     c.failure = null;
     c.run = {

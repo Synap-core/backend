@@ -272,9 +272,10 @@ async function answer(
   label: string,
   value: Record<string, unknown>,
   by: string,
-  extra: Record<string, unknown> = {}
+  extra: Record<string, unknown> = {},
+  sessionOwner = OWNER
 ) {
-  const [s] = await sessionsOf(OWNER);
+  const [s] = await sessionsOf(sessionOwner);
   const outs = s!.expected_outputs.map((o) =>
     o.label === label
       ? {
@@ -415,6 +416,25 @@ describe("only the owner's own tap runs anything", () => {
       expect(await runOutputs()).toEqual([]);
     });
   }
+});
+
+describe("an agent's tap runs nothing, even where it is resolved as owner", () => {
+  it("the person floor holds on its own (an agent never holds a seat)", async () => {
+    const { host, deps } = fakeHost(AGENT);
+    await runPodCare(readAt("warning"), deps);
+    const [card] = await openCards(AGENT);
+    const sessionId = await answer(
+      card!.label,
+      pickRecommended(card!),
+      AGENT,
+      {},
+      AGENT
+    );
+    expect(
+      await applyPodCareAnswer({ sessionId, expectedLabel: card!.label }, deps)
+    ).toEqual({ ran: false, reason: "agent" });
+    expect(host.requests).toEqual([]);
+  });
 });
 
 describe("the owner's pick runs, one host action at a time", () => {

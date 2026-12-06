@@ -42,6 +42,7 @@ export const POD_CARE_COPY_EN = {
   "podCare.action.restart-service": "restarting a service",
 
   "podCare.run.label": "Freeing room on the disk “{disk}”",
+  "podCare.run.labelAgain": "Freeing room on the disk “{disk}” ({n})",
   "podCare.run.step": "Step {step} of {total}: {action}.",
   "podCare.run.waiting":
     "Step {step} of {total} waits for the host to finish another action.",
