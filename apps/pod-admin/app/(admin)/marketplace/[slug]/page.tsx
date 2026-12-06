@@ -74,6 +74,7 @@ import {
 } from "../_lib/sources-model";
 import { TrustChip } from "../_lib/sources-tab";
 import { InstalledState, UpdatePromise } from "../updates/_lib/installed-state";
+import { InstallOnComputer } from "../../../_lib/tool-install/tool-installer";
 import type {
   CatalogDetail,
   CatalogEntry,
@@ -255,7 +256,7 @@ function Detail({ target }: { target: Target }) {
       <Contents pkg={pkg} />
 
       {/* ── 3 + 4. What it will do here, then confirm ─────────────────── */}
-      <InstallPanel target={target} pkg={pkg} />
+      <InstallSections target={target} pkg={pkg} />
       {!pkg.installed && <UpdatePromise />}
 
       <AdvancedPanel
@@ -334,6 +335,34 @@ function Contents({ pkg }: { pkg: CatalogDetail }) {
           </p>
         )}
     </SectionCard>
+  );
+}
+
+/**
+ * Where it installs. A capability from Synap's catalog that goes on a
+ * computer (`runsOn`, the pod's one placement projection on
+ * `marketplace.get`) gets the one install flow onto a computer
+ * (`InstallOnComputer`, decision 8023c577), which reads what it needs only
+ * then; one that runs ONLY on a computer has no pod install beside it (the
+ * computer flow adds it to the pod itself). Everything else keeps the pod
+ * install.
+ */
+function InstallSections({
+  target,
+  pkg,
+}: {
+  target: Target;
+  pkg: CatalogDetail;
+}) {
+  const runsOn = pkg.runsOn ?? [];
+  const onComputer = pkg.official && runsOn.includes("computer");
+  return (
+    <>
+      {onComputer && <InstallOnComputer capabilityKey={target.slug} />}
+      {!(onComputer && !runsOn.includes("pod")) && (
+        <InstallPanel target={target} pkg={pkg} />
+      )}
+    </>
   );
 }
 

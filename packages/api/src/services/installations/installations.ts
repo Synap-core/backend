@@ -68,6 +68,7 @@ import {
   isoDurationSeconds,
   releaseOrphanedInstallation,
   TOOL_REVERIFY_DEFAULT_SECONDS,
+  toolStateFresh,
   type InstallationHealthVerdict,
 } from "../host-jobs/host-jobs.js";
 import {
@@ -258,6 +259,18 @@ export interface InstallationView {
   postInstall: PostInstall | null;
   /** The approved snapshot's `postInstall` block does not pass the contract: why. */
   postInstallProblem: string | null;
+  /**
+   * What the tool last said about ITSELF (`health.tool`): running, paused by
+   * the person, or stopped with its reason. Null when it said nothing, or
+   * when what it said is older than its check window (`toolStateFresh`, the
+   * same rule the health reads), so a stale "stopped" is never shown.
+   */
+  toolState: {
+    state: "running" | "paused" | "stopped";
+    reason: string | null;
+    since: string | null;
+    reportedAt: string;
+  } | null;
   updatedAt: string;
 }
 
@@ -298,7 +311,24 @@ export function toInstallationView(
     settings: row.settings ?? {},
     postInstall,
     postInstallProblem,
+    toolState: toolStateOf(row, now),
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** The tool's own word on itself while it is fresh (`toolStateFresh`); else null. */
+function toolStateOf(
+  row: Pick<InstallationRow, "health" | "manifest">,
+  now: Date
+): InstallationView["toolState"] {
+  const tool = row.health?.tool;
+  if (!tool || !toolStateFresh(tool.reportedAt, row.manifest ?? {}, now))
+    return null;
+  return {
+    state: tool.state,
+    reason: tool.reason ?? null,
+    since: tool.since ?? null,
+    reportedAt: tool.reportedAt,
   };
 }
 

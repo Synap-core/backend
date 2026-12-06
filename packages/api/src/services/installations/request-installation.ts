@@ -301,7 +301,10 @@ export async function findPersonsComputer(
 export interface ComputerChoice {
   id: string;
   name: string;
+  /** Its system as a person reads it ("macOS"). */
   system: string | null;
+  /** Its system as `process.platform` ("darwin"): what install steps are keyed by. */
+  os: string | null;
   arch: string | null;
   installsFromPod: boolean;
   /** Can this capability go on it? Absent when no capability is in question. */
@@ -353,6 +356,7 @@ export function computerChoices(
       id: c.id,
       name: c.name,
       system: platformLabel(c.os),
+      os: c.os,
       arch: c.arch,
       installsFromPod: c.installsFromPod,
     };
