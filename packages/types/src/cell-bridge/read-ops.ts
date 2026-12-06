@@ -121,6 +121,14 @@ export const CELL_BRIDGE_READ_OPS = {
   // findings instead of judging the space a second way. Lean
   // (`spaceHealthAnswer`); a failed read is an error, never "no issues".
   "space.health": [],
+  // What the pod FORECASTS (frame contract 14): each measured trend the pod
+  // fits (today its disks: used space, growth a day, days until full), with
+  // the history the fit read. The ONE forecast the pod-health tick alerts on
+  // (`diskForecast`, `services/pod-health`) and the owner's disk card quotes:
+  // a cell draws it, never fits a second one. Pod-wide (no space); a pod
+  // admin's read only. Lean (`podForecastsAnswer`); a failed read is an
+  // error, never "nothing to forecast".
+  "pod.forecasts": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -970,4 +978,115 @@ export function pickBridgeParams(
     }
   }
   return out;
+}
+
+// ── What the pod forecasts (frame contract 14) ──────────────────────────────
+
+/** Where a forecast stands, as the pod-health tick marks it. */
+export type PodForecastLevel = "ok" | "warning" | "critical" | "unavailable";
+
+/**
+ * Why a forecast has no days-left figure: too little history to fit a trend
+ * (`history`), a trend that is flat or shrinking (`not-growing`), or a value
+ * the host did not send this time (`unread`). Null when it has one.
+ */
+export type PodForecastGap = "history" | "not-growing" | "unread";
+
+/** One point of the history the trend was fitted to. */
+export interface PodForecastPoint {
+  at: string;
+  value: number;
+}
+
+/** One measured trend: a value, its limit, its growth and when it reaches the limit. */
+export interface PodForecast {
+  /** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
+  subject: string;
+  /** What is measured: today only `disk`. */
+  kind: "disk";
+  /** The measured thing's own name (`data`, `docker`). */
+  label: string;
+  unit: "bytes";
+  level: PodForecastLevel;
+  /** When its alert began (null when it is not alerting). */
+  since: string | null;
+  value: number | null;
+  limit: number | null;
+  free: number | null;
+  /** The value as a share of the limit (0-100), the threshold's measure. */
+  percent: number | null;
+  /** Growth a day over the history (least squares); negative = shrinking. */
+  growthPerDay: number | null;
+  /** Whole days until the limit at that rate; null with a `gap`. */
+  daysLeft: number | null;
+  /** How many days the history spans. */
+  historyDays: number | null;
+  gap: PodForecastGap | null;
+  /** The history the trend was fitted to, oldest first. */
+  history: PodForecastPoint[];
+}
+
+/** The `pod.forecasts` answer. */
+export interface PodForecastsAnswer {
+  /** When the host last sent its readings (null: never). */
+  sampledAt: string | null;
+  /** fresh | stale | unreadable | absent: the host's readings, as health reads them. */
+  hostState: "fresh" | "stale" | "unreadable" | "absent";
+  /** The least history (days) a trend is fitted on. */
+  minHistoryDays: number;
+  forecasts: PodForecast[];
+}
+
+const FORECAST_LEVELS = new Set(["ok", "warning", "critical", "unavailable"]);
+const FORECAST_GAPS = new Set(["history", "not-growing", "unread"]);
+const HOST_STATES = new Set(["fresh", "stale", "unreadable", "absent"]);
+const numberOrNull = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+/** The most history points one forecast carries (14 days at 6 h = 57). */
+export const POD_FORECAST_MAX_POINTS = 120;
+
+/**
+ * The `pod.forecasts` answer: an ALLOWLIST over the pod-health forecasts
+ * read (`podHealth.forecasts`). An answer without its list was not a
+ * forecast read: it throws, so the frame gets an error, never "nothing to
+ * forecast".
+ */
+export function podForecastsAnswer(answer: unknown): PodForecastsAnswer {
+  const forecasts = listOf(answer, "forecasts", "The pod's forecasts");
+  const read = recordOf(answer);
+  return {
+    sampledAt: isoOrNull(read.sampledAt),
+    hostState: HOST_STATES.has(read.hostState as string)
+      ? (read.hostState as PodForecastsAnswer["hostState"])
+      : "unreadable",
+    minHistoryDays: numberOr0(read.minHistoryDays),
+    forecasts: forecasts.map(recordOf).map((f) => ({
+      subject: textOrNull(f.subject, 64) ?? "",
+      kind: "disk" as const,
+      label: textOrNull(f.label, 64) ?? "",
+      unit: "bytes" as const,
+      level: FORECAST_LEVELS.has(f.level as string)
+        ? (f.level as PodForecastLevel)
+        : "unavailable",
+      since: isoOrNull(f.since),
+      value: numberOrNull(f.value),
+      limit: numberOrNull(f.limit),
+      free: numberOrNull(f.free),
+      percent: numberOrNull(f.percent),
+      growthPerDay: numberOrNull(f.growthPerDay),
+      daysLeft: numberOrNull(f.daysLeft),
+      historyDays: numberOrNull(f.historyDays),
+      gap: FORECAST_GAPS.has(f.gap as string)
+        ? (f.gap as PodForecastGap)
+        : null,
+      history: (Array.isArray(f.history) ? f.history : [])
+        .map(recordOf)
+        .flatMap((p) => {
+          const at = isoOrNull(p.at);
+          const value = numberOrNull(p.value);
+          return at && value !== null ? [{ at, value }] : [];
+        })
+        .slice(-POD_FORECAST_MAX_POINTS),
+    })),
+  };
 }

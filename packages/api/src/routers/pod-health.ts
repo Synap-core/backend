@@ -7,6 +7,10 @@
  *   setThresholds  — change one or more metrics' warn / critical lines,
  *                    validated (1-100, warn below critical), merged into
  *                    `pod_settings.settings.resourceAlerts`.
+ *   forecasts      — what the pod forecasts (each disk's used space, growth
+ *                    a day, days until full and the history fitted): the
+ *                    SAME evaluation `get` reads (`podForecasts`); the frame
+ *                    read `pod.forecasts` answers through it.
  *   requestAction  — ask the host to trim the build cache, remove old release
  *                    images, or restart one service (never Postgres). Writes
  *                    a request file the host engine takes; never runs a host
@@ -34,6 +38,7 @@ import {
   THRESHOLD_METRICS,
   type ThresholdMetric,
 } from "../services/pod-health/index.js";
+import { podForecasts } from "../services/pod-health/forecast.js";
 
 const logger = createLogger({ module: "pod-health-router" });
 
@@ -62,6 +67,11 @@ export const podHealthRouter = router({
       actions,
       restartableServices: [...RESTARTABLE_SERVICES],
     };
+  }),
+
+  forecasts: podAdminProcedure.query(async () => {
+    const { evaluation } = await readPodHealth();
+    return podForecasts(evaluation);
   }),
 
   setThresholds: podAdminProcedure
