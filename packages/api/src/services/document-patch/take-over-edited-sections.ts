@@ -17,10 +17,10 @@
  * a guess here would hand an agent's section to a person, or the reverse.
  */
 
-import { serializeAttributes } from "@synap-core/markdown-core/embeds";
 import {
   parseSections,
   sectionOwner,
+  serializeSectionOpener,
   type ParsedSection,
 } from "../session-document/sections.js";
 
@@ -82,10 +82,10 @@ export function takeOverEditedSections(
   for (const section of [...taken].reverse()) {
     const opener = lines[section.startLine]!;
     const colons = /^ {0,3}(:{3,})/.exec(opener)?.[1] ?? "::::";
-    lines[section.startLine] = `${colons}synap-section${serializeAttributes({
+    lines[section.startLine] = serializeSectionOpener(colons, {
       ...section.attributes,
       owner: "human",
-    })}`;
+    });
   }
   return { content: lines.join("\n"), takenOver: taken.map((s) => s.id) };
 }
