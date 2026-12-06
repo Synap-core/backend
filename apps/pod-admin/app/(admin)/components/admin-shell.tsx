@@ -18,7 +18,7 @@
  * way and is provided to the nav, palette and Home through
  * `ConsoleRoleProvider`, inside `MemberPreviewProvider` (an admin's
  * "Preview member menu" shrinks it to member on the client only, under a
- * banner); the admin's "All tools" choice through `AllToolsProvider`.
+ * banner).
  *
  * The ⌘K listener is attached at this level so it works regardless of
  * which page the user is on. We listen at `window` rather than a deeper
@@ -38,7 +38,6 @@ import type { ConsoleRole } from "../../../lib/route-policy";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
 import { BesideHost } from "../../_lib/beside/beside-host";
 import { BesideSlot } from "../../_lib/beside/beside-panel";
-import { AllToolsProvider } from "./all-tools";
 import { SearchModal } from "./search-modal";
 import { NavDrawer, SideNav } from "./side-nav";
 import { MemberPreviewBanner, MemberPreviewProvider } from "./member-preview";
@@ -92,42 +91,40 @@ export function AdminShell({
 
   return (
     <MemberPreviewProvider realRole={role}>
-      <AllToolsProvider email={operatorEmail}>
-        <OperatorEmailContext.Provider value={operatorEmail}>
-          <div className="flex h-dvh min-h-0 flex-col">
-            <TopNav
-              operatorEmail={operatorEmail}
-              podHost={podHost}
-              onOpenSearch={openSearch}
-              onOpenNav={() => setNavOpen(true)}
-            />
-            <BesideHost email={operatorEmail} canSwitchOff>
-              <div className="flex min-h-0 flex-1">
-                <SideNav />
-                <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-                  <MemberPreviewBanner />
-                  <DeviceLinkRequests placement="banner" />
-                  {children}
-                </main>
-                {/* An object a page opens, beside it (`app/_lib/beside`). */}
-                <BesideSlot placement="shell" />
-              </div>
-            </BesideHost>
-            <NavDrawer
-              isOpen={navOpen}
-              onClose={closeNav}
-              onOpenSearch={openSearch}
-              podHost={podHost}
-              operatorEmail={operatorEmail}
-              operatorName={operatorName}
-            />
-            <SearchModal
-              isOpen={searchOpen}
-              onClose={() => setSearchOpen(false)}
-            />
-          </div>
-        </OperatorEmailContext.Provider>
-      </AllToolsProvider>
+      <OperatorEmailContext.Provider value={operatorEmail}>
+        <div className="flex h-dvh min-h-0 flex-col">
+          <TopNav
+            operatorEmail={operatorEmail}
+            podHost={podHost}
+            onOpenSearch={openSearch}
+            onOpenNav={() => setNavOpen(true)}
+          />
+          <BesideHost email={operatorEmail} canSwitchOff>
+            <div className="flex min-h-0 flex-1">
+              <SideNav />
+              <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+                <MemberPreviewBanner />
+                <DeviceLinkRequests placement="banner" />
+                {children}
+              </main>
+              {/* An object a page opens, beside it (`app/_lib/beside`). */}
+              <BesideSlot placement="shell" />
+            </div>
+          </BesideHost>
+          <NavDrawer
+            isOpen={navOpen}
+            onClose={closeNav}
+            onOpenSearch={openSearch}
+            podHost={podHost}
+            operatorEmail={operatorEmail}
+            operatorName={operatorName}
+          />
+          <SearchModal
+            isOpen={searchOpen}
+            onClose={() => setSearchOpen(false)}
+          />
+        </div>
+      </OperatorEmailContext.Provider>
     </MemberPreviewProvider>
   );
 }

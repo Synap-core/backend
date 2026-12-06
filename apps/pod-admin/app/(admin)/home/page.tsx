@@ -19,7 +19,7 @@
  *                      apart) and, on a desktop, one link to Work in the
  *                      desktop app (`_lib/requests-card.tsx`).
  *   4. Pod at a glance — sync, backups and contents as three compact rows;
- *                      the operator's, shown with "All tools" on.
+ *                      the operator's, shown to every admin.
  *
  * Members (D8) get 1–3 scoped to themselves: `diagnose` and `signals` are
  * user-floored, the sync peers and the glance band read admin-only
@@ -89,7 +89,6 @@ import { SectionCard } from "../components/section-card";
 import { DIAGNOSE_QUERY_OPTIONS } from "../../../lib/diagnose-query";
 import { useNeedsYouCount } from "../components/side-nav-badges";
 import { useConsoleRole } from "../components/side-nav-role";
-import { useAllTools } from "../components/all-tools";
 import { en, fr } from "./_lib/copy";
 import { MemberHomeCards } from "./_lib/member-cards";
 import { MorningBriefCard } from "./_lib/morning-brief";
@@ -113,7 +112,6 @@ const CATALOGS = { en, fr };
 
 export default function HomePage() {
   const isAdmin = useConsoleRole() === "admin";
-  const [allTools] = useAllTools();
   const t = useT(CATALOGS);
   return (
     <PageShell>
@@ -137,7 +135,7 @@ export default function HomePage() {
 
       {!isAdmin && <MemberHomeCards />}
 
-      {isAdmin && allTools && (
+      {isAdmin && (
         <div className="mt-4">
           <GlanceCard />
         </div>

@@ -89,7 +89,7 @@ const KEY_PREFIX = "pod-console.open-beside";
 
 /**
  * Where this browser remembers one person's choice: per person (the key
- * carries the signed-in email), like All tools (`all-tools.tsx`). No pod
+ * carries the signed-in email). No pod
  * preference door holds a console setting today.
  */
 export function besideKey(email: string | undefined): string {
