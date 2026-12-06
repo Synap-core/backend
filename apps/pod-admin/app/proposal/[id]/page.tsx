@@ -27,10 +27,17 @@ export const dynamic = "force-dynamic";
 
 interface ProposalPageProps {
   params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-export default async function ProposalPage({ params }: ProposalPageProps) {
+export default async function ProposalPage({
+  params,
+  searchParams,
+}: ProposalPageProps) {
   const { id } = await params;
+  // `?details=1` keeps the full request card: without it a request about one
+  // existing object opens on that object (`proposalObjectPath`).
+  const { details } = await searchParams;
   // Same header plumbing the (admin) layout uses. A decision surface reached
   // from an email has to say WHICH pod it speaks for and who the reader is
   // signed in as — without that, a legitimate approval request is
@@ -45,6 +52,7 @@ export default async function ProposalPage({ params }: ProposalPageProps) {
     <ConsoleRoleProvider role={role}>
       <ProposalReview
         proposalId={id}
+        details={details === "1"}
         podHost={h.get("host") ?? undefined}
         identity={h.get("x-pod-admin-email") ?? undefined}
         canGoHome={opensHome(answer)}

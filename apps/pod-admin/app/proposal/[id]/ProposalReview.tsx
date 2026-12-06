@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { CardBody, CardHeader, Spinner } from "@heroui/react";
 import { resolveProposalAction } from "@synap-core/types/proposals";
 import { openIn } from "../../../lib/open-in";
@@ -28,17 +29,21 @@ import {
 } from "./ProposalReviewCard";
 import { AfterDecision } from "./ProposalSessionContext";
 import { afterDecisionShown } from "./proposal-session-model";
+import { proposalObjectPath } from "./proposal-object-path";
 import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
 
 export function ProposalReview({
   proposalId,
+  details = false,
   podHost,
   identity,
   canGoHome,
 }: {
   proposalId: string;
+  /** `?details=1`: the full request card, never the object. */
+  details?: boolean;
   podHost?: string;
   identity?: string;
   /** The reader is a member or an admin: the mark leads Home. */
@@ -47,6 +52,18 @@ export function ProposalReview({
   const { query, sourceExits, sourceState, workspaceName } =
     useProposalReview(proposalId);
   const utils = trpc.useUtils();
+  const router = useRouter();
+  // A request about one existing object opens on that object, the change shown
+  // in place (`proposalObjectPath`); the card stays one `?details=1` away.
+  const objectPath = query.data
+    ? proposalObjectPath(
+        { ...query.data, status: reviewStatus(query.data) },
+        { details }
+      )
+    : null;
+  useEffect(() => {
+    if (objectPath) router.replace(objectPath);
+  }, [objectPath, router]);
   // Decided HERE — what `afterDecisionShown` reads.
   const [decided, setDecided] = useState(false);
   // When the request's own newest event IS its status ("Approval failed",
@@ -100,7 +117,7 @@ export function ProposalReview({
     </ReceiverShell>
   );
 
-  if (query.isLoading) {
+  if (query.isLoading || objectPath) {
     return shell(
       <CardBody className="items-center gap-3 px-7 py-16">
         <Spinner label={t("read.loading")} />

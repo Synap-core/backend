@@ -343,6 +343,7 @@ function changes(
     pick() {},
     close() {},
     decided() {},
+    decidedChangeId: null,
     ...over,
   };
 }
@@ -567,5 +568,35 @@ describe("after a decision", () => {
     render(changes([p], { open: true, decided: () => (decided += 1) }));
     presses.get(APPROVE)!();
     await vi.waitFor(() => expect(decided).toBe(1));
+  });
+});
+
+describe("a request the address named, decided: on the object, not the card", () => {
+  it("the decided line and 'What changed' folded, then the object as it is", () => {
+    state.proposals[ids.OLD] = {
+      ...ownerUpdate(ids.OLD, "Ada", 2),
+      status: "approved",
+      landed: [
+        {
+          id: ids.TASK,
+          kind: "entity",
+          name: "Ship the onboarding",
+          role: "updated",
+          profileSlug: "task",
+          next: null,
+        },
+      ],
+    };
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    expect(html).toContain("data-decided-line");
+    expect(html).toContain("data-what-changed");
+    // The object is not drawn inside itself, and is drawn once, after.
+    expect(html).not.toContain("data-live-object");
+    expect(html.indexOf("data-decided-line")).toBeLessThan(html.indexOf(BODY));
+    expect(text(html)).toContain(BODY);
+  });
+
+  it("nothing named: only the object", () => {
+    expect(render(changes([]))).not.toContain("data-decided-line");
   });
 });
