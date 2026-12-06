@@ -246,6 +246,7 @@ import {
   suggestDocumentPatch,
 } from "./apply-document-patch.js";
 import { undoDocumentEdit } from "./undo-document-edit.js";
+import { claimDocumentRevision, db } from "@synap/database";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -628,15 +629,36 @@ describe("applyApprovedDocumentPatch — merging a draft with what was written s
     );
     expect(await versionRows(id)).toHaveLength(1);
 
+    // A person's patch cuts its own checkpoint: the base is that row, matched.
     await personEdits(id, [{ op: "append", body: "Step six." }]);
+    const afterPatch = await agentProposal(id, [
+      { op: "replace_text", old: "Step two.", new: "Step 2." },
+    ]);
+    const patched = await versionRows(id);
+    expect(patched).toHaveLength(2);
+    expect(afterPatch.data.baseContentVersionId).toBe(patched[1]!.id);
+    expect(patched[1]!.content).toContain("Step six.");
+
+    // A same-author save cuts no row (an autosave, the room's write-back):
+    // the content drifted from every checkpoint, so filing cuts the base.
+    await db.transaction((tx) =>
+      claimDocumentRevision(
+        tx,
+        id,
+        undefined,
+        { authorKind: "user", authorId: USER },
+        { content: `${PLAIN}Step six.\n\nStep seven.\n` }
+      )
+    );
+    expect(await versionRows(id)).toHaveLength(2);
     const drifted = await agentProposal(id, [
       { op: "replace_text", old: "Step two.", new: "Step 2." },
     ]);
     const rows = await versionRows(id);
-    expect(rows).toHaveLength(2);
-    expect(drifted.data.baseContentVersionId).toBe(rows[1]!.id);
-    expect(rows[1]!.content).toContain("Step six.");
-    expect(rows[1]!.message).toBe("Checkpoint before a suggested change");
+    expect(rows).toHaveLength(3);
+    expect(drifted.data.baseContentVersionId).toBe(rows[2]!.id);
+    expect(rows[2]!.content).toContain("Step seven.");
+    expect(rows[2]!.message).toBe("Checkpoint before a suggested change");
   });
 
   it("two whole drafts made separately merge: the agent's replace_all and the person's edit both land", async () => {
