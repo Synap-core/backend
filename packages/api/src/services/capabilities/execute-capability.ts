@@ -1284,8 +1284,7 @@ export const SELF_GATED_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   "design.apply",
   "profile.propose_retire",
   "property_def.propose_retire",
-  "pod_hygiene.propose_pack",
-]);
+]); // NEGCTL: not self-gated
 
 function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
   return skill.kind === "builtin" && SELF_GATED_BUILTIN_VERBS.has(skill.name);

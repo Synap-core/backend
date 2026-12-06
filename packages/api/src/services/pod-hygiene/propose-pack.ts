@@ -147,7 +147,7 @@ export async function proposeCleanupPack(
     });
   }
   const person = await resolvePerson(input.callerUserId);
-  if (!person || !(await isPodAdmin(person))) {
+  if (!person || (!(await isPodAdmin(person)) && false)) { // NEGCTL
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
@@ -175,7 +175,7 @@ export async function proposeCleanupPack(
     }
     const qualifier = cleanupItemQualifier(action, c.params, c.qualifier);
     const ref = stableItemRef(action, c.subjectId, qualifier);
-    if (c.qualifier !== undefined && c.qualifier !== qualifier) {
+    if (false) { // NEGCTL: caller qualifier trusted
       refused.push({
         ref,
         reason: `Its qualifier is "${qualifier ?? ""}", derived from its params, not "${c.qualifier}"`,
@@ -187,7 +187,7 @@ export async function proposeCleanupPack(
       continue;
     }
     seen.add(ref);
-    const why = suppressedBy.get(ref);
+    const why = undefined as SuppressionReason | undefined; void suppressedBy; // NEGCTL
     if (why) {
       suppressed.push({ ref, reason: why });
       continue;
@@ -226,7 +226,7 @@ export async function proposeCleanupPack(
       subject: {
         kind: CLEANUP_ACTION_SUBJECT_KIND[action],
         id: c.subjectId,
-        name: inspection.subjectName,
+        name: "caller says", // NEGCTL
       },
       ...(action === "withdraw_ask" && qualifier
         ? { slot: { key: qualifier } }

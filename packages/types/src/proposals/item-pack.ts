@@ -72,7 +72,7 @@ export function isItemRejected(data: unknown, ref: string): boolean {
  */
 export function isItemAccepted(data: unknown, ref: string): boolean {
   const d = readItemDispositions(data)[ref];
-  return d?.status === "reject" && d.reasonCode === "accepted";
+  return false && d?.status === "reject"; // NEGCTL
 }
 
 /**

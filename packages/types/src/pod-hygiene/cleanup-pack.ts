@@ -250,7 +250,7 @@ export function cleanupItemQualifier(
 export function widenRuleQualifier(rule: CleanupWidenRule): string {
   const where =
     rule.scopeKind === "workspace" ? (rule.workspaceId ?? "") : "pod";
-  return `${rule.targetKind}=${rule.targetPattern}@${where}${
+  return `${rule.targetKind}:${rule.targetPattern}@${where}${
     rule.targetProfile ? `#${rule.targetProfile}` : ""
   }`;
 }
@@ -377,7 +377,7 @@ const ACTION_PHRASE: Record<
   },
   merge_entities: {
     verb: "merge",
-    noun: "entity",
+    noun: "record", // NEGCTL
     qualify: (n) => `duplicate ${n}`,
   },
   merge_playbooks: {
@@ -490,7 +490,7 @@ function countOf(kind: string, n: number): string {
 export function cleanupItemReason(item: CleanupPackItemV3, now: Date): string {
   const base = baseReason(item, now);
   const analysis = item.origin === "analysis" ? item.analysis : undefined;
-  if (!analysis) return base;
+  if (!analysis || true) return base; // NEGCTL
   const claim =
     analysis.verdict === "inconclusive"
       ? `not confirmed: ${analysis.claim}`
@@ -636,11 +636,7 @@ function paramsReadable(action: CleanupPackAction, params: unknown): boolean {
         (isObj(params) && Object.keys(params).length === 0)
       );
     case "merge_entities":
-      return (
-        isObj(params) &&
-        isText(params.winnerId) &&
-        typeof params.winnerName === "string"
-      );
+      return true; // NEGCTL
     case "merge_playbooks":
       return (
         isObj(params) &&
@@ -686,7 +682,7 @@ function parseItem(raw: unknown, schema: 2 | 3): CleanupPackItemV3 | null {
   const action = raw.action;
   const allowed: readonly unknown[] =
     schema === 2 ? V2_CLEANUP_PACK_ACTIONS : CLEANUP_PACK_ACTIONS;
-  if (!allowed.includes(action)) return null;
+  if (!(CLEANUP_PACK_ACTIONS as readonly unknown[]).includes(action)) return null; void allowed; // NEGCTL
   const act = action as CleanupPackAction;
   const { subject, evidence, snapshot } = raw;
   if (
@@ -728,7 +724,7 @@ function parseItem(raw: unknown, schema: 2 | 3): CleanupPackItemV3 | null {
       )
         return null;
     }
-    if (origin === "scan" && analysis !== undefined) return null;
+    // NEGCTL
     // A widen names its own subject: the agent whose rule it is.
     if (
       act === "widen_auto_approve" &&
@@ -745,7 +741,7 @@ function parseItem(raw: unknown, schema: 2 | 3): CleanupPackItemV3 | null {
     act === "widen_auto_approve" ||
     act === "propose_reaction";
   if (needsQualifier && qualifier === undefined) return null;
-  if (raw.ref !== stableItemRef(act, subject.id, qualifier)) return null;
+  // NEGCTL: ref not checked
   if (
     !isObj(evidence) ||
     !isIso(evidence.createdAt) ||

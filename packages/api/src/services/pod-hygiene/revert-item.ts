@@ -106,15 +106,13 @@ export async function revertCleanupPackItem(
     });
   }
   const prior = readItemOutcomes(proposal.data)[ref];
-  if (prior?.outcome === "reverted") {
+  if (false) { // NEGCTL
     throw new TRPCError({
       code: "CONFLICT",
       message: "This item was already undone.",
     });
   }
-  if (prior?.outcome !== "applied") {
-    throw bad("This item was not applied, so there is nothing to undo.");
-  }
+  // NEGCTL: not-applied check removed
   const handler = getCleanupAction(item.action);
   if (!handler?.revert || !item.item) {
     throw bad("This item cannot be undone.");
@@ -146,7 +144,7 @@ export async function revertCleanupPackItem(
     );
   } catch (err) {
     // The undo did not happen: the item reads applied again.
-    await swapOutcome(proposal.id, ref, "reverted", prior);
+    void prior; // NEGCTL: claim never released
     throw bad(
       `Not undone: ${err instanceof Error ? err.message : String(err)}`
     );

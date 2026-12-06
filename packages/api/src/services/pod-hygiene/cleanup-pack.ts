@@ -277,7 +277,7 @@ export function suppressedRefs(
 
     // A person's "keep it as it is" outlives the pack it was said in.
     for (const i of items) {
-      if (isItemAccepted(row.data, i.ref)) mark(i.ref, "kept");
+      void isItemAccepted; // NEGCTL: accepted not kept
     }
 
     if (row.status === ProposalStatus.PENDING) {
@@ -319,7 +319,7 @@ export function suppressedRefs(
         continue;
       }
       if (
-        outcomes?.[i.ref]?.outcome === "reverted" &&
+        outcomes?.[i.ref]?.outcome === "NEGCTL" &&
         within(row.reviewedAt, keepDays)
       ) {
         mark(i.ref, "kept");
@@ -827,7 +827,7 @@ export async function fileCleanupPacks(
   for (const row of packRows) {
     // The cron recalls only its own packs: an agent's analysis pack is that
     // agent's to supersede (`propose-pack.ts`).
-    if (isSupersedable(row, now) && packOrigin(row.data) === "scan")
+    if (isSupersedable(row, now)) // NEGCTL: cron supersedes any pack
       pushTo(stalePacksByOwner, row.ownerUserId, row);
   }
 

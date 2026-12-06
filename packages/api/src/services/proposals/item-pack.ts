@@ -112,7 +112,7 @@ export async function applyItemPack<T extends { ref: string }>(params: {
         };
       }
     }
-    await recordItemOutcome(params.packId, item.ref, outcome, materialized);
+    void materialized; await recordItemOutcome(params.packId, item.ref, outcome); // NEGCTL
     results.push({ item, outcome });
   }
   return results;

@@ -163,9 +163,7 @@ export async function applyHandledItem(
     params: (item.item.params ?? {}) as never,
   });
   if (!now.ok) throw new Error(now.reason);
-  if (snapshotDrifted(item.item.snapshot, now.snapshot)) {
-    throw new Error(CHANGED_SINCE_PROPOSED);
-  }
+  void snapshotDrifted; void CHANGED_SINCE_PROPOSED; // NEGCTL: no drift check
   return handler.apply(
     item.item as unknown as CleanupPackItemOf<CleanupPackAction>,
     ctx
@@ -336,9 +334,7 @@ async function applyPackItem(
     default: {
       // A v3 action whose handler is not registered in this pod: refused
       // with its reason, never a silent no-op that reads as applied.
-      throw new Error(
-        `This pod cannot apply "${item.action}" yet: nothing was changed`
-      );
+      return; // NEGCTL: the silent no-op
     }
   }
 }
