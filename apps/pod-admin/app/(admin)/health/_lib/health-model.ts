@@ -587,6 +587,38 @@ export type ActionCard =
  */
 export const BUILD_CACHE_KEEP_BYTES = 2 * 1024 ** 3;
 
+/** A host action that frees disk room, with what it frees. */
+export type DiskActionCard = Extract<ActionCard, { kind: "host" }>;
+
+/**
+ * The host actions that free disk room, whatever the alerts (the Storage page
+ * offers them at rest; `actionsFor` offers them on a disk alert). What each
+ * frees, when the host measured it; an action that would free nothing is not
+ * offered, an unmeasured one is (its size unknown).
+ */
+export function diskActions(
+  view: Pick<PodHealthView, "reclaimable">
+): DiskActionCard[] {
+  const cache = view.reclaimable?.buildCacheBytes ?? null;
+  const cacheFrees =
+    cache === null ? null : Math.max(0, cache - BUILD_CACHE_KEEP_BYTES);
+  const images = view.reclaimable?.imagesReclaimableBytes ?? null;
+  const cards: DiskActionCard[] = [];
+  if (cacheFrees !== 0)
+    cards.push({
+      kind: "host",
+      action: "prune-build-cache",
+      freesBytes: cacheFrees,
+    });
+  if (images !== 0)
+    cards.push({
+      kind: "host",
+      action: "prune-old-images",
+      freesBytes: images,
+    });
+  return cards;
+}
+
 /**
  * Which actions help, from the open alerts. Memory, swap and pressure: pause
  * what runs, or restart a service. Database connections: pause, or restart
@@ -604,26 +636,7 @@ export function actionsFor(
   const disk = [...metrics].some((m) => m.startsWith("disk:"));
   const cards: ActionCard[] = [];
   if (memory || connections) cards.push({ kind: "pause" });
-  if (disk) {
-    // What each frees, when the host measured it; an action that would free
-    // nothing is not offered, an unmeasured one is (its size unknown).
-    const cache = view.reclaimable?.buildCacheBytes ?? null;
-    const cacheFrees =
-      cache === null ? null : Math.max(0, cache - BUILD_CACHE_KEEP_BYTES);
-    const images = view.reclaimable?.imagesReclaimableBytes ?? null;
-    if (cacheFrees !== 0)
-      cards.push({
-        kind: "host",
-        action: "prune-build-cache",
-        freesBytes: cacheFrees,
-      });
-    if (images !== 0)
-      cards.push({
-        kind: "host",
-        action: "prune-old-images",
-        freesBytes: images,
-      });
-  }
+  if (disk) cards.push(...diskActions(view));
   if ((memory || connections) && view.restartableServices.length > 0) {
     cards.push({ kind: "restart", services: view.restartableServices });
   }
