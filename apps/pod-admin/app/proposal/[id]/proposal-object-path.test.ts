@@ -46,12 +46,18 @@ describe("a request about one existing object opens on it", () => {
 
 describe("what stays on the request page", () => {
   it("a create (no object yet) and a delete (the object is going)", () => {
-    expect(
-      proposalObjectPath({ ...base, proposalType: "create" }, open)
-    ).toBeNull();
-    expect(
-      proposalObjectPath({ ...base, proposalType: "delete" }, open)
-    ).toBeNull();
+    for (const changeType of ["create", "delete"]) {
+      expect(
+        proposalObjectPath(
+          {
+            ...base,
+            proposalType: changeType,
+            data: { data: { id: DOC }, changeType, targetType: "document" },
+          },
+          open
+        )
+      ).toBeNull();
+    }
   });
 
   it("a capture graph, many objects at once", () => {

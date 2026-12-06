@@ -482,6 +482,7 @@ const page = (identity = READER) =>
     <ConsoleRoleProvider role={viewer.role}>
       <ProposalReview
         proposalId={PROPOSAL_ID}
+        details
         podHost="pod.example.test"
         identity={identity}
       />

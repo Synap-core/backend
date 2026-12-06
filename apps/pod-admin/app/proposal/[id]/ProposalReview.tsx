@@ -34,6 +34,15 @@ import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
 
+/** Sends the reader to the object the request is about (its own component: the router is read only when it redirects). */
+function OpenOnObject({ path }: { path: string }) {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(path);
+  }, [path, router]);
+  return null;
+}
+
 export function ProposalReview({
   proposalId,
   details = false,
@@ -52,7 +61,6 @@ export function ProposalReview({
   const { query, sourceExits, sourceState, workspaceName } =
     useProposalReview(proposalId);
   const utils = trpc.useUtils();
-  const router = useRouter();
   // A request about one existing object opens on that object, the change shown
   // in place (`proposalObjectPath`); the card stays one `?details=1` away.
   const objectPath = query.data
@@ -61,9 +69,6 @@ export function ProposalReview({
         { details }
       )
     : null;
-  useEffect(() => {
-    if (objectPath) router.replace(objectPath);
-  }, [objectPath, router]);
   // Decided HERE — what `afterDecisionShown` reads.
   const [decided, setDecided] = useState(false);
   // When the request's own newest event IS its status ("Approval failed",
@@ -121,6 +126,7 @@ export function ProposalReview({
     return shell(
       <CardBody className="items-center gap-3 px-7 py-16">
         <Spinner label={t("read.loading")} />
+        {objectPath && <OpenOnObject path={objectPath} />}
       </CardBody>
     );
   }
