@@ -1615,7 +1615,9 @@ export interface AgentPolicyInput {
    * one, which is not true of a batch (a decision captured as accepted read
    * "Changes its kind", finding 6dada149). Words only: read with
    * `forcePropose` alone, it never forces or widens anything. A code that is
-   * not a reason is ignored.
+   * not a reason is ignored. A single door that forces for a reason of its
+   * own passes it here too: the session door's `WITHDRAWS_PERSONS_ASK` (an
+   * agent withdrawing a step that waits on the person).
    */
   forcedForMemberReason?: string;
   /**

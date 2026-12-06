@@ -5,8 +5,9 @@
  * chip per filter, then the tabs or view switch): the part switch when the
  * tab has parts (Looks: each kind · single objects; Building blocks: cells ·
  * renderers), then the gallery / list switch when the place draws a list.
- * Every place puts this in its `ListToolbar`'s `tabs` slot, so the switches
- * sit in the same spot on every tab and never in a second row.
+ * The frame's one toolbar row (`display-frame.tsx` `DisplayToolbar`) puts
+ * this in its `tabs` slot, so the switches sit in the same spot on every
+ * place and never in a second row.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";

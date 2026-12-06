@@ -461,7 +461,11 @@ export function RenderedObject({
       subject.kind === "view"
         ? { viewId: subject.viewId }
         : subject.kind === "document"
-          ? { documentId: subject.documentId }
+          ? // A document a request would create has no id yet: its frame
+            // is anchored to nothing and draws its proposed body.
+            subject.documentId
+            ? { documentId: subject.documentId }
+            : {}
           : { entityId: subject.entityId, profileSlug: subject.profileSlug };
     const fallbackNode = own(false);
     return (

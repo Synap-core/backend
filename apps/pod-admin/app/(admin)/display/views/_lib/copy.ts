@@ -6,7 +6,6 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  search: "Search views and boards",
   "filter.space": "Space",
   "filter.space.all": "All spaces",
   "filter.space.podWide": "Pod-wide only",
@@ -55,7 +54,6 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  search: "Rechercher des vues et tableaux",
   "filter.space": "Espace",
   "filter.space.all": "Tous les espaces",
   "filter.space.podWide": "Tout le pod seulement",

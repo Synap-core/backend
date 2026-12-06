@@ -31,7 +31,7 @@ import { trpc } from "../../../lib/trpc";
 import { kindIcon, kindLabel } from "../../_lib/object/kind-icon";
 import { MediaView } from "../../_lib/media/media-view";
 import { Gutter, TextDiff } from "../../_lib/object/content/document-changes";
-import { ProposedDocumentBody } from "./ProposedDocumentBody";
+import { isHtmlPage, ProposedDocumentBody } from "./ProposedDocumentBody";
 import { ProposedFrame } from "./ProposedFrame";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { CodeSide, Value } from "./ProposedValue";
@@ -211,6 +211,7 @@ export function ProposedObject({
   leftOut = false,
   onRetry,
   children,
+  drawDocument,
 }: {
   view: ObjectLayerView;
   /**
@@ -233,6 +234,12 @@ export function ProposedObject({
   onRetry?: () => void;
   /** What sits under it: its twins and its choice. */
   children?: ReactNode;
+  /**
+   * Draws a document this request would CREATE with the document's own
+   * renderer (`ProposedDocumentRendered`): its markdown body handed over,
+   * the page's own preview as the fallback. Absent: the preview.
+   */
+  drawDocument?: (markdown: string, own: ReactNode) => ReactNode;
 }) {
   const t = proposalPageT();
   const [all, setAll] = useState(false);
@@ -248,7 +255,17 @@ export function ProposedObject({
         <TextDiff change={view.bodyChange} />
       </div>
     ) : view.body !== undefined ? (
-      <ProposedDocumentBody content={view.body} defaultOpen={textLeads} />
+      drawDocument &&
+      view.kind === "document" &&
+      view.op === "create" &&
+      !isHtmlPage(view.body) ? (
+        drawDocument(
+          view.body,
+          <ProposedDocumentBody content={view.body} defaultOpen={textLeads} />
+        )
+      ) : (
+        <ProposedDocumentBody content={view.body} defaultOpen={textLeads} />
+      )
     ) : null;
   const rows = all ? [...view.rows, ...view.more] : view.rows;
   // Named by its kind when it is known; a refused read may not tell it.

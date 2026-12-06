@@ -7618,6 +7618,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"kind",
 		"limit"
 	];
+	readonly "space.health": readonly [
+	];
 	readonly "surfaces.of": readonly [
 		"kind",
 		"id"
@@ -60349,6 +60351,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				rejected: number;
 				rejectedIds: string[];
+				results: {
+					error?: string;
+					errorCode?: import("@trpc/server").TRPCError["code"];
+					outcome: "failed" | "rejected" | "skipped";
+					proposalId: string;
+					success: boolean;
+				}[];
 				success: boolean;
 			};
 		}>;
@@ -64338,6 +64347,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					draftId: string;
 					kind: "draft";
+				} | {
+					documentId: string;
+					kind: "board";
 				};
 				workspaceId?: string | null | undefined;
 			};

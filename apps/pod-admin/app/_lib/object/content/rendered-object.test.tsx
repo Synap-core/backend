@@ -11,7 +11,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CELL_MODULE_FRAME_SANDBOX } from "@synap-core/types/cell-bridge";
+import {
+  CELL_MODULE_FRAME_SANDBOX,
+  proposedDocumentCreate,
+} from "@synap-core/types/cell-bridge";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 
@@ -461,5 +464,63 @@ describe("a proposed state (frame contract v9): only a cell that declared it dra
   it("the same cell draws the object as it is when no proposed state is asked", () => {
     bound();
     expect(iframes(drawRecord())).toHaveLength(1);
+  });
+});
+
+describe("a document a request would create (frame contract 11): no id, its body handed over", () => {
+  const DOC_CELL = "cell:synap-renderers:document";
+  const created: RendererSubject = {
+    kind: "document",
+    documentId: "",
+    documentType: "markdown",
+  };
+  const drawCreate = () =>
+    html(
+      <RenderedObject
+        subject={created}
+        workspaceId="ws-1"
+        title="Launch plan"
+        fallback={FALLBACK}
+        proposed={proposedDocumentCreate({
+          title: "Launch plan",
+          markdown: "# Launch plan",
+        })}
+      />
+    );
+  beforeEach(() => {
+    reads.status = {
+      data: {
+        ...STATUS,
+        defaults: { document: "document" },
+        installed: [
+          {
+            key: DOC_CELL,
+            runtime: "frame",
+            contentKind: "document",
+            viewTypes: [],
+          },
+        ],
+      },
+    };
+  });
+
+  it("the document cell runs only when it declared the proposed input; else the page's own drawing", () => {
+    reads.cell = { data: { ...CELL, typeKey: DOC_CELL } };
+    let out = drawCreate();
+    expect(iframes(out)).toHaveLength(0);
+    expect(out).toContain("IDENTITY-CARD");
+    reads.cell = {
+      data: {
+        ...CELL,
+        typeKey: DOC_CELL,
+        defaultConfig: { inputs: ["proposed"] },
+      },
+    };
+    out = drawCreate();
+    expect(iframes(out)).toHaveLength(1);
+    expect(out).not.toContain("IDENTITY-CARD");
+    expect(reads.asked).toContain(
+      `cell:${JSON.stringify({ typeKey: DOC_CELL })}`
+    );
   });
 });

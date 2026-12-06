@@ -6,7 +6,6 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  search: "Search pages",
   "filter.type": "Type",
   "filter.type.all": "All types",
   "type.html": "HTML artifact",
@@ -37,7 +36,6 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  search: "Rechercher des pages",
   "filter.type": "Type",
   "filter.type.all": "Tous les types",
   "type.html": "Artefact HTML",

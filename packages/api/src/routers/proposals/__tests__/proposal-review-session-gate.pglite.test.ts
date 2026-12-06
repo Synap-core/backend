@@ -363,10 +363,14 @@ describe("(2) the owner and a roster editor CAN decide", () => {
     await caller(human(OWNER)).reject({ proposalId: decided });
     await expect(
       caller(human(OWNER)).batchReject({ proposalIds: [pending, decided] })
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       success: true,
       rejected: 1,
       rejectedIds: [pending],
+      results: [
+        { proposalId: pending, success: true, outcome: "rejected" },
+        { proposalId: decided, success: false, outcome: "skipped" },
+      ],
     });
     expect(await statusOf(pending)).toBe("rejected");
   });

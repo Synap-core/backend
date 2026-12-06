@@ -202,6 +202,7 @@ export const DURABLE_OBJECT_VERBS: ReadonlySet<string> = new Set([
   "document.create",
   "document.update",
   "document.stamp_diagnostics",
+  "document.generate",
   "entity_facet.attach",
   "entity_facet.update",
   "entity_facet.detach",
