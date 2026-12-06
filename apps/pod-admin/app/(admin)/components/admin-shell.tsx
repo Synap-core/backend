@@ -20,6 +20,10 @@
  * "Preview member menu" shrinks it to member on the client only, under a
  * banner).
  *
+ * The side nav and the phone drawer are the scope's own while a space or a
+ * project is open (`scope-nav/shell-nav.tsx`, plan c3968cb8 S2), the pod's
+ * everywhere else.
+ *
  * The ⌘K listener is attached at this level so it works regardless of
  * which page the user is on. We listen at `window` rather than a deeper
  * element so input fields can still accept the `K` keystroke when the
@@ -39,7 +43,7 @@ import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRe
 import { BesideHost } from "../../_lib/beside/beside-host";
 import { BesideSlot } from "../../_lib/beside/beside-panel";
 import { SearchModal } from "./search-modal";
-import { NavDrawer, SideNav } from "./side-nav";
+import { ShellNavDrawer, ShellSideNav } from "./scope-nav/shell-nav";
 import { MemberPreviewBanner, MemberPreviewProvider } from "./member-preview";
 import { TopNav } from "./top-nav";
 
@@ -101,7 +105,7 @@ export function AdminShell({
           />
           <BesideHost email={operatorEmail} canSwitchOff>
             <div className="flex min-h-0 flex-1">
-              <SideNav />
+              <ShellSideNav />
               <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
                 <MemberPreviewBanner />
                 <DeviceLinkRequests placement="banner" />
@@ -111,7 +115,7 @@ export function AdminShell({
               <BesideSlot placement="shell" />
             </div>
           </BesideHost>
-          <NavDrawer
+          <ShellNavDrawer
             isOpen={navOpen}
             onClose={closeNav}
             onOpenSearch={openSearch}

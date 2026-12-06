@@ -16,6 +16,8 @@ import { Building2, Database, Globe, Trash2 } from "lucide-react";
 import { keepPreviousData } from "@tanstack/react-query";
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { entitiesFilterFrom } from "./filter-params";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageShell } from "../components/page-header";
@@ -56,19 +58,38 @@ const POD_WIDE = "pod-wide";
 export default function EntitiesPage() {
   return (
     <Suspense fallback={<PageFallback />}>
-      <EntitiesInner />
+      <EntitiesFromLink />
     </Suspense>
+  );
+}
+
+/**
+ * `?space=<id>&kind=<slug>` opens the list already filtered: a kind's row in
+ * a space's sidebar lands here (plan c3968cb8 S2). Keyed by the link, so a
+ * second kind's row starts from its own filters.
+ */
+function EntitiesFromLink() {
+  const initial = entitiesFilterFrom(useSearchParams());
+  return (
+    <EntitiesInner
+      key={`${initial.space ?? ""}|${initial.kind}`}
+      initial={initial}
+    />
   );
 }
 
 // ─── Main inner component ─────────────────────────────────────────────
 
-function EntitiesInner() {
+function EntitiesInner({
+  initial,
+}: {
+  initial: { space: string | null; kind: string };
+}) {
   const searchBox = useDebouncedQuery();
   const search = searchBox.query;
-  const [profileSlug, setProfileSlug] = useState<string>("");
+  const [profileSlug, setProfileSlug] = useState<string>(initial.kind);
   /** The scope filter: nothing = every space, POD_WIDE = no space, else a space id. */
-  const [scope, setScope] = useState<string | null>(null);
+  const [scope, setScope] = useState<string | null>(initial.space);
   const [offset, setOffset] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
