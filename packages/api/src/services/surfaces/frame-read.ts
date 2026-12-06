@@ -58,6 +58,20 @@
  *      `FRAME_SPACE_FORBIDDEN`), and answers only the board's read set
  *      (`BOARD_FRAME_READS`): any other op is 403 `FRAME_READ_UNDECLARED`.
  *      Same budget, log and floor as every frame read.
+ *  10. A PROPOSAL (`{kind: "proposal", proposalId}`, plan 98b7dd37 wave 1):
+ *      a cell that is not approved yet, run live in review. Only a PENDING
+ *      `cell/define` proposal the viewer may see (`assertProposalVisibleTo`,
+ *      the floor the review page reads) is a surface; anything else is 404,
+ *      nothing logged. It declares what its payload declares (`reads`, the
+ *      same field its approval writes onto the cell's row) and nothing more:
+ *      a candidate that declares NO reads reads nothing (403
+ *      `FRAME_READ_UNDECLARED`, logged `declared: false`), never "everything
+ *      the viewer can", unlike a stored cell. It reads in the proposal's own
+ *      space, which the CALLER must read (403 `FRAME_SPACE_FORBIDDEN`); a
+ *      pod-wide candidate reads in the host's lens, as a cell. No project
+ *      lens. Same budget, log and floor as every frame read. The host runs
+ *      its frame in review mode (`@synap-core/types/cell-bridge`
+ *      `review-mode.ts`: no write, no network, no link, no dialog).
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -66,7 +80,8 @@
  * per draft); the first person whose read reaches it claims it
  * (`frame_drafts`, one insert on its key, kept past the log's retention), and
  * anyone else naming it is refused (403 `FRAME_DRAFT_NOT_YOURS`, logged
- * refused). A marketplace
+ * refused). A candidate cell someone PROPOSED is not a draft: it reads as
+ * `{kind: "proposal"}` (10), declared reads only. A marketplace
  * preview of code from outside the pod never comes here: its host answers
  * from a sample dataset. A frame with no surface reads nothing (its host).
  */
@@ -77,6 +92,8 @@ import {
   frameDrafts,
   frameReadLog,
   projects,
+  proposals,
+  ProposalStatus,
   views,
   widgetDefinitions,
 } from "@synap/database/schema";
@@ -95,6 +112,7 @@ import type { Context } from "../../types/context.js";
 import { canRead, type Principal } from "../../access/door.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
+import { assertProposalVisibleTo } from "../../utils/proposal-visibility.js";
 import {
   hydrateUsedWorkspaces,
   listProjectSpaceIds,
@@ -113,13 +131,15 @@ export type FrameSurface =
   | { kind: "cell"; typeKey: string }
   | { kind: "document"; id: string }
   | { kind: "draft"; draftId: string }
-  | { kind: "board"; documentId: string };
+  | { kind: "board"; documentId: string }
+  | { kind: "proposal"; proposalId: string };
 
 export const FRAME_SURFACE_KINDS = [
   "cell",
   "document",
   "draft",
   "board",
+  "proposal",
 ] as const;
 
 /** Another person's draft: refused, whatever it asks. */
@@ -156,6 +176,8 @@ function surfaceBudgetKey(surface: FrameSurface): string {
       return `draft:${surface.draftId}`;
     case "board":
       return `board:${surface.documentId}`;
+    case "proposal":
+      return `proposal:${surface.proposalId}`;
   }
 }
 
@@ -182,8 +204,14 @@ interface LoadedSurface {
   key: string;
   /** The space the read runs in. */
   workspaceId: string | null;
-  /** null = declares nothing. */
+  /** null = declares nothing (answered, for a stored surface). */
   declared: CellBridgeDeclaredReads | null;
+  /**
+   * What the log says about the declaration when it is not `declared !==
+   * null`: a proposal that declares nothing is checked against an empty
+   * list (it reads nothing) and logged `declared: false`.
+   */
+  logDeclared?: boolean;
 }
 
 /** A cell type as the catalog stores it (what the door and inspect read). */
@@ -305,6 +333,63 @@ async function loadBoardSurface(
     // A board reads in its own space: the app cannot choose another.
     workspaceId: view.workspaceId ?? null,
     declared: BOARD_FRAME_READS,
+  };
+}
+
+/**
+ * A cell someone PROPOSED, for its review: the pending `cell/define` proposal
+ * `proposalId`, when the viewer may see it (`assertProposalVisibleTo`, the
+ * floor of the review page). Anything else (no such proposal, another kind,
+ * decided, not the viewer's to see) is null (404). It declares what its
+ * payload declares (`data.data.reads`, what the approval writes onto the row,
+ * `applyCellDefineProposal`); a payload that declares nothing reads NOTHING:
+ * code nobody approved never reads "whatever the viewer can".
+ */
+async function loadProposalSurface(
+  userId: string,
+  proposalId: string
+): Promise<(LoadedSurface & { proposalSpace: string | null }) | null> {
+  const [row] = await db
+    .select({
+      targetType: proposals.targetType,
+      proposalType: proposals.proposalType,
+      status: proposals.status,
+      workspaceId: proposals.workspaceId,
+      data: proposals.data,
+    })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  if (
+    !row ||
+    row.targetType !== "cell" ||
+    row.proposalType !== "define" ||
+    row.status !== ProposalStatus.PENDING
+  ) {
+    return null;
+  }
+  try {
+    await assertProposalVisibleTo(proposalId, userId, { db });
+  } catch (err) {
+    // Only "not this viewer's to see" is a not-found; a failed read throws.
+    if (
+      err instanceof TRPCError &&
+      (err.code === "NOT_FOUND" || err.code === "FORBIDDEN")
+    ) {
+      return null;
+    }
+    throw err;
+  }
+  const outer = (row.data ?? {}) as Record<string, unknown>;
+  const payload = (outer.data ?? {}) as Record<string, unknown>;
+  const declared = storedDeclaredReads(payload.reads);
+  return {
+    key: proposalId,
+    workspaceId: row.workspaceId ?? null,
+    proposalSpace: row.workspaceId ?? null,
+    // Declares nothing: checked against nothing, so every read is refused.
+    declared: declared ?? [],
+    logDeclared: declared !== null,
   };
 }
 
@@ -553,6 +638,25 @@ export async function frameRead(
         "This board is in a space this caller cannot read."
       );
     }
+  } else if (input.surface.kind === "proposal") {
+    const proposed = await loadProposalSurface(
+      userId,
+      input.surface.proposalId
+    );
+    if (proposed) {
+      // A candidate reads in its proposal's own space; a pod-wide one in the
+      // host's lens, as a cell. Either way the CALLER must read it.
+      const lens = proposed.proposalSpace ?? input.workspaceId ?? null;
+      if (!(await callerReadsLens(principal, lens))) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "This proposal is in a space this caller cannot read."
+        );
+      }
+      proposed.workspaceId = lens;
+    }
+    surface = proposed;
   } else {
     // A cell or a draft reads in the host's lens, which the caller must read.
     const lens = input.workspaceId ?? null;
@@ -587,11 +691,11 @@ export async function frameRead(
     throw new FrameReadError(
       404,
       "FRAME_SURFACE_NOT_FOUND",
-      "Nothing to read for: this cell, page or board was not found."
+      "Nothing to read for: this cell, page, board or proposal was not found."
     );
   }
 
-  const declared = surface.declared !== null;
+  const declared = surface.logDeclared ?? surface.declared !== null;
   const allowed =
     !notYours &&
     (surface.declared === null || isReadDeclared(surface.declared, op, params));
@@ -602,9 +706,9 @@ export async function frameRead(
     userId,
     workspaceId: surface.workspaceId,
     projectId:
-      input.surface.kind === "document" || input.surface.kind === "board"
-        ? null
-        : (input.projectId ?? null),
+      input.surface.kind === "cell" || input.surface.kind === "draft"
+        ? (input.projectId ?? null)
+        : null,
     spacesRead: projectSpaces
       ? Math.min(projectSpaces.ids.length, CELL_BRIDGE_PROJECT_MAX_SPACES)
       : null,
@@ -627,7 +731,9 @@ export async function frameRead(
     throw new FrameReadError(
       403,
       FRAME_READ_UNDECLARED,
-      `This ${input.surface.kind === "document" ? "page" : input.surface.kind} does not declare the read "${op}" with these params, so the pod refuses it.`
+      input.surface.kind === "proposal" && !declared
+        ? `This proposed cell declares no reads, so in review it reads nothing ("${op}" refused).`
+        : `This ${input.surface.kind === "document" ? "page" : input.surface.kind} does not declare the read "${op}" with these params, so the pod refuses it.`
     );
   }
   if (projectSpaces && input.projectId) {

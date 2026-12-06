@@ -64350,6 +64350,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					documentId: string;
 					kind: "board";
+				} | {
+					kind: "proposal";
+					proposalId: string;
 				};
 				workspaceId?: string | null | undefined;
 			};
@@ -67428,7 +67431,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rendererType: WidgetRendererType;
 				role: WidgetRole;
 				source: string | null;
-				status: "active" | "draft" | "proposed" | "retired";
+				status: "active" | "retired";
 				trustLevel: WidgetTrustLevel;
 				typeKey: string;
 				updatedAt: Date;
@@ -67472,7 +67475,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rendererType: WidgetRendererType;
 				role: WidgetRole;
 				source: string | null;
-				status: "active" | "draft" | "proposed" | "retired";
+				status: "active" | "retired";
 				trustLevel: WidgetTrustLevel;
 				typeKey: string;
 				updatedAt: Date;
@@ -67516,7 +67519,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rendererType: WidgetRendererType;
 				role: WidgetRole;
 				source: string | null;
-				status: "active" | "draft" | "proposed" | "retired";
+				status: "active" | "retired";
 				trustLevel: WidgetTrustLevel;
 				typeKey: string;
 				updatedAt: Date;
@@ -67581,7 +67584,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rendererType: WidgetRendererType;
 				role: WidgetRole;
 				source: string | null;
-				status: "active" | "draft" | "proposed" | "retired";
+				status: "active" | "retired";
 				trustLevel: WidgetTrustLevel;
 				typeKey: string;
 				updatedAt: Date;
