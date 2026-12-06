@@ -191,9 +191,12 @@ export function displayTabLanding(tab: DisplayTabKey): string {
   return displayTabHref(displayParts(tab)[0].key as DisplayPlaceKey);
 }
 
-/** Where `/display` lands: the first tab of the list. */
+/**
+ * Where `/display` lands: the console's first section (Looks), the page's
+ * subject since the console (Views and boards keep their own page).
+ */
 export function defaultDisplayTabHref(): string {
-  return displayTabLanding(DISPLAY_TABS[0].key);
+  return displayTabHref(CONSOLE_SECTIONS[0].place);
 }
 
 function segments(pathname: string): string[] {
