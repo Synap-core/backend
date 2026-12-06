@@ -22,7 +22,11 @@ import {
   sectionOwner,
   serializeSectionOpener,
   type ParsedSection,
+  type SectionOwner,
 } from "../session-document/sections.js";
+
+/** A section's owner once a person has edited it (a section owner, not a session slot). */
+const TAKEN_OVER_OWNER: SectionOwner = "human";
 
 export interface TakeOverResult {
   /** The text to store: `after`, with the taken-over openers rewritten. */
@@ -84,7 +88,7 @@ export function takeOverEditedSections(
     const colons = /^ {0,3}(:{3,})/.exec(opener)?.[1] ?? "::::";
     lines[section.startLine] = serializeSectionOpener(colons, {
       ...section.attributes,
-      owner: "human",
+      owner: TAKEN_OVER_OWNER,
     });
   }
   return { content: lines.join("\n"), takenOver: taken.map((s) => s.id) };
