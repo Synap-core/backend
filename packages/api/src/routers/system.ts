@@ -1820,6 +1820,30 @@ export const systemRouter = router({
           ? "Off-host, encrypted"
           : "This host only"
         : null,
+      // The Backups page (ui-design 83f02b68 A): where the copy went, the
+      // last restore test, how often a copy runs and the newest runs. Pod
+      // admins only, so a run's reason is shown; its counts never are.
+      offsite: s.offsite,
+      health: s.status,
+      lastAttemptAt: s.lastBackup ? new Date(s.lastBackup.at) : null,
+      lastAttemptDetail:
+        s.lastBackup?.status === "ok" ? null : (s.lastBackup?.detail ?? null),
+      lastDrill: s.lastDrill
+        ? {
+            at: new Date(s.lastDrill.at),
+            status: s.lastDrill.status,
+            detail: s.lastDrill.detail,
+          }
+        : null,
+      cadenceMinutes: s.cadenceMinutes,
+      recent: s.recent.map((r) => ({
+        kind: r.kind,
+        status: r.status,
+        at: new Date(r.at),
+        sizeBytes: r.sizeBytes,
+        offsite: r.kind === "backup" ? Boolean(r.snapshotId) : null,
+        detail: r.detail,
+      })),
     };
   }),
 });

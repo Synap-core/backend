@@ -54,6 +54,15 @@ export function formatTimestamp(
 }
 
 /** A calendar day ("3 Aug 2026") — for when something was made, not when it ran. */
+/** A time of day, hours and minutes ("14:00"), in the reader's zone. */
+export function formatTimeOfDay(date: Date | string): string {
+  const d = typeof date === "string" ? new Date(date) : date;
+  return d.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function formatDate(date: Date | string | null | undefined): string {
   if (!date) return "—";
   const d = date instanceof Date ? date : new Date(date);
