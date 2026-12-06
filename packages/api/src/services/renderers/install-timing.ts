@@ -19,14 +19,26 @@ const logger = createLogger({ module: "renderer-bundle-install" });
 
 export const RENDERER_INSTALL_TIMING_MESSAGE = "renderer bundle install timing";
 
+/** What `finish` logged, for the outcome report to the control plane. */
+export interface RendererInstallSummary {
+  outcome: "installed" | "failed";
+  phasesMs: Record<string, number>;
+  totalMs: number;
+  eventLoopMaxDelayMs: number;
+  eventLoopP99DelayMs: number;
+}
+
 export interface RendererInstallTimer {
   /** Time one phase (sync or async); a throw still records it. */
   time<T>(phase: string, fn: () => T | Promise<T>): Promise<T>;
-  /** Stop the monitor and log the one line; safe to call twice. */
+  /**
+   * Stop the monitor and log the one line; safe to call twice (the second
+   * call logs nothing and returns null).
+   */
   finish(
     outcome: "installed" | "failed",
     extra?: Record<string, unknown>
-  ): void;
+  ): RendererInstallSummary | null;
 }
 
 export function startRendererInstallTimer(
@@ -47,22 +59,22 @@ export function startRendererInstallTimer(
       }
     },
     finish(outcome, extra) {
-      if (done) return;
+      if (done) return null;
       done = true;
       loop.disable();
+      const summary: RendererInstallSummary = {
+        outcome,
+        phasesMs: { ...phases },
+        totalMs: Math.round(performance.now() - startedAt),
+        // monitorEventLoopDelay reports nanoseconds.
+        eventLoopMaxDelayMs: Math.round(loop.max / 1e6),
+        eventLoopP99DelayMs: Math.round(loop.percentile(99) / 1e6),
+      };
       logger.info(
-        {
-          slug,
-          outcome,
-          phasesMs: phases,
-          totalMs: Math.round(performance.now() - startedAt),
-          // monitorEventLoopDelay reports nanoseconds.
-          eventLoopMaxDelayMs: Math.round(loop.max / 1e6),
-          eventLoopP99DelayMs: Math.round(loop.percentile(99) / 1e6),
-          ...extra,
-        },
+        { slug, ...summary, ...extra },
         RENDERER_INSTALL_TIMING_MESSAGE
       );
+      return summary;
     },
   };
 }

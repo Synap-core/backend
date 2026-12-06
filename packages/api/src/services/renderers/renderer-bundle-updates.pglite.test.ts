@@ -18,7 +18,9 @@
  *     person's apply writes a receipt, an agent's is filed through
  *     `market.install`; pausing is a person's act, written to the log;
  *   - Undo re-installs the version kept on the pod after re-checking its
- *     recorded digest, and the undone version does not come back by itself.
+ *     recorded digest, and the undone version does not come back by itself;
+ *   - each install attempt the pass makes is reported to the control plane
+ *     (plan fcd104ef §4.E; the report's transport: its own tests).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -33,6 +35,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   owner: "owner-1" as string | null,
+  reports: [] as Array<Record<string, unknown>>,
   blocked: null as string | null,
   marketInstalls: [] as Array<Record<string, unknown>>,
 }));
@@ -84,6 +87,14 @@ vi.mock(
     }),
   })
 );
+// The outcome report is recorded here, not sent (its transport: its own tests).
+vi.mock("./renderer-bundle-outcome.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  reportRendererBundleOutcome: async (report: Record<string, unknown>) => {
+    h.reports.push(report);
+    return "sent";
+  },
+}));
 vi.mock("../capabilities/pod-owner.js", () => ({
   resolvePodOwnerUserId: async () => h.owner,
 }));
@@ -332,6 +343,7 @@ beforeEach(async () => {
   h.blocked = null;
   cp.failDefinition = false;
   h.marketInstalls = [];
+  h.reports = [];
   fakeCp.mockClear();
   vi.stubGlobal("fetch", fakeCp);
 });
@@ -363,6 +375,16 @@ describe("the first pass", () => {
     expect(cp.calls).toEqual([
       `/internal/renderer-bundles/${SLUG}?meta=1`,
       `/internal/renderer-bundles/${SLUG}/${v1.version}`,
+    ]);
+    // …and reported the install, as the pass (plan fcd104ef §4.E).
+    expect(h.reports).toEqual([
+      expect.objectContaining({
+        slug: SLUG,
+        version: v1.version,
+        phase: "installed",
+        appliedBy: "automatic",
+        fromVersion: null,
+      }),
     ]);
   });
 
