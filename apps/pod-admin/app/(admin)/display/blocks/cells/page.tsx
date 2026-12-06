@@ -149,6 +149,7 @@ function CellsInner() {
         {chips}
         {row ? (
           <CellConsole
+            key={row.key}
             row={row}
             back={back}
             spaceName={cells.spaceName}

@@ -68,10 +68,9 @@ export function SectionTree({ section }: { section: ConsoleSectionKey }) {
             failed: false,
             retry: () => void cells.custom.refetch(),
             total: cells.shown.length,
-            items: cells.shown.map((r): TreeItem => ({
-              key: r.key,
-              name: r.name,
-            })),
+            items: uniqueByKey(
+              cells.shown.map((r): TreeItem => ({ key: r.key, name: r.name }))
+            ),
           }
         : {
             loading: pages.page.isLoading,
@@ -84,6 +83,16 @@ export function SectionTree({ section }: { section: ConsoleSectionKey }) {
             })),
           };
   return <TreeList section={section} {...read} />;
+}
+
+/**
+ * One item per key: a cell opens by its key, and a custom cell may reuse a
+ * built-in's key (or two spaces one key). The first one is kept: the list
+ * puts custom cells first, the row the console then opens.
+ */
+export function uniqueByKey(items: readonly TreeItem[]): TreeItem[] {
+  const seen = new Set<string>();
+  return items.filter((i) => !seen.has(i.key) && (seen.add(i.key), true));
 }
 
 export function TreeList({

@@ -49,6 +49,7 @@ export const en = {
   "cells.apply.title": "Apply to a kind",
   "cells.apply.open": "Apply to a kind…",
   "cells.apply.hint": "It will draw the {part} of the kind you choose.",
+  "cells.apply.kindsFailed": "Couldn’t read the pod’s kinds.",
   "cells.code.none": "No source to show here: the app draws this cell.",
   "cells.menu.openPage": "Open its own page",
 } as const;
@@ -98,6 +99,7 @@ export const fr: Catalog<typeof en> = {
   "cells.apply.title": "Appliquer à un type",
   "cells.apply.open": "Appliquer à un type…",
   "cells.apply.hint": "Elle dessinera la partie {part} du type choisi.",
+  "cells.apply.kindsFailed": "Impossible de lire les types du pod.",
   "cells.code.none":
     "Aucune source à montrer ici : l’app dessine cette cellule.",
   "cells.menu.openPage": "Ouvrir sa propre page",

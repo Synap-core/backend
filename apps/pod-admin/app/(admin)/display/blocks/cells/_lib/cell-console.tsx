@@ -277,7 +277,16 @@ function KindPicker({
   part: LookPart;
   onDone: () => void;
 }) {
+  const t = useT(CATALOGS);
   const looks = useKindLooks();
+  if (looks.profiles.isError) {
+    return (
+      <ResourceRowError
+        message={t("cells.apply.kindsFailed")}
+        onRetry={() => void looks.profiles.refetch()}
+      />
+    );
+  }
   return (
     <ChangeLook
       part={part}

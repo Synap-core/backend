@@ -88,7 +88,12 @@ function KindLooksInner() {
       <>
         {chips}
         {row ? (
-          <LookConsole row={row} back={back} cells={looks.cells} />
+          <LookConsole
+            key={row.slug}
+            row={row}
+            back={back}
+            cells={looks.cells}
+          />
         ) : looks.profiles.isLoading ? (
           <PageSkeleton />
         ) : (

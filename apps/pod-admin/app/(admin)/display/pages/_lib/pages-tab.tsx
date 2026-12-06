@@ -93,6 +93,7 @@ function PagesInner() {
       <>
         {chips}
         <PageConsole
+          key={open}
           id={open}
           row={pages.rows.find((r) => r.id === open) ?? null}
           back={{

@@ -19,7 +19,7 @@ vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
 import { en } from "../copy";
 import { consoleItemHref } from "../display-tabs";
-import { TREE_CAP, TreeList, type TreeItem } from "./section-tree";
+import { TREE_CAP, TreeList, uniqueByKey, type TreeItem } from "./section-tree";
 
 const items = (n: number): TreeItem[] =>
   Array.from({ length: n }, (_, i) => ({ key: `k${i}`, name: `Item ${i}` }));
@@ -76,5 +76,20 @@ describe("the section tree", () => {
 
   it("draws nothing for an empty list (the gallery says why)", () => {
     expect(tree({ items: [], total: 0 })).toBe("");
+  });
+});
+
+describe("one tree item per key", () => {
+  it("keeps the first row of a key (a custom cell shadowing a built-in)", () => {
+    expect(
+      uniqueByKey([
+        { key: "greeting", name: "My greeting" },
+        { key: "kpi", name: "KPI" },
+        { key: "greeting", name: "Greeting" },
+      ])
+    ).toEqual([
+      { key: "greeting", name: "My greeting" },
+      { key: "kpi", name: "KPI" },
+    ]);
   });
 });
