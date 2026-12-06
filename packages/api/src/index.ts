@@ -148,6 +148,13 @@ export {
   registerAgentTemplateAnswerReactor,
   type SelfHealReport,
 } from "./services/agent-templates/self-heal.js";
+// Pod care (decision 9c39c3b4): the owner's card for a disk alert; its answer
+// runs the fix they picked through the host action door.
+export {
+  registerPodCareAnswerReactor,
+  runPodCare,
+  type PodCareReport,
+} from "./services/pod-care/index.js";
 export {
   orderWorkspacesByTemplateDependencies,
   type OrderableWorkspaceRow,
