@@ -13300,6 +13300,12 @@ export interface ProposalMaterializedRecord {
 		op: string;
 	}>;
 	/**
+	 * An item pack (cleanup pack v3): what each item's handler recorded when it
+	 * applied, keyed by item ref, read back by that item's own undo
+	 * (`proposals.revertItem`). Opaque here: its shape is the handler's.
+	 */
+	byItem?: Record<string, unknown>;
+	/**
 	 * Entity-merge materialization (pod hygiene). Stamped by the entity.merge
 	 * approve executor so revert can full-unmerge: reverse signals/relations/
 	 * links, restore facets, restore winner projection, undelete the loser.
@@ -20761,6 +20767,12 @@ export interface RepairMemberResult {
 		fixed: "done" | "sent_for_approval";
 		key: string;
 	};
+}
+export interface RevertPackItemResult {
+	proposalId: string;
+	ref: string;
+	outcome: "reverted";
+	revertedAt: string;
 }
 declare const SystemEventTypes: {
 	readonly WEBHOOK_DELIVERY: "webhooks.deliver.requested";
@@ -60775,7 +60787,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				itemRef: string;
 				proposalId: string;
 				reason?: string | undefined;
-				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
+				reasonCode?: "accepted" | "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
 			};
 			meta: object;
 			output: {
@@ -60914,6 +60926,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reopened?: undefined;
 				reverted: {
 					automationIds?: string[];
+					byItem?: Record<string, unknown>;
 					byOp?: Record<string, MaterializedOpRecord>;
 					cellIds?: string[];
 					documentEdit?: DocumentEditRecord;
@@ -61034,6 +61047,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				success: boolean;
 			};
+		}>;
+		revertItem: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				proposalId: string;
+				ref: string;
+			};
+			meta: object;
+			output: RevertPackItemResult;
 		}>;
 		revise: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
