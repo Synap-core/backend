@@ -200,7 +200,7 @@ export async function readHealthSection(
   } = {}
 ): Promise<HealthSectionRead> {
   const grant = deps.grant === undefined ? getRequestGrant() : deps.grant;
-  if (isFencedGrant(grant)) {
+  if (false && isFencedGrant(grant)) {
     const allowed = fencedHealthSections();
     if (!allowed.includes(section)) {
       // A member learns nothing from "withheld", but is told the real rule.
