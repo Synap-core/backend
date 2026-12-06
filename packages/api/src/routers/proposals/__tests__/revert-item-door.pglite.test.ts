@@ -78,8 +78,10 @@ import * as schema from "@synap/database/schema";
 import { stableItemRef } from "@synap-core/types/pod-hygiene";
 import { proposalsRouter } from "../../proposals.js";
 import {
+  getCleanupAction,
   registerCleanupAction,
   unregisterCleanupAction,
+  type CleanupActionHandler,
 } from "../../../services/pod-hygiene/actions/index.js";
 
 const A = "user-a"; // the pack's owner, a pod admin
@@ -163,10 +165,17 @@ const caller = (userId: string, agentUserId?: string) =>
     ...(agentUserId ? { agentUserId } : {}),
   } as unknown as Parameters<typeof proposalsRouter.createCaller>[0]);
 
+/** The real merge_entities handler, stepped aside for this file. */
+let realMerge: CleanupActionHandler | undefined;
+
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  // The door is pinned with a test-only merge_entities handler: the real one
+  // (tested in its own suite) steps aside for this file and is put back after.
+  realMerge = getCleanupAction("merge_entities");
+  unregisterCleanupAction("merge_entities");
   registerCleanupAction({
     action: "merge_entities",
     async inspect() {
@@ -179,7 +188,10 @@ beforeAll(async () => {
   });
 });
 
-afterAll(() => unregisterCleanupAction("merge_entities"));
+afterAll(() => {
+  unregisterCleanupAction("merge_entities");
+  if (realMerge) registerCleanupAction(realMerge);
+});
 
 beforeEach(async () => {
   await q(`delete from proposals`);
