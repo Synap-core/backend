@@ -4118,7 +4118,7 @@ export function toolDefinitions() {
           .meta({ default: "lean" })
           .optional()
           .describe(
-            "'lean' (default) = per node id, title, status, kind, parentSessionId, trackId, trackStage, playbookId, currentStage(Name), playbookMatch, projectId, workspaceId, updatedAt, inWindow, next move. 'resume' = lean + goal (the ask), live (working|idle), owedToYou, units (PRs with state and checks, branches), designs (ui-design, html). 'full' = the whole row: large."
+            "'lean' (default) = per node id, title, status, kind, parentSessionId, trackId, trackStage, playbookId, currentStage(Name), playbookMatch, projectId, workspaceId, updatedAt, inWindow, next move. 'resume' = lean + goal (the ask), live (working|idle), owedToYou, units (PRs, branches; their merge and check state is in the top-level list, by url), designs (ui-design, html). 'full' = the whole row: large."
           ),
       }),
     }),
