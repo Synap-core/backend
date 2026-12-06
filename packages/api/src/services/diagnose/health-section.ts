@@ -17,20 +17,34 @@
  * Pod health is pod-wide: only the pod's owner and admins read it (plan Q4,
  * the same floor as type `usage`). A key the grant fences is refused before
  * this (`fenced-modes.ts`).
+ *
+ * `readHealthSection` is the same read for the capability verb
+ * `pod_health.read_section` (pod health W2, lane G): a playbook run on the
+ * pod's own AI names a verb, never `synap_diagnose`. It answers a key the
+ * grant fences with a typed `withheld` (which sections, and why), never a
+ * crash and never an empty "ok".
  */
 
-import { db as defaultDb } from "@synap/database";
+import { TRPCError } from "@trpc/server";
+import {
+  db as defaultDb,
+  getRequestGrant,
+  type KeyGrant,
+} from "@synap/database";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { isFencedGrant } from "../../access/grant-door-fence.js";
+import { FENCED_CLASS_MODES } from "./fenced-modes.js";
 import {
   metricsOf,
   readMetric,
   sectionMark,
 } from "../health/metrics/registry.js";
-import type {
-  HealthSectionKey,
-  HealthSectionReport,
-  MetricDefinition,
-  MetricReading,
+import {
+  HEALTH_SECTIONS,
+  type HealthSectionKey,
+  type HealthSectionReport,
+  type MetricDefinition,
+  type MetricReading,
 } from "../health/metrics/types.js";
 import {
   isFresh,
@@ -136,4 +150,75 @@ export async function diagnoseHealthSection(
     summary: healthSectionSummary(section, status, reason),
     detail: report as unknown as Record<string, unknown>,
   };
+}
+
+// ── pod_health.read_section: the verb's read ────────────────────────────────
+
+/**
+ * What `pod_health.read_section` answers. `ok` carries the report EXACTLY as
+ * `synap_diagnose type:<section>` returns it (`diagnoseHealthSection`, the
+ * same function). `withheld` is a read this caller may not make, said as such:
+ * which sections it may read (`allowed`, possibly none) and why.
+ */
+export type HealthSectionRead =
+  | { status: "ok"; section: HealthSectionKey; report: ClassReport }
+  | {
+      status: "withheld";
+      section: HealthSectionKey;
+      reason: string;
+      allowed: HealthSectionKey[];
+    };
+
+/**
+ * The sections a key the grant fences may read: derived from the ONE fenced
+ * table (`FENCED_CLASS_MODES`), none today. A section flipped to allowed there
+ * must first have its metric reads bounded by the grant.
+ */
+export function fencedHealthSections(): HealthSectionKey[] {
+  return HEALTH_SECTIONS.filter((s) => FENCED_CLASS_MODES[s].allowed);
+}
+
+/** PURE: why a fenced key is not given a section, in the person's words. */
+export function healthSectionWithheldReason(section: HealthSectionKey): string {
+  const mode = FENCED_CLASS_MODES[section];
+  const reads = mode.allowed ? "pod-wide health numbers" : mode.reads;
+  return `${HEALTH_SECTION_NAMES[section]} reads ${reads}. This key or AI has an access limit narrower than full access, so the section is withheld (this is not "all good"). The pod owner or an admin reads it with full access: set the AI's access to full access on Intelligence, Your AI, in pod admin, or use a key with full access.`;
+}
+
+/**
+ * Read one health section for the verb. Same rule as diagnose: the pod owner
+ * or an admin (`isPodAdmin` on the caller, the person an agent acts for), with
+ * no grant narrower than full access. A plain member is refused (FORBIDDEN),
+ * with or without a narrowed key. A failed read throws: never an empty "ok".
+ */
+export async function readHealthSection(
+  userId: string,
+  section: HealthSectionKey,
+  deps: HealthSectionDeps & {
+    /** Default: the request's grant (`getRequestGrant`); null = none. */
+    grant?: KeyGrant | null;
+  } = {}
+): Promise<HealthSectionRead> {
+  const grant = deps.grant === undefined ? getRequestGrant() : deps.grant;
+  if (isFencedGrant(grant)) {
+    const allowed = fencedHealthSections();
+    if (!allowed.includes(section)) {
+      // A member learns nothing from "withheld", but is told the real rule.
+      if (!(await (deps.isPodAdmin ?? isPodAdmin)(userId)))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: HEALTH_FORBIDDEN_MESSAGE,
+        });
+      return {
+        status: "withheld",
+        section,
+        reason: healthSectionWithheldReason(section),
+        allowed,
+      };
+    }
+  }
+  const report = await diagnoseHealthSection(userId, section, deps);
+  if ("error" in report)
+    throw new TRPCError({ code: "FORBIDDEN", message: report.error });
+  return { status: "ok", section, report };
 }

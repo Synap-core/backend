@@ -264,6 +264,11 @@ describe("W6 read/resolve verbs — registry", () => {
       // the pod's own engine's report; it creates nothing. The other pdf.*
       // verbs make a new file and stay gated.
       "pdf.info",
+      // pod_health.read_section (pod health W2, lane G): one health section
+      // through the diagnose read (`readHealthSection`); writes nothing, and
+      // gates itself on the diagnose rule (owner or admin with full access;
+      // a narrowed limit is told `withheld`, a member is refused).
+      "pod_health.read_section",
       // snippet.render reads a snippet (and a subject's fields) through the
       // caller's floor and returns text; it writes nothing.
       "snippet.render",
