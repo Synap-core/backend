@@ -366,6 +366,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Reads the lens page the pod already computes for a scope. Pod-local, writes nothing, no artifact produced for a consumer.",
   "measure.check":
     "Counts what one pod read op answers and compares it with a criterion's bar. Pod-local, writes nothing; reached by name from a capability criterion, never by intent.",
+  "pod_health.read_section":
+    "Reads one pod health section (marks, KPIs, trends) as diagnose does. Pod-local, writes nothing; reached by name from a playbook stage's tools, never by intent.",
   // ── configuration revision: the pod administering itself ───────────────
   "playbook.update": "Revises a playbook definition stored in the pod.",
   "playbook.archive": "Retires a playbook stored in the pod.",

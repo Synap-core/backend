@@ -115,6 +115,7 @@ import { recommendRaiseCeilingForAllAgents } from "../proposals/recommend-raise-
 import { recommendRaiseProposalCapForAllAgents } from "../proposals/recommend-raise-proposal-cap.js";
 import { recommendTightenPostureForAllChannels } from "../proposals/recommend-tighten-posture.js";
 import { scanAutomationHealth } from "../proposals/automation-health.js";
+import { HEALTH_SECTIONS } from "../health/metrics/types.js";
 import { assertPodAdmin } from "../../trpc.js";
 import { openLink } from "../../utils/deep-links.js";
 import {
@@ -4085,6 +4086,31 @@ const automationRecommendHealthHandler: BuiltinVerbHandler = async (
   return scanAutomationHealth();
 };
 
+/**
+ * pod_health.read_section — one pod health section (`work` or `reactions`),
+ * exactly as `synap_diagnose type:<section>` answers it: the marks, the KPIs
+ * and their 14-day trends, read by the SAME function
+ * (`readHealthSection` → `diagnoseHealthSection`). It exists because a
+ * playbook run on the pod's own AI names run tools, needs, intents and verbs,
+ * never `synap_diagnose` (finding 4cf42221; playbook "Analyze pod health").
+ *
+ * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing, so the gate runs it
+ * with no proposal. Read-only is not an authorization claim: the read gates
+ * itself on the diagnose rule. The pod owner or an admin (or an agent or the
+ * pod's AI acting for one) with full access reads it; a narrowed access limit
+ * is answered `{status:'withheld', section, reason, allowed}`; a plain member
+ * is refused. A failed read throws, never an empty answer.
+ */
+const podHealthReadSectionParams = z
+  .object({ section: z.enum(HEALTH_SECTIONS) })
+  .strict();
+
+const podHealthReadSectionHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { section } = podHealthReadSectionParams.parse(params);
+  const { readHealthSection } = await import("../diagnose/health-section.js");
+  return readHealthSection(ctx.userId, section);
+};
+
 // ── Config REVISION half — playbook + automation ─────────────────────────────
 //
 // The substrate could BUILD config (playbook.create / automation.create) but
@@ -5652,6 +5678,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
     governanceRecommendTightenPostureHandler,
   // Automation-health warden — the zero-run finding.
   "automation.recommend_health": automationRecommendHealthHandler,
+  // One pod health section, as synap_diagnose type:<section> reads it.
+  "pod_health.read_section": podHealthReadSectionHandler,
   // Config REVISION (see the section above): the substrate could build a
   // playbook/automation but never revise one, and an agent-authored automation
   // no person approved is born `draft` with no door to switch it on.
@@ -5763,6 +5791,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "governance.recommend_tighten_posture":
     governanceRecommendTightenPostureParams,
   "automation.recommend_health": automationRecommendHealthParams,
+  "pod_health.read_section": podHealthReadSectionParams,
   "playbook.update": playbookUpdateParams,
   "automation.update": automationUpdateParams,
   "automation.activate": automationActivateParams,
@@ -5903,6 +5932,11 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // own gate with suppressProposal (a recipe that is not a trusted read is
   // refused, never filed). Mutates nothing in the pod.
   "library.search",
+  // pod_health.read_section — one pod health section through the diagnose
+  // read (`readHealthSection`); writes nothing. Gated on the diagnose rule
+  // itself (owner or admin, full access; a narrowed limit gets `withheld`),
+  // so read-only here is "no mutation → auto-run", never an authorization.
+  "pod_health.read_section",
   // library.add_status — reads the caller's own add job (still running when
   // library.add answered) and the library through the caller's floor. The
   // count was taken when the job closed: it writes nothing. library.add

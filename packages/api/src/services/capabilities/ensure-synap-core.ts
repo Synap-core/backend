@@ -1511,6 +1511,27 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "pod_health.read_section",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal health read: reached by name, from a
+      // playbook stage's tools (INTENTIONALLY_UNROUTABLE in the
+      // intent-reachability tripwire).
+      description:
+        "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one, with full access. A key or AI whose access limit is narrower than full access gets { status: 'withheld', section, reason, allowed } (allowed = the sections it may read), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
+      parameters: {
+        type: "object",
+        required: ["section"],
+        properties: {
+          section: {
+            type: "string",
+            enum: ["work", "reactions"],
+            description: "The health section to read.",
+          },
+        },
+      },
+    },
+    {
       name: "governance.recommend_tighten_posture",
       kind: "builtin",
       scope: "pod",
