@@ -29,7 +29,9 @@ vi.mock("@synap-core/core/control-plane-url", () => ({
   controlPlaneBaseUrl: () => h.base,
 }));
 
+import { TRPCError } from "@trpc/server";
 import {
+  rendererBundleFailureMessage,
   rendererBundleOutcomeBody,
   rendererBundleReasonCode,
   reportRendererBundleOutcome,
@@ -66,9 +68,12 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockResolvedValue(new Response("{}", { status: 202 }));
   vi.stubGlobal("fetch", fetchMock);
+  // The build sha is read from the environment: none unless a test sets it.
+  vi.stubEnv("SYNAP_GIT_SHA", "");
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("reportRendererBundleOutcome", () => {
@@ -136,6 +141,60 @@ describe("reportRendererBundleOutcome", () => {
       appliedBy: "person",
       reasonCode: "renderer_bundle_requires_unmet",
     });
+  });
+});
+
+describe("what a failed install tells Synap (its ticket, founder 3 Dec 2026)", () => {
+  it("sends the pod's build sha (as /health reports it) and the pod's own sentence", async () => {
+    vi.stubEnv("SYNAP_GIT_SHA", "0123456789ABCDEF0123456789abcdef01234567");
+    await reportRendererBundleOutcome({
+      ...REPORT,
+      phase: "install_failed",
+      reasonCode: "MARKET_OFFICIAL_UNVERIFIED",
+      message: "The control plane served synap-renderers at h-1, not h-2.",
+      summary: null,
+    });
+    const [, init] = fetchMock.mock.calls[0]! as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      phase: "install_failed",
+      reasonCode: "MARKET_OFFICIAL_UNVERIFIED",
+      message: "The control plane served synap-renderers at h-1, not h-2.",
+      podBuildSha: "0123456789abcdef0123456789abcdef01234567",
+    });
+  });
+
+  it.each([["unknown"], [""], ["not a sha"]])(
+    "a build that is not a sha (%j) is not sent",
+    (sha) => {
+      vi.stubEnv("SYNAP_GIT_SHA", sha);
+      expect(rendererBundleOutcomeBody(REPORT)).not.toHaveProperty(
+        "podBuildSha"
+      );
+    }
+  );
+
+  it("the sentence is the pod's own (a TRPCError), capped; a library's or the database's text is never sent", () => {
+    expect(
+      rendererBundleFailureMessage(
+        new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "  This version drops Card\n from the kit.  ",
+        })
+      )
+    ).toBe("This version drops Card from the kit.");
+    const long = rendererBundleFailureMessage(
+      new TRPCError({ code: "BAD_REQUEST", message: "x".repeat(1000) })
+    )!;
+    expect(long.length).toBe(300);
+    expect(
+      rendererBundleFailureMessage(
+        new Error(
+          "duplicate key value violates unique constraint (email)=(a@b.c)"
+        )
+      )
+    ).toBeUndefined();
+    expect(rendererBundleFailureMessage("oops")).toBeUndefined();
+    expect(rendererBundleFailureMessage(null)).toBeUndefined();
   });
 });
 
