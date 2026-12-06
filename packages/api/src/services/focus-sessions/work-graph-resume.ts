@@ -33,6 +33,10 @@ import { workUnitsSection } from "./continuation-packet.js";
 import { isOwedSlot } from "./owed-outputs.js";
 import { readSessionDesigns, type SessionDesign } from "./session-designs.js";
 import { sessionMatchesTopic, type SessionTopic } from "./session-topics.js";
+import type {
+  SessionMeaningMatch,
+  SessionMeaningRead,
+} from "./session-meaning.js";
 import type { WorkGraphNode } from "./work-graph.js";
 
 /** The goal is the ask in the person's words; a resume shows its start. */
@@ -44,9 +48,20 @@ export const RESUME_UNITS_MAX = 5;
 const logger = createLogger({ module: "work-graph-resume" });
 
 export interface ResumeTopic extends SessionTopic {
-  /** How many window sessions this topic found. 0 = none by these words. */
+  /**
+   * How many window sessions this topic found, by its words or its meaning.
+   * 0 = none found (not "not started"); with `meaning.status: unavailable`,
+   * none by its words only.
+   */
   matched: number;
+  /** Words first, then meaning, each once. */
   sessionIds: string[];
+  /** The window sessions holding every word of the topic. */
+  byWords: string[];
+  /** The window sessions it means, most similar first, with the similarity. */
+  byMeaning: SessionMeaningMatch[];
+  /** Whether the meaning half could be read. */
+  meaning: { status: "ok" } | { status: "unavailable"; reason: string };
 }
 
 export interface ResumeUnit {
@@ -71,17 +86,40 @@ export type ResumeDesignsRead =
   | { status: "ok"; byId: Map<string, SessionDesign[]> }
   | { status: "unavailable"; reason: string };
 
-/** Which window sessions each topic found (the window clause's TS twin). */
+/**
+ * Which window sessions each topic found: by its words (the window clause's
+ * TS twin) and by its meaning (`readSessionsByMeaning`, topic by topic, in
+ * the order of `topics`). Absent `meaning` = not asked (words only).
+ */
 export function resumeTopics(
   topics: readonly SessionTopic[],
-  nodes: readonly WorkGraphNode[]
+  nodes: readonly WorkGraphNode[],
+  meaning?: SessionMeaningRead
 ): ResumeTopic[] {
   const inWindow = nodes.filter((n) => n.inWindow);
-  return topics.map((t) => {
-    const sessionIds = inWindow
+  const windowIds = new Set(inWindow.map((n) => n.id));
+  return topics.map((t, i) => {
+    const byWords = inWindow
       .filter((n) => sessionMatchesTopic(n, t.words))
       .map((n) => n.id);
-    return { ...t, matched: sessionIds.length, sessionIds };
+    const byMeaning =
+      meaning?.status === "ok"
+        ? (meaning.byTopic[i] ?? []).filter((m) => windowIds.has(m.sessionId))
+        : [];
+    const sessionIds = [
+      ...new Set([...byWords, ...byMeaning.map((m) => m.sessionId)]),
+    ];
+    return {
+      ...t,
+      matched: sessionIds.length,
+      sessionIds,
+      byWords,
+      byMeaning,
+      meaning:
+        meaning?.status === "unavailable"
+          ? { status: "unavailable" as const, reason: meaning.reason }
+          : { status: "ok" as const },
+    };
   });
 }
 
