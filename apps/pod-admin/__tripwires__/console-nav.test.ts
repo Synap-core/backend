@@ -18,6 +18,7 @@ import {
   DIAGNOSE_DESTINATION,
   DIAGNOSE_IN_APP,
   NAV_ITEMS,
+  NAV_SECTIONS,
   navItem,
   navHref,
   pendingIssuerHref,
@@ -57,6 +58,43 @@ describe("console nav", () => {
       (i) => !existsSync(join(adminDir, i.href, "page.tsx"))
     ).map((i) => i.href);
     expect(missing).toEqual([]);
+  });
+
+  it("points every section of its own at a page that exists, gated as an admin page", () => {
+    // Decision 8ec6b558: a section without a landing item has a page of its
+    // own (`/data`, `/pod`…). A missing page is a dead row; one under a
+    // self-service or matcher-excluded prefix renders with the wrong gate.
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const own = NAV_SECTIONS.filter((s) => !s.landing);
+    expect(own.length).toBeGreaterThan(3);
+    expect(
+      own
+        .filter((s) => !existsSync(join(adminDir, s.href, "page.tsx")))
+        .map((s) => s.href)
+    ).toEqual([]);
+    expect(
+      own
+        .filter(
+          (s) =>
+            isSelfService(s.href) ||
+            isMatcherExcluded(s.href) ||
+            isBannedAdminPath(s.href) ||
+            routeAccess(s.href) !== "admin"
+        )
+        .map((s) => s.href)
+    ).toEqual([]);
+  });
+
+  it("sends a member's row only to a page their session may open", () => {
+    // A member's row is their OWN self-service page (signed-in tier); an
+    // admin page there would 403 every member who clicks it.
+    const memberRows = NAV_SECTIONS.flatMap((s) =>
+      s.memberHref ? [s.memberHref] : []
+    );
+    expect(memberRows.length).toBeGreaterThan(0);
+    expect(memberRows.filter((h) => routeAccess(h) !== "signed-in")).toEqual(
+      []
+    );
   });
 
   it("has unique ids and unique hrefs", () => {

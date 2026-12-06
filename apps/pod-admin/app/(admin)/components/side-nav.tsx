@@ -3,18 +3,22 @@
 /**
  * The console's navigation, in three widths, from ONE list (`lib/console-nav.ts`):
  *
- *   • ≥ lg     — 224px grouped sidebar (collapsible to the rail; the choice
- *                is remembered per browser);
- *   • md – lg  — 56px icon rail, labels in tooltips;
+ *   • ≥ lg     — 224px sidebar of SECTIONS in groups (collapsible to the rail;
+ *                the choice is remembered per browser). A section's row opens
+ *                its page; its arrow lists its pages beneath it;
+ *   • md – lg  — 56px icon rail: one icon per section, labels in tooltips;
  *   • < md     — `NavDrawer`, a left drawer opened from TopNav's menu button:
  *                Search first (the top bar has no room for it on a phone),
- *                then the same groups with 44px touch rows, the viewer last.
+ *                then the same sections with 44px touch rows, the viewer last.
  *
  * Width is CSS (no layout flash on first paint), the collapse choice included
  * (`lib/nav-collapsed.ts`); JS only decides whether the rail's tooltips are
- * live. Everyone sees the client places first (`navFor`, audit a48761f2 PA-G-06); an
- * admin's "All tools" adds the operator groups after them, members see
- * their subset (D8). The role shapes the offer, never the data.
+ * live. Sections and who sees them come from `navFor` (decision 8ec6b558):
+ * an admin sees every section, a member the ones their role opens. The role
+ * shapes the offer, never the data.
+ *
+ * A section's list is open when the page you are on is in it, and when you
+ * opened it with its arrow (remembered per browser, `NAV_OPEN_KEY`).
  */
 
 import {
@@ -29,62 +33,34 @@ import {
 } from "@heroui/react";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import {
-  Activity,
-  AppWindow,
-  Bot,
-  Boxes,
-  Bug,
-  Building2,
-  Database,
+  ChevronRight,
   Eye,
-  Gauge,
-  Grid3x3,
-  HardDrive,
-  History,
-  House,
-  Inbox,
-  KeyRound,
-  LayoutDashboard,
-  Laptop,
-  ListChecks,
-  LockKeyhole,
-  MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRight,
   PanelRightDashed,
-  Plug,
-  RefreshCw,
-  ScrollText,
-  SlidersHorizontal,
   Search,
-  Shapes,
-  ShieldCheck,
-  Sparkles,
-  Store,
-  Users,
-  Workflow,
-  Wrench,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   activeNavId,
-  isClientNavItem,
+  activeSectionId,
   navFor,
-  type NavIconName,
+  type NavGroupView,
   type NavId,
   type NavItem,
+  type NavSection,
+  type NavSectionView,
 } from "../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
-import { useAllTools } from "./all-tools";
 import { useBeside } from "../../_lib/beside/beside-host";
 import { CATALOGS as BESIDE_CATALOGS } from "../../_lib/beside/copy";
 import { useMemberPreview } from "./member-preview";
+import { NAV_ICONS } from "./nav-icons";
 import { en, fr } from "./copy";
 import {
   NAV_COLLAPSED_ATTR,
@@ -94,42 +70,10 @@ import {
   useConsoleBadges,
   type BadgeTone,
   type NavBadge,
+  type NavBadges,
 } from "./side-nav-badges";
 import { useConsoleRole } from "./side-nav-role";
 import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
-
-const NAV_ICONS: Record<NavIconName, LucideIcon> = {
-  House,
-  Inbox,
-  History,
-  MessagesSquare,
-  Zap,
-  Activity,
-  Workflow,
-  Building2,
-  Shapes,
-  Database,
-  Bot,
-  Grid3x3,
-  ListChecks,
-  Laptop,
-  AppWindow,
-  KeyRound,
-  LayoutDashboard,
-  Users,
-  Plug,
-  Sparkles,
-  Store,
-  Boxes,
-  ShieldCheck,
-  HardDrive,
-  Gauge,
-  RefreshCw,
-  ScrollText,
-  Bug,
-  SlidersHorizontal,
-  LockKeyhole,
-};
 
 const BADGE_PILL: Record<BadgeTone, string> = {
   down: "bg-status-down/15 text-status-down",
@@ -144,38 +88,130 @@ const BADGE_DOT: Record<BadgeTone, string> = {
 };
 
 const CATALOGS = { en, fr };
+type ShellKey = keyof typeof en;
 
-/** The copy key of each client place that is not a kind's noun. */
-const CLIENT_LABEL: Partial<Record<NavId, keyof typeof en>> = {
-  home: "nav.home",
-  review: "nav.review",
-  history: "nav.history",
-  members: "nav.members",
-  display: "nav.display",
-  settings: "nav.settings",
-};
+/** The browser's remembered open sections. The ONE place it is named. */
+export const NAV_OPEN_KEY = "pod-console.nav-open";
 
-/**
- * An item's word: a client place in the person's language (a kind-backed
- * one through the vocabulary's plural), an operator page as the table names
- * it (English, behind "All tools").
- */
-function useNavLabel(): (item: NavItem) => string {
+/** The words of the nav: a group, a section, a page of a section's list. */
+function useNavWords() {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
-  return (item) => {
-    if (!isClientNavItem(item)) return item.label;
-    if (item.kind) return resolveObjectNounPlural(item.kind, locale);
-    const key = CLIENT_LABEL[item.id as NavId];
-    return key ? t(key) : item.label;
+  return {
+    group: (id: string) => t(`nav.group.${id}` as ShellKey),
+    section: (section: NavSection) =>
+      section.kind
+        ? resolveObjectNounPlural(section.kind, locale)
+        : t(`nav.section.${section.id}` as ShellKey),
+    page: (item: NavItem) =>
+      item.kind
+        ? resolveObjectNounPlural(item.kind, locale)
+        : t(`nav.page.${item.id}` as ShellKey),
+    toggle: (open: boolean, section: string) =>
+      t(open ? "nav.section.hide" : "nav.section.show", { section }),
   };
 }
 
-/** The nav's groups for this viewer: the client scope, plus All tools when on. */
-function useNavGroups() {
+/** The sections this viewer sees, and where the page they are on sits. */
+function useNavState(): {
+  groups: NavGroupView[];
+  activeSection: string | null;
+  activePage: NavId | null;
+  badges: NavBadges;
+} {
   const role = useConsoleRole();
-  const [allTools] = useAllTools();
-  return navFor(role, { allTools });
+  const pathname = usePathname() ?? "";
+  return {
+    groups: navFor(role),
+    activeSection: activeSectionId(pathname),
+    activePage: activeNavId(pathname),
+    badges: useConsoleBadges(),
+  };
+}
+
+/** The badge a section's row carries: its landing page's. */
+function sectionBadge(
+  view: NavSectionView,
+  badges: NavBadges
+): NavBadge | undefined {
+  return view.section.landing ? badges[view.section.landing] : undefined;
+}
+
+/** What the arrows chose: a section opened (true) or closed (false) by hand. */
+export type NavOpenChoices = Readonly<Record<string, boolean>>;
+
+/**
+ * PURE: whether a section's list is open. Your choice wins; with none, the
+ * list of the section you are in is open and the others are closed. Only
+ * the arrows write choices, so visiting a section never pins its list open.
+ */
+export function isSectionOpen(
+  choices: NavOpenChoices,
+  id: string,
+  activeSection: string | null
+): boolean {
+  return choices[id] ?? id === activeSection;
+}
+
+/** PURE: the choices once the arrow of `id` is pressed. */
+export function toggleSectionChoice(
+  choices: NavOpenChoices,
+  id: string,
+  activeSection: string | null
+): NavOpenChoices {
+  return { ...choices, [id]: !isSectionOpen(choices, id, activeSection) };
+}
+
+/** The remembered choices, read leniently: anything but booleans is dropped. */
+function readOpenChoices(): NavOpenChoices {
+  const raw = window.localStorage.getItem(NAV_OPEN_KEY);
+  const stored: unknown = raw ? JSON.parse(raw) : {};
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(stored).filter(
+      (e): e is [string, boolean] => typeof e[1] === "boolean"
+    )
+  );
+}
+
+/**
+ * Which section lists are open (`isSectionOpen`). First paint has no choices
+ * (server and client alike), so only the active section's list is open; the
+ * remembered choices are read once mounted. Storage can be absent or throw:
+ * the arrows then still open and close, unremembered.
+ */
+function useOpenSections(
+  activeSection: string | null
+): [(id: string) => boolean, (id: string) => void] {
+  const [choices, setChoices] = useState<NavOpenChoices>({});
+  useEffect(() => {
+    try {
+      setChoices(readOpenChoices());
+    } catch {
+      // Not remembered: the lists start from the active section.
+    }
+  }, []);
+  const toggle = useCallback(
+    (id: string) => {
+      setChoices((prev) => {
+        const next = toggleSectionChoice(prev, id, activeSection);
+        try {
+          window.localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(next));
+        } catch {
+          // Not remembered this time; the list still opens and closes.
+        }
+        return next;
+      });
+    },
+    [activeSection]
+  );
+  const isOpen = useCallback(
+    (id: string) => isSectionOpen(choices, id, activeSection),
+    [choices, activeSection]
+  );
+  return [isOpen, toggle];
 }
 
 // ─── Preferences ────────────────────────────────────────────────────
@@ -206,19 +242,15 @@ function useCollapsedPreference(): [boolean, (next: boolean) => void] {
 // ─── Desktop sidebar / rail ─────────────────────────────────────────
 
 export function SideNav() {
-  const role = useConsoleRole();
-  const groups = useNavGroups();
-  const label = useNavLabel();
+  const { groups, activeSection, activePage, badges } = useNavState();
+  const words = useNavWords();
   const t = useT(CATALOGS);
-  const [allTools, setAllTools] = useAllTools();
   const preview = useMemberPreview();
   // The beside panel's switch: the one place it always comes back on
   // (`app/_lib/beside`), for every viewer.
   const beside = useBeside();
   const tb = useT(BESIDE_CATALOGS);
-  const badges = useConsoleBadges();
-  const pathname = usePathname() ?? "";
-  const active = activeNavId(pathname);
+  const [listOpen, toggle] = useOpenSections(activeSection);
   const [collapsed, setCollapsed] = useCollapsedPreference();
   const wide = useMediaQuery(LG_UP);
   // The rail shows below lg always, and at lg when the owner collapsed it.
@@ -242,18 +274,26 @@ export function SideNav() {
                 className="mx-2 my-2 h-px bg-foreground/[0.06] lg:hidden lg:nav-collapsed:block"
               />
               <p className="hidden px-2.5 pb-1.5 pt-3.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-foreground/65 lg:block lg:nav-collapsed:hidden">
-                {group.label}
+                {words.group(group.id)}
               </p>
             </>
           ) : null}
           <ul className="flex flex-col gap-px">
-            {group.items.map((item) => (
-              <li key={item.id}>
-                <SidebarLink
-                  item={item}
-                  label={label(item)}
-                  active={active === item.id}
-                  badge={badges[item.id as NavId]}
+            {group.sections.map((view) => (
+              <li key={view.section.id}>
+                <SidebarSection
+                  view={view}
+                  label={words.section(view.section)}
+                  pageLabel={words.page}
+                  toggleLabel={words.toggle(
+                    listOpen(view.section.id),
+                    words.section(view.section)
+                  )}
+                  activeSection={activeSection}
+                  activePage={activePage}
+                  badge={sectionBadge(view, badges)}
+                  open={listOpen(view.section.id)}
+                  onToggle={() => toggle(view.section.id)}
                   rail={rail}
                 />
               </li>
@@ -263,16 +303,6 @@ export function SideNav() {
       ))}
 
       <div className="mt-auto flex flex-col gap-px pt-3">
-        {role === "admin" && (
-          <NavToggle
-            Icon={Wrench}
-            label={t("nav.allTools")}
-            hint={t("nav.allTools.hint")}
-            on={allTools}
-            onToggle={() => setAllTools(!allTools)}
-            rail={rail}
-          />
-        )}
         {beside && (
           <NavToggle
             // The shape says the state too, not the fill alone: a drawn
@@ -323,11 +353,10 @@ export function SideNav() {
 }
 
 /**
- * One of the admin's switches at the foot of the nav: "All tools" (audit
- * a48761f2 PA-G-06: every operator group after the client places) and
- * "Preview member menu" (`member-preview.tsx`). A toggle button
- * (`aria-pressed`), the rail's icon in the 56px widths, its label and state
- * beside it when wide.
+ * One of the switches at the foot of the nav: "Open beside the page" and,
+ * for an admin, "Preview member menu" (`member-preview.tsx`). A toggle
+ * button (`aria-pressed`), the rail's icon in the 56px widths, its label and
+ * state beside it when wide.
  */
 function NavToggle({
   Icon,
@@ -376,60 +405,143 @@ function NavToggle({
   );
 }
 
-function SidebarLink({
-  item,
+/** Whether the page you are on IS the section's row (not one of its pages). */
+function rowIsCurrent(
+  view: NavSectionView,
+  activeSection: string | null,
+  activePage: NavId | null
+): boolean {
+  if (activeSection !== view.section.id) return false;
+  return !view.pages.some((p) => p.id === activePage);
+}
+
+/**
+ * A section: its row (the link to its page, its badge) and, when it lists
+ * pages, the arrow that opens the list beneath it. The rail shows the row's
+ * icon only; the list is for the wide sidebar.
+ */
+function SidebarSection({
+  view,
   label,
-  active,
+  pageLabel,
+  toggleLabel,
+  activeSection,
+  activePage,
   badge,
+  open,
+  onToggle,
   rail,
 }: {
-  item: NavItem;
+  view: NavSectionView;
   label: string;
-  active: boolean;
+  pageLabel: (item: NavItem) => string;
+  toggleLabel: string;
+  activeSection: string | null;
+  activePage: NavId | null;
   badge: NavBadge | undefined;
+  open: boolean;
+  onToggle: () => void;
   rail: boolean;
 }) {
-  const Icon = NAV_ICONS[item.icon];
+  const Icon = NAV_ICONS[view.section.icon];
+  const current = rowIsCurrent(view, activeSection, activePage);
+  const inside = activeSection === view.section.id && !current;
+  const hasList = view.pages.length > 0;
+  const listId = `nav-list-${view.section.id}`;
   // Wide-only pieces: hidden in the rail (md–lg, or collapsed at lg).
   const wideOnly = "hidden lg:inline-flex lg:nav-collapsed:hidden";
   const railOnly = "lg:hidden lg:nav-collapsed:block";
 
   return (
-    <Tooltip
-      content={badge ? `${label} · ${badge.text}` : label}
-      placement="right"
-      delay={300}
-      closeDelay={0}
-      isDisabled={!rail}
-    >
-      <Link
-        href={item.href}
-        aria-current={active ? "page" : undefined}
-        className={[
-          "relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] tracking-tight transition-colors",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-          "justify-center px-0 lg:justify-start lg:px-2.5",
-          "lg:nav-collapsed:justify-center lg:nav-collapsed:px-0",
-          active
-            ? "bg-foreground/[0.07] font-semibold text-foreground"
-            : "font-medium text-foreground/65 hover:bg-content2/50 hover:text-foreground",
-        ].join(" ")}
-      >
-        <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-        <span className="sr-only lg:not-sr-only lg:nav-collapsed:sr-only">
-          {label}
-        </span>
-        {badge && (
-          <>
-            <BadgePill badge={badge} className={`ml-auto ${wideOnly}`} />
-            <span
+    <>
+      <div className="flex items-center gap-px">
+        <Tooltip
+          content={badge ? `${label} · ${badge.text}` : label}
+          placement="right"
+          delay={300}
+          closeDelay={0}
+          isDisabled={!rail}
+        >
+          <Link
+            href={view.href}
+            aria-current={current ? "page" : undefined}
+            className={[
+              "relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-[13px] tracking-tight transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              "justify-center px-0 lg:justify-start lg:px-2.5",
+              "lg:nav-collapsed:justify-center lg:nav-collapsed:px-0",
+              current
+                ? "bg-foreground/[0.07] font-semibold text-foreground"
+                : inside
+                  ? "font-semibold text-foreground hover:bg-content2/50"
+                  : "font-medium text-foreground/65 hover:bg-content2/50 hover:text-foreground",
+            ].join(" ")}
+          >
+            <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+            <span className="sr-only truncate lg:not-sr-only lg:nav-collapsed:sr-only">
+              {label}
+            </span>
+            {badge && (
+              <>
+                <BadgePill badge={badge} className={`ml-auto ${wideOnly}`} />
+                <span
+                  aria-hidden
+                  className={`absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full ${BADGE_DOT[badge.tone]} ${railOnly}`}
+                />
+              </>
+            )}
+          </Link>
+        </Tooltip>
+        {hasList && (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            aria-label={toggleLabel}
+            className={[
+              "h-8 w-7 shrink-0 items-center justify-center rounded-lg text-foreground/65 transition-colors",
+              "hover:bg-content2/50 hover:text-foreground",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              wideOnly,
+            ].join(" ")}
+          >
+            <ChevronRight
+              className={[
+                "h-3.5 w-3.5 transition-transform motion-reduce:transition-none",
+                open ? "rotate-90" : "",
+              ].join(" ")}
+              strokeWidth={2}
               aria-hidden
-              className={`absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full ${BADGE_DOT[badge.tone]} ${railOnly}`}
             />
-          </>
+          </button>
         )}
-      </Link>
-    </Tooltip>
+      </div>
+      {hasList && open && (
+        <ul
+          id={listId}
+          className="mb-1 ml-[18px] mt-px hidden flex-col gap-px border-l border-foreground/[0.08] pl-2 lg:flex lg:nav-collapsed:hidden"
+        >
+          {view.pages.map((page) => (
+            <li key={page.id}>
+              <Link
+                href={page.href}
+                aria-current={activePage === page.id ? "page" : undefined}
+                className={[
+                  "flex h-7 items-center rounded-lg px-2 text-[12.5px] tracking-tight transition-colors",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                  activePage === page.id
+                    ? "bg-foreground/[0.07] font-semibold text-foreground"
+                    : "font-medium text-foreground/65 hover:bg-content2/50 hover:text-foreground",
+                ].join(" ")}
+              >
+                <span className="truncate">{pageLabel(page)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -473,14 +585,11 @@ export function NavDrawer({
   operatorName,
 }: NavDrawerProps) {
   const role = useConsoleRole();
-  const groups = useNavGroups();
-  const label = useNavLabel();
+  const { groups, activeSection, activePage, badges } = useNavState();
+  const words = useNavWords();
   const t = useT(CATALOGS);
-  const [allTools, setAllTools] = useAllTools();
   const preview = useMemberPreview();
-  const badges = useConsoleBadges();
-  const pathname = usePathname() ?? "";
-  const active = activeNavId(pathname);
+  const [listOpen, toggle] = useOpenSections(activeSection);
 
   const who = operatorName ?? operatorEmail ?? t("user.signedIn");
   const initial = who.charAt(0).toUpperCase();
@@ -529,17 +638,25 @@ export function NavDrawer({
               <div key={group.id}>
                 {group.label && (
                   <p className="px-3 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-foreground/65">
-                    {group.label}
+                    {words.group(group.id)}
                   </p>
                 )}
                 <ul className="flex flex-col gap-px">
-                  {group.items.map((item) => (
-                    <li key={item.id}>
-                      <DrawerLink
-                        item={item}
-                        label={label(item)}
-                        active={active === item.id}
-                        badge={badges[item.id as NavId]}
+                  {group.sections.map((view) => (
+                    <li key={view.section.id}>
+                      <DrawerSection
+                        view={view}
+                        label={words.section(view.section)}
+                        pageLabel={words.page}
+                        toggleLabel={words.toggle(
+                          listOpen(view.section.id),
+                          words.section(view.section)
+                        )}
+                        activeSection={activeSection}
+                        activePage={activePage}
+                        badge={sectionBadge(view, badges)}
+                        open={listOpen(view.section.id)}
+                        onToggle={() => toggle(view.section.id)}
                         onNavigate={onClose}
                       />
                     </li>
@@ -548,15 +665,6 @@ export function NavDrawer({
               </div>
             ))}
           </nav>
-          {role === "admin" && (
-            <DrawerToggle
-              Icon={Wrench}
-              label={t("nav.allTools")}
-              hint={t("nav.allTools.hint")}
-              on={allTools}
-              onToggle={() => setAllTools(!allTools)}
-            />
-          )}
           {preview.available && (
             <DrawerToggle
               Icon={Eye}
@@ -634,42 +742,105 @@ function DrawerToggle({
   );
 }
 
-function DrawerLink({
-  item,
+/** A section in the phone drawer: 44px rows, its list beneath its arrow. */
+function DrawerSection({
+  view,
   label,
-  active,
+  pageLabel,
+  toggleLabel,
+  activeSection,
+  activePage,
   badge,
+  open,
+  onToggle,
   onNavigate,
 }: {
-  item: NavItem;
+  view: NavSectionView;
   label: string;
-  active: boolean;
+  pageLabel: (item: NavItem) => string;
+  toggleLabel: string;
+  activeSection: string | null;
+  activePage: NavId | null;
   badge: NavBadge | undefined;
+  open: boolean;
+  onToggle: () => void;
   onNavigate: () => void;
 }) {
-  const Icon = NAV_ICONS[item.icon];
+  const Icon = NAV_ICONS[view.section.icon];
+  const current = rowIsCurrent(view, activeSection, activePage);
+  const hasList = view.pages.length > 0;
+  const listId = `nav-drawer-list-${view.section.id}`;
   return (
-    <Link
-      href={item.href}
-      // Navigating closes the drawer: a drawer left over the page the reader
-      // asked for would hide it (also when they tap the page they are on).
-      onClick={onNavigate}
-      aria-current={active ? "page" : undefined}
-      className={[
-        "flex h-11 items-center gap-3 rounded-lg px-3 text-[14px] transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-        active
-          ? "bg-foreground/[0.07] font-semibold text-foreground"
-          : "font-medium text-foreground/75 hover:bg-content2/50 hover:text-foreground",
-      ].join(" ")}
-    >
-      <Icon
-        className="h-[18px] w-[18px] shrink-0"
-        strokeWidth={2}
-        aria-hidden
-      />
-      <span className="flex-1">{label}</span>
-      {badge && <BadgePill badge={badge} className="inline-flex" />}
-    </Link>
+    <>
+      <div className="flex items-center gap-px">
+        <Link
+          href={view.href}
+          // Navigating closes the drawer: a drawer left over the page the
+          // reader asked for would hide it (also when they tap the page they
+          // are on).
+          onClick={onNavigate}
+          aria-current={current ? "page" : undefined}
+          className={[
+            "flex h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-[14px] transition-colors",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+            current
+              ? "bg-foreground/[0.07] font-semibold text-foreground"
+              : "font-medium text-foreground/75 hover:bg-content2/50 hover:text-foreground",
+          ].join(" ")}
+        >
+          <Icon
+            className="h-[18px] w-[18px] shrink-0"
+            strokeWidth={2}
+            aria-hidden
+          />
+          <span className="flex-1 truncate">{label}</span>
+          {badge && <BadgePill badge={badge} className="inline-flex" />}
+        </Link>
+        {hasList && (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            aria-label={toggleLabel}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-foreground/65 hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <ChevronRight
+              className={[
+                "h-4 w-4 transition-transform motion-reduce:transition-none",
+                open ? "rotate-90" : "",
+              ].join(" ")}
+              strokeWidth={2}
+              aria-hidden
+            />
+          </button>
+        )}
+      </div>
+      {hasList && open && (
+        <ul
+          id={listId}
+          className="mb-1 ml-[21px] flex flex-col gap-px border-l border-foreground/[0.08] pl-2"
+        >
+          {view.pages.map((page) => (
+            <li key={page.id}>
+              <Link
+                href={page.href}
+                onClick={onNavigate}
+                aria-current={activePage === page.id ? "page" : undefined}
+                className={[
+                  "flex h-11 items-center rounded-lg px-3 text-[14px] transition-colors",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                  activePage === page.id
+                    ? "bg-foreground/[0.07] font-semibold text-foreground"
+                    : "font-medium text-foreground/75 hover:bg-content2/50 hover:text-foreground",
+                ].join(" ")}
+              >
+                <span className="truncate">{pageLabel(page)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }

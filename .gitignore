@@ -77,6 +77,8 @@ kratos/kratos.yml.*
 # MinIO runtime data (never source-controlled)
 data/
 **/.minio.sys/
+# …but pod admin's Data section page is source (route `/data`).
+!apps/pod-admin/app/(admin)/data/
 
 # Cloudflare Wrangler build artifacts
 .wrangler/

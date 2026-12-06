@@ -233,7 +233,7 @@ import { ProposalReview } from "./ProposalReview";
 
 const render = () =>
   renderToStaticMarkup(
-    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" details />
   );
 
 const text = (html: string) =>

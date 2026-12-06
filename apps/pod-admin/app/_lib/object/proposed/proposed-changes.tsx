@@ -27,6 +27,7 @@
  */
 
 import { useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { Button, Spinner } from "@heroui/react";
 import { ChevronLeft, ChevronRight, PenLine, RotateCw } from "lucide-react";
 import {
@@ -47,6 +48,7 @@ import { RequestUnreadable } from "../../../proposal/[id]/RequestUnreadable";
 import { PROPOSED_CHANGES_CATALOGS } from "./copy";
 import {
   oldestFirst,
+  openedChange,
   overlapping,
   pendingChangesInput,
   shownChange,
@@ -77,6 +79,11 @@ export interface ProposedChanges {
   close: () => void;
   /** A decision was made here: read the object and the list again. */
   decided: () => void;
+  /**
+   * The request the address named (`?change=<id>`) that no longer waits: the
+   * object's page draws it above the object, decided line and change folded.
+   */
+  decidedChangeId: string | null;
 }
 
 /** The changes waiting on one object, and which one its page shows. */
@@ -88,8 +95,11 @@ export function useProposedChanges(
     staleTime: 30_000,
   });
   const utils = trpc.useUtils();
-  const [open, setOpen] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
+  // `/proposal/<id>` sends a request about this object here with `?change=`.
+  const named = useSearchParams()?.get("change") ?? null;
+  const [open, setOpen] = useState(named !== null);
+  const [picked, setPicked] = useState<string | null>(named);
+  const [looking, setLooking] = useState<string | null>(named);
 
   const read: PendingRead = list.isError
     ? { status: "failed", retry: () => void list.refetch() }
@@ -108,16 +118,25 @@ export function useProposedChanges(
       : { status: "loading" };
   const items = read.status === "ok" ? read.items : [];
   const shown = shownChange(items, picked);
+  const opened = openedChange(looking, {
+    status: read.status,
+    ids: items.map((c) => c.id),
+  });
   return {
+    decidedChangeId: opened.kind === "decided" ? opened.id : null,
     read,
     open: open && shown !== null,
     shown,
     toggle: () => setOpen((o) => !o),
     pick: (id) => {
       setPicked(id);
+      setLooking(id);
       setOpen(true);
     },
-    close: () => setOpen(false),
+    close: () => {
+      setOpen(false);
+      setLooking(null);
+    },
     decided: () => {
       setOpen(false);
       setPicked(null);
@@ -205,7 +224,16 @@ export function ProposedChangesDoor({
       {changes.open && changes.shown ? (
         <ProposedChangePanel changes={changes} shown={changes.shown} />
       ) : (
-        children
+        <>
+          {changes.decidedChangeId && (
+            <ObjectRequest
+              key={changes.decidedChangeId}
+              proposalId={changes.decidedChangeId}
+              onDecided={changes.decided}
+            />
+          )}
+          {children}
+        </>
       )}
     </>
   );
