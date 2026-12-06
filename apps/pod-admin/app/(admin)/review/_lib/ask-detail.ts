@@ -317,7 +317,6 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
           description,
           recommended,
           // A risky option keeps its caution, so the control can mark it.
-          ...(caution ? { caution } : {}),
         })
       );
       return {
