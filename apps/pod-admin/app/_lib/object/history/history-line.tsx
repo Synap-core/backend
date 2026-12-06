@@ -540,7 +540,7 @@ function WaitingFrame({ p, t }: { p: WaitingProposal; t: T }) {
 }
 
 /** One past act: what changed, who, through which request, decided how. */
-function ActBody({ act, t }: { act: HistoryAct; t: T }) {
+export function ActBody({ act, t }: { act: HistoryAct; t: T }) {
   const line = t("act.line", { verb: act.verb, object: act.object });
   return (
     <div

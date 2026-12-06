@@ -24,8 +24,10 @@ import { SessionBody } from "../object/views/session-body";
 import { GoalObject } from "../object/views/goal-object";
 import { ProcessObject } from "../object/views/process-object";
 import { openPath } from "../../open/open-shell";
+import { TimePanel } from "../object/time/time-panel";
 import {
   BESIDE_PARAM,
+  besideObject,
   parseBesideParam,
   type BesideTarget,
 } from "./beside-model";
@@ -70,7 +72,8 @@ function LiveBesidePanel({
   // Try again mounts the body anew: its reads, which failed, run again.
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const page = openPath(target.kind, target.id);
+  const about = besideObject(target);
+  const page = openPath(about.kind, about.id);
 
   const copyLink = async () => {
     try {
@@ -133,5 +136,7 @@ function BesideBody({ target }: { target: BesideTarget }) {
       );
     case "channel":
       return <ChannelView id={target.id} frame={BESIDE_FRAME} />;
+    case "time":
+      return <TimePanel documentId={target.id} />;
   }
 }
