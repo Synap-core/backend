@@ -89,6 +89,12 @@
  *     targeting it (`sessionSubjectWhere`, the list's `subject` narrow).
  * Far ends are not narrowed: an edge still says what it points at.
  *
+ * ── BY THE WORDS USED FOR IT (the resume read) ─────────────────────────────
+ * `query` narrows the window to the sessions whose title or goal holds every
+ * word of one of its topics (`session-topics.ts`, the list's `topics`
+ * clause), and lifts the settle window like a focus: "where does the work I
+ * asked for stand" is asked of stale and closed work too.
+ *
  * ── WHAT THE SESSIONS POINT AT ──────────────────────────────────────────────
  * Besides sessions, the read carries three kinds of node, each derived by the
  * rule that already owns it (`work-graph-nodes.ts`), never here:
@@ -185,6 +191,8 @@ import {
 } from "./session-holder.js";
 
 import { resolveSessionSubject } from "./session-subject.js";
+import { parseSessionQuery, type SessionTopic } from "./session-topics.js";
+import { TRPCError } from "@trpc/server";
 import { loadSessionLiveness } from "../runs/session-liveness.js";
 
 import {
@@ -645,6 +653,12 @@ export interface BuildWorkGraphInput {
   /** Narrow the window to the sessions on this thing (see the header). */
   subjectEntityId?: string;
   /**
+   * Narrow the window to the sessions found by these words (see the header,
+   * `parseSessionQuery`). A query with no word to match is refused
+   * (BAD_REQUEST), never read as "nothing matches".
+   */
+  query?: string;
+  /**
    * What the calling key's grant lets the graph draw (`workGraphReach`).
    * Absent = whole (a person, or a key that reads every subject). Narrowed:
    * the nodes are the sessions the grant reads, and the parts that read past
@@ -725,7 +739,16 @@ export async function buildWorkGraph(
   // asks the count (same WHERE) how many it left out. A goal or a wave keeps
   // its settled work of any age (B4): no settle window under a focus.
   const focus = input.focus;
-  const allSettled = !!focus;
+  let topics: SessionTopic[] | undefined;
+  if (input.query !== undefined) {
+    const parsed = parseSessionQuery(input.query);
+    if (!parsed.ok) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: parsed.error });
+    }
+    topics = parsed.topics;
+  }
+  // A query asks of stale and closed work too, as a goal or a wave does.
+  const allSettled = !!focus || !!topics;
   const windowQuery: SessionListQuery = {
     userId,
     scope,
@@ -744,6 +767,7 @@ export async function buildWorkGraph(
       ? { waveRootId: focus.rootSessionId }
       : {}),
     ...(input.playbookId ? { followsPlaybookId: input.playbookId } : {}),
+    ...(topics ? { topics } : {}),
     ...(input.subjectEntityId
       ? {
           subject: await resolveSessionSubject({

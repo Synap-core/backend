@@ -31,6 +31,7 @@ import {
   readSessionDeploys,
 } from "../services/focus-sessions/session-lean.js";
 import { sessionListConditions } from "../services/focus-sessions/session-list-conditions.js";
+import { SESSION_QUERY_MAX_CHARS } from "../services/focus-sessions/session-topics.js";
 import {
   resolveSessionSubject,
   sessionSubjectInputSchema,
@@ -763,7 +764,9 @@ export const focusSessionsRouter = router({
    * it, or filed in a goal whose method it is; each node's `playbookMatch`
    * says which), `subjectEntityId` to the sessions on one thing. Both are
    * clauses of the list's WHERE; goal-filed and worker sessions are often
-   * `run`-kind, so pair them with `kind: "all"`.
+   * `run`-kind, so pair them with `kind: "all"`. `query` narrows it to the
+   * sessions found by words (topics split on commas), settled work of any age
+   * included.
    */
   graph: protectedProcedure
     .input(
@@ -785,6 +788,11 @@ export const focusSessionsRouter = router({
           playbookId: z.string().uuid().optional(),
           /** Only the sessions on this thing: its subject, or a worker targeting it. */
           subjectEntityId: z.string().uuid().optional(),
+          /**
+           * Only the sessions found by these words: topics split on commas,
+           * every word of a topic in the title or goal (`session-topics.ts`).
+           */
+          query: z.string().max(SESSION_QUERY_MAX_CHARS).optional(),
         })
         .refine((i) => !(i.trackId && i.rootSessionId), {
           message: "Pass trackId or rootSessionId, not both.",
@@ -806,6 +814,7 @@ export const focusSessionsRouter = router({
             : undefined,
         playbookId: input.playbookId,
         subjectEntityId: input.subjectEntityId,
+        query: input.query,
       });
       // The apps draw the map from a few fields of each node: the rest of
       // the row stays on the pod (`WORK_GRAPH_APP_NODE_FIELDS`).
