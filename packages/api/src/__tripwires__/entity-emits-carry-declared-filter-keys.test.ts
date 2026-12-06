@@ -41,7 +41,6 @@ const KNOWN_MISSING = new Set([
   "packages/api/src/routers/proposals.ts",
   "packages/api/src/routers/hub-protocol/rest/workspaces.ts",
   "packages/api/src/routers/hub-protocol/rest/projects.ts",
-  "packages/api/src/routers/proposals/executors/entity.ts",
   "packages/jobs/src/workers/steps/output.ts",
 ]);
 

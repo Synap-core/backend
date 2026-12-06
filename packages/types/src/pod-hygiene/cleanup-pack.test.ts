@@ -388,10 +388,12 @@ describe("cleanupItemReason", () => {
         UNDO
       );
     }
-    // No action has a user-reachable inverse door yet (FD5; v3 rows flip
-    // with the handler that ships their undo).
+    // No v2 action has a user-reachable inverse door (FD5); a v3 row flips
+    // with the handler that ships its undo (merge_entities, merge_playbooks,
+    // add_link: pod health W2 lane B).
+    const undoable = new Set(["merge_entities", "merge_playbooks", "add_link"]);
     expect(Object.values(CLEANUP_ACTION_REVERSIBLE)).toEqual(
-      CLEANUP_PACK_ACTIONS.map(() => false)
+      CLEANUP_PACK_ACTIONS.map((a) => undoable.has(a))
     );
   });
 });
@@ -624,6 +626,10 @@ describe("cleanup pack v3", () => {
       "merge_entities",
       "merge_playbooks",
       "add_link",
+    ] as const) {
+      expect(CLEANUP_ACTION_REVERSIBLE[action]).toBe(true);
+    }
+    for (const action of [
       "retire_agent",
       "widen_auto_approve",
       "propose_reaction",

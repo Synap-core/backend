@@ -12,8 +12,6 @@ import {
   getWorkspaceMembership,
   relations,
   ProfileResolutionService,
-  mergeEntities,
-  type MergeMaterializedStamp,
   type PropertyDecisionMap,
   type LinkEndpointType,
   type LinkType,
@@ -42,7 +40,12 @@ import {
   readEntityUndoSnapshot,
   stampEntityUpdate,
 } from "../../../services/proposals/stamp-materialized.js";
-import { emitSideEffects } from "@synap/events";
+import {
+  applyEntityMerge,
+  emitEntityMergeEffects,
+  type AppliedEntityMerge,
+  type EntityMergeStamp,
+} from "../../../services/entities/entity-merge.js";
 import type { Context } from "../../../context.js";
 import {
   registerProposalExecutor,
@@ -1101,12 +1104,12 @@ export function registerEntityExecutors(): void {
       const ownerUserId =
         (typeof raw.sourceId === "string" && raw.sourceId) || winnerRow.userId;
 
-      let result;
+      let applied: AppliedEntityMerge;
       try {
-        result = await mergeEntities(db, {
+        applied = await applyEntityMerge({
           winnerId: raw.winnerId,
           loserId: raw.loserId,
-          userId: ownerUserId,
+          ownerUserId,
         });
       } catch (err) {
         logger.warn(
@@ -1125,49 +1128,14 @@ export function registerEntityExecutors(): void {
       // The winner's grown properties reach the property index by
       // themselves: the database keeps it on every entity write (0479).
 
-      // Invertibility stamp for full unmerge (mirrors MergeMaterializedStamp).
-      const m = result.materialized;
+      // Invertibility stamp for full unmerge (mirrors MergeMaterializedStamp),
+      // built by the shared path (`services/entities/entity-merge.ts`).
       const mergeStamp: NonNullable<ProposalMaterializedRecord["merge"]> &
-        MergeMaterializedStamp & { winnerId: string; loserId: string } = {
-        winnerId: result.winnerId,
-        loserId: result.loserId,
-        movedSignalIds: m.movedSignalIds,
-        movedExternalLinkIds: m.movedExternalLinkIds,
-        movedFacetIds: m.movedFacetIds,
-        rewiredRelations: m.rewiredRelations,
-        documentMoved: m.documentMoved,
-        // Also stamp bare ids for older clients that still read rewiredRelationIds.
-        rewiredRelationIds: m.rewiredRelations.map((r) => r.id),
-      };
-      if (m.winnerFacetIds?.length)
-        mergeStamp.winnerFacetIds = m.winnerFacetIds;
-      if (m.rewiredMessageLinkIds?.length) {
-        mergeStamp.rewiredMessageLinkIds = m.rewiredMessageLinkIds;
-      }
-      if (m.rewiredLinkIds?.length)
-        mergeStamp.rewiredLinkIds = m.rewiredLinkIds;
-      if (m.deletedRelationIds?.length) {
-        mergeStamp.deletedRelationIds = m.deletedRelationIds;
-      }
+        EntityMergeStamp = applied.stamp;
 
       // Full pre-merge snapshots from mergeEntities (title/preview/properties/
       // documentId/systemData). Overlay detector snapshots so review UI fields
       // (profileSlug etc.) are preserved while unmerge always has enough.
-      const fullWinnerSnapshot = {
-        title: result.previousWinnerSnapshot.title,
-        preview: result.previousWinnerSnapshot.preview,
-        properties: result.previousWinnerSnapshot.properties,
-        documentId: result.previousWinnerSnapshot.documentId,
-        systemData: result.previousWinnerSnapshot.systemData,
-      };
-      const fullLoserSnapshot = {
-        title: result.previousLoserSnapshot.title,
-        preview: result.previousLoserSnapshot.preview,
-        properties: result.previousLoserSnapshot.properties,
-        documentId: result.previousLoserSnapshot.documentId,
-        systemData: result.previousLoserSnapshot.systemData,
-      };
-
       const nextData = {
         ...raw,
         sourceId: raw.sourceId ?? ownerUserId,
@@ -1176,11 +1144,11 @@ export function registerEntityExecutors(): void {
         // restores the exact pre-merge entity state.
         previousWinnerSnapshot: {
           ...(raw.previousWinnerSnapshot ?? {}),
-          ...fullWinnerSnapshot,
+          ...applied.previousWinnerSnapshot,
         },
         previousLoserSnapshot: {
           ...(raw.previousLoserSnapshot ?? {}),
-          ...fullLoserSnapshot,
+          ...applied.previousLoserSnapshot,
         },
         materialized: {
           ...(typeof raw.materialized === "object" && raw.materialized
@@ -1202,22 +1170,12 @@ export function registerEntityExecutors(): void {
       });
 
       // Search/embeddings/realtime — mergeEntities is data-plane only.
-      const governanceWorkspaceId = proposal.workspaceId ?? null;
-      emitSideEffects({
-        subjectType: "entity",
-        action: "update",
-        subjectId: result.winnerId,
-        userId: ownerUserId,
-        workspaceId: governanceWorkspaceId,
-        data: { reason: "entity.merge", loserId: result.loserId },
-      });
-      emitSideEffects({
-        subjectType: "entity",
-        action: "delete",
-        subjectId: result.loserId,
-        userId: ownerUserId,
-        workspaceId: governanceWorkspaceId,
-        data: { reason: "entity.merge", winnerId: result.winnerId },
+      emitEntityMergeEffects({
+        winnerId: applied.winnerId,
+        loserId: applied.loserId,
+        profileSlug: applied.profileSlug,
+        ownerUserId,
+        workspaceId: proposal.workspaceId ?? null,
       });
 
       // Report to IS telemetry (fire-and-forget — never blocks)
