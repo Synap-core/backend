@@ -69,6 +69,11 @@ import {
   installRendererBundle,
   type InstalledRendererBundle,
 } from "./install-renderer-bundle.js";
+import { isSecureControlPlane } from "./control-plane-transport.js";
+import {
+  rendererBundleReasonCode,
+  reportRendererBundleOutcome,
+} from "./renderer-bundle-outcome.js";
 
 /** Synap's own renderer bundle (app-bases `renderer-bundles/synap-renderers.yaml`). */
 export const SYNAP_RENDERERS_SLUG = "synap-renderers";
@@ -84,8 +89,9 @@ export const RENDERER_BUNDLE_PLAN_REQUIRED =
 export const RENDERER_BUNDLE_POD_NOT_LIVE =
   "renderer_bundle_pod_not_live" as const;
 /**
- * The control plane keeps ONE row per bundle (its version is updated in
- * place), so an exact version it no longer holds was replaced by a newer one.
+ * The control plane keeps the last 20 versions of a bundle (it kept ONE row,
+ * updated in place, before control-plane-api feat/renderer-bundle-versions),
+ * so an exact version it no longer holds was replaced by newer ones.
  */
 export const RENDERER_BUNDLE_VERSION_GONE =
   "renderer_bundle_version_gone" as const;
@@ -99,9 +105,6 @@ const CP_POD_JWT_REQUIRED = "POD_JWT_REQUIRED";
 
 /** A ~5 MB definition: more than the 8 s the catalog reads take. */
 const FETCH_TIMEOUT_MS = 30_000;
-
-/** The only hosts a control plane may be reached at over plain http (development). */
-const PLAIN_HTTP_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
 function refused(reasonCode: string, message: string): TRPCError {
   return new TRPCError({ code: "FORBIDDEN", message, cause: { reasonCode } });
@@ -120,19 +123,6 @@ function unverified(message: string): TRPCError {
     message,
     cause: { code: "MARKET_OFFICIAL_UNVERIFIED" },
   });
-}
-
-/** https, or http on localhost / 127.0.0.1 only. */
-function isSecureControlPlane(base: string): boolean {
-  try {
-    const url = new URL(base);
-    return (
-      url.protocol === "https:" ||
-      (url.protocol === "http:" && PLAIN_HTTP_HOSTS.has(url.hostname))
-    );
-  } catch {
-    return false;
-  }
 }
 
 /** What the CP served: its row's version and the definition. */
@@ -440,9 +430,14 @@ export async function installOfficialRendererBundle(input: {
   InstalledRendererBundle & { receipt: PackageUpdateReceipt | null }
 > {
   const timer = startRendererInstallTimer(input.slug);
+  const appliedBy = input.appliedBy ?? "person";
+  // Set once the CP delivered a version: only then is the attempt reported
+  // (a refused or failed fetch is already known to the CP).
+  let received: string | null = null;
   let installed: InstalledRendererBundle;
   try {
     const fetched = await fetchOfficialRendererBundle({ ...input, timer });
+    received = fetched.version;
     const contentHash = await timer.time("admit", () =>
       admitOfficialRendererBundle({ ...input, fetched })
     );
@@ -465,9 +460,28 @@ export async function installOfficialRendererBundle(input: {
       contentHash,
       timer,
     });
-    timer.finish("installed", { version: installed.version });
+    // Never awaited, never throws: the report cannot fail or slow the install.
+    void reportRendererBundleOutcome({
+      slug: input.slug,
+      version: installed.version,
+      phase: "installed",
+      appliedBy,
+      fromVersion: installed.previousVersion,
+      setSha256: installed.setSha256,
+      summary: timer.finish("installed", { version: installed.version }),
+    });
   } catch (err) {
-    timer.finish("failed");
+    const summary = timer.finish("failed");
+    if (received) {
+      void reportRendererBundleOutcome({
+        slug: input.slug,
+        version: received,
+        phase: "install_failed",
+        reasonCode: rendererBundleReasonCode(err),
+        appliedBy,
+        summary,
+      });
+    }
     throw err;
   }
   await clearAfterRendererBundleInstall(installed.slug);
@@ -481,7 +495,7 @@ export async function installOfficialRendererBundle(input: {
           fromVersion: from,
           toVersion: installed.version,
           userId: input.userId,
-          source: input.appliedBy ?? "person",
+          source: appliedBy,
           changes: [
             {
               rowKind: RENDERER_BUNDLE_KIND,

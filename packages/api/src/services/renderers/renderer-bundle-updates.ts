@@ -197,8 +197,8 @@ export async function applyRendererBundleUpdate(input: {
   userId: string;
   appliedBy: "person" | "automatic";
 }): Promise<{ receipt: PackageUpdateReceipt | null }> {
-  // The control plane keeps one row per bundle: the version this caller saw
-  // may have been replaced since. Converge on the newest instead of failing
+  // The control plane keeps a bounded number of versions (one, on an older
+  // control plane): the version this caller saw may be gone since. Converge on the newest instead of failing
   // (an Undo never gets here: it restores the version kept on the pod).
   let target = input.version;
   const attempt = (version: string) =>

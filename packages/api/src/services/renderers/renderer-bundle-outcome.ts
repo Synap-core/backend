@@ -1,0 +1,131 @@
+/**
+ * The pod REPORTS each official renderer-bundle install attempt to its
+ * control plane (plan fcd104ef §4.E): `POST /internal/renderer-bundles/
+ * :slug/:version/outcome` under the same pod-signed `renderers` purpose as
+ * the fetch. So Synap sees a version failing across pods (and, later, stops
+ * or rolls it back by retiring it).
+ *
+ * Numbers and codes only, never user data: the phase, the pod's machine
+ * reason, who applied it, the phase timings of `install-timing.ts`, the set
+ * the pod holds.
+ *
+ * FAIL-SAFE. This never throws and is never awaited by the install: a CP
+ * that is down, slow, refuses (a control plane without the route answers
+ * 404) or a pod with no pod-signed credential only costs a debug log line.
+ * The install's own outcome never depends on it.
+ */
+import { createLogger } from "@synap-core/core";
+import { podCpAuthHeaders } from "@synap/database";
+import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { isSecureControlPlane } from "./control-plane-transport.js";
+import type { RendererInstallSummary } from "./install-timing.js";
+
+const logger = createLogger({ module: "renderer-bundle-outcome" });
+
+/** A report is small and optional: give up quickly. */
+const REPORT_TIMEOUT_MS = 5_000;
+
+/** What the CP accepts as a reason code; anything else is sent as `failed`. */
+const REASON_CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+export interface RendererBundleOutcomeReport {
+  slug: string;
+  /** The version the pod received (the install's target). */
+  version: string;
+  phase: "installed" | "install_failed";
+  /** The machine reason of a failed install (`rendererBundleReasonCode`). */
+  reasonCode?: string;
+  appliedBy: "person" | "automatic";
+  /** The version installed before this attempt. */
+  fromVersion?: string | null;
+  /** The pod's host-module set after a landed install. */
+  setSha256?: string;
+  summary: RendererInstallSummary | null;
+}
+
+/**
+ * The machine reason of a failed install: the cause's `reasonCode`, else its
+ * `code` (e.g. MARKET_OFFICIAL_UNVERIFIED), else the error's own code, else
+ * `failed`. Never a message.
+ */
+export function rendererBundleReasonCode(err: unknown): string {
+  const e = err as {
+    cause?: { reasonCode?: unknown; code?: unknown };
+    code?: unknown;
+  } | null;
+  for (const candidate of [e?.cause?.reasonCode, e?.cause?.code, e?.code]) {
+    if (typeof candidate === "string" && REASON_CODE.test(candidate)) {
+      return candidate;
+    }
+  }
+  return "failed";
+}
+
+/** The body the CP stores (routes/internal.ts `rendererBundleOutcomeSchema`). */
+export function rendererBundleOutcomeBody(
+  report: RendererBundleOutcomeReport
+): Record<string, unknown> {
+  const s = report.summary;
+  return {
+    phase: report.phase,
+    appliedBy: report.appliedBy,
+    ...(report.reasonCode ? { reasonCode: report.reasonCode } : {}),
+    ...(report.fromVersion !== undefined
+      ? { fromVersion: report.fromVersion }
+      : {}),
+    ...(report.setSha256 ? { setSha256: report.setSha256 } : {}),
+    ...(s
+      ? {
+          phaseMs: s.phasesMs,
+          totalMs: s.totalMs,
+          eventLoopMaxMs: s.eventLoopMaxDelayMs,
+          eventLoopP99Ms: s.eventLoopP99DelayMs,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Send one report. Resolves `sent`, `skipped` (no CP, plain http, no
+ * pod-signed credential) or `failed` (any error or non-2xx answer); never
+ * rejects.
+ */
+export async function reportRendererBundleOutcome(
+  report: RendererBundleOutcomeReport
+): Promise<"sent" | "skipped" | "failed"> {
+  try {
+    const base = controlPlaneBaseUrl();
+    if (!base || !isSecureControlPlane(base)) return "skipped";
+    const auth = await podCpAuthHeaders({
+      purpose: "renderers",
+      legacy: "internal-key",
+      controlPlaneUrl: base,
+    });
+    if (!auth || auth.via !== "pod-jwt") return "skipped";
+    const res = await fetch(
+      `${base.replace(/\/$/, "")}/internal/renderer-bundles/${encodeURIComponent(
+        report.slug
+      )}/${encodeURIComponent(report.version)}/outcome`,
+      {
+        method: "POST",
+        headers: { ...auth.headers, "Content-Type": "application/json" },
+        body: JSON.stringify(rendererBundleOutcomeBody(report)),
+        signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
+      }
+    );
+    if (!res.ok) {
+      logger.debug(
+        { slug: report.slug, version: report.version, status: res.status },
+        "The control plane did not record the renderer bundle install outcome"
+      );
+      return "failed";
+    }
+    return "sent";
+  } catch (err) {
+    logger.debug(
+      { err, slug: report.slug, version: report.version },
+      "Could not report the renderer bundle install outcome"
+    );
+    return "failed";
+  }
+}

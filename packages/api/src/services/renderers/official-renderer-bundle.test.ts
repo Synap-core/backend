@@ -22,6 +22,10 @@
  *     than asked is refused in every mode;
  *   - VERSION: the CP row's `package.version` is what is checked and stored,
  *     never `_meta.version`;
+ *   - the OUTCOME REPORT (plan fcd104ef §4.E): once the CP delivered a
+ *     version, the attempt is reported (installed, or install_failed with
+ *     its machine reason) with the install's timings; a refused fetch is
+ *     not; the report is never awaited and never fails the install;
  *   - the METADATA read (`?meta=1`, lane I1 contract, plan ad703ccd §3b.1):
  *     the newest row or one version's, parsed; the same refusals; a malformed
  *     answer throws (an unread version is never "no update").
@@ -42,6 +46,7 @@ const h = vi.hoisted(() => ({
     setSha256: "x",
     cells: [],
   })),
+  report: vi.fn(async (_report: Record<string, unknown>) => "sent"),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -87,6 +92,11 @@ vi.mock("@synap-core/core/control-plane-url", () => ({
 }));
 vi.mock("./install-renderer-bundle.js", () => ({
   installRendererBundle: h.install,
+}));
+// The report's own transport is covered in renderer-bundle-outcome.test.ts.
+vi.mock("./renderer-bundle-outcome.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  reportRendererBundleOutcome: h.report,
 }));
 // The update row is the install doors' bookkeeping (its own pglite tests).
 vi.mock("./renderer-bundle-update-state.js", () => ({
@@ -208,6 +218,8 @@ beforeEach(() => {
     ],
   ]);
   h.install.mockClear();
+  h.report.mockClear();
+  h.report.mockImplementation(async () => "sent");
   h.hashPasses = 0;
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
@@ -524,5 +536,68 @@ describe("fetchOfficialRendererBundleMeta (?meta=1)", () => {
     }
     // The definition is never asked for by a metadata read.
     expect(h.install).not.toHaveBeenCalled();
+  });
+});
+
+describe("installOfficialRendererBundle: the outcome report (plan fcd104ef §4.E)", () => {
+  it("a landed install reports installed, with the version, the set and the install's timings", async () => {
+    served();
+    await installOfficialRendererBundle({
+      slug: "synap-renderers",
+      version: VERSION,
+      userId: "user-1",
+      appliedBy: "automatic",
+    });
+    expect(h.report).toHaveBeenCalledTimes(1);
+    const report = h.report.mock.calls[0]![0] as {
+      summary: { phasesMs: Record<string, number>; totalMs: number };
+    };
+    expect(report).toMatchObject({
+      slug: "synap-renderers",
+      version: VERSION,
+      phase: "installed",
+      appliedBy: "automatic",
+      setSha256: "x",
+      summary: { outcome: "installed" },
+    });
+    expect(Object.keys(report.summary.phasesMs)).toEqual(
+      expect.arrayContaining(["fetch", "parse", "admit"])
+    );
+    expect(report.summary.totalMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("a delivered version that fails to install reports install_failed with its machine reason", async () => {
+    signed(true);
+    served(TAMPERED);
+    expect((await refusal(install())).reason).toBe(
+      "MARKET_OFFICIAL_UNVERIFIED"
+    );
+    expect(h.report).toHaveBeenCalledTimes(1);
+    expect(h.report.mock.calls[0]![0]).toMatchObject({
+      slug: "synap-renderers",
+      version: VERSION,
+      phase: "install_failed",
+      reasonCode: "MARKET_OFFICIAL_UNVERIFIED",
+      appliedBy: "person",
+      summary: { outcome: "failed" },
+    });
+  });
+
+  it("a refused or failed fetch is not reported: the control plane already knows", async () => {
+    answer(403, { error: "no", code: "OFFICIAL_BUNDLE_PLAN_REQUIRED" });
+    await install().catch(() => undefined);
+    fetchMock.mockRejectedValueOnce(new Error("socket hang up"));
+    await install().catch(() => undefined);
+    expect(h.report).not.toHaveBeenCalled();
+  });
+
+  it("the report is not awaited: a report that never settles or fails does not hold or fail the install", async () => {
+    h.report.mockImplementation(() => new Promise(() => undefined));
+    served();
+    expect((await install()).version).toBe(VERSION);
+    h.report.mockImplementation(async () => "failed");
+    served();
+    expect((await install()).version).toBe(VERSION);
+    expect(h.report).toHaveBeenCalledTimes(2);
   });
 });
