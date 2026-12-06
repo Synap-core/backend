@@ -3,84 +3,66 @@
 /**
  * Display › Pages: every HTML artifact of the pod and every document attached
  * to an object as its surface (`documents.adminListPages`, pod admin, every
- * space), with its type, space and how many objects carry it. Open lands on
- * `/open/document/:id`, where the page runs in its sandboxed frame.
+ * space), as a gallery: its name (the door to the page in the console), its
+ * type, space and how many objects carry it. With `?open=<id>`, that page in
+ * the console (`page-console.tsx`): it runs in its sandboxed frame there,
+ * its HTML a switch away.
+ *
+ * The section's second filter is Attached (`?attached=`), beside the
+ * frame's Space chip (the Type chip is gone: Looks, Cells and Pages are the
+ * sections, decision of the design lane, 6 Dec 2026).
  */
-
-import { Button } from "@heroui/react";
-import { keepPreviousData } from "@tanstack/react-query";
-import { Building2, Globe } from "lucide-react";
-import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { trpc } from "../../../../../lib/trpc";
 import { useT } from "../../../../../lib/i18n/locale-provider";
-import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { formatRelative } from "../../../../../lib/format";
-import { openIn } from "../../../../../lib/open-in";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
 import { FilterChip, ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
-import { ResourceRow } from "../../../components/resource-row";
+import { PageSkeleton } from "../../../components/page-header";
 import { StatusPill } from "../../../components/status-pill";
+import { CATALOGS as DISPLAY } from "../../_lib/copy";
+import { filtersOf } from "../../_lib/console/console-filters";
+import { useConsoleQuery } from "../../_lib/console/use-console-query";
 import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
-import { useDisplayLayout } from "../../_lib/use-display-layout";
+import { consoleItemHref } from "../../_lib/display-tabs";
 import { CATALOGS } from "./copy";
-import {
-  pageSecondary,
-  pageTitle,
-  pagesFilterInput,
-  type AdminPageRow,
-  type AttachedFilter,
-  type PageTypeFilter,
-} from "./pages-model";
+import { PageConsole } from "./page-console";
+import { pageSecondary, pageTitle, type AttachedFilter } from "./pages-model";
+import { ATTACHED_PARAM, PAGES_LIMIT, usePages } from "./use-pages";
 
-const LIMIT = 50;
-const POD_WIDE = "pod-wide";
 const PageIcon = kindIcon("document");
 
-/** A page's own page: where it runs in its sandboxed frame. */
-function pageHref(row: AdminPageRow): string {
-  return openIn({ kind: "object", objectKind: "document", id: row.id }).href;
+export function PagesTab() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <PagesInner />
+    </Suspense>
+  );
 }
 
-export function PagesTab() {
+function PagesInner() {
   const t = useT(CATALOGS);
-  const query = useDisplaySearch();
-  const [scope, setScope] = useState<string | null>(null);
-  const [type, setType] = useState<PageTypeFilter | null>(null);
-  const [attached, setAttached] = useState<AttachedFilter | null>(null);
+  const shell = useT(DISPLAY);
+  const { query, open } = useConsoleQuery();
+  const filters = filtersOf(query);
   const [offset, setOffset] = useState(0);
-  // A new search starts the list over.
-  const [searched, setSearched] = useState(query);
-  if (searched !== query) {
-    setSearched(query);
+  // A new filter or search starts the list over.
+  const search = useDisplaySearch();
+  const key = JSON.stringify([filters, search]);
+  const [filtered, setFiltered] = useState(key);
+  if (filtered !== key) {
+    setFiltered(key);
     setOffset(0);
   }
-  const { layout } = useDisplayLayout();
-
+  const pages = usePages({ offset });
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
   });
-  const workspaceId =
-    scope === null ? undefined : scope === POD_WIDE ? null : scope;
-  const page = trpc.documents.adminListPages.useQuery(
-    {
-      limit: LIMIT,
-      offset,
-      ...(query ? { search: query } : {}),
-      ...pagesFilterInput({ type, attached }),
-      ...(workspaceId !== undefined ? { workspaceId } : {}),
-    },
-    { placeholderData: keepPreviousData, staleTime: 15_000 }
-  );
-
-  useEffect(() => {
-    if (page.error) redirectToLoginIfUnauthorized(page.error);
-  }, [page.error]);
-
-  const rows = (page.data?.items ?? []) as AdminPageRow[];
-  const filtered =
-    !!query || scope !== null || type !== null || attached !== null;
+  const spaceName = (id: string | null) =>
+    id === null
+      ? null
+      : ((spaces.data ?? []).find((s) => s.id === id)?.name ?? null);
   const words = {
     html: t("type.html"),
     document: t("type.document"),
@@ -90,139 +72,87 @@ export function PagesTab() {
     changed: (when: string) => t("row.changed", { when }),
   };
 
+  const chips = (
+    <DisplayFilters>
+      <FilterChip<AttachedFilter>
+        label={t("filter.attached")}
+        allLabel={t("filter.attached.all")}
+        param={ATTACHED_PARAM}
+        value={pages.attached}
+        showCount={false}
+        options={[
+          { id: "yes", label: t("attached.yes") },
+          { id: "no", label: t("attached.no") },
+        ]}
+      />
+    </DisplayFilters>
+  );
+
+  if (open) {
+    return (
+      <>
+        {chips}
+        <PageConsole
+          key={open}
+          id={open}
+          row={pages.rows.find((r) => r.id === open) ?? null}
+          back={{
+            href: consoleItemHref("pages", null, filters),
+            label: shell("console.back", { section: shell("section.pages") }),
+          }}
+          spaceName={spaceName}
+        />
+      </>
+    );
+  }
+
   return (
     <>
-      <DisplayFilters>
-        <FilterChip<PageTypeFilter>
-          label={t("filter.type")}
-          allLabel={t("filter.type.all")}
-          value={type}
-          onChange={(next) => {
-            setOffset(0);
-            setType(next);
-          }}
-          showCount={false}
-          options={[
-            { id: "html", label: t("type.html") },
-            { id: "document", label: t("type.document") },
-          ]}
-        />
-        <FilterChip
-          label={t("filter.space")}
-          allLabel={t("filter.space.all")}
-          value={scope}
-          onChange={(next) => {
-            setOffset(0);
-            setScope(next);
-          }}
-          options={[
-            { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
-            ...(spaces.data ?? []).map((s) => ({
-              id: s.id,
-              label: s.name,
-              icon: Building2,
-            })),
-          ]}
-        />
-        <FilterChip<AttachedFilter>
-          label={t("filter.attached")}
-          allLabel={t("filter.attached.all")}
-          value={attached}
-          onChange={(next) => {
-            setOffset(0);
-            setAttached(next);
-          }}
-          showCount={false}
-          options={[
-            { id: "yes", label: t("attached.yes") },
-            { id: "no", label: t("attached.no") },
-          ]}
-        />
-      </DisplayFilters>
-
+      {chips}
       <ListCard
         variant="flat"
         title={t("list.title")}
         hint={t("list.hint")}
-        count={page.data?.total ?? null}
-        loading={page.isLoading}
-        isError={page.isError}
-        onRetry={() => void page.refetch()}
+        count={pages.total}
+        loading={pages.page.isLoading}
+        isError={pages.page.isError}
+        onRetry={() => void pages.page.refetch()}
         errorMessage={t("list.failed")}
-        rowCount={rows.length}
-        emptyMessage={filtered ? t("list.emptyFiltered") : t("list.empty")}
+        rowCount={pages.rows.length}
+        emptyMessage={
+          pages.filtered ? t("list.emptyFiltered") : t("list.empty")
+        }
         skeletonRows={5}
         pagination={{
           kind: "offset",
           offset,
-          limit: LIMIT,
-          total: page.data?.total ?? 0,
+          limit: PAGES_LIMIT,
+          total: pages.total ?? 0,
           onOffsetChange: setOffset,
         }}
       >
-        {layout === "gallery" ? (
-          <div className={GALLERY_GRID}>
-            {rows.map((row) => (
-              <div key={row.id} data-row-id={row.id} className="contents">
-                <GalleryCard
-                  href={pageHref(row)}
-                  Icon={PageIcon}
-                  title={pageTitle(row, t("row.untitled"))}
-                  chip={row.type === "html" ? words.html : words.document}
-                  description={pageSecondary(
-                    row,
-                    formatRelative(row.updatedAt),
-                    words,
-                    { withType: false }
-                  )}
-                  foot={
-                    row.attachedCount > 0 ? (
-                      <StatusPill kind="healthy" label={t("mark.attached")} />
-                    ) : undefined
-                  }
-                />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
-            {rows.map((row) => {
-              const title = pageTitle(row, t("row.untitled"));
-              return (
-                <div key={row.id} data-row-id={row.id}>
-                  <ResourceRow
-                    Icon={PageIcon}
-                    primary={title}
-                    secondary={pageSecondary(
-                      row,
-                      formatRelative(row.updatedAt),
-                      words
-                    )}
-                    status={
-                      row.attachedCount > 0
-                        ? { kind: "healthy", label: t("mark.attached") }
-                        : undefined
-                    }
-                    wrap
-                    actions={
-                      <Button
-                        as={Link}
-                        href={pageHref(row)}
-                        size="sm"
-                        variant="light"
-                        radius="md"
-                        className="text-foreground/65"
-                        aria-label={`${t("action.open")} ${title}`}
-                      >
-                        {t("action.open")}
-                      </Button>
-                    }
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <div className={GALLERY_GRID}>
+          {pages.rows.map((row) => (
+            <GalleryCard
+              key={row.id}
+              href={consoleItemHref("pages", row.id, filters)}
+              Icon={PageIcon}
+              title={pageTitle(row, t("row.untitled"))}
+              chip={row.type === "html" ? words.html : words.document}
+              description={pageSecondary(
+                row,
+                formatRelative(row.updatedAt),
+                words,
+                { withType: false }
+              )}
+              foot={
+                row.attachedCount > 0 ? (
+                  <StatusPill kind="healthy" label={t("mark.attached")} />
+                ) : undefined
+              }
+            />
+          ))}
+        </div>
       </ListCard>
     </>
   );

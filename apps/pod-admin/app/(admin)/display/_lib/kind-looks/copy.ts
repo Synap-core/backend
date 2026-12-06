@@ -1,5 +1,5 @@
 /**
- * Display › How kinds look: its words, as catalogs (`@synap-core/types/i18n`).
+ * Display › Looks: its words, as catalogs (`@synap-core/types/i18n`).
  * English is the source and the type. DRAFT French ("vous"), awaiting the
  * founder's review.
  */
@@ -10,12 +10,10 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
+  "section.hint": "How each kind of record is drawn, everywhere it shows.",
   "filter.chosenBy": "Chosen by",
-  "filter.space": "Space",
-  "filter.space.all": "Whole pod",
   "chosen.you": "You",
   "chosen.space": "Space",
-  "chosen.spaceNamed": "Space: {name}",
   "chosen.pod": "Pod",
   "chosen.builtIn": "Not chosen",
   explain:
@@ -25,16 +23,17 @@ export const en = {
   "row.detail": "Detail: {name}",
   "row.failed": "Couldn't read how this kind looks.",
   "row.loading": "Reading its look…",
-  "builtIn.card": "Built-in card",
-  "builtIn.page": "Built-in page",
+  "builtIn.card": "Synap default",
+  "builtIn.page": "Synap default",
   "action.change": "Change",
   "action.more": "More for {name}",
   "action.resetCard": "Reset card to default",
   "action.resetDetail": "Reset detail to default",
   "action.openRequest": "Open request",
   "state.sentForReview": "Sent for review",
-  "state.changed": "Changed",
-  "list.title": "Kinds",
+  "state.custom": "Custom look",
+  "state.default": "Synap default",
+  "state.failed": "Couldn’t read",
   "list.failed": "Couldn't load the pod's kinds.",
   "list.looksFailed": "Couldn't read how some kinds look.",
   "list.empty": "This pod has no kinds yet.",
@@ -42,20 +41,39 @@ export const en = {
   "list.showAll": "Show all {n}",
   "list.showLess": "Show fewer",
   "list.retry": "Try again",
-  "change.title": "Change how {name} looks",
-  "change.part": "Which part",
+  "view.preview": "Preview",
+  "view.real": "Real data",
+  "tab.draws": "What it draws",
+  "tab.applies": "Applies to",
+  "draws.cells": "Cells that draw it",
+  "draws.chosen": "Who chose it",
+  "preview.part": "{part} · {name}",
+  "preview.default": "Drawn by Synap’s default look",
+  "real.caption": "On {name}, the latest {kind}",
+  "real.none": "No {kind} record yet. Its look shows here once there is one.",
+  "real.failed": "Couldn’t read a record to draw.",
+  "real.untitled": "Untitled",
+  "applies.records": "Records",
+  "applies.count":
+    "{n, plural, =0 {No record yet} one {# record} other {# records}}",
+  "applies.latest": "Latest",
+  "applies.home": "Lives in",
+  "applies.podWide": "Whole pod",
+  "applies.failed": "Couldn’t read this kind’s records.",
   "change.part.card": "Card",
   "change.part.detail": "Detail",
   "change.cell": "Drawn by",
   "change.cellPlaceholder": "Choose a cell",
+  "change.kind": "Kind",
+  "change.kindPlaceholder": "Choose a kind",
   "change.noCells":
     "No cell is made for this part yet. Make one in the app, then choose it here.",
   "change.cellsFailed": "Couldn't read the pod's cells.",
   "change.for": "For",
   "change.for.user": "Only me",
-  "change.for.workspace": "This space",
   "change.for.pod": "Everyone in the pod",
-  "change.submit": "Change",
+  "change.submit": "Apply",
+  "change.cancel": "Cancel",
   "change.noSpace":
     "You are not in any space, so the change cannot be sent. Join a space first.",
   "change.failed": "That change wasn't made: {reason}",
@@ -72,12 +90,11 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "section.hint":
+    "Comment chaque type d’enregistrement est dessiné, partout où il s’affiche.",
   "filter.chosenBy": "Choisi par",
-  "filter.space": "Espace",
-  "filter.space.all": "Tout le pod",
   "chosen.you": "Vous",
   "chosen.space": "Espace",
-  "chosen.spaceNamed": "Espace : {name}",
   "chosen.pod": "Pod",
   "chosen.builtIn": "Non choisi",
   explain:
@@ -87,16 +104,17 @@ export const fr: Catalog<typeof en> = {
   "row.detail": "Détail : {name}",
   "row.failed": "Impossible de lire l’apparence de ce type.",
   "row.loading": "Lecture de son apparence…",
-  "builtIn.card": "Carte intégrée",
-  "builtIn.page": "Page intégrée",
+  "builtIn.card": "Par défaut de Synap",
+  "builtIn.page": "Par défaut de Synap",
   "action.change": "Changer",
   "action.more": "Plus pour {name}",
   "action.resetCard": "Remettre la carte par défaut",
   "action.resetDetail": "Remettre le détail par défaut",
   "action.openRequest": "Ouvrir la demande",
   "state.sentForReview": "Envoyé en relecture",
-  "state.changed": "Changé",
-  "list.title": "Types",
+  "state.custom": "Apparence personnalisée",
+  "state.default": "Par défaut de Synap",
+  "state.failed": "Lecture impossible",
   "list.failed": "Impossible de charger les types du pod.",
   "list.looksFailed": "Impossible de lire l’apparence de certains types.",
   "list.empty": "Ce pod n’a encore aucun type.",
@@ -104,20 +122,40 @@ export const fr: Catalog<typeof en> = {
   "list.showAll": "Tout afficher ({n})",
   "list.showLess": "Afficher moins",
   "list.retry": "Réessayer",
-  "change.title": "Changer l’apparence de {name}",
-  "change.part": "Quelle partie",
+  "view.preview": "Aperçu",
+  "view.real": "Données réelles",
+  "tab.draws": "Ce qu’il dessine",
+  "tab.applies": "S’applique à",
+  "draws.cells": "Cellules qui le dessinent",
+  "draws.chosen": "Qui l’a choisi",
+  "preview.part": "{part} · {name}",
+  "preview.default": "Dessiné par l’apparence par défaut de Synap",
+  "real.caption": "Sur {name}, le dernier enregistrement {kind}",
+  "real.none":
+    "Aucun enregistrement {kind} pour l’instant. Son apparence s’affiche ici dès qu’il y en a un.",
+  "real.failed": "Impossible de lire un enregistrement à dessiner.",
+  "real.untitled": "Sans titre",
+  "applies.records": "Enregistrements",
+  "applies.count":
+    "{n, plural, =0 {Aucun enregistrement} one {# enregistrement} other {# enregistrements}}",
+  "applies.latest": "Le plus récent",
+  "applies.home": "Se trouve dans",
+  "applies.podWide": "Tout le pod",
+  "applies.failed": "Impossible de lire les enregistrements de ce type.",
   "change.part.card": "Carte",
   "change.part.detail": "Détail",
   "change.cell": "Dessiné par",
   "change.cellPlaceholder": "Choisir une cellule",
+  "change.kind": "Type",
+  "change.kindPlaceholder": "Choisir un type",
   "change.noCells":
     "Aucune cellule n’est faite pour cette partie. Créez-en une dans l’app, puis choisissez-la ici.",
   "change.cellsFailed": "Impossible de lire les cellules du pod.",
   "change.for": "Pour",
   "change.for.user": "Moi seulement",
-  "change.for.workspace": "Cet espace",
   "change.for.pod": "Tout le pod",
-  "change.submit": "Changer",
+  "change.submit": "Appliquer",
+  "change.cancel": "Annuler",
   "change.noSpace":
     "Vous n’êtes dans aucun espace : le changement ne peut pas être envoyé. Rejoignez d’abord un espace.",
   "change.failed": "Ce changement n’a pas été fait : {reason}",
@@ -133,7 +171,7 @@ export const fr: Catalog<typeof en> = {
   "toast.reset": "{name} a retrouvé son apparence par défaut.",
 };
 
-/** The tab's translator, in the ambient catalog locale. */
+/** The section's translator, in the ambient catalog locale. */
 export function kindLooksT() {
   return createT(ambientCatalogLocale(), { en, fr });
 }

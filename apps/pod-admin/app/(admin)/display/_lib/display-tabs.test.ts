@@ -106,8 +106,8 @@ describe("the Display tab and place list", () => {
     expect(displayTabLanding("blocks")).toBe("/display/blocks/cells");
   });
 
-  it("lands /display on the first tab, through the one list", () => {
-    expect(defaultDisplayTabHref()).toBe("/display/views");
+  it("lands /display on the console's first section, through the one list", () => {
+    expect(defaultDisplayTabHref()).toBe("/display/looks/kinds");
     expect(read("page.tsx")).toMatch(/redirect\(defaultDisplayTabHref\(\)\)/);
   });
 

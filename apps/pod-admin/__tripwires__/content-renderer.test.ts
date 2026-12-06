@@ -255,8 +255,9 @@ describe("content is drawn, never injected", () => {
     // `space-map.test.tsx`, `scope-frame.test.tsx`), and a pending request on
     // an entity (`ProposedRendered.tsx`: the entity's renderer with the
     // proposed state, only a cell that declared it, frame contract v9:
-    // `rendered-object.test.tsx`, `proposed-object.test.tsx`). A new site
-    // would run a cell where no test looks.
+    // `rendered-object.test.tsx`, `proposed-object.test.tsx`), and Display's
+    // open look on its Real data view. A new site would run a cell where no
+    // test looks.
     const content = ["app", "_lib", "object", "content"];
     const moduleDoor = join(...content, "module-frame.tsx");
     const renderedDoor = join(...content, "rendered-object.tsx");
@@ -289,6 +290,17 @@ describe("content is drawn, never injected", () => {
         // `proposed-document.test.tsx`, `rendered-object.test.tsx`.
         join("app", "proposal", "[id]", "ProposedDocumentRendered.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
+        // Display's open look, its "Real data" view only: the kind's latest
+        // record drawn as its card and its detail, mounted only when the
+        // person picks that view (`look-console.test.tsx`).
+        join(
+          "app",
+          "(admin)",
+          "display",
+          "_lib",
+          "kind-looks",
+          "look-console.tsx"
+        ),
       ].sort()
     );
     // Non-vacuity: the door mounts the frame by its name.
