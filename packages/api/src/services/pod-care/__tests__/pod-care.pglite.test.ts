@@ -441,7 +441,10 @@ describe("the owner's pick runs, one host action at a time", () => {
     host.clock += 2 * 60_000;
     await runPodCare(readAt("warning"), deps);
     expect(host.requests.map((r) => r.action)).toEqual(["prune-build-cache"]);
-    expect((await runOutputs())[0]).toMatchObject({ status: "pending" });
+    expect((await runOutputs())[0]).toMatchObject({
+      status: "pending",
+      why: "Step 1 of 2: trimming Docker’s build cache.",
+    });
 
     host.finish("done", 3 * GB);
     host.clock += 2 * 60_000;
