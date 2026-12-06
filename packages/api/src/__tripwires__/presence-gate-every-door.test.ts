@@ -360,6 +360,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: updates installed catalog packs; the grants it writes take a step-up where written",
     "marketplace.install":
       "FOUNDER: installs a catalog package the person chose",
+    "installations.request":
+      "FOUNDER: installs, changes, checks or removes a tool the person chose on their own computer, after the consent step; adding it to the pod is marketplace.install's core",
     "packageUpdates.applyUpdate": "FOUNDER: updates an installed package",
     "forms.create": "FOUNDER: a form whose public link posts into the pod",
     "forms.update": "FOUNDER: a form whose public link posts into the pod",

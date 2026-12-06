@@ -1,0 +1,382 @@
+/**
+ * The one install flow of a tool onto a computer (decision 8023c577), as pod
+ * admin draws it: the marketplace page's "Install on a computer" and the
+ * computer page's "Installed here". Pure: what each setting is drawn as, the
+ * draft a form holds, what is sent, problems by field, the marks of an
+ * installation. The rules themselves are the pod's (`@synap-core/types/
+ * capability-manifest`, checked again by `installations.request`): nothing
+ * here decides whether a value is valid, it only draws.
+ *
+ * Wire shapes are read off the generated `AppRouter` (`installations.*`),
+ * never re-declared.
+ */
+
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@synap-core/api-types";
+import {
+  folderPathProblem,
+  type SettingField,
+  type SettingsDeclaration,
+} from "@synap-core/types/capability-manifest";
+
+type Installations = inferRouterOutputs<AppRouter>["installations"];
+export type ToolPlacement = NonNullable<Installations["forCapability"]>;
+export type InstallationRow = Installations["list"][number];
+export type RequestAnswer = Installations["request"];
+export type InstallConsent = ToolPlacement["consent"];
+export type ComputerChoice = ToolPlacement["computers"][number];
+export type SettingsProblem = { key: string | null; message: string };
+
+// ── What each setting is drawn as ───────────────────────────────────────────
+
+export type FieldControl =
+  | "text"
+  | "number"
+  | "switch"
+  /** A choice among the declared options. */
+  | "choice"
+  /** A choice whose options the computer lists once installed: typed. */
+  | "typedChoice"
+  | "folder"
+  /** A list of declared options, several picked. */
+  | "choiceList"
+  /** A list of choices the computer lists once installed: typed, one per line. */
+  | "typedChoiceList"
+  /** A list of small objects (rows of sub-fields). */
+  | "objectList";
+
+/** What one declared setting is drawn as. Every `SettingField["type"]` maps. */
+export function fieldControl(field: SettingField): FieldControl {
+  switch (field.type) {
+    case "text":
+      return "text";
+    case "number":
+      return "number";
+    case "boolean":
+      return "switch";
+    case "folder":
+      return "folder";
+    case "choice":
+      return field.choicesFrom ? "typedChoice" : "choice";
+    case "list":
+      if (field.items?.type === "object") return "objectList";
+      return field.choicesFrom ? "typedChoiceList" : "choiceList";
+  }
+}
+
+/**
+ * The note under a `choicesFrom` field: before the first install the
+ * computer cannot list its choices (it runs only installed tools), so the
+ * person types a value or keeps the default; on a later edit the computer's
+ * list is not offered here yet either. Null for any other field.
+ */
+export function choicesNote(
+  field: SettingField,
+  firstInstall: boolean
+): "later" | "notYet" | null {
+  if (!field.choicesFrom) return null;
+  return firstInstall ? "later" : "notYet";
+}
+
+// ── The draft a form holds ──────────────────────────────────────────────────
+
+/**
+ * One field's value as the form holds it: text inputs hold their text (a
+ * number too, so "1e" is not lost while typed), a switch a boolean, a list of
+ * choices the picked values, a typed list its lines, a list of objects its
+ * rows (each sub-field as text or boolean).
+ */
+export type DraftValue =
+  string | boolean | string[] | Array<Record<string, string | boolean>>;
+export type Draft = Record<string, DraftValue>;
+
+function asDraft(field: SettingField, value: unknown): DraftValue {
+  const control = fieldControl(field);
+  if (control === "switch") return value === true;
+  if (control === "choiceList")
+    return Array.isArray(value) ? value.map(String) : [];
+  if (control === "typedChoiceList")
+    return Array.isArray(value) ? value.map(String).join("\n") : "";
+  if (control === "objectList") {
+    if (!Array.isArray(value) || field.items?.type !== "object") return [];
+    const subs = field.items.fields;
+    return value.map((item) => {
+      const row: Record<string, string | boolean> = {};
+      for (const sub of subs) {
+        const v = (item as Record<string, unknown> | null)?.[sub.key];
+        row[sub.key] =
+          sub.type === "boolean"
+            ? v === true
+            : v === undefined || v === null
+              ? ""
+              : String(v);
+      }
+      return row;
+    });
+  }
+  return value === undefined || value === null ? "" : String(value);
+}
+
+/**
+ * The form's starting values: what the installation keeps (`current`, an
+ * edit), else each field's default (a first install). A field with neither
+ * starts empty: never a guessed value.
+ */
+export function initialDraft(
+  decl: SettingsDeclaration,
+  current: Record<string, unknown> | null
+): Draft {
+  const draft: Draft = {};
+  for (const f of decl.fields) {
+    const has = current && Object.hasOwn(current, f.key);
+    draft[f.key] = asDraft(f, has ? current![f.key] : f.default);
+  }
+  return draft;
+}
+
+/** A blank sub-field row for a list of objects (each sub-field's default). */
+export function blankRow(
+  field: SettingField
+): Record<string, string | boolean> {
+  const row: Record<string, string | boolean> = {};
+  if (field.items?.type !== "object") return row;
+  for (const sub of field.items.fields)
+    row[sub.key] =
+      sub.type === "boolean"
+        ? sub.default === true
+        : sub.default === undefined
+          ? ""
+          : String(sub.default);
+  return row;
+}
+
+/** A text the person typed as a number; text that is not one is sent as is (the pod says why). */
+function numberOf(text: string): number | string {
+  const n = Number(text.trim());
+  return text.trim() !== "" && Number.isFinite(n) ? n : text;
+}
+
+/** One field's draft as the value the pod receives; undefined = "say nothing". */
+function wireValue(
+  field: SettingField,
+  value: DraftValue | undefined
+): unknown {
+  const control = fieldControl(field);
+  if (value === undefined) return undefined;
+  switch (control) {
+    case "switch":
+      return value === true;
+    case "number":
+      return typeof value === "string" && value.trim() === ""
+        ? undefined
+        : numberOf(String(value));
+    case "choiceList":
+      return Array.isArray(value) && value.length > 0 ? value : undefined;
+    case "typedChoiceList": {
+      const lines = String(value)
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+      return lines.length > 0 ? lines : undefined;
+    }
+    case "objectList": {
+      if (!Array.isArray(value) || value.length === 0) return undefined;
+      if (field.items?.type !== "object") return undefined;
+      const subs = field.items.fields;
+      return (value as Array<Record<string, string | boolean>>).map((row) => {
+        const out: Record<string, unknown> = {};
+        for (const sub of subs) {
+          const v = row[sub.key];
+          if (sub.type === "boolean") out[sub.key] = v === true;
+          else if (typeof v === "string" && v.trim() !== "")
+            out[sub.key] = sub.type === "number" ? numberOf(v) : v;
+        }
+        return out;
+      });
+    }
+    default:
+      return typeof value === "string" && value.trim() === ""
+        ? undefined
+        : String(value);
+  }
+}
+
+const sameValue = (a: unknown, b: unknown) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Nothing said: no value, or an empty list (a list's "empty" is its blank). */
+const isBlank = (v: unknown) =>
+  v === undefined || v === null || (Array.isArray(v) && v.length === 0);
+
+/**
+ * What the form sends as `settings`. A first install sends every field the
+ * person filled (an empty one says nothing, so its default applies). An edit
+ * (`current` = what the installation keeps) sends ONLY the fields that
+ * changed, a field emptied as `null` (clear it: its default applies again),
+ * so a change made meanwhile elsewhere is never overwritten. An empty list
+ * is blank, like an empty text.
+ */
+export function settingsToSend(
+  decl: SettingsDeclaration,
+  draft: Draft,
+  current: Record<string, unknown> | null
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of decl.fields) {
+    const v = wireValue(f, draft[f.key]);
+    if (current === null) {
+      if (v !== undefined) out[f.key] = v;
+      continue;
+    }
+    const before = Object.hasOwn(current, f.key) ? current[f.key] : undefined;
+    if (v === undefined) {
+      if (!isBlank(before)) out[f.key] = null;
+    } else if (!sameValue(v, before)) out[f.key] = v;
+  }
+  return out;
+}
+
+// ── Problems, by field ──────────────────────────────────────────────────────
+
+/**
+ * The pod's `INVALID_SETTINGS` problems split by field: each declared key's
+ * messages, and the rest (`key: null`, or a key the form does not draw)
+ * shown above the form, so none is dropped.
+ */
+export function problemsByField(
+  decl: SettingsDeclaration | null,
+  problems: readonly SettingsProblem[]
+): { byKey: Record<string, string[]>; whole: string[] } {
+  const keys = new Set(decl?.fields.map((f) => f.key) ?? []);
+  const byKey: Record<string, string[]> = {};
+  const whole: string[] = [];
+  for (const p of problems) {
+    if (p.key && keys.has(p.key)) (byKey[p.key] ??= []).push(p.message);
+    else whole.push(p.key ? `${p.key}: ${p.message}` : p.message);
+  }
+  return { byKey, whole };
+}
+
+/** A folder the person typed that the pod will refuse (its own rule, read here only to warn early). */
+export function folderLooksWrong(value: DraftValue | undefined): boolean {
+  return (
+    typeof value === "string" &&
+    value !== "" &&
+    folderPathProblem(value) !== null
+  );
+}
+
+/** What the tool may do in the folder a setting names (`consent.folders`). */
+export function folderAccessOf(
+  consent: Pick<InstallConsent, "folders"> | null,
+  key: string
+): "r" | "rw" | null {
+  let access: "r" | "rw" | null = null;
+  for (const f of consent?.folders ?? []) {
+    if (f.settingKey !== key) continue;
+    if (f.access === "rw") return "rw";
+    access = "r";
+  }
+  return access;
+}
+
+// ── Consent for one computer ────────────────────────────────────────────────
+
+/**
+ * The consent facts for the system of the chosen computer: its install
+ * steps (null when it declares none for that system), the folders with the
+ * path the person typed for a folder setting, the login item when it is
+ * declared for that system, and its post-install steps.
+ */
+export function consentFor(
+  consent: InstallConsent,
+  os: string | null,
+  draft: Draft
+): {
+  steps: InstallConsent["systems"][number]["steps"] | null;
+  folders: Array<{ path: string | null; access: "r" | "rw" }>;
+  network: string[];
+  devices: string[];
+  loginItem: NonNullable<InstallConsent["loginItem"]> | null;
+  postInstall: InstallConsent["postInstall"][number] | null;
+} {
+  const system = consent.systems.find((s) => s.os === os);
+  return {
+    steps: system ? system.steps : null,
+    folders: consent.folders.map((f) => {
+      if (!f.settingKey) return { path: f.path, access: f.access };
+      const typed = draft[f.settingKey];
+      return {
+        path: typeof typed === "string" && typed.trim() ? typed.trim() : null,
+        access: f.access,
+      };
+    }),
+    network: consent.network,
+    devices: consent.devices,
+    loginItem:
+      consent.loginItem &&
+      os &&
+      (consent.loginItem.systems as string[]).includes(os)
+        ? consent.loginItem
+        : null,
+    postInstall: consent.postInstall.find((p) => p.os === os) ?? null,
+  };
+}
+
+// ── An installation's marks ─────────────────────────────────────────────────
+
+/**
+ * What an installation row says, in order of what a person acts on: the
+ * pod's word on a pod-filed ask that needs them (`statusDetail`), then why it
+ * is not healthy (`healthDetail`), then the tool's own state when it is not
+ * simply running, then a broken post-install block. Each is a fact the pod
+ * returned; nothing is derived here but the order.
+ */
+export function installationNotes(
+  row: InstallationRow
+): Array<
+  | { kind: "statusDetail"; text: string }
+  | { kind: "health"; text: string }
+  | { kind: "tool"; state: "paused" | "stopped"; reason: string | null }
+  | { kind: "postInstallProblem"; text: string }
+> {
+  const out: ReturnType<typeof installationNotes> = [];
+  if (row.statusDetail)
+    out.push({ kind: "statusDetail", text: row.statusDetail });
+  // A stopped tool's reason IS the degraded health's detail: said once.
+  const toolSaysIt =
+    row.toolState?.state === "stopped" && row.health === "degraded";
+  if (row.healthDetail && !toolSaysIt && row.healthDetail !== row.statusDetail)
+    out.push({ kind: "health", text: row.healthDetail });
+  if (row.toolState && row.toolState.state !== "running")
+    out.push({
+      kind: "tool",
+      state: row.toolState.state,
+      reason: row.toolState.reason,
+    });
+  if (row.postInstallProblem)
+    out.push({ kind: "postInstallProblem", text: row.postInstallProblem });
+  return out;
+}
+
+/**
+ * The installation's one state mark: its lifecycle while it is not
+ * installed; once installed, its health when it is not ok, else the tool's
+ * own pause; nothing when all is well (an empty mark reads "all good").
+ * The words and tones come from the caller's vocabulary doors.
+ */
+export function installationMarkToken(row: InstallationRow): string | null {
+  if (row.status !== "installed") return row.status;
+  if (row.health && row.health !== "ok") return row.health;
+  if (row.toolState?.state === "paused") return "paused";
+  return null;
+}
+
+/** The versions line: observed, else approved, else nothing. A content hash (`h-…`) is not a version a person reads. */
+export function versionOf(row: InstallationRow): string | null {
+  const v = row.observedVersion ?? row.desiredVersion;
+  return v && !v.startsWith("h-") ? v : null;
+}
+
+/** How many rows a section shows before "Show all". */
+export const INSTALLED_PREVIEW = 5;

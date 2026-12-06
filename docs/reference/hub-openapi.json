@@ -7845,6 +7845,20 @@
             "type": ["string", "null"],
             "description": "The approved snapshot's post-install block no longer passes the computer contract: why. Null when it is fine"
           },
+          "toolState": {
+            "type": ["object", "null"],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": ["running", "paused", "stopped"]
+              },
+              "reason": { "type": ["string", "null"] },
+              "since": { "type": ["string", "null"] },
+              "reportedAt": { "type": "string" }
+            },
+            "required": ["state", "reason", "since", "reportedAt"],
+            "description": "What the tool last said about itself (running, paused by the person, or stopped with its reason); null when it said nothing or what it said is older than its check window"
+          },
           "updatedAt": { "type": "string" }
         },
         "required": [
@@ -7867,6 +7881,7 @@
           "settings",
           "postInstall",
           "postInstallProblem",
+          "toolState",
           "updatedAt"
         ]
       },
