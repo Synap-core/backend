@@ -1264,6 +1264,12 @@ export async function executeCapability(input: {
  *   retired nothing: the founder approved "Propose retire" and got a second
  *   proposal to approve (decision 0653dca7, 29 Nov 2026).
  *
+ *   pod_hygiene.propose_pack → `proposeCleanupPack`: files ONE pending
+ *   cleanup pack of what an agent's analysis found, every item measured
+ *   again by the pod, under EVERY verdict, and applies nothing (pod health
+ *   W2). Its approval IS the pack's: a capability.run in front of it would
+ *   be a second one.
+ *
  * Tighten-only: only a `propose` verdict is handed down (a deny stays a deny,
  * a dry-run a dry-run, an unattended run with no review surface is refused
  * as before), and the handler's grant check still runs before anything. A
@@ -1278,6 +1284,7 @@ export const SELF_GATED_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   "design.apply",
   "profile.propose_retire",
   "property_def.propose_retire",
+  "pod_hygiene.propose_pack",
 ]);
 
 function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
@@ -1325,9 +1332,13 @@ async function runSelfGatedBuiltin(
       ackState: "proposed",
     };
   }
-  // Nothing to review: the kind is already retired. Said as the run it is:
-  // its result carries `status: "already_retired"`, nothing was written.
-  if (result.status === "already_retired") {
+  // Nothing to review: the kind is already retired, or nothing an agent
+  // named survived measuring (`pod_hygiene.propose_pack`: its `refused` and
+  // `suppressed` say why). Said as the run it is: nothing was written.
+  if (
+    result.status === "already_retired" ||
+    result.status === "nothing_to_file"
+  ) {
     return { ...ran, ackState: "applied" as const };
   }
   // A retire door's own refusal (the kind or field is still in use), with its

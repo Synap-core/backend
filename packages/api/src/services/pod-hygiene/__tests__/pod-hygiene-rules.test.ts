@@ -21,6 +21,8 @@ import {
   buildCleanupPackSummary,
   isSupersedable,
   suppressedRefs,
+  acceptedRefsOf,
+  packOrigin,
   REFUSED_SETTLE_DAYS,
   REJECTED_PACK_SILENCE_DAYS,
   type CleanupCandidate,
@@ -36,6 +38,7 @@ import {
   type CleanupPackItemV2,
 } from "@synap-core/types/pod-hygiene";
 import { retireReviewRows } from "../retire-profile.js";
+import { snapshotDrifted } from "../actions/registry.js";
 import { summarizeSchemaHygiene } from "../../diagnose/schema-hygiene.js";
 
 const d = (iso: string) => new Date(iso);
@@ -488,5 +491,132 @@ describe("summarizeSchemaHygiene", () => {
     expect(section.headline).toMatch(/1 kind\(s\) with no records/);
     expect(section.headline).toMatch(/1 kind slug\(s\) held by several rows/);
     expect(section.headline).toMatch(/2\+ proposal\(s\)/);
+  });
+});
+
+// ── cleanup pack v3 (pod health W2): accepted, reverted, origin, drift ───────
+
+describe("v3 don't-nag arms: accepted has no expiry, an undo is a keep", () => {
+  const S = stableItemRef("close_session", "s1");
+  const K = stableItemRef("retire_profile", "k1");
+  const row = (p: {
+    status: string;
+    reviewedAt?: Date | null;
+    createdAt?: Date;
+    extra?: Record<string, unknown>;
+  }): PackRow => ({
+    status: p.status,
+    createdAt: p.createdAt ?? daysAgo(2),
+    reviewedAt: p.reviewedAt ?? null,
+    data: {
+      schema: 3,
+      items: [v2item("close_session", "s1"), v2item("retire_profile", "k1")],
+      ...p.extra,
+    },
+  });
+  const reasons = (rows: PackRow[]) =>
+    Object.fromEntries(suppressedRefs(rows, NOW_V2));
+  const acceptedS = {
+    dispositions: { [S]: { status: "reject", reasonCode: "accepted" } },
+  };
+
+  it("an item left out as accepted is kept forever, in any pack status", () => {
+    const longAgo = daysAgo(KEEP_DAYS.kind * 10);
+    for (const status of ["approved", "rejected", "withdrawn", "expired"]) {
+      expect(
+        reasons([
+          row({
+            status,
+            reviewedAt: longAgo,
+            createdAt: longAgo,
+            extra: acceptedS,
+          }),
+        ])[S],
+        status
+      ).toBe("kept");
+    }
+    // A plain left-out of the same age is not: only `accepted` has no expiry.
+    expect(
+      reasons([
+        row({
+          status: "approved",
+          reviewedAt: longAgo,
+          extra: { dispositions: { [S]: { status: "reject" } } },
+        }),
+      ])
+    ).toEqual({});
+  });
+
+  it("accepted outlives even a supersedable pending pack", () => {
+    const stale = row({
+      status: "pending",
+      createdAt: daysAgo(SUPERSEDE_AFTER_DAYS + 1),
+      extra: acceptedS,
+    });
+    expect(isSupersedable(stale, NOW_V2)).toBe(true);
+    expect(reasons([stale])).toEqual({ [S]: "kept" });
+  });
+
+  it("an item undone on its own (reverted) is kept for its kind's window", () => {
+    const reverted = {
+      outcomes: { [K]: { outcome: "reverted", at: daysAgo(1).toISOString() } },
+    };
+    expect(
+      reasons([
+        row({ status: "approved", reviewedAt: daysAgo(2), extra: reverted }),
+      ])
+    ).toEqual({ [K]: "kept" });
+    expect(
+      reasons([
+        row({
+          status: "approved",
+          reviewedAt: daysAgo(KEEP_DAYS.kind + 1),
+          extra: reverted,
+        }),
+      ])
+    ).toEqual({});
+  });
+
+  it("acceptedRefsOf counts only `accepted` left-outs", () => {
+    expect([
+      ...acceptedRefsOf([
+        {
+          data: {
+            dispositions: {
+              [S]: { status: "reject", reasonCode: "accepted" },
+              [K]: { status: "reject", reasonCode: "not_relevant" },
+              x: { status: "accept", reasonCode: "accepted" },
+            },
+          },
+        },
+        { data: null },
+      ]),
+    ]).toEqual([S]);
+  });
+
+  it("packOrigin: only an explicit analysis pack is an agent's", () => {
+    expect(packOrigin({ origin: "analysis" })).toBe("analysis");
+    expect(packOrigin({ origin: "scan" })).toBe("scan");
+    expect(packOrigin({ schema: 2 })).toBe("scan");
+    expect(packOrigin(null)).toBe("scan");
+  });
+});
+
+describe("snapshotDrifted", () => {
+  const base = { updatedAt: "2026-09-01T00:00:00.000Z" };
+  it("compares instants, revision counts and fingerprints", () => {
+    expect(snapshotDrifted(base, { updatedAt: "2026-09-01T00:00:00Z" })).toBe(
+      false
+    );
+    expect(snapshotDrifted(base, { updatedAt: "2026-09-01T00:00:01Z" })).toBe(
+      true
+    );
+    expect(snapshotDrifted(base, { ...base, revisionCount: 2 })).toBe(true);
+    expect(
+      snapshotDrifted(
+        { ...base, fingerprint: "a" },
+        { ...base, fingerprint: "b" }
+      )
+    ).toBe(true);
   });
 });

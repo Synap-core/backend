@@ -1,12 +1,19 @@
 import { describe, it, expect } from "vitest";
 import {
+  CLEANUP_PACK_ACTIONS,
   CLEANUP_PACK_SCHEMA,
   CLEANUP_ACTION_REVERSIBLE,
+  CLEANUP_ACTION_SUBJECT_KIND,
+  KEEP_DAYS,
+  cleanupItemQualifier,
   cleanupItemReason,
   describeCleanupAction,
   readPackItems,
   stableItemRef,
+  widenRuleQualifier,
   type CleanupPackItemV2,
+  type CleanupPackItemV3,
+  type CleanupWidenRule,
 } from "./index.js";
 
 const NOW = new Date("2026-09-14T12:00:00Z");
@@ -372,18 +379,291 @@ describe("cleanupItemReason", () => {
       kindItem("k2", { dependents: undefined, records: undefined }),
       askItem("s1", "brief"),
       automationItem("a1"),
+      mergeItem("e1"),
+      linkItem("p1", "c1"),
+      widenItem(),
     ];
     for (const item of cases) {
       expect(cleanupItemReason({ ...item, reversible: true }, NOW)).not.toMatch(
         UNDO
       );
     }
-    // v1 has no user-reachable inverse door for either action (FD5).
-    expect(Object.values(CLEANUP_ACTION_REVERSIBLE)).toEqual([
-      false,
-      false,
-      false,
-      false,
+    // No action has a user-reachable inverse door yet (FD5; v3 rows flip
+    // with the handler that ships their undo).
+    expect(Object.values(CLEANUP_ACTION_REVERSIBLE)).toEqual(
+      CLEANUP_PACK_ACTIONS.map(() => false)
+    );
+  });
+});
+
+// ── v3 (pod health W2) ───────────────────────────────────────────────────────
+
+function mergeItem(
+  loserId: string,
+  over: Partial<CleanupPackItemV3> = {}
+): CleanupPackItemV3 {
+  return {
+    ref: stableItemRef("merge_entities", loserId),
+    action: "merge_entities",
+    subject: { kind: "entity", id: loserId, name: "Acme Inc" },
+    evidence: {
+      createdAt: "2026-08-01T00:00:00Z",
+      lastActivityAt: null,
+      facts: [
+        { key: "sameEmail", value: 1 },
+        { key: "openTasks", value: null },
+      ],
+    },
+    reversible: false,
+    risk: "low",
+    snapshot: { updatedAt: "2026-08-01T00:00:00Z", fingerprint: "f1" },
+    params: { winnerId: "w1", winnerName: "Acme Corp" },
+    origin: "analysis",
+    analysis: { verdict: "evidence", claim: "Same email and website" },
+    ...over,
+  };
+}
+
+function linkItem(sourceId: string, targetId: string): CleanupPackItemV3 {
+  const params = { relationType: "works_at", targetId, targetName: "Acme" };
+  return {
+    ref: stableItemRef(
+      "add_link",
+      sourceId,
+      cleanupItemQualifier("add_link", params)
+    ),
+    action: "add_link",
+    subject: { kind: "entity", id: sourceId, name: "Ada" },
+    evidence: { createdAt: "2026-08-01T00:00:00Z", lastActivityAt: null },
+    reversible: false,
+    risk: "low",
+    snapshot: { updatedAt: "2026-08-01T00:00:00Z" },
+    params,
+    origin: "analysis",
+    analysis: { verdict: "inconclusive", claim: "Her signature names Acme" },
+  };
+}
+
+const RULE: CleanupWidenRule = {
+  principalKind: "agent",
+  agentUserId: "agent-1",
+  scopeKind: "workspace",
+  workspaceId: "ws-1",
+  targetKind: "action",
+  targetPattern: "entity.update",
+  targetProfile: "task",
+  verdict: "auto",
+};
+
+function widenItem(rule: CleanupWidenRule = RULE): CleanupPackItemV3 {
+  return {
+    ref: stableItemRef(
+      "widen_auto_approve",
+      "agent-1",
+      cleanupItemQualifier("widen_auto_approve", { rule })
+    ),
+    action: "widen_auto_approve",
+    subject: { kind: "agent", id: "agent-1", name: "Scout" },
+    evidence: { createdAt: "2026-08-01T00:00:00Z", lastActivityAt: null },
+    reversible: false,
+    risk: "low",
+    snapshot: { updatedAt: "2026-08-01T00:00:00Z" },
+    params: { rule },
+    origin: "analysis",
+    analysis: { verdict: "evidence", claim: "Approved 40 of 40" },
+  };
+}
+
+describe("cleanup pack v3", () => {
+  it("files schema 3 and reads it, the v2 actions and the six new ones side by side", () => {
+    expect(CLEANUP_PACK_SCHEMA).toBe(3);
+    const read = readPackItems({
+      schema: 3,
+      items: [
+        sessionItem("s1"),
+        { ...askItem("s1", "brief"), origin: "scan" },
+        mergeItem("e1"),
+        linkItem("p1", "c1"),
+        widenItem(),
+      ],
+    });
+    expect(read.schema).toBe(3);
+    expect(read.unreadable).toBe(0);
+    expect(
+      read.items.map((i) => [i.ref, i.qualifier, i.origin, i.subject.kind])
+    ).toEqual([
+      ["close_session:s1", null, "scan", "session"],
+      ["withdraw_ask:s1:brief", "brief", "scan", "session"],
+      ["merge_entities:e1", null, "analysis", "entity"],
+      ["add_link:p1:works_at>c1", "works_at>c1", "analysis", "entity"],
+      [
+        "widen_auto_approve:agent-1:action=entity.update@ws-1#task",
+        "action=entity.update@ws-1#task",
+        "analysis",
+        "agent",
+      ],
     ]);
+    expect(read.items[2]!.item?.evidence.facts).toEqual([
+      { key: "sameEmail", value: 1 },
+      { key: "openTasks", value: null },
+    ]);
+  });
+
+  it("still reads v1 and v2 packs, each as its own schema", () => {
+    expect(readPackItems({ schema: 2, items: [sessionItem("s1")] })).toEqual({
+      schema: 2,
+      items: [
+        expect.objectContaining({
+          ref: "close_session:s1",
+          legacy: false,
+          origin: "scan",
+          qualifier: null,
+        }),
+      ],
+      unreadable: 0,
+    });
+    const v1 = readPackItems({
+      items: [{ ref: "$item0", action: "close_session", targetId: "s1" }],
+    });
+    expect(v1.schema).toBe(1);
+    expect(v1.items[0]).toMatchObject({ legacy: true, origin: "scan" });
+  });
+
+  it("a v2 pack never carries a v3 action or a v3 field", () => {
+    const read = readPackItems({
+      schema: 2,
+      items: [
+        mergeItem("e1", { origin: undefined, analysis: undefined }),
+        { ...sessionItem("s1"), origin: "scan" },
+        { ...sessionItem("s2"), params: {} },
+      ],
+    });
+    expect(read.items).toEqual([]);
+    expect(read.unreadable).toBe(3);
+  });
+
+  it("counts a bad v3 item as unreadable: a ref that does not match what it does, missing params, an analysis item without its analysis", () => {
+    const wrongQualifier = { ...linkItem("p1", "c1"), ref: "add_link:p1" };
+    const otherTarget = {
+      ...linkItem("p1", "c1"),
+      ref: "add_link:p1:works_at>c2",
+    };
+    const noParams = { ...mergeItem("e1"), params: undefined };
+    const noAnalysis = { ...mergeItem("e2"), analysis: undefined };
+    const scanWithAnalysis = { ...mergeItem("e3"), origin: "scan" as const };
+    const foreignRule = {
+      ...widenItem(),
+      subject: { kind: "agent" as const, id: "agent-2", name: "Other" },
+      ref: stableItemRef(
+        "widen_auto_approve",
+        "agent-2",
+        widenRuleQualifier(RULE)
+      ),
+    };
+    const paramsOnSession = {
+      ...sessionItem("s9"),
+      params: { winnerId: "x" },
+    };
+    const badFact = mergeItem("e4", {
+      evidence: {
+        createdAt: "2026-08-01T00:00:00Z",
+        lastActivityAt: null,
+        facts: [{ key: "n", value: Number.NaN }],
+      },
+    });
+    const read = readPackItems({
+      schema: 3,
+      items: [
+        wrongQualifier,
+        otherTarget,
+        noParams,
+        noAnalysis,
+        scanWithAnalysis,
+        foreignRule,
+        paramsOnSession,
+        badFact,
+        mergeItem("ok"),
+      ],
+    });
+    expect(read.items.map((i) => i.ref)).toEqual(["merge_entities:ok"]);
+    expect(read.unreadable).toBe(8);
+  });
+
+  it("derives each qualifier from what the item does, never with a colon or NUL", () => {
+    expect(cleanupItemQualifier("close_session", {})).toBeUndefined();
+    expect(cleanupItemQualifier("withdraw_ask", {}, "brief")).toBe("brief");
+    expect(
+      cleanupItemQualifier("add_link", {
+        relationType: "works_at",
+        targetId: "c1",
+        targetName: "x",
+      })
+    ).toBe("works_at>c1");
+    expect(
+      cleanupItemQualifier("propose_reaction", {
+        profileRelationId: "pr1",
+        reaction: { kind: "rollup" },
+      })
+    ).toBe("pr1.rollup");
+    const pod = widenRuleQualifier({
+      ...RULE,
+      scopeKind: "pod",
+      workspaceId: undefined,
+      targetProfile: undefined,
+    });
+    expect(pod).toBe("action=entity.update@pod");
+    expect(pod.includes(":")).toBe(false);
+    expect(pod.includes(String.fromCharCode(0))).toBe(false);
+  });
+
+  it("declares every new action: subject kind, keep window, not reversible until its undo ships", () => {
+    for (const action of CLEANUP_PACK_ACTIONS) {
+      expect(KEEP_DAYS[CLEANUP_ACTION_SUBJECT_KIND[action]]).toBeGreaterThan(0);
+    }
+    for (const action of [
+      "merge_entities",
+      "merge_playbooks",
+      "add_link",
+      "retire_agent",
+      "widen_auto_approve",
+      "propose_reaction",
+    ] as const) {
+      expect(CLEANUP_ACTION_REVERSIBLE[action]).toBe(false);
+    }
+  });
+
+  it("names each new group through the vocabulary", () => {
+    expect(describeCleanupAction("merge_entities", 2)).toBe(
+      "Merge 2 duplicate entities"
+    );
+    expect(describeCleanupAction("merge_playbooks", 1)).toBe(
+      "Merge 1 overlapping process"
+    );
+    expect(describeCleanupAction("add_link", 4)).toBe("Add 4 missing links");
+    expect(describeCleanupAction("retire_agent", 1)).toBe(
+      "Retire 1 idle agent"
+    );
+    expect(describeCleanupAction("widen_auto_approve", 2)).toBe(
+      "Grant 2 auto-approve rules"
+    );
+    expect(describeCleanupAction("propose_reaction", 1)).toBe(
+      "Add 1 roll-up rule"
+    );
+  });
+
+  it("captions an analysis item with its claim, and says when it is not confirmed", () => {
+    expect(cleanupItemReason(mergeItem("e1"), NOW)).toBe(
+      "Duplicate of Acme Corp · Same email and website"
+    );
+    expect(cleanupItemReason(linkItem("p1", "c1"), NOW)).toBe(
+      "Works at Acme · not confirmed: Her signature names Acme"
+    );
+    expect(cleanupItemReason(widenItem(), NOW)).toBe(
+      "Without asking: update tasks · Approved 40 of 40"
+    );
+    // A scan item reads exactly as before.
+    expect(cleanupItemReason(sessionItem("s1"), NOW)).toBe(
+      "Idle 42 days · no activity since 3 Aug"
+    );
   });
 });

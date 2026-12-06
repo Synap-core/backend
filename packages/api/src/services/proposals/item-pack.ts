@@ -10,7 +10,10 @@
  *   - every other item goes through the pack's own `apply` — a throw refuses
  *     THAT item only, never its siblings;
  *   - each outcome is written to `data.outcomes[ref]` as it happens, so a
- *     crash midway leaves a true partial record.
+ *     crash midway leaves a true partial record;
+ *   - what an item's apply hands back as `materialized` is written with its
+ *     outcome to `data.materialized.byItem[ref]`, so that item's own undo
+ *     (`proposals.revertItem`) reads what was done, never a guess.
  */
 
 import {
@@ -28,18 +31,17 @@ import {
 } from "@synap-core/types/proposals/item-pack";
 
 /**
- * Write ONE item's outcome into the pack row. A legacy v1 `outcomes` array is
- * replaced by the keyed object.
+ * Write ONE item's outcome into the pack row, and what its apply materialized
+ * when it handed something back. A legacy v1 `outcomes` array is replaced by
+ * the keyed object.
  */
 async function recordItemOutcome(
   packId: string,
   ref: string,
-  stored: StoredItemOutcome
+  stored: StoredItemOutcome,
+  materialized?: unknown
 ): Promise<void> {
-  await db
-    .update(proposals)
-    .set({
-      data: drizzleSql`jsonb_set(
+  const withOutcome = drizzleSql`jsonb_set(
         COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(
           'outcomes',
           CASE WHEN jsonb_typeof(${proposals.data}->'outcomes') = 'object'
@@ -48,9 +50,32 @@ async function recordItemOutcome(
         ARRAY['outcomes', ${ref}::text],
         ${JSON.stringify(stored)}::jsonb,
         true
-      )`,
+      )`;
+  await db
+    .update(proposals)
+    .set({
+      data:
+        materialized === undefined
+          ? withOutcome
+          : drizzleSql`${withOutcome} || jsonb_build_object(
+          'materialized',
+          CASE WHEN jsonb_typeof(${proposals.data}->'materialized') = 'object'
+            THEN ${proposals.data}->'materialized' ELSE '{}'::jsonb END
+          || jsonb_build_object(
+            'byItem',
+            CASE WHEN jsonb_typeof(${proposals.data}#>'{materialized,byItem}') = 'object'
+              THEN ${proposals.data}#>'{materialized,byItem}' ELSE '{}'::jsonb END
+            || jsonb_build_object(${ref}::text, ${JSON.stringify(materialized)}::jsonb)
+          )
+        )`,
     })
     .where(eq(proposals.id, packId));
+}
+
+/** What one item's apply may hand back. */
+export interface ItemApplyResult {
+  /** JSON-safe state the item's undo reads back (`data.materialized.byItem[ref]`). */
+  materialized?: unknown;
 }
 
 /** Apply a pack's items in order; returns each item with its outcome. */
@@ -59,7 +84,7 @@ export async function applyItemPack<T extends { ref: string }>(params: {
   /** The stored `proposals.data` (dispositions and prior outcomes live here). */
   data: unknown;
   items: readonly T[];
-  apply: (item: T) => Promise<void>;
+  apply: (item: T) => Promise<ItemApplyResult | void>;
 }): Promise<Array<{ item: T; outcome: StoredItemOutcome }>> {
   const prior = readItemOutcomes(params.data);
   const results: Array<{ item: T; outcome: StoredItemOutcome }> = [];
@@ -71,11 +96,13 @@ export async function applyItemPack<T extends { ref: string }>(params: {
     }
     const at = new Date().toISOString();
     let outcome: StoredItemOutcome;
+    let materialized: unknown;
     if (isItemRejected(params.data, item.ref)) {
       outcome = { outcome: "skipped_by_reviewer", at };
     } else {
       try {
-        await params.apply(item);
+        const result = await params.apply(item);
+        materialized = result ? result.materialized : undefined;
         outcome = { outcome: "applied", at };
       } catch (err) {
         outcome = {
@@ -85,7 +112,7 @@ export async function applyItemPack<T extends { ref: string }>(params: {
         };
       }
     }
-    await recordItemOutcome(params.packId, item.ref, outcome);
+    await recordItemOutcome(params.packId, item.ref, outcome, materialized);
     results.push({ item, outcome });
   }
   return results;

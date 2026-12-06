@@ -15,7 +15,11 @@
  *                            the conversions engine (pod admin only)
  *   pod_hygiene/cleanup_pack apply the APPROVED items of a pack through the
  *                            existing doors; items the reviewer rejected
- *                            (`proposals.rejectItem`) are skipped
+ *                            (`proposals.rejectItem`) are skipped. A v3 item
+ *                            whose action has a registered handler
+ *                            (`services/pod-hygiene/actions`) is measured
+ *                            again and applied by it; an action with no way
+ *                            to apply is refused, never a silent no-op
  */
 
 import { TRPCError } from "@trpc/server";
@@ -35,6 +39,8 @@ import {
 } from "@synap/database";
 import {
   readPackItems,
+  type CleanupPackItemOf,
+  type CleanupPackAction,
   type ReadCleanupPackItem,
 } from "@synap-core/types/pod-hygiene";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
@@ -65,7 +71,15 @@ import {
   type ProposalExecutorResult,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
-import { applyItemPack } from "../../../services/proposals/item-pack.js";
+import {
+  applyItemPack,
+  type ItemApplyResult,
+} from "../../../services/proposals/item-pack.js";
+import {
+  CHANGED_SINCE_PROPOSED,
+  getCleanupAction,
+  snapshotDrifted,
+} from "../../../services/pod-hygiene/actions/index.js";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
 import { applyOutputMutations } from "../../../services/focus-sessions/update-session.js";
 import { owedAsks } from "../../../services/discover/loose-ends.js";
@@ -129,11 +143,45 @@ function packOwner(proposal: ProposalExecutorArgs["proposal"]): string {
   return owner;
 }
 
+/**
+ * A v3 item of an action with a registered handler: measured again, refused
+ * when anything it measured moved since filing, then applied by the handler.
+ * Exported for the behavioural test.
+ */
+export async function applyHandledItem(
+  item: ReadCleanupPackItem,
+  ctx: { ownerUserId: string; approverUserId: string; packId: string }
+): Promise<ItemApplyResult | void> {
+  const handler = getCleanupAction(item.action);
+  if (!handler || !item.item) {
+    throw new Error("Nothing can apply this item");
+  }
+  const now = await handler.inspect({
+    ownerUserId: ctx.ownerUserId,
+    subjectId: item.subject.id,
+    qualifier: item.qualifier,
+    params: (item.item.params ?? {}) as never,
+  });
+  if (!now.ok) throw new Error(now.reason);
+  if (snapshotDrifted(item.item.snapshot, now.snapshot)) {
+    throw new Error(CHANGED_SINCE_PROPOSED);
+  }
+  return handler.apply(
+    item.item as unknown as CleanupPackItemOf<CleanupPackAction>,
+    ctx
+  );
+}
+
 async function applyPackItem(
   item: ReadCleanupPackItem,
   ctx: { ownerUserId: string; approverUserId: string; packId: string }
-): Promise<void> {
+): Promise<ItemApplyResult | void> {
   const targetId = item.subject.id;
+  // A registered handler decides for its action (the v3 actions have no
+  // other way). A legacy v1 row carries no item and keeps the switch.
+  if (item.item && getCleanupAction(item.action)) {
+    return applyHandledItem(item, ctx);
+  }
   switch (item.action) {
     case "close_session": {
       const [session] = await db
@@ -284,6 +332,13 @@ async function applyPackItem(
       if (result.status !== "paused")
         throw new Error("Automation did not pause");
       return;
+    }
+    default: {
+      // A v3 action whose handler is not registered in this pod: refused
+      // with its reason, never a silent no-op that reads as applied.
+      throw new Error(
+        `This pod cannot apply "${item.action}" yet: nothing was changed`
+      );
     }
   }
 }
