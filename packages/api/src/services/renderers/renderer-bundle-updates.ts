@@ -82,7 +82,6 @@ import {
   NO_HOLD,
   NO_REFUSAL,
   NOTHING_WAITS,
-  NOT_WAITING_SINCE,
   patchRendererBundleUpdateRow as patchState,
   readRendererBundleUpdateRow as readRow,
 } from "./renderer-bundle-update-state.js";
@@ -192,8 +191,6 @@ async function recordHold(
     heldAt: new Date(),
     waitReason: "held",
     applyAfter: null,
-    // The version after a held one waits its own soak.
-    ...NOT_WAITING_SINCE,
   });
 }
 

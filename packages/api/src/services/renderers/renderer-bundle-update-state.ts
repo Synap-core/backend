@@ -59,7 +59,6 @@ export const NOT_WAITING_SINCE: RendererBundleUpdatePatch = {
 export const NOTHING_WAITS: RendererBundleUpdatePatch = {
   waitReason: null,
   applyAfter: null,
-  ...NOT_WAITING_SINCE,
 };
 
 /** A version landed: nothing is held, refused or waiting any more. */
