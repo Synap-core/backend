@@ -10,9 +10,12 @@
  * Every write is one transaction (or the caller's) that also KEEPS the
  * definition as written as the cell's next version and points the row at it
  * (`recordCellVersion`, `cell-versions.ts`, migration 0480). Versions are only
- * ever added. Who makes a version live (founder, 6 Dec 2026): an owner or
- * admin of the cell's space, a pod admin for a pod-wide cell; an agent always
- * proposes (the floor at the top of `defineCell`).
+ * ever added. Who makes a version live: today any writer a door admits, as
+ * the write that records it, except an acting agent, which always proposes
+ * (the floor at the top of `defineCell`, the only rule enforced here). The
+ * founder's rule (6 Dec 2026: an owner or admin of the cell's space, a pod
+ * admin for a pod-wide cell) is decided, NOT YET ENFORCED: the approve act of
+ * slice V3 enforces it.
  */
 
 import {

@@ -89,6 +89,40 @@ export async function assertProposalVisibleTo(
   if (!proposal) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
   }
+  const proposalData = proposal.data as Record<string, unknown> | null;
+  await assertLoadedProposalVisibleTo(
+    { ...proposal, sourceId: proposalData?.sourceId },
+    userId,
+    { db: database }
+  );
+}
+
+/**
+ * The fields {@link assertProposalVisibleTo} judges, loaded by a caller that
+ * already read the proposal row: `sourceId` is `data.sourceId`, so a caller
+ * can project it in SQL instead of loading the whole payload (a cell
+ * proposal's `data` holds its source, up to 2 MB).
+ */
+export interface ProposalVisibilityFields {
+  workspaceId: string | null;
+  /** `data.sourceId`, as stored (compared with the caller's id). */
+  sourceId: unknown;
+  agentUserId: string | null;
+  targetType: string | null;
+  subjectUserId: string | null;
+}
+
+/**
+ * THE rule of {@link assertProposalVisibleTo}, on a row the caller already
+ * loaded (the frame read door loads it once, projected). FORBIDDEN when the
+ * user may not see it; NOT_FOUND for another person's Library proposal.
+ */
+export async function assertLoadedProposalVisibleTo(
+  proposal: ProposalVisibilityFields,
+  userId: string,
+  opts?: { db?: Database }
+): Promise<void> {
+  const database = opts?.db ?? defaultDb;
   // Before the pod-admin bypass: a Library is one person's.
   assertNotForeignLibraryProposal(proposal, userId);
 
@@ -121,8 +155,7 @@ export async function assertProposalVisibleTo(
   }
 
   // Pod-wide proposal (no workspaceId) — only the proposer may see it.
-  const proposalData = proposal.data as Record<string, unknown> | null;
-  if (proposalData?.sourceId === userId) return;
+  if (proposal.sourceId === userId) return;
 
   // CORRECTED 2026-09-07 — previously asserted `sourceId` "is the AGENT's user
   // row, never the human's". FALSE: `utils/permission-check.ts:2750` (canonical

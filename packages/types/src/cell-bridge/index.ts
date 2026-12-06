@@ -337,6 +337,7 @@ export {
   CELL_FRAME_REVIEW_SANDBOX,
   CELL_FRAME_REVIEW_WRITE_REFUSED,
   cellFrameReviewRead,
+  cellFrameSandbox,
   type CellFrameReview,
   type CellFrameSampleRead,
 } from "./review-mode.js";

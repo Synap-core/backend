@@ -72,6 +72,17 @@
  *      lens. Same budget, log and floor as every frame read. The host runs
  *      its frame in review mode (`@synap-core/types/cell-bridge`
  *      `review-mode.ts`: no write, no network, no link, no dialog).
+ *      SAMPLE DATA BY DEFAULT (founder, 7 Dec 2026, review ea11811e B1):
+ *      until a proposal's reads are limited to what its PROPOSER could read,
+ *      the door serves NO real row to a review frame unless the call says
+ *      the viewer chose "Run with my data" (`withMyData: true`); without it
+ *      every read of a proposal surface is refused (403
+ *      `FRAME_READ_REVIEW_SAMPLE_ONLY`, logged refused) and the host answers
+ *      from its sample data. The opt-in never widens the declaration: an
+ *      undeclared read is still 403 `FRAME_READ_UNDECLARED`. Other surfaces
+ *      ignore the flag. The proposal is loaded ONCE per read, projected to
+ *      the fields the door and the visibility rule read (never its payload,
+ *      which holds the cell's source).
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -87,7 +98,15 @@
  */
 
 import { createHash } from "node:crypto";
-import { db, and, eq, getRequestGrant, isNull, or } from "@synap/database";
+import {
+  db,
+  and,
+  drizzleSql,
+  eq,
+  getRequestGrant,
+  isNull,
+  or,
+} from "@synap/database";
 import {
   frameDrafts,
   frameReadLog,
@@ -112,7 +131,7 @@ import type { Context } from "../../types/context.js";
 import { canRead, type Principal } from "../../access/door.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
-import { assertProposalVisibleTo } from "../../utils/proposal-visibility.js";
+import { assertLoadedProposalVisibleTo } from "../../utils/proposal-visibility.js";
 import {
   hydrateUsedWorkspaces,
   listProjectSpaceIds,
@@ -144,6 +163,14 @@ export const FRAME_SURFACE_KINDS = [
 
 /** Another person's draft: refused, whatever it asks. */
 export const FRAME_DRAFT_NOT_YOURS = "FRAME_DRAFT_NOT_YOURS" as const;
+
+/**
+ * A proposal surface read without the viewer's "Run with my data" opt-in
+ * (`withMyData: true`): refused, so a review frame gets no real row; its host
+ * answers from sample data (`review-mode.ts`).
+ */
+export const FRAME_READ_REVIEW_SAMPLE_ONLY =
+  "FRAME_READ_REVIEW_SAMPLE_ONLY" as const;
 
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
@@ -189,6 +216,7 @@ export class FrameReadError extends Error {
       | typeof FRAME_READ_UNDECLARED
       | typeof FRAME_DRAFT_NOT_YOURS
       | typeof FRAME_READ_RATE_LIMITED
+      | typeof FRAME_READ_REVIEW_SAMPLE_ONLY
       | "FRAME_READ_UNKNOWN_OP"
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN",
@@ -338,12 +366,17 @@ async function loadBoardSurface(
 
 /**
  * A cell someone PROPOSED, for its review: the pending `cell/define` proposal
- * `proposalId`, when the viewer may see it (`assertProposalVisibleTo`, the
- * floor of the review page). Anything else (no such proposal, another kind,
- * decided, not the viewer's to see) is null (404). It declares what its
+ * `proposalId`, when the viewer may see it (`assertLoadedProposalVisibleTo`,
+ * the floor of the review page). Anything else (no such proposal, another
+ * kind, decided, not the viewer's to see) is null (404). It declares what its
  * payload declares (`data.data.reads`, what the approval writes onto the row,
  * `applyCellDefineProposal`); a payload that declares nothing reads NOTHING:
  * code nobody approved never reads "whatever the viewer can".
+ *
+ * ONE read of the row, projected (review ea11811e B2): the payload holds the
+ * cell's source (up to 2 MB), and this runs on every read of a review frame,
+ * so only `data.data.reads` and `data.sourceId` leave the database, and the
+ * visibility rule judges the row already loaded instead of loading it again.
  */
 async function loadProposalSurface(
   userId: string,
@@ -355,7 +388,13 @@ async function loadProposalSurface(
       proposalType: proposals.proposalType,
       status: proposals.status,
       workspaceId: proposals.workspaceId,
-      data: proposals.data,
+      agentUserId: proposals.agentUserId,
+      subjectUserId: proposals.subjectUserId,
+      sourceId: drizzleSql<string | null>`${proposals.data} ->> 'sourceId'`,
+      reads:
+        drizzleSql<unknown>`${proposals.data} -> 'data' -> 'reads'`.mapWith(
+          proposals.data
+        ),
     })
     .from(proposals)
     .where(eq(proposals.id, proposalId))
@@ -369,7 +408,7 @@ async function loadProposalSurface(
     return null;
   }
   try {
-    await assertProposalVisibleTo(proposalId, userId, { db });
+    await assertLoadedProposalVisibleTo(row, userId, { db });
   } catch (err) {
     // Only "not this viewer's to see" is a not-found; a failed read throws.
     if (
@@ -380,9 +419,7 @@ async function loadProposalSurface(
     }
     throw err;
   }
-  const outer = (row.data ?? {}) as Record<string, unknown>;
-  const payload = (outer.data ?? {}) as Record<string, unknown>;
-  const declared = storedDeclaredReads(payload.reads);
+  const declared = storedDeclaredReads(row.reads);
   return {
     key: proposalId,
     workspaceId: row.workspaceId ?? null,
@@ -578,6 +615,11 @@ export async function frameRead(
     workspaceId?: string | null;
     /** The host's project lens (a cell or a draft on a project). */
     projectId?: string | null;
+    /**
+     * A proposal surface only: the viewer chose "Run with my data" (only
+     * `true` counts). Without it a review frame reads no real row.
+     */
+    withMyData?: boolean;
   }
 ): Promise<unknown> {
   const userId = ctx.userId;
@@ -696,9 +738,12 @@ export async function frameRead(
   }
 
   const declared = surface.logDeclared ?? surface.declared !== null;
-  const allowed =
-    !notYours &&
-    (surface.declared === null || isReadDeclared(surface.declared, op, params));
+  const inDeclaration =
+    surface.declared === null || isReadDeclared(surface.declared, op, params);
+  // A review frame reads sample data unless the viewer opted in (B1).
+  const sampleOnly =
+    input.surface.kind === "proposal" && input.withMyData !== true;
+  const allowed = !notYours && inDeclaration && !sampleOnly;
 
   // Logged before anything is answered: a refused read is a fact too.
   // A read across a project names the project and how many spaces it reads.
@@ -725,6 +770,13 @@ export async function frameRead(
       403,
       FRAME_DRAFT_NOT_YOURS,
       "This draft is another person's, so the pod refuses its reads."
+    );
+  }
+  if (inDeclaration && sampleOnly) {
+    throw new FrameReadError(
+      403,
+      FRAME_READ_REVIEW_SAMPLE_ONLY,
+      `This proposed cell runs on sample data until you choose to run it with your data ("${op}" refused).`
     );
   }
   if (!allowed) {

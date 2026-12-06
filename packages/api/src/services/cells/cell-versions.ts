@@ -11,12 +11,16 @@
  *     deleted, and the cell row points at the one it holds now
  *     (`widget_definitions.live_version`). No `draft` / `proposed` status row
  *     is written: a proposed cell is a pending `cell/define` proposal.
- *  2. Who makes a version live: an owner or admin of the cell's space (a pod
- *     admin for a pod-wide cell), any version including their own. An agent
- *     always proposes: `defineCell` refuses an acting agent before it writes,
- *     so no version is ever recorded by one. Until the approve act exists
- *     (slice V3), every version is made live by the write that records it,
- *     and `created_by` / `proposal_id` say whose write and which approval.
+ *  2. Who makes a version live. DECIDED (6 Dec 2026), NOT YET ENFORCED: an
+ *     owner or admin of the cell's space (a pod admin for a pod-wide cell),
+ *     any version including their own. What holds TODAY: only the agent
+ *     floor. `defineCell` refuses an acting agent before it writes, so no
+ *     version is ever recorded by one; any other writer a door admits (a
+ *     space editor's own key over MCP or `POST /cells/define`, an approval)
+ *     makes its version live by the write that records it. The owner/admin
+ *     rule is enforced by the approve act of slice V3 (cell page plan
+ *     98b7dd37), not before. `created_by` / `proposal_id` say whose write and
+ *     which approval.
  *
  * ONE WRITER: {@link recordCellVersion}, called by `defineCell` in the
  * transaction of the write it records. The tripwire

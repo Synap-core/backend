@@ -9,10 +9,12 @@
  * by `defineCell` in the transaction of the write it records. The tripwire
  * `__tripwires__/cell-versions-append-only.test.ts` holds both.
  *
- * Who makes a version live (founder decision, 6 Dec 2026): an owner or admin
- * of the cell's space (a pod admin for a pod-wide cell), any version including
- * their own; an agent always proposes (`defineCell` refuses an acting agent).
- * Every version kept so far was made live by the write that recorded it.
+ * Who makes a version live (founder decision, 6 Dec 2026), DECIDED, NOT YET
+ * ENFORCED: an owner or admin of the cell's space (a pod admin for a pod-wide
+ * cell), any version including their own. Today only the agent floor holds
+ * (`defineCell` refuses an acting agent): any other writer a door admits makes
+ * its version live by the write that records it, until the approve act of
+ * slice V3 enforces the owner/admin rule.
  *
  * No `draft` / `proposed` status is stored anywhere (same decision): a
  * proposed cell is a pending `cell/define` proposal.
