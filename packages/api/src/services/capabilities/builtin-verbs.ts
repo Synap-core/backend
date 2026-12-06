@@ -20,6 +20,10 @@
  */
 
 import { z } from "zod";
+import {
+  CLEANUP_PACK_ACTIONS,
+  MAX_ANALYSIS_CLAIM_CHARS,
+} from "@synap-core/types/pod-hygiene";
 import { vaultSecretIdOf } from "@synap-core/types/vault";
 import { CATALOG_DETAILS } from "@synap-core/types/design-board";
 import { STORYBOOK_CHANGED_MAX } from "@synap-core/types/storybook";
@@ -4810,6 +4814,72 @@ const propertyDefProposeRetireHandler: BuiltinVerbHandler = async (
   });
 };
 
+/**
+ * pod_hygiene.propose_pack — an agent files what its analysis found as ONE
+ * cleanup pack for the person (`services/pod-hygiene/propose-pack.ts`,
+ * `origin: "analysis"`). SELF-GATED (`SELF_GATED_BUILTIN_VERBS`): it files a
+ * PENDING `pod_hygiene/cleanup_pack` under every verdict and applies nothing,
+ * so a capability.run in front of it would be a second approval. Every item
+ * is measured again server-side by its action's `inspect`; suppressed refs
+ * are reported, never re-filed. Pod owner or admin, or an agent acting for
+ * one; a plain member is refused.
+ */
+const podHygieneProposePackParams = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            action: z.enum(CLEANUP_PACK_ACTIONS),
+            subjectId: z.string().min(1).max(200),
+            qualifier: z.string().min(1).max(500).optional(),
+            params: z.record(z.string(), z.unknown()).optional(),
+            analysis: z
+              .object({
+                verdict: z.enum(["evidence", "inconclusive"]),
+                claim: z.string().trim().min(1).max(MAX_ANALYSIS_CLAIM_CHARS),
+              })
+              .strict(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(100),
+    sessionId: z.string().uuid().optional(),
+  })
+  .strict();
+
+const podHygieneProposePackHandler: BuiltinVerbHandler = async (
+  params,
+  ctx
+) => {
+  const input = podHygieneProposePackParams.parse(params);
+  const { proposeCleanupPack } = await import("../pod-hygiene/propose-pack.js");
+  const filed = await proposeCleanupPack({
+    callerUserId: ctx.userId,
+    agentUserId: getActingAgentUserId() ?? ctx.agentUserId ?? null,
+    // The caller's session is kept only when it is the person's own; the
+    // run's own session otherwise (`resolveFilingSession`).
+    sessionId: input.sessionId ?? null,
+    contextSessionId: ctx.sessionId ?? null,
+    items: input.items,
+  });
+  // A read that failed is not "nothing to tidy": a filing that could measure
+  // none of what it was asked to is a FAILED run on every path (direct or
+  // self-gated), never an applied one.
+  if (filed.status === "inspect_failed") {
+    const refs = filed.failed.map((f) => f.ref).join(", ");
+    // A refusal (`verb-refusal.ts`), so the run door answers it as a failed
+    // run with its sentence, classed `transient`: the reads may work again.
+    throw new VerbRefusal(
+      `Nothing was filed: ${filed.failed.length} candidate(s) could not be measured (${refs}); ${filed.refused.length} refused, ${filed.suppressed.length} suppressed. Try again.`,
+      "transient",
+      "INSPECT_FAILED"
+    );
+  }
+  return filed;
+};
+
 // ── Read one link ("Any link → data") ──────────────────────────────────────────
 //
 // `web.read` is the AGENT's door onto the ONE url-reader door (`readUrl`,
@@ -5698,6 +5768,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "playbook.archive": playbookArchiveHandler,
   "skill.update_rule": skillUpdateRuleHandler,
   "profile.propose_retire": profileProposeRetireHandler,
+  // An agent's analysis filed as one cleanup pack (self-gated: files, never applies).
+  "pod_hygiene.propose_pack": podHygieneProposePackHandler,
   "property_def.propose_retire": propertyDefProposeRetireHandler,
   // Read one link through the one url-reader door (built-in or installed reader).
   "web.read": webReadHandler,
@@ -5803,6 +5875,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "playbook.archive": playbookArchiveParams,
   "skill.update_rule": skillUpdateRuleParams,
   "profile.propose_retire": profileProposeRetireParams,
+  "pod_hygiene.propose_pack": podHygieneProposePackParams,
   "property_def.propose_retire": propertyDefProposeRetireParams,
   "web.read": webReadParams,
   "http.get_json": httpGetJsonParams,

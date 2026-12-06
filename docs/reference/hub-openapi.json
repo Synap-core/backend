@@ -3505,7 +3505,8 @@
           "ackState": {
             "type": "string",
             "enum": ["applied", "proposed", "duplicate-ignored"]
-          }
+          },
+          "result": {}
         },
         "required": [
           "status",
@@ -15417,8 +15418,10 @@
                       "wrong_workspace",
                       "bad_data",
                       "not_relevant",
-                      "other"
-                    ]
+                      "other",
+                      "accepted"
+                    ],
+                    "description": "Why it was dropped. `accepted` = keep it as it is: an item pack never proposes it again."
                   }
                 }
               }
@@ -15552,6 +15555,98 @@
           },
           "409": {
             "description": "The proposal is no longer pending, or names no such item",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals/{id}/items/{itemRef}/revert": {
+      "post": {
+        "tags": ["Proposals"],
+        "summary": "Undo one applied item of an approved cleanup pack",
+        "description": "Undoes ONE item of an approved cleanup pack through its action's own undo, from what applying it recorded: the rest of the pack stays applied, and the item reads `reverted` (it is not proposed again for a while). Refused when the item was not applied, its action cannot be undone, or it was already undone. Human review only: an agent credential is refused. Delegates to the canonical `proposals.revertItem` tRPC mutation.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The item's ref in the proposal: `$opN` / an op `ref` for an entity, `$relN` for a relation, or an item pack's `items[].ref`."
+            },
+            "required": true,
+            "description": "The item's ref in the proposal: `$opN` / an op `ref` for an entity, `$relN` for a relation, or an item pack's `items[].ref`.",
+            "name": "itemRef",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Item undone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean" },
+                    "proposalId": { "type": "string" },
+                    "ref": { "type": "string" },
+                    "outcome": { "type": "string", "enum": ["reverted"] },
+                    "revertedAt": { "type": "string" }
+                  },
+                  "required": [
+                    "success",
+                    "proposalId",
+                    "ref",
+                    "outcome",
+                    "revertedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a cleanup pack item, not applied, or its action cannot be undone",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Proposal or item not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Already undone",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
