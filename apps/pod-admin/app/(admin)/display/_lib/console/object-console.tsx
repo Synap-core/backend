@@ -1,15 +1,18 @@
 "use client";
 
 /**
- * One item of a Display section (a look, a cell, a page) open in the console
- * (founder-validated design, 6 Dec 2026): ONE header (the trail back to the
- * section, the item's mark and name, ONE state badge, at most one primary and
- * a ⋯ menu), the CANVAS (the thing itself, with a switch between its views)
- * and ONE inspector beside it (tabs by type; in each tab the first section
- * open, the others folded). From 1100 px the inspector is docked beside the
- * canvas, like the review page's list beside its detail; below, it is a
- * drawer opened from the header (Esc and the ✕ close it, HeroUI's drawer
- * keeps the focus inside while it is open).
+ * One item of a Display section (a look, a cell, a page) as its OWN full
+ * page (founder, 7 Dec 2026; design validated 6 Dec 2026): ONE header (the
+ * trail Display › its section, the section's last crumb with a menu of its
+ * siblings; the item's mark and name as the page's h1, ONE state badge, at
+ * most one primary and a ⋯ menu), the CANVAS (the thing itself, with a
+ * switch between its views) and ONE inspector beside it (tabs by type; in
+ * each tab the first section open, the others folded). From 1024 px (`LG_UP`,
+ * the Review page's breakpoint) the inspector is docked beside the canvas,
+ * sticky and scrolling on its own; below, it is a drawer opened from the
+ * header (Esc and the ✕ close it, HeroUI's drawer keeps the focus inside
+ * while it is open): an editing inspector over a narrow canvas, where the
+ * page grammar would stack a rail under the body.
  *
  * Pod admin chrome only: what the canvas draws is the item's own renderer
  * (a cell in its frame, a page in its page frame), never re-drawn here.
@@ -26,16 +29,36 @@ import {
 import { ChevronRight, MoreHorizontal, PanelRight } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useId, useState, type ReactNode } from "react";
-import { useMediaQuery } from "../../../../../lib/use-media-query";
+import { Suspense, useEffect, useId, useState, type ReactNode } from "react";
+import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { LG_UP, useMediaQuery } from "../../../../../lib/use-media-query";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { DetailDrawer } from "../../../components/detail-drawer";
+import { markChipStyle } from "../../../components/gallery-card";
 import { SegmentedChoice } from "../../../components/segmented-choice";
 import { StatusPill, type StatusKind } from "../../../components/status-pill";
 import { CATALOGS } from "../copy";
+import type { ConsoleSectionKey } from "../display-tabs";
+import { FOCUS_OUTLINE } from "../focus";
+import { SiblingMenu } from "./section-tree";
 
-/** From this window width the inspector is docked; below, a drawer. */
-export const INSPECTOR_DOCKED = "(min-width: 1100px)";
+/**
+ * From this window width the inspector is docked; below, a drawer. The
+ * Review page docks its detail at the same width: one breakpoint for both
+ * list-and-detail pages.
+ */
+export const INSPECTOR_DOCKED = LG_UP;
+
+/**
+ * The trail of an item's page: its section's list (with the filters it was
+ * opened from), the section's words, and the section itself (its sibling
+ * menu reads the section's items).
+ */
+export interface ConsoleBack {
+  href: string;
+  label: string;
+  section: ConsoleSectionKey;
+}
 
 export interface ConsoleView<K extends string = string> {
   key: K;
@@ -59,6 +82,7 @@ export interface InspectorTab {
 export function ObjectConsole<K extends string>({
   back,
   Icon,
+  color,
   title,
   badge,
   summary,
@@ -72,8 +96,10 @@ export function ObjectConsole<K extends string>({
   inspector,
 }: {
   /** The trail: the section's list. */
-  back: { href: string; label: string };
+  back: ConsoleBack;
   Icon: LucideIcon;
+  /** The item's type colour (`objectMark`): tints its glyph chip. */
+  color?: string;
   title: string;
   /** The ONE state mark of the header. */
   badge?: { kind: StatusKind; label: string } | null;
@@ -94,6 +120,11 @@ export function ObjectConsole<K extends string>({
   const t = useT(CATALOGS);
   const docked = useMediaQuery(INSPECTOR_DOCKED);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Widening the window docks the inspector: a drawer left open would come
+  // back open the next time the window narrows.
+  useEffect(() => {
+    if (docked) setDrawerOpen(false);
+  }, [docked]);
   const panel = (
     <InspectorTabs tabs={inspector} label={t("console.inspector")} />
   );
@@ -101,20 +132,20 @@ export function ObjectConsole<K extends string>({
     <div className="flex min-w-0 flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <Link
-            href={back.href}
-            className="inline-flex w-fit items-center gap-1 rounded-sm text-[12px] font-medium text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            {back.label}
-            <ChevronRight className="h-3 w-3" aria-hidden />
-          </Link>
+          <ConsoleTrail back={back} />
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06] text-foreground/70">
+            <span
+              className={[
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+                color ? "" : "bg-foreground/[0.06] text-foreground/70",
+              ].join(" ")}
+              style={color ? markChipStyle(color) : undefined}
+            >
               <Icon size={16} aria-hidden />
             </span>
-            <h2 className="min-w-0 truncate font-heading text-[20px] font-medium tracking-tight text-foreground">
+            <h1 className="min-w-0 truncate font-heading text-[22px] font-medium tracking-tight text-foreground">
               {title}
-            </h2>
+            </h1>
             {badge && <StatusPill kind={badge.kind} label={badge.label} />}
           </div>
           {summary && (
@@ -131,7 +162,7 @@ export function ObjectConsole<K extends string>({
               variant="flat"
               radius="md"
               startContent={<PanelRight className="h-3.5 w-3.5" aria-hidden />}
-              aria-expanded={drawerOpen}
+              aria-haspopup="dialog"
               onPress={() => setDrawerOpen(true)}
             >
               {t("console.inspector")}
@@ -208,7 +239,10 @@ export function ObjectConsole<K extends string>({
         {docked ? (
           <aside
             aria-label={t("console.inspector")}
-            className="sticky top-4 min-w-0 border-l border-foreground/[0.08] pl-5"
+            // Sticky beside the canvas, at most the window's height (under
+            // the top nav), scrolling on its own: a long Used-by list stays
+            // in reach.
+            className="sticky top-4 max-h-[calc(100dvh-5rem)] min-w-0 overflow-y-auto overscroll-contain border-l border-foreground/[0.08] pl-5"
           >
             {panel}
           </aside>
@@ -220,6 +254,82 @@ export function ObjectConsole<K extends string>({
           >
             {panel}
           </DetailDrawer>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The item page's trail (page-grammar §5: the trail IS "where am I", no
+ * "← Back"): Display › its section (the list it was opened from, with its
+ * filters), then a menu of the section's other items.
+ */
+export function ConsoleTrail({ back }: { back: ConsoleBack }) {
+  const t = useT(CATALOGS);
+  const crumb = `rounded-sm text-[12px] font-medium text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`;
+  return (
+    <nav aria-label={t("trail.label")}>
+      <ol className="flex min-w-0 flex-wrap items-center gap-1">
+        <li className="flex items-center gap-1">
+          <Link href={navHref("display")} className={crumb}>
+            {navLabel("display")}
+          </Link>
+          <ChevronRight className="h-3 w-3 text-foreground/55" aria-hidden />
+        </li>
+        <li className="flex items-center gap-0.5">
+          <Link href={back.href} className={crumb}>
+            {back.label}
+          </Link>
+          <Suspense fallback={null}>
+            <SiblingMenu section={back.section} label={back.label} />
+          </Suspense>
+        </li>
+      </ol>
+    </nav>
+  );
+}
+
+/**
+ * An item page whose item is not there: the page keeps its trail, and says
+ * whether the list could not be read (with Try again) or the item is gone or
+ * out of reach (page-grammar §6: gone / no access is a state of the page).
+ */
+export function ConsoleItemMissing({
+  back,
+  failed,
+  failedMessage,
+  onRetry,
+}: {
+  back: ConsoleBack;
+  failed: boolean;
+  failedMessage: string;
+  onRetry: () => void;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <ConsoleTrail back={back} />
+      <div
+        role="status"
+        className="flex flex-col items-start gap-2 rounded-2xl bg-foreground/[0.03] p-6 ring-1 ring-inset ring-foreground/10"
+      >
+        <p
+          className={`text-[13px] ${failed ? "text-status-down" : "text-foreground/80"}`}
+        >
+          {failed ? failedMessage : t("console.notFound")}
+        </p>
+        {failed ? (
+          <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
+            {t("console.tryAgain")}
+          </Button>
+        ) : (
+          <Link
+            href={back.href}
+            className={`rounded-sm text-[12.5px] underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
+          >
+            {t("console.backTo", { section: back.label })}
+          </Link>
         )}
       </div>
     </div>
@@ -282,7 +392,7 @@ export function InspectorSection({
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 rounded-sm py-1.5 text-left text-[13px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className={`flex w-full items-center gap-1.5 rounded-sm py-1.5 text-left text-[13px] font-medium text-foreground ${FOCUS_OUTLINE}`}
       >
         <ChevronRight
           aria-hidden

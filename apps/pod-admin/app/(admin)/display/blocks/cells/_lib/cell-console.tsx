@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One cell open in the console. Canvas: Preview (the cell drawn as its own
+ * One cell as its own page (`/display/blocks/cells/<key>`). Canvas: Preview (the cell drawn as its own
  * page draws it, `CellPreview`) and Code (its stored source, read-only; only
  * a custom cell has one here). Inspector: Settings (what it is, where it
  * lives), Props & reads (its declared reads and writes, the settings it
@@ -13,7 +13,6 @@
  * page. Not here yet: editing, versions, the AI beside it (later lanes), and
  * applying a cell to one record, a space or a project (no pod admin door).
  */
-import { Blocks, Box } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@heroui/react";
 import {
@@ -30,12 +29,14 @@ import {
 } from "../../../../../open/_views/cell-page-model";
 import { CellPlacements } from "../../../../../open/_views/cell-view";
 import { openT } from "../../../../../open/copy";
+import { objectMark } from "../../../../../_lib/object/kind-icon";
 import { ResourceRowError } from "../../../../components/resource-row";
 import { CellPreview } from "../../../_lib/console/cell-preview";
 import {
   InspectorFact,
   InspectorSection,
   ObjectConsole,
+  type ConsoleBack,
   type ConsoleMenuItem,
 } from "../../../_lib/console/object-console";
 import { ChangeLook } from "../../../_lib/kind-looks/change-look";
@@ -55,7 +56,7 @@ export function CellConsole({
   onRetire,
 }: {
   row: CellRow;
-  back: { href: string; label: string };
+  back: ConsoleBack;
   spaceName: (id: string | null) => string;
   contentKind: string | null;
   onRetire: () => void;
@@ -82,7 +83,9 @@ export function CellConsole({
       ? data.rendererSource
       : null;
   const builtIn = custom ? null : builtInCell(row.key);
-  const Icon = custom ? Blocks : Box;
+  // The cell kind's mark from the vocabulary door; Custom / Built-in is
+  // its origin, said in Settings and on its tile, never its state.
+  const mark = objectMark("cell");
   const part = custom ? lookPartOf(contentKind) : null;
   const page = cellHref(row);
 
@@ -137,9 +140,10 @@ export function CellConsole({
   return (
     <ObjectConsole<CellView>
       back={back}
-      Icon={Icon}
+      Icon={mark.Icon}
+      color={mark.color}
       title={row.name}
-      badge={{ kind: "unknown", label: t(`cells.origin.${row.origin}`) }}
+      badge={usageBadge(row, t)}
       summary={row.description}
       menu={menu}
       views={views}
@@ -176,7 +180,7 @@ export function CellConsole({
                 onRetry={() => void query.refetch()}
               />
             ) : custom && query.isLoading ? (
-              <div className="h-16 animate-pulse rounded-lg bg-foreground/[0.04]" />
+              <div className="h-16 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
             ) : (
               <>
                 <InspectorSection title={t("cells.props.reads")} defaultOpen>
@@ -229,6 +233,28 @@ export function CellConsole({
   );
 }
 
+/**
+ * The header's ONE state mark: whether the cell is used anywhere (its
+ * origin, Custom or Built-in, is a fact, not a state). None while where it
+ * is used is unknown.
+ */
+function usageBadge(
+  row: CellRow,
+  t: (
+    key: "cells.mark.used" | "cells.unused" | "cells.unused.partial"
+  ) => string
+): { kind: "healthy" | "unknown"; label: string } | null {
+  if (row.usage.kind === "unknown") return null;
+  if (row.usage.uses.length > 0) {
+    return { kind: "healthy", label: t("cells.mark.used") };
+  }
+  // Some places could not be checked: "not used" is only a floor.
+  return {
+    kind: "unknown",
+    label: t(row.usage.partial ? "cells.unused.partial" : "cells.unused"),
+  };
+}
+
 /** "Apply to a kind…": the door, then the step-by-step change once opened. */
 function ApplyToKind({ cellKey, part }: { cellKey: string; part: LookPart }) {
   const t = useT(CATALOGS);
@@ -257,7 +283,6 @@ function ApplyToKind({ cellKey, part }: { cellKey: string; part: LookPart }) {
           size="sm"
           radius="md"
           variant="flat"
-          aria-expanded={false}
           onPress={() => setOpen(true)}
         >
           {t("cells.apply.open")}

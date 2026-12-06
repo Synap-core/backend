@@ -561,6 +561,32 @@ export const FRAME_INITIAL_HEIGHT = 320;
 export const FRAME_NEAR_MARGIN = "600px 0px";
 
 /**
+ * Calls `onChange(true)` each time `el` comes near the viewport (within
+ * `margin`) and `onChange(false)` each time it leaves, until the returned
+ * stop is called: for a frame that should UNMOUNT off screen (a Display
+ * gallery's previews). Without an observer (a static render, an old browser)
+ * it is near at once, and stays near.
+ */
+export function observeNearness(
+  el: Element,
+  onChange: (near: boolean) => void,
+  Observer:
+    typeof IntersectionObserver | undefined = globalThis.IntersectionObserver,
+  margin: string = FRAME_NEAR_MARGIN
+): (() => void) | undefined {
+  if (!Observer) {
+    onChange(true);
+    return undefined;
+  }
+  const io = new Observer(
+    (entries) => onChange(entries.some((e) => e.isIntersecting)),
+    { rootMargin: margin }
+  );
+  io.observe(el);
+  return () => io.disconnect();
+}
+
+/**
  * Calls `onNear` once `el` nears the viewport, then stops looking. Without an
  * observer (a static render, an old browser) it is near at once.
  */
@@ -570,21 +596,22 @@ export function observeNear(
   Observer:
     typeof IntersectionObserver | undefined = globalThis.IntersectionObserver
 ): (() => void) | undefined {
-  if (!Observer) {
-    onNear();
-    return undefined;
-  }
-  const io = new Observer(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        io.disconnect();
-        onNear();
-      }
+  // Held outside the call: without an observer `onChange` runs inside it,
+  // before the stop is returned.
+  const handle: { stop?: () => void; done: boolean } = { done: false };
+  handle.stop = observeNearness(
+    el,
+    (near) => {
+      if (!near || handle.done) return;
+      handle.done = true;
+      handle.stop?.();
+      onNear();
     },
-    { rootMargin: FRAME_NEAR_MARGIN }
+    Observer
   );
-  io.observe(el);
-  return () => io.disconnect();
+  // Near before the call returned: stop looking now.
+  if (handle.done) handle.stop?.();
+  return handle.stop;
 }
 
 function useNearViewport(ref: RefObject<HTMLElement | null>): boolean {

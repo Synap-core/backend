@@ -1,38 +1,35 @@
 "use client";
 
 /**
- * Display › Cells: every cell this pod can draw, built-in and custom. With
- * no item open, a gallery: each tile a small render of the cell (a custom
- * module cell; a built-in is host code the app draws, so it shows its
- * mark), its name (the door to the cell in the console), whether it is
- * custom or built-in, and where it is used. With `?open=<key>`, that cell in
- * the console (`_lib/cell-console.tsx`). Retire (a custom cell of one space,
- * `_lib/cells-model.ts` says which and why) is in the open cell's ⋯ menu.
+ * Display › Cells: every cell this pod can draw, built-in and custom, as a
+ * gallery: each tile a small render of the cell (a custom module cell; a
+ * built-in is host code the app draws, so it shows its mark), the cell
+ * kind's icon and colour, its name (the door to the cell's own page,
+ * `CellItem`, `/display/blocks/cells/<key>`), whether it is custom or
+ * built-in, and where it is used. An old address `?open=<key>` lands on that
+ * page. Retire is on the cell's page, in its ⋯ menu.
  *
  * The section's second filter is Origin (`?origin=`), beside the frame's
  * Space chip. A failed read of the custom cells or of where cells are used
  * is said under the list with Try again; the built-in cells stay listed
  * (one failure never blanks a page).
  */
-import { addToast } from "@heroui/react";
 import { Blocks, Box } from "lucide-react";
 import { Suspense, useState } from "react";
-import { resolveActionLabel } from "@synap-core/types/vocabulary";
-import { trpc } from "../../../../../lib/trpc";
 import { useT } from "../../../../../lib/i18n/locale-provider";
-import { errorDetail } from "../../../../_lib/copy-button";
-import { ConfirmModal } from "../../../components/confirm-modal";
+import { objectMark } from "../../../../_lib/object/kind-icon";
 import { FilterChip, ListCard } from "../../../components/list-page";
 import { PageSkeleton } from "../../../components/page-header";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRowError } from "../../../components/resource-row";
-import { CATALOGS as DISPLAY } from "../../_lib/copy";
-import { CellThumb } from "../../_lib/console/cell-thumb";
+import { CellThumb, ThumbFrames } from "../../_lib/console/cell-thumb";
 import { filtersOf } from "../../_lib/console/console-filters";
-import { useConsoleQuery } from "../../_lib/console/use-console-query";
-import { DisplayFilters } from "../../_lib/display-shell";
+import {
+  useConsoleQuery,
+  useOpenRedirect,
+} from "../../_lib/console/use-console-query";
+import { DisplayFilters, NoMatch } from "../../_lib/display-shell";
 import { consoleItemHref } from "../../_lib/display-tabs";
-import { CellConsole } from "./_lib/cell-console";
 import { CATALOGS } from "./_lib/copy";
 import { cellsListState, usesSummary, type CellRow } from "./_lib/cells-model";
 import { ORIGINS, ORIGIN_PARAM, useCells } from "./_lib/use-cells";
@@ -47,16 +44,16 @@ export default function DisplayCellsPage() {
   );
 }
 
+/** The cell kind's mark, worn by every tile (its word says Custom or Built-in). */
+const CELL_MARK = objectMark("cell");
+
 function CellsInner() {
+  useOpenRedirect("cells");
   const t = useT(CATALOGS);
-  const shell = useT(DISPLAY);
-  const utils = trpc.useUtils();
-  const { query, open } = useConsoleQuery();
+  const { query } = useConsoleQuery();
   const cells = useCells();
   const filters = filtersOf(query);
   const [offset, setOffset] = useState(0);
-  const [confirming, setConfirming] = useState<CellRow | null>(null);
-  const [retiring, setRetiring] = useState<string | null>(null);
 
   const shown = cells.shown;
   // A filter that shrank the list below this page starts it over.
@@ -73,32 +70,6 @@ function CellsInner() {
     return more > 0
       ? t("cells.used.more", { names: names.join(", "), more: String(more) })
       : t("cells.used", { names: names.join(", ") });
-  }
-
-  async function retire(row: CellRow) {
-    if (!row.workspaceId) return;
-    setRetiring(row.id);
-    try {
-      await utils.client.widgetDefinitions.deactivate.mutate(
-        { typeKey: row.key },
-        { context: { workspaceId: row.workspaceId } }
-      );
-      addToast({
-        title: t("cells.retire.done", { name: row.name }),
-        color: "success",
-      });
-      void utils.widgetDefinitions.invalidate();
-      void utils.surfaces.usageHealth.invalidate();
-    } catch (err) {
-      addToast({
-        title: t("cells.retire.failed", { name: row.name }),
-        description: errorDetail(err),
-        color: "danger",
-      });
-    } finally {
-      setRetiring(null);
-      setConfirming(null);
-    }
   }
 
   const failures = cellsListState({
@@ -124,59 +95,6 @@ function CellsInner() {
     </DisplayFilters>
   );
 
-  const retireLabel = resolveActionLabel("retire", "imperative");
-  const confirm = (
-    <ConfirmModal
-      isOpen={confirming !== null}
-      onClose={() => setConfirming(null)}
-      onConfirm={() => confirming && void retire(confirming)}
-      title={t("cells.retire.title", { name: confirming?.name ?? "" })}
-      consequence={t("cells.retire.consequence")}
-      confirmLabel={retireLabel}
-      isPending={confirming !== null && retiring === confirming.id}
-      confirmColor="danger"
-    />
-  );
-
-  if (open) {
-    const row = cells.rows.find((r) => r.key === open);
-    const back = {
-      href: consoleItemHref("cells", null, filters),
-      label: shell("console.back", { section: shell("section.cells") }),
-    };
-    return (
-      <>
-        {chips}
-        {row ? (
-          <CellConsole
-            key={row.key}
-            row={row}
-            back={back}
-            spaceName={cells.spaceName}
-            contentKind={cells.contentKinds.get(row.key) ?? null}
-            onRetire={() => setConfirming(row)}
-          />
-        ) : cells.custom.isLoading ? (
-          <PageSkeleton />
-        ) : (
-          <ListCard
-            variant="flat"
-            title={t("cells.title")}
-            loading={false}
-            isError={cells.custom.isError}
-            onRetry={() => void cells.custom.refetch()}
-            errorMessage={t("cells.custom.failed.only")}
-            rowCount={0}
-            emptyMessage={shell("console.notFound")}
-          >
-            {null}
-          </ListCard>
-        )}
-        {confirm}
-      </>
-    );
-  }
-
   return (
     <>
       {chips}
@@ -191,7 +109,11 @@ function CellsInner() {
         errorMessage={t("cells.custom.failed.only")}
         rowCount={page.length}
         emptyMessage={
-          cells.rows.length === 0 ? t("cells.empty") : t("cells.noMatch")
+          cells.rows.length === 0 ? (
+            t("cells.empty")
+          ) : (
+            <NoMatch place="cells" message={t("cells.noMatch")} />
+          )
         }
         pagination={{
           kind: "offset",
@@ -219,43 +141,46 @@ function CellsInner() {
           ) : undefined
         }
       >
-        <div className={GALLERY_GRID}>
-          {page.map((row) => {
-            const Icon = row.origin === "custom" ? Blocks : Box;
-            return (
-              <GalleryCard
-                key={row.id}
-                href={consoleItemHref("cells", row.key, filters)}
-                Icon={Icon}
-                title={row.name}
-                chip={t(`cells.origin.${row.origin}`)}
-                description={row.description ?? t("cells.noDescription")}
-                foot={
-                  <span className="truncate">
-                    {[
-                      row.origin === "custom"
-                        ? cells.spaceName(row.workspaceId)
-                        : null,
-                      usageWords(row),
-                    ]
-                      .filter((s): s is string => !!s)
-                      .join(" · ")}
-                  </span>
-                }
-                preview={
-                  <CellThumb
-                    cellKey={row.origin === "custom" ? row.key : null}
-                    Icon={Icon}
-                    label={t(`cells.origin.${row.origin}`)}
-                    title={row.name}
-                  />
-                }
-              />
-            );
-          })}
-        </div>
+        <ThumbFrames order={page.map((r) => r.id)}>
+          <div className={GALLERY_GRID}>
+            {page.map((row) => {
+              return (
+                <GalleryCard
+                  key={row.id}
+                  href={consoleItemHref("cells", row.key, filters)}
+                  Icon={CELL_MARK.Icon}
+                  color={CELL_MARK.color}
+                  title={row.name}
+                  chip={t(`cells.origin.${row.origin}`)}
+                  description={row.description ?? t("cells.noDescription")}
+                  foot={
+                    <span className="truncate">
+                      {[
+                        row.origin === "custom"
+                          ? cells.spaceName(row.workspaceId)
+                          : null,
+                        usageWords(row),
+                      ]
+                        .filter((s): s is string => !!s)
+                        .join(" · ")}
+                    </span>
+                  }
+                  preview={
+                    <CellThumb
+                      id={row.id}
+                      cellKey={row.origin === "custom" ? row.key : null}
+                      Icon={CELL_MARK.Icon}
+                      color={CELL_MARK.color}
+                      label={t(`cells.origin.${row.origin}`)}
+                      title={row.name}
+                    />
+                  }
+                />
+              );
+            })}
+          </div>
+        </ThumbFrames>
       </ListCard>
-      {confirm}
     </>
   );
 }

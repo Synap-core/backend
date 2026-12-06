@@ -31,7 +31,7 @@ export function CellPreview({
   const door = <OpenInAppLink type="cell" id={cellKey} />;
   if (query.isLoading) {
     return (
-      <div className="h-40 animate-pulse rounded-xl bg-foreground/[0.04]" />
+      <div className="h-40 rounded-xl bg-foreground/[0.04] shimmer-pulse" />
     );
   }
   if (query.isError) {

@@ -1,0 +1,8 @@
+/**
+ * Display's keyboard focus mark: an OUTLINE in the measured focus token
+ * (`outline-focus`, `--synap-focus-ring`: 3:1 on every neutral ground), never
+ * a box-shadow ring (rule keyboard-and-focus §4). One string, so every door
+ * of the Display pages shows the same mark.
+ */
+export const FOCUS_OUTLINE =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
