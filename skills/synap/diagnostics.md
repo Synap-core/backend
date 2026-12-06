@@ -32,7 +32,7 @@ If a run carries a `channelId` (playbook / session / automation), its message-le
 
 ## The whole pod, not one run
 
-`synap_diagnose({ type: "work" })` and `({ type: "reactions" })` read the pod's health marks (owner and admins only). Reading them and filing one cleanup pack from them is its own skill: `system/synap/pod-health`.
+`synap_diagnose({ type: "work" })` and `({ type: "reactions" })` read the pod's health marks (owner and admins only); a playbook run reads the same through the verb `pod_health.read_section`. Reading them and filing one cleanup pack from them is its own skill: `system/synap/pod-health`.
 
 ## Why this matters
 

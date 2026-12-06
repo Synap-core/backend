@@ -20,6 +20,9 @@
  *   4. The filing example parses through the verb's own parameter schema
  *      (`BUILTIN_VERB_PARAM_SCHEMAS["pod_hygiene.propose_pack"]`).
  *   5. The marks' words and the numbers it quotes are the code's.
+ *   6. It reads each registered section through the read verb a playbook run
+ *      can name (`pod_health.read_section`), with an example the verb's own
+ *      parameter schema accepts, and names the verb's withheld answer.
  *
  * WHAT IT CANNOT SEE: that an agent obeys it; the prose judgement of when an
  * item is justified (reviewed, not tested); whether the pod's AI can run the
@@ -52,6 +55,7 @@ const SLUG = "system/synap/pod-health";
 const [, PKG, STEM] = SLUG.split("/") as [string, string, string];
 const FILE = join(SKILLS_DIR, PKG, `${STEM}.md`);
 const VERB = "pod_hygiene.propose_pack";
+const READ_VERB = "pod_health.read_section";
 const read = (p: string) => readFileSync(p, "utf8");
 const body = () => read(FILE);
 
@@ -72,9 +76,9 @@ function actionRows(md: string): string[] {
   return rows;
 }
 
-/** The first ```json block after the "File ONE pack" heading. */
-function filingExample(md: string): unknown {
-  const at = md.indexOf("### 5. File ONE pack");
+/** The first ```json block after `heading`. */
+function jsonAfter(md: string, heading: string): unknown {
+  const at = md.indexOf(heading);
   const open = at < 0 ? -1 : md.indexOf("```json", at);
   const close = open < 0 ? -1 : md.indexOf("```", open + 7);
   if (open < 0 || close < 0) return null;
@@ -128,11 +132,25 @@ describe("tripwire: the pod health skill says what the pod does", () => {
     expect(named.filter((k) => !registered.has(k))).toEqual([]);
   });
 
-  it("reads each section the registry has", () => {
+  it("reads each section the registry has, through the read verb", () => {
     const md = body();
+    const example = jsonAfter(md, "### 1. Read the marks") as {
+      verbId: string;
+      parameters: Record<string, unknown>;
+    } | null;
+    expect(example, "a ```json read example under §1").toBeTruthy();
+    expect(example!.verbId).toBe(READ_VERB);
+    const schema = BUILTIN_VERB_PARAM_SCHEMAS[READ_VERB];
+    expect(schema, `${READ_VERB} is a builtin verb`).toBeTruthy();
+    expect(() => schema!.parse(example!.parameters)).not.toThrow();
+    // Every registered section is one the verb takes and the skill names.
     for (const s of HEALTH_SECTIONS) {
-      expect(md).toContain(`synap_diagnose({ type: "${s}" })`);
+      expect(() => schema!.parse({ section: s })).not.toThrow();
+      expect(md).toContain(`\`${s}\``);
     }
+    // The fenced answer (HealthSectionRead's "withheld" arm) is taught as a
+    // refusal, never read as "all good".
+    expect(md).toContain('`{ status: "withheld", section, reason, allowed }`');
   });
 
   it("SELF-GUARD: the table reader finds rows and stops at the table's end", () => {
@@ -151,7 +169,7 @@ describe("tripwire: the pod health skill says what the pod does", () => {
   });
 
   it("its filing example is one the verb accepts", () => {
-    const example = filingExample(body()) as {
+    const example = jsonAfter(body(), "### 5. File ONE pack") as {
       verbId: string;
       parameters: Record<string, unknown>;
     } | null;

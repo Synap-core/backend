@@ -4,11 +4,17 @@ The person asks "what is wrong with my pod", "clean it up", or presses **Analyze
 
 Not this skill: why ONE run, capture or automation did not do what it should → `diagnostics` (the runs door). What the review queue and the governance rules are → `governance`. A roll-up declared on a link → `work-model`. Why links matter → `linking-principle`.
 
-**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent acting for one) file a pack. Anyone else is refused; say so and stop.
+**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, with full access) file a pack. Anyone else is refused; say so and stop.
 
 ### 1. Read the marks
 
-Call `synap_diagnose({ type: "work" })` and `synap_diagnose({ type: "reactions" })`, or only the section the run was asked for (scope: the whole pod, `work` or `reactions`). Each answers a `summary` line and a `detail`:
+Run the verb `pod_health.read_section` once per section in scope (the whole pod: `work` and `reactions`; or only the section the run was asked for), as the body of `synap_run_capability`:
+
+```json
+{ "verbId": "pod_health.read_section", "parameters": { "section": "work" } }
+```
+
+It is read-only and reads exactly what `synap_diagnose({ type: "work" })` reads (an agent on MCP may call that instead: same report). It answers `{ status: "ok", section, report }`, and the report is a `summary` line and a `detail`:
 
 - `status`: the section's mark, the worst judged mark of its numbers: `ok` (all good), `attention` (worth a look), `degraded` (act now). There is no pod score.
 - `reason`: one sentence naming the numbers that set the mark. `checkedAt`: when it was measured. `source`: `stored` (the health tick's reading) or `live` (read now).
@@ -19,7 +25,7 @@ Read them honestly:
 - `value: null` means **not measured** (nothing to count yet, no owner yet), never 0. A metric with `error` **could not be read**: report it as that, never as healthy.
 - `exact: false` means the count is a floor ("100+").
 - A `neutral` number is context. It is never, on its own, a reason to file anything.
-- A refusal is an answer: "only the pod's owner and admins can read it" (the person is not one), or "a scoped key's grant cannot bound it" (your key is narrowed to part of the pod). Post it in the room and stop. **Never estimate a number you could not read.**
+- A refusal is an answer. `{ status: "withheld", section, reason, allowed }`: your access limit is narrower than full access, so the section is withheld (never read it as "all good"); `reason` tells the person how to give full access, `allowed` lists the sections you may read (none today). An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
 
 ### 2. Take the worst first
 
@@ -45,7 +51,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 
 ### 3. Look closer
 
-Open what the samples name before you judge anything: `synap_get_session`, `synap_list_sessions`, `synap_list_automations`, `synap_list_playbooks`, `synap_list_agents`, `synap_get_entity`, `synap_get_relations`. `synap_diagnose({ id })` explains any one object's state; `synap_diagnose({ agentId })` reads one agent's record. A sample is a pointer, not a verdict: an idle session may wait on a person on purpose, an automation may never have run because nothing happened yet.
+Open what the samples name before you judge anything: `synap_get_session`, `synap_list_sessions`, `synap_list_automations`, `synap_list_playbooks`, `synap_list_agents`, `synap_get_entity`, `synap_get_relations`. On MCP, `synap_diagnose({ id })` explains any one object's state and `synap_diagnose({ agentId })` reads one agent's record. A sample is a pointer, not a verdict: an idle session may wait on a person on purpose, an automation may never have run because nothing happened yet.
 
 ### 4. Decide what is justified
 
