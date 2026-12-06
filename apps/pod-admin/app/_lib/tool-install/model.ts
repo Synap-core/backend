@@ -201,37 +201,60 @@ function wireValue(
   }
 }
 
-const sameValue = (a: unknown, b: unknown) =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** JSON with every object's keys sorted: the same value reads the same, whatever its key order. */
+function canonical(value: unknown): string {
+  const sort = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(sort)
+      : v !== null && typeof v === "object"
+        ? Object.fromEntries(
+            Object.keys(v as Record<string, unknown>)
+              .sort()
+              .map((k) => [k, sort((v as Record<string, unknown>)[k])])
+          )
+        : v;
+  return JSON.stringify(sort(value ?? null));
+}
+
+/** Two setting values are the same, whatever the key order of their objects. */
+export const sameSetting = (a: unknown, b: unknown) =>
+  canonical(a) === canonical(b);
 
 /** Nothing said: no value, or an empty list (a list's "empty" is its blank). */
 const isBlank = (v: unknown) =>
   v === undefined || v === null || (Array.isArray(v) && v.length === 0);
 
 /**
- * What the form sends as `settings`. A first install sends every field the
- * person filled (an empty one says nothing, so its default applies). An edit
- * (`current` = what the installation keeps) sends ONLY the fields that
- * changed, a field emptied as `null` (clear it: its default applies again),
- * so a change made meanwhile elsewhere is never overwritten. An empty list
- * is blank, like an empty text.
+ * What the form sends as `settings`: ONLY the fields the person changed
+ * from where the form started (`start`, `initialDraft`), compared by value
+ * whatever the key order, so opening a tool and saving nothing sends
+ * nothing, and a field never touched (a boolean, a default) is never sent:
+ * the pod applies the kept value or the default itself.
+ *
+ * A changed field that was emptied: on a first install (`current` null) it
+ * says nothing (its default applies); on an edit (`current` = what the
+ * installation keeps) it is sent as `null` when something was kept (clear
+ * it). Sending only the changed keys means a change made meanwhile to
+ * another key is never overwritten. An empty list is blank, like an empty
+ * text.
  */
 export function settingsToSend(
   decl: SettingsDeclaration,
   draft: Draft,
+  start: Draft,
   current: Record<string, unknown> | null
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const f of decl.fields) {
     const v = wireValue(f, draft[f.key]);
-    if (current === null) {
-      if (v !== undefined) out[f.key] = v;
+    if (sameSetting(v, wireValue(f, start[f.key]))) continue;
+    if (v !== undefined) {
+      out[f.key] = v;
       continue;
     }
-    const before = Object.hasOwn(current, f.key) ? current[f.key] : undefined;
-    if (v === undefined) {
-      if (!isBlank(before)) out[f.key] = null;
-    } else if (!sameValue(v, before)) out[f.key] = v;
+    if (current === null) continue;
+    const kept = Object.hasOwn(current, f.key) ? current[f.key] : undefined;
+    if (!isBlank(kept)) out[f.key] = null;
   }
   return out;
 }
@@ -376,6 +399,47 @@ export function installationMarkToken(row: InstallationRow): string | null {
 export function versionOf(row: InstallationRow): string | null {
   const v = row.observedVersion ?? row.desiredVersion;
   return v && !v.startsWith("h-") ? v : null;
+}
+
+// ── After an answer ─────────────────────────────────────────────────────────
+
+/**
+ * What an install answer changed, so the card reads again only that: the
+ * installations on any outcome but a plain refusal; the pod's copy of the
+ * capability when it was added from the catalog (even when the install
+ * itself was then refused: it is on the pod now); the card itself when its
+ * definition moved (`DEFINITION_CHANGED`: it reloads with what installs
+ * now, and the person reads it again). And the words the card says.
+ */
+export function afterAnswer(out: RequestAnswer): {
+  reload: Array<"installations" | "marketplace" | "capabilities">;
+  say:
+    | "done"
+    | "proposed"
+    | "fixFields"
+    | "changed"
+    | "addedNotInstalled"
+    | "refused";
+} {
+  const added =
+    (out.status === "approved" || out.status === "refused") && out.addedToPod;
+  const reload: Array<"installations" | "marketplace" | "capabilities"> = [];
+  if (out.status !== "refused" || added || out.code === "DEFINITION_CHANGED")
+    reload.push("installations");
+  if (added) reload.push("marketplace", "capabilities");
+  const say =
+    out.status === "approved"
+      ? "done"
+      : out.status === "proposed"
+        ? "proposed"
+        : out.code === "INVALID_SETTINGS"
+          ? "fixFields"
+          : out.code === "DEFINITION_CHANGED"
+            ? "changed"
+            : out.addedToPod
+              ? "addedNotInstalled"
+              : "refused";
+  return { reload, say };
 }
 
 /** How many rows a section shows before "Show all". */

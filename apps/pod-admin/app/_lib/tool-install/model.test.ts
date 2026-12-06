@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { SETTING_TYPES } from "@synap-core/types/capability-manifest";
 import { DECL, row } from "./test-fixtures";
 import {
+  afterAnswer,
   choicesNote,
   consentFor,
   fieldControl,
@@ -16,6 +17,7 @@ import {
   installationMarkToken,
   installationNotes,
   problemsByField,
+  sameSetting,
   settingsToSend,
   type InstallConsent,
 } from "./model";
@@ -82,25 +84,27 @@ describe("the draft and what is sent", () => {
   });
 
   // Rules out: an empty field sent as "" (the pod would refuse it, or store
-  // it over the default).
-  it("a first install sends what was filled, typed, and nothing for an empty field", () => {
+  // it over the default), and an untouched default or boolean sent at all.
+  it("a first install sends only what the person changed, typed", () => {
+    const start = initialDraft(DECL, null);
     const d = {
-      ...initialDraft(DECL, null),
+      ...start,
       storage: "~/Rec",
       apps: "Safari\n\n Mail ",
       kinds: ["video"],
       rules: [{ app: "Mail", keep: false }],
     };
-    expect(settingsToSend(DECL, d, null)).toEqual({
+    expect(settingsToSend(DECL, d, start, null)).toEqual({
       apps: ["Safari", "Mail"],
       storage: "~/Rec",
-      mode: "all",
-      spoolLimitMb: 5000,
-      paused: false,
-      screen: "main",
       kinds: ["video"],
       rules: [{ app: "Mail", keep: false }],
     });
+  });
+
+  it("an untouched first install sends nothing: no boolean, no default", () => {
+    const start = initialDraft(DECL, null);
+    expect(settingsToSend(DECL, { ...start }, start, null)).toEqual({});
   });
 
   // Rules out: an edit that resends every value, overwriting a change made
@@ -117,32 +121,42 @@ describe("the draft and what is sent", () => {
       kinds: ["audio"],
       rules: [],
     };
-    const d = {
-      ...initialDraft(DECL, kept),
-      mode: "buffer",
-      label: "",
-      kinds: [],
-    };
-    expect(settingsToSend(DECL, d, kept)).toEqual({
+    const start = initialDraft(DECL, kept);
+    const d = { ...start, mode: "buffer", label: "", kinds: [] };
+    expect(settingsToSend(DECL, d, start, kept)).toEqual({
       mode: "buffer",
       label: null,
       kinds: null,
     });
   });
 
-  it("an untouched edit of a full set sends nothing", () => {
+  // Rules out: Save enabled on a tool opened and left as it was, because
+  // its object list or its defaults read back in another shape.
+  it("an installed tool opened and left as it was sends nothing", () => {
     const kept = {
       apps: ["Safari"],
       storage: "~/Rec",
-      mode: "all",
-      spoolLimitMb: 5000,
-      label: "x",
-      paused: true,
-      screen: "main",
-      kinds: ["audio"],
-      rules: [],
+      // keys in another order than the declaration, a sub-field missing
+      rules: [{ keep: true, app: "Mail" }, { app: "Notes" }],
     };
-    expect(settingsToSend(DECL, initialDraft(DECL, kept), kept)).toEqual({});
+    const start = initialDraft(DECL, kept);
+    expect(settingsToSend(DECL, { ...start }, start, kept)).toEqual({});
+    // A row edited and put back, its keys now in the other order: the same.
+    const back = {
+      ...start,
+      rules: [
+        { app: "Mail", keep: true },
+        { keep: false, app: "Notes" },
+      ],
+    };
+    expect(settingsToSend(DECL, back, start, kept)).toEqual({});
+  });
+
+  it("values compare whatever the key order", () => {
+    expect(
+      sameSetting({ a: 1, b: [{ x: 1, y: 2 }] }, { b: [{ y: 2, x: 1 }], a: 1 })
+    ).toBe(true);
+    expect(sameSetting([{ x: 1 }], [{ x: 2 }])).toBe(false);
   });
 });
 
@@ -280,5 +294,53 @@ describe("an installation's notes and mark", () => {
       "statusDetail",
       "postInstallProblem",
     ]);
+  });
+});
+
+describe("afterAnswer — what an install answer reloads and says", () => {
+  const refused = (code: string, addedToPod = false) =>
+    ({
+      status: "refused",
+      code,
+      reason: null,
+      error: "why",
+      problems: [],
+      addedToPod,
+    }) as never;
+
+  // Rules out: a card that keeps showing a definition the pod no longer
+  // installs (consent bound to what is installed).
+  it("a definition that moved reloads the card and says to read it again", () => {
+    expect(afterAnswer(refused("DEFINITION_CHANGED"))).toEqual({
+      reload: ["installations"],
+      say: "changed",
+    });
+  });
+
+  // Rules out: "nothing changed" said after the tool was added to the pod.
+  it("added to the pod, then refused: the pod's copy reloads, and it is said", () => {
+    expect(afterAnswer(refused("CANNOT_INSTALL", true))).toEqual({
+      reload: ["installations", "marketplace", "capabilities"],
+      say: "addedNotInstalled",
+    });
+  });
+
+  it("a plain refusal reloads nothing; problems point at the fields", () => {
+    expect(afterAnswer(refused("CANNOT_INSTALL"))).toEqual({
+      reload: [],
+      say: "refused",
+    });
+    expect(afterAnswer(refused("INVALID_SETTINGS")).say).toBe("fixFields");
+  });
+
+  it("applied: the installations reload (and the pod's copy when added)", () => {
+    expect(
+      afterAnswer({
+        status: "approved",
+        installationId: "i",
+        jobId: null,
+        addedToPod: true,
+      } as never).reload
+    ).toEqual(["installations", "marketplace", "capabilities"]);
   });
 });

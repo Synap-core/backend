@@ -924,6 +924,21 @@ export const marketplaceRouter = router({
     const installed = view.source.official
       ? await resolveInstalledFlag(input.kind, input.slug)
       : undefined;
+    // Where a capability runs (the ONE placement projection, pure): pod
+    // admin draws the install-on-a-computer card, and reads what it needs,
+    // only for one that goes on a computer.
+    let runsOn: Array<"pod" | "computer"> | null = null;
+    if (input.kind === "capability" && definition) {
+      const { capabilityElementOf } =
+        await import("../services/capabilities/package-element.js");
+      const { describePlacement } =
+        await import("../services/installations/request-installation.js");
+      runsOn = describePlacement(
+        input.slug,
+        capabilityElementOf(definition) as Record<string, unknown>,
+        entry.version
+      ).runsOn;
+    }
     return {
       source: view.source.id,
       sourceName: view.source.name,
@@ -950,6 +965,8 @@ export const marketplaceRouter = router({
       openUrl: openUrlOf(entry),
       definition,
       definitionError,
+      /** A capability's `placement.runsOn` (`["pod"]` when it declares none); null for other kinds or with no definition. */
+      runsOn,
     };
   }),
 

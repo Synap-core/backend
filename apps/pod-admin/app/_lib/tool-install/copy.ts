@@ -41,6 +41,10 @@ export const en = {
   "install.refused": "It didn’t install. Nothing changed.",
   "install.failed": "The pod couldn’t take this. Nothing changed.",
   "install.again": "Start over",
+  "install.changed":
+    "This tool changed since you opened it. Read what it does again, then install it.",
+  "install.addedNotInstalled":
+    "Added to the pod, but not installed on {computer}: {error}",
   "field.optional": "Optional",
   "field.default": "Default: {value}",
   "field.choicesLater":
@@ -137,6 +141,10 @@ export const fr: Catalog<typeof en> = {
   "install.refused": "Il n’a pas été installé. Rien n’a changé.",
   "install.failed": "Le pod n’a pas pu le prendre. Rien n’a changé.",
   "install.again": "Recommencer",
+  "install.changed":
+    "Cet outil a changé depuis que vous l’avez ouvert. Relisez ce qu’il fait, puis installez-le.",
+  "install.addedNotInstalled":
+    "Ajouté au pod, mais pas installé sur {computer} : {error}",
   "field.optional": "Facultatif",
   "field.default": "Par défaut : {value}",
   "field.choicesLater":

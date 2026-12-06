@@ -233,6 +233,8 @@ const PLACEMENT = {
   settings: DECL,
   settingsProblem: null,
   consent: CONSENT,
+  definitionDigest: "a".repeat(64),
+  name: "Screen recorder",
   installations: [],
 } as unknown as ToolPlacement;
 
@@ -367,6 +369,17 @@ describe("InstalledHere — the computer page", () => {
     expect(page).toContain("Change settings");
     expect(page).toContain("Check");
     expect(page).toContain("Remove");
+  });
+
+  it("a tool is named as the pod lists it, else by its key in words", () => {
+    const page = body({
+      rows: [
+        row({ id: "a", capabilityName: "Synap Recorder" } as never),
+        row({ id: "b", capabilityKey: "media-ffmpeg" }),
+      ],
+    });
+    expect(page).toContain("Synap Recorder");
+    expect(page).toContain("Media ffmpeg");
   });
 
   it("the pod's word on what to fill, and a broken post-install block", () => {

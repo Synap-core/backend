@@ -27,6 +27,8 @@ import { useMemo, useState } from "react";
 import { trpc } from "../../../lib/trpc";
 import { navHref } from "../../../lib/console-nav";
 import { readableError } from "../../../lib/format";
+import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
+import { useRequestInstallation } from "../presence/use-sensitive-actions";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../(admin)/components/section-card";
 import { machinePill } from "../../(admin)/components/status-tone";
@@ -34,6 +36,7 @@ import { ErrorNote, errorDetail } from "../copy-button";
 import { ToolConsent } from "./consent";
 import { en, fr } from "./copy";
 import {
+  afterAnswer,
   initialDraft,
   settingsToSend,
   type Draft,
@@ -108,7 +111,9 @@ type Outcome =
 export function Installer({ placement }: { placement: ToolPlacement }) {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
-  const request = trpc.installations.request.useMutation();
+  // A sensitive action (founder, 6 Dec 2026): proved with the person's
+  // passkey up front, through the one presence door.
+  const request = useRequestInstallation();
   const firstFit = placement.computers.find((c) => c.canInstall !== false);
   const [computerId, setComputerId] = useState<string | null>(
     placement.computers.length === 1 && firstFit ? firstFit.id : null
@@ -143,7 +148,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
     );
 
   const toSend = decl
-    ? settingsToSend(decl, draft, installed?.settings ?? null)
+    ? settingsToSend(decl, draft, startDraft, installed?.settings ?? null)
     : {};
   // A live installation's settings change by an update; a failed one is
   // asked again as an install (a repair at its approved version).
@@ -171,6 +176,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
         capabilityKey: placement.capabilityKey,
         computerId: computer.id,
         action,
+        definitionDigest: placement.definitionDigest,
         ...(decl ? { settings: toSend } : {}),
       });
       setOutcome({
@@ -179,17 +185,24 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
         computerName: computer.name,
         computerId: computer.id,
       });
-      if (out.status !== "refused")
-        void Promise.all([
-          utils.installations.invalidate(),
-          ...(out.status === "approved" && out.addedToPod
-            ? [
-                utils.marketplace.get.invalidate(),
-                utils.capabilities.invalidate(),
-              ]
-            : []),
-        ]);
+      const { reload } = afterAnswer(out);
+      void Promise.all(
+        reload.map((r) =>
+          r === "installations"
+            ? utils.installations.invalidate()
+            : r === "marketplace"
+              ? utils.marketplace.get.invalidate()
+              : utils.capabilities.invalidate()
+        )
+      );
     } catch (err) {
+      // An expired sign-in goes to the sign-in page, as on every page.
+      if (
+        redirectToLoginIfUnauthorized(
+          err as { data?: { code?: string | null } | null }
+        )
+      )
+        return;
       setOutcome({
         kind: "failed",
         message: readableError(errorDetail(err)) ?? t("install.failed"),
@@ -303,9 +316,22 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
           >
             <CircleAlert size={14} className="mt-0.5 shrink-0" />
             <span>
-              {answer.code === "INVALID_SETTINGS"
-                ? t("install.fixFields")
-                : `${t("install.refused")} ${answer.error}`}
+              {(() => {
+                const { say } = afterAnswer(answer);
+                return say === "fixFields"
+                  ? t("install.fixFields")
+                  : say === "changed"
+                    ? t("install.changed")
+                    : say === "addedNotInstalled"
+                      ? t("install.addedNotInstalled", {
+                          computer:
+                            outcome.kind === "answered"
+                              ? outcome.computerName
+                              : "",
+                          error: answer.error,
+                        })
+                      : `${t("install.refused")} ${answer.error}`;
+              })()}
             </span>
           </div>
         )}

@@ -339,11 +339,13 @@ function Contents({ pkg }: { pkg: CatalogDetail }) {
 }
 
 /**
- * Where it installs. A tool from Synap's catalog that goes on a computer
- * gets the one install flow onto a computer (`InstallOnComputer`, decision
- * 8023c577); one that runs ONLY on a computer has no pod install beside it
- * (the computer flow adds it to the pod itself). Everything else, and while
- * the placement is read, keeps the pod install.
+ * Where it installs. A capability from Synap's catalog that goes on a
+ * computer (`runsOn`, the pod's one placement projection on
+ * `marketplace.get`) gets the one install flow onto a computer
+ * (`InstallOnComputer`, decision 8023c577), which reads what it needs only
+ * then; one that runs ONLY on a computer has no pod install beside it (the
+ * computer flow adds it to the pod itself). Everything else keeps the pod
+ * install.
  */
 function InstallSections({
   target,
@@ -352,17 +354,14 @@ function InstallSections({
   target: Target;
   pkg: CatalogDetail;
 }) {
-  const tool = pkg.kind === "capability" && pkg.official;
-  const placement = trpc.installations.forCapability.useQuery(
-    { capabilityKey: target.slug },
-    { enabled: tool, retry: false, staleTime: 30_000 }
-  );
-  const computerOnly =
-    !!placement.data && !placement.data.runsOn.includes("pod");
+  const runsOn = pkg.runsOn ?? [];
+  const onComputer = pkg.official && runsOn.includes("computer");
   return (
     <>
-      {tool && <InstallOnComputer capabilityKey={target.slug} />}
-      {!computerOnly && <InstallPanel target={target} pkg={pkg} />}
+      {onComputer && <InstallOnComputer capabilityKey={target.slug} />}
+      {!(onComputer && !runsOn.includes("pod")) && (
+        <InstallPanel target={target} pkg={pkg} />
+      )}
     </>
   );
 }

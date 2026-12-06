@@ -22,6 +22,8 @@
  * surface words it (pod admin's catalogs). Pure.
  */
 
+import { createHash } from "node:crypto";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   CapabilityComputerSpecSchema,
   COMPUTER_OSES,
@@ -191,4 +193,19 @@ export function installConsentFor(
     postInstall,
     problem: null,
   };
+}
+
+/**
+ * Which definition a consent was read from: the SHA-256 of the computer
+ * blocks as stored (keys sorted, so a re-serialized copy reads the same).
+ * The surface sends back the digest of the card it showed, and the ask is
+ * refused when the blocks it would install are not those any more: what
+ * the person agreed to is what is installed.
+ */
+export function definitionDigestOf(
+  manifest: Record<string, unknown> | null | undefined
+): string {
+  return createHash("sha256")
+    .update(stableStringify(manifest ?? null))
+    .digest("hex");
 }

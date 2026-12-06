@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { installConsentFor } from "./install-consent.js";
+import { definitionDigestOf, installConsentFor } from "./install-consent.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const RECORDER = JSON.parse(
@@ -117,5 +117,16 @@ describe("installConsentFor — other shapes", () => {
       systems: [],
       loginItem: null,
     });
+  });
+});
+
+describe("definitionDigestOf — which definition a card was read from", () => {
+  it("the same blocks in another key order read the same; a change reads otherwise", () => {
+    const reordered = Object.fromEntries(Object.entries(RECORDER).reverse());
+    expect(definitionDigestOf(reordered)).toBe(definitionDigestOf(RECORDER));
+    const m = clone(RECORDER);
+    m.loginItem.darwin.restart = "always";
+    expect(definitionDigestOf(m)).not.toBe(definitionDigestOf(RECORDER));
+    expect(definitionDigestOf(RECORDER)).toMatch(/^[0-9a-f]{64}$/);
   });
 });

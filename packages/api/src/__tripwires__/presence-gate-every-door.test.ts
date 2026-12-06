@@ -360,8 +360,11 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: updates installed catalog packs; the grants it writes take a step-up where written",
     "marketplace.install":
       "FOUNDER: installs a catalog package the person chose",
-    "installations.request":
-      "FOUNDER: installs, changes, checks or removes a tool the person chose on their own computer, after the consent step; adding it to the pod is marketplace.install's core",
+    // Founder, 6 Dec 2026 (asked directly): installing or updating a tool
+    // from pod admin takes a proof of presence (`installations.request` is
+    // in SENSITIVE_ACTIONS); checking or removing one stays everyday.
+    "installations.maintain":
+      "checks (a verify job) or removes a tool on the person's own computer: a check changes nothing, a removal only takes power away (founder, 6 Dec 2026)",
     "packageUpdates.applyUpdate": "FOUNDER: updates an installed package",
     "forms.create": "FOUNDER: a form whose public link posts into the pod",
     "forms.update": "FOUNDER: a form whose public link posts into the pod",

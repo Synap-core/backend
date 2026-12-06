@@ -64,6 +64,7 @@ import {
   type SettingsProblem,
 } from "./model";
 import { ToolSettingsForm } from "./settings-form";
+import { useRequestInstallation } from "../presence/use-sensitive-actions";
 
 const CATALOGS = { en, fr };
 
@@ -71,7 +72,15 @@ const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /** A capability as a person reads it, from its catalog key. */
-export const capabilityName = (key: string) => humanizeToken(key);
+/**
+ * A capability's name as the pod lists it (`installations.list` reads it
+ * off the capability on the pod), else its catalog key in words when the
+ * pod no longer has it.
+ */
+export const capabilityName = (row: {
+  capabilityKey: string;
+  capabilityName?: string | null;
+}) => row.capabilityName ?? humanizeToken(row.capabilityKey);
 
 /** The installation's one mark, through the status doors; null when all is well. */
 export function installationPill(
@@ -132,7 +141,8 @@ export function InstalledHereBody({
   const [editing, setEditing] = useState<InstallationRow | null>(null);
   const [removing, setRemoving] = useState<InstallationRow | null>(null);
   const utils = trpc.useUtils();
-  const request = trpc.installations.request.useMutation();
+  // Check and Remove: everyday (founder, 6 Dec 2026), no proof asked.
+  const request = trpc.installations.maintain.useMutation();
 
   async function act(row: InstallationRow, action: "verify" | "remove") {
     try {
@@ -251,7 +261,7 @@ export function InstalledHereBody({
           setRemoving(null);
         }}
         title={t("here.removeTitle", {
-          name: removing ? capabilityName(removing.capabilityKey) : "",
+          name: removing ? capabilityName(removing) : "",
           computer: computer.name,
         })}
         consequence={t("here.removeConsequence", { computer: computer.name })}
@@ -299,7 +309,7 @@ function InstallationItem({
           })}
           className={`min-w-0 rounded-sm text-[13px] font-medium text-foreground hover:underline ${FOCUS_RING}`}
         >
-          {capabilityName(row.capabilityKey)}
+          {capabilityName(row)}
         </Link>
         {version && (
           <span className="text-[12px] text-foreground/65">
@@ -389,7 +399,7 @@ export function FinishCard({
   return (
     <SectionCard
       title={t("here.finishTitle", {
-        name: capabilityName(row.capabilityKey),
+        name: capabilityName(row),
         computer: computerName,
       })}
     >
@@ -421,7 +431,9 @@ function EditSettings({
     { capabilityKey: row.capabilityKey },
     { retry: false, staleTime: 30_000 }
   );
-  const request = trpc.installations.request.useMutation();
+  // Changing a tool's settings is an update: a sensitive action (founder,
+  // 6 Dec 2026), proved through the one presence door.
+  const request = useRequestInstallation();
   const decl = placement.data?.settings ?? null;
   const start = useMemo(
     () => (decl ? initialDraft(decl, row.settings) : null),
@@ -431,8 +443,11 @@ function EditSettings({
   const draft = edited ?? start;
   const [problems, setProblems] = useState<SettingsProblem[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const toSend = decl && draft ? settingsToSend(decl, draft, row.settings) : {};
-  const name = capabilityName(row.capabilityKey);
+  const toSend =
+    decl && draft && start
+      ? settingsToSend(decl, draft, start, row.settings)
+      : {};
+  const name = capabilityName(row);
 
   async function save() {
     setError(null);
@@ -441,13 +456,21 @@ function EditSettings({
         capabilityKey: row.capabilityKey,
         computerId: computer.id,
         action: "update",
+        definitionDigest: placement.data!.definitionDigest,
         settings: toSend,
       });
       if (out.status === "refused") {
         setProblems(out.problems);
         setError(
-          out.code === "INVALID_SETTINGS" ? t("install.fixFields") : out.error
+          out.code === "INVALID_SETTINGS"
+            ? t("install.fixFields")
+            : out.code === "DEFINITION_CHANGED"
+              ? t("install.changed")
+              : out.error
         );
+        // The form reloads with the definition that installs now.
+        if (out.code === "DEFINITION_CHANGED")
+          void utils.installations.forCapability.invalidate();
         return;
       }
       await utils.installations.invalidate();
@@ -460,6 +483,12 @@ function EditSettings({
       });
       onClose();
     } catch (err) {
+      if (
+        redirectToLoginIfUnauthorized(
+          err as { data?: { code?: string | null } | null }
+        )
+      )
+        return;
       setError(readableError((err as Error).message) ?? t("here.failed"));
     }
   }
