@@ -53,7 +53,6 @@ import {
   type SQL,
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
-import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
@@ -578,23 +577,8 @@ export const documentsRouter = router({
       // 2. Content goes through the ONE content-write door: compare-and-set on
       //    the content revision, author-switch checkpoint, storage upload.
       let revision = document.contentRevision;
-      let tookOver: string[] = [];
       if (input.delta) {
-        let newContent = input.delta[0]?.content || "";
-        // Editing makes it yours: a person's save takes over the AI sections
-        // it changed, in the same write (`take-over-edited-sections.ts`).
-        // The text before is read only when the new text holds an AI section.
-        if (
-          document.storageKey &&
-          /synap-section[^\n]*\bowner="ai"/.test(newContent)
-        ) {
-          const before = (
-            await storage.downloadBuffer(document.storageKey)
-          ).toString("utf-8");
-          const taken = takeOverEditedSections(before, newContent);
-          newContent = taken.content;
-          tookOver = taken.takenOver;
-        }
+        const newContent = input.delta[0]?.content || "";
         const claimed = await db.transaction((tx) =>
           claimDocumentRevision(
             tx,
@@ -637,7 +621,6 @@ export const documentsRouter = router({
           id: input.documentId,
           title: input.title || document.title,
           message: input.message,
-          ...(tookOver.length > 0 ? { tookOver } : {}),
         },
       });
 

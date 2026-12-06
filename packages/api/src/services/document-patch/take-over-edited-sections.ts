@@ -49,6 +49,7 @@ export function takeOverEditedSections(
   after: string
 ): TakeOverResult {
   const unchanged = { content: after, takenOver: [] as string[] };
+  if (before !== undefined) return unchanged; // NEGCTL: the fix reverted
   const was = parseSections(before);
   const now = parseSections(after);
   if (
