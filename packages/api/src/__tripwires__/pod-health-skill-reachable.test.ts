@@ -38,7 +38,11 @@ import {
   LEGACY_CLEANUP_PACK_ACTIONS,
   MAX_ANALYSIS_CLAIM_CHARS,
 } from "@synap-core/types/pod-hygiene";
-import { BUILTIN_VERB_PARAM_SCHEMAS } from "../services/capabilities/builtin-verbs.js";
+import {
+  BUILTIN_VERB_PARAM_SCHEMAS,
+  podHealthReadSectionParams,
+  podHygieneProposePackParams,
+} from "../services/capabilities/builtin-verbs.js";
 import { HEALTH_MARK_WORDS } from "../services/diagnose/health-section.js";
 import { HEALTH_METRICS } from "../services/health/metrics/registry.js";
 import { HEALTH_SECTIONS } from "../services/health/metrics/types.js";
@@ -122,7 +126,7 @@ describe("tripwire: the pod health skill says what the pod does", () => {
     for (const m of HEALTH_METRICS) {
       expect(md, `the skill names ${m.key}`).toContain(`\`${m.key}\``);
     }
-    const registered = new Set(HEALTH_METRICS.map((m) => m.key));
+    const registered = new Set<string>(HEALTH_METRICS.map((m) => m.key));
     const named = [...md.matchAll(/`([a-z]+\.[a-z_]+)`/g)]
       .map((m) => m[1]!)
       .filter((k) =>
@@ -140,12 +144,15 @@ describe("tripwire: the pod health skill says what the pod does", () => {
     } | null;
     expect(example, "a ```json read example under §1").toBeTruthy();
     expect(example!.verbId).toBe(READ_VERB);
-    const schema = BUILTIN_VERB_PARAM_SCHEMAS[READ_VERB];
-    expect(schema, `${READ_VERB} is a builtin verb`).toBeTruthy();
-    expect(() => schema!.parse(example!.parameters)).not.toThrow();
+    // Registered under its id, and parsed with the verb's own zod schema.
+    expect(BUILTIN_VERB_PARAM_SCHEMAS[READ_VERB]).toBe(
+      podHealthReadSectionParams
+    );
+    const schema = podHealthReadSectionParams;
+    expect(() => schema.parse(example!.parameters)).not.toThrow();
     // Every registered section is one the verb takes and the skill names.
     for (const s of HEALTH_SECTIONS) {
-      expect(() => schema!.parse({ section: s })).not.toThrow();
+      expect(() => schema.parse({ section: s })).not.toThrow();
       expect(md).toContain(`\`${s}\``);
     }
     // The fenced answer (HealthSectionRead's "withheld" arm) is taught as a
@@ -175,14 +182,14 @@ describe("tripwire: the pod health skill says what the pod does", () => {
     } | null;
     expect(example, "a ```json example under §5").toBeTruthy();
     expect(example!.verbId).toBe(VERB);
-    const schema = BUILTIN_VERB_PARAM_SCHEMAS[VERB];
-    expect(schema, `${VERB} is a builtin verb`).toBeTruthy();
+    expect(BUILTIN_VERB_PARAM_SCHEMAS[VERB]).toBe(podHygieneProposePackParams);
+    const schema = podHygieneProposePackParams;
     // The placeholder session id stands for a real one.
-    const params = {
+    const params: Record<string, unknown> = {
       ...example!.parameters,
       sessionId: "00000000-0000-4000-8000-000000000000",
     };
-    expect(() => schema!.parse(params)).not.toThrow();
+    expect(() => schema.parse(params)).not.toThrow();
     const verdicts = (
       params.items as Array<{ analysis: { verdict: string } }>
     ).map((i) => i.analysis.verdict);
