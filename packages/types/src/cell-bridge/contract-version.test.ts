@@ -24,7 +24,10 @@ import {
   FRAME_ROOM_PROTOCOL_VERSION,
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
-import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
+import {
+  RENDERER_BUNDLE_KIT_LAYER,
+  RENDERER_BUNDLE_MAX_KIT_LAYERS,
+} from "../renderables/renderer-bundle.js";
 
 /**
  * sha256 of the contract's shape at each version (only the current one is
@@ -34,7 +37,8 @@ import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
  * from 8 also the ops read across a project's spaces, the list params and
  * the kinds a frame may open; from 9 also the inputs a cell may declare and
  * the ops of a proposed state; from 11 also the formats of a proposed body;
- * from 12 also the module door's messages.
+ * from 12 also the module door's messages; from 13 also the most kit layers
+ * a bundle may carry.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -48,6 +52,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   10: "1f5fa27770c02ca9a750ee0a3fe97b12109f45e67c9547304dba2abf58f3b6d6",
   11: "5de02e5f7c861b1dbce6a488a28043e81bff75234a40c7e4e5f4c5a6e8bef71e",
   12: "f56d1e7dcac4ce907b9869923ef238af2419e6a4daf90d17513137e7d88e9c3e",
+  13: "f309e5828c4b552782e6c0efc5b393e27eb0af9a679f71bbbe69d7dcda6d01a7",
 };
 
 describe("the frame contract's version", () => {
@@ -69,6 +74,7 @@ describe("the frame contract's version", () => {
           proposedOps: CELL_FRAME_PROPOSED_OPS,
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
+          maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
         })
       )
       .digest("hex");

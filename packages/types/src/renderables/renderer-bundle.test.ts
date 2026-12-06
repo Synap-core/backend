@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   RENDERER_BUNDLE_KIT_BUDGET_BYTES,
   RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES,
+  RENDERER_BUNDLE_MAX_KIT_LAYERS,
   RENDERER_BUNDLE_MAX_MODULE_BYTES,
   kitLayersImportedBy,
   rendererKitLayerOf,
@@ -290,13 +291,20 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(paths(d)).toEqual([]);
   });
 
-  it("at most 4 layers", () => {
-    const d = layered();
-    for (const l of ["a", "b", "c", "d"]) {
-      d.hostModules[`kit:${l}`] = mod(`export const ${l.toUpperCase()} = 1;`);
-      d.kitLayerExports![l] = [l.toUpperCase()];
-    }
-    expect(paths(d)).toEqual(["hostModules"]);
+  it(`at most ${RENDERER_BUNDLE_MAX_KIT_LAYERS} layers: the cap is accepted, one more is refused`, () => {
+    // `layered()` carries one layer (editor); add the rest up to the cap, then one more.
+    const withLayers = (total: number) => {
+      const d = layered();
+      for (const l of "abcdefghijklmnop".slice(0, total - 1)) {
+        d.hostModules[`kit:${l}`] = mod(`export const ${l.toUpperCase()} = 1;`);
+        d.kitLayerExports![l] = [l.toUpperCase()];
+      }
+      return d;
+    };
+    expect(paths(withLayers(RENDERER_BUNDLE_MAX_KIT_LAYERS))).toEqual([]);
+    expect(paths(withLayers(RENDERER_BUNDLE_MAX_KIT_LAYERS + 1))).toEqual([
+      "hostModules",
+    ]);
   });
 
   it("kitLayerExports names exactly the layers present", () => {

@@ -65,8 +65,15 @@ export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
  * self-contained (it imports no `@synap/kit`, and its frame carries no kit).
  */
 export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
-/** The most kit layers one bundle carries. */
-export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 4;
+/**
+ * The most kit layers one bundle carries. Every pod's install check holds it
+ * (`validateRendererBundleDefinition`), so it is part of the frame contract's
+ * shape (contract 13): a bundle carrying more layers than an older pod allows
+ * names a contract that pod does not answer, and the pod HOLDS it instead of
+ * refusing it. Raised from 4 to 5 on 6 Dec 2026 (founder, plan 34bf6393 ask 1):
+ * the live cells of a document come on demand as a fifth layer, `kit:cells`.
+ */
+export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 5;
 /**
  * A kit layer's working budget: 3 MiB of UTF-8, under the 4 MiB ceiling every
  * host module has. Like `RENDERER_BUNDLE_KIT_BUDGET_BYTES`, Synap's official
