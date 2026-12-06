@@ -1270,7 +1270,7 @@ function ChooseControl(
     control: Extract<AskControlView, { mode: "choose" }>;
   }
 ) {
-  return props.control.presentation === "recommendation" ? (
+  return props.control.presentation === "never" as string ? (
     <RecommendationChoose {...props} />
   ) : (
     <ChooseList {...props} />
