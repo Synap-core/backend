@@ -15,6 +15,8 @@ import {
   cellHref,
   cellRows,
   cellsListState,
+  lookPartOf,
+  schemaProps,
   usesSummary,
   type CustomCellMeta,
   type UsageRead,
@@ -180,16 +182,36 @@ describe("usesSummary", () => {
 });
 
 describe("the Cells page", () => {
-  it("draws Retire only on a row the model marks retirable, through a confirm", () => {
-    const page = readFileSync(
-      fileURLToPath(new URL("../page.tsx", import.meta.url)),
-      "utf8"
-    );
-    expect(page).toMatch(/row\.retirable \?/);
-    expect(page).toMatch(/onPress=\{\(\) => setConfirming\(row\)\}/);
+  it("offers Retire only on a cell the model marks retirable, through a confirm", () => {
+    const read = (rel: string) =>
+      readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+    const page = read("../page.tsx");
+    const console = read("./cell-console.tsx");
+    // The open cell's ⋯ menu holds Retire, only for a retirable row.
+    expect(console).toMatch(/\.\.\.\(row\.retirable\s*\?/);
+    expect(console).toMatch(/onPress: onRetire/);
+    expect(page).toMatch(/onRetire=\{\(\) => setConfirming\(row\)\}/);
     expect(page).toMatch(/<ConfirmModal\b/);
     // The retire door names the cell's own space.
     expect(page).toMatch(/context: \{ workspaceId: row\.workspaceId \}/);
+  });
+});
+
+describe("a cell's place in a kind's look", () => {
+  it("is the card or the detail by what it was made for, else none", () => {
+    expect(lookPartOf("entity-card")).toBe("card");
+    expect(lookPartOf("entity-detail")).toBe("detail");
+    expect(lookPartOf("collection")).toBeNull();
+    expect(lookPartOf(null)).toBeNull();
+  });
+
+  it("lists the settings its schema declares, nothing for no schema", () => {
+    expect(schemaProps({ properties: { title: {}, limit: {} } })).toEqual([
+      "title",
+      "limit",
+    ]);
+    expect(schemaProps(null)).toEqual([]);
+    expect(schemaProps({ properties: [] })).toEqual([]);
   });
 });
 

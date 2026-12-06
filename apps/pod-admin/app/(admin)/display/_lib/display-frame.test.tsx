@@ -1,10 +1,11 @@
 /**
- * The Display frame (founder, 5 Dec 2026): a sidebar of the four sections
- * (each a link to where it lands, with its count, the current one marked)
- * instead of top tabs; "Needs attention" as ONE slim row that opens the
- * place fixing its most urgent item; and ONE toolbar row for the whole page,
- * drawn by the frame, with the search only where the place has something to
- * search.
+ * The Display frame as a console (founder-validated design, 6 Dec 2026): a
+ * slim sidebar with the search, ONE row of filters (the Space chip on the
+ * three sections, then the place's own chip in the row's slot), the three
+ * sections Looks, Cells and Pages with their counts (the current one opened
+ * into its tree), then the places that keep their own pages; "Needs
+ * attention" stays ONE slim row that opens the place fixing its most urgent
+ * item.
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,14 +14,14 @@ import type { CountRead } from "./display-counts";
 
 const h = vi.hoisted(() => ({
   pathname: "/display/blocks/renderers",
+  search: "",
   attention: [] as AttentionItem[],
 }));
 
-// A frame part that starts reading useSearchParams must add it here, or
-// these renders throw.
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => h.pathname,
+  useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
@@ -32,6 +33,11 @@ vi.mock("../../../../lib/trpc", () => ({
     preferences: {
       getViewModes: { useQuery: () => ({ data: undefined }) },
       updateViewMode: { useMutation: () => ({ mutate: vi.fn() }) },
+    },
+    workspaces: {
+      adminListAll: {
+        useQuery: () => ({ data: [{ id: "ws-1", name: "Sales" }] }),
+      },
     },
   },
 }));
@@ -46,6 +52,12 @@ vi.mock("./use-display-counts", () => ({
     blocks: { state: "loading" },
   }),
 }));
+// The tree reads its section's list: its own test is `section-tree.test`.
+vi.mock("./console/section-tree", () => ({
+  SectionTree: ({ section }: { section: string }) => (
+    <p data-tree={section}>tree</p>
+  ),
+}));
 
 import { en } from "./copy";
 import {
@@ -56,14 +68,15 @@ import {
 } from "./display-frame";
 import { DisplayFilters } from "./display-shell";
 import {
-  DISPLAY_TABS,
+  CONSOLE_SECTIONS,
+  OTHER_PLACES,
   displayTabHref,
-  displayTabLanding,
   type DisplayTabKey,
 } from "./display-tabs";
 
 beforeEach(() => {
   h.pathname = "/display/blocks/renderers";
+  h.search = "";
   h.attention = [];
 });
 
@@ -83,40 +96,61 @@ function link(markup: string, href: string): string {
 }
 
 describe("DisplaySideNav", () => {
-  it("links every section where it lands and marks the current one", () => {
+  it("lists Looks, Cells and Pages, then the places with their own page", () => {
     const out = renderToStaticMarkup(
-      <DisplaySideNav active="blocks" counts={COUNTS} />
+      <DisplaySideNav place="renderers" counts={COUNTS} />
     );
-    expect(DISPLAY_TABS).toHaveLength(4);
-    expect(out).toContain(`aria-label="${en["tabs.label"]}"`);
-    for (const tab of DISPLAY_TABS) {
-      expect(link(out, displayTabLanding(tab.key))).toContain(en[tab.label]);
+    expect(CONSOLE_SECTIONS.map((s) => s.key)).toEqual([
+      "looks",
+      "cells",
+      "pages",
+    ]);
+    for (const section of CONSOLE_SECTIONS) {
+      expect(link(out, displayTabHref(section.place))).toContain(
+        en[section.label]
+      );
     }
+    for (const other of OTHER_PLACES) {
+      expect(link(out, displayTabHref(other.place))).toContain(en[other.label]);
+    }
+    // Renderers is the current place: the one link marked.
     expect(out.match(/aria-current="page"/g)).toHaveLength(1);
-    expect(link(out, displayTabLanding("blocks"))).toContain(
+    expect(link(out, displayTabHref("renderers"))).toContain(
       'aria-current="page"'
     );
+    expect(out).not.toContain("data-tree");
   });
 
-  it("marks no section on a path that is not one", () => {
+  it("opens the current section into its tree, and only that one", () => {
     const out = renderToStaticMarkup(
-      <DisplaySideNav active={null} counts={COUNTS} />
+      <DisplaySideNav place="cells" counts={COUNTS} />
     );
-    expect(out).not.toContain("aria-current");
+    expect(link(out, displayTabHref("cells"))).toContain('aria-current="page"');
+    expect(out.match(/data-tree="[^"]+"/g)).toEqual(['data-tree="cells"']);
+  });
+
+  it("keeps the Space filter on a link to another section, nothing else", () => {
+    h.search = "space=ws-1&origin=custom&open=generated%3Ax";
+    const out = renderToStaticMarkup(
+      <DisplaySideNav place="cells" counts={COUNTS} />
+    );
+    link(out, displayTabHref("kinds", { space: "ws-1" }));
+    link(out, displayTabHref("pages", { space: "ws-1" }));
+    expect(out).not.toContain("origin=custom");
   });
 
   it("shows each count, 0 as 0, a failed one as such, nothing while loading", () => {
     const out = renderToStaticMarkup(
-      <DisplaySideNav active="views" counts={COUNTS} />
+      <DisplaySideNav place="views" counts={COUNTS} />
     );
-    expect(link(out, displayTabLanding("views"))).toMatch(/>12</);
-    expect(link(out, displayTabLanding("pages"))).toMatch(/>0</);
-    const looks = link(out, displayTabLanding("looks"));
+    expect(link(out, displayTabHref("views"))).toMatch(/>12</);
+    expect(link(out, displayTabHref("pages"))).toMatch(/>0</);
+    const looks = link(out, displayTabHref("kinds"));
     expect(looks).toContain(en["count.failed"]);
     expect(looks).not.toMatch(/>0</);
-    const blocks = link(out, displayTabLanding("blocks"));
-    expect(blocks).not.toContain(en["count.failed"]);
-    expect(blocks).not.toMatch(/>\d+</);
+    const cells = link(out, displayTabHref("cells"));
+    expect(cells).not.toContain(en["count.failed"]);
+    expect(cells).not.toMatch(/>\d+</);
   });
 });
 
@@ -154,7 +188,6 @@ describe("AttentionRow", () => {
       "Version 2 is held"
     );
     expect(out).toContain(en["attention.more"].replace("{n}", "1"));
-    // The second item is in the closed menu, not drawn as its own row.
     expect(out).not.toContain(UNDRAWN.text);
   });
 
@@ -167,30 +200,40 @@ function inputs(markup: string): string[] {
   return markup.match(/<input[^>]*>/g) ?? [];
 }
 
-describe("the one toolbar row", () => {
-  it("has the place's search where the place searches", () => {
-    h.pathname = "/display/views";
+describe("the sidebar's search and filter row", () => {
+  it("has the place's search and the shared Space chip on a section", () => {
+    h.pathname = "/display/blocks/cells";
     const out = renderToStaticMarkup(
       <DisplayToolbar
-        place="views"
-        search="board"
+        place="cells"
+        search="card"
         onSearch={() => {}}
         onSlot={() => {}}
       />
     );
     const boxes = inputs(out);
     expect(boxes).toHaveLength(1);
-    expect(boxes[0]).toContain(`aria-label="${en["search.views"]}"`);
-    expect(boxes[0]).toContain('value="board"');
-    expect(out).toContain(`aria-label="${en["layout.gallery"]}"`);
+    expect(boxes[0]).toContain(`aria-label="${en["search.cells"]}"`);
+    expect(boxes[0]).toContain('value="card"');
+    expect(out).toContain(en["filter.space.all"]);
+  });
+
+  it("has no Space chip on a place with its own page", () => {
+    h.pathname = "/display/views";
+    const out = renderToStaticMarkup(
+      <DisplayToolbar
+        place="views"
+        search=""
+        onSearch={() => {}}
+        onSlot={() => {}}
+      />
+    );
+    expect(inputs(out)).toHaveLength(1);
+    expect(out).not.toContain(en["filter.space.all"]);
   });
 
   it("has no search where the place has nothing to search", () => {
-    for (const [place, path] of [
-      ["surfaces", "/display/looks/surfaces"],
-      ["renderers", "/display/blocks/renderers"],
-    ] as const) {
-      h.pathname = path;
+    for (const place of ["surfaces", "renderers"] as const) {
       const out = renderToStaticMarkup(
         <DisplayToolbar
           place={place}
@@ -200,12 +243,10 @@ describe("the one toolbar row", () => {
         />
       );
       expect(inputs(out), place).toHaveLength(0);
-      // The part switch stays: the row still has its place.
-      expect(out, place).toContain('aria-current="page"');
     }
   });
 
-  it("is drawn once by the frame, above the place, with no tab strip", () => {
+  it("is drawn once by the frame, in the sidebar, before the place", () => {
     h.pathname = "/display/views";
     h.attention = [UNDRAWN, HELD];
     function Place() {
@@ -228,11 +269,9 @@ describe("the one toolbar row", () => {
     expect(out.match(/<nav[^>]*aria-label="[^"]*"/g)).toEqual([
       `<nav aria-label="${en["tabs.label"]}"`,
     ]);
-    expect(out).toContain("rows");
-    // The chips wait for the row's slot (a portal, after mount): never
-    // drawn in the place's own spot inside the frame.
-    expect(out).not.toContain("chip");
-    // The slim row leads with the most urgent item (stale before unknown).
+    expect(out.indexOf("<nav")).toBeLessThan(out.indexOf("rows"));
+    // The chips wait for the row's slot (a portal, after mount).
+    expect(out).not.toContain("chip</span>");
     expect(out.indexOf(HELD.text)).toBeGreaterThan(-1);
     expect(out).not.toContain(UNDRAWN.text);
   });

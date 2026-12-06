@@ -29,6 +29,7 @@ export function GalleryCard({
   description,
   foot,
   actions,
+  preview,
 }: {
   /** The item's own page; absent = the card is not a door (no page yet). */
   href?: string;
@@ -41,6 +42,11 @@ export function GalleryCard({
   /** The foot line: a `StatusPill`, where it lives. */
   foot?: ReactNode;
   actions?: ReactNode;
+  /**
+   * A picture of what the item draws, above its name (Display's looks and
+   * cells): never a control, the card's one door still covers it.
+   */
+  preview?: ReactNode;
 }) {
   return (
     <div
@@ -52,6 +58,7 @@ export function GalleryCard({
           : "",
       ].join(" ")}
     >
+      {preview}
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06] text-foreground/70">

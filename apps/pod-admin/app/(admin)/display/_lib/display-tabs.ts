@@ -61,12 +61,12 @@ export interface DisplayPlace {
 /** Every place, in order; the places of one tab are its parts, in order. */
 export const DISPLAY_PLACES = [
   { key: "views", tab: "views", layout: true, search: "search.views" },
-  { key: "pages", tab: "pages", layout: true, search: "search.pages" },
+  { key: "pages", tab: "pages", layout: false, search: "search.pages" },
   {
     key: "kinds",
     tab: "looks",
     label: "part.kinds",
-    layout: true,
+    layout: false,
     search: "search.kinds",
   },
   { key: "surfaces", tab: "looks", label: "part.surfaces", layout: true },
@@ -74,13 +74,72 @@ export const DISPLAY_PLACES = [
     key: "cells",
     tab: "blocks",
     label: "part.cells",
-    layout: true,
+    layout: false,
     search: "search.cells",
   },
   { key: "renderers", tab: "blocks", label: "part.renderers", layout: false },
 ] as const satisfies readonly DisplayPlace[];
 
 export type DisplayPlaceKey = (typeof DISPLAY_PLACES)[number]["key"];
+
+/**
+ * The console (founder-validated design, 6 Dec 2026, proposal e02f38db): the
+ * sidebar's three sections, each one place, whose items open in the canvas
+ * beside one inspector. Each section's list is a gallery of previews; an
+ * item opens with `?open=<key>` on the same place, so the list, the tree and
+ * the open item are one address. The other places (Views and boards, Single
+ * objects, Renderers) keep their own pages and are listed under the
+ * sections, as plain doors.
+ */
+export const CONSOLE_SECTIONS = [
+  { key: "looks", place: "kinds", label: "section.looks" },
+  { key: "cells", place: "cells", label: "section.cells" },
+  { key: "pages", place: "pages", label: "section.pages" },
+] as const satisfies readonly {
+  key: string;
+  place: DisplayPlaceKey;
+  label: DisplayCopyKey;
+}[];
+
+export type ConsoleSectionKey = (typeof CONSOLE_SECTIONS)[number]["key"];
+
+/** The places that keep their own page, listed under the sections. */
+export const OTHER_PLACES = [
+  { place: "views", label: "tab.views" },
+  { place: "surfaces", label: "part.surfaces" },
+  { place: "renderers", label: "part.renderers" },
+] as const satisfies readonly {
+  place: DisplayPlaceKey;
+  label: DisplayCopyKey;
+}[];
+
+/** The query that opens one item of a section in the canvas. */
+export const OPEN_PARAM = "open";
+
+/** The query that filters a section by where its items live (shared). */
+export const SPACE_PARAM = "space";
+
+/** The console section a place is, or null (a place with its own page). */
+export function consoleSectionOf(
+  place: DisplayPlaceKey | null
+): ConsoleSectionKey | null {
+  return CONSOLE_SECTIONS.find((s) => s.place === place)?.key ?? null;
+}
+
+/**
+ * The ONE spelling of a link to an item of a section: its place, the place's
+ * current filters (`query`), and the item. `key` null = the section's list.
+ */
+export function consoleItemHref(
+  place: DisplayPlaceKey,
+  key: string | null,
+  query?: Record<string, string>
+): string {
+  const next: Record<string, string> = { ...(query ?? {}) };
+  delete next[OPEN_PARAM];
+  if (key) next[OPEN_PARAM] = key;
+  return displayTabHref(place, next);
+}
 
 /** The places of a tab, in order (one for a tab with no parts). */
 export function displayParts(tab: DisplayTabKey): readonly DisplayPlace[] {
