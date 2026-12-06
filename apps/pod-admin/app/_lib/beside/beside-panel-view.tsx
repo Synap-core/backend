@@ -28,6 +28,7 @@ import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { openPath } from "../../open/open-shell";
 import {
   besideMenu,
+  besideObject,
   type BesideMenuItem,
   type BesideTarget,
 } from "./beside-model";
@@ -86,8 +87,13 @@ export function BesidePanel({
   const locale = useConsoleLocale();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const noun = resolveObjectNoun(target.kind, locale);
-  const page = openPath(target.kind, target.id);
+  // The time panel's own word; every other kind's noun is the vocabulary's.
+  const noun =
+    target.kind === "time"
+      ? t("panel.time")
+      : resolveObjectNoun(target.kind, locale);
+  const about = besideObject(target);
+  const page = openPath(about.kind, about.id);
 
   // Opened (or replaced) by the person: their focus follows the object.
   // Opened by the address alone (a reload, a copied link): focus stays.
