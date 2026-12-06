@@ -210,21 +210,29 @@ _pgs_dump_stderr_shown() {
 # each dump (<db>.dump.log): all of it is shown when the dump fails, and
 # without the known TimescaleDB catalog warnings when it succeeds
 # (_pgs_dump_stderr_shown). Non-zero on any failure; the caller removes $2.
+# The databases a dump covers, one per line. An aside copy left by an
+# interrupted restore is not a database of this pod.
+_pgs_dump_dbs() {
+    _pgs_psql "$1" postgres "select datname from pg_database where not datistemplate and datname <> 'postgres' and right(datname, 13) <> '__pre_restore' order by 1"
+}
+
+# $_BK_PRIO (set by backup_run, empty elsewhere) prefixes the dump and its
+# read-back: the hourly dump runs at the lowest priority, a pre-update dump
+# (pgdata_backup) at the normal one, since an update waits on it.
 _pgs_dump_into() {
     local c="$1" tmp="$2" db dbs
     mkdir -p "$tmp" || return 1
     _pgs_fingerprint "$c" > "$tmp/fingerprint.before" 2>/dev/null || : > "$tmp/fingerprint.before"
-    # An aside copy left by an interrupted restore is not a database of this pod.
-    dbs="$(_pgs_psql "$c" postgres "select datname from pg_database where not datistemplate and datname <> 'postgres' and right(datname, 13) <> '__pre_restore' order by 1")" || {
+    dbs="$(_pgs_dump_dbs "$c")" || {
         _pgs_err "cannot list databases"; return 1; }
     [ -n "$dbs" ] || { _pgs_err "no databases to dump"; return 1; }
     for db in $dbs; do
-        if ! _pgs_x "$c" pg_dump -U synap -Fc "$db" > "$tmp/$db.dump" 2> "$tmp/$db.dump.log"; then
+        if ! _pgs_x "$c" ${_BK_PRIO:-} pg_dump -U synap -Fc "$db" > "$tmp/$db.dump" 2> "$tmp/$db.dump.log"; then
             cat "$tmp/$db.dump.log" >&2
             _pgs_err "pg_dump failed for '$db'"; return 1
         fi
         _pgs_dump_stderr_shown "$tmp/$db.dump.log" >&2
-        if ! _pgs_xi "$c" pg_restore -l < "$tmp/$db.dump" > /dev/null; then
+        if ! _pgs_xi "$c" ${_BK_PRIO:-} pg_restore -l < "$tmp/$db.dump" > /dev/null; then
             _pgs_err "dump of '$db' is unreadable"; return 1
         fi
     done
@@ -669,10 +677,10 @@ _bk_restic() {
             [ -n "$_bk_x" ] && export "$_bk_v=$_bk_x"
         done
         if [ -n "$t" ]; then
-            command -v timeout >/dev/null 2>&1 && exec timeout -k 60 "$t" "$bin" "$@"
+            command -v timeout >/dev/null 2>&1 && exec ${_BK_PRIO:-} timeout -k 60 "$t" "$bin" "$@"
             _pgs_warn "no timeout(1) here: this restic run is not time-bounded"
         fi
-        exec "$bin" "$@"
+        exec ${_BK_PRIO:-} "$bin" "$@"
     )
 }
 
@@ -751,7 +759,7 @@ _bk_mc_setup() {
     _pgs_err "cannot reach MinIO at ${BACKUP_MINIO_URL:-http://minio:9000}"
     rm -rf "$_BK_MC_CFG"; return 1
 }
-_bk_mc() { "$_BK_MC" --config-dir "$_BK_MC_CFG" "$@"; }
+_bk_mc() { ${_BK_PRIO:-} "$_BK_MC" --config-dir "$_BK_MC_CFG" "$@"; }
 
 # Consistent export of every bucket into $1/<bucket> through the S3 API (never
 # a copy of MinIO's live on-disk format). Incremental: unchanged objects are
@@ -857,17 +865,101 @@ _bk_prune_good() {
     done
 }
 
+# The prefix that runs a command at the lowest CPU and disk priority this
+# container may set (finding 8e977380: the hourly full dump kept the 4-core
+# host at load 15+): `nice -n 19` (raising one's own niceness needs no
+# privilege) and `ionice -c 3`, the idle I/O class (`-c 2 -n 7` when idle is
+# refused). Words for an unquoted prefix; empty when neither tool works.
+# Limits, said plainly: an I/O class is honoured only by the BFQ scheduler (the
+# founder's pod runs mq-deadline and none: accepted, ignored), and the reads
+# that serve pg_dump happen in the postgres server process, which no client
+# can lower. nice is what bites (pg_dump's -Fc compression, restic's hashing
+# and encryption); the skip below is what spares the server.
+_bk_prio() {
+    local p=""
+    nice -n 19 true 2>/dev/null && p="nice -n 19"
+    if ionice -c 3 true 2>/dev/null; then p="${p:+$p }ionice -c 3"
+    elif ionice -c 2 -n 7 true 2>/dev/null; then p="${p:+$p }ionice -c 2 -n 7"; fi
+    printf '%s' "$p"
+}
+
+# What a dump would differ by, read without dumping: per database, when its
+# statistics were last reset, how many user tables it has, and the rows ever
+# inserted, updated or deleted in them (pg_stat_user_tables), outside the
+# pgboss schema. Two equal signatures = nothing was written in between.
+# Why this signal (decision D4 109ff6c8, design ca8931c8):
+#   - the WAL position never stands still on a pod: pg-boss writes its queue
+#     every minute (MEASURED 6 Dec 2026 on the founder's pod: 1,000+ pgboss
+#     row writes in 5 minutes), so "WAL moved" would mean "always dump";
+#   - xact_commit counts read-only transactions too;
+#   - pgboss is the job queue: transient by design, and a restore never wants
+#     its old jobs. Every other schema counts, the pod's data and history alike.
+#   - a statistics reset (or a crash, which discards them) changes stats_reset
+#     or lowers the counters: the signature differs and the run dumps.
+# Blind spots, covered by the daily dump: DDL that adds or drops no table, and
+# TRUNCATE (not counted in n_tup_del). Prints nothing and fails on any read
+# error: a failed read is never "unchanged".
+_bk_write_signature() {
+    local c="$1" dbs db s out=""
+    dbs="$(_pgs_dump_dbs "$c" 2>/dev/null)" && [ -n "$dbs" ] || return 1
+    for db in $dbs; do
+        s="$(_pgs_psql "$c" "$db" "select coalesce((select stats_reset::text from pg_stat_database where datname = current_database()), '-') || '/' || count(*) || '/' || coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) from pg_stat_user_tables where schemaname <> 'pgboss'" 2>/dev/null)" && [ -n "$s" ] || return 1
+        out="$out$db=$s;"
+    done
+    printf '%s\n' "$out"
+}
+
+# Is this scheduled run needless? Only when ALL hold: the newest good dump
+# carries the same write signature ($1); it was taken today (UTC), so one dump
+# a day is kept whatever happens; no alarm and no failed push is pending; and,
+# with an off-host repository, that dump reached it (its `snapshot` file).
+# Prints that dump's directory.
+_bk_unchanged() {
+    local b last
+    b="$(_bk_backups_dir)"; last="$(_bk_good_dumps | tail -n 1)"
+    [ -n "$1" ] && [ -n "$last" ] || return 1
+    [ "$(cat "$last/writes" 2>/dev/null)" = "$1" ] || return 1
+    case "${last##*/}" in "$(date -u +%Y%m%d)"T*) ;; *) return 1 ;; esac
+    [ ! -e "$b/.alarm" ] && [ ! -e "$b/.push-failed" ] || return 1
+    [ -z "$(_bk_cfg BACKUP_REPOSITORY)" ] || [ -s "$last/snapshot" ] || return 1
+    printf '%s\n' "$last"
+}
+
+_bk_heartbeat() {
+    local url
+    url="$(_bk_cfg BACKUP_HEARTBEAT_URL)"
+    if [ -n "$url" ]; then
+        curl -fsS -m 10 --retry 2 -o /dev/null "$url" || _pgs_warn "heartbeat ping failed"
+    fi
+}
+
 # One backup cycle: dump every database, gate it on the fingerprint, publish
 # and rotate, then push it off-host when a repository is configured.
+# A SCHEDULED run whose data is unchanged since the newest good dump of today
+# (_bk_unchanged) dumps and pushes nothing: it records an `ok` run "unchanged
+# since <ts>" carrying that dump's snapshot and fingerprint, touches
+# .unchanged (the healthcheck's freshness accepts it) and pings the heartbeat.
+# A manual run (`synap backup push`) always dumps.
 # Exit: 0 ok · 1 failed · 3 SUSPECT (data drop: kept aside, nothing pruned,
 # nothing pushed, .alarm raised — a dump of an emptied pod must never rotate
 # good copies out locally NOR become the newest off-host snapshot).
 # Intentional wipe? remove state/postgres-initialized and backups/postgres/.alarm.
 backup_run() {
-    local trigger="${1:-manual}" c b ts tmp d fp users rest ents last prev suspect started rc
+    local trigger="${1:-manual}" c b ts tmp d fp users rest ents last prev suspect started rc sig="" ref since _BK_PRIO=""
     c="$(_pgs_container)"; b="$(_bk_backups_dir)"
     _bk_lock backup || return 1
     started="$(_bk_now)"; ts="$(date -u +%Y%m%dT%H%M%SZ)"; tmp="$b/$ts.partial"
+    # Inside the backup container only: a host-side docker exec is not ours to lower.
+    [ "$c" = direct ] && _BK_PRIO="$(_bk_prio)"
+    if _pgs_running "$c"; then sig="$(_bk_write_signature "$c")" || sig=""; fi
+    if [ "$trigger" = scheduled ] && ref="$(_bk_unchanged "$sig")"; then
+        since="$(printf '%s' "${ref##*/}" | sed -n 's/^\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)T\([0-9]\{2\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)Z.*/\1-\2-\3T\4:\5:\6Z/p')"
+        printf 'unchanged since %s\n' "$since" > "$b/.unchanged"
+        _pgs_log "[backup] unchanged since $since (nothing written) — no dump, no push"
+        _bk_record "$c" backup ok "$started" "" "$(cat "$ref/snapshot" 2>/dev/null)" "$(cat "$ref/fingerprint" 2>/dev/null)" "" "unchanged since $since"
+        [ -n "$(_bk_cfg BACKUP_REPOSITORY)" ] && _bk_heartbeat
+        _bk_unlock; return 0
+    fi
     if ! _pgs_running "$c" || ! _pgs_dump_into "$c" "$tmp"; then
         rm -rf "$tmp"
         _pgs_err "[backup] FAILED — database dump failed; previous dumps kept"
@@ -893,8 +985,11 @@ backup_run() {
         _bk_record "$c" backup suspect "$started" "" "" "$fp" "" "$suspect"
         _bk_unlock; return 3
     fi
+    # The signature read BEFORE the dump: a write during it counts next time.
+    [ -n "$sig" ] && printf '%s\n' "$sig" > "$tmp/writes"
     d="$b/$ts-auto"
     mv "$tmp" "$d" || { _bk_unlock; return 1; }
+    rm -f "$b/.unchanged"
     _pgs_log "[backup] ok $d ($(du -sh "$d" | cut -f1), users|entities|api_keys $fp)"
     [ "${users:-0}" -gt 0 ] 2>/dev/null && { mkdir -p "$(_bk_state_dir)"; _bk_now > "$(_bk_state_dir)/postgres-initialized"; }
     rm -f "$b/.alarm"
@@ -911,7 +1006,7 @@ backup_run() {
 # ever called by backup_run with a dump that passed the fingerprint gate.
 # <trigger: scheduled|manual> becomes the snapshot's trigger: tag (retention).
 _bk_push() {
-    local c="$1" d="$2" fp="$3" started="$4" trigger="${5:-manual}" b stage out sid size url limit rc
+    local c="$1" d="$2" fp="$3" started="$4" trigger="${5:-manual}" b stage out sid size limit rc
     b="$(_bk_backups_dir)"
     case "$d" in *-SUSPECT|*.partial) _pgs_err "refusing to push $d"; return 1 ;; esac
     if [ ! -s "${BACKUP_PASSWORD_FILE:-$(_bk_password_file)}" ]; then
@@ -938,12 +1033,11 @@ _bk_push() {
     size="$(printf '%s\n' "$out" | sed -n 's/.*"message_type": *"summary".*"total_bytes_processed": *\([0-9]*\).*/\1/p' | tail -n 1)"
     [ -n "$sid" ] || { _bk_push_failed "$c" "$started" "$fp" "restic reported no snapshot id"; return 1; }
     rm -f "$b/.push-failed"
+    # What an unchanged run later reports as still off-host (_bk_unchanged).
+    printf '%s\n' "$sid" > "$d/snapshot" 2>/dev/null || true
     _pgs_log "[backup] pushed snapshot $sid ($(_bk_repo_display))"
     _bk_record "$c" backup ok "$started" "$size" "$sid" "$fp" "" ""
-    url="$(_bk_cfg BACKUP_HEARTBEAT_URL)"
-    if [ -n "$url" ]; then
-        curl -fsS -m 10 --retry 2 -o /dev/null "$url" || _pgs_warn "heartbeat ping failed"
-    fi
+    _bk_heartbeat
     return 0
 }
 _bk_push_failed() {
@@ -1448,6 +1542,7 @@ backup_status() {
     last="$(_bk_good_dumps | tail -n 1)"
     if [ -n "$last" ]; then printf '%s\n' "Latest local dump   : $(basename "$last") ($(cat "$last/fingerprint" 2>/dev/null))"
     else printf '%s\n' "Latest local dump   : none"; fi
+    [ -e "$b/.unchanged" ] && printf '%s\n' "Last scheduled run  : $(cat "$b/.unchanged") (no dump needed)"
     for m in alarm push-failed drill-failed retention-failed; do
         [ -e "$b/.$m" ] && printf '%s\n' "ALERT $m : $(cat "$b/.$m")"
     done
