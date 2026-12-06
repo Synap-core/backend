@@ -2,8 +2,7 @@
  * MCP `synap_get_work_graph` — the RESUME read (finding 94452a9c): `query`
  * reaches the service, `topics[]` says what each topic found, and
  * `detail: 'resume'` adds to each lean node the ask (goal), whether an agent
- * is on it now, what it owes the person, its PRs with their state, and its
- * designs.
+ * is on it now, what it owes the person, its work units, and its designs.
  *
  * Stubbed: `buildWorkGraph` (its WHERE runs for real in
  * `work-graph.query.pglite.test.ts`) and `readSessionDesigns` (its ledgers
@@ -160,6 +159,7 @@ type Body = {
   topics?: Array<Record<string, unknown>>;
   nodes?: Array<Record<string, unknown>>;
   sections?: Record<string, unknown>;
+  pullRequests?: Array<Record<string, unknown>>;
   error?: string;
 };
 const body = (r: Awaited<ReturnType<typeof call>>) =>
@@ -201,7 +201,7 @@ describe("synap_get_work_graph — the resume read", () => {
     expect(h.inputs).toHaveLength(0);
   });
 
-  it("a resume node carries the ask, liveness, what it owes, its PR state and its designs", async () => {
+  it("a resume node carries the ask, liveness, what it owes, its work units and its designs", async () => {
     const r = body(await call({ query: QUERY, detail: "resume" }));
     const s1 = r.nodes!.find((n) => n.id === "s1")!;
     expect(s1).toMatchObject({
@@ -210,16 +210,22 @@ describe("synap_get_work_graph — the resume read", () => {
       owedToYou: ["Pick the layout"],
       nextMove: { actor: "user" },
     });
-    expect(s1.units).toEqual([
+    const s1Units = s1.units as Array<Record<string, unknown>>;
+    expect(s1Units).toEqual([
       {
         label: "backend#1611 Display sidebar",
         kind: "pull_request",
         url: PR_URL,
         state: "open",
-        prState: "merged",
-        checks: "passed",
       },
     ]);
+    // The unit's merge and check state rides in the top-level list, joined
+    // by url: the generic projection names no dev workflow.
+    const listed = r.pullRequests!.find((p) => p.url === s1Units[0]!.url)!;
+    expect(listed).toMatchObject({
+      prState: { state: "merged", checks: "passed" },
+      sessions: [expect.objectContaining({ sessionId: "s1" })],
+    });
     const designs = s1.designs as Array<Record<string, unknown>>;
     expect(designs).toHaveLength(1);
     expect(designs[0]).toMatchObject({ kind: "html", id: DESIGN });

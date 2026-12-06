@@ -1385,7 +1385,7 @@ export const sessionHandlers = {
       "a design title (anyone who made it may have written it)";
     const resumeOf = (n: (typeof built.nodes)[number]) => {
       if (!resume) return {};
-      const fields = resume.resumeNodeFields(n, built.pullRequests);
+      const fields = resume.resumeNodeFields(n);
       return {
         ...fields,
         designs:

@@ -9,8 +9,12 @@
  *     (the ONE liveness rule, `@synap-core/types/run-activity`);
  *   - what it owes the person: its open person-owned slots (`isOwedSlot`, the
  *     needs-you rule);
- *   - its PRs, branches and commits: `workUnitsSection` over its slots, each
- *     PR with the state the graph read once (`graph.pullRequests`);
+ *   - its work units (PRs, branches, commits): `workUnitsSection` over its
+ *     slots, each with its outcome's state. The external state of a unit
+ *     (merged, its checks) is NOT joined here: the graph's own top-level list
+ *     carries it, read once, with the sessions that recorded each (matched by
+ *     `url`). This generic projection names no dev workflow (pod skill
+ *     `rules/agnostic-backend`).
  *   - its designs: `readSessionDesigns` (ui-design entities and html pages it
  *     made);
  *   - which topic of the query found it: `sessionMatchesTopic`, the twin of
@@ -24,14 +28,12 @@
 import type { db } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type { ExpectedOutput } from "@synap/playbooks";
-import { parsePullRequestRef } from "@synap-core/types";
 import { isSessionWorkingNow } from "@synap-core/types/run-activity";
-import { pullRequestKey } from "../dev-loop/pr-state.js";
 import { workUnitsSection } from "./continuation-packet.js";
 import { isOwedSlot } from "./owed-outputs.js";
 import { readSessionDesigns, type SessionDesign } from "./session-designs.js";
 import { sessionMatchesTopic, type SessionTopic } from "./session-topics.js";
-import type { WorkGraph, WorkGraphNode } from "./work-graph.js";
+import type { WorkGraphNode } from "./work-graph.js";
 
 /** The goal is the ask in the person's words; a resume shows its start. */
 export const RESUME_GOAL_MAX_CHARS = 400;
@@ -53,12 +55,6 @@ export interface ResumeUnit {
   url: string | null;
   /** The outcome's own state (met, claimed, open, retired). */
   state: string;
-  /** A PR's own state, when the pod recorded one (open, merged, closed). */
-  prState?: string;
-  /** Its required checks, when recorded (passed, failed, pending...). */
-  checks?: string | null;
-  /** The PR state read failed: say so, never a guess. */
-  prUnavailable?: true;
 }
 
 export interface ResumeNodeFields {
@@ -100,15 +96,13 @@ function slotsOf(node: WorkGraphNode): ExpectedOutput[] {
   return Array.isArray(raw) ? (raw as ExpectedOutput[]) : [];
 }
 
-/** What a resume adds to one node, from the node and the graph's PRs. */
+/** What a resume adds to one node, from the node alone. */
 export function resumeNodeFields(
   node: WorkGraphNode,
-  pullRequests: WorkGraph["pullRequests"],
   now: number = Date.now()
 ): ResumeNodeFields {
   const goal = (node as { goal?: string | null }).goal ?? null;
   const slots = slotsOf(node);
-  const prById = new Map(pullRequests.map((p) => [p.id, p]));
   const units = workUnitsSection(slots, { uncapped: true });
   return {
     goal:
@@ -129,22 +123,12 @@ export function resumeNodeFields(
       .slice(0, RESUME_OWED_MAX),
     units:
       units.status === "ok"
-        ? units.items.slice(0, RESUME_UNITS_MAX).map((u): ResumeUnit => {
-            const ref = u.url ? parsePullRequestRef(u.url) : null;
-            const pr = ref ? prById.get(pullRequestKey(ref)) : undefined;
-            const state = pr?.prState;
-            return {
-              label: u.label,
-              kind: u.kind,
-              url: u.url,
-              state: u.state,
-              ...(state?.status === "ok"
-                ? { prState: state.state, checks: state.checks ?? null }
-                : state?.status === "unavailable"
-                  ? { prUnavailable: true as const }
-                  : {}),
-            };
-          })
+        ? units.items.slice(0, RESUME_UNITS_MAX).map((u): ResumeUnit => ({
+            label: u.label,
+            kind: u.kind,
+            url: u.url,
+            state: u.state,
+          }))
         : [],
   };
 }
