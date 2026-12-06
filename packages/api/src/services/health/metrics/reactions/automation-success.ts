@@ -145,9 +145,7 @@ export async function readAutomationRunTallies(
     lt(automationRuns.startedAt, until)
   );
   // ONE grouped read of the children, per automation run in the window (no
-  // per-row query). The cast stays: `automation_runs` drives the join and the
-  // probe is `idx_focus_sessions_automation_run_id` (migration 0303), as in
-  // `automation-dispatch.ts`.
+  // per-row query).
   const child = db
     .select({
       runId: automationRuns.id,
@@ -166,6 +164,11 @@ export async function readAutomationRunTallies(
     .from(automationRuns)
     .innerJoin(
       focusSessions,
+      // read-guard: the cast is on the DRIVING side. `automation_runs` is cut
+      // to the window first and each row probes `focus_sessions` by exactly
+      // the expression of `idx_focus_sessions_automation_run_id` (migration
+      // 0303), as `diagnose/automation-dispatch.ts` does; `uuidFromTextSql`
+      // on the metadata side would hide that index.
       drizzleSql`${focusSessions.metadata}->>'automationRunId' = ${automationRuns.id}::text`
     )
     .innerJoin(
