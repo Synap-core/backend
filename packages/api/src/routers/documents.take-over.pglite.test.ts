@@ -89,7 +89,7 @@ beforeAll(async () => {
   );
   await q(
     `insert into documents (id, title, type, mime_type, workspace_id, user_id, storage_key, current_version, content_revision, created_at, updated_at)
-     values ($1,'Notes','markdown','text/markdown',$2,$3,$4,1,0,now(),now())`,
+     values ($1,'Notes','markdown','text/markdown',$2,$3,$4,1,1,now(),now())`,
     [DOC, WS, USER, KEY]
   );
 });
