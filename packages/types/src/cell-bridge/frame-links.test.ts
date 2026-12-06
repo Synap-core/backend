@@ -193,6 +193,19 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
 describe("resolveFrameLink — where a clicked link goes", () => {
   const live = { ownOrigins: OWN, activated: true };
 
+  it("a page in review follows no link, not even a console object door", () => {
+    for (const href of [
+      `${POD}/open/abc`,
+      `${CONSOLE}/x`,
+      "https://evil.example/x",
+    ]) {
+      expect(resolveFrameLink(nav(href), { ...live, review: true })).toEqual({
+        action: "ignore",
+        reason: "review",
+      });
+    }
+  });
+
   it("a console object door opens in the reader's own tab", () => {
     expect(resolveFrameLink(nav(`${POD}/open/abc`), live)).toEqual({
       action: "here",

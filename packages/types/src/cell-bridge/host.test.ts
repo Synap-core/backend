@@ -16,6 +16,7 @@ import {
   type CellBridgeParamValue,
   type CellBridgeReadOp,
   type CellBridgeTarget,
+  type CellFrameReview,
 } from "./index.js";
 
 /** A fake frame window that records what the host posts to it. */
@@ -57,13 +58,17 @@ type Read = (
   params: Record<string, CellBridgeParamValue>
 ) => Promise<unknown>;
 
-function setup(read: Read = async () => ({ ok: true })) {
+function setup(
+  read: Read = async () => ({ ok: true }),
+  review?: CellFrameReview
+) {
   const { frame, posted, windowPosted, hello } = fakeFrame();
   let current: CellBridgeTarget | null = frame;
   const readSpy = vi.fn(read);
   const host = createCellBridgeHost({
     frameWindow: () => current,
     read: readSpy,
+    ...(review ? { review } : {}),
   });
   const send = (data: unknown, source: unknown = frame, origin = "null") =>
     host({ source, origin, data });
@@ -460,5 +465,46 @@ describe("cellBridgeAnswer — what crosses into the page", () => {
       "w".repeat(CELL_BRIDGE_MAX_ANSWER_CHARS - 2)
     );
     expect(under).toHaveProperty("data");
+  });
+});
+
+describe("the page bridge host — a page in review (review-mode.ts)", () => {
+  it("a candidate from outside the pod reads sample data only: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, {
+      source: "outside",
+      sample,
+    });
+    await send(query("entities.list", { profileSlug: "task" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledWith("entities.list", {
+      profileSlug: "task",
+    });
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+      data: { items: ["sample"] },
+    });
+  });
+
+  it("a candidate of this pod reads through the host's door, and still writes nothing", async () => {
+    const { posted, read, send } = setup(undefined, { source: "pod" });
+    await send(query("entities.list", { profileSlug: "task" }));
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "create_entity",
+      payload: { profileSlug: "task" },
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "q1", data: { ok: true } },
+      {
+        type: "synap:mutate:result",
+        id: "m1",
+        status: "denied",
+        error: CELL_BRIDGE_WRITE_REFUSED,
+      },
+    ]);
   });
 });
