@@ -307,16 +307,18 @@ describe("pod_health.read_section", () => {
   });
 
   it("the params take exactly one of the two sections", async () => {
-    const schema = BUILTIN_VERB_PARAM_SCHEMAS[VERB]!;
-    expect(schema.safeParse({ section: "work" }).success).toBe(true);
-    expect(schema.safeParse({ section: "reactions" }).success).toBe(true);
-    expect(schema.safeParse({ section: "usage" }).success).toBe(false);
-    expect(schema.safeParse({}).success).toBe(false);
-    expect(
-      schema.safeParse({ section: "work", workspaceId: randomUUID() }).success
-    ).toBe(false);
-    await expect(
-      runVerb({ section: "usage" }, { userId: OWNER }, FULL)
-    ).rejects.toThrow();
+    // The advertised params: one key (the catalog coherence tripwire checks
+    // it is advertised); the handler parses them strictly.
+    expect(Object.keys(BUILTIN_VERB_PARAM_SCHEMAS[VERB]!.shape)).toEqual([
+      "section",
+    ]);
+    for (const bad of [
+      { section: "usage" },
+      {},
+      { section: "work", workspaceId: randomUUID() },
+    ]) {
+      await expect(runVerb(bad, { userId: OWNER }, FULL)).rejects.toThrow();
+    }
+    expect([a.reads, b.reads]).toEqual([[], []]);
   });
 });
