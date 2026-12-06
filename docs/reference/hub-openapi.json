@@ -46255,7 +46255,7 @@
       "get": {
         "tags": ["FocusSessions"],
         "summary": "The work graph: open work, recently settled work, every edge",
-        "description": "One read for a whole map (`services/focus-sessions/work-graph.ts`): every OPEN session, plus every session settled in the last `windowHours` (default 72), plus the far end of every edge of those, with no `kind` named every kind except CLOSED automation runs (`kind=all` keeps them; open, failed and cancelled runs stay), with the edges flat (`blocked_by`, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`), and the PRs, holds and goals its sessions point at. `trackId` narrows it to one goal's sessions, `rootSessionId` to one wave (the root and every session spawned under it); one or the other. `playbookId` narrows it to the sessions that follow a playbook: run from it, or filed in a goal whose method it is (each window node's `playbookMatch` says which: `session` or `goal`). `subjectEntityId` narrows it to the sessions on one thing (its subject, or a worker targeting it). `query` narrows it to the sessions found by words: topics separated by commas, every word of a topic in the session's title or goal, settled work of any age included; a query with no word to match is a 400. Each goal carries its method (`playbookId`, `currentStage`, `stages`). For an unbound key, pod-wide when neither `workspaceId` nor `projectId` is given. A workspace-bound key reads its own workspace, far ends included, and another `workspaceId` is a 403. Floored at the sessions the caller can read, like the list. At most 500 window sessions, open first: `window.truncated` / `window.omitted` say when it cut. A failed edge read is `sections.<name>.status: unavailable`, never an empty list. A pod app (a key holding `session.read` that does not read every subject of the graph) gets the sessions its grant covers and the edges between them; `window.omittedByGrant` counts the sessions it does not cover, and the parts that read past its grant (next move, interactions, waits on an output, PR facts, goals; holder without `agent.read`) are `unavailable` with a reason saying they were withheld. `detail=lean` (the default) sends each node as a pod app reads it: the list row without `stageHistory`, `verificationReport`, `verdict`, `participants`, `origin` and `oneLivePerSubject`, its slots without `answer`, `answerHistory` and `satisfiedByEvidence`, its criteria without `check`, and only `runTurns` of its `metadata`; `detail=full` sends the whole row.",
+        "description": "One read for a whole map (`services/focus-sessions/work-graph.ts`): every OPEN session, plus every session settled in the last `windowHours` (default 72), plus the far end of every edge of those, with no `kind` named every kind except CLOSED automation runs (`kind=all` keeps them; open, failed and cancelled runs stay), with the edges flat (`blocked_by`, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`), and the PRs, holds and goals its sessions point at. `trackId` narrows it to one goal's sessions, `rootSessionId` to one wave (the root and every session spawned under it); one or the other. `playbookId` narrows it to the sessions that follow a playbook: run from it, or filed in a goal whose method it is (each window node's `playbookMatch` says which: `session` or `goal`). `subjectEntityId` narrows it to the sessions on one thing (its subject, or a worker targeting it). `query` narrows it to the sessions found by words: topics separated by commas, every word of a topic in the session's title or goal, settled work of any age included, and to the sessions each topic MEANS (its words and the session's title and goal compared by the pod's embedding model, among the 95 open first then newest moved); `topics` says what each topic found, by words and by meaning with each similarity, and says when the meaning half could not be read. A query with no word to match is a 400. Each goal carries its method (`playbookId`, `currentStage`, `stages`). For an unbound key, pod-wide when neither `workspaceId` nor `projectId` is given. A workspace-bound key reads its own workspace, far ends included, and another `workspaceId` is a 403. Floored at the sessions the caller can read, like the list. At most 500 window sessions, open first: `window.truncated` / `window.omitted` say when it cut. A failed edge read is `sections.<name>.status: unavailable`, never an empty list. A pod app (a key holding `session.read` that does not read every subject of the graph) gets the sessions its grant covers and the edges between them; `window.omittedByGrant` counts the sessions it does not cover, and the parts that read past its grant (next move, interactions, waits on an output, PR facts, goals; holder without `agent.read`) are `unavailable` with a reason saying they were withheld. `detail=lean` (the default) sends each node as a pod app reads it: the list row without `stageHistory`, `verificationReport`, `verdict`, `participants`, `origin` and `oneLivePerSubject`, its slots without `answer`, `answerHistory` and `satisfiedByEvidence`, its criteria without `check`, and only `runTurns` of its `metadata`; `detail=full` sends the whole row.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -46339,6 +46339,59 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "topics": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "topic": { "type": "string" },
+                          "words": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "matched": { "type": "number" },
+                          "sessionIds": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "byWords": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "byMeaning": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "sessionId": { "type": "string" },
+                                "similarity": { "type": "number" }
+                              },
+                              "required": ["sessionId", "similarity"]
+                            }
+                          },
+                          "meaning": {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": ["ok", "unavailable"]
+                              },
+                              "reason": { "type": "string" }
+                            },
+                            "required": ["status"]
+                          }
+                        },
+                        "required": [
+                          "topic",
+                          "words",
+                          "matched",
+                          "sessionIds",
+                          "byWords",
+                          "byMeaning",
+                          "meaning"
+                        ]
+                      }
+                    },
                     "nodes": {
                       "type": "array",
                       "items": {

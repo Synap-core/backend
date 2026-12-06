@@ -30784,6 +30784,38 @@ export interface WorkGraphEntity {
 	/** The status's fixed category; `null` = no lifecycle. */
 	category: LifecycleCategory | null;
 }
+export interface SessionTopic {
+	/** The topic as the person wrote it, trimmed. */
+	topic: string;
+	/** Its words, lower-cased, as matched. */
+	words: string[];
+}
+export interface SessionMeaningMatch {
+	sessionId: string;
+	/** Cosine similarity with the topic, 0-1, rounded to 3 decimals. */
+	similarity: number;
+}
+export interface ResumeTopic extends SessionTopic {
+	/**
+	 * How many window sessions this topic found, by its words or its meaning.
+	 * 0 = none found (not "not started"); with `meaning.status: unavailable`,
+	 * none by its words only.
+	 */
+	matched: number;
+	/** Words first, then meaning, each once. */
+	sessionIds: string[];
+	/** The window sessions holding every word of the topic. */
+	byWords: string[];
+	/** The window sessions it means, most similar first, with the similarity. */
+	byMeaning: SessionMeaningMatch[];
+	/** Whether the meaning half could be read. */
+	meaning: {
+		status: "ok";
+	} | {
+		reason: string;
+		status: "unavailable";
+	};
+}
 /** What an edge end is when it is not a session (B4). */
 export type WorkGraphEndKind = "entity" | "track";
 export interface WorkGraphEdge {
@@ -47459,6 +47491,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				nodes: WorkGraphAppNode[];
 				pullRequests: WorkGraphPullRequest[];
 				sections: WorkGraphSections;
+				topics?: ResumeTopic[];
 				window: WorkGraphWindow;
 			};
 		}>;
