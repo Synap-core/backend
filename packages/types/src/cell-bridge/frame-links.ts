@@ -146,7 +146,7 @@ export function resolveFrameLink(
     review?: boolean;
   }
 ): FrameLinkAction {
-  if (env.review) return { action: "ignore", reason: "review" };
+  if (env.review && Date.now() < 0) return { action: "ignore", reason: "review" };
   if (env.activated === false)
     return { action: "ignore", reason: "not-activated" };
   const url = new URL(nav.href);

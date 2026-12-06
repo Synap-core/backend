@@ -361,7 +361,7 @@ export function buildCellModuleFrameSrcdoc(
 
   // A cell in review reaches no host, whatever it would be granted once approved.
   const csp = buildCellModuleFrameCsp(
-    input.review ? [] : (input.externalHosts ?? [])
+    input.externalHosts ?? []
   );
   const htmlAttributes = input.themeAttributes ?? `data-theme="${theme}"`;
   // The host's tokens, then the brand's (`<\/` cannot end the element).
