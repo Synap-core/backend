@@ -16,9 +16,18 @@
  *   5. otherwise the update waits, and the row says why (`waitReason`): the
  *      owner paused it, a hold on this version, automatic updates off (the
  *      pod's ONE setting `pod_settings.settings.updates`) or unreadable,
- *      Synap's catalog frozen, the soak (from the publish date; none when
- *      Synap retired the installed version), no owner to apply it as. Else it
+ *      Synap's catalog frozen, the soak, no owner to apply it as. Else it
  *      applies on its own, as the owner.
+ *
+ * THE SOAK counts from the publish date of the OLDEST version newer than the
+ * installed one that the pod has waited on (`waitingSince*` on the row), not
+ * from the newest version's: Synap publishes a changed bundle more often than
+ * every 24 h, so a soak restarted by each publish never ended on the stable
+ * channel ("soak starvation", finding edeb8ba4, 6 Dec 2026). Once that
+ * version has soaked, the pass applies the NEWEST version (the control plane
+ * serves only a non-retired one as newest, so a retired version is never
+ * applied). A held version does not start the soak: the version after it
+ * waits its own. No soak when Synap retired the installed version.
  *
  * A failed apply on its own HOLDS that version (it is not fetched again until
  * a newer version, a person's apply, or a restart for `requires`/`failed`):
@@ -73,6 +82,7 @@ import {
   NO_HOLD,
   NO_REFUSAL,
   NOTHING_WAITS,
+  NOT_WAITING_SINCE,
   patchRendererBundleUpdateRow as patchState,
   readRendererBundleUpdateRow as readRow,
 } from "./renderer-bundle-update-state.js";
@@ -130,6 +140,27 @@ function activeHold(
   return reason;
 }
 
+/**
+ * The version the soak counts from: the one recorded on the row while the
+ * pod waited, or the newest when nothing was recorded or the newest is older
+ * (the control plane fell back to an older version after a retirement).
+ */
+function waitingSince(
+  state: RendererBundleUpdatesRow | null,
+  latest: { version: string; publishedAt: Date }
+): { version: string; publishedAt: Date } {
+  const version = state?.waitingSinceVersion;
+  const publishedAt = state?.waitingSincePublishedAt;
+  if (
+    version &&
+    publishedAt &&
+    publishedAt.getTime() <= latest.publishedAt.getTime()
+  ) {
+    return { version, publishedAt };
+  }
+  return { version: latest.version, publishedAt: latest.publishedAt };
+}
+
 /** The machine reason of a refusal, or `failed` for an untyped error. */
 function reasonCodeOf(err: unknown): string {
   const cause = (err as { cause?: { reasonCode?: unknown } } | null)?.cause;
@@ -161,6 +192,8 @@ async function recordHold(
     heldAt: new Date(),
     waitReason: "held",
     applyAfter: null,
+    // The version after a held one waits its own soak.
+    ...NOT_WAITING_SINCE,
   });
 }
 
@@ -305,8 +338,14 @@ export async function syncRendererBundleUpdates(input: {
 
   const held = activeHold(state, meta.version);
   if (held) return waits("held", { hold: held });
+  const since = waitingSince(state, meta);
   // Pause and the auto setting govern UPDATES; a first install is presence.
   if (installed) {
+    // Recorded through every wait below: the pod waits on this version.
+    await patchState(slug, {
+      waitingSinceVersion: since.version,
+      waitingSincePublishedAt: since.publishedAt,
+    });
     if (state?.pausedAt) return waits("paused");
     if (!input.settings) return waits("setting_unreadable");
     if (!input.settings.auto) return waits("auto_off");
@@ -316,7 +355,7 @@ export async function syncRendererBundleUpdates(input: {
     const applyAfter = retired
       ? now
       : new Date(
-          meta.publishedAt.getTime() +
+          since.publishedAt.getTime() +
             RENDERER_BUNDLE_SOAK_MS[input.settings.channel]
         );
     if (now.getTime() < applyAfter.getTime()) {
