@@ -65,6 +65,7 @@ vi.mock("../../utils/domain-event-bridge.js", () => ({
 import {
   resolveSurfaceRenderer,
   widgetDefinitions,
+  widgetDefinitionVersions,
   cpCatalogCache,
 } from "@synap/database";
 import {
@@ -145,6 +146,8 @@ const served = (userId = "someone") =>
 
 beforeAll(async () => {
   await h.client!.exec(ddlFor(widgetDefinitions as never));
+  // Every write keeps a version (0480).
+  await h.client!.exec(ddlFor(widgetDefinitionVersions as never));
   await h.client!.exec(ddlFor(cpCatalogCache as never));
   // Add unique index for cp_catalog_cache (ddlFor only creates the table)
   await h.client!.exec(

@@ -130,7 +130,11 @@ vi.mock("../cells/install-cell-from-definition.js", async (importOriginal) => {
 });
 
 import { sql } from "drizzle-orm";
-import { rendererBindings, widgetDefinitions } from "@synap/database/schema";
+import {
+  rendererBindings,
+  widgetDefinitions,
+  widgetDefinitionVersions,
+} from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import { cellDeclaresInput } from "@synap-core/types/cell-bridge";
 import {
@@ -246,6 +250,8 @@ beforeAll(async () => {
   await h.client!.exec(M0436);
   await h.client!.exec(M0449);
   await h.client!.exec(ddlFor(widgetDefinitions as never));
+  // Every write keeps a version (0480).
+  await h.client!.exec(ddlFor(widgetDefinitionVersions as never));
   await h.client!.exec(
     `CREATE UNIQUE INDEX widget_def_type_key_workspace_uniq ON widget_definitions (type_key, workspace_id);`
   );

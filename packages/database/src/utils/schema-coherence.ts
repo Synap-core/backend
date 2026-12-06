@@ -841,6 +841,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "detail",
     addedBy: "0476_health_snapshots.sql",
   },
+  // Cell versions (0480): every cell write records a version and moves the
+  // row's pointer in the same transaction; a missing table or column fails
+  // every cell write.
+  {
+    table: "widget_definitions",
+    column: "live_version",
+    addedBy: "0480_widget_definition_versions.sql",
+  },
+  {
+    table: "widget_definition_versions",
+    column: "definition",
+    addedBy: "0480_widget_definition_versions.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {

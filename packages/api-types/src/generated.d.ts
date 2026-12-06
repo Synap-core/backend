@@ -67421,6 +67421,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				icon: string | null;
 				id: string;
 				isActive: boolean;
+				liveVersion: number | null;
 				minSize: {
 					h: number;
 					w: number;
@@ -67465,6 +67466,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				icon: string | null;
 				id: string;
 				isActive: boolean;
+				liveVersion: number | null;
 				minSize: {
 					h: number;
 					w: number;
@@ -67509,6 +67511,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				icon: string | null;
 				id: string;
 				isActive: boolean;
+				liveVersion: number | null;
 				minSize: {
 					h: number;
 					w: number;
@@ -67574,6 +67577,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				icon: string | null;
 				id: string;
 				isActive: boolean;
+				liveVersion: number | null;
 				minSize: {
 					h: number;
 					w: number;
