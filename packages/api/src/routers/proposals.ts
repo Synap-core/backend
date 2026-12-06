@@ -71,6 +71,7 @@ import {
   PROPOSAL_BATCH_MAX,
   sessionApprovalOrder,
   PROPOSAL_REJECTION_REASONS,
+  PROPOSAL_ITEM_REJECTION_REASONS,
   pageOnlyReasonActs,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
@@ -3039,7 +3040,11 @@ export const proposalsRouter = router({
         /** The item's ref: `$opN`/op `ref` for an entity, `$relN` for a relation. */
         itemRef: z.string(),
         reason: z.string().optional(),
-        reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+        /**
+         * The whole-proposal codes plus `accepted` ("keep it as it is"): an
+         * item pack never proposes an accepted item again.
+         */
+        reasonCode: z.enum(PROPOSAL_ITEM_REJECTION_REASONS).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3191,6 +3196,71 @@ export const proposalsRouter = router({
         .returning({ id: proposals.id });
       if (written.length === 0) throw itemDoorRaceConflict();
       return { success: true };
+    }),
+
+  /**
+   * Undo ONE applied item of an approved cleanup pack (cleanup pack v3): the
+   * item's handler reverts it from what its apply recorded
+   * (`data.materialized.byItem[ref]`); the pack stays approved and the item
+   * reads `reverted`. Refused when the item was not applied, its action has
+   * no undo, or it was already undone. Human only, with the same authority as
+   * `revert` (an undo IS a decision): an agent credential never reaches it.
+   */
+  revertItem: protectedProcedure
+    .input(
+      z.object({
+        proposalId: z.string(),
+        /** The item's ref in the pack (`items[].ref`). */
+        ref: z.string().min(1).max(1000),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertMayDecideProposal("approve", "undo");
+      refuseAgentProposalApprover(ctx);
+      const userId = requireUserId(ctx.userId);
+      const proposal = await db.query.proposals.findFirst({
+        where: eq(proposals.id, input.proposalId),
+      });
+      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      if (!proposal) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proposal not found",
+        });
+      }
+      assertMayDecideProposalAt(
+        "approve",
+        "undo",
+        await withProposalTargetPlace(proposal)
+      );
+      const { allowed, reason } = await computeCanReviewApproval({
+        proposal,
+        userId,
+        roster: rosterReadFor(ctx),
+        purpose: "approve",
+        actingAgentUserId: ctx.agentUserId,
+      });
+      if (!allowed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: reviewRefusalMessage(reason, "revert"),
+        });
+      }
+      const { revertCleanupPackItem } =
+        await import("../services/pod-hygiene/revert-item.js");
+      return revertCleanupPackItem({
+        proposal: {
+          id: proposal.id,
+          status: proposal.status,
+          targetType: proposal.targetType,
+          proposalType: proposal.proposalType,
+          subjectUserId: proposal.subjectUserId ?? null,
+          data: proposal.data,
+        },
+        ref: input.ref,
+        userId,
+      });
     }),
 
   /**
