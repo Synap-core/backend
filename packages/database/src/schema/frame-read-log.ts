@@ -4,8 +4,10 @@
  * refused. Migration 0456; its project lens and spaces read, 0473.
  *
  * What it records: which surface asked (`surface_kind` cell | document |
- * draft, and its key: the cell's type key, the document's id, or the host's
- * draft id; `draft` marks a PREVIEW, a person's own unsaved draft), the op,
+ * draft | board | proposal, and its key: the cell's type key, the document's
+ * id, the host's draft id, the board's document id, or the proposal's id;
+ * `draft` marks a PREVIEW, a person's own unsaved draft; `board` a pod app's
+ * board; `proposal` a proposed cell run in review), the op,
  * a sha256 of the params the door forwarded (never the values: a param can be an id the
  * viewer may not want kept in clear), whether the surface DECLARES its reads
  * (`declared`) and whether the read was ALLOWED. A refused read is logged
@@ -46,11 +48,14 @@ export const frameReadLog = pgTable(
      * across a project), null for a read in one space. Migration 0473.
      */
     spacesRead: integer("spaces_read"),
-    /** `cell` | `document` | `draft` (a preview of a person's own draft). */
+    /**
+     * `cell` | `document` | `draft` (a preview of a person's own draft) |
+     * `board` (a pod app's board) | `proposal` (a proposed cell in review).
+     */
     surfaceKind: text("surface_kind")
       .notNull()
-      .$type<"cell" | "document" | "draft">(),
-    /** The cell type key, the document id, or the draft id. */
+      .$type<"cell" | "document" | "draft" | "board" | "proposal">(),
+    /** The cell type key, the document id, the draft id, the board's document id, or the proposal id. */
     surfaceKey: text("surface_key").notNull(),
     op: text("op").notNull(),
     /** sha256 (hex) of the forwarded params, canonical JSON (sorted keys). */

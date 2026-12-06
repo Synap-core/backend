@@ -106,6 +106,7 @@ export {
   surfacesOfAnswer,
   connectionsListAnswer,
   capabilitiesListAnswer,
+  spaceHealthAnswer,
   type AutomationFrameRow,
   type CapabilitiesListAnswer,
   type CellBridgeBatchAnswer,
@@ -115,6 +116,11 @@ export {
   type ConnectionsListAnswer,
   type ConnectionsListParts,
   type ConnectionsListUnavailable,
+  type SpaceHealthAnswer,
+  type SpaceHealthCheck,
+  type SpaceHealthEvidence,
+  type SpaceHealthFinding,
+  type SpaceHealthTier,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "./read-ops.js";
@@ -134,6 +140,7 @@ export {
   type CellBridgeDeclaredWrite,
   type CellBridgeDeclaredWrites,
 } from "./declared-reads.js";
+export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   CELL_BRIDGE_WRITE_REFUSED,
   cellBridgeUnknownOp,
@@ -169,6 +176,16 @@ export {
   type FrameOpenKind,
   type FrameOpenMessage,
 } from "./frame-links.js";
+export {
+  FRAME_MODULE_GET_TYPE,
+  FRAME_MODULE_MESSAGE_TYPES,
+  FRAME_MODULE_TIMEOUT_MS,
+  FRAME_MODULE_TYPE,
+  parseFrameModuleAnswer,
+  parseFrameModuleRequest,
+  type FrameModuleAnswer,
+  type FrameModuleRequest,
+} from "./frame-modules.js";
 export { frameExternalOrigins } from "./external-origins.js";
 export {
   frameEsmShAt,
@@ -264,12 +281,17 @@ export {
 export {
   CELL_FRAME_INPUTS,
   CELL_FRAME_INPUTS_CONFIG_KEY,
+  CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_FRAME_PROPOSED_WRITE_REFUSED,
   cellDeclaresInput,
   parseCellFrameInputs,
+  proposedDocumentCreate,
+  readCellFrameProposed,
   type CellFrameInput,
   type CellFrameProposed,
+  type CellFrameProposedContent,
+  type CellFrameProposedContentFormat,
   type CellFrameProposedField,
   type CellFrameProposedOp,
 } from "./proposed-input.js";
@@ -311,6 +333,13 @@ export {
   type CellFrameStatus,
   type CellFrameWriteRequest,
 } from "./frame-host.js";
+export {
+  CELL_FRAME_REVIEW_SANDBOX,
+  CELL_FRAME_REVIEW_WRITE_REFUSED,
+  cellFrameReviewRead,
+  type CellFrameReview,
+  type CellFrameSampleRead,
+} from "./review-mode.js";
 export {
   CELL_BRIDGE_LIVE_OPS,
   CELL_BRIDGE_LIVE_OP_NAMES,

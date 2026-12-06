@@ -180,6 +180,13 @@ export interface PatchWriter {
   isMachine: boolean;
   /** Stamped as `author` on a section this patch writes. */
   author: string;
+  /**
+   * The author's name as people read it ("Claude Code"), stamped as
+   * `authorName` beside `author` (an id), so a section's time mark says who
+   * wrote it in any host, the frame and the phone included, with no lookup.
+   * Absent when the author has no name (the pod's own writers).
+   */
+  authorName?: string;
   /** Stamped as `sessionState` on a section written into a session document. */
   sessionState?: string;
   /**
@@ -190,6 +197,13 @@ export interface PatchWriter {
    * agent's. Any other writer's upsert rewrites the attributes without it.
    */
   refresher?: string;
+  /**
+   * The request that wrote it (an approved proposal, or the receipt of one
+   * applied at once). Stamped as `proposal` on every section the patch
+   * writes, so a section's time mark ("Claude Code · 5 min ago") opens the
+   * event that wrote it (time-dimension plan 3c716c27 P1c).
+   */
+  proposal?: string;
 }
 
 /**
@@ -385,6 +399,10 @@ function applyOp(
               ? { [REFRESHER_SECTION_ATTRIBUTE]: writer.refresher }
               : {}),
             ...(op.status ? { status: op.status } : {}),
+            // Who and which event, for the section's time mark (P1c): read
+            // by every host from the text itself, with no lookup.
+            ...(writer.authorName ? { authorName: writer.authorName } : {}),
+            ...(writer.proposal ? { proposal: writer.proposal } : {}),
           },
         });
         if (written.replaced) replacedSections.push(op.id);

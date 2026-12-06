@@ -2,7 +2,9 @@
  * Hub Protocol REST — THE frame read door.
  *
  * POST /frame/read  { surface: {kind:"cell", typeKey} | {kind:"document", id}
- *                              | {kind:"draft", draftId},
+ *                              | {kind:"draft", draftId}
+ *                              | {kind:"board", documentId}
+ *                              | {kind:"proposal", proposalId},
  *                     op, params?, workspaceId? }
  *
  * A host that reads the pod over Hub REST (the desktop, relay, a generated
@@ -13,11 +15,13 @@
  *   200 the read's answer, exactly what the op's procedure returns
  *   400 an op outside `CELL_BRIDGE_READ_OPS` (`FRAME_READ_UNKNOWN_OP`), a
  *       malformed body, or a refusal of the read itself (a missing param)
- *   403 the surface does not declare this read (`FRAME_READ_UNDECLARED`),
+ *   403 the surface does not declare this read (`FRAME_READ_UNDECLARED`;
+ *       a proposed cell that declares no reads reads nothing),
  *       the draft is another person's (`FRAME_DRAFT_NOT_YOURS`), the caller
  *       cannot read the space it names, or the page is in another space than
  *       the one the caller's key is bound to (`FRAME_SPACE_FORBIDDEN`)
- *   404 the cell type or html page is not found for this caller
+ *   404 the cell type, html page, board or pending cell proposal is not
+ *       found for this caller
  *   5xx a failed read, never an empty answer
  *
  * A POST that READS (`GRANT_REST_POST_READS`, `access/grant-door-fence.ts`):
@@ -49,6 +53,12 @@ const FrameReadBodySchema = z.object({
     z.object({ kind: z.literal("document"), id: z.string().uuid() }),
     // A person's own unsaved draft (a preview): reads with their access.
     z.object({ kind: z.literal("draft"), draftId: z.string().uuid() }),
+    // A pod app's board (`<SynapBoard>`): the whiteboard view on this
+    // document, read as the caller, answering only the board's read set.
+    z.object({ kind: z.literal("board"), documentId: z.string().uuid() }),
+    // A cell someone proposed, run in review: only the reads its pending
+    // `cell/define` proposal declares, as the caller, who may see it.
+    z.object({ kind: z.literal("proposal"), proposalId: z.string().uuid() }),
   ]),
   op: z.string().min(1).max(64),
   params: z.record(z.string(), z.unknown()).optional(),
@@ -69,8 +79,8 @@ export function registerFrameReadRoutes(app: HubHono): void {
     tags: ["Surfaces"],
     summary: "A framed surface's read, checked against what it declares",
     description:
-      'The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:"cell", typeKey}`, `{kind:"document", id}` for an html page, or `{kind:"draft", draftId}` for the caller\'s own unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). ' +
-      "A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). " +
+      'The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:"cell", typeKey}`, `{kind:"document", id}` for an html page, or `{kind:"draft", draftId}` for the caller\'s own unsaved draft, or `{kind:"board", documentId}` for a pod app\'s board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board\'s read set `BOARD_FRAME_READS`, or `{kind:"proposal", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal\'s own space) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). ' +
+      "A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). " +
       "The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). " +
       `Surface kinds: ${FRAME_SURFACE_KINDS.join(", ")}.`,
     request: { body: FrameReadBodySchema },

@@ -16,12 +16,13 @@ vi.mock("next/navigation", () => ({
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { BesidePanel } from "./beside-panel-view";
 import { BesideObject } from "./beside-frame";
+import { BESIDE_KINDS, type BesideKind } from "./beside-model";
 import { en } from "./copy";
 
 const ID = "44444444-4444-4444-8444-444444444444";
 const noop = () => {};
 
-function panel(kind: "session" | "entity" | "track" | "playbook") {
+function panel(kind: BesideKind) {
   return renderToStaticMarkup(
     <BesidePanel
       target={{ kind, id: ID }}
@@ -55,7 +56,7 @@ describe("the beside panel's head", () => {
   });
 
   it("its Open as a page is a door to the object's page", () => {
-    for (const kind of ["session", "entity", "track", "playbook"] as const) {
+    for (const kind of BESIDE_KINDS) {
       const html = panel(kind);
       const door = html.match(
         new RegExp(`<a[^>]*href="(/open/${kind}/${ID})"[^>]*>`)

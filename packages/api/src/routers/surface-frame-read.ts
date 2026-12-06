@@ -6,8 +6,9 @@
  *
  * A host forwards each `window.synap.query(op, params)` of a frame here with
  * the surface the frame draws (`{kind:"cell", typeKey}`,
- * `{kind:"document", id}`, or `{kind:"draft", draftId}` for the caller's own
- * unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a
+ * `{kind:"document", id}`, `{kind:"draft", draftId}` for the caller's own
+ * unsaved draft, `{kind:"board", documentId}`, or `{kind:"proposal",
+ * proposalId}` for a pending cell proposal run in review) and its lens (`workspaceId`, used for a cell or a draft; a
  * page reads in its own space). The pod refuses a read the surface does not
  * declare (FORBIDDEN, `cause.reasonCode: "FRAME_READ_UNDECLARED"`), runs the
  * rest as the viewer, and logs every call. A query: it changes no pod data
@@ -26,6 +27,12 @@ export const frameReadInput = z.object({
     z.object({ kind: z.literal("document"), id: z.string().uuid() }),
     // A person's own unsaved draft (a preview): reads with their access.
     z.object({ kind: z.literal("draft"), draftId: z.string().uuid() }),
+    // A pod app's board (`<SynapBoard>`): the whiteboard view on this
+    // document, read as the caller, answering only the board's read set.
+    z.object({ kind: z.literal("board"), documentId: z.string().uuid() }),
+    // A cell someone proposed, run in review: only the reads its pending
+    // `cell/define` proposal declares, as the caller, who may see it.
+    z.object({ kind: z.literal("proposal"), proposalId: z.string().uuid() }),
   ]),
   op: z.string().min(1).max(64),
   params: z.record(z.string(), z.unknown()).optional(),

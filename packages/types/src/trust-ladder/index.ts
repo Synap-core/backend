@@ -226,6 +226,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // Rung 2.1 (the confused-deputy guard): a person's automation set off by an
   // AI's change always asks, above the rules (finding 1ea9774b).
   AGENT_SET_OFF_AUTOMATION: "floor",
+  // Rung 2.1: an agent withdrawing a step that waits on the person always
+  // asks, above the rules.
+  WITHDRAWS_PERSONS_ASK: "floor",
 } as const satisfies Record<string, "floor" | "rule" | "below" | "ambiguous">;
 
 export type GovernanceReasonRuleReach =

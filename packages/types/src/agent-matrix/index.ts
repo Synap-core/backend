@@ -101,6 +101,7 @@ export const GOVERNANCE_RUNGS = [
   "force-propose",
   "project-filing",
   "agent-set-off-automation",
+  "withdraws-persons-ask",
   "criteria-change",
   "possible-duplicate",
   "pod-admin-schema-change",

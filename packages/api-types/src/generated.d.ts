@@ -7618,6 +7618,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"kind",
 		"limit"
 	];
+	readonly "space.health": readonly [
+	];
 	readonly "surfaces.of": readonly [
 		"kind",
 		"id"
@@ -46601,6 +46603,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lens?: "all" | "default" | "triage" | undefined;
 				playbookId?: string | undefined;
 				projectId?: string | string[] | null | undefined;
+				query?: string | undefined;
 				rootSessionId?: string | undefined;
 				subjectEntityId?: string | undefined;
 				trackId?: string | undefined;
@@ -60349,6 +60352,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				rejected: number;
 				rejectedIds: string[];
+				results: {
+					error?: string;
+					errorCode?: import("@trpc/server").TRPCError["code"];
+					outcome: "failed" | "rejected" | "skipped";
+					proposalId: string;
+					success: boolean;
+				}[];
 				success: boolean;
 			};
 		}>;
@@ -64338,6 +64348,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					draftId: string;
 					kind: "draft";
+				} | {
+					documentId: string;
+					kind: "board";
+				} | {
+					kind: "proposal";
+					proposalId: string;
 				};
 				workspaceId?: string | null | undefined;
 			};
@@ -67416,7 +67432,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rendererType: WidgetRendererType;
 				role: WidgetRole;
 				source: string | null;
-				status: "active" | "draft" | "proposed" | "retired";
+				status: "active" | "retired";
 				trustLevel: WidgetTrustLevel;
 				typeKey: string;
 				updatedAt: Date;
@@ -67460,7 +67476,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rendererType: WidgetRendererType;
 				role: WidgetRole;
 				source: string | null;
-				status: "active" | "draft" | "proposed" | "retired";
+				status: "active" | "retired";
 				trustLevel: WidgetTrustLevel;
 				typeKey: string;
 				updatedAt: Date;
@@ -67504,7 +67520,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rendererType: WidgetRendererType;
 				role: WidgetRole;
 				source: string | null;
-				status: "active" | "draft" | "proposed" | "retired";
+				status: "active" | "retired";
 				trustLevel: WidgetTrustLevel;
 				typeKey: string;
 				updatedAt: Date;
@@ -67569,7 +67585,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rendererType: WidgetRendererType;
 				role: WidgetRole;
 				source: string | null;
-				status: "active" | "draft" | "proposed" | "retired";
+				status: "active" | "retired";
 				trustLevel: WidgetTrustLevel;
 				typeKey: string;
 				updatedAt: Date;

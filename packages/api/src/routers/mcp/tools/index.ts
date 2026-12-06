@@ -19,6 +19,7 @@ import { toSafeToolError, validateUuidArgs } from "../tool-errors.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { USER_OBSERVATION_CATEGORIES } from "../../../services/knowledge/remember-fact.js";
 import { ASK_INPUT } from "./ask-wire-schema.js";
+import { DOCUMENT_RULES } from "./document-rules.js";
 import { CAPTURE_TABLE_MAX_ROWS } from "../../../services/capture-agent/capture-table.js";
 import { SKILL_SCOPES } from "../../../services/capture-agent/capture-plan.js";
 import { ASK_DETAILS } from "../../../services/knowledge/synthesize.js";
@@ -27,6 +28,7 @@ import {
   WORK_GRAPH_DEFAULT_WINDOW_HOURS,
   WORK_GRAPH_MAX_WINDOW_HOURS,
 } from "../../../services/focus-sessions/work-graph-window.js";
+import { SESSION_QUERY_MAX_CHARS } from "../../../services/focus-sessions/session-topics.js";
 import {
   CLOSE_QUESTION_DISPOSITIONS,
   ROOM_POST_KINDS,
@@ -1815,7 +1817,8 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Needs the person's decision? Embed a `:::synap-ask` block, not a prose question (synap_load_skill(\"system/synap/document-embeds\")).",
+        "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. " +
+        DOCUMENT_RULES,
       input: z.object({
         attachTo: z
           .looseObject({
@@ -1922,7 +1925,8 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. Usually returns 'proposed' (the person reviews a per-section before/after); a governance rule may apply it directly. The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. Needs the person's decision? Embed a `:::synap-ask` block, not a prose question (synap_load_skill(\"system/synap/document-embeds\")).",
+        "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. Usually returns 'proposed' (the person reviews a per-section before/after); a governance rule may apply it directly. The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. " +
+        DOCUMENT_RULES,
       input: z.object({
         documentId: z.string().describe("Document UUID"),
         baseRevision: z
@@ -3126,7 +3130,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "WITHDRAW the deliverable with this key (or exact label): it stops being owed by anyone and is kept as 'Withdrawn', never deleted. The only way to remove a deliverable you declared. Not for a delivered (done) one. Withdrawing one handed to the person (owner='human') is always a proposal: they decide. The reply carries `retireOutput.result`: 'retired', 'refused' (already done; nothing changed) or 'no_match' (nothing changed)."
+            "WITHDRAW the deliverable with this key (or exact label): it stops being owed by anyone and is kept as 'Withdrawn', never deleted. The only way to remove a deliverable you declared. Not for a delivered (done) one. Withdrawing one handed to the person (owner='human') is a proposal they decide, unless it is your own routine question (you asked it; not a grade or a commitment): that applies at once. The reply carries `retireOutput.result`: 'retired', 'refused' (already done; nothing changed) or 'no_match' (nothing changed)."
           ),
         completeOutput: z
           .string()
@@ -4035,15 +4039,24 @@ export function toolDefinitions() {
       name: "synap_get_work_graph",
       group: "sessions",
       // The subjects of `GET /focus-sessions/graph`, read whole: the MCP door
-      // does not narrow (no pod app reads over MCP), the REST door does.
-      access: fence.READS(...fence.WORK_GRAPH_SUBJECTS),
+      // does not narrow (no pod app reads over MCP), the REST door does. Plus
+      // what `detail: 'resume'` reads of each node's outputs to name its
+      // designs (`session-designs.ts`: the session outputs' ledgers).
+      access: fence.READS(
+        ...fence.WORK_GRAPH_SUBJECTS,
+        "artifact",
+        "document",
+        "view",
+        "playbook",
+        "project"
+      ),
       annotations: {
         title: "Get the work graph",
         readOnlyHint: true,
         openWorldHint: false,
       },
       description:
-        "The map of YOUR work in one read, read-only: every OPEN session, every session settled in the last `windowHours` (any age for a goal or wave), and the far end of every edge. `nodes`, flat `edges` (`blocked_by` waiter→blocker, `serves` →goal, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`; `fromKind`/`toKind` when an end is not a session), `pullRequests`, `holds`, `goals` (with method), `decisions` (options, answer), `entities` (subjects), `sections` (a FAILED read is `unavailable`, never empty), `window` (`truncated` past 500). Use it, not one `synap_get_session` per session. Pod-wide unless narrowed by workspace, project, goal, wave, playbook or thing.",
+        "The map of YOUR work in one read, read-only: every OPEN session, every session settled in the last `windowHours` (any age for a goal or wave), and the far end of every edge. `nodes`, flat `edges` (`blocked_by` waiter→blocker, `serves` →goal, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`; `fromKind`/`toKind` when an end is not a session), `pullRequests`, `holds`, `goals` (with method), `decisions` (options, answer), `entities` (subjects), `sections` (a FAILED read is `unavailable`, never empty), `window` (`truncated` past 500). Use it, not one `synap_get_session` per session. Pod-wide unless narrowed by workspace, project, goal, wave, playbook, thing or `query`. RESUME (where does the work I asked for stand, and what is its design): `query` + `detail:'resume'`.",
       input: z.object({
         windowHours: z
           .number()
@@ -4084,6 +4097,13 @@ export function toolDefinitions() {
           .describe(
             "Optional: only sessions on this thing (subject, or worker target)."
           ),
+        query: z
+          .string()
+          .max(SESSION_QUERY_MAX_CHARS)
+          .optional()
+          .describe(
+            "Optional: only sessions found by these words, any age: topics split by commas, a topic matching when all its words (3+ letters) are in the title or goal. Words, not meaning. `topics[]` says what each found (matched 0 = none by these words, not 'not started')."
+          ),
         kind: z
           .enum([...SESSION_KINDS, "all"])
           .optional()
@@ -4097,11 +4117,11 @@ export function toolDefinitions() {
             "'all' (default). 'default' hides agent drafts no person accepted; 'triage' = only those."
           ),
         detail: z
-          .enum(["lean", "full"])
+          .enum(["lean", "resume", "full"])
           .meta({ default: "lean" })
           .optional()
           .describe(
-            "'lean' (default) = per node id, title, status, kind, parentSessionId, trackId, trackStage, playbookId, currentStage(Name), playbookMatch, projectId, workspaceId, updatedAt, inWindow, next move. 'full' = the whole row: large."
+            "'lean' (default) = per node id, title, status, kind, parentSessionId, trackId, trackStage, playbookId, currentStage(Name), playbookMatch, projectId, workspaceId, updatedAt, inWindow, next move. 'resume' = lean + goal (the ask), live (working|idle), owedToYou, units (PRs, branches; their merge and check state is in the top-level list, by url), designs (ui-design, html). 'full' = the whole row: large."
           ),
       }),
     }),

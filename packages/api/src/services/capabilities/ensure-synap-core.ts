@@ -1449,6 +1449,24 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "document.generate",
+      kind: "builtin",
+      scope: "pod",
+      description:
+        "Generate a record's document from the template it pins: the record holds the template's id in one of its properties; the template is a record whose body is the Markdown template and whose `template-config` property is the schema plus `bindings`, one per declared field: { from: 'title' } (the record's title), { from: 'property', property } (one of its properties) or { from: 'reference', property, kind? } (the title of the record that property names, of that kind when given). The result replaces the record's body. Only while the record's status is in the open lifecycle category: any other status is refused, as are no template or several, an unreadable template or reference, a reference of another kind, an empty template, a broken config, a body-less record, and a bound `currency` the template is not written for. When the template refuses the data, nothing is written and you get { status: 'not_rendered', missing, invalid, problems }. Otherwise { status: 'rendered', documentId, misses, write }: the body is replaced through the document patch door, so an agent's write is a proposal (write.status 'proposed' is success).",
+      parameters: {
+        type: "object",
+        properties: {
+          entityId: {
+            type: "string",
+            format: "uuid",
+            description: "The record whose body is generated.",
+          },
+        },
+        required: ["entityId"],
+      },
+    },
+    {
       name: "governance.recommend_tighten",
       kind: "builtin",
       scope: "pod",

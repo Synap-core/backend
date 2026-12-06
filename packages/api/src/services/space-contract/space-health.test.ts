@@ -269,6 +269,75 @@ describe("2 playbook budget", () => {
     expect(f[0]!.what).toContain("20 playbooks belong to this space");
     expect(f[0]!.evidenceTotal).toBe(20);
   });
+  describe("the budget scales with what the space handles (founder, 5 Dec: 8, or 12 with 3+ kinds)", () => {
+    const handling = (kinds: number, playbooks: ReturnType<typeof many>) => {
+      const c = contract();
+      c.totals = { ...c.totals, kinds: { total: kinds, shown: kinds } };
+      return run({ c, playbooks });
+    };
+    it("2 kinds: 8 is quiet, 9 warns and says up to 8", () => {
+      expect(check(handling(2, many(8)), "playbook-budget").status).toBe("ok");
+      const f = check(handling(2, many(9)), "playbook-budget").findings[0]!;
+      expect(f.what).toContain("this space handles 2 kinds");
+      expect(f.what).toContain("up to 8");
+    });
+    it("3 kinds: 12 is quiet, 13 warns and says up to 12", () => {
+      expect(check(handling(3, many(12)), "playbook-budget").status).toBe("ok");
+      const f = check(handling(3, many(13)), "playbook-budget").findings[0]!;
+      expect(f.what).toContain("this space handles 3 kinds");
+      expect(f.what).toContain("up to 12");
+      expect(f.what).not.toContain("up to 8");
+    });
+    it("0 kinds (a library) keeps 8 and says it declares no kind", () => {
+      expect(check(handling(0, many(8)), "playbook-budget").status).toBe("ok");
+      const f = check(handling(0, many(9)), "playbook-budget").findings[0]!;
+      expect(f.what).toContain("declares no kind");
+      expect(f.what).toContain("up to 8");
+    });
+    it("12 own playbooks beside pod-wide ones with 3 kinds is still ok (pod-wide are not counted)", () => {
+      expect(check(handling(3, many(17, 5)), "playbook-budget").status).toBe(
+        "ok"
+      );
+    });
+    it("a space the contract could not read says nothing about its kinds: never tighter than 12, cannot_tell between 9 and 12, a finding above", () => {
+      const unread = (n: number) => {
+        const c = contract({
+          objects: {
+            status: "unavailable",
+            from: [],
+            error: "space read failed",
+          },
+        });
+        c.totals = { ...c.totals, kinds: { total: 0, shown: 0 } };
+        return run({ c, playbooks: many(n) });
+      };
+      expect(check(unread(8), "playbook-budget").status).toBe("ok");
+      const mid = check(unread(10), "playbook-budget");
+      expect(mid.status).toBe("cannot_tell");
+      expect(mid.reason).toContain("kinds were not read");
+      const over = check(unread(13), "playbook-budget").findings[0]!;
+      expect(over.what).toContain("kinds were not read");
+      expect(over.what).not.toContain("declares no kind");
+    });
+    it("a capped read below the larger budget is still cannot_tell, never ok", () => {
+      const capped = run({
+        c: (() => {
+          const c = contract();
+          c.totals = { ...c.totals, kinds: { total: 4, shown: 4 } };
+          return c;
+        })(),
+        playbooks: {
+          ok: true,
+          value: {
+            rows: Array.from({ length: 10 }, (_, i) => pb({ id: `p${i}` })),
+            truncated: true,
+            schedulesUnread: null,
+          },
+        },
+      });
+      expect(check(capped, "playbook-budget").status).toBe("cannot_tell");
+    });
+  });
   it("pod-wide playbooks the owner cannot fix are shown, not counted", () => {
     // 12 usable, 5 pod-wide: 7 are the space's own, within budget.
     expect(

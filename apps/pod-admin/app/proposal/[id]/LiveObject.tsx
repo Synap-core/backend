@@ -12,7 +12,8 @@
  *               content renderer (`DocumentContentSection`): an HTML page
  *               RUNS in its frame with its declared reads answered by the
  *               frame read door as that document; Markdown reads as the
- *               document. An entity read the way `/open/entity` reads it
+ *               document, drawn by the bundle's document cell (live, as
+ *               `/open/document` draws it) when the pod has it. An entity read the way `/open/entity` reads it
  *               (`useEntityRead`) and drawn by the one entity body
  *               (`EntityBody`: its fields or its kind's detail cell, its
  *               status, its work, its content). A viewer who cannot read it
@@ -42,6 +43,8 @@ import { SectionCard } from "../../(admin)/components/section-card";
 import { DocumentContentSection } from "../../_lib/object/content/content-block";
 import { documentContent } from "../../_lib/object/content/document-model";
 import { PreviewNoteContext } from "../../_lib/object/content/html-preview";
+import { RenderedObject } from "../../_lib/object/content/rendered-object";
+import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { TrpcErrorLike } from "../../_lib/object/load-failure";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { EntityBody, useEntityRead } from "../../open/_views/entity-body";
@@ -87,14 +90,36 @@ function LiveDocument({ id }: { id: string }) {
     read?.kind === "page" && !read.documentId
       ? { ...read, documentId: id }
       : read;
+  const section = (
+    <DocumentContentSection
+      title={t("live.title")}
+      content={content}
+      measure="wide"
+      onRetry={() => void query.refetch()}
+    />
+  );
+  // Text the bundle's editor opens (written or still empty): drawn by the
+  // document's own renderer, live, as `/open/document` draws it, so the
+  // document a person just approved is the one they go on using (founder,
+  // 4 Dec 2026). No bundle, or one without the editor: the reader.
+  const doc = query.data?.document;
+  const editable =
+    !!doc &&
+    EDITABLE_DOCUMENT_TYPES.has(doc.type) &&
+    (read?.kind === "content" || read?.kind === "empty");
   return (
     <div data-live-object={read?.kind ?? "loading"} className="min-w-0">
-      <DocumentContentSection
-        title={t("live.title")}
-        content={content}
-        measure="wide"
-        onRetry={() => void query.refetch()}
-      />
+      {editable ? (
+        <RenderedObject
+          subject={{ kind: "document", documentId: id, documentType: doc.type }}
+          workspaceId={doc.workspaceId ?? null}
+          title={doc.title ?? ""}
+          roomDocumentId={id}
+          fallback={section}
+        />
+      ) : (
+        section
+      )}
     </div>
   );
 }

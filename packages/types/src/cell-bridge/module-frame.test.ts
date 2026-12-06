@@ -9,6 +9,7 @@ import {
   CELL_FRAME_MOUNT_TIMEOUT_MS,
   CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
+  CELL_FRAME_REVIEW_SANDBOX,
   CELL_FRAME_CHANNEL_SCRIPT,
   FRAME_BLOB_URLS_SCRIPT,
   FRAME_IMPORT_MAP_SCRIPT,
@@ -65,6 +66,13 @@ describe("the module frame", () => {
     expect(CELL_FRAME_MOUNT_TIMEOUT_MS).toBe(15_000);
   });
 
+  it("in review it runs scripts only: no browser dialog, never same-origin, never popups", () => {
+    expect(CELL_FRAME_REVIEW_SANDBOX).toBe("allow-scripts");
+    expect(CELL_FRAME_REVIEW_SANDBOX).not.toMatch(
+      /modals|same-origin|popups|top/
+    );
+  });
+
   it("writes the policy as the FIRST element of the head", () => {
     const srcdoc = buildCellModuleFrameSrcdoc({
       code: CELL,
@@ -96,6 +104,19 @@ describe("the module frame", () => {
     expect(srcdoc).toContain(
       buildCellModuleFrameCsp(["https://api.example.com"])
     );
+  });
+
+  it("a cell in review reaches no host: its approved hosts are not in the policy", () => {
+    const srcdoc = buildCellModuleFrameSrcdoc({
+      code: CELL,
+      language: "module",
+      theme: "light",
+      externalHosts: ["https://api.example.com"],
+      review: true,
+      hostModules: { tokensCss: "" },
+    });
+    expect(srcdoc).toContain(buildCellModuleFrameCsp([]));
+    expect(srcdoc).not.toContain("api.example.com");
   });
 
   it("runs the classic scripts in order: the reply channel, blob URLs, import map, SDKs, ready + init queue, then the module", () => {

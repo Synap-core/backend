@@ -6,8 +6,9 @@
  * (`/open/cell/<key>`: what it is, where it is placed, what it may read,
  * drawn in its frame when this console can run it); Retire on a custom cell
  * of one space (`_lib/cells-model.ts` says which and why). The list kit's
- * shape: ONE toolbar row (search, the Origin chip, the part and gallery /
- * list switches) and a `ListCard`, drawn as cards or rows. A failed read of
+ * shape: the page's ONE toolbar row (the frame's search, the Origin chip
+ * this page puts in it, the part and gallery / list switches) and a
+ * `ListCard`, drawn as cards or rows. A failed read of
  * the custom cells or of where cells are used is said under the list with
  * Retry; the built-in cells stay listed (one failure never blanks a page).
  */
@@ -20,23 +21,15 @@ import { trpc } from "../../../../../lib/trpc";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { errorDetail } from "../../../../_lib/copy-button";
 import { ConfirmModal } from "../../../components/confirm-modal";
-import {
-  FilterChip,
-  ListCard,
-  ListToolbar,
-} from "../../../components/list-page";
+import { FilterChip, ListCard } from "../../../components/list-page";
 import { filterBySearch } from "../../../components/list-search";
-import {
-  ListSearch,
-  useDebouncedQuery,
-} from "../../../components/list-search-box";
 import { PageSkeleton } from "../../../components/page-header";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import {
   ResourceRow,
   ResourceRowError,
 } from "../../../components/resource-row";
-import { DisplayToolbarEnd } from "../../_lib/display-toolbar";
+import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
 import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./_lib/copy";
 import {
@@ -70,7 +63,7 @@ function CellsInner() {
   const utils = trpc.useUtils();
   const router = useRouter();
   const { layout } = useDisplayLayout();
-  const search = useDebouncedQuery();
+  const query = useDisplaySearch();
   const origin = originOf(useSearchParams().get("origin"));
   const custom = trpc.widgetDefinitions.listMeta.useQuery(undefined, {
     staleTime: 60_000,
@@ -112,10 +105,10 @@ function CellsInner() {
     () =>
       filterBySearch(
         rows.filter((r) => origin === null || r.origin === origin),
-        search.query,
+        query,
         (r) => [r.name, r.key, r.description ?? ""]
       ),
-    [rows, origin, search.query]
+    [rows, origin, query]
   );
   // A filter that shrank the list below this page starts it over.
   const start = offset < shown.length ? offset : 0;
@@ -185,36 +178,23 @@ function CellsInner() {
 
   return (
     <>
-      <ListToolbar
-        search={
-          <ListSearch
-            value={search.input}
-            onChange={(v) => {
-              setOffset(0);
-              search.setInput(v);
-            }}
-            label={t("cells.search")}
-            className=""
-          />
-        }
-        tabs={<DisplayToolbarEnd />}
-        filters={
-          <FilterChip<CellOrigin>
-            label={t("cells.filter.origin")}
-            allLabel={t("cells.filter.anyOrigin")}
-            param="origin"
-            value={origin}
-            options={ORIGINS.map((o) => ({
-              id: o,
-              label: t(`cells.origin.${o}`),
-              icon: o === "custom" ? Blocks : Box,
-              count: rows.filter((r) => r.origin === o).length,
-            }))}
-          />
-        }
-      />
+      <DisplayFilters>
+        <FilterChip<CellOrigin>
+          label={t("cells.filter.origin")}
+          allLabel={t("cells.filter.anyOrigin")}
+          param="origin"
+          value={origin}
+          options={ORIGINS.map((o) => ({
+            id: o,
+            label: t(`cells.origin.${o}`),
+            icon: o === "custom" ? Blocks : Box,
+            count: rows.filter((r) => r.origin === o).length,
+          }))}
+        />
+      </DisplayFilters>
 
       <ListCard
+        variant="flat"
         title={t("cells.title")}
         hint={t("cells.hint")}
         count={shown.length}
