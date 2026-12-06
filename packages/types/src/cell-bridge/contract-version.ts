@@ -60,5 +60,9 @@
  *      `synap:module`), so a heavy engine (the diagram and math engines,
  *      `kit:fences`) is carried by no srcdoc. From 12 the shape also holds
  *      the door's message types.
+ *  13  a bundle may carry five kit layers (`RENDERER_BUNDLE_MAX_KIT_LAYERS`,
+ *      was four): a document's live cells come on demand as `kit:cells`.
+ *      Every pod's install check holds the cap, so from 13 the shape also
+ *      holds it: an older pod HOLDS a five-layer bundle instead of refusing it.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 12;
+export const CELL_BRIDGE_CONTRACT_VERSION = 13;
