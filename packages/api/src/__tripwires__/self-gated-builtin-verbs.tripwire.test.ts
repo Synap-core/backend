@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   connectInputs: [] as Array<Record<string, unknown>>,
   designInputs: [] as Array<Record<string, unknown>>,
   retireInputs: [] as Array<Record<string, unknown>>,
+  packInputs: [] as Array<Record<string, unknown>>,
   retireAnswer: { status: "proposed", proposalId: "inner-proposal" } as Record<
     string,
     unknown
@@ -137,6 +138,23 @@ vi.mock("../routers/profiles.js", () => ({
 vi.mock("../routers/property-defs.js", () => ({
   propertyDefsRouter: retireRouter("property_def"),
 }));
+// pod_hygiene.propose_pack files ONE pending cleanup pack under EVERY verdict
+// and applies nothing (its filing, measuring and refusals run for real on
+// PGlite in `services/pod-hygiene/__tests__/propose-pack.pglite.test.ts`).
+vi.mock("../services/pod-hygiene/propose-pack.js", () => ({
+  proposeCleanupPack: async (input: Record<string, unknown>) => {
+    h.packInputs.push(input);
+    return {
+      status: "proposed",
+      proposalId: "inner-proposal",
+      filed: 1,
+      refused: [],
+      suppressed: [],
+      truncated: {},
+      superseded: [],
+    };
+  },
+}));
 vi.mock("../services/capabilities/market-sources.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   resolveMarketSource: async () => ({ official: true }),
@@ -210,6 +228,19 @@ const PROBES: Record<
     innerGateSaw: () =>
       h.retireInputs.length === 1 && h.retireInputs[0]!.door === "property_def",
   },
+  // Pod health W2: the agent's analysis pack is its own review.
+  "pod_hygiene.propose_pack": {
+    params: {
+      items: [
+        {
+          action: "close_session",
+          subjectId: "77777777-7777-4777-8777-777777777777",
+          analysis: { verdict: "evidence", claim: "Idle since August." },
+        },
+      ],
+    },
+    innerGateSaw: () => h.packInputs.length === 1,
+  },
 };
 
 beforeEach(() => {
@@ -218,6 +249,7 @@ beforeEach(() => {
   h.connectInputs.length = 0;
   h.designInputs.length = 0;
   h.retireInputs.length = 0;
+  h.packInputs.length = 0;
   h.retireAnswer = { status: "proposed", proposalId: "inner-proposal" };
   h.capabilityProposals.length = 0;
   h.gateDecision = { decision: "propose", reasonCode: "APP_OUTWARD_INTENT" };
@@ -243,6 +275,12 @@ describe("every self-gated builtin verb hands mustPropose to its inner gate", ()
     expect(SELF_GATED_BUILTIN_VERBS.has("property_def.propose_retire")).toBe(
       true
     );
+  });
+
+  it("pod_hygiene.propose_pack is self-gated: an agent's analysis pack is ONE review", () => {
+    // Pod health W2: a capability.run in front of the filing door would be a
+    // second approval in front of the pack the person reviews item by item.
+    expect(SELF_GATED_BUILTIN_VERBS.has("pod_hygiene.propose_pack")).toBe(true);
   });
 
   it("design.apply is self-gated: one entity proposal carries the design's diff", () => {

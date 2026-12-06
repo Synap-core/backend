@@ -132,6 +132,8 @@ const KNOWN_SAFE_ELSEWHERE = new Set<string>([
   "POST /proposals/:id/revert [id]",
   "POST /proposals/:id/approve [id]",
   "POST /proposals/:id/reject [id]",
+  // Cleanup pack v3: the per-item undo resolves `:id` the same way first.
+  "POST /proposals/:id/items/:itemRef/revert [id]",
 ]);
 
 /**

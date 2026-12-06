@@ -571,14 +571,20 @@ describe("cleanup pack v2 (filer + executor)", () => {
     ]);
   }
 
-  it("files a schema-2 pack: id-keyed refs, evidence, no expire/pause items, no changeType/properties — and applies NOTHING", async () => {
+  it("files a schema-3 scan pack: id-keyed refs, evidence, no expire/pause items, no changeType/properties — and applies NOTHING", async () => {
     const s = await seedPod();
 
     const result = await fileCleanupPacks(NOW);
 
     expect(result.filed).toBe(2);
     const packA = await latest(A);
-    expect(packA.data.schema).toBe(2);
+    expect(packA.data.schema).toBe(3);
+    expect(packA.data.origin).toBe("scan");
+    expect(
+      (packA.data.items as Array<{ origin: string }>).every(
+        (i) => i.origin === "scan"
+      )
+    ).toBe(true);
     // The never-run automation is an ARCHIVE item now (W-B4, the warden
     // folded in) — never a pause, and the old proposal is still not packed.
     expect(refsOf(packA)).toEqual(
