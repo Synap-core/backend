@@ -30,8 +30,10 @@ import {
   useProposedChanges,
 } from "../../_lib/object/proposed/proposed-changes";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
+import { ExportMenu } from "../../_lib/object/export/export-menu";
 import {
   EntityBody,
+  entityBodyDocumentId,
   entityDetailSubject,
   entityPageOf,
   useEntityRead,
@@ -73,6 +75,7 @@ export function EntityView({
     entityPageOf(entity, data);
   const noun = data.profile?.displayName?.trim() || undefined;
   const properties = entity.properties ?? {};
+  const bodyDocumentId = entityBodyDocumentId(id, entity, data);
 
   return frame.object({
     header: {
@@ -86,11 +89,15 @@ export function EntityView({
       primaryAction: <OpenInAppLink type="entity" id={id} />,
       // The renderer drawing its page, and the door to pick another or
       // its fields (absent when no renderer can draw it here).
+      // Then Export, when it has a text body to export (its "Content").
       secondaryActions: (
-        <RendererSwitch
-          subject={entityDetailSubject(id, profileSlug, entity)}
-          workspaceId={entity.workspaceId ?? null}
-        />
+        <>
+          <RendererSwitch
+            subject={entityDetailSubject(id, profileSlug, entity)}
+            workspaceId={entity.workspaceId ?? null}
+          />
+          {bodyDocumentId && <ExportMenu documentId={bodyDocumentId} />}
+        </>
       ),
       // Its history, on the header's provenance line (it says "Updated …
       // by …", so the Updated fact it replaces is not drawn twice).

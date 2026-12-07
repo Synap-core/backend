@@ -19,6 +19,7 @@
  * `?flowType=` addresses a run (`{flowType, id}`); the public route forwards
  * it and the run page falls back to the resolver without it. `?surface=`
  * opens an object's page on one surface attached to it (Surfaces P3).
+ * `?print=1` opens a document's print view (its Export menu).
  */
 
 import type { Metadata } from "next";
@@ -31,6 +32,7 @@ import {
   openDocumentTitle,
   openRedirect,
   parseOpenParams,
+  parseOpenPrintParam,
   parseOpenSurfaceParam,
 } from "../../open-params";
 import { packageUpdateOpenPath } from "../../open-model";
@@ -70,7 +72,7 @@ export default async function OpenPage({
   searchParams,
 }: OpenPageProps) {
   const { type, id } = await params;
-  const { flowType, surface, layer } = await searchParams;
+  const { flowType, surface, layer, print } = await searchParams;
   // `/open/update/<slug>`: one template update's Review page.
   const update = packageUpdateOpenPath([type, id]);
   if (update) redirect(update);
@@ -100,6 +102,7 @@ export default async function OpenPage({
       parsed={parsed}
       flowType={typeof flowType === "string" ? flowType : undefined}
       surface={parseOpenSurfaceParam(surface)}
+      print={parseOpenPrintParam(print)}
       viewerIsPodAdmin={viewerIsPodAdmin}
       layer={focus}
       podHost={h.get("host") ?? undefined}
