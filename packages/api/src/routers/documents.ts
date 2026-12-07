@@ -64,6 +64,8 @@ import {
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
 import { rosterReadFor } from "../access/session-visibility.js";
+import { readDocumentOwner } from "../services/document-owner/document-owner.js";
+import { canShareDocument } from "../services/sharing/can-share-document.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
@@ -519,10 +521,19 @@ export const documentsRouter = router({
       // Only FORBIDDEN reads as false; a failed membership read fails the get.
       // `editReason` is the gate's own machine code (null iff `canEdit`), so
       // the surface can say WHY the document is read-only.
-      const { allowed: canEdit, reason: editReason } = await canEditDocument(
-        userId,
-        document
-      );
+      // `owner`: the entity this document is the body of, by the one owner
+      // rule, only when the reader may read that entity (else null, as for no
+      // owner). `canShare`: the share doors' own gates, false for a viewer.
+      // Both run beside the edit check; a failed read fails the get, never
+      // reads as null or false.
+      const [{ allowed: canEdit, reason: editReason }, ownership] =
+        await Promise.all([
+          canEditDocument(userId, document),
+          readDocumentOwner(userId, document.id).then(async (owner) => ({
+            owner,
+            canShare: await canShareDocument(userId, document.id, owner),
+          })),
+        ]);
 
       if (input.format === "readable") {
         // One rule with the agent read (`readsAsMarkdown`): a stored file or
@@ -547,6 +558,8 @@ export const documentsRouter = router({
         content,
         canEdit,
         editReason,
+        owner: ownership.owner,
+        canShare: ownership.canShare,
         format: input.format,
         ...(omitted
           ? {
