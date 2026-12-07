@@ -7626,6 +7626,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"cursor"
 	];
+	readonly "pod.forecasts": readonly [
+	];
 	readonly "profiles.get": readonly [
 		"identifier",
 		"fill"
@@ -7671,6 +7673,56 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 };
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
+/** Where a forecast stands, as the pod-health tick marks it. */
+export type PodForecastLevel = "critical" | "ok" | "unavailable" | "warning";
+/**
+ * Why a forecast has no days-left figure: too little history to fit a trend
+ * (`history`), a trend that is flat or shrinking (`not-growing`), or a value
+ * the host did not send this time (`unread`). Null when it has one.
+ */
+export type PodForecastGap = "history" | "not-growing" | "unread";
+/** One point of the history the trend was fitted to. */
+export interface PodForecastPoint {
+	at: string;
+	value: number;
+}
+/** One measured trend: a value, its limit, its growth and when it reaches the limit. */
+export interface PodForecast {
+	/** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
+	subject: string;
+	/** What is measured: today only `disk`. */
+	kind: "disk";
+	/** The measured thing's own name (`data`, `docker`). */
+	label: string;
+	unit: "bytes";
+	level: PodForecastLevel;
+	/** When its alert began (null when it is not alerting). */
+	since: string | null;
+	value: number | null;
+	limit: number | null;
+	free: number | null;
+	/** The value as a share of the limit (0-100), the threshold's measure. */
+	percent: number | null;
+	/** Growth a day over the history (least squares); negative = shrinking. */
+	growthPerDay: number | null;
+	/** Whole days until the limit at that rate; null with a `gap`. */
+	daysLeft: number | null;
+	/** How many days the history spans. */
+	historyDays: number | null;
+	gap: PodForecastGap | null;
+	/** The history the trend was fitted to, oldest first. */
+	history: PodForecastPoint[];
+}
+/** The `pod.forecasts` answer. */
+export interface PodForecastsAnswer {
+	/** When the host last sent its readings (null: never). */
+	sampledAt: string | null;
+	/** fresh | stale | unreadable | absent: the host's readings, as health reads them. */
+	hostState: "absent" | "fresh" | "stale" | "unreadable";
+	/** The least history (days) a trend is fitted on. */
+	minHistoryDays: number;
+	forecasts: PodForecast[];
+}
 declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly create_entity: {
 		readonly profileSlug: "string!";
@@ -12229,6 +12281,7 @@ export interface WorkspacePlacement {
  * gravity".
  */
 export type ProjectResolutionRung = 1 | 2 | 3 | 3.5 | 4;
+export type BackupHealth = "failed" | "never" | "ok" | "stale" | "suspect";
 /** What a run used: recorded in the run's definition snapshot. */
 export interface GuidanceUsed {
 	ref: string;
@@ -58503,6 +58556,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		forecasts: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PodForecastsAnswer;
+		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -66096,8 +66154,26 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				cadenceMinutes: number | null;
+				health: BackupHealth;
+				lastAttemptAt: Date | null;
+				lastAttemptDetail: string | null;
 				lastBackupAt: Date | null;
+				lastDrill: {
+					at: Date;
+					detail: string | null;
+					status: "failed" | "ok" | "suspect";
+				} | null;
 				location: string | null;
+				offsite: boolean;
+				recent: {
+					at: Date;
+					detail: string | null;
+					kind: "backup" | "drill";
+					offsite: boolean | null;
+					sizeBytes: number | null;
+					status: "failed" | "ok" | "suspect";
+				}[];
 				sizeBytes: number | null;
 				status: "error" | "never" | "ok" | "stale";
 			};

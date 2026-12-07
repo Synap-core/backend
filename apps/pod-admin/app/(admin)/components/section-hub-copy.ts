@@ -36,6 +36,7 @@ export const en = {
   "page.health": "Memory, disks and database connections against their limits.",
   "page.security": "Trusted issuers, secrets and how people sign in.",
   "page.keys": "Every key that opens your pod, for a security sweep.",
+  "page.storage": "Where the disk is heading, and what frees room on it.",
   "page.backups": "Your pod’s backups and how to restore one.",
   "page.updates": "Your pod’s own software and the next version.",
   "page.intelligence": "The AI your pod calls, its models and what it costs.",
@@ -110,6 +111,7 @@ export const fr: Catalog<typeof en> = {
     "Mémoire, disques et connexions à la base face à leurs limites.",
   "page.security": "Émetteurs de confiance, secrets et façons de se connecter.",
   "page.keys": "Chaque clé qui ouvre votre pod, pour un contrôle de sécurité.",
+  "page.storage": "Où va le disque, et ce qui y libère de la place.",
   "page.backups": "Les sauvegardes de votre pod et comment en restaurer une.",
   "page.updates": "Le logiciel de votre pod et sa prochaine version.",
   "page.intelligence":
