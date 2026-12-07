@@ -32,6 +32,7 @@ function stored(tool: unknown): InstallationRow {
     manifest: { verify: { reverifyEvery: "P1D" } },
     digests: {},
     settings: {},
+    locations: {},
     desiredState: "installed",
     desiredVersion: null,
     approvedAt: null,

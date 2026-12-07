@@ -29,6 +29,7 @@ vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 import {
   backupGrid,
   backupOverview,
+  cadenceWords,
   type BackupStatusLike,
 } from "./backup-model";
 import { BackupOverviewView } from "./backup-overview-view";
@@ -199,5 +200,14 @@ describe("backupOverview", () => {
     expect(html).toContain('data-testid="backups-grid"');
     expect(html).toContain("Show by destination");
     expect(html).toContain("No copy");
+  });
+
+  it("says a measured cadence as a person would: exact hours plainly, the rest about", () => {
+    expect(cadenceWords(60)).toBe("every hour");
+    expect(cadenceWords(67)).toBe("about every hour");
+    expect(cadenceWords(125)).toBe("about every 2 hours");
+    expect(cadenceWords(15)).toBe("about every 15 minutes");
+    expect(cadenceWords(1440)).toBe("every day");
+    expect(cadenceWords(null)).toBeNull();
   });
 });

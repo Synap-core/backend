@@ -348,7 +348,9 @@ describe("Pod section", () => {
     expect(navLabel("health")).toBe("Pod health");
     expect(activeNavId("/health")).toBe("health");
     expect(navLabel("storage")).toBe("Storage");
-    expect(activeNavId("/storage")).toBe("storage");
+    expect(activeNavId("/disk")).toBe("storage");
+    // A pod's edge answers /storage itself: no console page may live there.
+    expect(navHref("storage")).toBe("/disk");
   });
 
   it("opens a server error on its own page, the path a 5xx body links to", () => {
