@@ -35,6 +35,7 @@ import {
   playbooksListAnswer,
   projectPillarsAnswer,
   spaceHealthAnswer,
+  podForecastsAnswer,
   surfacesOfAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
@@ -565,6 +566,17 @@ export async function runFrameReadOp(
         throw err;
       });
       return spaceHealthAnswer(health);
+    }
+    // ── What the pod forecasts (frame contract 14): its disks' trends, the
+    // ONE fit the pod-health tick alerts on. Pod-wide: the lens is not read.
+    // A pod admin's read (`podHealth.forecasts` is `podAdminProcedure`): any
+    // other viewer gets its FORBIDDEN, a failed read an error, never an
+    // empty forecast.
+    case "pod.forecasts": {
+      const { podHealthRouter } = await import("../../routers/pod-health.js");
+      return podForecastsAnswer(
+        await podHealthRouter.createCaller(ctx).forecasts()
+      );
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
