@@ -108,7 +108,6 @@ import { SessionFilter } from "./review-session-filter";
 import { ReviewSetPage } from "./review-set";
 import { nextRowKey } from "./ask-detail";
 import { useT } from "../../../../lib/i18n/locale-provider";
-import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
 import { en, fr } from "./copy";
 import {
   batchApproveReceipt,
@@ -170,8 +169,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const scope = sessionId ? { sessionId } : {};
   const signals = trpc.signals.list.useQuery(
     { lens: "needs-you", limit: NEEDS_YOU_PAGE_LIMIT, ...scope },
-    // Live through `useAttentionLive`; the poll is the fallback.
-    { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
+    { staleTime: 15_000, refetchInterval: 60_000 }
   );
   const count = useNeedsYouCount();
   const pending = trpc.proposals.list.useQuery(
