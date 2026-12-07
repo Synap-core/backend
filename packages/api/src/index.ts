@@ -223,7 +223,13 @@ export {
   appSessionMiddleware,
   bearerCredential,
 } from "./middleware/app-session.js";
-export { refuseGuestSession } from "./access/guest-containment.js";
+export {
+  admitPodReadSession,
+  refuseGuestSession,
+} from "./access/guest-containment.js";
+// The renderer bundle's sha-addressed module door (decision a2e3315c):
+// `GET /api/renderers/modules/:sha256` reads one module of the active set.
+export { readRendererHostModuleBySha256 } from "./services/renderers/read-renderer-bundle.js";
 // "Is this person inside this pod at all?" — `/api/session` returns it so a
 // client renders "No access to this pod" instead of collecting 403s.
 export { podAccessOf, type PodAccess } from "./access/pod-access.js";

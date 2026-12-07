@@ -37,7 +37,7 @@ vi.mock("../../../lib/trpc", () => {
         usageHealth: answered(() => reads.usage),
       },
       widgetDefinitions: { get: answered(() => reads.cell) },
-      renderers: { hostModules: answered(() => reads.modules) },
+      renderers: { hostModuleManifest: answered(() => reads.modules) },
     },
   };
 });
@@ -49,28 +49,25 @@ vi.mock("next/navigation", () => ({
 
 import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
 import { CellView, cellTitle } from "./cell-view";
+import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 
 const KEY = "generated:deal-card";
 const VIEW_ID = "5b0c1e9e-2f4a-4c1e-9b7a-2d3c4e5f6a7b";
 const frames = (m: string) => m.match(/<iframe\b[^>]*>/gi) ?? [];
 const draw = () => renderToStaticMarkup(<CellView id={KEY} />);
 
-beforeEach(() => {
+beforeEach(async () => {
   setAmbientCatalogLocale("en");
   reads.usage = { data: { usage: [] } };
+  // The bundle's manifest, each module downloaded (decision a2e3315c).
   reads.modules = {
-    data: {
-      notModified: false,
-      setSha256: "s1",
-      modules: {
-        react: "r",
-        reactDom: "rd",
-        reactDomClient: "rdc",
-        jsxRuntime: "jsx",
-        tokensCss: ":root{}",
-      },
-      kitExports: [],
-    },
+    data: await installHostModulesForTest({
+      react: "r",
+      reactDom: "rd",
+      reactDomClient: "rdc",
+      jsxRuntime: "jsx",
+      tokensCss: ":root{}",
+    }),
   };
 });
 

@@ -80,7 +80,7 @@ vi.mock("../../../../lib/trpc", () => ({
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: query(() => reads.status),
-      hostModules: query(() => ({ isLoading: true })),
+      hostModuleManifest: query(() => ({ isLoading: true })),
     },
     profiles: { getEffectiveRenderers: query(() => reads.effective) },
     widgetDefinitions: {

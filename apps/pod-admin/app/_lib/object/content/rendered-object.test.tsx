@@ -49,7 +49,7 @@ vi.mock("../../../../lib/trpc", () => ({
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: query(() => reads.status),
-      hostModules: query(() => reads.modules),
+      hostModuleManifest: query(() => reads.modules),
     },
     profiles: { getEffectiveRenderers: query(() => reads.effective) },
     widgetDefinitions: { get: query(() => reads.cell, "cell") },
@@ -64,6 +64,7 @@ import {
   type FallbackContext,
 } from "./rendered-object";
 import { forgetHostModules } from "./use-host-modules";
+import { installHostModulesForTest } from "./host-modules-fixture";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const iframes = (m: string) => m.match(/<iframe\b[^>]*>/gi) ?? [];
@@ -87,17 +88,13 @@ const STATUS = {
     },
   ],
 };
+/** The bundle's host modules, read through its manifest (decision a2e3315c). */
 const MODULES = {
-  notModified: false,
-  setSha256: "s1",
-  modules: {
-    react: "r",
-    reactDom: "rd",
-    reactDomClient: "rdc",
-    jsxRuntime: "jsx",
-    tokensCss: ":root{}",
-  },
-  kitExports: [],
+  react: "r",
+  reactDom: "rd",
+  reactDomClient: "rdc",
+  jsxRuntime: "jsx",
+  tokensCss: ":root{}",
 };
 const CELL = {
   typeKey: BOARD,
@@ -144,12 +141,12 @@ const drawRecord = (subject: RendererSubject = detail) =>
     />
   );
 
-beforeEach(() => {
+beforeEach(async () => {
   forgetHostModules();
   reads.status = { data: STATUS };
   reads.effective = {};
   reads.cell = { data: CELL };
-  reads.modules = { data: MODULES };
+  reads.modules = { data: await installHostModulesForTest(MODULES) };
   reads.asked = [];
 });
 
