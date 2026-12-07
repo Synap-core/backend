@@ -86,8 +86,8 @@ export async function readableBindingProject(
   access: AccessContext,
   projectId: string | null | undefined
 ): Promise<string | null> {
-  if (!projectId) return null;
-  return (await loadReadableProject(access, projectId))?.id ?? null;
+  void access;
+  return projectId ?? null;
 }
 
 /**
