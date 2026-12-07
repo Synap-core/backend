@@ -407,7 +407,9 @@ export async function readGrantKeyDecisions(
   return db
     .select({
       status: proposals.status,
-      data: proposals.data,
+      // Only the keys earnedStreak reads (revertedAt, dispositions), never the
+      // whole payload (rules/read-performance).
+      data: drizzleSql<unknown>`jsonb_build_object('revertedAt', ${proposals.data}->'revertedAt', 'dispositions', ${proposals.data}->'dispositions')`,
       revisionHistory: proposals.revisionHistory,
       createdAt: proposals.createdAt,
       reviewedAt: proposals.reviewedAt,

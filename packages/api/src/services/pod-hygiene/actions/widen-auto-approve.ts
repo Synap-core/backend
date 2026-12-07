@@ -273,9 +273,10 @@ registerCleanupAction({
       // Loaded at the call: the proposals router imports this registry.
       const { withdrawOwnProposal } =
         await import("../../../routers/proposals.js");
+      // The person who approved the pack withdraws their own request. No
+      // withdrawReason: that field holds an author's words, never a helper's.
       await withdrawOwnProposal({ userId: ctx.approverUserId }, requestId, {
         reason: "author",
-        withdrawReason: "Undone from the cleanup pack",
       });
       return;
     }
