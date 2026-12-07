@@ -176,6 +176,60 @@ async function profilePropertyProblems(
     );
 }
 
+/** One link of a profile to a def carrying the lifecycle's slug. */
+export interface LifecycleLinkCandidate {
+  propertyDefId: string;
+  isLifecycle: boolean;
+  /** The def's owner profile (`null` = a pod-wide global def). */
+  profileId: string | null;
+  /** The def's workspace (`null` = a base def, every lens sees it). */
+  workspaceId: string | null;
+}
+
+/**
+ * WHICH link of a profile to `slug` is its lifecycle, when it has several.
+ * The lifecycle is profile-wide (`profile_properties` has no workspace), so
+ * the def it names must be one every lens reads. In order:
+ *  1. exactly one link → that one;
+ *  2. several → the one already declared the lifecycle, if any (a pod where
+ *     the lifecycle works keeps it — nothing moves);
+ *  3. else the profile's ONE base def (its own, `workspace_id` NULL);
+ *  4. else refused, naming every def and its workspace — no guess.
+ * Several workspaces each adding an overlay of a REUSED profile (marketing
+ * and content-os both on `campaign`) is how a profile came to link one slug
+ * twice: every overlay of a reused profile links to the same profile pod-wide.
+ */
+export function pickLifecycleLink<C extends LifecycleLinkCandidate>(
+  profileId: string,
+  slug: string,
+  candidates: readonly C[]
+): { link: C } | { reason: string } {
+  if (candidates.length === 0)
+    return { reason: `"${slug}" is not linked to this profile` };
+  if (candidates.length === 1) return { link: candidates[0] };
+  const declared = candidates.filter((c) => c.isLifecycle);
+  if (declared.length === 1) return { link: declared[0] };
+  const bases = candidates.filter(
+    (c) => c.profileId === profileId && c.workspaceId === null
+  );
+  if (bases.length === 1) return { link: bases[0] };
+  const defs = candidates
+    .map(
+      (c) =>
+        `${c.propertyDefId} (${
+          c.profileId === null
+            ? "global def"
+            : c.workspaceId === null
+              ? "base def"
+              : `overlay of workspace ${c.workspaceId}`
+        })`
+    )
+    .join(", ");
+  return {
+    reason: `"${slug}" is linked ${candidates.length} times (${defs}) and none is the profile's one base def; declare it on a base def`,
+  };
+}
+
 export type DeclareLifecycleResult =
   | { status: "declared" | "unchanged"; propertyDefId: string }
   /** `keepExisting`: the profile already declares `existing`; nothing changed. */
@@ -204,6 +258,8 @@ export async function declareLifecycle(
       slug: propertyDefs.slug,
       constraints: propertyDefs.constraints,
       uiHints: propertyDefs.uiHints,
+      profileId: propertyDefs.profileId,
+      workspaceId: propertyDefs.workspaceId,
     })
     .from(profileProperties)
     .innerJoin(
@@ -219,17 +275,13 @@ export async function declareLifecycle(
     if (existing) return { status: "kept", existing: existing.slug };
   }
 
-  const target = links.filter((l) => l.slug === input.propertySlug);
-  if (target.length !== 1) {
-    return {
-      status: "refused",
-      reason:
-        target.length === 0
-          ? `"${input.propertySlug}" is not linked to this profile`
-          : `"${input.propertySlug}" is linked more than once (base + overlay); declare on the base def`,
-    };
-  }
-  const link = target[0];
+  const picked = pickLifecycleLink(
+    input.profileId,
+    input.propertySlug,
+    links.filter((l) => l.slug === input.propertySlug)
+  );
+  if (!("link" in picked)) return { status: "refused", reason: picked.reason };
+  const link = picked.link;
   const stored = readStoredEnumOptions({
     constraints: link.constraints as Record<string, unknown> | null,
     uiHints: link.uiHints as Record<string, unknown> | null,

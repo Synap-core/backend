@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   pending: vi.fn(),
   finishBootConvergence: vi.fn(),
   playbooksConverged: true,
+  lifecyclesRefused: [] as Array<{ profile: string; reason: string }>,
 }));
 
 vi.mock("@synap-core/core", () => ({
@@ -34,6 +35,11 @@ vi.mock("@synap-core/core", () => ({
 }));
 
 vi.mock("@synap/database", async () => ({
+  lifecycleRefusalLines: (
+    await vi.importActual<
+      typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")
+    >("../../../../packages/database/src/utils/lifecycle-convergence.js")
+  ).lifecycleRefusalLines,
   readTemplateState: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/template-state.js")
@@ -58,7 +64,11 @@ vi.mock("@synap/database", async () => ({
   }),
   reconcileWorkspaceFromDefinition: async () => ({
     profiles: { added: [] },
-    properties: { added: [], conflicts: [] },
+    properties: {
+      added: [],
+      conflicts: [],
+      lifecycles: { declared: [], refused: h.lifecyclesRefused },
+    },
     entityLinks: { added: [] },
     home: { blocksAdded: [] },
     layout: { sidebarItemsAdded: [], primarySurfaceChanged: false },
@@ -123,6 +133,7 @@ beforeEach(() => {
     uncovered: [],
   });
   h.playbooksConverged = true;
+  h.lifecyclesRefused = [];
   h.rows = [
     {
       id: "ws-crm",
@@ -149,6 +160,22 @@ describe("boot pass — the version stamp waits for what it checked", () => {
     h.playbooksConverged = false;
     await reconcileWorkspacesToTemplates();
     expect(h.finishBootConvergence).not.toHaveBeenCalled();
+  });
+
+  it("a template lifecycle layer 1 could not declare holds it too (the `campaign` kind with no lifecycle, 2026-12-07)", async () => {
+    h.pending.mockResolvedValue([]);
+    h.lifecyclesRefused = [
+      {
+        profile: "campaign",
+        reason: '"campaign-status" is linked 2 times (…) and none is the profile\'s one base def; declare it on a base def',
+      },
+    ];
+    await reconcileWorkspacesToTemplates();
+    expect(h.finishBootConvergence).not.toHaveBeenCalled();
+    // Non-vacuity: the same pass with nothing refused does stamp.
+    h.lifecyclesRefused = [];
+    await reconcileWorkspacesToTemplates();
+    expect(stampedVersion()).toBe("2.0.0");
   });
 
   it("a space already at the version is not written again", async () => {

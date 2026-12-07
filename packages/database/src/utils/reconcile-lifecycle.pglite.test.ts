@@ -12,6 +12,11 @@
  *    (`!profileIsReused`), and every existing profile resolves as reused;
  *  - a system kind the template extends (`deal`) gets the template's
  *    lifecycle on first apply;
+ *  - a system kind TWO spaces reuse (`campaign`, marketing + content-os) gets
+ *    ONE base lifecycle def, never a second workspace overlay that
+ *    `declareLifecycle` refuses; a pod already holding two overlays (no base,
+ *    none declared: the live state of 2026-12-07) converges on the next
+ *    re-sync;
  *  - a reused profile that already declares a lifecycle KEEPS it;
  *  - the template's `lifecycle.initialStatus` becomes the status new things
  *    start in (the link default every birth door reads), on a fresh apply AND
@@ -228,6 +233,109 @@ describe("reconcile declares the catalog lifecycle", () => {
     expect(lc?.options.find((o) => o.key === "lost")).toMatchObject({
       category: "lost",
       humanOnly: true,
+    });
+  });
+
+  describe("a system kind TWO spaces reuse (campaign: marketing + content-os, 2026-12-07)", () => {
+    // The kind the w4 conversion seeds: a system row with NO property defs, so
+    // every template that declares it REUSES it.
+    const seedCampaign = () =>
+      q(
+        `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, is_active, profile_kind)
+         values (gen_random_uuid(), 'campaign', 'Campaign', 'system', null, 'system', true, 'kind')`
+      );
+    const secondSpace = async (): Promise<string> => {
+      const id = randomUUID();
+      await q(
+        `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)
+         values ($1, 'Content OS', $2, '{}'::jsonb, now(), now())`,
+        [id, USER]
+      );
+      return id;
+    };
+    const reconcileIn = (workspaceId: string, profiles: CatalogProfile[]) =>
+      reconcileWorkspaceFromDefinition({
+        workspaceId,
+        userId: USER,
+        definition: { profiles } as never,
+      });
+    const statusDefs = () =>
+      q<{ workspace_id: string | null; is_lifecycle: boolean }>(
+        `select pd.workspace_id, pp.is_lifecycle
+           from property_defs pd
+           join profile_properties pp on pp.property_def_id = pd.id
+           join profiles p on p.id = pp.profile_id
+          where p.slug = 'campaign' and pd.slug = 'campaign-status'`
+      );
+
+    it("non-vacuity: both real templates declare campaign's lifecycle on campaign-status", () => {
+      expect(
+        profileOf("marketing-campaign", "campaign").lifecycle?.property
+      ).toBe("campaign-status");
+      expect(profileOf("content-os", "campaign").lifecycle?.property).toBe(
+        "campaign-status"
+      );
+    });
+
+    it("the second space neither overlays the lifecycle property nor is refused: ONE base def, declared", async () => {
+      await seedCampaign();
+      const marketing = profileOf("marketing-campaign", "campaign");
+      const first = await reconcileIn(WS, [marketing]);
+      expect(first.profiles.reused).toContain("campaign");
+      const other = await secondSpace();
+      const second = await reconcileIn(other, [
+        profileOf("content-os", "campaign"),
+      ]);
+      expect(second.profiles.reused).toContain("campaign");
+      expect(first.properties.lifecycles?.refused).toEqual([]);
+      expect(second.properties.lifecycles?.refused).toEqual([]);
+      // The lifecycle def is the profile's BASE def, linked once.
+      expect(await statusDefs()).toEqual([
+        { workspace_id: null, is_lifecycle: true },
+      ]);
+      const lc = await lifecycleOf("campaign");
+      expect(lc?.propertySlug).toBe("campaign-status");
+      expect(categoriesOf(lc)).toEqual(
+        Object.fromEntries(
+          marketing.lifecycle!.options.map((o) => [o.key, o.category])
+        )
+      );
+    });
+
+    it("a pod that already holds two overlays (no base, none declared: the live state) converges on the next re-sync", async () => {
+      await seedCampaign();
+      const other = await secondSpace();
+      // Both spaces installed while their templates declared no lifecycle:
+      // each added its own overlay of campaign-status.
+      const strip = (p: CatalogProfile) => {
+        const { lifecycle: _lc, ...rest } = p;
+        return rest as CatalogProfile;
+      };
+      await reconcileIn(WS, [
+        strip(profileOf("marketing-campaign", "campaign")),
+      ]);
+      await reconcileIn(other, [strip(profileOf("content-os", "campaign"))]);
+      expect(await statusDefs()).toHaveLength(2);
+      expect(await lifecycleOf("campaign")).toBeNull();
+
+      const report = await reconcileIn(WS, [
+        profileOf("marketing-campaign", "campaign"),
+      ]);
+      expect(report.properties.lifecycles?.refused).toEqual([]);
+      expect(report.properties.lifecycles?.declared).toEqual([
+        { profile: "campaign", property: "campaign-status" },
+      ]);
+      const lc = await lifecycleOf("campaign");
+      expect(lc?.propertySlug).toBe("campaign-status");
+      // The declared def is the new base one; the overlays stay, undeclared.
+      expect((await statusDefs()).filter((d) => d.is_lifecycle)).toEqual([
+        { workspace_id: null, is_lifecycle: true },
+      ]);
+      // Converged: the other space's re-sync is not refused either.
+      const again = await reconcileIn(other, [
+        profileOf("content-os", "campaign"),
+      ]);
+      expect(again.properties.lifecycles?.refused).toEqual([]);
     });
   });
 

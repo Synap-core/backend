@@ -31,6 +31,7 @@
 
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
+  lifecycleRefusalLines,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
   type WorkspaceDefinitionInput,
@@ -111,7 +112,7 @@ export async function reconcileInstalledPacks(opts: {
         out.push(unresolvedOverlay(slug, opts.catalog));
         continue;
       }
-      await reconcileWorkspaceFromDefinition({
+      const report = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
         workspaceId: opts.workspaceId,
         userId: opts.ownerId,
@@ -141,6 +142,18 @@ export async function reconcileInstalledPacks(opts: {
       if (!playbookReportConverged(pb)) {
         out.push({ slug, status: "partial", playbooks });
         continue; // stamp withheld — failed, or only PROPOSED (not applied)
+      }
+      // A lifecycle the pack declares that layer 1 could not declare did not
+      // converge either: same hold, said with its reasons.
+      const lifecycleRefusals = lifecycleRefusalLines(report);
+      if (lifecycleRefusals.length > 0) {
+        out.push({
+          slug,
+          status: "partial",
+          reason: lifecycleRefusals.join("; "),
+          playbooks,
+        });
+        continue;
       }
       if (resolved.version && resolved.version !== entry.version) {
         advanced.push({

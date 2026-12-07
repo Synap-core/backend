@@ -416,6 +416,7 @@ export {
   type ReconcileReport,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
+export { lifecycleRefusalLines } from "./utils/lifecycle-convergence.js";
 export {
   readRequiredLinkMark,
   withRequiredLinkMark,

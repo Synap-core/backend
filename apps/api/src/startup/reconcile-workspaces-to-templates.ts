@@ -56,6 +56,7 @@ import {
   workspaces,
   reconcileWorkspaceFromDefinition,
   readTemplateState,
+  lifecycleRefusalLines,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import {
@@ -302,9 +303,22 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
           resolved.workspaceDefinition as unknown as WorkspaceDefinitionInput,
         packageSlug: templateKey,
       });
+      // A template lifecycle layer 1 could not declare (the `campaign` kind
+      // two spaces reuse, 2026-12-07: no lifecycle on the pod while health
+      // read "current") did not converge: it withholds the stamp exactly like
+      // playbooks and rules do, and the next boot tries again.
+      const lifecycleRefusals = lifecycleRefusalLines(report);
+      const lifecyclesConverged = lifecycleRefusals.length === 0;
+      if (!lifecyclesConverged) {
+        logger.warn(
+          { workspaceId: ws.id, templateKey, lifecycles: lifecycleRefusals },
+          "Template lifecycles did not converge — packageVersion stamp withheld"
+        );
+      }
 
       // THE STAMP, through the one finisher's boot channel — only for what
-      // this pass CHECKED: layer 1 + playbooks + rules converged. The channel
+      // this pass CHECKED: layer 1 (its lifecycles included) + playbooks +
+      // rules converged. The channel
       // holds it while a consentable data change is pending or unmeasurable
       // (TEMPLATE-LIFECYCLE Contract C, the same hold as every other stamp —
       // recorded on the space; the person consents at `synap templates
@@ -318,6 +332,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       if (
         playbooksConverged &&
         rulesConverged &&
+        lifecyclesConverged &&
         resolved.version &&
         resolved.version !== current?.version
       ) {

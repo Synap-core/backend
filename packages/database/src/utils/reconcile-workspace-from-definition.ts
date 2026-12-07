@@ -74,6 +74,7 @@ import {
 } from "./property-enum.js";
 import {
   declareLifecycle,
+  pickLifecycleLink,
   withLifecycleOptions,
 } from "../services/lifecycle/declare-lifecycle.js";
 import { setLifecycleInitialStatus } from "../services/lifecycle/lifecycle-def-guard.js";
@@ -290,6 +291,13 @@ export interface ReconcileReport {
       refused: Array<{ profile: string; reason: string }>;
       /** The template's `initialStatus`, filled on a lifecycle that had none. */
       initial?: Array<{ profile: string; status: string }>;
+      /**
+       * A REUSED profile that already declares a DIFFERENT lifecycle keeps it
+       * (`declareLifecycle` `keepExisting`): `property` is the template's,
+       * `existing` the one the pod runs. Not a refusal (the stamp is not
+       * withheld for it); template health reports the mismatch.
+       */
+      kept?: Array<{ profile: string; property: string; existing: string }>;
     };
     /** Template type differs from the live type — NOT changed; needs a decision. */
     conflicts: Array<{
@@ -872,17 +880,58 @@ export async function reconcileWorkspaceFromDefinition(
       }
       return linkedGlobalSlugs.has(slug);
     };
+    // The LIFECYCLE property of a reused profile is never a workspace overlay.
+    // The lifecycle is profile-wide (`profile_properties` has no workspace),
+    // so an overlay made it ONE workspace's def that every other lens of the
+    // kind cannot read, and a second space reusing the kind (content-os after
+    // marketing on `campaign`) linked a second overlay of the slug, which
+    // `declareLifecycle` then refused: the kind had no lifecycle at all. Its
+    // def is the one the profile already links (`pickLifecycleLink`: the only
+    // one, the declared one, or the base), else a BASE def is created.
+    const reusedLifecycleSlug =
+      lifecycleFolded && profileIsReused && profile.lifecycle
+        ? profile.lifecycle.property
+        : null;
+    const linkedLifecycleDef = async (
+      slug: string
+    ): Promise<PropertyDef | null> => {
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      const defs = await propDefRepo.getManyByIds(
+        links.map((l) => l.propertyDefId)
+      );
+      const candidates = links.flatMap((l) => {
+        const def = ownDef(defs.get(l.propertyDefId) ?? null);
+        return def && def.slug === slug
+          ? [
+              {
+                propertyDefId: def.id,
+                isLifecycle: l.isLifecycle,
+                profileId: def.profileId,
+                workspaceId: def.workspaceId,
+                def,
+              },
+            ]
+          : [];
+      });
+      const picked = pickLifecycleLink(resolved.id, slug, candidates);
+      if ("link" in picked) return picked.link.def;
+      // None linked, or several and no base: the base def, linked or not (an
+      // existing one is never created twice: one base per profile and slug).
+      return ownDef(await propDefRepo.getBySlug(slug, resolved.id, null));
+    };
     for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
       const prop = resolvedProperties![i];
+      const reusedLifecycle = prop.slug === reusedLifecycleSlug;
       // Is this slug already present in THIS workspace's lens (base or overlay)?
-      const liveBase = ownDef(
-        await propDefRepo.getBySlug(prop.slug, resolved.id, null)
-      );
-      const liveOverlay = profileIsReused
-        ? ownDef(
-            await propDefRepo.getBySlug(prop.slug, resolved.id, workspaceId)
-          )
-        : null;
+      const liveBase = reusedLifecycle
+        ? await linkedLifecycleDef(prop.slug)
+        : ownDef(await propDefRepo.getBySlug(prop.slug, resolved.id, null));
+      const liveOverlay =
+        profileIsReused && !reusedLifecycle
+          ? ownDef(
+              await propDefRepo.getBySlug(prop.slug, resolved.id, workspaceId)
+            )
+          : null;
       const live = liveOverlay ?? liveBase;
       if (!live && (await linksGlobal(prop.slug))) {
         // The field already exists on this profile through the shared global
@@ -1020,7 +1069,7 @@ export async function reconcileWorkspaceFromDefinition(
             ? { constraints: propConstraints }
             : {}),
           profileId: resolved.id,
-          workspaceId: overlayWorkspaceId,
+          workspaceId: reusedLifecycle ? null : overlayWorkspaceId,
         });
         await profilePropRepo.link({
           profileId: resolved.id,
@@ -1050,6 +1099,15 @@ export async function reconcileWorkspaceFromDefinition(
         report.properties.lifecycles!.declared.push({
           profile: profile.slug,
           property: profile.lifecycle.property,
+        });
+      } else if (declared.status === "kept") {
+        // The reused profile already declares ANOTHER lifecycle, which wins:
+        // reported (the template's declaration is not what the pod runs),
+        // never silent.
+        (report.properties.lifecycles!.kept ??= []).push({
+          profile: profile.slug,
+          property: profile.lifecycle.property,
+          existing: declared.existing,
         });
       }
       // The status new things start in, through the lifecycle door (the link
@@ -1881,6 +1939,13 @@ export async function reconcileWorkspaceFromDefinition(
       "property relations refused — those properties link nothing"
     );
   }
+  const lifecycles = report.properties.lifecycles;
+  if (lifecycles && lifecycles.refused.length > 0) {
+    logger.warn(
+      { workspaceId, refused: lifecycles.refused },
+      "lifecycles refused — those kinds do not run the template's lifecycle"
+    );
+  }
 
   logger.info(
     {
@@ -1897,6 +1962,9 @@ export async function reconcileWorkspaceFromDefinition(
       profileScopeConflicts: report.profiles.scopeConflicts.length,
       propsAdded: report.properties.added.length,
       propConflicts: report.properties.conflicts.length,
+      lifecyclesDeclared: lifecycles?.declared.length ?? 0,
+      lifecyclesRefused: lifecycles?.refused.length ?? 0,
+      lifecyclesKept: lifecycles?.kept?.length ?? 0,
       viewsAdded: report.views.added.length,
       documentsAdded: report.documents.added.length,
       entityLinksAdded: report.entityLinks.added.length,
