@@ -22781,6 +22781,12 @@ export interface InboundWebhookSource {
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
 }
+/** What `documents.get` says about the entity a document belongs to. */
+export interface DocumentOwner {
+	entityId: string;
+	/** The owning entity's kind (its profile slug; the legacy `type` without one). */
+	profileSlug: string;
+}
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
 	"saved_without_ai",
@@ -43917,6 +43923,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				canEdit: boolean;
+				canShare: boolean;
 				content: string;
 				contentOmitted?: "binary" | undefined;
 				document: {
@@ -43950,6 +43957,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				editReason: "not_member" | "not_owner" | "pod_shared_read" | "view_only" | null;
 				fileUrlPath?: string | undefined;
 				format: "raw" | "readable";
+				owner: DocumentOwner | null;
 			};
 		}>;
 		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
