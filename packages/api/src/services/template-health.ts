@@ -1143,7 +1143,9 @@ export async function listWorkspaceTemplateHealth(
     );
     const health = {
       ...stamped,
-      drifted: stamped.drifted || (missingLifecycles?.length ?? 0) > 0,
+      // Only what a re-apply can fix is drift: `other-property` (the kind already runs its own lifecycle, declareLifecycle
+      // answered `kept`) stays a warning and an entry, never a flag no update can clear.
+      drifted: stamped.drifted || (missingLifecycles ?? []).some((m) => m.reason !== "other-property"),
     };
     // A retired / unlisted template already says it gets no updates; one
     // that did not resolve for another reason says the check did not run.

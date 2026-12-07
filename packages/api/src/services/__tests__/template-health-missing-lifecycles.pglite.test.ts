@@ -12,6 +12,9 @@
  *    live state): `no-lifecycle`, the space reads DRIFTED, with a warning;
  *  - the template's lifecycle declared on a base def: nothing missing, not
  *    drifted (the stamp alone decides again);
+ *  - the kind's lifecycle is ANOTHER property (declareLifecycle answered
+ *    `kept`): said as `other-property` with a warning, but NOT drift: no
+ *    re-apply can clear it, so it never flags the space for an update;
  *  - an EXTRA live option (the pod's own, kept by the non-destructive union)
  *    is not a difference; a template option with ANOTHER category is.
  */
@@ -88,16 +91,19 @@ async function statusDef(opts: {
   workspaceId: string | null;
   options: Option[];
   isLifecycle?: boolean;
+  /** The def's slug; default is the template's `campaign-status`. */
+  slug?: string;
 }): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into property_defs (id, slug, value_type, profile_id, workspace_id, constraints)
-     values ($1,'campaign-status','string',$2,$3,$4::jsonb)`,
+     values ($1,$5,'string',$2,$3,$4::jsonb)`,
     [
       id,
       campaignId,
       opts.workspaceId,
       JSON.stringify(buildStoredConstraints({ enumOptions: opts.options })),
+      opts.slug ?? "campaign-status",
     ]
   );
   await q(
@@ -199,5 +205,24 @@ describe("template health — the kinds' lifecycles against the template", () =>
       expect.objectContaining({ kind: "campaign", reason: "options-differ" }),
     ]);
     expect(r.drifted).toBe(true);
+  });
+
+  it("the kind runs ANOTHER lifecycle property: said, but not drift (no update can clear it)", async () => {
+    const ws = await space();
+    await statusDef({
+      workspaceId: null,
+      slug: "status",
+      options: [
+        { key: "new", category: "open" },
+        { key: "done", category: "done" },
+      ],
+      isLifecycle: true,
+    });
+    const r = await row(ws);
+    expect(r.missingLifecycles).toEqual([
+      expect.objectContaining({ kind: "campaign", reason: "other-property" }),
+    ]);
+    expect(r.drifted).toBe(false);
+    expect(r.warnings.some((w) => w.includes("campaign"))).toBe(true);
   });
 });
