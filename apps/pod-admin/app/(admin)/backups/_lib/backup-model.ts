@@ -182,3 +182,277 @@ export function backupVerdict(
       };
   }
 }
+
+// ─── The overview (ui-design 83f02b68, variant A) ───────────────────
+
+/** The slice of `system.getBackupStatus` the overview reads. */
+export interface BackupStatusLike {
+  status: BackupState;
+  lastBackupAt: WireDate;
+  sizeBytes: number | null;
+  offsite?: boolean;
+  lastAttemptAt?: WireDate;
+  lastAttemptDetail?: string | null;
+  lastDrill?: {
+    at: WireDate;
+    status: string;
+    detail: string | null;
+  } | null;
+  cadenceMinutes?: number | null;
+  recent?: Array<{
+    kind: string;
+    status: string;
+    at: WireDate;
+    sizeBytes: number | null;
+    offsite: boolean | null;
+    detail: string | null;
+  }>;
+}
+
+/** One row of the overview: what it is, one line, and its mark. */
+export interface OverviewRow {
+  key: string;
+  title: string;
+  line: string;
+  mark: Verdict;
+}
+
+export interface BackupOverview {
+  header: Verdict;
+  /** Copies stay on this server: the page says how to send one off it. */
+  thisServerOnly: boolean;
+  scopes: OverviewRow[];
+  destination: OverviewRow | null;
+  drill: OverviewRow | null;
+  happened: OverviewRow[];
+}
+
+export interface OverviewFormat {
+  relative: (d: Date | string) => string;
+  /** A time of day for the next copy ("14:00"). */
+  time: (d: Date) => string;
+  bytes: (n: number) => string;
+  now?: number;
+}
+
+const COPIED: Verdict = { kind: "healthy", label: "Copied", sentence: "" };
+const LOCAL: Verdict = {
+  kind: "stale",
+  label: "This server only",
+  sentence: "",
+};
+const NOT_COPIED: Verdict = { kind: "down", label: "Not copied", sentence: "" };
+
+function cadenceWords(minutes: number | null | undefined): string | null {
+  if (!minutes || minutes <= 0) return null;
+  if (minutes % 1440 === 0)
+    return minutes === 1440 ? "every day" : `every ${minutes / 1440} days`;
+  if (minutes % 60 === 0)
+    return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
+  return `every ${minutes} minutes`;
+}
+
+/**
+ * The Backups page's overview, from the ledger (`backup_runs`) alone: what is
+ * copied (database, files, settings and secrets: one snapshot, so one
+ * place), where the copy goes, the last restore test, and what happened.
+ *
+ * Copies kept on this server only hold the database: the files and the
+ * settings are copied only into the off-host snapshot, so they are "Not
+ * copied" there, said plainly, never "fine".
+ */
+export function backupOverview(
+  data: BackupStatusLike,
+  f: OverviewFormat
+): BackupOverview {
+  const header = backupVerdict(data.status, data.lastBackupAt, f.relative);
+  const never = data.status === "never";
+  const offsite = data.offsite === true;
+  const thisServerOnly = !never && !offsite;
+  const cadence = cadenceWords(data.cadenceMinutes);
+  const next =
+    data.cadenceMinutes && data.lastAttemptAt
+      ? new Date(
+          new Date(data.lastAttemptAt).getTime() + data.cadenceMinutes * 60_000
+        )
+      : null;
+  const now = f.now ?? Date.now();
+  const nextWords =
+    next && next.getTime() > now ? `next around ${f.time(next)}` : null;
+
+  const scopes: OverviewRow[] = never
+    ? []
+    : [
+        {
+          key: "database",
+          title: "Database",
+          line: [
+            cadence ? `Copied ${cadence}` : "Copied with each run",
+            offsite ? "off this machine, encrypted" : "on this server only",
+          ].join(" · "),
+          mark: offsite ? COPIED : LOCAL,
+        },
+        {
+          key: "files",
+          title: "Files",
+          line: offsite
+            ? "With every copy of the database"
+            : "Only copied off this machine: no copy of the files exists",
+          mark: offsite ? COPIED : NOT_COPIED,
+        },
+        {
+          key: "settings",
+          title: "Settings and secrets",
+          line: offsite
+            ? "With every copy: needed to rebuild the pod elsewhere"
+            : "Only copied off this machine: no copy exists",
+          mark: offsite ? COPIED : NOT_COPIED,
+        },
+      ];
+
+  const destination: OverviewRow | null = never
+    ? null
+    : {
+        key: "destination",
+        title: offsite ? "Off this machine, encrypted" : "This server’s disk",
+        line: [
+          data.lastBackupAt
+            ? `Last copy ${f.relative(data.lastBackupAt)}`
+            : "No good copy yet",
+          data.sizeBytes != null ? f.bytes(data.sizeBytes) : null,
+          nextWords,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        mark:
+          data.status === "error"
+            ? { kind: "down", label: "Failing", sentence: "" }
+            : data.status === "stale"
+              ? { kind: "stale", label: "Stale", sentence: "" }
+              : offsite
+                ? { kind: "healthy", label: "Up to date", sentence: "" }
+                : LOCAL,
+      };
+
+  const drill: OverviewRow | null = never
+    ? null
+    : !data.lastDrill
+      ? {
+          key: "drill",
+          title: "Restore test",
+          line: offsite
+            ? "Not run yet: it runs weekly once copies go off this machine"
+            : "Runs only on copies off this machine",
+          mark: { kind: "unknown", label: "Not tested", sentence: "" },
+        }
+      : {
+          key: "drill",
+          title: "Restore test",
+          line: [
+            [
+              data.lastDrill.status === "ok" ? "Passed" : "Failed",
+              data.lastDrill.at ? f.relative(data.lastDrill.at) : null,
+            ]
+              .filter(Boolean)
+              .join(" "),
+            data.lastDrill.detail,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          mark:
+            data.lastDrill.status === "ok"
+              ? { kind: "healthy", label: "Restores", sentence: "" }
+              : { kind: "down", label: "Did not restore", sentence: "" },
+        };
+
+  const happened: OverviewRow[] = (data.recent ?? []).map((r, i) => {
+    const when = r.at ? f.relative(r.at) : "";
+    const size = r.sizeBytes != null ? f.bytes(r.sizeBytes) : null;
+    if (r.kind === "drill") {
+      return {
+        key: `run-${i}`,
+        title:
+          r.status === "ok" ? "Restore test passed" : "Restore test failed",
+        line: [when, r.detail].filter(Boolean).join(" · "),
+        mark:
+          r.status === "ok"
+            ? { kind: "healthy", label: "Passed", sentence: "" }
+            : { kind: "down", label: "Failed", sentence: "" },
+      };
+    }
+    if (r.status === "suspect") {
+      return {
+        key: `run-${i}`,
+        title: "Kept aside: data looked missing",
+        line: [when, r.detail].filter(Boolean).join(" · "),
+        mark: { kind: "down", label: "Kept aside", sentence: "" },
+      };
+    }
+    if (r.status !== "ok") {
+      return {
+        key: `run-${i}`,
+        title: "Copy failed",
+        line: [when, r.detail].filter(Boolean).join(" · "),
+        mark: { kind: "down", label: "Failed", sentence: "" },
+      };
+    }
+    return {
+      key: `run-${i}`,
+      title: r.offsite ? "Copied off this machine" : "Kept on this server",
+      line: [when, size].filter(Boolean).join(" · "),
+      mark: r.offsite ? COPIED : LOCAL,
+    };
+  });
+
+  return { header, thisServerOnly, scopes, destination, drill, happened };
+}
+
+// ─── The grid (founder, 7 Dec 2026: "a possible openable grid view") ──
+
+export interface BackupGridCell {
+  mark: Verdict;
+  line: string;
+}
+
+export interface BackupGrid {
+  /** One column per destination (today one: off this machine, or this server). */
+  columns: Array<{ key: string; title: string }>;
+  /** One row per scope, then the restore test; one cell per column. */
+  rows: Array<{ key: string; title: string; cells: BackupGridCell[] }>;
+}
+
+/**
+ * The overview as a scope × destination grid: the SAME rows, laid out by
+ * destination (never a second derivation). A scope not copied to a
+ * destination says so in its cell.
+ */
+export function backupGrid(o: BackupOverview): BackupGrid | null {
+  if (!o.destination) return null;
+  const last = o.destination.line.split(" · ")[0] ?? "";
+  return {
+    columns: [{ key: o.destination.key, title: o.destination.title }],
+    rows: [
+      ...o.scopes.map((s) => ({
+        key: s.key,
+        title: s.title,
+        cells: [
+          {
+            mark: s.mark,
+            line: s.mark.kind === "down" ? "No copy" : last,
+          },
+        ],
+      })),
+      ...(o.drill
+        ? [
+            {
+              key: o.drill.key,
+              title: o.drill.title,
+              cells: [
+                { mark: o.drill.mark, line: o.drill.line.split(" · ")[0] },
+              ],
+            },
+          ]
+        : []),
+    ],
+  };
+}

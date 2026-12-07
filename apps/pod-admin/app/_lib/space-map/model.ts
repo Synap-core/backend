@@ -12,12 +12,12 @@
  *            page says so in its place, never a blank
  *   cell     the cell's type key, to run in a frame
  */
-import { readFailure, type DrawFailure } from "../object/content/draw-failure";
 import {
-  bundleCellKey,
-  readRenderersStatus,
-  type ReadLike,
-} from "../object/content/use-object-renderer";
+  bundleCellPlacement,
+  type BundleCellAbsence,
+  type BundleCellPlacement,
+} from "../bundle-cell/placement";
+import type { ReadLike } from "../object/content/use-object-renderer";
 import type { SpaceMapLayer } from "./layer";
 
 export { SPACE_MAP_LAYERS, parseMapLayer, type SpaceMapLayer } from "./layer";
@@ -32,30 +32,11 @@ export function mapFilters(
   return layer ? { layer } : {};
 }
 
-export type SpaceMapAbsence = "no-bundle" | "no-cell";
+export type SpaceMapAbsence = BundleCellAbsence;
 
-export type SpaceMapPlacement =
-  | { state: "loading" }
-  | { state: "failed"; failure: DrawFailure }
-  | { state: "absent"; reason: SpaceMapAbsence }
-  | { state: "cell"; cellKey: string };
+export type SpaceMapPlacement = BundleCellPlacement;
 
 /** The renderer status read → where the map is drawn from. */
 export function spaceMapPlacement(status: ReadLike): SpaceMapPlacement {
-  if (status.error) {
-    return { state: "failed", failure: readFailure("resolve", status.error) };
-  }
-  if (status.isLoading) return { state: "loading" };
-  const read = readRenderersStatus(status.data);
-  if (!read) {
-    return { state: "failed", failure: { step: "resolve", unusable: true } };
-  }
-  if (!read.bundle) return { state: "absent", reason: "no-bundle" };
-  const cellKey = bundleCellKey(read.bundle.slug, SPACE_MAP_CELL);
-  const runs = read.installed.some(
-    (c) => c.key === cellKey && c.runtime === "frame"
-  );
-  return runs
-    ? { state: "cell", cellKey }
-    : { state: "absent", reason: "no-cell" };
+  return bundleCellPlacement(status, SPACE_MAP_CELL);
 }

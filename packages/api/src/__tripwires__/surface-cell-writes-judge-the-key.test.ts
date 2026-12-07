@@ -80,6 +80,9 @@ const CELL_DOORS: Record<string, [number, number]> = {
   // upsert writes; deactivate retires with its own update (no service call).
   "routers/widget-definitions.ts": [1, 2],
   "routers/mcp/handlers/build.ts": [1, 1],
+  // cells.versions.approve (and a named draft's approval, which passes no
+  // key): one write, one key check shared by every lifecycle door.
+  "services/cells/cell-version-lifecycle.ts": [1, 1],
 };
 
 function scan() {

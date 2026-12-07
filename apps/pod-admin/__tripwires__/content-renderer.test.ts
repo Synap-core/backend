@@ -373,6 +373,9 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
+        // Storage's disk forecast: the bundle's `forecast` cell, placed by
+        // the page (`storage-view.test.tsx`).
+        join("app", "(admin)", "storage", "_lib", "storage-view.tsx"),
         join("app", "proposal", "[id]", "ProposedRendered.tsx"),
         // A pending request to create a document, drawn by the document
         // cell with its proposed body (frame contract 11), and the document
@@ -419,6 +422,8 @@ describe("content is drawn, never injected", () => {
         ),
         join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
+        // Storage's page mounts the forecast section (`ForecastSection`).
+        join("app", "(admin)", "storage", "page.tsx"),
         join("app", "(admin)", "workspaces", "[id]", "page.tsx"),
         join("app", "open", "[type]", "[id]", "OpenSurface.tsx"),
         join("app", "open", "_views", "attached-surface-view.tsx"),

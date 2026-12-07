@@ -139,12 +139,25 @@ describe("a no, or a could-not-tell, is never reused", () => {
     // The session itself was a yes, and is reused.
     expect(p.whoamiCalls()).toBe(1);
   });
+});
 
-  it("keeps nothing for a request without a Kratos session cookie", async () => {
+describe("a request without a Kratos session cookie asks the pod nothing", () => {
+  // Docker's health probe, a bot, a signed-out visit: whoami could only say
+  // 401, so the proxy answers "no session" itself (6 Dec 2026: the probe alone
+  // cost the backend 240 calls an hour).
+  it.each([
+    ["no cookie at all", ""],
+    ["other cookies only", "theme=dark; nav=collapsed"],
+    ["an empty Kratos cookie", "ory_kratos_session="],
+  ])("%s: no session, no role, no call", async (_, cookie) => {
     const p = pod(() => json(ACTIVE));
-    await gate.gateAnswers(caller("theme=dark"), true);
-    await gate.gateAnswers(caller("theme=dark"), true);
-    expect(p.whoamiCalls()).toBe(2);
+    for (const needRole of [true, false]) {
+      expect(await gate.gateAnswers(caller(cookie), needRole)).toEqual({
+        session: { state: "none" },
+        role: null,
+      });
+    }
+    expect(p.fetchMock).not.toHaveBeenCalled();
   });
 });
 
