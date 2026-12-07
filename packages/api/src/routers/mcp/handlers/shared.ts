@@ -321,6 +321,44 @@ export function ok(data: unknown): CallToolResult {
 }
 
 /**
+ * The surface to propose on top of what a write just made. No look is made by
+ * default (founder, 7 Dec 2026): a kind, a project or a playbook starts with
+ * an invitation, and the AI that made it is told which surface to offer. One
+ * optional field, `nextSurface` (`hint` says what to do, `tool` is the first
+ * tool to call), on the replies of synap_define_kind, synap_create_project and
+ * synap_create_playbook.
+ */
+export interface NextSurface {
+  hint: string;
+  tool: string;
+}
+
+export const NEXT_SURFACE = {
+  defineKind: {
+    hint: "Give this kind a look on purpose: synap_find_surfaces with anchor {kind: 'profile', id}, then synap_create_surface (body card); or synap_propose_app_from_playbook when a playbook works this kind.",
+    tool: "synap_find_surfaces",
+  },
+  createProject: {
+    hint: "Open its home: synap_create_surface with anchor {kind: 'project', id} and body whiteboard, then give the person that one link.",
+    tool: "synap_create_surface",
+  },
+  createPlaybook: {
+    hint: "Propose the app that runs this playbook: synap_propose_app_from_playbook.",
+    tool: "synap_propose_app_from_playbook",
+  },
+} as const satisfies Record<string, NextSurface>;
+
+/**
+ * `data` with `nextSurface` set, for `ok()` to serialize. An error reply or a
+ * non-object passes through untouched: nothing was made, so nothing to show.
+ */
+export function withNextSurface(data: unknown, next: NextSurface): unknown {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  if ("error" in data) return data;
+  return { ...(data as Record<string, unknown>), nextSurface: next };
+}
+
+/**
  * ADVISORY WORKSPACE FOCUS precedence (docs/decisions/agent-workspace-focus.md,
  * Layer 2) — pulled out as a pure function so the priority rule is unit-testable
  * without a database: explicit-per-call / service-key pin (`confinedWorkspaceId`)

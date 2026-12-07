@@ -27,7 +27,6 @@ import {
   readUserRendererChoice,
   ProfileScope,
   ViewRepository,
-  WorkspaceRepository,
   eventRepository,
   reservedProfileSlugReason,
   workspaces,
@@ -1038,133 +1037,11 @@ export const profilesRouter = router({
         }
       }
 
-      // Side effects for workspace-scoped profiles: auto-create bento view + register in settings
-      if (input.scope === "workspace") {
-        try {
-          // Shared singleton — a fresh EventRepository has no registered
-          // hooks, so its emitCompleted() append would silently never reach
-          // the realtime/materialization/sync hooks.
-          const eventRepo = eventRepository;
-          const viewRepo = new ViewRepository(db, eventRepo);
-          const workspaceRepo = new WorkspaceRepository(db, eventRepo);
-
-          // Build default bento layout for this profile
-          const icon = input.uiHints?.icon as string | undefined;
-          const color =
-            (input.uiHints?.color as string | undefined) ?? "#6366F1";
-          const iconPascal = icon
-            ? icon
-                .split("-")
-                .map((s: string) => s.charAt(0).toUpperCase() + s.slice(1))
-                .join("")
-            : "Database";
-          const slug = input.slug;
-          const blocks = [
-            {
-              id: `${slug}-header`,
-              kind: "widget",
-              widgetType: "section-header",
-              pos: { x: 0, y: 0, w: 12, h: 2 },
-              config: {
-                title: input.displayName,
-                icon: iconPascal,
-                profileSlug: slug,
-                color,
-              },
-            },
-            {
-              id: `${slug}-count`,
-              kind: "widget",
-              widgetType: "stat-card",
-              pos: { x: 0, y: 2, w: 3, h: 3 },
-              config: {
-                label: `Total ${input.displayName}s`,
-                aggregation: "count",
-                profileSlug: slug,
-                icon: iconPascal,
-                color,
-              },
-            },
-            {
-              id: `${slug}-table`,
-              kind: "widget",
-              widgetType: "view-table",
-              pos: { x: 0, y: 5, w: 12, h: 9 },
-              config: { profileSlug: slug },
-            },
-          ];
-
-          const bentoView = await viewRepo.create(
-            {
-              name: input.displayName,
-              type: "bento",
-              workspaceId: ctx.workspaceId,
-              userId: ctx.userId,
-              scopeProfileIds: [profile.id],
-              config: { layout: "bento", blocks },
-              metadata: { isProfileBento: true, profileSlug: slug },
-            },
-            ctx.userId
-          );
-
-          // Store bentoViewId in workspace.settings.profileBentoViewIds (atomic patch)
-          await workspaceRepo.mergeSettings(
-            ctx.workspaceId,
-            { profileBentoViewIds: { [slug]: bentoView.id } },
-            ctx.userId
-          );
-
-          // Append sidebar item (kind:'profile') — needs a read to check idempotency and append to array
-          const workspace = await db.query.workspaces.findFirst({
-            where: eq(workspaces.id, ctx.workspaceId),
-          });
-          if (workspace) {
-            const settingsRecord = (workspace.settings ?? {}) as Record<
-              string,
-              unknown
-            >;
-            const currentLayout = (settingsRecord.layout ?? {}) as Record<
-              string,
-              unknown
-            >;
-            const existingItems = (currentLayout.sidebarItems ?? []) as Array<
-              Record<string, unknown>
-            >;
-            const alreadyPresent = existingItems.some(
-              (item) => item.kind === "profile" && item.profileSlug === slug
-            );
-            if (!alreadyPresent) {
-              const newItem = {
-                kind: "profile",
-                profileSlug: slug,
-                label: input.displayName,
-                icon,
-              };
-              await workspaceRepo.mergeSettings(
-                ctx.workspaceId,
-                {
-                  layout: {
-                    ...currentLayout,
-                    sidebarItems: [...existingItems, newItem],
-                  },
-                } as Record<string, unknown>,
-                ctx.userId
-              );
-            }
-          }
-
-          logger.info(
-            { profileId: profile.id, slug, bentoViewId: bentoView.id },
-            "Auto-created bento view and sidebar item for profile"
-          );
-        } catch (sideEffectErr) {
-          // Non-fatal — profile was created successfully; log and continue
-          logger.warn(
-            { err: sideEffectErr, profileId: profile.id },
-            "Failed to auto-create bento view or sidebar item (non-fatal)"
-          );
-        }
-      }
+      // No look is made for the kind here (founder, 7 Dec 2026): a new kind
+      // gets no saved bento view, no `profileBentoViewIds` entry and no
+      // sidebar item. Its look is created on purpose, as a surface
+      // (synap_find_surfaces / synap_create_surface), and `resolveDashboard`
+      // answers `{ viewId: null }` until then.
 
       // 4. Emit .completed event + side-effects
       auditLog({
@@ -2447,9 +2324,10 @@ export const profilesRouter = router({
         where: eq(workspaces.id, ctx.workspaceId),
         columns: { settings: true },
       });
-      // The `create` mutation writes this map keyed by SLUG
-      // (`{ [slug]: bentoView.id }`), so read by slug first; fall back to the
-      // profile id for any older data that may have used the id as the key.
+      // `create` wrote this map keyed by SLUG (`{ [slug]: bentoView.id }`)
+      // until 7 Dec 2026 and writes nothing now; existing entries are still
+      // adopted. Read by slug first; fall back to the profile id for any
+      // older data that may have used the id as the key.
       const legacyMap = (
         ws?.settings as
           { profileBentoViewIds?: Record<string, string> } | null | undefined
