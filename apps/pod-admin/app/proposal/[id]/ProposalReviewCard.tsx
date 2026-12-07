@@ -79,7 +79,7 @@ import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { StartWorkExit } from "./StartWorkExit";
-import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
+import { ChangeFold, LiveOrChange, type LiveObjectRef } from "./LiveObject";
 import { decidedLineOf } from "./document-layer-model";
 import {
   frameStateOf,
@@ -1312,6 +1312,288 @@ export function ProposalReviewBody({
     records,
   });
 
+  /* What is asked: the change view, drawn first while it is to decide, and
+     folded once it is decided (or under the live object it landed on). */
+  const hasChange =
+    !!sessionUpdate ||
+    !!stagesAfter ||
+    !!appConnect ||
+    !!deferredWrites ||
+    !!docChanges ||
+    !!move ||
+    !!toolRun ||
+    !!outbound ||
+    records.length > 0;
+  const changeView = (
+    <>
+      {sessionUpdate &&
+        (sessionLayerId ? (
+          <ProposedSession
+            sessionId={sessionLayerId}
+            view={sessionUpdate}
+            frame={frame}
+          />
+        ) : (
+          <SessionUpdateView view={sessionUpdate} />
+        ))}
+      {appConnect ? (
+        <Section label={pt("review.asksFor")}>
+          {/* The ONE access sentence: what approving lets it do, as its
+          page will say it once approved (access model B). */}
+          <p className="text-[13px] text-foreground/90">{appConnect.access}</p>
+          <ul className="flex flex-col gap-1">
+            {appConnect.lines.map((line) => (
+              <li
+                key={line.workspaceId}
+                className="text-[13px] text-foreground/80"
+              >
+                {line.text}
+              </li>
+            ))}
+          </ul>
+          <p className="text-[12.5px] text-foreground/75">
+            {pt("review.keyAfterApprove")}
+          </p>
+        </Section>
+      ) : deferredWrites ? (
+        <DeferredWritesList review={deferredWrites} />
+      ) : docChanges ? (
+        inFrame(
+          <DocumentUpdateChanges
+            payload={payload}
+            envelope={p.data}
+            documentId={p.targetType === "document" ? p.targetId : null}
+            workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+            status={status}
+            actionable={actionable}
+            regions={docChanges}
+            fallback={<DocumentChanges changes={docChanges} />}
+            // On the page's own page, while it waits: an HTML page is
+            // drawn in its full-size frame there (decided, it folds).
+            fill={place === "object" && !decided}
+          />
+        )
+      ) : move && entityFramed ? (
+        <ProposedFrame state={frame} layer={{ op: "move" }} aside={aboutDoor}>
+          {drawnBy(
+            rendered("move"),
+            <ProposedObject
+              view={objectLayerOf({
+                record: null,
+                move,
+                name: p.targetName ? String(p.targetName) : null,
+                kind: defs.targetKind,
+                entity: true,
+                definitions: defs.definitions,
+                target,
+              })}
+              inline
+              framed
+              why={moveSays?.sentence ?? null}
+              onRetry={defs.retryTarget}
+            />
+          )}
+        </ProposedFrame>
+      ) : move ? (
+        <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
+      ) : toolRun ? (
+        <>
+          {outbound && <OutboundFlowView flow={outbound} />}
+          <ToolRunArguments
+            run={toolRun}
+            drafts={toolDrafts}
+            onDraft={
+              actionable && status === "pending" && decidesHere
+                ? (key, text) =>
+                    setToolDrafts((d) => {
+                      const { [key]: _gone, ...rest } = d;
+                      return text === undefined
+                        ? rest
+                        : { ...rest, [key]: text };
+                    })
+                : null
+            }
+            recorded={toolRunEdits(p.revisionHistory, {
+              isSecretName: () => false,
+              secretKeys: new Set(
+                toolRun.parameters.filter((x) => x.secret).map((x) => x.key)
+              ),
+            })}
+          >
+            {/* The reason it needed approval: said once, in Details. */}
+            {reason && <DisclosedMark mark={reason} icon={ShieldCheck} />}
+          </ToolRunArguments>
+          {/* Once it ran: what it handed back (report 48dbf93b). */}
+          {!actionable && <RunResult data={p.data} />}
+        </>
+      ) : outbound ? (
+        <OutboundFlowView
+          flow={outbound}
+          requester={p.authorName ? String(p.authorName) : null}
+        />
+      ) : records.length > 0 ? (
+        inFrame(
+          <div className="flex flex-col gap-3">
+            {groups.map((group) => (
+              <RecordGroupList
+                key={group.kind ?? ""}
+                group={group}
+                render={(record) => {
+                  const item = itemByRef.get(record.ref);
+                  const view = layerOf(record);
+                  const object = (itemLeftOut: boolean) => (
+                    <ProposedObject
+                      key={record.ref}
+                      view={view}
+                      media={recordMedia}
+                      mediaAlt={recordMediaAlt}
+                      inline={singleObject}
+                      framed={entityFramed || itemsFramed}
+                      leftOut={itemLeftOut}
+                      onRetry={defs.retryTarget}
+                      drawDocument={
+                        drawDocumentFor?.(record.title ?? null) ?? undefined
+                      }
+                    >
+                      {twinsUnderCard && (
+                        <div className="border-t border-foreground/[0.06] pt-3">
+                          <TwinDoors
+                            candidates={flatTwins}
+                            truncated={duplicate?.check.truncated}
+                          />
+                        </div>
+                      )}
+                      {item &&
+                        (actionable && decidesHere ? (
+                          <ItemTwinChoice
+                            item={item}
+                            choice={itemChoices[item.forRef]}
+                            onChoice={(choice) =>
+                              setItemChoices((prev) => ({
+                                ...prev,
+                                [item.forRef]: choice,
+                              }))
+                            }
+                            busy={false}
+                          />
+                        ) : (
+                          <div className="border-t border-foreground/[0.06] pt-3">
+                            <TwinDoors
+                              candidates={item.resolvable}
+                              withFor={false}
+                            />
+                          </div>
+                        ))}
+                    </ProposedObject>
+                  );
+                  if (itemsFramed) {
+                    return (
+                      <ProposedItem
+                        key={record.ref}
+                        proposalId={p.id}
+                        view={view}
+                        frame={frame}
+                        removable={removable.has(record.ref)}
+                        leftOut={leftOut.has(record.ref)}
+                      >
+                        {object}
+                      </ProposedItem>
+                    );
+                  }
+                  if (entityFramed) {
+                    return (
+                      <ProposedFrame
+                        key={record.ref}
+                        state={frame}
+                        layer={view.corner}
+                        aside={aboutDoor}
+                      >
+                        {drawnBy(rendered(view.op), object(false))}
+                      </ProposedFrame>
+                    );
+                  }
+                  return object(false);
+                }}
+              />
+            ))}
+          </div>
+        )
+      ) : null}
+      {stagesAfter && p.targetId && (
+        <ProposedStages
+          playbookId={p.targetId}
+          after={stagesAfter}
+          frame={frame}
+        />
+      )}
+    </>
+  );
+  /* Why it needed approval: the reason's ONE mark, then the requester's own
+     words, as theirs. */
+  const whyView = ((reason && !toolRun) ||
+    why.proposer ||
+    duplicate?.check.status === "unchecked") && (
+    <section aria-label={pt("review.why")} className="flex flex-col gap-3">
+      {((reason && !toolRun) || duplicate?.check.status === "unchecked") && (
+        <div className="flex flex-wrap items-center gap-2">
+          {reason && !toolRun && (
+            <DisclosedMark
+              mark={reason}
+              icon={reason.tone === "warning" ? ShieldAlert : ShieldCheck}
+              door={reasonDoor(
+                p.governanceReason,
+                p.askedBy?.governanceRule?.id ?? null,
+                role === "admin",
+                pt
+              )}
+            />
+          )}
+          {reason && !toolRun && reasonComputer && (
+            <Link
+              href={computerHref(reasonComputer.id)}
+              className="text-[12.5px] font-medium rq-ink underline underline-offset-2"
+            >
+              {reasonComputer.name}
+            </Link>
+          )}
+          {duplicate?.check.status === "unchecked" && <DuplicateUnchecked />}
+        </div>
+      )}
+      {why.proposer && <RequesterNote text={why.proposer} />}
+    </section>
+  );
+
+  /* What work can start once it applied: drawn once, wherever the body is. */
+  const startWork = <StartWorkExit proposalId={p.id} status={p.status} />;
+
+  /* Decided, ON the object (founder, 7 Dec 2026: "a slim bar for a decided
+     change, What changed folded"): one line (who decided, when, Undo), and
+     "What changed" folded under it, holding everything about the request:
+     who asked, the change as it was asked, the reason and their note. The
+     object itself follows, drawn by its own page (never inside itself). */
+  if (place === "object" && decided && status !== "approval_failed") {
+    return (
+      <div data-decided-on-object="" className="flex min-w-0 flex-col gap-1">
+        <DecidedLine
+          view={decided}
+          proposalId={p.id}
+          decidedAt={decidedAt}
+          open={null}
+          onUndone={onDecided}
+        />
+        {!madeSubject && <MadeSection landed={p.landed} />}
+        {startWork}
+        <ChangeFold>
+          <div className="flex min-w-0 flex-col gap-4">
+            <RequestHead parts={headParts} />
+            {hasChange && changeView}
+            {whyView}
+          </div>
+        </ChangeFold>
+      </div>
+    );
+  }
+
   return (
     <div
       className="flex flex-col gap-5"
@@ -1471,231 +1753,12 @@ export function ProposalReviewBody({
             onUndone={onDecided}
           />
         )}
-        <StartWorkExit proposalId={p.id} status={p.status} />
+        {startWork}
 
         {/* The change first; once it landed, the object it landed on, live,
             with the change folded under it. */}
-        <LiveOrChange
-          live={live}
-          fold={place === "object" && !!decided}
-          hasChange={
-            !!sessionUpdate ||
-            !!stagesAfter ||
-            !!appConnect ||
-            !!deferredWrites ||
-            !!docChanges ||
-            !!move ||
-            !!toolRun ||
-            !!outbound ||
-            records.length > 0
-          }
-        >
-          {sessionUpdate &&
-            (sessionLayerId ? (
-              <ProposedSession
-                sessionId={sessionLayerId}
-                view={sessionUpdate}
-                frame={frame}
-              />
-            ) : (
-              <SessionUpdateView view={sessionUpdate} />
-            ))}
-          {appConnect ? (
-            <Section label={pt("review.asksFor")}>
-              {/* The ONE access sentence: what approving lets it do, as its
-              page will say it once approved (access model B). */}
-              <p className="text-[13px] text-foreground/90">
-                {appConnect.access}
-              </p>
-              <ul className="flex flex-col gap-1">
-                {appConnect.lines.map((line) => (
-                  <li
-                    key={line.workspaceId}
-                    className="text-[13px] text-foreground/80"
-                  >
-                    {line.text}
-                  </li>
-                ))}
-              </ul>
-              <p className="text-[12.5px] text-foreground/75">
-                {pt("review.keyAfterApprove")}
-              </p>
-            </Section>
-          ) : deferredWrites ? (
-            <DeferredWritesList review={deferredWrites} />
-          ) : docChanges ? (
-            inFrame(
-              <DocumentUpdateChanges
-                payload={payload}
-                envelope={p.data}
-                documentId={p.targetType === "document" ? p.targetId : null}
-                workspaceId={p.workspaceId ? String(p.workspaceId) : null}
-                status={status}
-                actionable={actionable}
-                regions={docChanges}
-                fallback={<DocumentChanges changes={docChanges} />}
-                // On the page's own page, while it waits: an HTML page is
-                // drawn in its full-size frame there (decided, it folds).
-                fill={place === "object" && !decided}
-              />
-            )
-          ) : move && entityFramed ? (
-            <ProposedFrame
-              state={frame}
-              layer={{ op: "move" }}
-              aside={aboutDoor}
-            >
-              {drawnBy(
-                rendered("move"),
-                <ProposedObject
-                  view={objectLayerOf({
-                    record: null,
-                    move,
-                    name: p.targetName ? String(p.targetName) : null,
-                    kind: defs.targetKind,
-                    entity: true,
-                    definitions: defs.definitions,
-                    target,
-                  })}
-                  inline
-                  framed
-                  why={moveSays?.sentence ?? null}
-                  onRetry={defs.retryTarget}
-                />
-              )}
-            </ProposedFrame>
-          ) : move ? (
-            <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
-          ) : toolRun ? (
-            <>
-              {outbound && <OutboundFlowView flow={outbound} />}
-              <ToolRunArguments
-                run={toolRun}
-                drafts={toolDrafts}
-                onDraft={
-                  actionable && status === "pending" && decidesHere
-                    ? (key, text) =>
-                        setToolDrafts((d) => {
-                          const { [key]: _gone, ...rest } = d;
-                          return text === undefined
-                            ? rest
-                            : { ...rest, [key]: text };
-                        })
-                    : null
-                }
-                recorded={toolRunEdits(p.revisionHistory, {
-                  isSecretName: () => false,
-                  secretKeys: new Set(
-                    toolRun.parameters.filter((x) => x.secret).map((x) => x.key)
-                  ),
-                })}
-              >
-                {/* The reason it needed approval: said once, in Details. */}
-                {reason && <DisclosedMark mark={reason} icon={ShieldCheck} />}
-              </ToolRunArguments>
-              {/* Once it ran: what it handed back (report 48dbf93b). */}
-              {!actionable && <RunResult data={p.data} />}
-            </>
-          ) : outbound ? (
-            <OutboundFlowView
-              flow={outbound}
-              requester={p.authorName ? String(p.authorName) : null}
-            />
-          ) : records.length > 0 ? (
-            inFrame(
-              <div className="flex flex-col gap-3">
-                {groups.map((group) => (
-                  <RecordGroupList
-                    key={group.kind ?? ""}
-                    group={group}
-                    render={(record) => {
-                      const item = itemByRef.get(record.ref);
-                      const view = layerOf(record);
-                      const object = (itemLeftOut: boolean) => (
-                        <ProposedObject
-                          key={record.ref}
-                          view={view}
-                          media={recordMedia}
-                          mediaAlt={recordMediaAlt}
-                          inline={singleObject}
-                          framed={entityFramed || itemsFramed}
-                          leftOut={itemLeftOut}
-                          onRetry={defs.retryTarget}
-                          drawDocument={
-                            drawDocumentFor?.(record.title ?? null) ?? undefined
-                          }
-                        >
-                          {twinsUnderCard && (
-                            <div className="border-t border-foreground/[0.06] pt-3">
-                              <TwinDoors
-                                candidates={flatTwins}
-                                truncated={duplicate?.check.truncated}
-                              />
-                            </div>
-                          )}
-                          {item &&
-                            (actionable && decidesHere ? (
-                              <ItemTwinChoice
-                                item={item}
-                                choice={itemChoices[item.forRef]}
-                                onChoice={(choice) =>
-                                  setItemChoices((prev) => ({
-                                    ...prev,
-                                    [item.forRef]: choice,
-                                  }))
-                                }
-                                busy={false}
-                              />
-                            ) : (
-                              <div className="border-t border-foreground/[0.06] pt-3">
-                                <TwinDoors
-                                  candidates={item.resolvable}
-                                  withFor={false}
-                                />
-                              </div>
-                            ))}
-                        </ProposedObject>
-                      );
-                      if (itemsFramed) {
-                        return (
-                          <ProposedItem
-                            key={record.ref}
-                            proposalId={p.id}
-                            view={view}
-                            frame={frame}
-                            removable={removable.has(record.ref)}
-                            leftOut={leftOut.has(record.ref)}
-                          >
-                            {object}
-                          </ProposedItem>
-                        );
-                      }
-                      if (entityFramed) {
-                        return (
-                          <ProposedFrame
-                            key={record.ref}
-                            state={frame}
-                            layer={view.corner}
-                            aside={aboutDoor}
-                          >
-                            {drawnBy(rendered(view.op), object(false))}
-                          </ProposedFrame>
-                        );
-                      }
-                      return object(false);
-                    }}
-                  />
-                ))}
-              </div>
-            )
-          ) : null}
-          {stagesAfter && p.targetId && (
-            <ProposedStages
-              playbookId={p.targetId}
-              after={stagesAfter}
-              frame={frame}
-            />
-          )}
+        <LiveOrChange live={live} hasChange={hasChange}>
+          {changeView}
         </LiveOrChange>
         {turnsOn && turnsOn.unreadSkills > 0 && (
           <p className="text-[13px] text-foreground/80">
@@ -1743,44 +1806,7 @@ export function ProposalReviewBody({
         {/* Why: ONE mark (its sentence on press), then the requester's own
           words, as theirs. Worded for every status: an approved proposal
           still needed approval. */}
-        {((reason && !toolRun) ||
-          why.proposer ||
-          duplicate?.check.status === "unchecked") && (
-          <section
-            aria-label={pt("review.why")}
-            className="flex flex-col gap-3"
-          >
-            {((reason && !toolRun) ||
-              duplicate?.check.status === "unchecked") && (
-              <div className="flex flex-wrap items-center gap-2">
-                {reason && !toolRun && (
-                  <DisclosedMark
-                    mark={reason}
-                    icon={reason.tone === "warning" ? ShieldAlert : ShieldCheck}
-                    door={reasonDoor(
-                      p.governanceReason,
-                      p.askedBy?.governanceRule?.id ?? null,
-                      role === "admin",
-                      pt
-                    )}
-                  />
-                )}
-                {reason && !toolRun && reasonComputer && (
-                  <Link
-                    href={computerHref(reasonComputer.id)}
-                    className="text-[12.5px] font-medium rq-ink underline underline-offset-2"
-                  >
-                    {reasonComputer.name}
-                  </Link>
-                )}
-                {duplicate?.check.status === "unchecked" && (
-                  <DuplicateUnchecked />
-                )}
-              </div>
-            )}
-            {why.proposer && <RequesterNote text={why.proposer} />}
-          </section>
-        )}
+        {whyView}
 
         {/* What it needs from you (B5): the hand-over, before the verbs that
           wait on it. A failed approval hands over in its own card below. */}
