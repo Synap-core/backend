@@ -164,6 +164,11 @@ import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
 import {
+  CELL_LIVE_ROLES,
+  cellLiveRuleMessage,
+  makesCellLive,
+} from "../services/cells/cell-live-rule.js";
+import {
   grantWriteDenial,
   type NamedGrantPermission,
 } from "./grant-write-check.js";
@@ -1291,6 +1296,15 @@ export interface PermissionCheckBaseOpts {
    */
   proposeBeyondGrant?: boolean;
   /**
+   * The PERSON asks for a review of their own write: it is filed as a
+   * pending proposal even when their role could apply it, after the grant and
+   * RBAC rungs (a person who may not write at all is still refused). Not a
+   * force: the person chose it. Ignored for an agent (it proposes anyway).
+   * Set ONLY by `cells.versions.sendForReview` (a draft cell version sent for
+   * review by its author, founder 7 Dec 2026).
+   */
+  personRequestsReview?: boolean;
+  /**
    * Lifecycle complete escape for focus sessions (pack mode).
    *
    * Two effects when true:
@@ -1770,8 +1784,16 @@ async function evaluatePermission(
     }
   }
 
-  // 2. Determine required permission (canonical map in @synap/governance-policy)
-  const requiredPermission = requiredPermissionFor(action);
+  // 2. Determine required permission (canonical map in @synap/governance-policy).
+  // One exception: a PERSON makes a cell version live only as an owner or
+  // admin of its space (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`),
+  // so `cell/define` asks `manage` of a person. An editor then lands on the
+  // "member with an insufficient role" branch below and PROPOSES. An agent
+  // keeps `write`: it always proposes a cell (rung 2.09), and its approval is
+  // owner/admin only (`review-authority.ts`).
+  const cellLiveWrite = makesCellLive(subjectType, action);
+  const requiredPermission =
+    cellLiveWrite && !agentUserId ? "manage" : requiredPermissionFor(action);
 
   // 3-4. Check workspace permission with the person's role: an agent is
   // never a member, it acts through its person's membership.
@@ -1868,8 +1890,11 @@ async function evaluatePermission(
           const policy =
             settings?.aiGovernance?.proposalApprovalPolicy ??
             "owner_and_admins";
-          const reviewerRoles =
-            policy === "any_editor"
+          // A cell version is approved by an owner or admin whatever the
+          // space's policy (the review ladder's cell rung).
+          const reviewerRoles: string[] = cellLiveWrite
+            ? [...CELL_LIVE_ROLES]
+            : policy === "any_editor"
               ? ["owner", "admin", "editor"]
               : ["owner", "admin"];
           const reviewerRows = await db
@@ -1917,8 +1942,34 @@ async function evaluatePermission(
           },
           "Permission denied"
         );
+        // A member refused a cell write reads who can and the route open to
+        // them; a non-member keeps the membership reason.
+        if (cellLiveWrite && result.role && !isMembershipMiss) {
+          return { denied: true, reason: cellLiveRuleMessage("space") };
+        }
         return { denied: true, reason: result.reason || "Permission denied" };
       }
+    }
+
+    // 3b. A PERSON asked for a review of their own write
+    // (`personRequestsReview`): filed as a pending proposal, after the grant
+    // and RBAC rungs above, whatever their role could apply.
+    if (opts.personRequestsReview === true && !agentUserId) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        proposedByUserId: userId,
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason:
+          "Sent for review by its author: it applies once a reviewer approves it.",
+      });
     }
 
     // 4a. Beyond the key's grant, on a door that asks for it (rung 0,

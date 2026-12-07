@@ -41,7 +41,9 @@ export const CONSOLE_PAGES = {
   // Rules: the guidelines pushed into every piece of work in their scope
   // (founder, 19 Nov 2026, document b387ca45 §9). What runs by itself is
   // `automations`; who may act without asking is `governance` (Approvals).
-  rules: { path: "/rules", audience: "admin", focus: true, verb: "see-all" },
+  // Tools and Rules open to members, read-only (decision 8ec6b558): their
+  // reads are floored on the caller (pod-admin route-policy).
+  rules: { path: "/rules", audience: "member", focus: true, verb: "see-all" },
   automations: {
     path: "/automations",
     audience: "admin",
@@ -92,7 +94,7 @@ export const CONSOLE_PAGES = {
   sources: { path: "/sources", audience: "admin", focus: true, verb: "manage" },
   // What is ON the pod: capabilities, their actions, skills (`?tab=` installed
   // · actions · skills; `?focus=<capabilityId>` on installed and actions).
-  tools: { path: "/tools", audience: "admin", focus: true, verb: "manage" },
+  tools: { path: "/tools", audience: "member", focus: true, verb: "manage" },
   marketplace: {
     path: "/marketplace",
     audience: "admin",

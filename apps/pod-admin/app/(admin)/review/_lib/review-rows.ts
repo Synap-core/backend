@@ -61,6 +61,7 @@ import { consolePath } from "@synap-core/types/console";
 import {
   REVIEW_SET_MAX_IDS,
   proposalNeedsItsPage,
+  proposalOpenPath,
   proposalRequester,
   type ProposalPrincipalView,
 } from "@synap-core/types/proposals";
@@ -151,6 +152,8 @@ export interface ProposalFacts {
   id: string;
   proposalType: string;
   targetType: string;
+  /** The object it is about, when it names one. */
+  targetId?: string | null;
   viewerCanReview: boolean;
   appName?: string | null;
   agentName?: string | null;
@@ -240,6 +243,13 @@ export interface ReviewRow {
   expired: boolean;
   /** Null when the row has nothing to open. */
   detail: ReviewDetail | null;
+  /**
+   * The row's MAIN door when it stands for ONE request about one object: that
+   * object's page, the change drawn there (`proposalOpenPath`, founder 7 Dec
+   * 2026). The decision then stays a shortcut (`detail`, the dock), kept for
+   * a quick look and beside the batch. Absent: the row opens its decision.
+   */
+  objectHref?: string | null;
   /** May be approved from the row itself. */
   inlineApprove: boolean;
   /**
@@ -368,6 +378,11 @@ function proposalRow(
     reason: null,
     expiresAt: null,
     detail: sampleId ? { kind: "proposal", proposalId: sampleId } : null,
+    // One request (never a cluster: its members may be about other objects).
+    objectHref:
+      sample && members?.length === 1 && members[0] === sampleId
+        ? proposalOpenPath({ ...sample, status: "pending" })
+        : null,
     inlineApprove:
       changes &&
       approvable &&

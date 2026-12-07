@@ -698,6 +698,9 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
         {
           availBytes: d?.availBytes ?? null,
           totalBytes: d?.totalBytes ?? null,
+          // What the history and the growth fit read (df's used): the
+          // forecast's value (`forecast.ts`).
+          usedBytes: d?.usedBytes ?? null,
           // Whole days (floor), null = not filling or no forecast yet.
           daysLeft:
             forecast?.daysLeft != null

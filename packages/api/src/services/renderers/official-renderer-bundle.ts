@@ -67,10 +67,12 @@ import {
 } from "./install-timing.js";
 import {
   installRendererBundle,
+  readInstalledRendererBundleVersion,
   type InstalledRendererBundle,
 } from "./install-renderer-bundle.js";
 import { isSecureControlPlane } from "./control-plane-transport.js";
 import {
+  rendererBundleFailureMessage,
   rendererBundleReasonCode,
   reportRendererBundleOutcome,
 } from "./renderer-bundle-outcome.js";
@@ -473,14 +475,24 @@ export async function installOfficialRendererBundle(input: {
   } catch (err) {
     const summary = timer.finish("failed");
     if (received) {
-      void reportRendererBundleOutcome({
-        slug: input.slug,
-        version: received,
-        phase: "install_failed",
-        reasonCode: rendererBundleReasonCode(err),
-        appliedBy,
-        summary,
-      });
+      const version = received;
+      // Never awaited, never throws: the installed version is read after
+      // the install gave up (an unreadable one is left out of the report).
+      void readInstalledRendererBundleVersion(input.slug)
+        .catch(() => undefined)
+        .then((fromVersion) =>
+          reportRendererBundleOutcome({
+            slug: input.slug,
+            version,
+            phase: "install_failed",
+            reasonCode: rendererBundleReasonCode(err),
+            message: rendererBundleFailureMessage(err),
+            appliedBy,
+            fromVersion,
+            summary,
+          })
+        )
+        .catch(() => undefined);
     }
     throw err;
   }

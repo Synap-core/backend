@@ -19,6 +19,7 @@ import {
   type CellBridgeMutateResult,
   type CellBridgeTarget,
   type CellFrameHostOptions,
+  type CellFrameReview,
   type CellFrameProposed,
   type CellFrameWriteRequest,
 } from "./index.js";
@@ -26,6 +27,8 @@ import {
 const SPACE = "11111111-1111-4111-8111-111111111111";
 const ENTITY = "22222222-2222-4222-8222-222222222222";
 const VIEW = "33333333-3333-4333-8333-333333333333";
+/** The sample data a host in review answers from. */
+const SAMPLE = async () => ({ items: ["sample"] });
 
 /**
  * A fake frame window and the reply port its document hands over in its hello
@@ -184,6 +187,24 @@ describe("the module frame host", () => {
     expect(on.status.mock.calls).toEqual([
       [{ state: "error", message: "Not a list", reason: "not-drawn" }],
       [{ state: "error", message: "boom" }],
+    ]);
+  });
+
+  it("an error that needs a subject reaches the host as needs-subject, not as a bare failure", async () => {
+    const { on, send } = setup();
+    await send({
+      type: "synap:error",
+      message: "This renderer was opened without anything to show.",
+      reason: "needs-subject",
+    });
+    expect(on.status.mock.calls).toEqual([
+      [
+        {
+          state: "error",
+          message: "This renderer was opened without anything to show.",
+          reason: "needs-subject",
+        },
+      ],
     ]);
   });
 
@@ -690,7 +711,9 @@ describe("a frame drawing a proposed state (frame contract v9)", () => {
 
 describe("review mode: a cell not approved yet (review-mode.ts)", () => {
   it("every write is denied with the review reason, and nothing reaches the pod", async () => {
-    const { posted, write, send } = setup({ review: { source: "pod" } });
+    const { posted, write, send } = setup({
+      review: { source: "pod", sample: SAMPLE },
+    });
     await send({
       type: "synap:mutate",
       id: "m1",
@@ -721,7 +744,9 @@ describe("review mode: a cell not approved yet (review-mode.ts)", () => {
   });
 
   it("no link leaves it: navigate, a web address, open-panel and surface:open reach no host door", async () => {
-    const { on, send } = setup({ review: { source: "pod" } });
+    const { on, send } = setup({
+      review: { source: "pod", sample: SAMPLE },
+    });
     await send({
       type: "synap:navigate",
       target: { type: "entity", id: "e1" },
@@ -746,8 +771,42 @@ describe("review mode: a cell not approved yet (review-mode.ts)", () => {
     expect(on.openSurface).not.toHaveBeenCalled();
   });
 
-  it("a candidate of this pod reads through the host's door (the server narrows it)", async () => {
-    const { posted, read, send } = setup({ review: { source: "pod" } });
+  it("a candidate of this pod reads SAMPLE data by default: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    for (const review of [
+      { source: "pod", sample } as const,
+      { source: "pod", sample, withMyData: false } as const,
+      // Only `true` opts in: a truthy look-alike is not the person's choice.
+      {
+        source: "pod",
+        sample,
+        withMyData: "true" as unknown as boolean,
+      } as const,
+    ]) {
+      const { posted, read, send } = setup({ review });
+      await send({
+        type: "synap:query",
+        id: "q1",
+        operation: "entities.list",
+        params: { profileSlug: "deal" },
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(posted[0]!.message).toMatchObject({
+        type: "synap:query:result",
+        id: "q1",
+        data: { items: ["sample"] },
+      });
+    }
+    expect(sample).toHaveBeenCalledWith("entities.list", {
+      profileSlug: "deal",
+    });
+  });
+
+  it("once the person chose Run with my data, a candidate of this pod reads through the host's door (the server narrows it)", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup({
+      review: { source: "pod", sample, withMyData: true },
+    });
     await send({
       type: "synap:query",
       id: "q1",
@@ -755,11 +814,31 @@ describe("review mode: a cell not approved yet (review-mode.ts)", () => {
       params: { profileSlug: "deal" },
     });
     expect(read).toHaveBeenCalledTimes(1);
+    expect(sample).not.toHaveBeenCalled();
     expect(posted[0]!.message).toMatchObject({
       type: "synap:query:result",
       id: "q1",
       data: { items: [1] },
     });
+  });
+
+  it("a candidate from outside the pod has no opt-in: sample data even with withMyData", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { read, send } = setup({
+      review: {
+        source: "outside",
+        sample,
+        withMyData: true,
+      } as unknown as CellFrameReview,
+    });
+    await send({
+      type: "synap:query",
+      id: "q1",
+      operation: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledTimes(1);
   });
 
   it("a candidate from outside the pod reads sample data only: the host's door is never called", async () => {

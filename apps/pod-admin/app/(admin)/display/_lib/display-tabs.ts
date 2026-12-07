@@ -84,12 +84,13 @@ export type DisplayPlaceKey = (typeof DISPLAY_PLACES)[number]["key"];
 
 /**
  * The console (founder-validated design, 6 Dec 2026, proposal e02f38db): the
- * sidebar's three sections, each one place, whose items open in the canvas
- * beside one inspector. Each section's list is a gallery of previews; an
- * item opens with `?open=<key>` on the same place, so the list, the tree and
- * the open item are one address. The other places (Views and boards, Single
- * objects, Renderers) keep their own pages and are listed under the
- * sections, as plain doors.
+ * sidebar's three sections, each one place whose list is a gallery of
+ * previews. An item (a look, a cell, a page) opens as its OWN full page
+ * (founder, 7 Dec 2026): `/display/looks/kinds/<slug>`,
+ * `/display/blocks/cells/<key>`, `/display/pages/<id>`, its canvas and
+ * inspector at full width, a trail back to its section. The other places
+ * (Views and boards, Single objects, Renderers) keep their own pages and are
+ * listed under the sections, as plain doors.
  */
 export const CONSOLE_SECTIONS = [
   { key: "looks", place: "kinds", label: "section.looks" },
@@ -113,7 +114,11 @@ export const OTHER_PLACES = [
   label: DisplayCopyKey;
 }[];
 
-/** The query that opens one item of a section in the canvas. */
+/**
+ * The query that opened an item inside its section's list before item pages
+ * (`?open=<key>`): an old address, redirected to the item's page
+ * (`useOpenRedirect`), never written any more.
+ */
 export const OPEN_PARAM = "open";
 
 /** The query that filters a section by where its items live (shared). */
@@ -127,8 +132,10 @@ export function consoleSectionOf(
 }
 
 /**
- * The ONE spelling of a link to an item of a section: its place, the place's
- * current filters (`query`), and the item. `key` null = the section's list.
+ * The ONE spelling of a link to an item of a section: its own page under its
+ * place (`/display/blocks/cells/<key>`, the key encoded: a cell key holds
+ * colons), with the place's current filters (`query`) so its trail returns
+ * to the filtered list. `key` null = the section's list.
  */
 export function consoleItemHref(
   place: DisplayPlaceKey,
@@ -137,8 +144,39 @@ export function consoleItemHref(
 ): string {
   const next: Record<string, string> = { ...(query ?? {}) };
   delete next[OPEN_PARAM];
-  if (key) next[OPEN_PARAM] = key;
-  return displayTabHref(place, next);
+  if (!key) return displayTabHref(place, next);
+  const href = `${displayTabHref(place)}/${encodeURIComponent(key)}`;
+  const qs = new URLSearchParams(next).toString();
+  return qs ? `${href}?${qs}` : href;
+}
+
+/**
+ * The item a pathname is the page of (`/display/pages/<id>`), or null: a
+ * list, another place, an old address. Only the console's sections have
+ * item pages; the key comes back decoded (`displayItemKey`).
+ */
+export function displayItemOf(
+  pathname: string
+): { place: DisplayPlaceKey; section: ConsoleSectionKey; key: string } | null {
+  const place = activeDisplayPlace(pathname);
+  const section = consoleSectionOf(place);
+  if (!place || !section) return null;
+  const depth = displayPlacePath(place).split("/").length;
+  const rest = segments(pathname).slice(depth);
+  if (rest.length !== 1 || !rest[0]) return null;
+  return { place, section, key: displayItemKey(rest[0]) };
+}
+
+/**
+ * An item's key as its route segment gives it, decoded once (a segment
+ * that is not valid encoding is kept as it came).
+ */
+export function displayItemKey(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 /** The places of a tab, in order (one for a tab with no parts). */

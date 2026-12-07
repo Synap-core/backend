@@ -163,6 +163,7 @@ import { BUILTIN_VERBS } from "../../capabilities/builtin-verbs.js";
 import { revertCleanupPackItem } from "../revert-item.js";
 import { acceptedItemRefs, fileCleanupPacks } from "../cleanup-pack.js";
 import {
+  getCleanupAction,
   registerCleanupAction,
   unregisterCleanupAction,
   type CleanupActionHandler,
@@ -353,6 +354,14 @@ const merge = (loser: string, winner = "w") => ({
   analysis,
 });
 const M_REF = (loser: string) => stableItemRef("merge_entities", loser);
+/** The test-only handlers of this file, by the action each stands in for. */
+const TEST_HANDLERS = [
+  mergeHandler,
+  brokenReadHandler,
+  personOnlyHandler,
+] as unknown as CleanupActionHandler[];
+/** The real handlers they step aside (restored after the file). */
+const realHandlers: CleanupActionHandler[] = [];
 
 beforeAll(async () => {
   for (const t of [
@@ -375,15 +384,22 @@ beforeAll(async () => {
     await h.client!.exec(ddlFor(t as PgTable));
   }
   registerPodHygieneExecutors();
-  registerCleanupAction(mergeHandler);
-  registerCleanupAction(brokenReadHandler);
-  registerCleanupAction(personOnlyHandler);
+  // The registry's own behaviour is pinned with test-only handlers: each real
+  // handler of the same action (tested in its own suite) steps aside for
+  // this file, and is put back after it.
+  for (const handler of TEST_HANDLERS) {
+    const real = getCleanupAction(handler.action);
+    if (real) realHandlers.push(real);
+    unregisterCleanupAction(handler.action);
+    registerCleanupAction(handler);
+  }
 });
 
 afterAll(() => {
-  unregisterCleanupAction("merge_entities");
-  unregisterCleanupAction("merge_playbooks");
-  unregisterCleanupAction("retire_agent");
+  for (const handler of TEST_HANDLERS) {
+    unregisterCleanupAction(handler.action);
+  }
+  for (const real of realHandlers) registerCleanupAction(real);
 });
 
 beforeEach(async () => {
@@ -514,6 +530,9 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
       targetId: "c1",
       targetName: "Acme",
     };
+    // An action with no handler: add_link's real one steps aside here.
+    const realLink = getCleanupAction("add_link");
+    unregisterCleanupAction("add_link");
     const out = await proposeCleanupPack({
       callerUserId: A,
       agentUserId: null,
@@ -529,6 +548,8 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
         },
       ],
       now: NOW,
+    }).finally(() => {
+      if (realLink) registerCleanupAction(realLink);
     });
     expect(out).toEqual({
       status: "nothing_to_file",
@@ -746,7 +767,12 @@ describe("approval through the registry", () => {
         }),
       ]
     );
-    const result = await approve(id, A);
+    // An action with no handler: add_link's real one steps aside here.
+    const realLink = getCleanupAction("add_link");
+    unregisterCleanupAction("add_link");
+    const result = await approve(id, A).finally(() => {
+      if (realLink) registerCleanupAction(realLink);
+    });
     expect((await row(id)).data.outcomes[ref]).toMatchObject({
       outcome: "refused",
       reason: expect.stringContaining("cannot apply"),

@@ -4102,7 +4102,7 @@ export function toolDefinitions() {
           .max(SESSION_QUERY_MAX_CHARS)
           .optional()
           .describe(
-            "Optional: only sessions found by these words, any age: topics split by commas, a topic matching when all its words (3+ letters) are in the title or goal. Words, not meaning. `topics[]` says what each found (matched 0 = none by these words, not 'not started')."
+            "Optional: only sessions found by these words, any age: topics split by commas, a topic matching when all its words (3+ letters) are in the title or goal, or by meaning (its embedding near the session's title and goal). `topics[]` says what each found: byWords, byMeaning with similarity, meaning unavailable when it could not be read (matched 0 = none found, not 'not started')."
           ),
         kind: z
           .enum([...SESSION_KINDS, "all"])
@@ -4436,7 +4436,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The one verb for 'build me an app / a UI for this playbook'. From the playbook and the kind it works (its declared lifecycle), files ONE proposal holding: the kind's pipeline view, a dashboard (bento) over the same kind, a generated board cell drawn live from flow.of (columns = states in order, headed by the owning stage; governed moves), and that board on the playbook's page. Nothing is created until a person approves it; `proposed` is success, pass on reviewUrl. Parts that already exist are skipped (`alreadyExists`), a page that already shows something is never replaced (`leftOut`), and a second call returns the same pending proposal (`status: duplicate`). Refused with the next step when the playbook works no kind or the kind has no lifecycle (synap_declare_lifecycle).",
+        "The one verb for 'build me an app / a UI for this playbook'. From the playbook and the kind it works (its declared lifecycle), files ONE proposal holding: the kind's pipeline view, a dashboard (bento) over the same kind, a generated board cell drawn live from flow.of (columns = states in order, headed by the owning stage; governed moves), that board on the playbook's page, and its app record (an `app`). Nothing is created until a person approves it; `proposed` is success, pass on reviewUrl. Parts that already exist are skipped (`alreadyExists`), a page that already shows something is never replaced (`leftOut`), and a second call returns the same pending proposal (`status: duplicate`). Refused with the next step when the playbook works no kind or the kind has no lifecycle (synap_declare_lifecycle).",
       input: z.object({
         playbookId: z
           .string()

@@ -4750,6 +4750,29 @@ export interface AiPosture {
 	directives?: string[];
 }
 /**
+ * A VISUAL IDENTITY — a colour slot and a mark, the project model, shared.
+ *
+ * A project stores its identity in two columns (`projects.color_slot`,
+ * `projects.icon`); a space stores the SAME two values in
+ * `workspaces.settings.identity` (founder, 6 Dec 2026, decision 8ec6b558:
+ * spaces get the same visual identity model as projects). One shape, one rule
+ * per value: the slot is `isProjectColorSlot`, the icon is `isProjectIcon`.
+ * The write doors validate with the shared Zod schema built from those two
+ * (`packages/api/src/schemas/visual-identity.ts`); this file is the type and
+ * the tolerant read.
+ *
+ * Absent = not chosen: a surface then derives the slot from the id
+ * (`resolveProjectColorSlot`) and draws the initials, never writing back.
+ *
+ * Pure and dependency-free, like the rest of this folder.
+ */
+export interface VisualIdentity {
+	/** A slot 1–12 in the identity palette; absent = derived from the id. */
+	colorSlot?: number;
+	/** One emoji or `glyph:<lucide-name>`; absent = the initials. */
+	icon?: string;
+}
+/**
  * THE SPACE BRIEF — how an agent works inside one space (workspace).
  *
  * ONE type, ONE reader. Stored at `workspace.settings.onboarding` (the key is
@@ -5645,6 +5668,14 @@ export interface WorkspaceSettings {
 	 * inferred intent is never stored.
 	 */
 	intent?: WorkspaceIntentSettings | null;
+	/**
+	 * The space's VISUAL IDENTITY — the same colour slot and mark a project
+	 * carries (decision 8ec6b558), one type (`VisualIdentity`,
+	 * `@synap-core/types/projects`). Written by a person through
+	 * `workspaces.update` (validated there with the shared schema); read through
+	 * `readVisualIdentity`. Absent or null = none chosen (derived slot, initials).
+	 */
+	identity?: VisualIdentity | null;
 	/**
 	 * System-reserved slug identifying built-in workspaces created by the backend.
 	 * Used for idempotent re-creation (e.g. 'pod-admin').
@@ -7595,6 +7626,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"cursor"
 	];
+	readonly "pod.forecasts": readonly [
+	];
 	readonly "profiles.get": readonly [
 		"identifier",
 		"fill"
@@ -7640,6 +7673,56 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 };
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
+/** Where a forecast stands, as the pod-health tick marks it. */
+export type PodForecastLevel = "critical" | "ok" | "unavailable" | "warning";
+/**
+ * Why a forecast has no days-left figure: too little history to fit a trend
+ * (`history`), a trend that is flat or shrinking (`not-growing`), or a value
+ * the host did not send this time (`unread`). Null when it has one.
+ */
+export type PodForecastGap = "history" | "not-growing" | "unread";
+/** One point of the history the trend was fitted to. */
+export interface PodForecastPoint {
+	at: string;
+	value: number;
+}
+/** One measured trend: a value, its limit, its growth and when it reaches the limit. */
+export interface PodForecast {
+	/** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
+	subject: string;
+	/** What is measured: today only `disk`. */
+	kind: "disk";
+	/** The measured thing's own name (`data`, `docker`). */
+	label: string;
+	unit: "bytes";
+	level: PodForecastLevel;
+	/** When its alert began (null when it is not alerting). */
+	since: string | null;
+	value: number | null;
+	limit: number | null;
+	free: number | null;
+	/** The value as a share of the limit (0-100), the threshold's measure. */
+	percent: number | null;
+	/** Growth a day over the history (least squares); negative = shrinking. */
+	growthPerDay: number | null;
+	/** Whole days until the limit at that rate; null with a `gap`. */
+	daysLeft: number | null;
+	/** How many days the history spans. */
+	historyDays: number | null;
+	gap: PodForecastGap | null;
+	/** The history the trend was fitted to, oldest first. */
+	history: PodForecastPoint[];
+}
+/** The `pod.forecasts` answer. */
+export interface PodForecastsAnswer {
+	/** When the host last sent its readings (null: never). */
+	sampledAt: string | null;
+	/** fresh | stale | unreadable | absent: the host's readings, as health reads them. */
+	hostState: "absent" | "fresh" | "stale" | "unreadable";
+	/** The least history (days) a trend is fitted on. */
+	minHistoryDays: number;
+	forecasts: PodForecast[];
+}
 declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly create_entity: {
 		readonly profileSlug: "string!";
@@ -12198,6 +12281,7 @@ export interface WorkspacePlacement {
  * gravity".
  */
 export type ProjectResolutionRung = 1 | 2 | 3 | 3.5 | 4;
+export type BackupHealth = "failed" | "never" | "ok" | "stale" | "suspect";
 /** What a run used: recorded in the run's definition snapshot. */
 export interface GuidanceUsed {
 	ref: string;
@@ -14034,6 +14118,27 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_TYPES: readonly [
+	"site",
+	"private-app",
+	"landing"
+];
+export type AppType = (typeof APP_TYPES)[number];
+declare const APP_MADE_BY: readonly [
+	"website-factory",
+	"playbook"
+];
+export type AppMadeBy = (typeof APP_MADE_BY)[number];
+declare const APP_READ_SCOPES: readonly [
+	"space",
+	"pod"
+];
+export type AppReadScope = (typeof APP_READ_SCOPES)[number];
+/** One kind the app reads (`reads`): kinds, never entity ids. */
+export interface AppRead {
+	kind: string;
+	scope: AppReadScope;
+}
 /** Why a declared `relation` was not written to `relation_def_id`. */
 export type PropertyRelationRefusedReason = 
 /** The owning profile never entered `profileMap` (kind conflict → skipped). */
@@ -22655,6 +22760,41 @@ export interface OpenAccessRequestRow {
 	readonly holderName: string | null;
 	readonly updatedAt: Date;
 }
+export interface MadeAppRow {
+	id: string;
+	title: string;
+	appType: AppType | null;
+	/** The lifecycle status (`appStatus`) and its category, from the columns. */
+	status: string | null;
+	statusCategory: string | null;
+	address: string | null;
+	/** The space it belongs to (the entity's own home). */
+	workspaceId: string | null;
+	reads: AppRead[];
+	madeBy: AppMadeBy | null;
+	siteId: string | null;
+	updatedAt: string;
+}
+export interface UnrecordedSiteRow {
+	siteId: string;
+	projectId: string;
+	/** The project's name, when the reader may read the project. */
+	name: string | null;
+	workspaceId: string | null;
+	/** The site's own state (`draft` / `published`): its public doors' authority. */
+	state: string | null;
+	updatedAt: string;
+}
+export type MadeOnPodSection<T> = {
+	rows: T[];
+	status: "ok";
+} | {
+	status: "error";
+};
+export interface MadeOnPod {
+	records: MadeOnPodSection<MadeAppRow>;
+	sites: MadeOnPodSection<UnrecordedSiteRow>;
+}
 export interface QueueHealth {
 	failed: number;
 	pastDue: number;
@@ -28293,6 +28433,39 @@ export interface ArchivedAutomationRef {
 	id: string;
 	name: string;
 }
+export interface AdminSpaceLinkedProject {
+	id: string;
+	name: string;
+	colorSlot: number | null;
+}
+export interface AdminSpaceOverview {
+	id: string;
+	name: string;
+	description: string | null;
+	/** `settings.intent.label` — the purpose word; null = none declared. */
+	intentLabel: string | null;
+	/** `settings.identity`, read (`readVisualIdentity`); `{}` = none chosen. */
+	identity: VisualIdentity;
+	workspaceType: string;
+	systemSlug: string | null;
+	archivedAt: string | null;
+	createdAt: string;
+	memberCount: number;
+	/** Listable, live entities whose space this is. */
+	entityCount: number;
+	/** Distinct kinds (`entities.type`) among those entities. */
+	kindCount: number;
+	/** Latest `updated_at` among those entities; null = none. */
+	lastActivityAt: string | null;
+	/** Projects that use this space, oldest link first. */
+	linkedProjects: AdminSpaceLinkedProject[];
+	/** `settings.sourceRoles`: domain → role (no space ids in it). */
+	sourceRoles: Record<string, WorkspaceSourceRole>;
+	/** Space ids this space takes defaults from (`settings.defaultSources`). */
+	readsFrom: string[];
+	/** Space ids whose `settings.defaultSources` point at this space. */
+	feeds: string[];
+}
 export type InviteAccepted = {
 	status: "accepted";
 	type: "workspace";
@@ -29502,6 +29675,8 @@ export interface ApplyGovConfigChangeResult {
 	ids: string[];
 	subject: SettingsUpdateProposalData["store"];
 }
+/** Where a kept version stands. Derived on read, never stored. */
+export type CellVersionState = "approved" | "draft" | "in_review" | "live" | "superseded";
 export interface RendererStatus {
 	bundle: {
 		reactVersion: string;
@@ -30784,6 +30959,38 @@ export interface WorkGraphEntity {
 	/** The status's fixed category; `null` = no lifecycle. */
 	category: LifecycleCategory | null;
 }
+export interface SessionTopic {
+	/** The topic as the person wrote it, trimmed. */
+	topic: string;
+	/** Its words, lower-cased, as matched. */
+	words: string[];
+}
+export interface SessionMeaningMatch {
+	sessionId: string;
+	/** Cosine similarity with the topic, 0-1, rounded to 3 decimals. */
+	similarity: number;
+}
+export interface ResumeTopic extends SessionTopic {
+	/**
+	 * How many window sessions this topic found, by its words or its meaning.
+	 * 0 = none found (not "not started"); with `meaning.status: unavailable`,
+	 * none by its words only.
+	 */
+	matched: number;
+	/** Words first, then meaning, each once. */
+	sessionIds: string[];
+	/** The window sessions holding every word of the topic. */
+	byWords: string[];
+	/** The window sessions it means, most similar first, with the similarity. */
+	byMeaning: SessionMeaningMatch[];
+	/** Whether the meaning half could be read. */
+	meaning: {
+		status: "ok";
+	} | {
+		reason: string;
+		status: "unavailable";
+	};
+}
 /** What an edge end is when it is not a session (B4). */
 export type WorkGraphEndKind = "entity" | "track";
 export interface WorkGraphEdge {
@@ -31947,6 +32154,52 @@ export interface ProjectAutomation {
 	description: string | null;
 	triggerType: string;
 	status: string | null;
+}
+/**
+ * `projects.adminList` — every project on the pod, as a CARD reads it
+ * (founder, 6 Dec 2026, decision 8ec6b558: pod admin's "app store" grid of
+ * Projects; each card shows what the project is and what it is linked to).
+ *
+ * `projects.list` returns only the caller's own projects; this is the pod-wide
+ * twin for a pod admin (checked by `podAdminProcedure`), with no membership
+ * floor. tRPC only: the Hub has no admin twin for projects (its admin reads
+ * are pod-admin pages, which speak tRPC).
+ *
+ * Three independent queries, run together, whatever the number of projects
+ * (read-performance: no N+1, no whole JSONB in a list):
+ *   1. the projects with their main goal's name (a left join on the
+ *      `main_goal_id` pointer, uuid to uuid);
+ *   2. goal counts per project, grouped: total, and open = LIVE
+ *      (`LIVE_PROJECT_TRACK_STATUSES`, the one live set);
+ *   3. the spaces each project USES (`project --uses--> workspace` links,
+ *      the one project↔space usage edge), oldest link first, as `get` does.
+ */
+export interface AdminProjectRef {
+	id: string;
+	name: string;
+}
+export interface AdminProjectCard {
+	id: string;
+	name: string;
+	description: string | null;
+	status: string;
+	phase: string | null;
+	colorSlot: number | null;
+	icon: string | null;
+	sample: boolean;
+	targetDate: string | null;
+	/** The project's home space; null = pod-personal. */
+	workspaceId: string | null;
+	/** Owner (user id). */
+	userId: string;
+	createdAt: string;
+	/** The named main goal; null = none named. */
+	mainGoal: AdminProjectRef | null;
+	/** Live goals (proposed, agreed, ready, active, paused). */
+	openGoalCount: number;
+	goalCount: number;
+	/** Spaces this project uses, oldest link first. */
+	usedWorkspaces: AdminProjectRef[];
 }
 /** One thing the project's work produced. */
 export interface ProjectOutputItem {
@@ -37050,6 +37303,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revoked_at: Date | null;
 			}[];
 		}>;
+		madeOnPod: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: MadeOnPod;
+		}>;
 		narrow: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				approved: {
@@ -40860,6 +41118,171 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		versions: import("@trpc/server").TRPCBuiltRouter<{
+			ctx: Context;
+			errorShape: {
+				code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+				data: {
+					candidates?: {
+						id: string;
+						title: string | null;
+						type: string;
+					}[] | undefined;
+					captureQuestionStatus?: string | undefined;
+					causeUrl?: string | undefined;
+					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+					currentStatus?: string | null;
+					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+					expectedStatus?: string | null;
+					fieldErrors?: FieldErrors;
+					httpStatus: number;
+					opRef?: string | undefined;
+					path?: string;
+					pendingProposalId?: string | undefined;
+					proposalId?: string | undefined;
+					reasonCode?: string;
+					stack?: string;
+				};
+				message: string;
+			};
+			meta: object;
+			transformer: true;
+		}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+			approve: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					liveVersion: number | null;
+					typeKey: string;
+				};
+			}>;
+			get: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					approvedFrom: number | null;
+					cellId: string;
+					contentSha256: string | null;
+					createdAt: Date;
+					createdBy: string | null;
+					definition: {
+						anchorKinds: unknown;
+						category: unknown;
+						configSchema: unknown;
+						contentKind: unknown;
+						contentSha256: unknown;
+						defaultConfig: unknown;
+						defaultSize: unknown;
+						deps: unknown;
+						description: unknown;
+						externalHosts: unknown;
+						fallback: unknown;
+						icon: unknown;
+						minSize: unknown;
+						name: unknown;
+						placements: unknown;
+						reads: unknown;
+						rendererSource: unknown;
+						rendererType: unknown;
+						version: unknown;
+						viewRendererViewTypes: unknown;
+						writes: unknown;
+					};
+					draft: boolean;
+					liveVersion: number | null;
+					proposalId: string | null;
+					reviewProposalId: string | null;
+					state: CellVersionState;
+					typeKey: string;
+					version: number;
+					workspaceId: string | null;
+				};
+			}>;
+			list: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					cellId: string;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					liveVersion: number | null;
+					typeKey: string;
+					versions: {
+						approvedFrom: number | null;
+						contentSha256: string | null;
+						createdAt: Date;
+						createdBy: string | null;
+						draft: boolean;
+						name: string | null;
+						proposalId: string | null;
+						reviewProposalId: string | null;
+						state: CellVersionState;
+						version: number;
+					}[];
+					workspaceId: string | null;
+				};
+			}>;
+			revise: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					version: number;
+				};
+			}>;
+			saveDraft: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					baseVersion?: number | undefined;
+					cellId: string;
+					changes: {
+						configSchema?: Record<string, unknown> | undefined;
+						contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget" | undefined;
+						defaultConfig?: Record<string, unknown> | undefined;
+						description?: string | null | undefined;
+						icon?: string | null | undefined;
+						minSize?: {
+							h: number;
+							w: number;
+						} | null | undefined;
+						name?: string | undefined;
+						reads?: unknown;
+						rendererSource?: string | undefined;
+						viewTypes?: string[] | null | undefined;
+						writes?: unknown;
+					};
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					version: number;
+				};
+			}>;
+			sendForReview: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					reasoning?: string | undefined;
+					version: number;
+				};
+				meta: object;
+				output: {
+					deduped?: boolean;
+					proposalId: string;
+					reviewPath?: string;
+					reviewUrl?: string;
+					status: "proposed";
+				};
+			}>;
+		}>>;
 	}>>;
 	channelGateway: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
@@ -47461,6 +47884,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				nodes: WorkGraphAppNode[];
 				pullRequests: WorkGraphPullRequest[];
 				sections: WorkGraphSections;
+				topics?: ResumeTopic[];
 				window: WorkGraphWindow;
 			};
 		}>;
@@ -58204,6 +58628,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		forecasts: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PodForecastsAnswer;
+		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -60566,6 +60995,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminList: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminProjectCard[];
+		}>;
 		automations: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				projectId: string;
@@ -65393,6 +65827,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "proposal";
 					proposalId: string;
 				};
+				withMyData?: boolean | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -65791,8 +66226,26 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				cadenceMinutes: number | null;
+				health: BackupHealth;
+				lastAttemptAt: Date | null;
+				lastAttemptDetail: string | null;
 				lastBackupAt: Date | null;
+				lastDrill: {
+					at: Date;
+					detail: string | null;
+					status: "failed" | "ok" | "suspect";
+				} | null;
 				location: string | null;
+				offsite: boolean;
+				recent: {
+					at: Date;
+					detail: string | null;
+					kind: "backup" | "drill";
+					offsite: boolean | null;
+					sizeBytes: number | null;
+					status: "failed" | "ok" | "suspect";
+				}[];
 				sizeBytes: number | null;
 				status: "error" | "never" | "ok" | "stale";
 			};
@@ -69029,6 +69482,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				updatedAt: Date;
 				workspaceType: string;
 			}[];
+		}>;
+		adminOverview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminSpaceOverview[];
 		}>;
 		applyDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

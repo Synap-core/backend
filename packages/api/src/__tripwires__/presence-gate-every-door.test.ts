@@ -188,6 +188,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
   const EVERYDAY_DECISIONS: Record<string, string> = {
     "routers/intelligence.ts approveProposal":
       "forwards to the AI service's own proposal list (hubProxyFetch); any pod write it leads to comes back through the pod's own approve doors",
+    "routers/cell-versions.ts approve":
+      "an owner or admin makes their space's draft cell version live (cellLiveRefusal), the same write a cell/define approval makes; cell/define is not a SENSITIVE_APPROVALS type, so its approval through applyProposalApproval asks no proof either",
   };
 
   /** Every tRPC mutation named approve…/…Approve…/decide…, with its body. */

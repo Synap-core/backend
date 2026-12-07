@@ -60,8 +60,24 @@ export interface BackupStatus {
   lastBackup: BackupRunSummary | null;
   lastSuccess: BackupRunSummary | null;
   lastDrill: BackupRunSummary | null;
+  /** The newest runs, backups and drills, newest first (at most RECENT_RUNS). */
+  recent: BackupRunEntry[];
+  /**
+   * How often a backup runs, as the ledger shows it: the median gap between
+   * the newest backup runs, in minutes; null with fewer than three runs. Read
+   * from what ran, never from a setting the pod cannot see.
+   */
+  cadenceMinutes: number | null;
   staleAfterHours: number;
 }
+
+/** One run of the ledger, with what it was. */
+export interface BackupRunEntry extends BackupRunSummary {
+  kind: "backup" | "drill";
+}
+
+/** How many runs `recent` carries. */
+export const RECENT_BACKUP_RUNS = 5;
 
 function iso(v: Date | string): string {
   return (v instanceof Date ? v : new Date(v)).toISOString();
@@ -79,6 +95,27 @@ function summarize(row: BackupRunDbRow | undefined): BackupRunSummary | null {
     drillFingerprint: row.drill_fingerprint,
     detail: row.detail,
   };
+}
+
+/**
+ * The median gap between the newest backup runs (newest first), in whole
+ * minutes; null with fewer than three runs. A skipped or failed run counts:
+ * the loop ran.
+ */
+export function backupCadenceMinutes(
+  backupsNewestFirst: ReadonlyArray<BackupRunDbRow>
+): number | null {
+  const times = backupsNewestFirst
+    .slice(0, 7)
+    .map((r) => +new Date(r.started_at));
+  if (times.length < 3) return null;
+  const gaps = times
+    .slice(1)
+    .map((t, i) => times[i] - t)
+    .filter((g) => g > 0)
+    .sort((a, b) => a - b);
+  if (gaps.length < 2) return null;
+  return Math.round(gaps[Math.floor(gaps.length / 2)] / 60_000);
 }
 
 /** Pure projection. `rows` may come in any order. */
@@ -106,12 +143,21 @@ export function projectBackupStatus(
     status = "stale";
   else status = "ok";
 
+  const recent = newestFirst
+    .filter((r) => r.kind === "backup" || r.kind === "drill")
+    .slice(0, RECENT_BACKUP_RUNS)
+    .map((r) => ({
+      ...(summarize(r) as BackupRunSummary),
+      kind: r.kind as BackupRunEntry["kind"],
+    }));
   return {
     status,
     offsite: Boolean(lastSuccess?.snapshotId),
     lastBackup,
     lastSuccess,
     lastDrill,
+    recent,
+    cadenceMinutes: backupCadenceMinutes(backups),
     staleAfterHours: BACKUP_STALE_AFTER_MS / 3_600_000,
   };
 }

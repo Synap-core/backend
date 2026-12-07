@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  LOOK_FILTER_CHOOSERS,
   chosenByOf,
+  hasChosenLook,
+  isDefaultPart,
+  lookAnswersOf,
   kindLookRows,
+  splitLooks,
   lookWriteOutcome,
   pickableCells,
+  canResetFrom,
   resetScopeOf,
   slugPages,
   writeSpaceFor,
@@ -30,6 +36,16 @@ describe("who chose a look", () => {
     expect(resetScopeOf("profile")).toBe("pod");
     expect(resetScopeOf("pod")).toBe("pod");
     expect(resetScopeOf("default")).toBe(null);
+  });
+
+  it("offers Reset only for a choice the pod can clear (never a pod-wide one)", () => {
+    expect(canResetFrom("user")).toBe(true);
+    expect(canResetFrom("workspace")).toBe(true);
+    // The server refuses clearing a pod-scoped default (FX-9).
+    expect(canResetFrom("pod")).toBe(false);
+    expect(canResetFrom("profile")).toBe(false);
+    expect(canResetFrom("default")).toBe(false);
+    expect(canResetFrom(null)).toBe(false);
   });
 });
 
@@ -168,5 +184,84 @@ describe("the write", () => {
     expect(lookWriteOutcome({ status: "applied", proposalId: null })).toEqual({
       kind: "applied",
     });
+  });
+});
+
+describe("the Looks list holds only chosen looks (founder, 7 Dec 2026)", () => {
+  const profiles = ["a", "b", "c", "d", "e"].map((slug) => ({
+    id: slug,
+    slug,
+    displayName: slug.toUpperCase(),
+    workspaceId: null,
+  }));
+  const ok = (card: string, detail: string): KindLookAnswer => ({
+    profileSlug: "",
+    status: "ok",
+    card: { ref: cell("cell:x"), source: card },
+    detail: { ref: cell("cell:y"), source: detail },
+  });
+  const answers = new Map<string, KindLookAnswer | "failed">([
+    // Chosen for the card only: a look of its own.
+    ["a", ok("pod", "default")],
+    // Nobody chose anything: Synap's default.
+    ["b", ok("default", "default")],
+    // Its page failed: never folded into the default.
+    ["c", "failed"],
+    ["d", ok("default", "user")],
+    // "e" is still being read.
+  ]);
+  const rows = kindLookRows(profiles, answers, new Map(), WORDS);
+
+  it("lists a chosen look and a failed one, folds the defaults, waits on the rest", () => {
+    const split = splitLooks(rows);
+    expect(split.listed.map((r) => r.slug)).toEqual(["a", "c", "d"]);
+    expect(split.defaults.map((r) => r.slug)).toEqual(["b"]);
+    expect(split.pending.map((r) => r.slug)).toEqual(["e"]);
+    // Every row lands in exactly one bucket.
+    expect(
+      split.listed.length + split.defaults.length + split.pending.length
+    ).toBe(rows.length);
+  });
+
+  it("calls a look chosen only when someone chose a part of it", () => {
+    const by = new Map(rows.map((r) => [r.slug, r]));
+    expect(hasChosenLook(by.get("a")!)).toBe(true);
+    expect(hasChosenLook(by.get("d")!)).toBe(true);
+    expect(hasChosenLook(by.get("b")!)).toBe(false);
+    expect(hasChosenLook(by.get("c")!)).toBe(false);
+    expect(hasChosenLook(by.get("e")!)).toBe(false);
+  });
+
+  it("says a part with no known source is Synap's default, never a choice", () => {
+    expect(isDefaultPart({ source: "default" })).toBe(true);
+    expect(isDefaultPart({ source: null })).toBe(true);
+    expect(isDefaultPart({ source: "profile" })).toBe(false);
+    expect(isDefaultPart({ source: "user" })).toBe(false);
+  });
+
+  it("offers no 'Synap default' value in the Chosen by filter", () => {
+    expect(LOOK_FILTER_CHOOSERS).toEqual(["you", "space", "pod"]);
+  });
+});
+
+describe("each kind's answer from its page of looks", () => {
+  const answer = (slug: string): KindLookAnswer => ({
+    profileSlug: slug,
+    status: "ok",
+    card: { ref: null, source: "default" },
+    detail: { ref: null, source: "default" },
+  });
+
+  it("fails a kind its page left out, and every kind of a failed page", () => {
+    const out = lookAnswersOf(
+      [["a", "b"], ["c"], ["d"]],
+      [{ data: { looks: [answer("a")] } }, { isError: true }, undefined]
+    );
+    expect(out.get("a")).toEqual(answer("a"));
+    // Answered without: failed, never read forever.
+    expect(out.get("b")).toBe("failed");
+    expect(out.get("c")).toBe("failed");
+    // Still in flight: no answer yet.
+    expect(out.has("d")).toBe(false);
   });
 });

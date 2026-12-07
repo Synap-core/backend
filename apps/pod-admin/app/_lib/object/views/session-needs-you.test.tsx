@@ -151,6 +151,10 @@ const {
       provide: null as unknown,
       signals: [] as unknown[],
       proposals: [] as unknown[],
+      /** `chat.getMessages`: the room's latest messages, newest first. */
+      room: [] as unknown[],
+      /** What the reply box holds (null = React's own empty start). */
+      replyDraft: null as string | null,
       /** A read that failed: with no data yet, or a poll after a good read. */
       failed: { signals: null, proposals: null } as Record<
         "signals" | "proposals",
@@ -171,6 +175,19 @@ vi.mock("next/navigation", () => ({
   usePathname: () => `/sessions/${SESSION_ID}`,
   useRouter: () => ({ replace() {}, push() {} }),
 }));
+
+// The reply box's text, forced so a static render can press Send reply with
+// words in it; every other state is React's.
+vi.mock("react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("react")>();
+  return {
+    ...real,
+    useState: ((init: unknown) =>
+      init === "" && seen.replyDraft !== null
+        ? [seen.replyDraft, () => {}]
+        : real.useState(init)) as unknown as typeof real.useState,
+  };
+});
 
 // The real controls, with Button swapped for one that hands its press
 // handler to the test — node has no DOM to click in.
@@ -237,6 +254,20 @@ vi.mock("../../../../lib/trpc", () => {
       presence: {
         sensitivity: { useQuery: () => ({ data: undefined }) },
       },
+      chat: {
+        getMessages: {
+          useQuery: (input: unknown) => {
+            calls.push(["chat.getMessages", input]);
+            return {
+              data: { messages: seen.room, hasMore: false },
+              isLoading: false,
+              error: null,
+              refetch() {},
+            };
+          },
+        },
+        sendMessage: door("chat.sendMessage"),
+      },
       proposals: {
         list: {
           useQuery: (input: { sessionId?: string; proposalIds?: string[] }) => {
@@ -278,6 +309,7 @@ vi.mock("../../../../lib/trpc", () => {
           }),
         },
         attestOutput: door("focusSessions.attestOutput"),
+        grade: door("focusSessions.grade"),
         unblockOutput: door("focusSessions.unblockOutput"),
         askAboutSlot: door("focusSessions.askAboutSlot"),
       },
@@ -315,6 +347,8 @@ const count = (haystack: string, needle: RegExp) =>
 afterEach(() => {
   seen.failed.signals = null;
   seen.failed.proposals = null;
+  seen.room = [];
+  seen.replyDraft = null;
 });
 
 function render(node: ReactElement): string {
@@ -605,20 +639,30 @@ describe("A criterion's grade — once, in the rail", () => {
     expect(railed).toContain("1 waiting on you");
   });
 
-  it("a row pod admin cannot act on says where to act, beside its door into the app", () => {
-    // Founder, 2026-11-01 (decision 869b2cd6): a bare "Open in app" told the
-    // reader nothing about why nothing could be done here.
+  it("a check handed over with another ask is graded here, Pass or Fail, through the grade door", () => {
     seen.signals = [owedHere, criterionSlotOpenAsk];
     const html = render(<NeedsYouSection sessionId={SESSION_ID} />);
     const seenText = text(html);
     expect(seenText).toContain("The Rules page turns a draft rule on");
-    expect(count(html, /data-acted-elsewhere/)).toBe(1);
-    const row = text(html.slice(html.indexOf("data-acted-elsewhere")));
-    const where = row.indexOf("Act on it in Relay or the Synap app.");
-    expect(where).toBeGreaterThan(-1);
-    expect(row.indexOf("Open in app")).toBeGreaterThan(where);
-    // The ask answered in place carries no such line.
-    expect(seenText.split("Act on it in Relay").length).toBe(2);
+    expect(count(html, /data-owed-act="grade"/)).toBe(1);
+    expect(seenText).toContain("Grade this check yourself:");
+    noOtherApp(seenText);
+    const fail = buttons.find((b) => b.children === "Fail")?.onPress;
+    expect(fail).toBeTypeOf("function");
+    fail!();
+    // The owner's verdict, never the answer door (which would mark the slot
+    // done while the verdict never moved).
+    expect(calls).toContainEqual([
+      "focusSessions.grade",
+      {
+        sessionId: SESSION_ID,
+        criterionKey: "activate-draft-rule",
+        verdict: "fail",
+      },
+    ]);
+    expect(calls.some(([name]) => name === "focusSessions.answerOutput")).toBe(
+      false
+    );
   });
 
   it("with only railed grades left, Needs you draws nothing", () => {
@@ -700,6 +744,158 @@ describe("A criterion's grade — once, in the rail", () => {
     ).toBe("");
   });
 });
+
+describe("Needs you acts on every card here, never in another app (founder, 7 Dec 2026)", () => {
+  const CHANNEL_ID = "6f1c2c1e-0000-4000-8000-0000000000c1";
+  const about = (over: Record<string, unknown>) => ({
+    count: 1,
+    groupKey: `session:${SESSION_ID}`,
+    ageBucket: "recent",
+    repeatCount: 1,
+    occurredAt: "2026-12-06T21:47:12.099Z",
+    category: "ai",
+    target: { kind: "session", id: SESSION_ID },
+    sessionTitle: "Pod admin sidebar rebuild",
+    ...over,
+  });
+  // The founder's card (7 Dec 2026): the pointer an AI's room question leaves.
+  const pointer = about({
+    id: "notification:pointer",
+    kind: "notification",
+    notificationType: "session.needs_you",
+    title: "Needs you: Pod admin sidebar rebuild",
+  });
+  const roomQuestion = (
+    id: string,
+    content: string,
+    roomPost: Record<string, unknown>
+  ) => ({
+    id,
+    role: "assistant",
+    authorType: "ai_agent",
+    content,
+    timestamp: "2026-12-06T21:47:00.000Z",
+    metadata: { roomPost },
+  });
+
+  it("an AI's question in the work's conversation is shown, and answered by a reply posted to that room", () => {
+    seen.signals = [pointer];
+    seen.room = [
+      {
+        id: "m4",
+        role: "user",
+        authorType: "user",
+        content: "Looking now",
+        timestamp: "2026-12-06T21:48:00.000Z",
+        metadata: null,
+      },
+      roomQuestion("m3", "Which sidebar order do we keep?", {
+        kind: "question",
+      }),
+      roomQuestion("m2", "Already answered: the icon set", {
+        kind: "question",
+        answer: {
+          messageId: "m2a",
+          answeredBy: "u1",
+          answeredAt: "2026-12-06T20:00:00.000Z",
+          text: "Lucide",
+        },
+      }),
+      roomQuestion("m1", "Withdrawn: the colour", {
+        kind: "question",
+        closed: { reason: "withdrawn", at: "2026-12-06T19:00:00.000Z" },
+      }),
+    ];
+    const html = render(
+      <NeedsYouSection sessionId={SESSION_ID} channelId={CHANNEL_ID} />
+    );
+    const seenText = text(html);
+    expect(count(html, /data-owed-act="reply"/)).toBe(1);
+    expect(seenText).toContain("The AI asks you:");
+    expect(seenText).toContain("Which sidebar order do we keep?");
+    expect(seenText).not.toContain("Already answered");
+    expect(seenText).not.toContain("Withdrawn: the colour");
+    noOtherApp(seenText);
+    // The room panel's own read: one query key, one request.
+    expect(calls).toContainEqual([
+      "chat.getMessages",
+      { threadId: CHANNEL_ID, limit: 30 },
+    ]);
+
+    seen.replyDraft = "Keep the current order";
+    render(<NeedsYouSection sessionId={SESSION_ID} channelId={CHANNEL_ID} />);
+    const send = buttons.find((b) => b.children === "Send reply")?.onPress;
+    expect(send).toBeTypeOf("function");
+    send!();
+    // The door the phone and desktop composers post through: the pod records
+    // the owner's reply as the answer to the newest open question.
+    expect(calls).toContainEqual([
+      "chat.sendMessage",
+      { channelId: CHANNEL_ID, content: "Keep the current order" },
+    ]);
+  });
+
+  it("a question older than the read is still answered by the reply", () => {
+    seen.signals = [pointer];
+    seen.room = [];
+    const seenText = text(
+      render(<NeedsYouSection sessionId={SESSION_ID} channelId={CHANNEL_ID} />)
+    );
+    expect(seenText).toContain(
+      "The AI asked you a question in its conversation. Your reply answers it."
+    );
+    expect(buttons.some((b) => b.children === "Send reply")).toBe(true);
+    noOtherApp(seenText);
+  });
+
+  it("a row about the work itself offers the work's own next move, through the page's move door", () => {
+    seen.signals = [
+      about({
+        id: "review:s",
+        kind: "session-review",
+        title: "Pod admin sidebar rebuild",
+      }),
+    ];
+    const picked: string[] = [];
+    const html = render(
+      <NeedsYouSection
+        sessionId={SESSION_ID}
+        nextMove={{
+          move: { key: "close", door: "close", label: "Close", confirm: true },
+          pending: null,
+          onPick: (m) => picked.push(m.key),
+        }}
+      />
+    );
+    expect(count(html, /data-owed-act="move"/)).toBe(1);
+    noOtherApp(text(html));
+    const close = buttons.find((b) => b.children === "Close")?.onPress;
+    expect(close).toBeTypeOf("function");
+    close!();
+    expect(picked).toEqual(["close"]);
+  });
+
+  it("a computer waiting in its own terminal says so, and sends nobody elsewhere", () => {
+    seen.signals = [
+      about({
+        id: "permission:s",
+        kind: "session-permission",
+        title: "Pod admin sidebar rebuild",
+        why: "Waiting for your permission",
+      }),
+    ];
+    const html = render(<NeedsYouSection sessionId={SESSION_ID} />);
+    expect(count(html, /data-owed-act="terminal"/)).toBe(1);
+    const seenText = text(html);
+    expect(seenText).toContain("in the terminal on the computer where it runs");
+    noOtherApp(seenText);
+  });
+});
+
+/** No card tells the reader to go act in another app. */
+function noOtherApp(seenText: string) {
+  expect(seenText).not.toMatch(/Relay|Synap app|Open in app/);
+}
 
 describe("Refuse — on every ask mode, with what refusing does (founder D2)", () => {
   const SLOT = {

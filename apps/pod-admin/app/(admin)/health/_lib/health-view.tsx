@@ -187,11 +187,14 @@ function HealthReady({
                     ? { kind: row.tone, label: row.markLabel }
                     : undefined
                 }
-                // The backup reading is a door to the page that owns it.
+                // The backup and disk readings are doors to the pages that
+                // own them (a disk's forecast lives on Storage).
                 onSelect={
                   row.key === "backup"
                     ? () => router.push(navHref("backups"))
-                    : undefined
+                    : reading?.kind === "disk"
+                      ? () => router.push(navHref("storage"))
+                      : undefined
                 }
               />
             );
@@ -240,7 +243,8 @@ function HealthReady({
   );
 }
 
-function ActionCardView({
+/** One action the host offers, with its last answer (Health and Storage). */
+export function ActionCardView({
   card,
   view,
   handlers,
@@ -248,7 +252,7 @@ function ActionCardView({
 }: {
   card: ActionCard;
   view: PodHealthView;
-  handlers: HealthHandlers;
+  handlers: Pick<HealthHandlers, "onHostAction" | "sendingAction">;
   now: number;
 }) {
   const t = useT(HEALTH_CATALOGS);
@@ -351,7 +355,7 @@ function RestartBlock({
 }: {
   services: string[];
   view: PodHealthView;
-  handlers: HealthHandlers;
+  handlers: Pick<HealthHandlers, "onHostAction" | "sendingAction">;
   now: number;
 }) {
   const t = useT(HEALTH_CATALOGS);

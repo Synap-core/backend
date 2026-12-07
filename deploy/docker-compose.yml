@@ -38,8 +38,11 @@ x-backend-env: &backend-env
   KRATOS_WEBHOOK_SECRET: ${KRATOS_WEBHOOK_SECRET}
   STORAGE_PROVIDER: minio
   MINIO_ENDPOINT: http://minio:9000
-  MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
-  MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+  # The bucket-scoped APP user, never root (deploy/storage-keys.sh, finding
+  # e9bd271a): it is the key id every signed file URL carries. `synap install`
+  # / `synap update` mint it; until then the root key keeps the pod working.
+  MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
+  MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
   MINIO_BUCKET: synap-storage
   MINIO_USE_SSL: false
   # Presigned upload/download URLs are signed for THIS origin (SigV4 signs host
@@ -454,8 +457,9 @@ services:
       KRATOS_PUBLIC_URL: http://kratos:4433
       STORAGE_PROVIDER: minio
       MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      # The scoped app user, like the backend (deploy/storage-keys.sh).
+      MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
+      MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
       MINIO_BUCKET: synap-storage
       MINIO_USE_SSL: false
     depends_on:
@@ -513,16 +517,30 @@ services:
       # Server-side calls (whoami, sync status). In-cluster, talk to the
       # backend container directly to avoid a round-trip through the edge.
       POD_URL: http://backend:4000
+      # The console's own heap cap. Measured 6 Dec 2026 on the founder's pod:
+      # 141-162 MiB RSS at rest, 21 CPU-seconds in 4 h 15 min. Without a cap,
+      # Node sizes its heap from the HOST's memory (24 GB there), so a leak in
+      # the console would grow into the RAM the backend and Postgres need.
+      NODE_OPTIONS: --max-old-space-size=256
+    # The console never takes more than this from the pod's host; above it the
+    # kernel stops the console alone (restart: always brings it back) and the
+    # backend keeps running. POD_ADMIN_MEM_LIMIT in deploy/.env raises it.
+    mem_limit: ${POD_ADMIN_MEM_LIMIT:-512m}
     depends_on:
       backend:
         condition: service_healthy
     healthcheck:
+      # /api/health answers from the process alone (force-static, outside the
+      # proxy's matcher). `/` went through the proxy, which asked the backend
+      # twice (Kratos whoami + sync.getStatus) on every probe: 240 backend
+      # calls an hour on the founder's pod (measured 6 Dec 2026), for a
+      # liveness check that must not depend on the backend at all.
       test:
         [
           "CMD",
           "node",
           "-e",
-          "require('http').get('http://localhost:3000/', (r) => process.exit(r.statusCode < 500 ? 0 : 1))",
+          "require('http').get('http://localhost:3000/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))",
         ]
       interval: 30s
       timeout: 10s
@@ -556,10 +574,11 @@ services:
       # a default MinIO credential. Migrations never touch storage, but the eager
       # validation does, so the migrate runner needs the SAME MinIO creds as the
       # backend service or `node migrate.js` throws at loadConfig before running.
+      # The scoped app user, never root (deploy/storage-keys.sh).
       STORAGE_PROVIDER: minio
       MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
+      MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
     # Run migrations then seed hub protocol API keys in one shot
     # (Merged from former backend-init service to avoid orphaned container issues)
     #
@@ -818,6 +837,9 @@ services:
     restart: always
     command: server /data --console-address ":9001"
     environment:
+      # ROOT: only this container, `synap storage-keys` (which reads it here,
+      # inside the container) and the operator's restore/reset hold it. The
+      # services use scoped IAM users (deploy/storage-keys.sh).
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
     volumes:

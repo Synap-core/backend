@@ -16,8 +16,9 @@
  *                      backlog is left to the requests card (`homeSections`).
  *   3. Requests      — Review's count (`signals.count`) as one door into
  *                      `/review` (loading, none and a failed count each said
- *                      apart) and, on a desktop, one link to Work in the
- *                      desktop app (`_lib/requests-card.tsx`).
+ *                      apart, `_lib/requests-card.tsx`). Pod admin is where
+ *                      what needs you is handled (founder, 4 and 7 Dec
+ *                      2026): nothing here sends the reader to another app.
  *   4. Pod at a glance — sync, backups and contents as three compact rows;
  *                      the operator's, shown to every admin.
  *
@@ -39,44 +40,23 @@
 
 import { Button } from "@heroui/react";
 import {
-  Activity,
-  AlertTriangle,
-  Bot,
   ChevronDown,
-  ChevronRight,
   CircleCheck,
-  Clock,
   Database,
-  Gauge,
   GitBranch,
   HardDrive,
-  Layers,
-  Mailbox,
-  PackageCheck,
-  RefreshCw,
-  Sparkles,
-  Wrench,
   type LucideIcon,
 } from "lucide-react";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { formatRelative as formatRelativeIn } from "@synap-core/types/value-format";
-import Link from "next/link";
 import { Suspense, useState } from "react";
 
-import {
-  ExitFallback,
-  rowHref,
-  useAppOpenAttempt,
-  useIsPhone,
-  usePlacedExit,
-} from "../../../lib/exit-link";
 import {
   formatRelative,
   humanizeBytes,
   truncateMiddle,
 } from "../../../lib/format";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
-import { WORK_EXIT, type Exit } from "../../../lib/open-in";
 import { trpc } from "../../../lib/trpc";
 import { PageHeader, PageShell } from "../components/page-header";
 import { SecurityNudge } from "../components/recovery-codes-nudge";
@@ -92,6 +72,7 @@ import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./_lib/copy";
 import { MemberHomeCards } from "./_lib/member-cards";
 import { MorningBriefCard } from "./_lib/morning-brief";
+import { NeedsYouRowView } from "./_lib/needs-you-row";
 import { RequestsCardView, requestsCount } from "./_lib/requests-card";
 import { StatusPill, type StatusKind } from "../components/status-pill";
 import { HEALTH_PILL } from "../components/status-tone";
@@ -145,22 +126,6 @@ export default function HomePage() {
 }
 
 // ─── 1–2. Status line + Needs you ─────────────────────────────────────
-
-const SECTION_ICONS: Record<string, LucideIcon> = {
-  review_backlog: Mailbox,
-  capabilities: PackageCheck,
-  failed_flows: AlertTriangle,
-  stuck_runs: Clock,
-  sync_error: GitBranch,
-  pod_update: RefreshCw,
-  agent_activity: Bot,
-  duplicate_proposals: Layers,
-  review_queue: Activity,
-  quality_by_prompt_version: Sparkles,
-  schema_hygiene: Wrench,
-  schema_contract: Database,
-  resources: Gauge,
-};
 
 function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
   const t = useT(CATALOGS);
@@ -310,7 +275,6 @@ function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
               </div>
             )}
             <HiddenRows rows={needsYou.hiddenRows} />
-            <DesktopFallbackOnce rows={needsYou.rows} />
             {failures.map((f) => (
               <ResourceRowError
                 key={f.key}
@@ -323,142 +287,6 @@ function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
         )}
       </SectionCard>
     </>
-  );
-}
-
-function NeedsYouRowView({ row }: { row: NeedsYouRow }) {
-  const [open, setOpen] = useState(false);
-  // Only the urgent rows wear a pill: the list is already ranked, and below
-  // `sm` the row drops it (via `wrap`) so the headline keeps the room.
-  const pill = row.tone === "degraded" ? HEALTH_PILL.degraded : undefined;
-
-  let action = null;
-  if (row.action.kind === "link") {
-    action = <ActionLink exit={row.action.exit} label={row.action.label} />;
-  } else if (row.action.kind === "expand") {
-    action = (
-      <Button
-        size="sm"
-        variant="flat"
-        radius="md"
-        aria-expanded={open}
-        onPress={() => setOpen((v) => !v)}
-        endContent={
-          <ChevronDown
-            className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`}
-          />
-        }
-      >
-        {row.action.label}
-      </Button>
-    );
-  }
-
-  return (
-    <div>
-      <ResourceRow
-        Icon={SECTION_ICONS[row.key] ?? AlertTriangle}
-        primary={row.headline}
-        secondary={row.secondary}
-        status={pill}
-        actions={action}
-        wrap
-      />
-      {open && row.items.length > 0 && (
-        <ul className="mb-2 ml-10 mr-3 flex flex-col gap-1">
-          {row.items.map((item) => (
-            <li
-              key={item.id}
-              className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12.5px]"
-            >
-              {item.exit ? (
-                <ItemLink exit={item.exit} label={item.label} />
-              ) : (
-                <span className="truncate text-foreground">{item.label}</span>
-              )}
-              {item.meta && (
-                <span className="text-foreground/65">{item.meta}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-/**
- * The row's one primary action. A console route navigates in place via
- * `Link`; an `openIn` desktop exit is a plain anchor (the `synap://` handler
- * is the OS's, not Next's), which offers the download beside itself once a
- * click did not open the app. A phone that cannot follow it gets the console
- * page that covers it, or no button (the line beneath the list says why).
- */
-function ActionLink({ exit, label }: { exit: Exit; label: string }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null) return null;
-  return (
-    <span className="inline-flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-      <Button
-        as={placed.href !== null && placed.isDesktopLink ? "a" : Link}
-        href={href}
-        onPress={open.onOpen}
-        size="sm"
-        variant="flat"
-        radius="md"
-        endContent={<ChevronRight className="h-3 w-3" />}
-      >
-        {label}
-      </Button>
-      {open.offer}
-    </span>
-  );
-}
-
-const ITEM_LINK_CLASS =
-  "truncate rounded-sm text-foreground hover:underline " +
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-
-function ItemLink({ exit, label }: { exit: Exit; label: string }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null)
-    return <span className="truncate text-foreground">{label}</span>;
-  return placed.href !== null && placed.isDesktopLink ? (
-    <>
-      <a href={href} onClick={open.onOpen} className={ITEM_LINK_CLASS}>
-        {label}
-      </a>
-      {open.offer}
-    </>
-  ) : (
-    <Link href={href} className={ITEM_LINK_CLASS}>
-      {label}
-    </Link>
-  );
-}
-
-/**
- * The phone's line (the mobile app's install hatch, or "open this on your
- * computer"), once, when any row or item hands off to the app. Nothing on a
- * desktop: each row offers the download itself, after a click that did not
- * open the app.
- */
-function DesktopFallbackOnce({ rows }: { rows: NeedsYouRow[] }) {
-  const desktopExit = rows
-    .flatMap((r) => [
-      r.action.kind === "link" ? r.action.exit : undefined,
-      ...r.items.map((i) => i.exit),
-    ])
-    .find((e): e is Exit => Boolean(e?.isDesktopLink));
-  if (!desktopExit) return null;
-  return (
-    <div className="mt-1 flex justify-end px-1 empty:hidden">
-      <ExitFallback exit={desktopExit} showWeb={false} />
-    </div>
   );
 }
 
@@ -532,25 +360,16 @@ function PassingChecks({
   );
 }
 
-// ─── 3. Requests (a count door, and Work in the desktop app) ──────────
+// ─── 3. Requests (a count door into Review) ───────────────────────────
 
 function RequestsCard() {
-  const t = useT(CATALOGS);
   // Review's own count (`signals.count`, the nav badge's read): "See all N"
   // always equals the number on the Requests badge.
   const count = useNeedsYouCount();
-  // On a phone the desktop app is not there to open (`placeExit` says
-  // "nowhere"): no link, rather than an empty slot.
-  const onPhone = useIsPhone();
   return (
     <RequestsCardView
       state={requestsCount(count)}
       onRetry={() => void count.refetch()}
-      workLink={
-        onPhone ? null : (
-          <ActionLink exit={WORK_EXIT.all} label={t("requests.work")} />
-        )
-      }
     />
   );
 }

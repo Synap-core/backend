@@ -49,13 +49,13 @@ describe("the filters a link keeps", () => {
     expect(sharedFilters({ origin: "custom" })).toEqual({});
   });
 
-  it("opens an item on its section's own address, with the filters", () => {
+  it("opens an item on its own page, with the filters", () => {
     expect(
       consoleItemHref("cells", "generated:a b", { origin: "custom" })
-    ).toBe(`${displayTabHref("cells")}?origin=custom&open=generated%3Aa+b`);
-    // A stale open item in the filters is replaced, never doubled.
+    ).toBe(`${displayTabHref("cells")}/generated%3Aa%20b?origin=custom`);
+    // A stale open item in the filters is dropped, never carried.
     expect(consoleItemHref("kinds", "deal", { open: "x", space: "ws" })).toBe(
-      "/display/looks/kinds?space=ws&open=deal"
+      "/display/looks/kinds/deal?space=ws"
     );
     expect(consoleItemHref("pages", null, { open: "x" })).toBe(
       "/display/pages"

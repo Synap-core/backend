@@ -28,6 +28,11 @@ export const CLIENT_SAFE_WORKSPACE_SETTINGS_KEYS = [
   // What the space produces (label + produced profile slugs) — the homes read
   // it; a catalog declaration, no credential.
   "intent",
+  // The space's visual identity (colour slot + icon, decision 8ec6b558):
+  // what every card draws, written by a person through `workspaces.update`.
+  // Listed here so reads return it AND a governed update's proposal (filed
+  // with projected settings, replayed on approval) keeps it.
+  "identity",
   // UI layout / view-id caches.
   "layout",
   "mainWhiteboardId",

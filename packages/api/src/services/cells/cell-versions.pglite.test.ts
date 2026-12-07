@@ -9,6 +9,9 @@
  *  - a changed write keeps version 2 and moves the pointer; version 1 is left
  *    exactly as it was (versions are only ever added);
  *  - a write that changes nothing keeps nothing new (a re-install at boot);
+ *  - a package release that only moves `version` keeps nothing new (FX-8,
+ *    side-effects review 7201a122), and the kept version keeps the package
+ *    version it was first kept at; a changed source at a new version does;
  *  - an AGENT acting is refused before any write: no row, no version (an agent
  *    always proposes; only a person's write or approval makes a version live);
  *  - the approval of a proposal names it on the version it keeps;
@@ -54,6 +57,15 @@ const M0480 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
     "../../../../database/migrations/0480_widget_definition_versions.sql"
+  ),
+  "utf8"
+);
+
+// Draft versions (0482) add two columns every version insert names.
+const M0482 = readFileSync(
+  resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../database/migrations/0482_widget_definition_version_drafts.sql"
   ),
   "utf8"
 );
@@ -116,6 +128,7 @@ beforeAll(async () => {
     `CREATE UNIQUE INDEX widget_def_type_key_workspace_uniq ON widget_definitions (type_key, workspace_id);`
   );
   await h.client!.exec(M0480);
+  await h.client!.exec(M0482);
 }, 60_000);
 
 beforeEach(async () => {
@@ -190,6 +203,44 @@ describe.each([
     const cell = await cellRow(base.typeKey, ws);
     expect(cell.live_version).toBe(1);
     expect((await versionsOf(cell.id)).map((v) => v.version)).toEqual([1]);
+  });
+
+  it("a package release that only moves the version stamp keeps nothing new; a changed source at a new version does", async () => {
+    await defineCell({
+      ...base,
+      workspaceId: ws,
+      rendererSource: MODULE,
+      version: "1.0.0",
+      userId: "a",
+    });
+    await defineCell({
+      ...base,
+      workspaceId: ws,
+      rendererSource: MODULE,
+      version: "1.1.0",
+      userId: "a",
+    });
+    const cell = await cellRow(base.typeKey, ws);
+    expect(cell.live_version).toBe(1);
+    let versions = await versionsOf(cell.id);
+    expect(versions.map((v) => v.version)).toEqual([1]);
+    // The trade-off: the kept version keeps the package version it was first
+    // kept at; the row's own column moves on.
+    expect(versions[0]!.definition.version).toBe("1.0.0");
+    expect((await definitionOfRow(cell.id)).version).toBe("1.1.0");
+
+    await defineCell({
+      ...base,
+      workspaceId: ws,
+      rendererSource: MODULE_V2,
+      version: "1.2.0",
+      userId: "a",
+    });
+    expect((await cellRow(base.typeKey, ws)).live_version).toBe(2);
+    versions = await versionsOf(cell.id);
+    expect(versions.map((v) => v.version)).toEqual([1, 2]);
+    expect(versions[1]!.definition.version).toBe("1.2.0");
+    expect(versions[1]!.definition.rendererSource).toBe(MODULE_V2);
   });
 
   it("an acting agent is refused before any write: no row, no version", async () => {

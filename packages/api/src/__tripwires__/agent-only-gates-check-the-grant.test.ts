@@ -147,9 +147,17 @@ describe("tripwire: agent-only write gates still bound every key by its grant", 
     expect(chunks.length).toBeGreaterThanOrEqual(20);
     expect(
       chunks.some(
-        (c) => c.id === "hub-protocol/rest/cells.ts:post /cells/define"
+        (c) => c.id === "hub-protocol/rest/capabilities.ts:post /configs/detach"
       )
     ).toBe(true);
+    // `POST /cells/define`, the door this file was written for, gated agents
+    // only until slice V3 (backend#1646): every caller now goes through the
+    // gate, so it no longer branches on the agent. It is still scanned, and
+    // bounds every key by its grant.
+    const define = scanned.find(
+      (c) => c.id === "hub-protocol/rest/cells.ts:post /cells/define"
+    );
+    expect(define && checksGrant(define.body)).toBe(true);
   });
 
   it("reads MCP write tools and inline openapi write routes (non-vacuous)", () => {
