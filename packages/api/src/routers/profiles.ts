@@ -61,6 +61,7 @@ import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
 import { proposeProfileRetire } from "../services/pod-hygiene/retire-profile.js";
+import { readAdminKindsOverview } from "../services/profiles/admin-kinds-overview.js";
 import { randomUUID } from "crypto";
 import type { DuplicateCheck } from "@synap-core/types/proposals";
 import { findDuplicateCandidates } from "../services/duplicates/find-duplicate-candidates.js";
@@ -1969,6 +1970,15 @@ export const profilesRouter = router({
         attached,
       };
     }),
+
+  /**
+   * Admin: every kind as pod admin's Kinds grid and a kind's page read it
+   * (decision 8ec6b558): its declared lifecycle, its links to other kinds,
+   * the spaces holding its records and the processes that work it. A
+   * constant number of queries (`services/profiles/admin-kinds-overview.ts`).
+   * tRPC only: the Hub has no admin twin.
+   */
+  adminKindsOverview: podAdminProcedure.query(() => readAdminKindsOverview()),
 
   /**
    * How a PAGE of kinds looks, for pod admin's Display › How kinds look (pod
