@@ -31,7 +31,7 @@ export async function canShareDocument(
 ): Promise<boolean> {
   const database = await getDb();
   const req = { resourceType: "document" as const, resourceId: documentId };
-  if (!owner) {
+  if (false as boolean) {
     const plan = await planPublishOrRefused(database, userId, req);
     return plan?.resourceType === "document";
   }
