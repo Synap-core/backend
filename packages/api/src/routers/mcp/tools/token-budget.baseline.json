@@ -1,5 +1,5 @@
 {
-  "entryChars": 77797,
+  "entryChars": 77895,
   "tools": {
     "synap_add_track_stage": 1495,
     "synap_advance_track": 1779,
@@ -59,6 +59,7 @@
     "synap_get_work_release": 946,
     "synap_governance": 671,
     "synap_grant_profile_access": 1186,
+    "synap_ignore_health_finding": 1940,
     "synap_inspect_surface": 1407,
     "synap_link_entities": 1927,
     "synap_list_agents": 1523,
@@ -129,7 +130,7 @@
     "synap_update_playbook": 15029,
     "synap_update_project": 2061,
     "synap_update_rule": 7106,
-    "synap_update_session": 17035,
+    "synap_update_session": 17133,
     "synap_update_skill": 2634,
     "synap_update_space_brief": 1400,
     "synap_update_track": 5336,

@@ -7569,6 +7569,46 @@
       }
     },
     {
+      "name": "synap_ignore_health_finding",
+      "annotations": {
+        "title": "Ignore a space health finding",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Record that a space health finding is KNOWN AND ACCEPTED, so synap_diagnose lists it under `ignored` with your reason instead of as open (it is never hidden: its tier stays counted as \"n ignored\"). Use it only for a finding someone has decided to live with, never to silence one nobody has read. `key` is the finding's `key` from synap_diagnose (e.g. \"relation-as-property:deal.owner\") or a check id (every non-error finding of that check; an `error` is never covered by a check id: ignore it by its own key). A `reason` is REQUIRED: one honest sentence on why it is accepted. `clear: true` removes the ignore. A key the health check cannot produce is refused with the valid forms. Governed: an agent always proposes and the person approves — `proposed` is success. A space you cannot see answers \"Workspace not found\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "key": {
+            "type": "string",
+            "description": "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck)."
+          },
+          "reason": {
+            "description": "Why it is accepted. Required, unless clear is true.",
+            "type": "string"
+          },
+          "clear": {
+            "description": "true = remove this ignore.",
+            "type": "boolean"
+          },
+          "reasoning": {
+            "description": "Why, in the person's words — shown to the reviewer. One line.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["workspaceId", "key"]
+      }
+    },
+    {
       "name": "synap_update_space_brief",
       "annotations": {
         "title": "Edit space brief",
@@ -10520,6 +10560,9 @@
     },
     "synap_set_start_page": {
       "group": "build"
+    },
+    "synap_ignore_health_finding": {
+      "group": "spaces"
     },
     "synap_update_space_brief": {
       "group": "spaces"

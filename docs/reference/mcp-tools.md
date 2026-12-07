@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 136 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 137 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -104,6 +104,7 @@ The pod's MCP server lists 136 tools. A new agent key lists the `entry` tools; t
 | [`synap_update_workspace`](#synap_update_workspace)                       | Rename space                      | spaces       | no        |
 | [`synap_apply_package_update`](#synap_apply_package_update)               | Update installed package          | spaces       | no        |
 | [`synap_set_start_page`](#synap_set_start_page)                           | Set space start page              | build        | no        |
+| [`synap_ignore_health_finding`](#synap_ignore_health_finding)             | Ignore a space health finding     | spaces       | no        |
 | [`synap_update_space_brief`](#synap_update_space_brief)                   | Edit space brief                  | spaces       | no        |
 | [`synap_move_entities`](#synap_move_entities)                             | Move entities to space            | data         | no        |
 | [`synap_retire_field`](#synap_retire_field)                               | Retire field                      | schema       | no        |
@@ -1745,6 +1746,21 @@ Set what a Space opens on: a cell (cellKey, from synap_list_cells for that works
 | `title`          | string  | no       | Label for the start page.                                                                                                                                                                                                                                                                                                                                 |
 | `reasoning`      | string  | no       | Why, in the person's words — shown to the reviewer. One line.                                                                                                                                                                                                                                                                                             |
 | `sessionId`      | string  | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
+## synap_ignore_health_finding
+
+**Ignore a space health finding** · Group: `spaces` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+
+Record that a space health finding is KNOWN AND ACCEPTED, so synap_diagnose lists it under `ignored` with your reason instead of as open (it is never hidden: its tier stays counted as "n ignored"). Use it only for a finding someone has decided to live with, never to silence one nobody has read. `key` is the finding's `key` from synap_diagnose (e.g. "relation-as-property:deal.owner") or a check id (every non-error finding of that check; an `error` is never covered by a check id: ignore it by its own key). A `reason` is REQUIRED: one honest sentence on why it is accepted. `clear: true` removes the ignore. A key the health check cannot produce is refused with the valid forms. Governed: an agent always proposes and the person approves — `proposed` is success. A space you cannot see answers "Workspace not found".
+
+| Parameter     | Type    | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| ------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaceId` | string  | yes      | Workspace UUID                                                                                                                                                                                                                                                                                                                                            |
+| `key`         | string  | yes      | The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck).                                                                                                                                       |
+| `reason`      | string  | no       | Why it is accepted. Required, unless clear is true.                                                                                                                                                                                                                                                                                                       |
+| `clear`       | boolean | no       | true = remove this ignore.                                                                                                                                                                                                                                                                                                                                |
+| `reasoning`   | string  | no       | Why, in the person's words — shown to the reviewer. One line.                                                                                                                                                                                                                                                                                             |
+| `sessionId`   | string  | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
 
 ## synap_update_space_brief
 
