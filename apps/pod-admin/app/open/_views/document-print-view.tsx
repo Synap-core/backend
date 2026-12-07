@@ -138,7 +138,9 @@ export function DocumentPrintView({ id }: { id: string }) {
       </div>
     );
   } else if (body === "page") {
-    content = note(t("export.page"));
+    content = (
+      <iframe sandbox="" srcDoc={raw.data?.content ?? ""} title={title} />
+    );
   } else if (body === "other") {
     content = note(t("export.notText"));
   } else {
