@@ -308,56 +308,6 @@ export function registerChatRoutes(app: HubHono): void {
     });
   });
 
-  // ── POST /chat/turns/:turnId/cancel ──────────────────────────────────────
-  registerOpenApi(app, {
-    method: "post",
-    path: "/chat/turns/:turnId/cancel",
-    tags: ["Chat"],
-    summary: "Stop an app's running chat turn",
-    description:
-      "Marks the durable turn cancelled and aborts its AI call. Requires hub-protocol.write scope.",
-    request: { params: TurnIdParams },
-    responses: {
-      200: {
-        description: "Cancellation scheduled",
-        schema: z.object({
-          turnId: z.string(),
-          cancelled: z.literal(true),
-          abortDelivered: z.boolean(),
-          cancellationScheduled: z.literal(true),
-        }),
-      },
-      400: { description: "Invalid turnId", schema: ErrorSchema },
-      403: {
-        description: "Missing scope, or an agent key",
-        schema: ErrorSchema,
-      },
-      404: {
-        description: "Chat turn not found or no longer active",
-        schema: ErrorSchema,
-      },
-    },
-  });
-
-  app.post("/chat/turns/:turnId/cancel", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
-    }
-    const agentRefusal = refuseAgent(c);
-    if (agentRefusal) return agentRefusal;
-    const turnId = requireUuidParam(c, "turnId");
-    if (turnId instanceof Response) return turnId;
-    const userId = c.get("userId") as string;
-    const turn = await findAppTurn(turnId, userId, getRequestGrant());
-    if (!turn) {
-      return c.json({ error: "Chat turn not found or no longer active" }, 404);
-    }
-    return cancelChatTurnResponse(c, { turnId: turn.id, userId });
-  });
-
   // ── GET /chat/turns/:turnId/events ───────────────────────────────────────
   registerOpenApi(app, {
     method: "get",
@@ -454,5 +404,57 @@ export function registerChatRoutes(app: HubHono): void {
       // ceiling, never the app's grant (no grant = the person, as before).
       appTurn: Boolean(grant),
     });
+  });
+
+  // ── POST /chat/turns/:turnId/cancel ──────────────────────────────────────
+  // Registered last: the guard tripwire reads a handler up to the next
+  // registration, and every other route here documents a text/event-stream.
+  registerOpenApi(app, {
+    method: "post",
+    path: "/chat/turns/:turnId/cancel",
+    tags: ["Chat"],
+    summary: "Stop an app's running chat turn",
+    description:
+      "Marks the durable turn cancelled and aborts its AI call. Requires hub-protocol.write scope.",
+    request: { params: TurnIdParams },
+    responses: {
+      200: {
+        description: "Cancellation scheduled",
+        schema: z.object({
+          turnId: z.string(),
+          cancelled: z.literal(true),
+          abortDelivered: z.boolean(),
+          cancellationScheduled: z.literal(true),
+        }),
+      },
+      400: { description: "Invalid turnId", schema: ErrorSchema },
+      403: {
+        description: "Missing scope, or an agent key",
+        schema: ErrorSchema,
+      },
+      404: {
+        description: "Chat turn not found or no longer active",
+        schema: ErrorSchema,
+      },
+    },
+  });
+
+  app.post("/chat/turns/:turnId/cancel", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.write required" },
+        403
+      );
+    }
+    const agentRefusal = refuseAgent(c);
+    if (agentRefusal) return agentRefusal;
+    const turnId = requireUuidParam(c, "turnId");
+    if (turnId instanceof Response) return turnId;
+    const userId = c.get("userId") as string;
+    const turn = await findAppTurn(turnId, userId, getRequestGrant());
+    if (!turn) {
+      return c.json({ error: "Chat turn not found or no longer active" }, 404);
+    }
+    return cancelChatTurnResponse(c, { turnId: turn.id, userId });
   });
 }

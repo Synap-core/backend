@@ -16061,6 +16061,74 @@
         }
       }
     },
+    "/chat/stream": {
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Stream one AI chat turn for an app (SSE, deprecated)",
+        "description": "Deprecated: use POST /chat/turns (durable, replayable, cancellable). Streams one chat turn in a workspace the app's grant reaches with `chat.stream`. Same SSE frames as /api/external/chat/stream; the AI reads under the person's Synap AI ceiling, never the app's grant. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": { "type": "string", "minLength": 1 },
+                  "channelId": { "type": "string", "format": "uuid" },
+                  "newChannelId": { "type": "string", "format": "uuid" },
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "agentType": { "type": "string" },
+                  "requestId": { "type": "string", "format": "uuid" },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "personality": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": ["query"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "text/event-stream of the turn",
+            "content": {
+              "application/json": { "schema": { "type": "string" } }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Outside the grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/chat/turns/{turnId}/cancel": {
       "post": {
         "tags": ["Chat"],
@@ -16127,74 +16195,6 @@
           },
           "404": {
             "description": "Chat turn not found or no longer active",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": { "error": { "type": "string" } },
-                  "required": ["error"]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/chat/stream": {
-      "post": {
-        "tags": ["Chat"],
-        "summary": "Stream one AI chat turn for an app (SSE, deprecated)",
-        "description": "Deprecated: use POST /chat/turns (durable, replayable, cancellable). Streams one chat turn in a workspace the app's grant reaches with `chat.stream`. Same SSE frames as /api/external/chat/stream; the AI reads under the person's Synap AI ceiling, never the app's grant. Requires hub-protocol.write scope.",
-        "security": [{ "bearerAuth": [] }],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "query": { "type": "string", "minLength": 1 },
-                  "channelId": { "type": "string", "format": "uuid" },
-                  "newChannelId": { "type": "string", "format": "uuid" },
-                  "workspaceId": { "type": "string", "format": "uuid" },
-                  "agentType": { "type": "string" },
-                  "requestId": { "type": "string", "format": "uuid" },
-                  "model": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 300
-                  },
-                  "personality": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "required": ["query"]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "text/event-stream of the turn",
-            "content": {
-              "application/json": { "schema": { "type": "string" } }
-            }
-          },
-          "401": {
-            "description": "Unauthenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": { "error": { "type": "string" } },
-                  "required": ["error"]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Outside the grant",
             "content": {
               "application/json": {
                 "schema": {
