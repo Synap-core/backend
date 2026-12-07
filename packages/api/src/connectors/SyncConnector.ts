@@ -30,6 +30,13 @@ export interface SyncConnectorConnection {
    * of the same provider, never superseded by a reconnect (stale-connections).
    */
   objectScoped?: boolean;
+  /**
+   * The OAuth scopes the provider granted (`granted-scopes.ts`). Only the
+   * by-id read (`getConnectionResult`) carries it; a list never does.
+   * `undefined` = the broker did not say (keep what is stored); `null` = read,
+   * and the provider reported none.
+   */
+  grantedScopes?: string[] | null;
 }
 
 export interface SyncConnector {

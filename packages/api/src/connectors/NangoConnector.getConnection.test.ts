@@ -82,6 +82,44 @@ describe("NangoConnector.getConnectionResult", () => {
     });
   });
 
+  it("carries the scopes the provider granted, read from the credential", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(
+          row({
+            credentials: {
+              type: "OAUTH2",
+              access_token: "tok",
+              raw: { scope: "repo,read:org" },
+            },
+          })
+        )
+      )
+    );
+    const r = await nango.getConnectionResult("user-1", "google", "c-1");
+    expect(r.ok && r.connection?.grantedScopes).toEqual(["repo", "read:org"]);
+    // The credential itself never leaves the connector.
+    expect(JSON.stringify(r)).not.toContain("tok");
+  });
+
+  it("a credential that names no scope is null; no credential at all is unknown", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          json(row({ credentials: { type: "OAUTH2", raw: {} } }))
+        )
+    );
+    const named = await nango.getConnectionResult("user-1", "google", "c-1");
+    expect(named.ok && named.connection?.grantedScopes).toBeNull();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(row())));
+    const silent = await nango.getConnectionResult("user-1", "google", "c-1");
+    expect(silent.ok && silent.connection?.grantedScopes).toBeUndefined();
+  });
+
   it("a failed read is typed, never null", async () => {
     vi.stubGlobal(
       "fetch",
