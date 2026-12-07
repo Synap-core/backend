@@ -21,6 +21,12 @@
  *               every workspace, including ones they hold no member row on
  *               (the same gap that hid a pod owner's own vocabulary from
  *               `profiles.list`).
+ *   project   — someone who may edit THAT project (0487): the project's write
+ *               floor everywhere else (`assertProjectWrite` in the tracks
+ *               service): editor+ on the project's workspace, or the owner of
+ *               a pod-personal project; a pod admin on a workspace project as
+ *               on the workspace scope. The project is loaded through its
+ *               VisibilityRule first: one the caller cannot see is NOT_FOUND.
  *   pod       — pod admin only. A pod binding answers for EVERY workspace and
  *               every user, which is the same blast radius `requirePodAdmin`
  *               already guards for pod-wide capabilities.
@@ -35,10 +41,123 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { eq, getDb, projects } from "@synap/database";
 
 import { canWrite, userPrincipal } from "../../access/door.js";
+import { AccessContext, scopedDb } from "../../access/index.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import type { RendererScope } from "./set-profile-renderer.js";
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface ReadableProject {
+  id: string;
+  workspaceId: string | null;
+  userId: string;
+}
+
+/**
+ * The project as `access` sees it — through the `projects` VisibilityRule
+ * (`projectVisibleWhere`, via `scopedDb`), never a hand-written predicate —
+ * or null. A malformed id is no project anyone sees.
+ */
+async function loadReadableProject(
+  access: AccessContext,
+  projectId: string
+): Promise<ReadableProject | null> {
+  if (!UUID_RE.test(projectId)) return null;
+  const row = await scopedDb(access).findFirst<ReadableProject>(projects, {
+    where: eq(projects.id, projectId),
+    columns: { id: true, workspaceId: true, userId: true },
+  });
+  return row ?? null;
+}
+
+/**
+ * The project context a renderer READ may use: `projectId` when the caller can
+ * read that project, else null — the two `project` rungs are then skipped and
+ * resolution is what it is with no project context. Not an error: a project
+ * the caller cannot see has no look they may read, exactly as a capability
+ * they cannot see answers "nothing bound". A failed read throws.
+ */
+export async function readableBindingProject(
+  access: AccessContext,
+  projectId: string | null | undefined
+): Promise<string | null> {
+  if (!projectId) return null;
+  return (await loadReadableProject(access, projectId))?.id ?? null;
+}
+
+/**
+ * The BEFORE-THE-GATE check of a project-scoped binding: the project must be
+ * one `userId` can see (NOT_FOUND otherwise), so no proposal is ever filed
+ * against a foreign project. Returns its workspace, the grant subject a door
+ * hands the gate. Who may EDIT it is asked at the write
+ * (`assertMayBindRenderer`), exactly as for the workspace scope.
+ */
+export async function assertBindingProjectVisible(
+  userId: string,
+  projectId: string
+): Promise<{ workspaceId: string | null }> {
+  const project = await loadReadableProject(
+    AccessContext.operator({ userId }),
+    projectId
+  );
+  if (!project) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `No project '${projectId}' that you can see.`,
+    });
+  }
+  return { workspaceId: project.workspaceId };
+}
+
+/**
+ * Throws unless `userId` may bind a renderer for project `projectId`: NOT_FOUND
+ * when they cannot see it, FORBIDDEN when they see it but may not edit it.
+ * Returns the project's workspace (the gate's grant subject).
+ */
+export async function assertMayBindProjectRenderer(
+  userId: string,
+  projectId: string | null | undefined
+): Promise<{ workspaceId: string | null }> {
+  if (!projectId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "projectId is required for a project-scoped renderer",
+    });
+  }
+  const project = await loadReadableProject(
+    AccessContext.operator({ userId }),
+    projectId
+  );
+  if (!project) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `No project '${projectId}' that you can see.`,
+    });
+  }
+  try {
+    await assertWorkspaceWrite(await getDb(), userId, {
+      workspaceId: project.workspaceId,
+      ownerId: project.workspaceId ? undefined : project.userId,
+    });
+    return { workspaceId: project.workspaceId };
+  } catch (err) {
+    if (!(err instanceof TRPCError) || err.code !== "FORBIDDEN") throw err;
+  }
+  // As on the workspace scope: a pod admin administers every workspace. A
+  // pod-personal project stays its owner's.
+  if (project.workspaceId && (await isPodAdmin(userId))) {
+    return { workspaceId: project.workspaceId };
+  }
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: "Only an editor of this project can bind its renderer.",
+  });
+}
 
 export interface BindRendererAuthzInput {
   /** The acting identity — the one whose authority is being checked. */
@@ -46,12 +165,19 @@ export interface BindRendererAuthzInput {
   scope: RendererScope;
   /** Required for `scope: 'workspace'`. */
   workspaceId: string | null;
+  /** Required for `scope: 'project'`. */
+  projectId?: string | null;
 }
 
 export async function assertMayBindRenderer(
   input: BindRendererAuthzInput
 ): Promise<void> {
   const { userId, scope, workspaceId } = input;
+
+  if (scope === "project") {
+    await assertMayBindProjectRenderer(userId, input.projectId);
+    return;
+  }
 
   if (scope === "user") {
     // Nothing to check: a user-scoped binding is actor-scoped BY CONSTRUCTION.

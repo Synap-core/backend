@@ -3264,6 +3264,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "surface",
     addedBy: "0299_renderer_bindings_surface.sql",
   },
+  // Renderer binding project scope (0487) — the column a project row is keyed
+  // on; the same migration adds the `project` enum value and the unique key.
+  {
+    table: "renderer_bindings",
+    column: "project_id",
+    addedBy: "0487_renderer_bindings_project_scope.sql",
+  },
   // Calendar feed tokens (0255) — the store behind the personal ICS feed. New
   // table; checking the lookup hash confirms the migration ran. Without it the
   // unauthenticated feed route errors on every poll from a subscribed calendar

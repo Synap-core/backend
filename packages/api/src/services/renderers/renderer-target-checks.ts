@@ -41,6 +41,7 @@ import {
 import {
   RENDERER_TARGETS,
   bindingLensFor,
+  bindingProjectFor,
   bindingSubjectKindFor,
   perObjectTargetOfSubjectKind,
   rendererTargetProblem,
@@ -301,6 +302,11 @@ export interface RendererReadQuery {
   userId: string;
   /** The lens the reader resolves in, exactly as the desktop passes it. */
   workspaceId: string | null;
+  /**
+   * The project the reader resolves inside (0487), as `getEffectiveRenderers`
+   * takes it: honoured only when the caller can read it.
+   */
+  projectId?: string | null;
 }
 
 /**
@@ -315,7 +321,13 @@ export const RENDERER_STORE_READERS: Record<
   RendererStore,
   (q: RendererReadQuery) => Promise<BoundRenderer | null>
 > = {
-  renderer_bindings: async ({ target, slot, userId, workspaceId }) => {
+  renderer_bindings: async ({
+    target,
+    slot,
+    userId,
+    workspaceId,
+    projectId,
+  }) => {
     let subjectKind: string;
     try {
       subjectKind = await bindingSubjectKindOf(target, userId);
@@ -325,6 +337,20 @@ export const RENDERER_STORE_READERS: Record<
       throw err;
     }
     const subjectId = target.kind === "profile" ? null : target.id;
+    // A project's Home resolves in that project (`bindingProjectFor`); any
+    // project only when the caller can read it. Loaded only when there is a
+    // project to check: the access floor's import graph stays off this path.
+    const projectCandidate = bindingProjectFor(subjectKind, subjectId, projectId);
+    const readableProject = projectCandidate
+      ? await (
+          await import("../profiles/renderer-binding-authz.js")
+        ).readableBindingProject(
+          (await import("../../access/context.js")).AccessContext.operator({
+            userId,
+          }),
+          projectCandidate
+        )
+      : null;
     const hit = await new ProfileResolutionService(
       db
     ).getEffectiveRendererWithSource(
@@ -332,7 +358,7 @@ export const RENDERER_STORE_READERS: Record<
       // A space's Home resolves in that space (`bindingLensFor`).
       bindingLensFor(subjectKind, subjectId, workspaceId),
       SLOT_TO_CONTENT_KIND[slot],
-      { userId, subjectId }
+      { userId, subjectId, projectId: readableProject }
     );
     // `default` is the hardcoded system fallback: nothing is bound.
     return hit.source === "default"

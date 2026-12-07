@@ -520,6 +520,9 @@ export const buildHandlers = {
     const slot = args.slot;
     const scope = args.scope ?? "workspace";
     const workspaceId = args.workspaceId ?? null;
+    // The project of a `scope: 'project'` binding (0487); the write door
+    // refuses it on any other scope.
+    const projectId = args.projectId?.trim() || null;
     const clear = args.clear === true;
     const cellKey = args.cellKey;
     if (clear ? cellKey !== undefined : !cellKey) {
@@ -583,6 +586,7 @@ export const buildHandlers = {
         ...(clear ? { clear: true } : { cellKey }),
         props,
         scope,
+        ...(projectId ? { projectId } : {}),
         ...(agentUserId ? { agentUserId } : {}),
         // `profiles.setRenderer` has declared `reasoning` since it was written
         // and forwards it into the gate; this door never sent one.
@@ -597,6 +601,7 @@ export const buildHandlers = {
       slot,
       userId,
       workspaceId: scope === "workspace" ? workspaceId : null,
+      projectId: scope === "project" ? projectId : null,
     });
     return ok({ ...result, target, slot, nowBound });
   },

@@ -21,6 +21,10 @@
  *                    opens on (wave eb60e1fd, founder 7 Dec 2026). The space
  *                    map draws it when nothing is bound.
  *
+ * Every target in `renderer_bindings` takes the four scopes (`RENDERER_SCOPES`:
+ * workspace, pod, user, and project since 0487); a capability page-set only
+ * workspace and pod.
+ *
  * Every target but `profile` and `capability` lives in `renderer_bindings` as
  * per-OBJECT rows (`subject_id` = the object). The whole-kind rule was decided
  * for ENTITY kinds, where prior art stops layout assignment at the class; a
@@ -233,6 +237,21 @@ export function bindingLensFor(
   lens: string | null
 ): string | null {
   return subjectKind === "workspace" && subjectId ? subjectId : lens;
+}
+
+/**
+ * The project context a binding of this subject resolves (and is written) in.
+ * A project's Home (`subject_kind` `project`) is THAT project's whatever the
+ * host passed: inside the project its own choice is a `project`-scope row of
+ * the project itself (the same row family as every other project look).
+ * Every other subject keeps the host's project context, or none.
+ */
+export function bindingProjectFor(
+  subjectKind: string,
+  subjectId: string | null | undefined,
+  projectId: string | null | undefined
+): string | null {
+  return subjectKind === "project" && subjectId ? subjectId : (projectId ?? null);
 }
 
 /**
