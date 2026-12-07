@@ -683,6 +683,9 @@ const REENTRY_CLASS: Record<string, Classification> = {
   "pdf.redact": "gated",
   "pdf.to_pdf": "gated",
   "pdf.to_markdown": "gated",
+  // A document in, a new file out: the same relations caller and file door
+  // (`runPdfFromDocument` → `fileTheResult`).
+  "pdf.from_document": "gated",
   "playbook.update": "gated",
   "automation.activate": "gated",
   "automation.update": "gated",
