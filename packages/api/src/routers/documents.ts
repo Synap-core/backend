@@ -56,6 +56,7 @@ import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
+import { documentExportProcedures } from "./document-export.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
@@ -1283,4 +1284,7 @@ export const documentsRouter = router({
         content,
       };
     }),
+
+  // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
+  ...documentExportProcedures,
 });

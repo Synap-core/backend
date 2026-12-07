@@ -1738,6 +1738,22 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "pdf.from_document",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal file transform: reached by name
+      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
+      description:
+        "Print a pod document (Markdown or plain text) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. Runs on the pod's own PDF engine; the text never leaves the pod. The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent ([DOCUMENT_NOT_READABLE]); one that is not text is refused ([NOT_A_TEXT_DOCUMENT]). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document).",
+      parameters: {
+        type: "object",
+        required: ["documentId"],
+        properties: {
+          documentId: { type: "string", format: "uuid" },
+        },
+      },
+    },
+    {
       name: "pdf.info",
       kind: "builtin",
       scope: "pod",

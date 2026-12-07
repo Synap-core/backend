@@ -19,16 +19,43 @@
  * `pdf.info` stops after step 3 and returns the engine's JSON: it creates
  * nothing.
  *
+ * `pdf.from_document` (`runPdfFromDocument`) has a DOCUMENT as its source, not
+ * a file: the document's own read floor (`loadReadableDocument`), its readable
+ * form (`readableMarkdown`: every embed becomes its prose, so no `:::synap`
+ * directive reaches the engine) sent as a `.md` to the Markdown route, then
+ * the same steps 4-5, linked `derived_from` the document's entity.
+ *
+ * WHERE THE NEW FILE LANDS (finding 3725e619): in the HOME its sources share
+ * (`outputHomeOf`), so it is readable by exactly the sources' readers. A
+ * private source (no space, no home), or sources homed apart, make the output
+ * owner-only. Never the caller's lens and never the person's default space:
+ * either could hand a private source's contents to a whole space.
+ *
  * NEVER the ungoverned writers (`store-entity-source-blob.ts`,
  * `uploadBufferAsFileEntity`, `createFileEntityForStoredDocument`).
  */
-import { db, getActingAgentUserId } from "@synap/database";
-import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
+import { Readable } from "node:stream";
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { scanContainers, splitLines } from "@synap-core/markdown-core/scan";
+import {
+  db,
+  entities,
+  EntityBodyService,
+  eventRepository,
+  getActingAgentUserId,
+  isTextMediaType,
+} from "@synap/database";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
+import {
+  readableMarkdown,
+  readOmitsStoredBody,
+  readsAsMarkdown,
+} from "../document-patch/read-document.js";
 import { pdfText, type PdfCopyKey } from "./copy.js";
 import {
   PDF_VERB_PARAMS,
+  type PdfFileVerb,
   type PdfTransformVerb,
   type PdfVerbInput,
 } from "./params.js";
@@ -43,6 +70,7 @@ import {
   stirlingCallFor,
   toPdfRouteFor,
   type StirlingDeps,
+  type StirlingResult,
   type ToPdfRoute,
 } from "./stirling-client.js";
 
@@ -93,14 +121,17 @@ export interface PdfVerbResult {
   title: string;
   mimeType: string;
   size: number;
+  /** The entities the new file is `derived_from` (a document's: its entity). */
   sourceFileIds: string[];
+  /** `pdf.from_document` only: the document that was printed. */
+  sourceDocumentId?: string;
   /**
    * The `derived_from` edges as a whole: `linked` (all made), `proposed` (at
    * least one awaits review, none failed), `failed` (at least one was not
    * made: see `links`), `pending` (the file itself awaits review, so no edge
-   * can exist yet).
+   * can exist yet), `none` (the source document has no entity to link to).
    */
-  link: "linked" | "proposed" | "failed" | "pending";
+  link: "linked" | "proposed" | "failed" | "pending" | "none";
   links: PdfDerivedLink[];
   /** A fact about the result the caller should pass on (split → one ZIP). */
   note?: string;
@@ -114,9 +145,34 @@ interface SourceFile {
   size: number;
 }
 
-/** Run a verb that makes a new file. */
+/**
+ * Where a source's readers are decided: the space it lives in, else the space
+ * a pod-wide row is homed in (0355); null = no space, owner-only.
+ */
+export function sourceHomeOf(row: {
+  workspaceId?: string | null;
+  homeWorkspaceId?: string | null;
+}): string | null {
+  return row.workspaceId ?? row.homeWorkspaceId ?? null;
+}
+
+/**
+ * THE placement of every PDF output: the home ALL its sources share, else
+ * none (owner-only). A merge of a private file and a space's file is private;
+ * two files of one space stay in that space. The governed file door then homes
+ * the new file there only when the caller may write in that space; anyone
+ * else's output lands owner-only (`createGovernedFileEntityForStoredDocument`),
+ * so the result is never wider than its sources.
+ */
+export function outputHomeOf(homes: readonly (string | null)[]): string | null {
+  const first = homes[0] ?? null;
+  if (!first) return null;
+  return homes.every((home) => home === first) ? first : null;
+}
+
+/** Run a verb that makes a new file from pod files. */
 export async function runPdfVerb(
-  verb: PdfTransformVerb,
+  verb: PdfFileVerb,
   params: Record<string, unknown>,
   ctx: PdfVerbCtx,
   { caller }: { caller: DerivedLinkCaller },
@@ -164,17 +220,90 @@ export async function runPdfVerb(
     pages:
       verb === "pdf.split" ? (input as PdfVerbInput<"pdf.split">).pages : "",
   });
-  const filename = `${safeFileStem(title)}.${extensionOf(result.mimeType)}`;
+  const sourceFileIds = sources.map((s) => s.id);
+  return fileTheResult({
+    verb,
+    result,
+    title,
+    home: outputHomeOf(await sourceHomes(sourceFileIds)),
+    sourceEntityIds: sourceFileIds,
+    note:
+      verb === "pdf.split" && result.mimeType === "application/zip"
+        ? pdfText("pdf.note.split_zip")
+        : undefined,
+    ctx,
+    // The governed relations call, made HERE so the edge's door is visible
+    // in the runner (synap-core-risky-verbs-reenter-a-governed-door).
+    link: (edge) => caller.create(edge),
+  });
+}
 
-  const workspaceId =
-    ctx.workspaceId ?? (await findUserDefaultWorkspaceId(db, ctx.userId));
-  if (!workspaceId) {
-    throw refuse(
-      pdfText("pdf.refusal.no_space"),
-      "validation",
-      PDF_REFUSAL_CODES.noSpace
-    );
-  }
+/**
+ * `pdf.from_document` — one pod DOCUMENT printed as a new PDF file: its
+ * readable Markdown, on the engine's Markdown route, linked `derived_from` the
+ * document's entity and homed where the document is read.
+ */
+export async function runPdfFromDocument(
+  params: Record<string, unknown>,
+  ctx: PdfVerbCtx,
+  { caller }: { caller: DerivedLinkCaller },
+  deps: StirlingDeps = {}
+): Promise<PdfVerbResult> {
+  const { documentId } = PDF_VERB_PARAMS["pdf.from_document"].parse(params);
+  await assertEngineUp(deps);
+
+  const source = await loadSourceDocument(ctx.userId, documentId);
+  const bytes = Buffer.from(source.markdown, "utf8");
+  // The engine reads its parts from storage; this document's readable form is
+  // stored nowhere, so its one part is served from memory under a key that
+  // names nothing in the pod's storage.
+  const key = `pdf-from-document/${documentId}.md`;
+  const result = await callStirling(
+    stirlingCallFor("pdf.from_document", { documentId }),
+    [
+      {
+        storageKey: key,
+        filename: `${safeFileStem(baseName(source.title))}.md`,
+        contentType: "text/markdown",
+        size: bytes.length,
+      },
+    ],
+    { ...deps, storage: memoryPart(key, bytes, "text/markdown") }
+  );
+
+  return fileTheResult({
+    verb: "pdf.from_document",
+    result,
+    title: pdfText("pdf.title.from_document", { source: source.title }),
+    home: source.home,
+    sourceEntityIds: source.entityId ? [source.entityId] : [],
+    sourceDocumentId: documentId,
+    ctx,
+    // The governed relations call, made HERE so the edge's door is visible
+    // in the runner (synap-core-risky-verbs-reenter-a-governed-door).
+    link: (edge) => caller.create(edge),
+  });
+}
+
+/**
+ * Steps 4-5, shared by every verb that makes a file: the result through the
+ * GOVERNED file door, placed in `home` (`outputHomeOf`; null = owner-only),
+ * then one `derived_from` edge per source entity.
+ */
+async function fileTheResult(args: {
+  verb: PdfTransformVerb;
+  result: StirlingResult;
+  title: string;
+  home: string | null;
+  sourceEntityIds: readonly string[];
+  sourceDocumentId?: string;
+  note?: string;
+  ctx: PdfVerbCtx;
+  /** One `derived_from` edge through the governed `relations.create`. */
+  link: DerivedLinkCaller["create"];
+}): Promise<PdfVerbResult> {
+  const { verb, result, title, home, ctx, link: makeEdge, note } = args;
+  const filename = `${safeFileStem(title)}.${extensionOf(result.mimeType)}`;
   const agentUserId = getActingAgentUserId() ?? ctx.agentUserId ?? undefined;
 
   const { createGovernedFileEntityFromBuffer } =
@@ -185,23 +314,24 @@ export async function runPdfVerb(
     filename,
     title,
     userId: ctx.userId,
-    workspaceId,
+    // The sources' home, never the caller's lens or a default space: null
+    // stores it pod-personal and mints it un-homed (owner-only).
+    workspaceId: home,
     ...(agentUserId ? { agentUserId } : {}),
     scopes: FILE_DOOR_SCOPES,
     sessionId: ctx.sessionId ?? null,
   });
 
-  const sourceFileIds = sources.map((s) => s.id);
-  const note =
-    verb === "pdf.split" && result.mimeType === "application/zip"
-      ? pdfText("pdf.note.split_zip")
-      : undefined;
+  const sourceFileIds = [...args.sourceEntityIds];
   const base = {
     documentId: stored.documentId,
     title,
     mimeType: result.mimeType,
     size: result.bytes.length,
     sourceFileIds,
+    ...(args.sourceDocumentId
+      ? { sourceDocumentId: args.sourceDocumentId }
+      : {}),
     ...(note ? { note } : {}),
   };
 
@@ -222,11 +352,11 @@ export async function runPdfVerb(
   const links: PdfDerivedLink[] = [];
   for (const sourceFileId of [...new Set(sourceFileIds)]) {
     try {
-      const linked = (await caller.create({
+      const linked = (await makeEdge({
         sourceEntityId: stored.fileEntityId,
         targetEntityId: sourceFileId,
         type: DERIVED_FROM,
-        workspaceId,
+        ...(home ? { workspaceId: home } : {}),
         metadata: { verb },
       })) as { id?: string; status?: string; proposalId?: string };
       if (linked.status === "proposed") {
@@ -250,11 +380,14 @@ export async function runPdfVerb(
       });
     }
   }
-  const link = links.some((l) => l.state === "failed")
-    ? "failed"
-    : links.some((l) => l.state === "proposed")
-      ? "proposed"
-      : "linked";
+  const link =
+    links.length === 0
+      ? "none"
+      : links.some((l) => l.state === "failed")
+        ? "failed"
+        : links.some((l) => l.state === "proposed")
+          ? "proposed"
+          : "linked";
 
   return {
     status: "created",
@@ -262,6 +395,168 @@ export async function runPdfVerb(
     ...base,
     link,
     links,
+  };
+}
+
+/**
+ * Each source's home, in the order given. Read AFTER the read floor let the
+ * caller see every source (`loadSources`), so it names only rows the caller
+ * may read.
+ */
+async function sourceHomes(ids: readonly string[]): Promise<(string | null)[]> {
+  const rows = await db
+    .select({
+      id: entities.id,
+      workspaceId: entities.workspaceId,
+      homeWorkspaceId: entities.homeWorkspaceId,
+    })
+    .from(entities)
+    .where(inArray(entities.id, [...new Set(ids)]));
+  const byId = new Map(rows.map((r) => [r.id, sourceHomeOf(r)]));
+  return ids.map((id) => byId.get(id) ?? null);
+}
+
+interface SourceDocument {
+  title: string;
+  /** The readable Markdown the engine is sent. */
+  markdown: string;
+  /** The document's entity (the `derived_from` target), when it has one. */
+  entityId: string | null;
+  /** Where its readers are decided (`sourceHomeOf`). */
+  home: string | null;
+}
+
+/**
+ * The document's read floor, then its readable form. The floor is the one
+ * `documents.get` reads through (`loadReadableDocument`: owner, space member,
+ * a share; a key's grant ANDed), so an unreadable document is refused here,
+ * before anything is sent to the engine. Only a text document under the
+ * markdown read bound (`readsAsMarkdown`) is parsed.
+ */
+async function loadSourceDocument(
+  userId: string,
+  documentId: string
+): Promise<SourceDocument> {
+  const { loadReadableDocument } =
+    await import("../../utils/document-edit-access.js");
+  const notReadable = () =>
+    refuse(
+      pdfText("pdf.refusal.document_not_readable", { documentId }),
+      "permission",
+      PDF_REFUSAL_CODES.documentNotReadable
+    );
+  let doc: Awaited<ReturnType<typeof loadReadableDocument>>;
+  try {
+    doc = await loadReadableDocument(userId, documentId);
+  } catch (err) {
+    // The floor answers NOT_FOUND for both "absent" and "not yours".
+    if ((err as { code?: unknown } | null)?.code === "NOT_FOUND") {
+      throw notReadable();
+    }
+    throw err;
+  }
+  if (doc.deletedAt) throw notReadable();
+  const title = doc.title?.trim() || pdfText("pdf.untitled_document");
+  const notText = () =>
+    refuse(
+      pdfText("pdf.refusal.not_a_text_document", {
+        document: title,
+        type: doc.mimeType?.trim() || doc.type,
+      }),
+      "validation",
+      PDF_REFUSAL_CODES.notATextDocument
+    );
+  // A stored body that is not text is refused from the ROW, never downloaded.
+  const mime = doc.mimeType?.trim().toLowerCase() ?? "";
+  if (
+    readOmitsStoredBody(doc) ||
+    (doc.type !== "markdown" && doc.type !== "text") ||
+    (mime !== "" && !isTextMediaType(mime))
+  ) {
+    throw notText();
+  }
+  const body = await new EntityBodyService(db, eventRepository).getBytes(
+    documentId
+  );
+  const content =
+    body?.kind === "bytes"
+      ? body.buffer.toString("utf-8")
+      : body?.kind === "inline"
+        ? body.content
+        : "";
+  // The one parse bound (`read-never-parses-unbounded-content`).
+  if (body?.kind === "external" || !readsAsMarkdown(doc, content)) {
+    throw notText();
+  }
+
+  // The entity whose body this document is (`entities.document_id`, owned by
+  // the document's owner): the link target, and where its readers are
+  // decided. Without one, the document's own space decides.
+  const [holder] = await db
+    .select({
+      id: entities.id,
+      workspaceId: entities.workspaceId,
+      homeWorkspaceId: entities.homeWorkspaceId,
+    })
+    .from(entities)
+    .where(
+      and(
+        eq(entities.documentId, documentId),
+        eq(entities.userId, doc.userId),
+        isNull(entities.deletedAt)
+      )
+    )
+    .limit(1);
+  return {
+    title,
+    markdown: printableMarkdown(content),
+    entityId: holder?.id ?? null,
+    home: holder
+      ? sourceHomeOf(holder)
+      : sourceHomeOf({ workspaceId: doc.workspaceId }),
+  };
+}
+
+/**
+ * What the engine is sent: the readable form (every embed as its prose), then
+ * every remaining `synap-*` container (a section, columns) unwrapped: its
+ * opener and closer lines dropped, its text kept. The engine renders plain
+ * Markdown, so a directive would print as literal `:::synap-…` text. Lines in
+ * a code fence are content and stay (the scanner skips fences). The caller
+ * has already bounded `markdown` (`readsAsMarkdown`); the scan is the line
+ * scanner, not the parse.
+ */
+export function printableMarkdown(markdown: string): string {
+  const readable = readableMarkdown(markdown);
+  const drop = new Set<number>();
+  for (const c of scanContainers(readable).containers) {
+    if (!c.name.startsWith("synap-") || !c.terminated) continue;
+    drop.add(c.startLine);
+    drop.add(c.endLine);
+  }
+  if (drop.size === 0) return readable;
+  return splitLines(readable)
+    .filter((_, i) => !drop.has(i))
+    .join("\n");
+}
+
+/** A one-object storage that serves `bytes` under `key` (the engine's part). */
+function memoryPart(
+  key: string,
+  bytes: Buffer,
+  contentType: string
+): NonNullable<StirlingDeps["storage"]> {
+  return {
+    async downloadStream(path) {
+      if (path !== key) throw new Error(`No in-memory part at ${path}`);
+      const stream = Readable.from([bytes]);
+      return {
+        body: stream,
+        size: bytes.length,
+        contentType,
+        cancel: () => void stream.destroy(),
+      };
+    },
   };
 }
 
@@ -391,7 +686,7 @@ const TITLE_KEYS = {
   "pdf.redact": "pdf.title.redact",
   "pdf.to_pdf": "pdf.title.to_pdf",
   "pdf.to_markdown": "pdf.title.to_markdown",
-} as const satisfies Record<PdfTransformVerb, PdfCopyKey>;
+} as const satisfies Record<PdfFileVerb, PdfCopyKey>;
 
 /** A title without a trailing file extension ("Report.pdf" → "Report"). */
 function baseName(title: string): string {
