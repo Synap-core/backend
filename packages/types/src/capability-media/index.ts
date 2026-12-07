@@ -343,3 +343,57 @@ export function readCapabilityMediaOut(
   }
   return { items, unreadable };
 }
+
+/** How one held item stands toward one object it was asked to be linked to. */
+export interface HeldMediaLink {
+  /** The entity id, or the channel id for a channel link. */
+  target: string;
+  /** The relation slug; `channel` for a message attachment. */
+  relation: string;
+  /**
+   * `linked` made now, `exists` was already there, `proposed` awaits review,
+   * `pending` the file itself awaits review (no edge can exist yet), `failed`
+   * not made (`error` says why). Never faked.
+   */
+  state: "linked" | "exists" | "proposed" | "pending" | "failed";
+  relationId?: string;
+  proposalId?: string;
+  error?: string;
+}
+
+/**
+ * One source's fate at the one door, in the order the sources were handed
+ * over: `held` a new pod file (or provenance attached to an entity), `reused`
+ * a file of the same person already holding these bytes, `proposed` the bytes
+ * are held and the file is created on approval, `failed` not held (`reason`).
+ */
+export interface HeldMediaItem {
+  index: number;
+  status: "held" | "reused" | "proposed" | "failed";
+  reason?: MediaIntakeFailure;
+  /** The door's own words for a failure (never a URL). */
+  message?: string;
+  fileEntityId?: string;
+  /** The entity the bytes were attached to as provenance (`source-of`). */
+  attachedToEntityId?: string;
+  documentId?: string;
+  proposalId?: string;
+  reviewUrl?: string;
+  kind?: MediaKind;
+  mime?: string;
+  bytes?: number;
+  /** The source's host only: a URL's path and query are never reported. */
+  sourceHost?: string;
+  links: HeldMediaLink[];
+}
+
+/** What the one door did with every source of one call. Never empty for a failure. */
+export interface HeldMediaReport {
+  items: HeldMediaItem[];
+  held: number;
+  reused: number;
+  proposed: number;
+  failed: number;
+  /** Items of a run's result the declaration could not read (`readCapabilityMediaOut`). */
+  unreadable?: number;
+}

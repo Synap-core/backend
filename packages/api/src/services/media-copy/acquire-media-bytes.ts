@@ -414,11 +414,34 @@ function policyRefusal(
   return null;
 }
 
-/** The byte cap a download of `kind` (or of any kind) may read. */
+/**
+ * The byte cap a download of `kind` may read. A download of a kind not known
+ * before the bytes arrive is BUFFERED, so it reads at most the largest
+ * buffered ceiling (never the video one: a video is streamed only when the
+ * caller says it is one).
+ */
 function downloadCap(input: AcquireMediaInput, kind?: MediaKind): number {
-  const kinds = kind ? [kind] : input.kinds;
+  const buffered = input.kinds.filter((k) => k !== "video");
+  const kinds = kind ? [kind] : buffered.length ? buffered : input.kinds;
   const ceiling = Math.max(...kinds.map(mediaKindCeiling));
-  return Math.min(ceiling, input.maxBytes ?? Infinity);
+  return Math.min(
+    kind ? ceiling : Math.min(ceiling, MEDIA_KIND_MAX_BYTES.image),
+    input.maxBytes ?? Infinity
+  );
+}
+
+/**
+ * What a URL source is before a byte is read: the kind it names, else the
+ * kind of the type it declares, else the only kind the call accepts.
+ */
+function expectedKind(
+  src: Extract<MediaSource, { url: string }>,
+  kinds: readonly MediaKind[]
+): MediaKind | undefined {
+  if (src.kind) return src.kind;
+  const declared = baseMimeType(src.mime);
+  if (declared) return mediaKindOfMime(declared);
+  return kinds.length === 1 ? kinds[0] : undefined;
 }
 
 /**
@@ -450,8 +473,9 @@ export async function acquireMediaBytes(
     cause: err,
   });
 
+  const urlKind = "url" in src ? expectedKind(src, input.kinds) : undefined;
   // A video for a new file streams straight into storage: never buffered.
-  if ("url" in src && src.kind === "video" && input.as.kind === "file") {
+  if ("url" in src && urlKind === "video" && input.as.kind === "file") {
     return acquireStreamedVideo(input, src, store, deps, sleep);
   }
 
@@ -463,9 +487,9 @@ export async function acquireMediaBytes(
     const { result, attempts: n } = await withRetries(
       () =>
         fetchMediaBytes(src.url, {
-          kind: src.kind,
+          kind: urlKind,
           declaredMime: src.mime,
-          maxBytes: downloadCap(input, src.kind),
+          maxBytes: downloadCap(input, urlKind),
           httpsOnly: input.httpsOnly,
           fetch: deps.fetch,
           validate: deps.validate,
