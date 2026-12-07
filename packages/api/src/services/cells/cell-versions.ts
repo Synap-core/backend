@@ -11,12 +11,16 @@
  *     deleted, and the cell row points at the one it holds now
  *     (`widget_definitions.live_version`). No `draft` / `proposed` status row
  *     is written: a proposed cell is a pending `cell/define` proposal.
- *  2. Who makes a version live: an owner or admin of the cell's space (a pod
- *     admin for a pod-wide cell), any version including their own. An agent
- *     always proposes: `defineCell` refuses an acting agent before it writes,
- *     so no version is ever recorded by one. Until the approve act exists
- *     (slice V3), every version is made live by the write that records it,
- *     and `created_by` / `proposal_id` say whose write and which approval.
+ *  2. Who makes a version live. DECIDED (6 Dec 2026), NOT YET ENFORCED: an
+ *     owner or admin of the cell's space (a pod admin for a pod-wide cell),
+ *     any version including their own. What holds TODAY: only the agent
+ *     floor. `defineCell` refuses an acting agent before it writes, so no
+ *     version is ever recorded by one; any other writer a door admits (a
+ *     space editor's own key over MCP or `POST /cells/define`, an approval)
+ *     makes its version live by the write that records it. The owner/admin
+ *     rule is enforced by the approve act of slice V3 (cell page plan
+ *     98b7dd37), not before. `created_by` / `proposal_id` say whose write and
+ *     which approval.
  *
  * ONE WRITER: {@link recordCellVersion}, called by `defineCell` in the
  * transaction of the write it records. The tripwire
@@ -89,6 +93,27 @@ export const CELL_VERSION_WITHHELD = {
 
 export type CellVersionField = (typeof CELL_VERSION_FIELDS)[number];
 
+/**
+ * Kept on a version, but NOT what makes a write a new version (side-effects
+ * review 7201a122, FX-8): a package release re-installs every cell of its
+ * bundle with a new `version` stamp, and a cell whose definition is otherwise
+ * the live one is the same cell. Trade-off: such a write keeps nothing new,
+ * so the live version's `definition.version` keeps the package version it was
+ * first kept at, while the row's own `version` column moves on.
+ */
+export const CELL_VERSION_NOT_A_CHANGE = [
+  "version",
+] as const satisfies ReadonlyArray<CellVersionField>;
+
+/** The definition as the "is it a new version?" comparison reads it. Pure. */
+export function cellVersionComparable(
+  definition: Record<string, unknown>
+): string {
+  const kept: Record<string, unknown> = { ...definition };
+  for (const field of CELL_VERSION_NOT_A_CHANGE) delete kept[field];
+  return stableStringify(kept);
+}
+
 /** The definition a version keeps, read off a cell row. Pure. */
 export function cellVersionDefinition(
   row: Pick<WidgetDefinition, CellVersionField>
@@ -112,8 +137,9 @@ export interface RecordedCellVersion {
  * cell number their versions one after the other).
  *
  * A write that leaves the definition as the live version keeps it (a package
- * re-installed at every boot, a re-push of the same source) keeps nothing
- * new. A row with no live version (replicated from another pod) records the
+ * re-installed at every boot, a re-push of the same source, a package release
+ * that only moves the `version` stamp: `CELL_VERSION_NOT_A_CHANGE`) keeps
+ * nothing new. A row with no live version (replicated from another pod) records the
  * next number after the highest kept one: numbers are never reused.
  */
 export async function recordCellVersion(
@@ -144,7 +170,8 @@ export async function recordCellVersion(
       .limit(1);
     if (
       live &&
-      stableStringify(live.definition) === stableStringify(definition)
+      cellVersionComparable(live.definition as Record<string, unknown>) ===
+        cellVersionComparable(definition)
     ) {
       return { version: row.liveVersion, recorded: false };
     }

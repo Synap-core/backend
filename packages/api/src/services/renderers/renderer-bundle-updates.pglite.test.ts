@@ -1,5 +1,5 @@
 /**
- * Renderer bundle UPDATES on real rows (PGlite, the real 0436 + 0449
+ * Renderer bundle UPDATES on real rows (PGlite, the real 0436 + 0449 + 0481
  * migrations, the real install, receipts, standing and Undo), with the
  * control plane faked at `fetch` under its `?meta=1` contract
  * (`{ package: { slug, version, contentHash, publishedAt, retired } }`):
@@ -10,6 +10,9 @@
  *     publish), then applies on its own as the owner, receipt `automatic`;
  *     automatic updates off or unreadable, a pause, a frozen catalog leave it
  *     for the person, and the row says why (`waitReason`);
+ *   - the soak counts from the first version newer than the installed one
+ *     that the pod waited on, then the newest applies: a stream of publishes
+ *     never restarts it (soak starvation);
  *   - a retired installed version skips the soak;
  *   - HOLDS: a version whose `requires` this pod does not meet, one that drops
  *     a kit export another frame cell imports, one whose apply on its own
@@ -18,7 +21,9 @@
  *     person's apply writes a receipt, an agent's is filed through
  *     `market.install`; pausing is a person's act, written to the log;
  *   - Undo re-installs the version kept on the pod after re-checking its
- *     recorded digest, and the undone version does not come back by itself.
+ *     recorded digest, and the undone version does not come back by itself;
+ *   - each install attempt the pass makes is reported to the control plane
+ *     (plan fcd104ef §4.E; the report's transport: its own tests).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -33,6 +38,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   owner: "owner-1" as string | null,
+  reports: [] as Array<Record<string, unknown>>,
   blocked: null as string | null,
   marketInstalls: [] as Array<Record<string, unknown>>,
 }));
@@ -84,6 +90,14 @@ vi.mock(
     }),
   })
 );
+// The outcome report is recorded here, not sent (its transport: its own tests).
+vi.mock("./renderer-bundle-outcome.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  reportRendererBundleOutcome: async (report: Record<string, unknown>) => {
+    h.reports.push(report);
+    return "sent";
+  },
+}));
 vi.mock("../capabilities/pod-owner.js", () => ({
   resolvePodOwnerUserId: async () => h.owner,
 }));
@@ -317,6 +331,7 @@ beforeAll(async () => {
   );
   await h.client!.exec(migration("0436_renderer_bundles.sql"));
   await h.client!.exec(migration("0449_renderer_bundle_updates.sql"));
+  await h.client!.exec(migration("0481_renderer_bundle_waiting_since.sql"));
 }, 120_000);
 
 beforeEach(async () => {
@@ -332,6 +347,7 @@ beforeEach(async () => {
   h.blocked = null;
   cp.failDefinition = false;
   h.marketInstalls = [];
+  h.reports = [];
   fakeCp.mockClear();
   vi.stubGlobal("fetch", fakeCp);
 });
@@ -363,6 +379,16 @@ describe("the first pass", () => {
     expect(cp.calls).toEqual([
       `/internal/renderer-bundles/${SLUG}?meta=1`,
       `/internal/renderer-bundles/${SLUG}/${v1.version}`,
+    ]);
+    // …and reported the install, as the pass (plan fcd104ef §4.E).
+    expect(h.reports).toEqual([
+      expect.objectContaining({
+        slug: SLUG,
+        version: v1.version,
+        phase: "installed",
+        appliedBy: "automatic",
+        fromVersion: null,
+      }),
     ]);
   });
 
@@ -571,6 +597,128 @@ describe("a newer version", () => {
       RENDERER_BUNDLE_REQUIRES_UNMET
     );
     expect(await installedVersion()).toBe(v1.version);
+  });
+});
+
+// Soak starvation (finding edeb8ba4, 6 Dec 2026): Synap publishes a changed
+// bundle more often than every 24 h. A soak counted from the NEWEST version's
+// publish restarted with each one, and a stable pod never updated.
+describe("a stream of new versions (the soak counts from the first one waited on)", () => {
+  const T0 = NOW;
+  const at = (hours: number, ms = 0) =>
+    new Date(T0.getTime() + hours * HOUR + ms);
+  const pass = (now: Date) =>
+    syncRendererBundleUpdates({ settings: auto, now });
+
+  /** v1 installed; then one version published every 12 h from T0. */
+  async function installedV1() {
+    const v1 = publish(bundle(":root{}"), at(-96));
+    expect(await pass(at(-95))).toEqual({
+      kind: "installed",
+      version: v1.version,
+    });
+    return v1;
+  }
+
+  // Catches: the soak restarted by each new publish (red before the fix:
+  // v4 waits until 48 h, and every later version pushes it again).
+  it("a version every 12 h on stable: applies once the first one has waited 24 h, and applies the newest", async () => {
+    const v1 = await installedV1();
+    const v2 = publish(bundle(":root{--v:2}"), at(0));
+    expect(await pass(at(0, 60_000))).toEqual(
+      waits(v2.version, "soak", { applyAfter: at(24) })
+    );
+    const v3 = publish(bundle(":root{--v:3}"), at(12));
+    // A newer version does not move the soak.
+    expect(await pass(at(12, 60_000))).toEqual(
+      waits(v3.version, "soak", { applyAfter: at(24) })
+    );
+    expect(await readRendererBundleUpdateState()).toMatchObject({
+      latestVersion: v3.version,
+      waitReason: "soak",
+      applyAfter: at(24).toISOString(),
+    });
+    const v4 = publish(bundle(":root{--v:4}"), at(24));
+    expect(await pass(at(24, 60_000))).toEqual({
+      kind: "updated",
+      from: v1.version,
+      to: v4.version,
+    });
+    expect(await installedVersion()).toBe(v4.version);
+    // Only the newest was fetched and installed.
+    expect(definitionReads()).toEqual([
+      `/internal/renderer-bundles/${SLUG}/${v1.version}`,
+      `/internal/renderer-bundles/${SLUG}/${v4.version}`,
+    ]);
+  });
+
+  // Catches: a waiting-since left over from the last update (cleared by the
+  // install), which would let the next version skip its soak.
+  it("after it applied, the next single version waits its full soak again", async () => {
+    await installedV1();
+    publish(bundle(":root{--v:2}"), at(0));
+    await pass(at(0, 60_000));
+    const v3 = publish(bundle(":root{--v:3}"), at(12));
+    expect(await pass(at(24, 1))).toMatchObject({
+      kind: "updated",
+      to: v3.version,
+    });
+    const v5 = publish(bundle(":root{--v:5}"), at(30));
+    for (const now of [at(30, 60_000), at(42), at(54, -1)]) {
+      expect(await pass(now)).toEqual(
+        waits(v5.version, "soak", { applyAfter: at(54) })
+      );
+    }
+    expect(await pass(at(54, 1))).toEqual({
+      kind: "updated",
+      from: v3.version,
+      to: v5.version,
+    });
+  });
+
+  // Catches: a held version starting the soak of the version after it.
+  it("the version after a held one waits its own full soak", async () => {
+    const v1 = await installedV1();
+    const v2 = publish(bundle(":root{--v:2}"), at(0));
+    await pass(at(0, 60_000));
+    cp.failDefinition = true;
+    expect(await pass(at(24, 1))).toEqual(
+      waits(v2.version, "held", { hold: "failed" })
+    );
+    cp.failDefinition = false;
+    const v3 = publish(bundle(":root{--v:3}"), at(25));
+    expect(await pass(at(25, 60_000))).toEqual(
+      waits(v3.version, "soak", { applyAfter: at(49) })
+    );
+    expect(await installedVersion()).toBe(v1.version);
+    expect(await pass(at(49, 1))).toEqual({
+      kind: "updated",
+      from: v1.version,
+      to: v3.version,
+    });
+  });
+
+  // Catches: the newest version applied even though Synap retired it, and
+  // (red before the fix) the version the control plane falls back to
+  // waiting a soak of its own while an older one has soaked.
+  it("a retired newest version is not applied: the newest non-retired one is", async () => {
+    const v1 = await installedV1();
+    publish(bundle(":root{--v:2}"), at(0));
+    await pass(at(0, 60_000));
+    const v3 = publish(bundle(":root{--v:3}"), at(12));
+    await pass(at(12, 60_000));
+    const v4 = publish(bundle(":root{--v:4}"), at(20));
+    await pass(at(20, 60_000));
+    v4.retired = true;
+    expect(await pass(at(24, 60_000))).toEqual({
+      kind: "updated",
+      from: v1.version,
+      to: v3.version,
+    });
+    expect(await installedVersion()).toBe(v3.version);
+    expect(definitionReads()).not.toContain(
+      `/internal/renderer-bundles/${SLUG}/${v4.version}`
+    );
   });
 });
 

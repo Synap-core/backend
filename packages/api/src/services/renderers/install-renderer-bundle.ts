@@ -233,6 +233,23 @@ function hostSetTaken(slug: string, holder: string | null): TRPCError {
   });
 }
 
+/**
+ * The version of `slug` this pod has installed, or null when none. For the
+ * failed-install report (`renderer-bundle-outcome.ts`); the install itself
+ * reads it inside its transaction.
+ */
+export async function readInstalledRendererBundleVersion(
+  slug: string
+): Promise<string | null> {
+  const db = await getDb();
+  const [row] = await db
+    .select({ version: rendererBundles.version })
+    .from(rendererBundles)
+    .where(eq(rendererBundles.slug, slug))
+    .limit(1);
+  return row?.version ?? null;
+}
+
 export async function installRendererBundle(
   definition: unknown,
   options: InstallRendererBundleOptions

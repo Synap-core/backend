@@ -106,6 +106,67 @@ export async function embedQuery(query: string): Promise<EmbedResult> {
   }
 }
 
+/** The IS refuses a batch above this (`embeddings-router.ts`, `/embeddings/batch`). */
+export const EMBED_QUERIES_MAX = 100;
+
+/** Several texts embedded in one call: `null` with `degraded` when the provider failed. */
+export interface EmbedManyResult {
+  embeddings: number[][] | null;
+  degraded: boolean;
+}
+
+/**
+ * {@link embedQuery} for up to {@link EMBED_QUERIES_MAX} texts in ONE call to
+ * the IS batch door (`/api/embeddings/batch`; the IS caches each text, so a
+ * text it has seen costs nothing again). Same provider, same model as the
+ * stored vectors. Never throws: a failure, or an answer that does not hold
+ * one vector per text, is `{ embeddings: null, degraded: true }` and logged
+ * (a vector must never land on the wrong text).
+ */
+export async function embedQueries(texts: string[]): Promise<EmbedManyResult> {
+  if (texts.length === 0) return { embeddings: [], degraded: false };
+  if (texts.length > EMBED_QUERIES_MAX) {
+    logger.warn(
+      { count: texts.length },
+      "query embedding batch above the IS limit — not sent"
+    );
+    return { embeddings: null, degraded: true };
+  }
+  try {
+    const { endpoint, apiKey } = await getDefaultActiveService();
+    const model = await readPodEmbeddingModel();
+    const res = await fetch(`${endpoint}/api/embeddings/batch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+      body: JSON.stringify({ texts, ...(model ? { model } : {}) }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) {
+      logger.warn(
+        { status: res.status },
+        "query embedding batch returned non-OK"
+      );
+      return { embeddings: null, degraded: true };
+    }
+    const { embeddings } = (await res.json()) as { embeddings?: unknown };
+    if (
+      !Array.isArray(embeddings) ||
+      embeddings.length !== texts.length ||
+      !embeddings.every((e) => Array.isArray(e) && e.length > 0)
+    ) {
+      logger.warn(
+        { expected: texts.length },
+        "query embedding batch did not return one vector per text"
+      );
+      return { embeddings: null, degraded: true };
+    }
+    return { embeddings: embeddings as number[][], degraded: false };
+  } catch (err) {
+    logger.warn({ err }, "query embedding batch unreachable");
+    return { embeddings: null, degraded: true };
+  }
+}
+
 /** Reciprocal Rank Fusion over N ranked id-lists. */
 export function rrf(lists: string[][], k = 60, limit?: number): string[] {
   const scores = new Map<string, number>();

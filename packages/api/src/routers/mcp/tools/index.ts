@@ -4102,7 +4102,7 @@ export function toolDefinitions() {
           .max(SESSION_QUERY_MAX_CHARS)
           .optional()
           .describe(
-            "Optional: only sessions found by these words, any age: topics split by commas, a topic matching when all its words (3+ letters) are in the title or goal. Words, not meaning. `topics[]` says what each found (matched 0 = none by these words, not 'not started')."
+            "Optional: only sessions found by these words, any age: topics split by commas, a topic matching when all its words (3+ letters) are in the title or goal, or by meaning (its embedding near the session's title and goal). `topics[]` says what each found: byWords, byMeaning with similarity, meaning unavailable when it could not be read (matched 0 = none found, not 'not started')."
           ),
         kind: z
           .enum([...SESSION_KINDS, "all"])

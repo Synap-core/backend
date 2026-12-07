@@ -4750,6 +4750,29 @@ export interface AiPosture {
 	directives?: string[];
 }
 /**
+ * A VISUAL IDENTITY — a colour slot and a mark, the project model, shared.
+ *
+ * A project stores its identity in two columns (`projects.color_slot`,
+ * `projects.icon`); a space stores the SAME two values in
+ * `workspaces.settings.identity` (founder, 6 Dec 2026, decision 8ec6b558:
+ * spaces get the same visual identity model as projects). One shape, one rule
+ * per value: the slot is `isProjectColorSlot`, the icon is `isProjectIcon`.
+ * The write doors validate with the shared Zod schema built from those two
+ * (`packages/api/src/schemas/visual-identity.ts`); this file is the type and
+ * the tolerant read.
+ *
+ * Absent = not chosen: a surface then derives the slot from the id
+ * (`resolveProjectColorSlot`) and draws the initials, never writing back.
+ *
+ * Pure and dependency-free, like the rest of this folder.
+ */
+export interface VisualIdentity {
+	/** A slot 1–12 in the identity palette; absent = derived from the id. */
+	colorSlot?: number;
+	/** One emoji or `glyph:<lucide-name>`; absent = the initials. */
+	icon?: string;
+}
+/**
  * THE SPACE BRIEF — how an agent works inside one space (workspace).
  *
  * ONE type, ONE reader. Stored at `workspace.settings.onboarding` (the key is
@@ -5645,6 +5668,14 @@ export interface WorkspaceSettings {
 	 * inferred intent is never stored.
 	 */
 	intent?: WorkspaceIntentSettings | null;
+	/**
+	 * The space's VISUAL IDENTITY — the same colour slot and mark a project
+	 * carries (decision 8ec6b558), one type (`VisualIdentity`,
+	 * `@synap-core/types/projects`). Written by a person through
+	 * `workspaces.update` (validated there with the shared schema); read through
+	 * `readVisualIdentity`. Absent or null = none chosen (derived slot, initials).
+	 */
+	identity?: VisualIdentity | null;
 	/**
 	 * System-reserved slug identifying built-in workspaces created by the backend.
 	 * Used for idempotent re-creation (e.g. 'pod-admin').
@@ -28293,6 +28324,39 @@ export interface ArchivedAutomationRef {
 	id: string;
 	name: string;
 }
+export interface AdminSpaceLinkedProject {
+	id: string;
+	name: string;
+	colorSlot: number | null;
+}
+export interface AdminSpaceOverview {
+	id: string;
+	name: string;
+	description: string | null;
+	/** `settings.intent.label` — the purpose word; null = none declared. */
+	intentLabel: string | null;
+	/** `settings.identity`, read (`readVisualIdentity`); `{}` = none chosen. */
+	identity: VisualIdentity;
+	workspaceType: string;
+	systemSlug: string | null;
+	archivedAt: string | null;
+	createdAt: string;
+	memberCount: number;
+	/** Listable, live entities whose space this is. */
+	entityCount: number;
+	/** Distinct kinds (`entities.type`) among those entities. */
+	kindCount: number;
+	/** Latest `updated_at` among those entities; null = none. */
+	lastActivityAt: string | null;
+	/** Projects that use this space, oldest link first. */
+	linkedProjects: AdminSpaceLinkedProject[];
+	/** `settings.sourceRoles`: domain → role (no space ids in it). */
+	sourceRoles: Record<string, WorkspaceSourceRole>;
+	/** Space ids this space takes defaults from (`settings.defaultSources`). */
+	readsFrom: string[];
+	/** Space ids whose `settings.defaultSources` point at this space. */
+	feeds: string[];
+}
 export type InviteAccepted = {
 	status: "accepted";
 	type: "workspace";
@@ -30794,6 +30858,38 @@ export interface WorkGraphEntity {
 	/** The status's fixed category; `null` = no lifecycle. */
 	category: LifecycleCategory | null;
 }
+export interface SessionTopic {
+	/** The topic as the person wrote it, trimmed. */
+	topic: string;
+	/** Its words, lower-cased, as matched. */
+	words: string[];
+}
+export interface SessionMeaningMatch {
+	sessionId: string;
+	/** Cosine similarity with the topic, 0-1, rounded to 3 decimals. */
+	similarity: number;
+}
+export interface ResumeTopic extends SessionTopic {
+	/**
+	 * How many window sessions this topic found, by its words or its meaning.
+	 * 0 = none found (not "not started"); with `meaning.status: unavailable`,
+	 * none by its words only.
+	 */
+	matched: number;
+	/** Words first, then meaning, each once. */
+	sessionIds: string[];
+	/** The window sessions holding every word of the topic. */
+	byWords: string[];
+	/** The window sessions it means, most similar first, with the similarity. */
+	byMeaning: SessionMeaningMatch[];
+	/** Whether the meaning half could be read. */
+	meaning: {
+		status: "ok";
+	} | {
+		reason: string;
+		status: "unavailable";
+	};
+}
 /** What an edge end is when it is not a session (B4). */
 export type WorkGraphEndKind = "entity" | "track";
 export interface WorkGraphEdge {
@@ -31957,6 +32053,52 @@ export interface ProjectAutomation {
 	description: string | null;
 	triggerType: string;
 	status: string | null;
+}
+/**
+ * `projects.adminList` — every project on the pod, as a CARD reads it
+ * (founder, 6 Dec 2026, decision 8ec6b558: pod admin's "app store" grid of
+ * Projects; each card shows what the project is and what it is linked to).
+ *
+ * `projects.list` returns only the caller's own projects; this is the pod-wide
+ * twin for a pod admin (checked by `podAdminProcedure`), with no membership
+ * floor. tRPC only: the Hub has no admin twin for projects (its admin reads
+ * are pod-admin pages, which speak tRPC).
+ *
+ * Three independent queries, run together, whatever the number of projects
+ * (read-performance: no N+1, no whole JSONB in a list):
+ *   1. the projects with their main goal's name (a left join on the
+ *      `main_goal_id` pointer, uuid to uuid);
+ *   2. goal counts per project, grouped: total, and open = LIVE
+ *      (`LIVE_PROJECT_TRACK_STATUSES`, the one live set);
+ *   3. the spaces each project USES (`project --uses--> workspace` links,
+ *      the one project↔space usage edge), oldest link first, as `get` does.
+ */
+export interface AdminProjectRef {
+	id: string;
+	name: string;
+}
+export interface AdminProjectCard {
+	id: string;
+	name: string;
+	description: string | null;
+	status: string;
+	phase: string | null;
+	colorSlot: number | null;
+	icon: string | null;
+	sample: boolean;
+	targetDate: string | null;
+	/** The project's home space; null = pod-personal. */
+	workspaceId: string | null;
+	/** Owner (user id). */
+	userId: string;
+	createdAt: string;
+	/** The named main goal; null = none named. */
+	mainGoal: AdminProjectRef | null;
+	/** Live goals (proposed, agreed, ready, active, paused). */
+	openGoalCount: number;
+	goalCount: number;
+	/** Spaces this project uses, oldest link first. */
+	usedWorkspaces: AdminProjectRef[];
 }
 /** One thing the project's work produced. */
 export interface ProjectOutputItem {
@@ -47469,6 +47611,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				nodes: WorkGraphAppNode[];
 				pullRequests: WorkGraphPullRequest[];
 				sections: WorkGraphSections;
+				topics?: ResumeTopic[];
 				window: WorkGraphWindow;
 			};
 		}>;
@@ -60565,6 +60708,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminList: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminProjectCard[];
+		}>;
 		automations: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				projectId: string;
@@ -65392,6 +65540,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "proposal";
 					proposalId: string;
 				};
+				withMyData?: boolean | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -69028,6 +69177,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				updatedAt: Date;
 				workspaceType: string;
 			}[];
+		}>;
+		adminOverview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminSpaceOverview[];
 		}>;
 		applyDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

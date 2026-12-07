@@ -19,6 +19,11 @@
  *     `synap_load_skill` only read). So the page says it has no history and
  *     why, never an empty history that would read as "never used".
  *   • A code, declarative or builtin skill runs: its runs (`ToolRuns`).
+ *   • A change waiting on it (a skill or rule update) is drawn here, in place
+ *     of its body, and decided here (`ProposedChangesDoor`, the door the
+ *     document, entity and session pages draw): a request about it opens on
+ *     this page (`proposalOpenPath`, `?change=`). The approval is bound to
+ *     the revision the page drew (`DecisionBar` sends `expectedRevision`).
  */
 
 import { Button } from "@heroui/react";
@@ -50,6 +55,10 @@ import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { ToolRuns } from "./tool-runs";
+import {
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../proposed/proposed-changes";
 
 const NO_VERBS = actionLabelFor([]);
 
@@ -60,6 +69,14 @@ export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     { id, allSpaces: true },
     { retry: false }
   );
+  // The changes waiting on it, drawn and decided on this page; once one
+  // lands, the skill is read again.
+  const proposed = useProposedChanges(id, {
+    onLanded: () => {
+      void utils.skills.get.invalidate({ id });
+      void utils.skills.list.invalidate();
+    },
+  });
   const workspaceId = query.data?.skill.workspaceId ?? null;
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     enabled: Boolean(workspaceId),
@@ -187,15 +204,19 @@ export function SkillObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             value: formatRelative(row.createdAt, { empty: "—" }),
           },
         ],
-        children: instruction ? (
-          <>
-            {instructionsSection}
-            <p className="text-[12.5px] text-foreground/65">
-              {t("skill.silence")}
-            </p>
-          </>
-        ) : (
-          <ToolRuns tool={{ skillId: id }} actionLabel={NO_VERBS} />
+        children: (
+          <ProposedChangesDoor changes={proposed}>
+            {instruction ? (
+              <>
+                {instructionsSection}
+                <p className="text-[12.5px] text-foreground/65">
+                  {t("skill.silence")}
+                </p>
+              </>
+            ) : (
+              <ToolRuns tool={{ skillId: id }} actionLabel={NO_VERBS} />
+            )}
+          </ProposedChangesDoor>
         ),
         advanced: {
           ids: [

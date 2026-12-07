@@ -79,6 +79,19 @@ export function resetScopeOf(source: LookSource | null): LookScope | null {
   }
 }
 
+/**
+ * Whether a part's look can be reset from here: only a choice the pod can
+ * clear. A look chosen for the whole pod (`pod`, or the kind's own
+ * `profile` default) has no "cleared" state: the server refuses it
+ * ("Pod-scoped profile renderer defaults cannot be cleared",
+ * `services/profiles/set-profile-renderer.ts`), so no Reset is offered for
+ * it (side-effects review FX-9); it is changed to another cell instead.
+ */
+export function canResetFrom(source: LookSource | null): boolean {
+  const scope = resetScopeOf(source);
+  return scope === "user" || scope === "workspace";
+}
+
 export interface RendererRefLike {
   kind?: string;
   cellKey?: string;

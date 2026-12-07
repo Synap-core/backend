@@ -3,7 +3,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { CardBody, CardHeader, Spinner } from "@heroui/react";
-import { resolveProposalAction } from "@synap-core/types/proposals";
+import {
+  proposalOpenPath,
+  resolveProposalAction,
+} from "@synap-core/types/proposals";
 import { openIn } from "../../../lib/open-in";
 import { ExitLink } from "../../../lib/exit-link";
 import { statusPillFor } from "../../(admin)/components/status-tone";
@@ -29,7 +32,6 @@ import {
 } from "./ProposalReviewCard";
 import { AfterDecision } from "./ProposalSessionContext";
 import { afterDecisionShown } from "./proposal-session-model";
-import { proposalObjectPath } from "./proposal-object-path";
 import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
@@ -62,9 +64,10 @@ export function ProposalReview({
     useProposalReview(proposalId);
   const utils = trpc.useUtils();
   // A request about one existing object opens on that object, the change shown
-  // in place (`proposalObjectPath`); the card stays one `?details=1` away.
+  // in place; an approved create opens the one object it made (`landed`). The
+  // ONE rule (`proposalOpenPath`); the card stays one `?details=1` away.
   const objectPath = query.data
-    ? proposalObjectPath(
+    ? proposalOpenPath(
         { ...query.data, status: reviewStatus(query.data) },
         { details }
       )

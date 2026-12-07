@@ -185,7 +185,8 @@ describe("the Cells page", () => {
   it("offers Retire only on a cell the model marks retirable, through a confirm", () => {
     const read = (rel: string) =>
       readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
-    const page = read("../page.tsx");
+    // Retire lives on the cell's own page (`cell-item.tsx`), not the list.
+    const page = read("./cell-item.tsx");
     const console = read("./cell-console.tsx");
     // The open cell's ⋯ menu holds Retire, only for a retirable row.
     expect(console).toMatch(/\.\.\.\(row\.retirable\s*\?/);

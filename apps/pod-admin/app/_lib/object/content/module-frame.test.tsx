@@ -46,6 +46,7 @@ import {
   moduleFrameFailure,
   moduleFrameStatusOf,
   observeNear,
+  observeNearness,
   readsToRefresh,
   writeErrorReceipt,
   writeReceipt,
@@ -671,6 +672,51 @@ describe("ModuleFrame — mounts only near the viewport", () => {
     let near = 0;
     observeNear({} as Element, () => (near += 1), undefined);
     expect(near).toBe(1);
+    const seen: boolean[] = [];
+    observeNearness({} as Element, (n) => seen.push(n), undefined);
+    expect(seen).toEqual([true]);
+  });
+
+  it("observeNearness reports every enter AND leave until stopped, at its margin", () => {
+    const made: Array<{
+      fire: (hit: boolean) => void;
+      disconnected: boolean;
+      margin?: string;
+    }> = [];
+    class FakeObserver {
+      record: (typeof made)[number];
+      constructor(
+        cb: (entries: Array<{ isIntersecting: boolean }>) => void,
+        init?: { rootMargin?: string }
+      ) {
+        this.record = {
+          fire: (hit) => cb([{ isIntersecting: hit }]),
+          disconnected: false,
+          margin: init?.rootMargin,
+        };
+        made.push(this.record);
+      }
+      observe() {}
+      disconnect() {
+        this.record.disconnected = true;
+      }
+    }
+    const seen: boolean[] = [];
+    const stop = observeNearness(
+      {} as Element,
+      (n) => seen.push(n),
+      FakeObserver as unknown as typeof IntersectionObserver,
+      "0px"
+    );
+    made[0]!.fire(true);
+    made[0]!.fire(false);
+    made[0]!.fire(true);
+    // A frame that left the screen is told so: it can unmount, and mount again.
+    expect(seen).toEqual([true, false, true]);
+    expect(made[0]!.disconnected).toBe(false);
+    expect(made[0]!.margin).toBe("0px");
+    stop?.();
+    expect(made[0]!.disconnected).toBe(true);
   });
 });
 

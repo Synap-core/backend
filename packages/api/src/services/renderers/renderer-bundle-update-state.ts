@@ -52,9 +52,14 @@ export const NO_HOLD: RendererBundleUpdatePatch = {
   holdDetail: null,
   heldAt: null,
 };
+export const NOT_WAITING_SINCE: RendererBundleUpdatePatch = {
+  waitingSinceVersion: null,
+  waitingSincePublishedAt: null,
+};
 export const NOTHING_WAITS: RendererBundleUpdatePatch = {
   waitReason: null,
   applyAfter: null,
+  ...NOT_WAITING_SINCE,
 };
 
 /** A version landed: nothing is held, refused or waiting any more. */

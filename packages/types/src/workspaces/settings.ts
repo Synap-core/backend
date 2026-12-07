@@ -10,6 +10,7 @@
  */
 
 import type { AiPosture } from "../profiles/ai-posture.js";
+import type { VisualIdentity } from "../projects/identity.js";
 import type {
   SpaceBrief,
   SpaceBriefAnchor,
@@ -901,6 +902,14 @@ export interface WorkspaceSettings {
    * inferred intent is never stored.
    */
   intent?: WorkspaceIntentSettings | null;
+  /**
+   * The space's VISUAL IDENTITY — the same colour slot and mark a project
+   * carries (decision 8ec6b558), one type (`VisualIdentity`,
+   * `@synap-core/types/projects`). Written by a person through
+   * `workspaces.update` (validated there with the shared schema); read through
+   * `readVisualIdentity`. Absent or null = none chosen (derived slot, initials).
+   */
+  identity?: VisualIdentity | null;
   /**
    * System-reserved slug identifying built-in workspaces created by the backend.
    * Used for idempotent re-creation (e.g. 'pod-admin').

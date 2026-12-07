@@ -1,6 +1,7 @@
 /**
- * The section pages' words (`section-hub.tsx`): what each section holds, and
- * one line per page of its list saying what that page is for. English is
+ * The section pages' words (`section-hub.tsx`): what each section holds, one
+ * line per page of its list saying what that page is for, and the words of
+ * its dashboard (Needs you now, Now, Coming up, Earlier). English is
  * the source and the type; DRAFT French ("vous"), awaiting the founder's
  * review. A page's NAME is the nav's (`copy.ts` `nav.page.*`, or the
  * vocabulary's plural for a kind), never repeated here.
@@ -43,6 +44,39 @@ export const en = {
   "list.label": "Pages in {section}",
   "empty.member":
     "No page of {section} is open to members yet. A member reaches only what their own access allows.",
+  "needs.title": "Needs you now",
+  "needs.none": "Nothing in {section} needs you.",
+  "needs.failed": "Couldn’t run the health checks.",
+  "now.title": "Now",
+  "next.title": "Coming up",
+  "next.updates.auto":
+    "{channel, select, stable {The next stable release installs on its own.} other {The next build installs on its own.}}",
+  "earlier.link": "Earlier changes",
+  "card.failed": "Couldn’t read",
+  "card.retry": "Retry",
+  "tone.ok": "All good",
+  "tone.attention": "Worth a look",
+  "tone.degraded": "Act now",
+  "tone.neutral": "Not checked",
+  "card.entities": "Records across every space",
+  "card.members": "People with an account on your pod",
+  "card.agents": "Working for your people",
+  "card.checks.ok": "Its checks pass",
+  "card.checks.attention": "A check needs a look",
+  "card.checks.degraded": "A check is failing",
+  "card.automations.ok": "None in error",
+  "card.automations.error": "Some are in error",
+  "card.backups.never": "No backup yet",
+  "card.backups.last": "Last backup {when}",
+  "card.updates.none": "No update recorded yet",
+  "card.updates.landed": "Last update landed {when}",
+  "card.updates.rolledBack": "The last update was rolled back",
+  "card.updates.failed": "The last update failed",
+  "card.intelligence.connected": "Synap AI is connected",
+  "card.intelligence.paused": "Synap AI is paused",
+  "card.intelligence.off": "Synap AI is not connected",
+  "card.errors.none": "No server error recorded",
+  "card.errors.latest": "Latest {when}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -86,4 +120,37 @@ export const fr: Catalog<typeof en> = {
   "list.label": "Pages de {section}",
   "empty.member":
     "Aucune page de {section} n’est encore ouverte aux membres. Un membre n’atteint que ce que ses accès permettent.",
+  "needs.title": "À traiter maintenant",
+  "needs.none": "Rien dans {section} ne demande votre attention.",
+  "needs.failed": "Impossible de lancer les vérifications.",
+  "now.title": "Maintenant",
+  "next.title": "À venir",
+  "next.updates.auto":
+    "{channel, select, stable {La prochaine version stable s’installera d’elle-même.} other {La prochaine version s’installera d’elle-même.}}",
+  "earlier.link": "Changements précédents",
+  "card.failed": "Lecture impossible",
+  "card.retry": "Réessayer",
+  "tone.ok": "Tout va bien",
+  "tone.attention": "À regarder",
+  "tone.degraded": "À traiter",
+  "tone.neutral": "Non vérifié",
+  "card.entities": "Fiches dans tous les espaces",
+  "card.members": "Personnes ayant un compte sur votre pod",
+  "card.agents": "Au travail pour vos personnes",
+  "card.checks.ok": "Ses vérifications passent",
+  "card.checks.attention": "Une vérification est à regarder",
+  "card.checks.degraded": "Une vérification échoue",
+  "card.automations.ok": "Aucune en erreur",
+  "card.automations.error": "Certaines sont en erreur",
+  "card.backups.never": "Aucune sauvegarde pour l’instant",
+  "card.backups.last": "Dernière sauvegarde {when}",
+  "card.updates.none": "Aucune mise à jour enregistrée",
+  "card.updates.landed": "Dernière mise à jour installée {when}",
+  "card.updates.rolledBack": "La dernière mise à jour a été annulée",
+  "card.updates.failed": "La dernière mise à jour a échoué",
+  "card.intelligence.connected": "Synap AI est connectée",
+  "card.intelligence.paused": "Synap AI est en pause",
+  "card.intelligence.off": "Synap AI n’est pas connectée",
+  "card.errors.none": "Aucune erreur serveur enregistrée",
+  "card.errors.latest": "La dernière {when}",
 };

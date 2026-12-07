@@ -50,6 +50,50 @@ const FILES = sourceFiles().map((path) => ({
   body: stripComments(readFileSync(path, "utf8"), "ts"),
 }));
 
+/**
+ * The SECOND-order frame sites, DERIVED (code review U2, side-effects review
+ * FX-2, 7 Dec 2026): a listed site may export a component whose own body
+ * mounts a frame door (`CellRun` in `cell-view.tsx` mounts `ModuleCell` and
+ * the page frame), and a third file can then run a frame through it without
+ * ever naming a door. Each wrapper is found by existing (an exported
+ * function or const of a listed site whose own text, up to the next export,
+ * mounts `<Door`), and every file that mounts `<Wrapper` outside the sites is
+ * returned, so the caller pins them. Blind spots, measured by reading: a
+ * wrapper re-exported under another name, a wrapper of a wrapper (a third
+ * order, such as `CellPreview` mounted by the cell console), and a mount
+ * spelled without JSX.
+ */
+function wrapperMounts(
+  sites: readonly string[],
+  doors: string
+): { wrappers: string[]; mounters: string[] } {
+  const mountsDoor = new RegExp(`<(?:${doors})\\b`);
+  const wrappers = new Map<string, string>();
+  for (const site of sites) {
+    const body = FILES.find((f) => f.path === site)?.body ?? "";
+    for (const chunk of body.split(/\n(?=export )/)) {
+      const name =
+        /^export (?:default )?(?:async )?function (\w+)|^export const (\w+)/.exec(
+          chunk
+        );
+      const id = name?.[1] ?? name?.[2];
+      if (id && mountsDoor.test(chunk)) wrappers.set(id, site);
+    }
+  }
+  const mounters = new Set<string>();
+  for (const [wrapper, home] of wrappers) {
+    const mounts = new RegExp(`<${wrapper}\\b`);
+    for (const f of FILES) {
+      if (f.test || f.path === home || sites.includes(f.path)) continue;
+      if (mounts.test(f.body)) mounters.add(f.path);
+    }
+  }
+  return {
+    wrappers: [...wrappers.keys()].sort(),
+    mounters: [...mounters].sort(),
+  };
+}
+
 describe("content is drawn, never injected", () => {
   it("scans the app (guards against a broken walker)", () => {
     expect(FILES.length).toBeGreaterThan(40);
@@ -188,8 +232,9 @@ describe("content is drawn, never injected", () => {
         )
     ).map((f) => f.path);
     // The preview (`html-preview.tsx`, no pod bridge) is the third door, used
-    // by a proposed object's value readers, a proposed document's body and a
-    // document update's pages (Result, Before | After) only.
+    // by a proposed object's value readers and a proposed document's body. A
+    // document update's page (`DocumentUpdateChanges.tsx`) mounts the page's
+    // own frame instead, once, Before / After a toggle on it (asserted below).
     const previewDoor = join(
       "app",
       "_lib",
@@ -224,6 +269,37 @@ describe("content is drawn, never injected", () => {
         ...proposalSites,
       ].sort()
     );
+    // Second order, derived: files that run the page frame through a
+    // listed site's exported wrapper. Display's cell preview and gallery
+    // thumbs (`CellRun`, capped per gallery: `cell-thumb.test.tsx`), the
+    // pages console (`DocumentContentSection`, as `/open/document` draws a
+    // page) and the object and proposal views that draw a document body.
+    const html = wrapperMounts(
+      sites,
+      "HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPageBody|HtmlPagePreview"
+    );
+    // Non-vacuity: the scan sees the wrapper the Display console uses.
+    expect(html.wrappers).toContain("CellRun");
+    expect(html.mounters).toEqual(
+      [
+        join(
+          "app",
+          "(admin)",
+          "display",
+          "_lib",
+          "console",
+          "cell-preview.tsx"
+        ),
+        join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
+        join("app", "(admin)", "display", "pages", "_lib", "page-console.tsx"),
+        join("app", "_lib", "object", "views", "session-body.tsx"),
+        join("app", "open", "_views", "document-view.tsx"),
+        join("app", "open", "_views", "entity-body.tsx"),
+        join("app", "proposal", "[id]", "LiveObject.tsx"),
+        join("app", "proposal", "[id]", "ProposedObject.tsx"),
+        join("app", "proposal", "[id]", "ToolRunArguments.tsx"),
+      ].sort()
+    );
     // The connected-objects site draws through the PREVIEW (no bridge) only:
     // never the bridged frame, section or body.
     const connectedBody =
@@ -231,6 +307,20 @@ describe("content is drawn, never injected", () => {
     expect(connectedBody).toContain("<HtmlPagePreview");
     expect(connectedBody).not.toMatch(
       /\b(?:HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPageBody)\b/
+    );
+    // A document update draws the page in its ONE frame (founder, 7 Dec
+    // 2026), and opens the data door only for the live page (`bridge={live}`).
+    // What `live` excludes (After, a copy kept at approval) is proved by the
+    // rendered tests (`DocumentUpdateChanges.test.tsx`,
+    // `proposed-changes.test.tsx`), not by this scan.
+    const updateBody =
+      FILES.find(
+        (f) => f.path === join(proposalDir, "DocumentUpdateChanges.tsx")
+      )?.body ?? "";
+    expect(updateBody.match(/<HtmlPageBody\b/g)).toHaveLength(1);
+    expect(updateBody).toContain("bridge={live}");
+    expect(updateBody).not.toMatch(
+      /\b(?:HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPagePreview)\b/
     );
     // Non-vacuity: the preview never answers pod reads.
     expect(FILES.find((f) => f.path === previewDoor)?.body).toContain(
@@ -306,6 +396,36 @@ describe("content is drawn, never injected", () => {
     // Non-vacuity: the door mounts the frame by its name.
     expect(FILES.find((f) => f.path === renderedDoor)?.body).toMatch(
       /<ModuleFrame\b/
+    );
+    // Second order, derived: files that run a module frame through a listed
+    // site's exported wrapper. Display's cell preview and gallery thumbs
+    // (`CellRun`; a gallery runs at most `MAX_FRAMED_TILES`, each only while
+    // on screen: `cell-thumb.test.tsx`), the space map's pages, the open
+    // pages that draw a view, a document or an entity, and the proposal card.
+    const second = wrapperMounts(
+      renderedSites,
+      "RenderedObject|CellByKey|ModuleCell"
+    );
+    expect(second.wrappers).toContain("CellRun");
+    expect(second.mounters).toEqual(
+      [
+        join(
+          "app",
+          "(admin)",
+          "display",
+          "_lib",
+          "console",
+          "cell-preview.tsx"
+        ),
+        join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
+        join("app", "(admin)", "projects", "[id]", "page.tsx"),
+        join("app", "(admin)", "workspaces", "[id]", "page.tsx"),
+        join("app", "open", "[type]", "[id]", "OpenSurface.tsx"),
+        join("app", "open", "_views", "attached-surface-view.tsx"),
+        join("app", "open", "_views", "entity-view.tsx"),
+        join("app", "open", "_views", "map-view.tsx"),
+        join("app", "proposal", "[id]", "ProposalReviewCard.tsx"),
+      ].sort()
     );
   });
 
