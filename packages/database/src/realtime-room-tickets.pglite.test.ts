@@ -20,7 +20,15 @@
  *     once) and answers its session (id, expiry) with `apiKeyId: null`; 0470
  *     runs twice, the baseline and the coherence list carry the columns;
  *   - a session's socket stands while its session has not expired and its
- *     person holds access to the pod (`liveSessionTickets`).
+ *     person holds access to the pod (`liveSessionTickets`);
+ *   - 0487: a PRESENCE ticket (`synap_pt_…`, `kind = 'presence'`) is a
+ *     session's, with no document, no cell, no key and read only: the table
+ *     refuses one with a document, a cell, a key, no session or edit, and a
+ *     room ticket with no document; `claimPresenceTicket` admits it ONCE
+ *     before it expires and answers its session; a room ticket never claims
+ *     as presence and a presence ticket never as a room (each read filters on
+ *     its kind, not only on the prefix); 0487 runs twice, the baseline and
+ *     the coherence list carry `kind`.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -35,7 +43,10 @@ import { realtimeRoomTickets } from "./schema/realtime-room-tickets.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 import {
   ROOM_TICKET_TTL_MS,
+  claimPresenceTicket,
   claimRoomTicket,
+  isPresenceTicket,
+  mintPresenceTicket,
   hashRoomTicket,
   isRoomTicket,
   liveSessionTickets,
@@ -50,6 +61,7 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const M0438 = read("0438_realtime_room_tickets.sql");
 const M0470 = read("0470_session_room_tickets.sql");
+const M0487 = read("0487_presence_tickets.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const DOC = randomUUID();
@@ -76,6 +88,8 @@ beforeAll(async () => {
   await pg.exec(M0438);
   await pg.exec(M0470);
   await pg.exec(M0470);
+  await pg.exec(M0487);
+  await pg.exec(M0487);
   db = drizzle(pg, { schema });
 }, 60_000);
 afterAll(async () => {
@@ -430,5 +444,181 @@ describe("which connections still stand", () => {
       holdsAccess: async (u) => u !== "person-gone",
     });
     expect(live.size).toBe(0);
+  });
+});
+
+describe("0487 presence tickets: a session's own /presence room", () => {
+  const CELL = "cell:synap-renderers:document";
+  const sessionEnds = () => new Date(Date.now() + 3_600_000);
+  const insert = (
+    hash: string,
+    cols: string,
+    values: string,
+    params: unknown[]
+  ) =>
+    pg.query(
+      `INSERT INTO realtime_room_tickets (ticket_hash, user_id, kind, access, expires_at, ${cols})
+       VALUES ('${hash}', 'u', ${values})`,
+      params
+    );
+
+  it("the table keeps a presence ticket a session's, with no document, cell or key, read only", async () => {
+    // The one shape it admits.
+    await insert(
+      "h-p-ok",
+      "kratos_session_id",
+      "'presence', 'read', now(), 'ks-1'",
+      []
+    );
+    // A document: a presence ticket opens no document.
+    await expect(
+      insert(
+        "h-p-doc",
+        "kratos_session_id, document_id",
+        "'presence', 'read', now(), 'ks-1', $1",
+        [DOC]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_kind_check/);
+    // A cell, or a key instead of a session.
+    await expect(
+      insert(
+        "h-p-cell",
+        "kratos_session_id, for_cell",
+        "'presence', 'read', now(), 'ks-1', $1",
+        [CELL]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_kind_check/);
+    await expect(
+      insert("h-p-key", "api_key_id", "'presence', 'read', now(), $1", [KEY])
+    ).rejects.toThrow(
+      /realtime_room_tickets_kind_check|realtime_room_tickets_holder_check/
+    );
+    // No session at all.
+    await expect(
+      insert("h-p-none", "consumed_at", "'presence', 'read', now(), NULL", [])
+    ).rejects.toThrow(
+      /realtime_room_tickets_kind_check|realtime_room_tickets_holder_check/
+    );
+    // Edit: a presence socket only listens.
+    await expect(
+      insert(
+        "h-p-edit",
+        "kratos_session_id",
+        "'presence', 'edit', now(), 'ks-1'",
+        []
+      )
+    ).rejects.toThrow(/realtime_room_tickets_kind_check/);
+    // A ROOM ticket still needs its document, and a session's room its cell.
+    await expect(
+      insert("h-r-nodoc", "api_key_id", "'room', 'read', now(), $1", [KEY])
+    ).rejects.toThrow(/realtime_room_tickets_kind_check/);
+    await expect(
+      insert(
+        "h-r-nocell",
+        "kratos_session_id, document_id",
+        "'room', 'read', now(), 'ks-1', $1",
+        [DOC]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_holder_check/);
+  });
+
+  it("mints a read-only session ticket with no document, and claims it ONCE", async () => {
+    const ends = sessionEnds();
+    const { ticket, expiresAt } = await mintPresenceTicket(db, {
+      userId: "person-1",
+      session: { id: "ks-p", expiresAt: ends },
+    });
+    expect(isPresenceTicket(ticket)).toBe(true);
+    expect(isRoomTicket(ticket)).toBe(false);
+    expect(expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(
+      ROOM_TICKET_TTL_MS
+    );
+    const { rows } = await pg.query(
+      `SELECT kind, document_id, access, api_key_id, for_cell, kratos_session_id
+         FROM realtime_room_tickets WHERE ticket_hash = $1`,
+      [hashRoomTicket(ticket)]
+    );
+    expect(rows).toEqual([
+      {
+        kind: "presence",
+        document_id: null,
+        access: "read",
+        api_key_id: null,
+        for_cell: null,
+        kratos_session_id: "ks-p",
+      },
+    ]);
+    await expect(claimPresenceTicket(db, ticket)).resolves.toEqual({
+      userId: "person-1",
+      kratosSessionId: "ks-p",
+      sessionExpiresAt: ends,
+    });
+    // Replayed.
+    await expect(claimPresenceTicket(db, ticket)).resolves.toBeNull();
+  });
+
+  it("refuses an expired presence ticket", async () => {
+    const { ticket } = await mintPresenceTicket(db, {
+      userId: "person-1",
+      session: { id: "ks-p2", expiresAt: null },
+      now: new Date(Date.now() - ROOM_TICKET_TTL_MS - 1_000),
+    });
+    await expect(claimPresenceTicket(db, ticket)).resolves.toBeNull();
+  });
+
+  it("a room ticket never claims as presence, a presence ticket never as a room", async () => {
+    const room = await mintRoomTicket(db, {
+      userId: "person-1",
+      documentId: DOC,
+      access: "read",
+      apiKeyId: KEY,
+    });
+    // Its raw value under the presence prefix: the hash differs, and the
+    // kind filter refuses even a row whose hash matched.
+    await expect(
+      claimPresenceTicket(db, room.ticket.replace("synap_rt_", "synap_pt_"))
+    ).resolves.toBeNull();
+    const presence = await mintPresenceTicket(db, {
+      userId: "person-1",
+      session: { id: "ks-p3", expiresAt: null },
+    });
+    const asRoom = presence.ticket.replace("synap_pt_", "synap_rt_");
+    await expect(peekRoomTicket(db, asRoom)).resolves.toBeNull();
+    await expect(claimRoomTicket(db, asRoom, DOC)).resolves.toBeNull();
+    // The kind filter itself: a row stored under a ROOM ticket's hash but
+    // marked presence is refused by the room reads.
+    const forged = `synap_rt_${"f".repeat(43)}`;
+    await insert(
+      hashRoomTicket(forged),
+      "kratos_session_id",
+      "'presence', 'read', now() + interval '1 minute', 'ks-forged'",
+      []
+    );
+    await expect(peekRoomTicket(db, forged)).resolves.toBeNull();
+    // Both tickets still answer their own door.
+    await expect(claimRoomTicket(db, room.ticket, DOC)).resolves.not.toBeNull();
+    await expect(
+      claimPresenceTicket(db, presence.ticket)
+    ).resolves.not.toBeNull();
+  });
+
+  it("mint refuses a ticket with no session before writing", async () => {
+    await expect(
+      mintPresenceTicket(db, {
+        userId: "person-1",
+        session: { id: "", expiresAt: null },
+      })
+    ).rejects.toThrow(/signed-in session/);
+  });
+
+  it("is in the baseline and the boot coherence list", () => {
+    expect(BASELINE).toMatch(/"kind"\s+text\s+NOT NULL DEFAULT 'room',/);
+    expect(BASELINE).toMatch(/"document_id"\s+uuid,/);
+    expect(BASELINE).toContain('"realtime_room_tickets_kind_check"');
+    expect(
+      REQUIRED_COLUMNS.some(
+        (c) => c.table === "realtime_room_tickets" && c.column === "kind"
+      )
+    ).toBe(true);
   });
 });

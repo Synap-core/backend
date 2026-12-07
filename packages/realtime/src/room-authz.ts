@@ -35,7 +35,15 @@ export interface RealtimeKeyPrincipal {
 }
 
 export type RealtimePrincipal =
-  | { kind: "user"; userId: string }
+  | {
+      kind: "user";
+      userId: string;
+      /**
+       * Admitted on a presence ticket (0487, pod admin): its own
+       * `user:<userId>` room and nothing else (`presence-auth.ts`).
+       */
+      selfRoomOnly?: true;
+    }
   | ({ kind: "service" } & RealtimeKeyPrincipal);
 
 /**
@@ -47,6 +55,8 @@ export async function decidePrincipalJoinRoom(
   roomId: string,
   principal: RealtimePrincipal
 ): Promise<boolean> {
+  const self = selfRoomOnlyVerdict(roomId, principal);
+  if (self !== null) return self;
   // The door's own rule (`canRead(p, {room})`, which `canJoinRoom` wraps):
   // a failed grant or row read throws here instead of denying.
   return canRead(await principalOf(principal), { room: roomId });
@@ -57,6 +67,8 @@ export async function canPrincipalJoinRoom(
   roomId: string,
   principal: RealtimePrincipal
 ): Promise<boolean> {
+  const self = selfRoomOnlyVerdict(roomId, principal);
+  if (self !== null) return self;
   let p: Principal;
   try {
     p = await principalOf(principal);
@@ -66,6 +78,20 @@ export async function canPrincipalJoinRoom(
     return false;
   }
   return canJoinRoom(p, roomId);
+}
+
+/**
+ * A presence ticket's principal (0487, `selfRoomOnly`) may be in its own
+ * `user:<userId>` room and no other, whoever asks the gate: decided here,
+ * before any read, so no caller of the gate can skip it. null = not such a
+ * principal (the door decides).
+ */
+function selfRoomOnlyVerdict(
+  roomId: string,
+  principal: RealtimePrincipal
+): boolean | null {
+  if (principal.kind !== "user" || !principal.selfRoomOnly) return null;
+  return roomId === `user:${principal.userId}`;
 }
 
 /**

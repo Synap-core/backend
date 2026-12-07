@@ -54,6 +54,13 @@ const EXEMPT = new Set<string>([
   // it: realtime.room-ticket.pglite.test.ts "refuses an agent, a key, a Hub
   // caller and a device session".
   "realtime.ts:roomTicket",
+  // The presence twin (0487): the agent branch is a refusal, and so is every
+  // key, a Hub caller and a device session (`browserSessionOf`); a person's
+  // Kratos session holds no grant, and the ticket writes nothing: it opens
+  // its person's own `/presence` room to listen. Proven red without it:
+  // realtime.room-ticket.pglite.test.ts "presenceTicket refuses an agent, a
+  // key, a Hub caller and a device session".
+  "realtime.ts:presenceTicket",
 ]);
 
 function walk(dir: string): string[] {

@@ -115,25 +115,43 @@ describe("handshake room gate", () => {
 });
 
 describe("server.ts runs the gate for every principal", () => {
-  const src = readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), "..", "server.ts"),
-    "utf8"
-  );
+  const here = dirname(fileURLToPath(import.meta.url));
+  const src = readFileSync(join(here, "..", "server.ts"), "utf8");
+  // The admission the middleware calls (moved out of server.ts in 0487).
+  const admission = readFileSync(join(here, "..", "presence-auth.ts"), "utf8");
 
   it("the middleware gates the handshake rooms once, after both principal branches", () => {
+    const fn = admission.slice(
+      admission.indexOf("export async function admitPresenceHandshake("),
+      admission.indexOf("export async function mayJoinPresenceRoom(")
+    );
+    const gate = fn.indexOf("firstDeniedHandshakeRoom(a, principal)");
+    expect(gate, "the admission does not call the room gate").toBeGreaterThan(
+      -1
+    );
+    // After the user branch: a gate inside the key branch only is the defect.
+    expect(fn.indexOf("verifyHandshakeUser(a,")).toBeGreaterThan(-1);
+    expect(gate).toBeGreaterThan(fn.indexOf("verifyHandshakeUser(a,"));
+    expect(fn.indexOf("validateRealtimeApiKey(apiKey)")).toBeGreaterThan(-1);
+    expect(gate).toBeGreaterThan(fn.indexOf("validateRealtimeApiKey(apiKey)"));
+    // Admitting comes after the gate.
+    expect(fn.lastIndexOf("ok: true")).toBeGreaterThan(gate);
+    // The middleware accepts the socket only on that admission.
     const mw = src.slice(
       src.indexOf("presenceNamespace.use("),
       src.indexOf('presenceNamespace.on("connection"')
     );
-    const gate = mw.indexOf("firstDeniedHandshakeRoom(auth, principal)");
-    expect(gate, "middleware does not call the room gate").toBeGreaterThan(-1);
-    // After the user branch: a gate inside the key branch only is the defect.
-    expect(gate).toBeGreaterThan(mw.indexOf("verifyHandshakeUser(auth)"));
-    expect(gate).toBeGreaterThan(mw.indexOf("validateRealtimeApiKey(apiKey)"));
-    // Accepting the socket comes after the gate.
-    expect(mw.indexOf("socket.data.principal = principal")).toBeGreaterThan(
-      gate
-    );
+    const refused = mw.indexOf("if (!admitted.ok) return next(");
+    expect(mw.indexOf("admitPresenceHandshake(")).toBeGreaterThan(-1);
+    expect(refused).toBeGreaterThan(mw.indexOf("admitPresenceHandshake("));
+    expect(
+      mw.indexOf("socket.data.principal = admitted.principal")
+    ).toBeGreaterThan(refused);
+  });
+
+  it("every join-room passes the admission's room door", () => {
+    const handler = src.slice(src.indexOf('socket.on("join-room"'));
+    expect(handler).toMatch(/await mayJoinPresenceRoom\(roomId, principal\)/);
   });
 
   it("the connection handler joins handshake rooms only through handshakeRooms", () => {

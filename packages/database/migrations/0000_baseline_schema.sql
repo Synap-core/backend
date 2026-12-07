@@ -5464,7 +5464,8 @@ CREATE INDEX IF NOT EXISTS "compute_leases_resource_idx"
 CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   "ticket_hash"  text        PRIMARY KEY,
   "user_id"      text        NOT NULL,
-  "document_id"  uuid        NOT NULL,
+  "kind"         text        NOT NULL DEFAULT 'room',
+  "document_id"  uuid,
   "access"       text        NOT NULL,
   "api_key_id"   uuid,
   "for_cell"     text,
@@ -5478,7 +5479,15 @@ CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   CONSTRAINT "realtime_room_tickets_holder_check"
     CHECK (
       ("api_key_id" IS NOT NULL AND "for_cell" IS NULL AND "kratos_session_id" IS NULL)
-      OR ("api_key_id" IS NULL AND "for_cell" IS NOT NULL AND "kratos_session_id" IS NOT NULL)
+      OR ("api_key_id" IS NULL AND "kratos_session_id" IS NOT NULL
+          AND ("for_cell" IS NOT NULL OR "kind" = 'presence'))
+    ),
+  CONSTRAINT "realtime_room_tickets_kind_check"
+    CHECK (
+      ("kind" = 'room' AND "document_id" IS NOT NULL)
+      OR ("kind" = 'presence' AND "document_id" IS NULL AND "api_key_id" IS NULL
+          AND "for_cell" IS NULL AND "kratos_session_id" IS NOT NULL
+          AND "access" = 'read')
     )
 );
 CREATE INDEX IF NOT EXISTS "realtime_room_tickets_expires_idx"

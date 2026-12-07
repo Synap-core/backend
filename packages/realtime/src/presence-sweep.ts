@@ -58,6 +58,10 @@ async function stillAuthenticated(
       return null;
     }
   }
+  // A presence ticket (0487) was spent at the handshake and cannot be shown
+  // again: its socket is held to the Kratos session it recorded by the ticket
+  // sweep (`ticket-sockets.ts`, `trackSessionTicketSocket`), not here.
+  if (principal.selfRoomOnly) return true;
   const identity = await verifyHandshakeUser(auth);
   if (identity.ok) return identity.userId === principal.userId;
   return identity.unavailable ? null : false;

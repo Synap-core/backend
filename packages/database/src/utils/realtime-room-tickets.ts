@@ -19,6 +19,15 @@
  *            slot, and the person still on the pod); for a session's ticket
  *            (0470), whether its Kratos session has not expired and its
  *            person is still on the pod (`liveSessionTickets`).
+ *
+ * 0487 (decision 9e1e17fb): a signed-in session's PRESENCE ticket
+ * (`synap_pt_…`, tRPC `realtime.presenceTicket`) is a row of the same table
+ * with `kind = 'presence'`: no document, read only, the same 60 s, single use,
+ * bound to the Kratos session that asked. The `/presence` gate claims it at
+ * the handshake (`claimPresenceTicket`: the room is known there, the person's
+ * own `user:<id>`), then the ticket sweep holds the socket to that session
+ * like a session room ticket's. A room ticket never claims as presence, nor a
+ * presence ticket as a room: each read filters on its kind.
  */
 import { createHash, randomBytes } from "crypto";
 import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
@@ -33,6 +42,9 @@ import { personHoldsPodAccess } from "./person-devices.js";
 /** Every room ticket starts with this; no other credential does. */
 export const ROOM_TICKET_PREFIX = "synap_rt_";
 
+/** Every presence ticket (0487) starts with this; no other credential does. */
+export const PRESENCE_TICKET_PREFIX = "synap_pt_";
+
 /** How long a ticket can be claimed after it is made. */
 export const ROOM_TICKET_TTL_MS = 60_000;
 
@@ -45,6 +57,15 @@ export function isRoomTicket(raw: unknown): raw is string {
     typeof raw === "string" &&
     raw.startsWith(ROOM_TICKET_PREFIX) &&
     raw.length > ROOM_TICKET_PREFIX.length
+  );
+}
+
+/** Is this string shaped like a presence ticket (never a proof it is one)? */
+export function isPresenceTicket(raw: unknown): raw is string {
+  return (
+    typeof raw === "string" &&
+    raw.startsWith(PRESENCE_TICKET_PREFIX) &&
+    raw.length > PRESENCE_TICKET_PREFIX.length
   );
 }
 
@@ -95,6 +116,7 @@ export async function mintRoomTicket(
     .where(lt(realtimeRoomTickets.expiresAt, now));
   await db.insert(realtimeRoomTickets).values({
     ticketHash: hashRoomTicket(ticket),
+    kind: "room",
     userId: input.userId,
     documentId: input.documentId,
     access: input.access,
@@ -131,6 +153,7 @@ export async function peekRoomTicket(
     .where(
       and(
         eq(realtimeRoomTickets.ticketHash, hashRoomTicket(raw)),
+        eq(realtimeRoomTickets.kind, "room"),
         isNull(realtimeRoomTickets.consumedAt),
         gt(realtimeRoomTickets.expiresAt, now)
       )
@@ -168,6 +191,7 @@ export async function claimRoomTicket(
     .where(
       and(
         eq(realtimeRoomTickets.ticketHash, hashRoomTicket(raw)),
+        eq(realtimeRoomTickets.kind, "room"),
         eq(realtimeRoomTickets.documentId, documentId),
         isNull(realtimeRoomTickets.consumedAt),
         gt(realtimeRoomTickets.expiresAt, now)
@@ -181,6 +205,81 @@ export async function claimRoomTicket(
       sessionExpiresAt: realtimeRoomTickets.sessionExpiresAt,
     })) as ClaimedRoomTicket[];
   return row ?? null;
+}
+
+/**
+ * Make a PRESENCE ticket (0487) for a signed-in Kratos session: its person's
+ * own `/presence` room, read only, 60 s, single use. Expired rows are cleared
+ * on the way, as `mintRoomTicket` does.
+ */
+export async function mintPresenceTicket(
+  db: Executor,
+  input: {
+    userId: string;
+    /** The Kratos session asking: the socket is bound to it. */
+    session: { id: string; expiresAt: Date | null };
+    now?: Date;
+  }
+): Promise<{ ticket: string; expiresAt: Date }> {
+  if (!input.userId || !input.session?.id) {
+    throw new Error("A presence ticket is held by a signed-in session.");
+  }
+  const now = input.now ?? new Date();
+  const ticket = `${PRESENCE_TICKET_PREFIX}${randomBytes(32).toString("base64url")}`;
+  const expiresAt = new Date(now.getTime() + ROOM_TICKET_TTL_MS);
+  await db
+    .delete(realtimeRoomTickets)
+    .where(lt(realtimeRoomTickets.expiresAt, now));
+  await db.insert(realtimeRoomTickets).values({
+    ticketHash: hashRoomTicket(ticket),
+    kind: "presence",
+    userId: input.userId,
+    documentId: null,
+    access: "read",
+    apiKeyId: null,
+    forCell: null,
+    kratosSessionId: input.session.id,
+    sessionExpiresAt: input.session.expiresAt ?? null,
+    expiresAt,
+  });
+  return { ticket, expiresAt };
+}
+
+/** What a claimed presence ticket admits: one person, bound to one session. */
+export interface ClaimedPresenceTicket {
+  userId: string;
+  kratosSessionId: string;
+  /** When that session expires (null: Kratos said nothing). */
+  sessionExpiresAt: Date | null;
+}
+
+/**
+ * The `/presence` gate's claim: once, before it expires, a presence ticket
+ * only. null = refused (unknown, expired, already claimed, a room ticket).
+ */
+export async function claimPresenceTicket(
+  db: Executor,
+  raw: string,
+  now: Date = new Date()
+): Promise<ClaimedPresenceTicket | null> {
+  if (!isPresenceTicket(raw)) return null;
+  const [row] = (await db
+    .update(realtimeRoomTickets)
+    .set({ consumedAt: now })
+    .where(
+      and(
+        eq(realtimeRoomTickets.ticketHash, hashRoomTicket(raw)),
+        eq(realtimeRoomTickets.kind, "presence"),
+        isNull(realtimeRoomTickets.consumedAt),
+        gt(realtimeRoomTickets.expiresAt, now)
+      )
+    )
+    .returning({
+      userId: realtimeRoomTickets.userId,
+      kratosSessionId: realtimeRoomTickets.kratosSessionId,
+      sessionExpiresAt: realtimeRoomTickets.sessionExpiresAt,
+    })) as ClaimedPresenceTicket[];
+  return row && row.kratosSessionId ? row : null;
 }
 
 interface KeyRow {

@@ -443,6 +443,9 @@ services:
       SYNAP_BASE_DOMAIN: ${SYNAP_BASE_DOMAIN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Pod admin's origin: its pages open /presence (the needs-you stream,
+      # decision 9e1e17fb) and /yjs (a frame's live room) from it.
+      POD_ADMIN_URL: ${POD_ADMIN_URL:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       # Must match the backend's BRIDGE_SECRET so /bridge/emit is authenticated
       # in production. When unset, the bridge keeps its existing local-dev

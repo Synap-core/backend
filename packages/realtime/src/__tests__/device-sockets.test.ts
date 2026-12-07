@@ -96,16 +96,22 @@ describe("the device socket sweep", () => {
       );
     // presence-sweep.ts RE-checks a socket a gate already admitted (and
     // tracked); it admits nothing, so it has no device to track.
+    // presence-auth.ts is the `/presence` admission: it hands the device to
+    // server.ts's middleware, which tracks it (0487 moved the admission out
+    // of server.ts so it can be tested).
     expect(callers.sort()).toEqual([
+      "presence-auth.ts",
       "presence-sweep.ts",
-      "server.ts",
       "yjs-server.ts",
     ]);
-    for (const f of callers.filter((c) => c !== "presence-sweep.ts")) {
-      const code = readFileSync(join(src, f), "utf8");
-      expect(code, f).toMatch(
-        /trackDeviceSocket\(socket, (identity\.)?deviceId\)/
-      );
-    }
+    expect(readFileSync(join(src, "yjs-server.ts"), "utf8")).toMatch(
+      /trackDeviceSocket\(socket, (identity\.)?deviceId\)/
+    );
+    const admission = readFileSync(join(src, "presence-auth.ts"), "utf8");
+    expect(admission).toMatch(/deviceId = identity\.deviceId;/);
+    expect(admission).toMatch(/\.\.\.\(deviceId \? \{ deviceId \} : \{\}\)/);
+    expect(readFileSync(join(src, "server.ts"), "utf8")).toMatch(
+      /trackDeviceSocket\(socket, admitted\.deviceId\)/
+    );
   });
 });
