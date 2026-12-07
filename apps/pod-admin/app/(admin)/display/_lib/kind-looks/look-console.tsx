@@ -430,32 +430,41 @@ export function LookCanvas({
     />
   ) : (
     <div className="mx-auto flex max-w-xl flex-col gap-5">
-      {(["entity-card", "entity-detail"] as const).map((slot) => (
-        <figure key={slot} className="flex flex-col gap-2">
-          <figcaption className="text-center text-[12px] text-foreground/65">
-            {partWord(slot === "entity-card" ? "card" : "detail")}
-          </figcaption>
-          <RenderedObject
-            subject={{
-              kind: "entity",
-              slot,
-              entityId: latest.id,
-              profileSlug: row.slug,
-            }}
-            workspaceId={latest.workspaceId ?? null}
-            title={latest.title?.trim() || t("real.untitled")}
-            fallback={
-              <div className="h-28">
-                <IdentityMark
-                  Icon={Icon}
-                  color={color}
-                  label={t("preview.default")}
-                />
-              </div>
-            }
-          />
-        </figure>
-      ))}
+      {(["entity-card", "entity-detail"] as const).map((slot) => {
+        // Pod admin draws only frame cells: a chosen cell it cannot draw is
+        // named, never passed off as Synap's default look.
+        const part = slot === "entity-card" ? look.card : look.detail;
+        return (
+          <figure key={slot} className="flex flex-col gap-2">
+            <figcaption className="text-center text-[12px] text-foreground/65">
+              {partWord(slot === "entity-card" ? "card" : "detail")}
+            </figcaption>
+            <RenderedObject
+              subject={{
+                kind: "entity",
+                slot,
+                entityId: latest.id,
+                profileSlug: row.slug,
+              }}
+              workspaceId={latest.workspaceId ?? null}
+              title={latest.title?.trim() || t("real.untitled")}
+              fallback={
+                <div className="h-28">
+                  <IdentityMark
+                    Icon={Icon}
+                    color={color}
+                    label={
+                      part.cellKey
+                        ? t("preview.appDraws", { name: part.name })
+                        : t("preview.default")
+                    }
+                  />
+                </div>
+              }
+            />
+          </figure>
+        );
+      })}
     </div>
   );
 }
