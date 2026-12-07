@@ -190,6 +190,24 @@ describe("the module frame host", () => {
     ]);
   });
 
+  it("an error that needs a subject reaches the host as needs-subject, not as a bare failure", async () => {
+    const { on, send } = setup();
+    await send({
+      type: "synap:error",
+      message: "This renderer was opened without anything to show.",
+      reason: "needs-subject",
+    });
+    expect(on.status.mock.calls).toEqual([
+      [
+        {
+          state: "error",
+          message: "This renderer was opened without anything to show.",
+          reason: "needs-subject",
+        },
+      ],
+    ]);
+  });
+
   it("forwards navigation and surface requests to the host, and nothing else", async () => {
     const { on, send } = setup();
     await send({

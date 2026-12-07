@@ -14118,6 +14118,27 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_TYPES: readonly [
+	"site",
+	"private-app",
+	"landing"
+];
+export type AppType = (typeof APP_TYPES)[number];
+declare const APP_MADE_BY: readonly [
+	"website-factory",
+	"playbook"
+];
+export type AppMadeBy = (typeof APP_MADE_BY)[number];
+declare const APP_READ_SCOPES: readonly [
+	"space",
+	"pod"
+];
+export type AppReadScope = (typeof APP_READ_SCOPES)[number];
+/** One kind the app reads (`reads`): kinds, never entity ids. */
+export interface AppRead {
+	kind: string;
+	scope: AppReadScope;
+}
 /** Why a declared `relation` was not written to `relation_def_id`. */
 export type PropertyRelationRefusedReason = 
 /** The owning profile never entered `profileMap` (kind conflict → skipped). */
@@ -22738,6 +22759,41 @@ export interface OpenAccessRequestRow {
 	readonly keyName: string;
 	readonly holderName: string | null;
 	readonly updatedAt: Date;
+}
+export interface MadeAppRow {
+	id: string;
+	title: string;
+	appType: AppType | null;
+	/** The lifecycle status (`appStatus`) and its category, from the columns. */
+	status: string | null;
+	statusCategory: string | null;
+	address: string | null;
+	/** The space it belongs to (the entity's own home). */
+	workspaceId: string | null;
+	reads: AppRead[];
+	madeBy: AppMadeBy | null;
+	siteId: string | null;
+	updatedAt: string;
+}
+export interface UnrecordedSiteRow {
+	siteId: string;
+	projectId: string;
+	/** The project's name, when the reader may read the project. */
+	name: string | null;
+	workspaceId: string | null;
+	/** The site's own state (`draft` / `published`): its public doors' authority. */
+	state: string | null;
+	updatedAt: string;
+}
+export type MadeOnPodSection<T> = {
+	rows: T[];
+	status: "ok";
+} | {
+	status: "error";
+};
+export interface MadeOnPod {
+	records: MadeOnPodSection<MadeAppRow>;
+	sites: MadeOnPodSection<UnrecordedSiteRow>;
 }
 export interface QueueHealth {
 	failed: number;
@@ -37246,6 +37302,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				removed_at: Date | null;
 				revoked_at: Date | null;
 			}[];
+		}>;
+		madeOnPod: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: MadeOnPod;
 		}>;
 		narrow: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

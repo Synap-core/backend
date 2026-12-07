@@ -533,7 +533,14 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
         )}
 
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
-        {owner && <NeedsYouSection sessionId={id} gradedInRail={railGraded} />}
+        {owner && (
+          <NeedsYouSection
+            sessionId={id}
+            gradedInRail={railGraded}
+            channelId={session.channelId ?? null}
+            nextMove={{ move: primary, pending: moves.pending, onPick: pick }}
+          />
+        )}
         <ProposedChangesSection
           sessionId={id}
           drawnAbove={gatesDrawnAbove({
