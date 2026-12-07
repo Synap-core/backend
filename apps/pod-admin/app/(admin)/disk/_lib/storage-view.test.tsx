@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
-  usePathname: () => "/storage",
+  usePathname: () => "/disk",
 }));
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
