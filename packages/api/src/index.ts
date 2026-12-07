@@ -148,6 +148,13 @@ export {
   registerAgentTemplateAnswerReactor,
   type SelfHealReport,
 } from "./services/agent-templates/self-heal.js";
+// Pod care (decision 9c39c3b4): the owner's card for a disk alert; its answer
+// runs the fix they picked through the host action door.
+export {
+  registerPodCareAnswerReactor,
+  runPodCare,
+  type PodCareReport,
+} from "./services/pod-care/index.js";
 export {
   orderWorkspacesByTemplateDependencies,
   type OrderableWorkspaceRow,
@@ -497,6 +504,7 @@ export {
   type ResolvedKindSyncConfig,
 } from "./services/event-sync/connection-sync.js";
 export { reconcileLiveConnections } from "./services/capabilities/capability-nango-sync.js";
+export { refreshPokedConnectionScopes } from "./services/capabilities/connection-scopes.js";
 export { scanStaleProposals } from "./services/proposals/scan-stale-proposals.js";
 // Exported for @synap/jobs' learning-loop IoC slots (governance-tighten-cron,
 // prompt-quality-cron): jobs cannot import this package statically.

@@ -106,6 +106,16 @@ export interface Context {
    */
   personRoster?: boolean;
   /**
+   * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+   * Hub app chat turn door (`POST /api/hub/chat/turns`) on the person context it
+   * builds: an app started this turn. The app's grant decided only whether it
+   * may start it; the turn itself reads under the person's Synap AI ceiling
+   * (`ceilingRequired` on its IS delegation, founder 2 Dec 2026,
+   * "chat-turn-grant-model"), and a delegation that cannot be signed refuses
+   * the turn instead of falling back to the stored key.
+   */
+  appTurn?: boolean;
+  /**
    * The authenticating API key's type (`user_pat` | `service` | `agent` | …) and
    * its workspace binding, threaded from api-key-auth middleware. They let the
    * hub-protocol tRPC surface apply the SAME service-key workspace confinement

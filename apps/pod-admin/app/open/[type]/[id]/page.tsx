@@ -28,6 +28,7 @@ import { redirect } from "next/navigation";
 import { podAdminRole } from "../../../../lib/kratos";
 import { opensHome } from "../../../../lib/route-policy";
 import { OpenSurface } from "./OpenSurface";
+import { CommandBarRole } from "../../../_lib/command-bar/command-bar";
 import {
   openDocumentTitle,
   openRedirect,
@@ -98,16 +99,21 @@ export default async function OpenPage({
   // Same identity plumbing as /proposal: an object link arriving from an
   // email or a CLI must say which pod it belongs to before it shows content.
   return (
-    <OpenSurface
-      parsed={parsed}
-      flowType={typeof flowType === "string" ? flowType : undefined}
-      surface={parseOpenSurfaceParam(surface)}
-      print={parseOpenPrintParam(print)}
-      viewerIsPodAdmin={viewerIsPodAdmin}
-      layer={focus}
-      podHost={h.get("host") ?? undefined}
-      identity={h.get("x-pod-admin-email") ?? undefined}
-      canGoHome={opensHome(role)}
-    />
+    <>
+      {/* The command bar offers what this reader may open: the pod's answer
+          here, `member` when it gave none (`_lib/command-bar`). */}
+      <CommandBarRole role={role === "admin" ? "admin" : "member"} />
+      <OpenSurface
+        parsed={parsed}
+        flowType={typeof flowType === "string" ? flowType : undefined}
+        surface={parseOpenSurfaceParam(surface)}
+        print={parseOpenPrintParam(print)}
+        viewerIsPodAdmin={viewerIsPodAdmin}
+        layer={focus}
+        podHost={h.get("host") ?? undefined}
+        identity={h.get("x-pod-admin-email") ?? undefined}
+        canGoHome={opensHome(role)}
+      />
+    </>
   );
 }
