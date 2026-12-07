@@ -7544,14 +7544,23 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"limit"
 	];
+	readonly "automations.get": readonly [
+		"id"
+	];
 	readonly "automations.list": readonly [
 		"status",
 		"limit",
 		"offset"
 	];
+	readonly "automations.run": readonly [
+		"id"
+	];
 	readonly "automations.runs": readonly [
 		"automationId",
 		"limit"
+	];
+	readonly "capabilities.get": readonly [
+		"id"
 	];
 	readonly "capabilities.list": readonly [
 		"limit"
@@ -7620,6 +7629,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "playbook.scorecard": readonly [
 		"playbookId"
+	];
+	readonly "playbooks.get": readonly [
+		"id"
 	];
 	readonly "playbooks.list": readonly [
 		"status",
@@ -16779,6 +16791,16 @@ export interface Context {
 	 * a request; ignored with an acting agent.
 	 */
 	personRoster?: boolean;
+	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * Hub app chat turn door (`POST /api/hub/chat/turns`) on the person context it
+	 * builds: an app started this turn. The app's grant decided only whether it
+	 * may start it; the turn itself reads under the person's Synap AI ceiling
+	 * (`ceilingRequired` on its IS delegation, founder 2 Dec 2026,
+	 * "chat-turn-grant-model"), and a delegation that cannot be signed refuses
+	 * the turn instead of falling back to the stored key.
+	 */
+	appTurn?: boolean;
 	/**
 	 * The authenticating API key's type (`user_pat` | `service` | `agent` | …) and
 	 * its workspace binding, threaded from api-key-auth middleware. They let the
@@ -27529,6 +27551,13 @@ export interface SyncConnectorConnection {
 	 * of the same provider, never superseded by a reconnect (stale-connections).
 	 */
 	objectScoped?: boolean;
+	/**
+	 * The OAuth scopes the provider granted (`granted-scopes.ts`). Only the
+	 * by-id read (`getConnectionResult`) carries it; a list never does.
+	 * `undefined` = the broker did not say (keep what is stored); `null` = read,
+	 * and the provider reported none.
+	 */
+	grantedScopes?: string[] | null;
 }
 /**
  * ARGUMENT VALIDATION AT THE PROPOSE MOMENT — check the call against the verb's
@@ -43128,6 +43157,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastSyncedAt: Date | null;
 				providerId: string;
 				registryConnectionId: string;
+				scopes: string[] | null;
+				scopesReadAt: Date | null;
+				scopesSource: string | null;
 				status: string;
 				workspaceId: string | null;
 				workspaceName: string | null;
@@ -49568,6 +49600,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ApplyGovConfigChangeResult;
+		}>;
+		skillHosts: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				skills: {
+					hosts: string[];
+					name: string;
+					skillId: string;
+				}[];
+				truncated: boolean;
+			};
 		}>;
 	}>>;
 	governanceCeilings: import("@trpc/server").TRPCBuiltRouter<{
@@ -60402,6 +60446,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				attached: AttachedLooks | null;
+				bindings: {
+					collection: {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-card": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-detail": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-profile": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+				};
 				collection: RendererRef | null;
 				"entity-card": RendererRef | null;
 				"entity-detail": RendererRef | null;
@@ -65826,6 +65888,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					kind: "proposal";
 					proposalId: string;
+				} | {
+					cellId: string;
+					kind: "cell-version";
+					version: number;
 				};
 				withMyData?: boolean | undefined;
 				workspaceId?: string | null | undefined;

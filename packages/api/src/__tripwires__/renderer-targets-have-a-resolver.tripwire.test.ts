@@ -51,17 +51,69 @@ import { withCapabilityPage } from "../services/capabilities/bind-capability-ren
 import {
   RENDERER_TARGETS,
   RENDERER_TARGET_KINDS,
+  isPerObjectBindingKind,
+  type PerObjectBindingTargetKind,
   type RendererStore,
   type RendererTarget,
 } from "../services/renderers/renderer-targets.js";
 import {
   RENDERER_STORE_READERS,
+  bindingSubjectKindOf,
   readBoundRenderer,
 } from "../services/renderers/renderer-target-checks.js";
 import type { RendererSlot } from "../services/profiles/renderer-slots.js";
 
 const USER = randomUUID();
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
+
+/**
+ * How each per-object target's object is made, owned by (or visible to) the
+ * writer. Keyed by `PerObjectBindingTargetKind`, so a new per-object target
+ * does not typecheck here until it says how its object exists.
+ */
+const OBJECT: Record<
+  PerObjectBindingTargetKind,
+  (id: string) => Promise<void>
+> = {
+  playbook: async (id) => {
+    await q(
+      `insert into playbooks (id, name, created_by, goal_template) values ($1, $2, $3, 'g')`,
+      [id, "Renderer target playbook", USER]
+    );
+  },
+  view: async (id) => {
+    await q(
+      `insert into views (id, name, type, user_id) values ($1, $2, 'kanban', $3)`,
+      [id, "Renderer target view", USER]
+    );
+  },
+  automation: async (id) => {
+    await q(
+      `insert into automations (id, name, workspace_id, status, trigger_type, created_by)
+         values ($1, $2, null, 'active', 'event', $3)`,
+      [id, "Renderer target automation", USER]
+    );
+  },
+  run: async (id) => {
+    const automation = randomUUID();
+    await OBJECT.automation(automation);
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status) values ($1, $2, null, 'completed')`,
+      [id, automation]
+    );
+  },
+  // A home's object is a space by default; `home` tests below make a project.
+  home: async (id) => {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, $2, $3, '{}'::jsonb)`,
+      [id, "Renderer target space", USER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), id, USER]
+    );
+  },
+};
 
 /**
  * How each STORE is written — the apply half of its door, exactly as the
@@ -75,22 +127,16 @@ const WRITE: Record<
   renderer_bindings: async (target, slot, cellKey) => {
     // A per-object target must be an object the writer can open (the write
     // door checks it, `assertRendererBindingTarget`): the writer's own
-    // pod-wide playbook or personal view.
-    if (target.kind === "playbook") {
-      await q(
-        `insert into playbooks (id, name, created_by, goal_template) values ($1, $2, $3, 'g')`,
-        [target.id, "Renderer target playbook", USER]
-      );
-    } else if (target.kind === "view") {
-      await q(
-        `insert into views (id, name, type, user_id) values ($1, $2, 'kanban', $3)`,
-        [target.id, "Renderer target view", USER]
-      );
+    // pod-wide playbook, automation or run, personal view, or own space.
+    if (target.kind !== "profile") {
+      await OBJECT[target.kind as PerObjectBindingTargetKind](target.id);
     }
     await setProfileRenderer({
       userId: USER,
       workspaceId: null,
-      profileSlug: target.kind === "profile" ? target.slug : target.kind,
+      // What the door passes (`synap_promote_cell_to_renderer`): the row's
+      // subject kind, a home's being the kind its id opens as.
+      profileSlug: await bindingSubjectKindOf(target, USER),
       subjectId: target.kind === "profile" ? null : target.id,
       slot,
       ref: { kind: "cell", cellKey, props: {} },
@@ -131,9 +177,17 @@ beforeAll(async () => {
 });
 
 describe("renderer targets have a resolver", () => {
-  it("the derivation is not vacuous: four targets, both stores", () => {
+  it("the derivation is not vacuous: seven targets, both stores", () => {
     expect([...RENDERER_TARGET_KINDS].sort()).toEqual(
-      expect.arrayContaining(["capability", "playbook", "profile", "view"])
+      expect.arrayContaining([
+        "automation",
+        "capability",
+        "home",
+        "playbook",
+        "profile",
+        "run",
+        "view",
+      ])
     );
     const stores = new Set(
       RENDERER_TARGET_KINDS.map((k) => RENDERER_TARGETS[k].store)
@@ -147,10 +201,14 @@ describe("renderer targets have a resolver", () => {
   it.each(RENDERER_TARGET_KINDS)(
     "%s is a kind resolveObjectKind can open",
     (kind) => {
-      expect(
-        PROBE_ORDER as readonly string[],
-        `${kind} resolves as '${RENDERER_TARGETS[kind].openAs}', which the one id → kind prober never probes: no door can check the object, so nothing can ever be bound to it`
-      ).toContain(RENDERER_TARGETS[kind].openAs);
+      const openAs: readonly string[] = RENDERER_TARGETS[kind].openAs;
+      expect(openAs.length, `${kind} opens as nothing`).toBeGreaterThan(0);
+      for (const as of openAs) {
+        expect(
+          PROBE_ORDER as readonly string[],
+          `${kind} resolves as '${as}', which the one id → kind prober never probes: no door can check the object, so nothing can ever be bound to it`
+        ).toContain(as);
+      }
     }
   );
 
@@ -191,6 +249,58 @@ describe("renderer targets have a resolver", () => {
       expect(bound?.ref).toMatchObject({ kind: "cell", cellKey });
     }
   );
+
+  it("a home is stored under the kind its id opens as: a project's under `project`, never `home`", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
+       values ($1, $2, null, 'Renderer target project', 'active', now(), now())`,
+      [project, USER]
+    );
+    const target = { kind: "home" as const, id: project };
+    expect(await bindingSubjectKindOf(target, USER)).toBe("project");
+    await setProfileRenderer({
+      userId: USER,
+      workspaceId: null,
+      profileSlug: "project",
+      subjectId: project,
+      slot: "detail",
+      ref: { kind: "cell", cellKey: "generated:project-home", props: {} },
+      scope: "user",
+    });
+    const rows = (
+      await q(
+        `select subject_kind from renderer_bindings where subject_id = $1 and revoked_at is null`,
+        [project]
+      )
+    ).rows as Array<{ subject_kind: string }>;
+    expect(rows.map((r) => r.subject_kind)).toEqual(["project"]);
+    expect(
+      (
+        await readBoundRenderer({
+          target,
+          slot: "detail",
+          userId: USER,
+          workspaceId: null,
+        })
+      )?.ref
+    ).toMatchObject({ kind: "cell", cellKey: "generated:project-home" });
+    // `home` itself is no subject kind: a person's own kind named "home"
+    // stays a whole-kind profile binding.
+    expect(isPerObjectBindingKind("home")).toBe(false);
+    // A project's id is never a space's Home.
+    await expect(
+      setProfileRenderer({
+        userId: USER,
+        workspaceId: null,
+        profileSlug: "workspace",
+        subjectId: project,
+        slot: "detail",
+        ref: { kind: "cell", cellKey: "generated:project-home", props: {} },
+        scope: "user",
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
 
   it("a per-object binding answers for THAT object only", async () => {
     const one = { kind: "playbook" as const, id: randomUUID() };

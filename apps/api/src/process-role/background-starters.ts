@@ -413,6 +413,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       api.registerRunBlockedReactors();
       // The self-healing card's answer links each agent to its program (D10).
       api.registerAgentTemplateAnswerReactor();
+      // The pod-care card's answer runs the fix the pod owner picked, one
+      // host action at a time (decision 9c39c3b4).
+      api.registerPodCareAnswerReactor();
       // Same close event again: a session that ENDED with required criteria
       // still unmet is news the founder is told once, on the phone — it is the
       // one moment a course correction is cheap. Re-derives the verdict from

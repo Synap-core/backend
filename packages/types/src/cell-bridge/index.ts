@@ -105,6 +105,14 @@ export {
   automationsListAnswer,
   automationRunsAnswer,
   automationTriggerSummary,
+  automationGetAnswer,
+  automationRunAnswer,
+  playbookGetAnswer,
+  capabilityGetAnswer,
+  AUTOMATION_FRAME_MAX_NODES,
+  AUTOMATION_FRAME_MAX_EDGES,
+  AUTOMATION_FRAME_RECENT_RUNS,
+  type AutomationRunFrameRow,
   playbooksListAnswer,
   surfacesOfAnswer,
   connectionsListAnswer,
@@ -207,6 +215,17 @@ export {
   type FrameModuleAnswer,
   type FrameModuleRequest,
 } from "./frame-modules.js";
+export {
+  CELL_FRAME_HOTKEY_SCRIPT,
+  FRAME_HOTKEY_COMMAND_BAR,
+  FRAME_HOTKEY_TYPE,
+  FRAME_HOTKEYS,
+  isCommandBarChord,
+  parseFrameHotkey,
+  type FrameHotkey,
+  type FrameHotkeyMessage,
+  type HotkeyEventLike,
+} from "./frame-hotkeys.js";
 export { frameExternalOrigins } from "./external-origins.js";
 export {
   frameEsmShAt,

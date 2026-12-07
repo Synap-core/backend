@@ -15820,11 +15820,256 @@
         }
       }
     },
+    "/chat/turns": {
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Run one durable AI chat turn for an app (SSE)",
+        "description": "Runs one chat turn in one of the person's AI conversations, in a workspace the app's grant reaches with `chat.stream`. Streams AI-SDK UI message stream v1 frames (`x-vercel-ai-ui-message-stream: v1`), the same as /api/chat/turns. Every frame is journaled: after a disconnect, POST again with the same `clientRequestId` (it replays; the model never runs twice) or read GET /chat/turns/{turnId}/events?after=<seq>. The AI reads under the person's Synap AI ceiling, never the app's grant. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "channelId": { "type": "string", "format": "uuid" },
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50000
+                  },
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "personality": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "deepAnalysis": { "type": "boolean" },
+                  "turnContext": {
+                    "type": "object",
+                    "properties": {
+                      "entries": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]*$"
+                            },
+                            "value": {
+                              "anyOf": [
+                                { "type": "string", "maxLength": 400 },
+                                { "type": "number" },
+                                { "type": "boolean" },
+                                { "type": "null" },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "maxLength": 128
+                                  },
+                                  "maxItems": 12
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["key", "value"],
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 20
+                      },
+                      "session": {
+                        "type": "object",
+                        "properties": {
+                          "version": { "type": "number", "enum": [1] },
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "goal": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 400
+                          },
+                          "stage": { "type": "string", "maxLength": 64 },
+                          "progress": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "depth": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 8
+                          },
+                          "chain": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "goal": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 400
+                                }
+                              },
+                              "required": ["id", "goal"],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 8
+                          },
+                          "suspendedIntent": {
+                            "type": "string",
+                            "maxLength": 400
+                          }
+                        },
+                        "required": ["version", "id", "goal", "depth", "chain"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "clientRequestId": { "type": "string", "format": "uuid" },
+                  "newChannelId": { "type": "string", "format": "uuid" }
+                },
+                "required": ["content", "clientRequestId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "text/event-stream of the turn (AI-SDK UI message stream v1)",
+            "content": {
+              "application/json": { "schema": { "type": "string" } }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Outside the grant, or an agent key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Synap AI is not connected, or the clientRequestId names a turn in another conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chat/turns/{turnId}/events": {
+      "get": {
+        "tags": ["Chat"],
+        "summary": "Replay an app's chat turn after a disconnect (SSE)",
+        "description": "The turn's journaled frames after `after` (exclusive event seq), as AI-SDK UI message stream v1; the stream then closes. Read again with the last seq while the turn still runs. Requires hub-protocol.read scope.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "turnId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "text/event-stream of the journaled frames",
+            "content": {
+              "application/json": { "schema": { "type": "string" } }
+            }
+          },
+          "400": {
+            "description": "Invalid turnId or after",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or an agent key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Chat turn not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/chat/stream": {
       "post": {
         "tags": ["Chat"],
-        "summary": "Stream one AI chat turn for an app (SSE)",
-        "description": "Streams one chat turn in a workspace the app's grant reaches with `chat.stream`. Same SSE frames as /api/external/chat/stream; every hub call the turn makes is bounded by the app's grant. Requires hub-protocol.write scope.",
+        "summary": "Stream one AI chat turn for an app (SSE, deprecated)",
+        "description": "Deprecated: use POST /chat/turns (durable, replayable, cancellable). Streams one chat turn in a workspace the app's grant reaches with `chat.stream`. Same SSE frames as /api/external/chat/stream; the AI reads under the person's Synap AI ceiling, never the app's grant. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -15875,6 +16120,85 @@
           },
           "403": {
             "description": "Outside the grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chat/turns/{turnId}/cancel": {
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Stop an app's running chat turn",
+        "description": "Marks the durable turn cancelled and aborts its AI call. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "turnId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancellation scheduled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "turnId": { "type": "string" },
+                    "cancelled": { "type": "boolean", "enum": [true] },
+                    "abortDelivered": { "type": "boolean" },
+                    "cancellationScheduled": {
+                      "type": "boolean",
+                      "enum": [true]
+                    }
+                  },
+                  "required": [
+                    "turnId",
+                    "cancelled",
+                    "abortDelivered",
+                    "cancellationScheduled"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid turnId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or an agent key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Chat turn not found or no longer active",
             "content": {
               "application/json": {
                 "schema": {
@@ -56302,7 +56626,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, proposal.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, proposal, cell-version.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -56355,6 +56679,21 @@
                           "proposalId": { "type": "string", "format": "uuid" }
                         },
                         "required": ["kind", "proposalId"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": ["cell-version"]
+                          },
+                          "cellId": { "type": "string", "format": "uuid" },
+                          "version": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": ["kind", "cellId", "version"]
                       }
                     ]
                   },

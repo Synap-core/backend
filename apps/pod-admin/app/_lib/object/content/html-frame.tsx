@@ -56,6 +56,7 @@ import type { BridgeClient } from "./html-bridge-reads";
 import { frameReadFor, type FrameSurface } from "./frame-read-door";
 import { frameT } from "./frame-copy";
 import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { withWidgetCompat } from "./widget-compat";
 import {
   frameBrandCss,
@@ -273,6 +274,8 @@ export function HtmlFrame({
   // so the page wears the reader's theme: the frame writes its themed base
   // (`wrapHtmlForFrame`), the widget compat writes no light palette, and the
   // element paints no white under it (`frameBackdrop`).
+  // ⌘K inside the page opens the console's command bar (`frame-hotkey-door`).
+  const hotkeys = useFrameHotkeys();
   const { srcDoc, themed } = useMemo(() => {
     // A page's content is read in the browser, never on the server; the
     // guard keeps a server render from touching `document`.
@@ -287,6 +290,7 @@ export function HtmlFrame({
         withWidgetCompat(html, { sample: !bridge, themed: wearsTheme }),
         {
           links: true,
+          hotkeys,
           // The project's brand, after the console's tokens (contract v3).
           brand,
           tokens,
@@ -294,7 +298,7 @@ export function HtmlFrame({
       ),
     };
     // `resolvedTheme` is not read here: `getComputedStyle` reads its effect.
-  }, [html, bridge, resolvedTheme, brand]);
+  }, [html, bridge, resolvedTheme, brand, hotkeys]);
   const answerContext = useMemo(() => frameContextAnswer(context), [context]);
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
@@ -365,6 +369,7 @@ export function HtmlFrame({
   // preview with no bridge has links too, and an unanswered click would be a
   // dead link.
   const linkDoor = useFrameLinkDoor(frameRef, !left && !refusal, run);
+  useFrameHotkeyDoor(frameRef, !left && !refusal, run);
 
   if (refusal) {
     const t = frameT();

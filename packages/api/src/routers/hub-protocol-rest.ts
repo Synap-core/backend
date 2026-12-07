@@ -354,7 +354,7 @@ registerDocumentsRoutes(app); // /documents*
 registerProposalsRoutes(app); // /proposals*
 registerSkillsRoutes(app); // /skills/system (static doc)
 registerBriefsRoutes(app); // GET /briefs (AI Teaching Substrate composed teaching briefs)
-registerChatRoutes(app); // POST /chat/stream (an app's chat turn, bounded by its grant)
+registerChatRoutes(app); // /chat/turns (+ events, cancel: an app's durable chat turn) and /chat/stream (deprecated), bounded by its grant
 registerLibraryRoutes(app); // /library/{add,list,search} — first-party Library doors (never agents)
 registerSkillsCrudRoutes(app); // POST/GET /skills (capability-substrate CRUD seam)
 registerToolsRoutes(app); // POST/GET /tools, GET /tools/:id (capability-substrate CRUD seam)

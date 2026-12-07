@@ -1200,6 +1200,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // the gate is the verb that lets an app use it, `chat.stream` (an app that
   // may not run a turn has no use for the list), as POST /chat/stream.
   [/^\/ai-providers\/available\/?$/, NARROWED("chat", [], "stream")],
+  // GET /chat/turns/:turnId/events (the replay of an app's durable turn): the
+  // turn is found through the grant's person and refused when its workspace is
+  // beyond `chat.stream` (`findAppTurn`, rest/chat.ts), so the verb that lets an
+  // app run a turn is the verb that lets it follow one.
+  [/^\/chat\/turns\/[^/]+\/events\/?$/, NARROWED("chat", [], "stream")],
   [/^\/messaging\/accounts\/?$/, PERSON("messaging")],
   // How the person's connected tools are doing (finding 67b6c332, founder,
   // 2026-11-17: an agent could not tell whether a Google connection kept
@@ -1596,6 +1601,11 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // The route itself checks `chat.stream` in the workspace the turn runs in
   // (`permits`, rest/chat.ts), so it is NARROWED on that gate verb, not READS.
   [/^\/chat\/stream\/?$/, NARROWED("chat", [], "stream")],
+  // POST /chat/turns and POST /chat/turns/:turnId/cancel (an app's DURABLE chat
+  // turn and its cancel). Same gate as /chat/stream: `chat.stream` in the
+  // turn's workspace (`chatStreamPermitted`, rest/chat.ts), and the person's own
+  // AI conversations only.
+  [/^\/chat\/turns(?:\/[^/]+\/cancel)?\/?$/, NARROWED("chat", [], "stream")],
   [
     /^\/knowledge\/(search|ask|answer)\/?$/,
     READS(
