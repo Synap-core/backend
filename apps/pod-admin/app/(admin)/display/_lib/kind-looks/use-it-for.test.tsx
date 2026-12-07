@@ -137,29 +137,33 @@ describe("Use it for…, from a cell: where", () => {
   it("lists the kinds it fits, each marked Replaces (what, who) or Adds; never one it already draws", () => {
     const out = draw();
     expect(out).toContain('data-step="where"');
-    expect(out).toContain("Which kind’s card");
-    expect(placeRow(out, "Deal")).toContain('data-mark="replaces"');
-    expect(placeRow(out, "Deal")).toContain(
-      fill(en["use.mark.replaces"], { name: "Deal board v2", who: "The pod" })
+    expect(out).toContain(en["use.where.fits"]);
+    // As drawn: "Deal · card", what is there now, a short mark.
+    const deal = placeRow(out, "Deal · card");
+    expect(deal).toContain('data-mark="replaces"');
+    expect(deal).toContain(`>${en["use.mark.replaces"]}<`);
+    expect(deal).toContain("Now: Deal board v2, chosen by the pod");
+    expect(placeRow(out, "Account · card")).toContain('data-mark="adds"');
+    expect(placeRow(out, "Account · card")).toContain(
+      esc(en["use.now.default"])
     );
-    expect(placeRow(out, "Account")).toContain('data-mark="adds"');
     // Lead's card is already this cell: it is in Used in, not offered.
-    expect(placeRow(out, "Lead")).toBeNull();
+    expect(placeRow(out, "Lead · card")).toBeNull();
     // An unread look is said, and not pickable (never guessed as Adds).
-    expect(placeRow(out, "Person")).toContain('data-mark="unknown"');
-    expect(placeRow(out, "Person")).toContain(DISABLED);
-    expect(placeRow(out, "Account")).not.toContain(DISABLED);
+    expect(placeRow(out, "Person · card")).toContain('data-mark="unknown"');
+    expect(placeRow(out, "Person · card")).toContain(DISABLED);
+    expect(placeRow(out, "Account · card")).not.toContain(DISABLED);
     // Nothing further is drawn before a place is picked.
     expect(out).not.toContain(en["use.who"]);
-    expect(out).not.toContain(en["use.chain"]);
+    expect(out).not.toContain("data-callout=");
   });
 
   it("a kind whose change waits for review is marked so and not pickable", () => {
     const out = draw({
       states: new Map([["deal", { kind: "proposed", proposalId: "p1" }]]),
     });
-    expect(placeRow(out, "Deal")).toContain('data-mark="pending"');
-    expect(placeRow(out, "Deal")).toContain(DISABLED);
+    expect(placeRow(out, "Deal · card")).toContain('data-mark="pending"');
+    expect(placeRow(out, "Deal · card")).toContain(DISABLED);
   });
 
   it("loading, failed and none are three different things", () => {
@@ -186,10 +190,11 @@ describe("Use it for…, who sees it", () => {
     expect(out).toContain('data-step="who"');
     expect(out).toContain("Deal · card");
     expect(out).toContain(en["use.who.user"]);
-    expect(out).toContain(en["use.who.workspace"]);
+    // The viewer's one space is named, as drawn ("Everyone in Sales").
+    expect(out).toContain(fill(en["use.who.everyoneIn"], { space: "Sales" }));
     expect(out).toContain(en["use.who.pod"]);
     expect(out).not.toMatch(/<input[^>]*type="radio"[^>]*checked/);
-    expect(out).not.toContain(en["use.chain"]);
+    expect(out).not.toContain("data-callout=");
   });
 });
 
@@ -215,12 +220,18 @@ describe("Use it for…, confirm", () => {
     const out = confirm("pod", BOARD);
     expect(out).toContain('data-step="confirm"');
     expect(out).toContain('data-outcome="replaces"');
-    expect(out).toContain("Deal dashboard · The pod");
+    expect(out).toContain('data-callout="replaces"');
+    expect(out).toContain("Replaces, for the whole pod");
+    expect(out).toContain("Deal dashboard · The pod (new)");
+    // Who sees it stays in view, with the choice made.
+    expect(out).toMatch(
+      /<input[^>]*value="pod"[^>]*checked|<input[^>]*checked[^>]*value="pod"/
+    );
     expect(out).toMatch(
       /href="\/display\/blocks\/cells\/generated%3Adeal-board"[^>]*data-current="struck"|data-current="struck"[^>]*href="\/display\/blocks\/cells\/generated%3Adeal-board"/
     );
     expect(out).toContain("<s ");
-    expect(out.indexOf("Deal dashboard · The pod")).toBeLessThan(
+    expect(out.indexOf("Deal dashboard · The pod (new)")).toBeLessThan(
       out.indexOf("Deal board v2 · The pod")
     );
     expect(out).toContain(esc(en["use.nearer.pod"]));
@@ -236,8 +247,9 @@ describe("Use it for…, confirm", () => {
     expect(out).toContain('data-outcome="keeps"');
     expect(out).toContain('data-current="kept"');
     expect(out).not.toContain("<s ");
+    expect(out).toContain(esc(en["use.mark.keeps"]));
     expect(out.indexOf("My deal card · You")).toBeLessThan(
-      out.indexOf("Deal dashboard · The pod")
+      out.indexOf("Deal dashboard · The pod (new)")
     );
     expect(out).toContain(
       esc("Your own choice is nearer: you keep seeing My deal card.")
@@ -247,7 +259,8 @@ describe("Use it for…, confirm", () => {
   it("adds: over Synap's default nothing is struck", () => {
     const out = confirm("user", DEFAULT);
     expect(out).toContain('data-outcome="adds"');
-    expect(out).toContain("Deal dashboard · You");
+    expect(out).toContain("Deal dashboard · You (new)");
+    expect(out).toContain("Adds, for you");
     expect(out).toContain(esc(en["use.adds"]));
     expect(out).not.toContain("data-current=");
   });
@@ -255,7 +268,8 @@ describe("Use it for…, confirm", () => {
   it("a space: names it, and writes nothing while what it shows now is unread or failed", () => {
     const space = part("Deal pipeline v3", "generated:pipe", "space");
     const ok = confirm("workspace", space);
-    expect(ok).toContain("Deal dashboard · Sales");
+    expect(ok).toContain("Deal dashboard · Sales (new)");
+    expect(ok).toContain("Replaces, for Sales");
     expect(ok).toContain("Deal pipeline v3 · Sales");
     expect(ok).toContain(fill(en["use.nearer.workspace"], { space: "Sales" }));
     const disabledSubmit = (out: string) => {

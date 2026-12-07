@@ -7,17 +7,19 @@
  * (pick the part, then the cell). It takes the inspector's place
  * (`ObjectConsole` `sheet`): one side only.
  *
- * One step at a time, a step not reached not drawn, each answered step
- * folded to its answer with Change:
- *   1. where: each place marked Replaces (what is there now, who chose it)
- *      or Adds (Synap's default draws it), read from the look read
- *      (`profiles.kindLooks`); a place this cell already draws is not
- *      offered (it is in Used in);
- *   2. who sees it: just me, a space, the whole pod, nothing chosen for the
- *      person (a kind that lives in one space has only that space);
- *   3. confirm: who chooses it, nearest first, the look it replaces struck
- *      through as a door, who keeps a nearer choice, the governance rule,
- *      and ONE filled button.
+ * One step at a time, a step not reached not drawn, as the design's
+ * preview draws state b (proposal 4c07f5f5):
+ *   1. where ("Places this cell fits"): each row "Deal · card", what is
+ *      there now ("Now: Deal board v2, chosen by the pod") and a mark,
+ *      Replaces or Adds, read from the look read (`profiles.kindLooks`); a
+ *      place this cell already draws is not offered (it is in Used in);
+ *   2. the place folds to a Back row; who sees it: just me, everyone in a
+ *      space (named when there is one), the whole pod, nothing chosen for
+ *      the person (a kind that lives in one space has only that space);
+ *   3. confirm, opened under it: one callout (Replaces, for Sales), the new
+ *      choice "(new)" first and the look it replaces struck through as a
+ *      door, who keeps a nearer choice; the governance rule; ONE filled
+ *      button.
  * The write is the look's one write (`useLookWrite`). Nothing is written
  * while what it replaces is unread or could not be read.
  *
@@ -32,6 +34,7 @@ import {
   Select,
   SelectItem,
 } from "@heroui/react";
+import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
 import { trpc } from "../../../../../lib/trpc";
@@ -76,9 +79,7 @@ type Words = ReturnType<typeof kindLooksT>;
 
 /** The sheet's title, for the console's header and drawer. */
 export function useItForTitle(entry: UseItForEntry, t: Words): string {
-  return entry.from === "cell"
-    ? t("use.title.cell", { name: entry.cellName })
-    : t("use.title.kind", { name: entry.kind.name });
+  return entry.from === "cell" ? t("use.title.cell") : t("use.open.kind");
 }
 
 /** A read as the sheet needs it: its value, and whether it is read or failed. */
@@ -261,63 +262,64 @@ export function UseItForBody(p: UseItForBodyProps) {
       {step === "where" ? (
         <WhereStep {...p} />
       ) : (
-        <Folded
-          label={t("use.answer.where", {
-            kind: p.kind?.name ?? "",
-            part: p.answers.part ?? "card",
-          })}
-          detail={p.entry.from === "kind" ? cellName : null}
-          onChange={() =>
-            p.onAnswer(
-              p.entry.from === "cell"
-                ? { kindSlug: null, who: null, spaceId: null }
-                : { part: null, cellKey: null, who: null, spaceId: null }
-            )
-          }
-        />
-      )}
-      {step === "who" && <WhoStep {...p} />}
-      {step === "confirm" && (
         <>
-          <Folded
-            label={t("use.answer.who", {
-              who: whoName(p.answers.who!, p.answers.spaceId, p.spaces.data, t),
+          <BackRow
+            label={t("use.answer.where", {
+              kind: p.kind?.name ?? "",
+              part: p.answers.part ?? "card",
             })}
-            onChange={() => p.onAnswer({ who: null, spaceId: null })}
+            detail={p.entry.from === "kind" ? cellName : null}
+            onBack={() =>
+              p.onAnswer(
+                p.entry.from === "cell"
+                  ? { kindSlug: null, who: null, spaceId: null }
+                  : { cellKey: null, who: null, spaceId: null }
+              )
+            }
           />
-          <ConfirmStep {...p} cellName={cellName} />
+          {/* Who sees it stays in view: the confirm step opens under it. */}
+          <WhoStep {...p} />
+          {step === "confirm" && <ConfirmStep {...p} cellName={cellName} />}
         </>
       )}
     </div>
   );
 }
 
-/** An answered step, folded to its answer, with Change. */
-function Folded({
+/** An answered step, folded to its answer, with Back (design state b). */
+function BackRow({
   label,
   detail = null,
-  onChange,
+  onBack,
 }: {
   label: string;
   detail?: string | null;
-  onChange: () => void;
+  onBack: () => void;
 }) {
   const t = kindLooksT();
   return (
-    <div className="flex items-center justify-between gap-2 border-b border-foreground/[0.06] pb-2">
+    <div className="flex items-center gap-1 border-b border-foreground/[0.06] pb-2">
+      <Button
+        isIconOnly
+        size="sm"
+        radius="md"
+        variant="light"
+        aria-label={t("use.back")}
+        title={t("use.back")}
+        onPress={onBack}
+      >
+        <ChevronLeft className="h-4 w-4" aria-hidden />
+      </Button>
       <div className="flex min-w-0 flex-col">
-        <span className="truncate text-[12.5px] font-medium text-foreground">
+        <h3 className="truncate text-[12.5px] font-medium text-foreground">
           {label}
-        </span>
+        </h3>
         {detail && (
           <span className="truncate text-[12px] text-foreground/65">
             {detail}
           </span>
         )}
       </div>
-      <Button size="sm" radius="md" variant="light" onPress={onChange}>
-        {t("use.change")}
-      </Button>
     </div>
   );
 }
@@ -352,7 +354,7 @@ function WhereStep(p: UseItForBodyProps) {
     const shown = p.showAll ? choices : choices.slice(0, PLACES_SHOWN);
     return (
       <>
-        <Heading>{t("use.where.kindFor", { part })}</Heading>
+        <Heading>{t("use.where.fits")}</Heading>
         {p.kinds.isLoading ? (
           <div className="h-24 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
         ) : (
@@ -373,7 +375,8 @@ function WhereStep(p: UseItForBodyProps) {
                 {shown.map(({ row, mark, pending }) => (
                   <PlaceRow
                     key={row.slug}
-                    name={row.name}
+                    name={t("use.answer.where", { kind: row.name, part })}
+                    detail={nowWords(mark, t)}
                     mark={pending ? "pending" : mark}
                     onPick={() => p.onAnswer({ kindSlug: row.slug })}
                   />
@@ -409,6 +412,7 @@ function WhereStep(p: UseItForBodyProps) {
                   ? t("change.part.card")
                   : t("change.part.detail")
               }
+              detail={nowWords(placeMark(kind.look, which, null), t)}
               mark={placeMark(kind.look, which, null)}
               onPick={() => p.onAnswer({ part: which })}
             />
@@ -428,12 +432,10 @@ function WhereStep(p: UseItForBodyProps) {
   const anyFor = cellChoices({ cells: p.cells.data, part, now, needle: "" });
   return (
     <>
-      <Folded
-        label={
-          part === "card" ? t("change.part.card") : t("change.part.detail")
-        }
-        detail={markWords(placeMark(kind.look, part, null), t)}
-        onChange={() => p.onAnswer({ part: null })}
+      <BackRow
+        label={t("use.answer.where", { kind: kind.name, part })}
+        detail={nowWords(placeMark(kind.look, part, null), t)}
+        onBack={() => p.onAnswer({ part: null })}
       />
       <Heading>{t("use.where.cellFor", { part })}</Heading>
       {p.cells.isError ? (
@@ -464,6 +466,7 @@ function WhereStep(p: UseItForBodyProps) {
                 <PlaceRow
                   key={c.typeKey}
                   name={c.name}
+                  detail={null}
                   mark={null}
                   onPick={() => p.onAnswer({ cellKey: c.typeKey })}
                 />
@@ -513,10 +516,13 @@ function PlaceList({ children }: { children: ReactNode }) {
 
 function PlaceRow({
   name,
+  detail,
   mark,
   onPick,
 }: {
   name: string;
+  /** What is there now ("Now: Deal board v2, chosen by the pod"). */
+  detail: string | null;
   mark: PlaceMark | "pending" | null;
   onPick: () => void;
 }) {
@@ -534,7 +540,14 @@ function PlaceRow({
         data-place={name}
         className={`flex w-full items-center justify-between gap-2 rounded-md px-1 py-2 text-left text-[12.5px] text-foreground hover:bg-foreground/[0.04] disabled:cursor-default disabled:text-foreground/65 disabled:hover:bg-transparent ${FOCUS_OUTLINE}`}
       >
-        <span className="min-w-0 truncate font-medium">{name}</span>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-medium">{name}</span>
+          {detail && (
+            <span className="truncate text-[12px] font-normal text-foreground/65">
+              {detail}
+            </span>
+          )}
+        </span>
         {mark !== null && <MarkChip mark={mark} t={t} />}
       </button>
     </li>
@@ -552,14 +565,8 @@ function MarkChip({ mark, t }: { mark: PlaceMark | "pending"; t: Words }) {
   switch (mark.kind) {
     case "replaces":
       return (
-        <Chip
-          size="sm"
-          color="warning"
-          variant="flat"
-          data-mark="replaces"
-          classNames={{ base: "max-w-[60%]", content: "truncate" }}
-        >
-          {markWords(mark, t)}
+        <Chip size="sm" color="warning" variant="flat" data-mark="replaces">
+          {t("use.mark.replaces")}
         </Chip>
       );
     case "adds":
@@ -579,19 +586,18 @@ function MarkChip({ mark, t }: { mark: PlaceMark | "pending"; t: Words }) {
   }
 }
 
-function markWords(mark: PlaceMark, t: Words): string {
+/** What a place shows now, as its row's second line. */
+function nowWords(mark: PlaceMark, t: Words): string | null {
   switch (mark.kind) {
     case "replaces":
-      return t("use.mark.replaces", {
+      return t("use.now.chosen", {
         name: mark.look.name,
-        who: chooserName(mark.look.chosenBy, null, t),
+        who: mark.look.chosenBy ?? "other",
       });
     case "adds":
-      return t("use.mark.adds");
-    case "unknown":
-      return mark.failed ? t("use.mark.failed") : t("use.mark.reading");
-    case "same":
-      return "";
+      return t("use.now.default");
+    default:
+      return null;
   }
 }
 
@@ -636,7 +642,9 @@ function WhoStep(p: UseItForBodyProps) {
               : undefined
           }
         >
-          {t("use.who.workspace")}
+          {p.spaces.data.length === 1
+            ? t("use.who.everyoneIn", { space: p.spaces.data[0]!.name })
+            : t("use.who.workspace")}
         </Radio>
         <Radio value="pod">{t("use.who.pod")}</Radio>
       </RadioGroup>
@@ -647,6 +655,7 @@ function WhoStep(p: UseItForBodyProps) {
         />
       )}
       {p.answers.who === "workspace" &&
+        p.spaces.data.length !== 1 &&
         (p.spaces.isLoading ? (
           <p className="text-[12.5px] text-foreground/65">
             {t("use.who.spacesLoading")}
@@ -681,10 +690,8 @@ function ConfirmStep(p: UseItForBodyProps & { cellName: string }) {
   const spaceName =
     p.spaces.data.find((s) => s.id === p.answers.spaceId)?.name ?? "";
   const write = writeOf(p.answers, p.kind);
-  const fresh = t("use.chain.line", {
-    name: p.cellName,
-    who: whoName(scope, p.answers.spaceId, p.spaces.data, t),
-  });
+  const forWho = whoName(scope, p.answers.spaceId, p.spaces.data, t);
+  const fresh = t("use.chain.new", { name: p.cellName, who: forWho });
   let chain: ReactNode;
   if (p.now === null) {
     chain = (
@@ -716,16 +723,28 @@ function ConfirmStep(p: UseItForBodyProps & { cellName: string }) {
           struck={outcome.kind === "replaces"}
         />
       );
-    const newLine = (
-      <span className="flex items-center gap-2">
-        <Chip size="sm" color="primary" variant="flat">
-          {t("use.chain.new")}
-        </Chip>
-        <span className="min-w-0 truncate">{fresh}</span>
-      </span>
-    );
+    const newLine = <span className="font-medium">{fresh}</span>;
     chain = (
       <>
+        <Chip
+          size="sm"
+          variant="flat"
+          color={
+            outcome.kind === "replaces"
+              ? "warning"
+              : outcome.kind === "adds"
+                ? "primary"
+                : "default"
+          }
+          className="self-start"
+          data-callout={outcome.kind}
+        >
+          {outcome.kind === "replaces"
+            ? t("use.mark.replacesFor", { scope, space: spaceName })
+            : outcome.kind === "adds"
+              ? t("use.mark.addsFor", { scope, space: spaceName })
+              : t("use.mark.keeps")}
+        </Chip>
         <ol
           className="flex flex-col gap-1.5 text-[12.5px] text-foreground"
           data-outcome={outcome.kind}
@@ -762,8 +781,9 @@ function ConfirmStep(p: UseItForBodyProps & { cellName: string }) {
   const ready = write !== null && p.now !== null && p.now !== "failed";
   return (
     <div className="flex flex-col gap-2">
-      <Heading>{t("use.chain")}</Heading>
-      {chain}
+      <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
+        {chain}
+      </div>
       <p className="text-[12px] text-foreground/65">{t("use.applies")}</p>
       <div className="flex items-center gap-2 pt-1">
         <Button
