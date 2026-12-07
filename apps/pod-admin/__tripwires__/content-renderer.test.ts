@@ -321,6 +321,9 @@ describe("content is drawn, never injected", () => {
         ),
         join("app", "(admin)", "display", "pages", "_lib", "page-console.tsx"),
         join("app", "_lib", "object", "views", "session-body.tsx"),
+        // A scope's Home bound to a page: its page runs as a record's
+        // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
+        join("app", "_lib", "scope-home", "scope-home.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
@@ -401,6 +404,16 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
+        // A scope's Home: its bound cell (one frame per page, anchored to the
+        // space or the project) or its bound view (`scope-home.test.tsx`).
+        join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // An engine object's page body (wave eb60e1fd): a bound cell, else
+        // the bundle's `defaults.<kind>`, else the page's own body, one
+        // frame per page (`engine-home-renderer.test.ts`).
+        join("app", "_lib", "object", "views", "process-object.tsx"),
+        join("app", "_lib", "object", "views", "automation-object.tsx"),
+        join("app", "_lib", "object", "views", "run-object.tsx"),
+        join("app", "_lib", "object", "views", "capability-object.tsx"),
         // Storage's disk forecast: the bundle's `forecast` cell, placed by
         // the page (`storage-view.test.tsx`).
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
@@ -461,6 +474,16 @@ describe("content is drawn, never injected", () => {
           "cell-preview.tsx"
         ),
         join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
+        // The engine object pages (wave eb60e1fd): every place that mounts a
+        // playbook, an automation, a run or a capability page, each drawing
+        // one body frame at most (`engine-home-renderer.test.ts`).
+        join("app", "(admin)", "automations", "[id]", "page.tsx"),
+        join("app", "(admin)", "processes", "[id]", "page.tsx"),
+        join("app", "_lib", "beside", "beside-panel.tsx"),
+        join("app", "open", "_views", "automation-view.tsx"),
+        join("app", "open", "_views", "capability-view.tsx"),
+        join("app", "open", "_views", "playbook-view.tsx"),
+        join("app", "open", "_views", "run-view.tsx"),
         // The cell page draws its version's Preview (`CellVersionPreview`).
         join(
           "app",

@@ -19,6 +19,11 @@
  *   track     its project (and that project's space); the goal is the track
  *   session   its space, project and goal (track)
  *   playbook  its space; the host's project, when visible
+ *   automation, automation_run
+ *             its space; the host's project, when visible (an engine page's
+ *             cell, wave eb60e1fd: the anchor is what it reads)
+ *   playbook_run
+ *             the session it drives, as a session; else its own space
  *   view      its space and project
  *   profile   no space (a kind is pod-wide); the host's project, when visible
  *
@@ -38,6 +43,8 @@
 
 import {
   and,
+  automationRuns,
+  automations,
   db as defaultDb,
   documents,
   entities,
@@ -45,6 +52,7 @@ import {
   focusSessions,
   inArray,
   isNull,
+  playbookRuns,
   playbooks,
   profiles,
   projects,
@@ -82,6 +90,10 @@ export const SURFACE_CONTEXT_ANCHOR_KINDS = [
   "session",
   "document",
   "view",
+  // An engine object's page (wave eb60e1fd): its cell reads the anchor.
+  "automation",
+  "automation_run",
+  "playbook_run",
 ] as const;
 export type SurfaceContextAnchorKind =
   (typeof SURFACE_CONTEXT_ANCHOR_KINDS)[number];
@@ -305,6 +317,49 @@ async function placeAnchor(
         columns: { id: true, workspaceId: true },
       });
       return playbook ? none(playbook.workspaceId) : null;
+    }
+    case "automation": {
+      const automation = await sdb.findFirst<{
+        id: string;
+        workspaceId: string | null;
+      }>(automations, {
+        where: eq(automations.id, anchor.id),
+        columns: { id: true, workspaceId: true },
+      });
+      return automation ? none(automation.workspaceId) : null;
+    }
+    case "automation_run": {
+      const run = await sdb.findFirst<{
+        id: string;
+        workspaceId: string | null;
+      }>(automationRuns, {
+        where: eq(automationRuns.id, anchor.id),
+        columns: { id: true, workspaceId: true },
+      });
+      return run ? none(run.workspaceId) : null;
+    }
+    case "playbook_run": {
+      const run = await sdb.findFirst<{
+        id: string;
+        workspaceId: string | null;
+        sessionId: string | null;
+      }>(playbookRuns, {
+        where: eq(playbookRuns.id, anchor.id),
+        columns: { id: true, workspaceId: true, sessionId: true },
+      });
+      if (!run) return null;
+      // The session it drives names its project and goal; a session the
+      // viewer cannot read leaves the run in its own space.
+      if (run.sessionId) {
+        const placed = await placeAnchor(
+          access,
+          userId,
+          { kind: "session", id: run.sessionId },
+          db
+        );
+        if (placed) return placed;
+      }
+      return none(run.workspaceId);
     }
     case "view": {
       const view = await sdb.findFirst<{

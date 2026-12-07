@@ -1,0 +1,180 @@
+/**
+ * A scope's Home, PURE (wave eb60e1fd lane H; decision 544dfb81, founder
+ * 7 Dec 2026: no look is drawn by default, a space or a project starts with
+ * an invitation to make its Home). The pages and their tests read it.
+ *
+ * What the Home is comes from the ONE resolution (`resolveObjectRenderer`,
+ * subject `home`, read by `useObjectRenderer`): pod admin gives it no host
+ * fallback, so nothing bound resolves to nothing.
+ *
+ *   loading     the renderers or the Home's binding are being read
+ *   failed      a read failed (with its step): never the invitation, which
+ *               would say "nothing is set" when the answer is unknown
+ *   cell        a cell draws it (an installed frame cell), anchored to the
+ *               space or the project
+ *   undrawable  a cell is bound that pod admin cannot run here: said, with
+ *               Change Home
+ *   surface     a view (a page, a bento) or a document opens as the Home
+ *   unbound     nothing is bound: the invitation
+ *
+ * The write: ONE door per owner, the ones that already store a Home.
+ *   a space    `workspaces.setPrimarySurface` (governed), which writes the
+ *              Home binding and the `primarySurface` mirror
+ *              (`applyWorkspaceStartPage`): the agent's `synap_set_start_page`
+ *              is the same setting
+ *   a project  `profiles.setProfileRendererOverride` on the project's Home
+ *              row (`RENDERER_TARGETS.home`: profileSlug `project`, the
+ *              project as `subjectId`, slot `detail`), at the pod scope until
+ *              bindings get a project rung (lane F3): a project's Home is the
+ *              same in every space's lens
+ */
+import type {
+  HomeOwnerKind,
+  RendererSubject,
+} from "@synap-core/types/renderer-resolution";
+import type { DrawFailure } from "../object/content/draw-failure";
+import { isInstalledFrameCell } from "../object/content/renderer-switch-model";
+import type { ObjectRendererState } from "../object/content/use-object-renderer";
+
+/** The Home subject of a space or a project. */
+export function homeSubject(of: HomeOwnerKind, id: string): RendererSubject {
+  return { kind: "home", of, id };
+}
+
+export type HomeState =
+  | { state: "loading" }
+  | { state: "failed"; failure: DrawFailure; retry?: () => void }
+  | { state: "cell"; cellKey: string }
+  | { state: "undrawable" }
+  | {
+      state: "surface";
+      surface: { type: "view" | "document" | "cell_instance"; id: string };
+      body: string;
+      title: string | null;
+    }
+  | { state: "unbound" };
+
+/** The resolution's state → what the Home draws. */
+export function homeState(read: ObjectRendererState): HomeState {
+  if (read.state === "loading") return { state: "loading" };
+  if (read.state === "failed") {
+    return {
+      state: "failed",
+      failure: read.failure,
+      ...(read.retry ? { retry: read.retry } : {}),
+    };
+  }
+  const { resolution, status } = read;
+  if (resolution.kind === "cell") {
+    const key = resolution.ref.cellKey;
+    if (typeof key === "string" && isInstalledFrameCell(status, key)) {
+      return { state: "cell", cellKey: key };
+    }
+    return { state: "undrawable" };
+  }
+  if (resolution.kind === "surface") {
+    return {
+      state: "surface",
+      surface: resolution.surface,
+      body: resolution.body,
+      title: resolution.title ?? null,
+    };
+  }
+  // Nothing drawn. A failed binding read is unknown, never "nothing set".
+  if (resolution.readFailed) {
+    return {
+      state: "failed",
+      failure: { step: "resolve" },
+      ...(read.retry ? { retry: read.retry } : {}),
+    };
+  }
+  return { state: "unbound" };
+}
+
+/** A view the Home may open on, as the picker lists it. */
+export interface HomeViewChoice {
+  id: string;
+  name: string;
+  type: string;
+}
+
+/** Bentos first (a Home is usually one), then the other views, by name. */
+export function homeViewChoices(
+  rows: readonly { id: string; name: string | null; type: string | null }[]
+): HomeViewChoice[] {
+  return rows
+    .filter((r) => typeof r.id === "string" && r.id.length > 0)
+    .map((r) => ({
+      id: r.id,
+      name: r.name?.trim() || "",
+      type: r.type?.trim() || "",
+    }))
+    .sort((a, b) => {
+      const ab = a.type === "bento" ? 0 : 1;
+      const bb = b.type === "bento" ? 0 : 1;
+      return ab - bb || a.name.localeCompare(b.name);
+    });
+}
+
+/** What the person picked as the Home. */
+export type HomeChoice =
+  | { kind: "view"; viewId: string; title?: string }
+  | { kind: "cell"; cellKey: string };
+
+/** The one write a Home choice goes through, per owner. */
+export type HomeWrite =
+  | {
+      door: "start-page";
+      input: {
+        workspaceId: string;
+        primarySurface:
+          | { kind: "view"; viewId: string; title?: string }
+          | { kind: "cell"; cellKey: string };
+      };
+    }
+  | {
+      door: "home-binding";
+      input: {
+        profileSlug: "project";
+        contentKind: "entity-detail";
+        subjectId: string;
+        scope: "pod";
+        ref:
+          | { kind: "view"; viewId: string; title?: string }
+          | { kind: "cell"; cellKey: string; props: Record<string, never> };
+      };
+    };
+
+export function homeWrite(
+  of: HomeOwnerKind,
+  id: string,
+  choice: HomeChoice
+): HomeWrite {
+  const titled =
+    choice.kind === "view" && choice.title ? { title: choice.title } : {};
+  if (of === "workspace") {
+    return {
+      door: "start-page",
+      input: {
+        workspaceId: id,
+        primarySurface:
+          choice.kind === "view"
+            ? { kind: "view", viewId: choice.viewId, ...titled }
+            : { kind: "cell", cellKey: choice.cellKey },
+      },
+    };
+  }
+  return {
+    door: "home-binding",
+    input: {
+      profileSlug: "project",
+      contentKind: "entity-detail",
+      subjectId: id,
+      scope: "pod",
+      ref:
+        choice.kind === "view"
+          ? { kind: "view", viewId: choice.viewId, ...titled }
+          : { kind: "cell", cellKey: choice.cellKey, props: {} },
+    },
+  };
+}

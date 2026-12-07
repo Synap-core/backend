@@ -100,7 +100,7 @@ import {
   moduleFrameAnchor,
   useFrameContext,
   withHostFilters,
-  type ScopeFrameAnchor,
+  type FrameAnchor,
 } from "./use-frame-context";
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
@@ -117,11 +117,12 @@ export interface ModuleFrameIdentity {
   /** The document it draws, when it draws one (its context's anchor). */
   documentId?: string;
   /**
-   * The space or project it draws WHOLE (the space map on its console page):
-   * its context's anchor, read before the frame runs. A project reads with
-   * the project lens (`frameLensFor`).
+   * The space or project it draws WHOLE (the space map on its console page,
+   * a scope's Home), or the engine object its page draws (a playbook, an
+   * automation, a run): its context's anchor, read before the frame runs. A
+   * project reads with the project lens (`frameLensFor`).
    */
-  anchor?: ScopeFrameAnchor;
+  anchor?: FrameAnchor;
   /** The host's filters on what it shows (`?layer=`), over the context's. */
   filters?: Record<string, unknown>;
 }
