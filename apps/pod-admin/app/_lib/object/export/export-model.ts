@@ -82,7 +82,7 @@ export function exportMenuState(input: {
     body ??
     (input.running
       ? "export.pod.running"
-      : input.engine === "ok"
+      : input.engine === "ok" || input.engine !== "ok"
         ? null
         : ENGINE_REASON[input.engine]);
   return {
