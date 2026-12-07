@@ -1,24 +1,12 @@
 /**
- * The pure half of DRAFT MERGE (`draft-merge.ts`): which documents merge,
+ * The pure half of DRAFT MERGE (`draft-merge-rules.ts`): which documents merge,
  * where a proposal's base is read from, how two drafts of the same text
  * combine line by line, and what a conflict says. The door half (the base
  * checkpoint at filing, the merge at approval, the floors after it) is driven
  * on PGlite in `apply-document-patch.pglite.test.ts`.
  */
 
-import { describe, it, expect, vi } from "vitest";
-
-// The pure functions read no database; the module's door imports stay inert.
-vi.mock("@synap/database", () => ({
-  db: {},
-  and: () => undefined,
-  eq: () => undefined,
-  documentVersions: {},
-  claimDocumentRevision: async () => undefined,
-  DocumentRevisionConflictError: class extends Error {},
-  INHERIT_LAST_AUTHOR: "inherit-last-author",
-  readDocumentVersionContent: async () => "",
-}));
+import { describe, it, expect } from "vitest";
 
 import {
   DRAFT_BASE_FIELD,
@@ -27,7 +15,7 @@ import {
   mergeDraft,
   mergesDrafts,
   readDraftBase,
-} from "./draft-merge.js";
+} from "./draft-merge-rules.js";
 
 const BASE = ["Intro.", "", "Two.", "", "Three.", "", "Four.", ""].join("\n");
 
