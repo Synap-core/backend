@@ -120,7 +120,11 @@
 // ---------------------------------------------------------------------------
 
 import { GOVERNANCE_POLICY_SENTENCES } from "@synap-core/types/proposals";
-import { GRANT_ACTIONS, patternMatches } from "./grants.js";
+import {
+  GRANT_ACTIONS,
+  patternMatches,
+  QUALIFIED_GRANT_SUBJECTS,
+} from "./grants.js";
 
 /**
  * Default whitelist: agent actions that bypass proposal review (rung 8).
@@ -1929,7 +1933,17 @@ export type AgentPolicyVerdict =
    * on — today {@link DENIED_BY_RULE}. The CBAC and channel/capability blocks
    * carry only their sentence, as before.
    */
-  | { verdict: "deny"; reason: string; reasonCode?: string };
+  | {
+      verdict: "deny";
+      reason: string;
+      reasonCode?: string;
+      /**
+       * {@link AGENT_CAPABILITY_DENIED} only: the permission the agent's limit
+       * lacks, in the grant grammar, so the door can file the request that
+       * widens it (`noteAccessRefusal`).
+       */
+      missingPermission?: string;
+    };
 
 /**
  * The reason code of a write refused by a person's stored "Never" (a
@@ -1938,6 +1952,33 @@ export type AgentPolicyVerdict =
  * route around it.
  */
 export const DENIED_BY_RULE = "DENIED_BY_RULE";
+
+/**
+ * The reason code of a write refused by the agent's own limit (rung 1, its
+ * capability allowlist). The verdict carries `missingPermission`, so the door
+ * files the access request whose Allow widens that limit (ticket 3b7d2b,
+ * founder 7 Dec 2026: a refusal never leaves its owner without a way out).
+ */
+export const AGENT_CAPABILITY_DENIED = "AGENT_CAPABILITY_DENIED";
+
+/**
+ * The grant-grammar permission rung 1 checks for this write: the door's
+ * request key ({@link grantRequestKey}), qualified by the kind when the
+ * subject takes one (`entity.task.create`), else bare (`agent.update`).
+ */
+export function agentCapabilityPermission(
+  subjectType: string,
+  action: string,
+  kind?: string | null
+): string {
+  const key = grantRequestKey(subjectType, action);
+  const qualified =
+    kind &&
+    (QUALIFIED_GRANT_SUBJECTS as readonly string[]).includes(key.subject);
+  return [key.subject, qualified ? kind : null, key.action]
+    .filter(Boolean)
+    .join(".");
+}
 
 /**
  * The sentence an agent reads with {@link DENIED_BY_RULE}. It OPENS with the
@@ -2065,6 +2106,12 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     return {
       verdict: "deny",
       reason: `Agent capability check failed for "${eventKey}". Allowed: ${caps.join(", ")}.`,
+      reasonCode: AGENT_CAPABILITY_DENIED,
+      missingPermission: agentCapabilityPermission(
+        subjectType,
+        action,
+        input.subjectKind ?? input.subjectProfileSlug
+      ),
     };
   }
 

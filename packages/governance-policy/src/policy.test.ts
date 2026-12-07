@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  AGENT_CAPABILITY_DENIED,
   decideAgentPolicy,
   requiredPermissionFor,
   isAutoApproved,
@@ -324,6 +325,38 @@ describe("decideAgentPolicy — the ladder (precedence order)", () => {
       agentCapabilities: ["document.*"],
     });
     expect(v.verdict).toBe("deny");
+  });
+  it("1. CBAC: the refusal is typed and names the permission the limit lacks (ticket 3b7d2b)", () => {
+    const bare = decideAgentPolicy({
+      subjectType: "document",
+      action: "update",
+      agentCapabilities: ["entity.create"],
+    });
+    expect(bare).toMatchObject({
+      verdict: "deny",
+      reasonCode: AGENT_CAPABILITY_DENIED,
+      missingPermission: "document.update",
+    });
+    // A kind-qualified subject names the kind, as the grant grammar does.
+    const kinded = decideAgentPolicy({
+      subjectType: "entity",
+      action: "create",
+      subjectProfileSlug: "task",
+      agentCapabilities: ["entity.note.create"],
+    } as never);
+    expect(kinded).toMatchObject({
+      verdict: "deny",
+      missingPermission: "entity.task.create",
+    });
+    // What it names is exactly what would let it through.
+    expect(
+      agentHasCapability(
+        "entity.create",
+        "entity",
+        ["entity.task.create"],
+        "task"
+      )
+    ).toBe(true);
   });
   it("1. CBAC: empty allowlist = unrestricted", () => {
     const v = decideAgentPolicy({

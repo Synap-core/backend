@@ -298,6 +298,8 @@ export type AgentGovernanceResolution =
       decision: "deny";
       reason: string;
       reasonCode?: string;
+      /** `AGENT_CAPABILITY_DENIED`: the permission the agent's limit lacks. */
+      missingPermission?: string;
       decidedBy?: GovernanceDecidedBy;
     }
   | {
@@ -2539,6 +2541,9 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
         decision: "deny",
         reason: decision.reason,
         ...(decision.reasonCode ? { reasonCode: decision.reasonCode } : {}),
+        ...(decision.missingPermission
+          ? { missingPermission: decision.missingPermission }
+          : {}),
       },
       hostUserId,
     };

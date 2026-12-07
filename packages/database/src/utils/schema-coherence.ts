@@ -895,6 +895,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "scopes_read_at",
     addedBy: "0485_secrets_granted_scopes.sql",
   },
+  // A run that could not run (0484): its turn's end reads the refusals made
+  // in its session; a missing column fails every run turn's end.
+  {
+    table: "access_refusals",
+    column: "last_session_id",
+    addedBy: "0484_access_refusal_session.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {
