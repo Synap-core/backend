@@ -3,8 +3,9 @@
  * `propose-app-from-playbook.ts`), for a REAL catalog playbook (CRM "Win a
  * deal" over `deal`):
  *
- *   - four parts: the kind's pipeline, a bento over the kind, the generated
- *     board cell, the board on the playbook's own page;
+ *   - five parts: the kind's pipeline, a bento over the kind, the generated
+ *     board cell, the board on the playbook's own page, and the app's RECORD
+ *     (system kind `app`, born live: approving the bundle is the person's go);
  *   - the pipeline carries ONLY the kind (its columns are the declared
  *     lifecycle, read at render time): no state is spelled in it;
  *   - every bento widget passes the arrange gate (`renderableArrangeError`, the
@@ -55,6 +56,7 @@ const NOTHING: ExistingPlaybookApp = {
   bentoViewId: null,
   cellKey: null,
   bound: null,
+  appRecordId: null,
 };
 
 describe("a playbook's UI bundle, from facts", () => {
@@ -67,21 +69,28 @@ describe("a playbook's UI bundle, from facts", () => {
     ]);
   });
 
-  it("proposes the four parts, each through its op, with refs that address them", () => {
+  it("proposes the five parts, each through its op, with refs that address them", () => {
     const plan = buildPlaybookAppOperations(FACTS, NOTHING);
-    expect(plan.parts).toEqual(["pipeline", "bento", "cell", "binding"]);
+    expect(plan.parts).toEqual([
+      "pipeline",
+      "bento",
+      "cell",
+      "binding",
+      "record",
+    ]);
     expect(plan.operations.map((o) => o.op)).toEqual([
       "create_view",
       "create_view",
       "create_cell",
       "bind_renderer",
+      "create_entity",
     ]);
     expect(plan.alreadyExists).toEqual([]);
     expect(plan.leftOut).toEqual([]);
     expect(
       validatePlanOperations(plan.operations, { workspaceId: WS })
     ).toEqual([]);
-    const [pipeline, bento, cell, binding] = plan.operations;
+    const [pipeline, bento, cell, binding, record] = plan.operations;
     expect(pipeline).toMatchObject({
       viewType: "pipeline",
       workspaceId: WS,
@@ -109,6 +118,22 @@ describe("a playbook's UI bundle, from facts", () => {
       scope: "workspace",
       workspaceId: WS,
       cellRef: PLAYBOOK_APP_REFS.cell,
+    });
+    // The app's record, in the playbook's space: live (the person approves
+    // the bundle), made by the playbook, reading the kind it works.
+    expect(record).toEqual({
+      op: "create_entity",
+      ref: PLAYBOOK_APP_REFS.record,
+      profileSlug: "app",
+      targetWorkspaceId: WS,
+      title: "Win a deal",
+      properties: {
+        appType: "private-app",
+        appStatus: "live",
+        madeBy: "playbook",
+        sourcePlaybookId: WIN_A_DEAL_ID,
+        reads: [{ kind: "deal", scope: "space" }],
+      },
     });
   });
 
@@ -158,6 +183,7 @@ describe("a second run: idempotent", () => {
       bentoViewId: "v-bento",
       cellKey: "generated:win-a-deal-board",
       bound: { source: "workspace", cellKey: "generated:win-a-deal-board" },
+      appRecordId: "e-app",
     });
     expect(plan.operations).toEqual([]);
     expect(plan.alreadyExists.map((e) => e.part)).toEqual([
@@ -165,7 +191,9 @@ describe("a second run: idempotent", () => {
       "bento",
       "cell",
       "binding",
+      "record",
     ]);
+    expect(plan.alreadyExists.at(-1)).toEqual({ part: "record", id: "e-app" });
   });
 
   it("binds an existing cell by its key, and never replaces a page that shows another", () => {
@@ -177,6 +205,7 @@ describe("a second run: idempotent", () => {
       "create_view",
       "create_view",
       "bind_renderer",
+      "create_entity",
     ]);
     expect(reuse.operations[2]).toMatchObject({
       cellKey: "generated:win-a-deal-board",

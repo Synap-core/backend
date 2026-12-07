@@ -47,6 +47,14 @@ export const en = {
   "draws.chosen": "Who chose it",
   "preview.part": "{part} · {name}",
   "preview.default": "Drawn by Synap’s default look",
+  "default.title": "Drawn by Synap’s default look",
+  "default.body":
+    "{parts, select, both {The Synap app draws its card and its detail with its default look.} card {The Synap app draws its card with its default look.} other {The Synap app draws its detail with its default look.}} Pod admin can’t draw it here: choose a cell to give it a look of its own.",
+  "default.choose": "Choose a cell",
+  "defaults.line":
+    "{n, plural, one {# kind uses Synap’s default look} other {# kinds use Synap’s default look}}",
+  "list.noneChosen":
+    "No kind has a look of its own yet: open one below to choose a cell for it.",
   "real.caption": "On {name}, the latest {kind}",
   "real.none": "No {kind} record yet. Its look shows here once there is one.",
   "real.failed": "Couldn’t read a record to draw.",
@@ -126,6 +134,14 @@ export const fr: Catalog<typeof en> = {
   "draws.chosen": "Qui l’a choisi",
   "preview.part": "{part} · {name}",
   "preview.default": "Dessiné par l’apparence par défaut de Synap",
+  "default.title": "Dessiné par l’apparence par défaut de Synap",
+  "default.body":
+    "{parts, select, both {L’app Synap dessine sa carte et son détail avec son apparence par défaut.} card {L’app Synap dessine sa carte avec son apparence par défaut.} other {L’app Synap dessine son détail avec son apparence par défaut.}} Pod admin ne peut pas la dessiner ici : choisissez une cellule pour lui donner sa propre apparence.",
+  "default.choose": "Choisir une cellule",
+  "defaults.line":
+    "{n, plural, one {# type utilise l’apparence par défaut de Synap} other {# types utilisent l’apparence par défaut de Synap}}",
+  "list.noneChosen":
+    "Aucun type n’a encore sa propre apparence : ouvrez-en un ci-dessous pour lui choisir une cellule.",
   "real.caption": "Sur {name}, le dernier enregistrement {kind}",
   "real.none":
     "Aucun enregistrement {kind} pour l’instant. Son apparence s’affiche ici dès qu’il y en a un.",

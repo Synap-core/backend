@@ -43,6 +43,7 @@ import { stageRunnerSchema } from "../../../schemas/playbook-runner.js";
 import { requestClientKey } from "../../../services/focus-sessions/resolve-work-session.js";
 import { newSessionClientKey } from "../../../services/focus-sessions/session-client-binding.js";
 import { sessionWriteEcho } from "./session-write-echo.js";
+import { judgeCompleteOutput } from "./session-complete-output-honesty.js";
 import { launchInputs, launchPlaybook } from "./build.js";
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { fitReply } from "./fit-reply.js";
@@ -1905,9 +1906,37 @@ export const sessionHandlers = {
         // of the patch landed. Without it a refused mark is indistinguishable
         // from a completed one — the row simply comes back unchanged and the
         // agent reads that as done.
+        // A claim that matched nothing (or hit the human's slot) changed
+        // nothing: never `updated` with the failure buried inside.
+        const honesty = judgeCompleteOutput({
+          completeOutput: result.completeOutput,
+          expectedOutputs: result.session.expectedOutputs as
+            ExpectedOutput[] | null | undefined,
+          appliedOtherChanges:
+            editsLinks ||
+            Object.entries(args).some(
+              ([k, v]) =>
+                v !== undefined &&
+                k !== "completeOutput" &&
+                k !== "expectedStatus" &&
+                k !== "expectedStage" &&
+                !NOT_A_FIELD_UPDATE.has(k) &&
+                !(k === "projectId" && v === result.session.projectId)
+            ),
+        });
+        if (honesty.kind === "error") {
+          return reply({
+            error: honesty.error,
+            completeOutput: result.completeOutput,
+            outputKeys: honesty.outputKeys,
+          });
+        }
         return reply({
           ...(await applyBlockerEdits()),
-          status: "updated",
+          status: honesty.kind === "partial" ? "partial" : "updated",
+          ...(honesty.kind === "partial"
+            ? { completeOutputNudge: honesty.nudge }
+            : {}),
           // The echo, never the whole row (`session-write-echo.ts`): what
           // changed reads off it, what is still owed rides `nudges`.
           session: sessionWriteEcho(result.session),

@@ -72,8 +72,21 @@ function extractCodeBlock(text: string): string {
   return text.trim();
 }
 
+/**
+ * How a generated cell looks, the same three lines the skill teaches
+ * (`skills/surfaces/cell-authoring.md`): the host owns the frame, the cell
+ * owns its content, and it draws only with token names the host declares.
+ * Until 7 Dec 2026 the prompt said nothing about colour, and generated cells
+ * guessed `--synap-bg`, `--synap-fg` and `--synap-foreground`.
+ */
+export const CELL_CODEGEN_LOOK_RULES = `How it looks: the host owns the frame, you own the content.
+- Never hard-code a background: leave html alone and keep the root or body transparent. The host paints the reader's surface (light or dark) behind your cell.
+- Set the text colour: \`color: var(--synap-color)\` on the root or body, \`font-family: var(--synap-font-body)\`.
+- Draw only with these tokens (no hex, no rgb, no other --synap- name): --synap-background (page surface), --synap-background-surface (a card or inset), --synap-color (text), --synap-muted (secondary text), --synap-border-color (borders), --synap-primary (the one accent), --synap-primary-button and --synap-primary-button-text (a filled button), --synap-success, --synap-warning, --synap-error, --synap-font-body, --synap-font-heading, --synap-font-mono, --synap-radius-card. Never --synap-bg, --synap-fg, --synap-foreground or --synap-text.
+- Show loading, empty and failed as three different states: a failed read says it failed, never "0 items".`;
+
 /** Compact system brief telling the IS how to author a frame cell. */
-function buildCellCodegenPrompt(
+export function buildCellCodegenPrompt(
   description: string,
   language: "react" | "module",
   existingCode: string | undefined
@@ -90,6 +103,7 @@ function buildCellCodegenPrompt(
   return [
     "You are a Synap Cell author. Generate ONLY the source code for a sandboxed frame cell.",
     language === "react" ? reactRules : moduleRules,
+    CELL_CODEGEN_LOOK_RULES,
     "Return the code in a single fenced code block, no prose before or after.",
     existingCode
       ? `Modify the following existing cell per the request, returning the FULL updated source:\n\n${existingCode}`

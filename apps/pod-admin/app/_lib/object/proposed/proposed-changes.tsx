@@ -17,9 +17,18 @@
  *           "Show as it is now" goes back to the object.
  *   several one at a time, oldest first, never merged; a picker ("2 of 3")
  *           and the overlap said when two touch the same part.
- *   decided the panel closes, the object and the waiting list are read
- *           again: the change is part of the object, the chip counts what
- *           still waits.
+ *   decided the panel closes, the object, the waiting list AND the request
+ *           itself are read again: the change is part of the object, the
+ *           chip counts what still waits.
+ *   named   `?change=<id>`: where the request is drawn is decided by ITS OWN
+ *           read (`proposals.get`), never by the waiting list alone. A list
+ *           that has not caught up (a stale or failed read, the moment after
+ *           a decision) must not draw a request that still waits ABOVE the
+ *           object: that drew the page twice, its bar between them (founder,
+ *           7 Dec 2026). Still undecided: drawn in place of the object, as
+ *           the panel draws it. Decided: one slim line, the change folded,
+ *           then the object. While its read is asked again, nothing is
+ *           guessed: a spinner.
  *
  * Reads: `proposals.list` by target, pending (`pendingChangesInput`, the
  * history line's read, so the two share one answer), then `proposals.get`
@@ -35,6 +44,7 @@ import {
   type ProposalRequesterFacts,
 } from "@synap-core/types/proposals";
 import { proposalHeading } from "@synap-core/types/proposals/readings";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -225,14 +235,17 @@ export function ProposedChangesDoor({
         <ProposedChangePanel changes={changes} shown={changes.shown} />
       ) : (
         <>
-          {changes.decidedChangeId && (
-            <ObjectRequest
+          {changes.decidedChangeId ? (
+            <NamedRequest
               key={changes.decidedChangeId}
               proposalId={changes.decidedChangeId}
-              onDecided={changes.decided}
-            />
+              changes={changes}
+            >
+              {children}
+            </NamedRequest>
+          ) : (
+            children
           )}
-          {children}
         </>
       )}
     </>
@@ -248,7 +261,12 @@ function ProposedChangePanel({
   shown: PendingChange;
 }) {
   const t = useT(PROPOSED_CHANGES_CATALOGS);
-  const items = changes.read.status === "ok" ? changes.read.items : [shown];
+  // The shown one is always in the picker, even when the list has not
+  // caught up with it yet (a named request read as still waiting).
+  const listed = changes.read.status === "ok" ? changes.read.items : [];
+  const items = listed.some((c) => c.id === shown.id)
+    ? listed
+    : [shown, ...listed];
   const index = Math.max(
     0,
     items.findIndex((c) => c.id === shown.id)
@@ -363,6 +381,49 @@ function PickerLine({ change }: { change: PendingChange }) {
   );
 }
 
+/** A read still answering, said as one quiet spinner. */
+function RequestLoading() {
+  const t = useT(PROPOSED_CHANGES_CATALOGS);
+  return (
+    <div className="flex justify-center py-8">
+      <Spinner size="sm" label={t("request.loading")} />
+    </div>
+  );
+}
+
+/**
+ * The request the address named that the waiting list does not hold. Its own
+ * read says where it goes (the same read `ObjectRequest` draws from, one
+ * cache entry): still undecided, in place of the object (the page is drawn
+ * once); decided, its slim line above the object. While that read is asked
+ * again and still says "waiting" (right after a decision), or has not
+ * answered yet, a spinner: neither the verbs again nor the object twice.
+ */
+function NamedRequest({
+  proposalId,
+  changes,
+  children,
+}: {
+  proposalId: string;
+  changes: ProposedChanges;
+  children: ReactNode;
+}) {
+  const read = trpc.proposals.get.useQuery({ proposalId });
+  const data = read.data as unknown as
+    (PendingChange & { status?: unknown }) | undefined;
+  const status = typeof data?.status === "string" ? data.status : null;
+  const waits = status !== null && isProposalUndecided(status);
+  if (read.isLoading || (waits && read.isFetching)) return <RequestLoading />;
+  if (waits && data)
+    return <ProposedChangePanel changes={changes} shown={data} />;
+  return (
+    <>
+      <ObjectRequest proposalId={proposalId} onDecided={changes.decided} />
+      {children}
+    </>
+  );
+}
+
 /** One request, drawn on the object: the request page's body, placed there. */
 function ObjectRequest({
   proposalId,
@@ -371,15 +432,9 @@ function ObjectRequest({
   proposalId: string;
   onDecided: () => void;
 }) {
-  const t = useT(PROPOSED_CHANGES_CATALOGS);
   const { query, sourceExits, workspaceName } = useProposalReview(proposalId);
   const { identity } = useReceiverIdentity();
-  if (query.isLoading)
-    return (
-      <div className="flex justify-center py-8">
-        <Spinner size="sm" label={t("request.loading")} />
-      </div>
-    );
+  if (query.isLoading) return <RequestLoading />;
   const p = query.data;
   const failure = requestReadFailure(query.error, !!p);
   if (failure || !p)
@@ -400,7 +455,13 @@ function ObjectRequest({
       sourceExits={sourceExits}
       workspaceName={workspaceName}
       identity={identity}
-      onDecided={onDecided}
+      // The request itself is read again, as its own page does: the object's
+      // page then draws it decided, never the stale "waiting" read with its
+      // verbs again above the object (founder, 7 Dec 2026).
+      onDecided={() => {
+        void query.refetch();
+        onDecided();
+      }}
       barClassName="bottom-0 py-3"
     />
   );

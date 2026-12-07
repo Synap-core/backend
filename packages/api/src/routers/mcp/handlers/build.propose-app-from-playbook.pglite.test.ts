@@ -2,7 +2,8 @@
  * `synap_propose_app_from_playbook` — REACHABILITY, end to end on real SQL
  * (PGlite): "build me a UI for this playbook" → ONE pending proposal whose
  * parts are what the playbook and its kind SAY, and which applies, through
- * each part's own door, into the views, the cell and the binding it showed.
+ * each part's own door, into the views, the cell and the binding it showed,
+ * and hands its app RECORD (kind `app`) to the entity door.
  *
  * Driven for a REAL catalog playbook (CRM "Win a deal" over `deal`, its
  * declared lifecycle stored as the def door stores it), through:
@@ -20,8 +21,10 @@
  *
  * Not driven: `applyProposalApproval` itself (its composite branch calls the
  * same materializer with the same `buildRuleLoopCallers`; this file calls
- * those two directly), the desktop drawing the views and the cell
- * (NEEDS-DOGFOOD).
+ * those two directly), the entity door behind the record (`entities.create`;
+ * the materializer's entity caller is stubbed here with a row insert, so this
+ * file proves WHAT reaches that door: kind, space, properties), the desktop
+ * drawing the views and the cell (NEEDS-DOGFOOD).
  *
  * Stubbed, and why (as `build.create-skill-turn-on.pglite.test.ts`): the
  * receipt-session mint and the agent's declared focus (PGlite's one
@@ -402,7 +405,7 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
     expect(reply).toMatchObject({
       status: "proposed",
       deduped: false,
-      parts: ["pipeline", "bento", "cell", "binding"],
+      parts: ["pipeline", "bento", "cell", "binding", "record"],
     });
     proposalId = reply.proposalId as string;
 
@@ -425,6 +428,16 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
     );
     const cell = ops.find((o) => o.op === "create_cell");
     const binding = ops.find((o) => o.op === "bind_renderer");
+    const record = ops.find((o) => o.op === "create_entity");
+    expect(record).toMatchObject({
+      profileSlug: "app",
+      targetWorkspaceId: WS,
+      properties: {
+        appStatus: "live",
+        madeBy: "playbook",
+        sourcePlaybookId: WIN_A_DEAL_ID,
+      },
+    });
     expect(pipeline).toMatchObject({ config: { profileSlug: "deal" } });
     expect(bento).toBeDefined();
     expect((cell as { rendererSource: string }).rendererSource).toContain(
@@ -517,12 +530,35 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
     const [row] = await uiProposals();
     const fail = {
       create: async () => {
-        throw new Error("this bundle carries no entity or relation");
+        throw new Error("this bundle carries no relation");
+      },
+    };
+    // The entity door, as the approval wires it, stubbed by a row insert: what
+    // it RECEIVES is the seam under test (kind, space, properties).
+    const entityInputs: Array<Record<string, unknown>> = [];
+    const entityDoor = {
+      create: async (input: Record<string, unknown>) => {
+        entityInputs.push(input);
+        const id = randomUUID();
+        await q(
+          `insert into entities (id, user_id, workspace_id, type, title, properties, status, status_category, source_proposal_id)
+           values ($1, $2, $3, $4, $5, $6::jsonb, 'live', 'done', $7)`,
+          [
+            id,
+            USER,
+            input.targetWorkspaceId,
+            input.profileSlug,
+            input.title,
+            JSON.stringify(input.properties ?? {}),
+            row!.id,
+          ]
+        );
+        return { id };
       },
     };
     const result = await materializeCompositeGraph(
       row!.data.operations,
-      fail,
+      entityDoor as never,
       fail,
       undefined,
       {
@@ -540,6 +576,20 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
     expect(result.cells).toHaveLength(1);
     expect(result.cells?.[0]?.created).toBe(true);
     expect(result.renderers).toHaveLength(1);
+    expect(entityInputs).toHaveLength(1);
+    expect(entityInputs[0]).toMatchObject({
+      profileSlug: "app",
+      title: "Win a deal",
+      targetWorkspaceId: WS,
+      workspaceScoped: true,
+      properties: {
+        appType: "private-app",
+        appStatus: "live",
+        madeBy: "playbook",
+        sourcePlaybookId: WIN_A_DEAL_ID,
+        reads: [{ kind: "deal", scope: "space" }],
+      },
+    });
 
     const { rows: views } = await q<{ type: string; config: unknown }>(
       `select type, config from views where workspace_id = $1 order by type`,
@@ -594,10 +644,12 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
       "bento",
       "cell",
       "binding",
+      "record",
     ]);
     expect(await uiProposals()).toHaveLength(1);
 
-    // Undo: the binding revoked, the cell and both views retired.
+    // Undo: the binding revoked, the cell and both views retired, the record
+    // deleted.
     const plan = creationsPlanFromRecord(buildMaterializedRecord(result));
     const undone = await safeRevert({
       targets: revertTargetsFromPlan(plan),
@@ -608,10 +660,18 @@ describe("synap_propose_app_from_playbook — one proposal from the facts, appli
     expect(undone.skipped).toEqual([]);
     expect(undone.reverted.map((t) => t.kind).sort()).toEqual([
       "cell",
+      "entity",
       "renderer_binding",
       "view",
       "view",
     ]);
+    expect(
+      (
+        await q(
+          `select id from entities where type = 'app' and deleted_at is null`
+        )
+      ).rows
+    ).toHaveLength(0);
     expect(
       (await q(`select id from views where workspace_id = $1`, [WS])).rows
     ).toHaveLength(0);

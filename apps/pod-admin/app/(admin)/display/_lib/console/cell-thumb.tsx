@@ -16,9 +16,12 @@
  * read returns several cell sources at once yet).
  *
  * Every state is its own words (code review U3): reading (a pulse), a failed
- * read ("Couldn't read this cell"), a cell with no small preview (an HTML
- * page, an app's cell), and the caller's word when there is no cell to draw
- * (a built-in, Synap's default look). A failed read is never the default.
+ * read ("Couldn't read this cell"), a cell made for a subject it is not
+ * given here ("Nothing to show", `cellSubjectOf`: a card, a view, a
+ * document; drawn bare it would only stop), a cell with no small preview (an
+ * HTML page, an app's cell), and the caller's word when there is no cell to
+ * draw (a built-in, Synap's default look). A failed read is never the
+ * default.
  *
  * The preview is a picture, never a control: the box is `inert` and hidden
  * from assistive tech (the tile's name is the door), so nothing in it can be
@@ -43,6 +46,7 @@ import { moduleCellSource } from "../../../../_lib/object/content/markdown-model
 import { observeNearness } from "../../../../_lib/object/content/module-frame";
 import { markChipStyle } from "../../../components/gallery-card";
 import { CATALOGS } from "../copy";
+import { cellSubjectOf } from "./cell-subject";
 
 /** The most module frames one gallery runs at once. */
 export const MAX_FRAMED_TILES = 6;
@@ -187,7 +191,13 @@ export function CellThumb({
     { enabled: seen && cellKey !== null, retry: false, staleTime: 60_000 }
   );
   // Only a module cell is drawn small: an HTML page cell is a whole page.
-  const draws = cellKey !== null && moduleCellSource(query.data) !== null;
+  const isModule = cellKey !== null && moduleCellSource(query.data) !== null;
+  // A cell made for a subject has none here: nothing to show, not drawn.
+  const needsSubject =
+    isModule &&
+    cellSubjectOf((query.data as { contentKind?: unknown }).contentKind) !==
+      null;
+  const draws = isModule && !needsSubject;
   // Outside a gallery's budget a tile never runs a frame.
   const framed = near && !!budget?.framed.has(id);
   let body: ReactNode;
@@ -200,6 +210,10 @@ export function CellThumb({
   } else if (seen && query.isLoading) {
     body = (
       <div className="h-full w-full rounded-xl bg-foreground/[0.05] shimmer-pulse" />
+    );
+  } else if (needsSubject) {
+    body = (
+      <IdentityMark Icon={Icon} color={color} label={t("preview.nothing")} />
     );
   } else if (query.data !== undefined && !draws) {
     body = (

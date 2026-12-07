@@ -105,7 +105,7 @@ describe("withWidgetCompat — where the block goes", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it("defines the five tokens the cards draw with, in the frame", () => {
+  it("defines the five tokens the cards draw with, in the frame, when the host hands in no tokens of its own", () => {
     const srcdoc = wrapHtmlForFrame(withWidgetCompat(CARD, { sample: false }), {
       links: true,
     });
@@ -118,6 +118,40 @@ describe("withWidgetCompat — where the block goes", () => {
     ]) {
       expect(srcdoc).toContain(`${token}:`);
     }
+  });
+
+  it("writes no light colour when the card wears the host's theme (the console's tokens are handed in)", () => {
+    const themed = widgetCompatBlock({ sample: false, themed: true });
+    // Not one colour of its own: the console's tokens, in the reader's theme, stand.
+    expect(themed).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    expect(themed).not.toMatch(/rgba?\(/);
+    for (const token of [
+      "--synap-foreground:",
+      "--synap-background:",
+      "--synap-border:",
+      "--synap-primary:",
+    ]) {
+      expect(themed).not.toContain(token);
+    }
+    // The one name the widget host gave cards that no token layer declares
+    // points at the token that means it.
+    expect(themed).toContain(
+      "--synap-primary-foreground:var(--synap-primary-button-text)"
+    );
+    // The bridge part is the same either way.
+    const script = (b: string) => /<script>[\s\S]*<\/script>/.exec(b)![0];
+    expect(script(themed)).toBe(script(widgetCompatBlock({ sample: false })));
+  });
+
+  it("a themed card in the frame: the console's dark tokens, then the themed base, and no white after them", () => {
+    const DARK = ":root{--synap-background:#26211c;--synap-color:#f4ecdc}";
+    const srcdoc = wrapHtmlForFrame(
+      withWidgetCompat(CARD, { sample: false, themed: true }),
+      { links: true, tokens: DARK }
+    );
+    expect(srcdoc).toContain("<style data-synap-base>");
+    expect(srcdoc).not.toContain("#ffffff");
+    expect(srcdoc).not.toContain("--synap-background:#fff");
   });
 
   it("can never close its own script from inside", () => {

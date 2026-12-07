@@ -2,13 +2,19 @@
 
 /**
  * The Display sidebar's counts (`display-counts.ts` says what each counts).
- * Views (the census of `use-views-attention.ts`), kinds and cells use the
+ * Views (the census of `use-views-attention.ts`), looks and cells use the
  * same input as the reads already on the page, so they share one cached
- * answer; Pages is one more read of one row, for its total.
+ * answer (Looks: `useKindLookRows`, the reads the Looks list filters); Pages
+ * is one more read of one row, for its total.
  */
 import { trpc } from "../../../../lib/trpc";
-import { displayCounts, type CountRead } from "./display-counts";
+import {
+  chosenLookCount,
+  displayCounts,
+  type CountRead,
+} from "./display-counts";
 import type { DisplayTabKey } from "./display-tabs";
+import { useKindLookRows } from "./kind-looks/use-kind-looks";
 
 export function useDisplayCounts(): Record<DisplayTabKey, CountRead> {
   const views = trpc.views.adminList.useQuery(
@@ -19,11 +25,15 @@ export function useDisplayCounts(): Record<DisplayTabKey, CountRead> {
     { limit: 1 },
     { staleTime: 60_000 }
   );
-  const profiles = trpc.profiles.list.useQuery(undefined, {
-    staleTime: 60_000,
+  const looks = useKindLookRows();
+  return displayCounts({
+    views,
+    pages,
+    looks: chosenLookCount({
+      profiles: looks.profiles,
+      pagesFailed: looks.anyPageFailed,
+      rows: looks.rows,
+    }),
+    cells: looks.cells,
   });
-  const cells = trpc.widgetDefinitions.listMeta.useQuery(undefined, {
-    staleTime: 60_000,
-  });
-  return displayCounts({ views, pages, profiles, cells });
 }
