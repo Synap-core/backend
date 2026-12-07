@@ -4,6 +4,7 @@ import {
   chosenByOf,
   hasChosenLook,
   isDefaultPart,
+  lookAnswersOf,
   kindLookRows,
   splitLooks,
   lookWriteOutcome,
@@ -240,5 +241,27 @@ describe("the Looks list holds only chosen looks (founder, 7 Dec 2026)", () => {
 
   it("offers no 'Synap default' value in the Chosen by filter", () => {
     expect(LOOK_FILTER_CHOOSERS).toEqual(["you", "space", "pod"]);
+  });
+});
+
+describe("each kind's answer from its page of looks", () => {
+  const answer = (slug: string): KindLookAnswer => ({
+    profileSlug: slug,
+    status: "ok",
+    card: { ref: null, source: "default" },
+    detail: { ref: null, source: "default" },
+  });
+
+  it("fails a kind its page left out, and every kind of a failed page", () => {
+    const out = lookAnswersOf(
+      [["a", "b"], ["c"], ["d"]],
+      [{ data: { looks: [answer("a")] } }, { isError: true }, undefined]
+    );
+    expect(out.get("a")).toEqual(answer("a"));
+    // Answered without: failed, never read forever.
+    expect(out.get("b")).toBe("failed");
+    expect(out.get("c")).toBe("failed");
+    // Still in flight: no answer yet.
+    expect(out.has("d")).toBe(false);
   });
 });

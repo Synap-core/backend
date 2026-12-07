@@ -289,6 +289,35 @@ export function splitLooks<R extends Pick<KindLookRow, "look" | "chosenBy">>(
   return { listed, defaults, pending };
 }
 
+/**
+ * Each kind's answer from its page of `profiles.kindLooks`, PURE: a page
+ * that failed fails its kinds; a kind its page answered without is failed
+ * too (never "reading" forever); a page still in flight leaves its kinds
+ * unanswered (loading).
+ */
+export function lookAnswersOf(
+  pages: readonly (readonly string[])[],
+  results: readonly (
+    { isError?: boolean; data?: { looks?: unknown } } | undefined
+  )[]
+): Map<string, KindLookAnswer | "failed"> {
+  const out = new Map<string, KindLookAnswer | "failed">();
+  pages.forEach((page, i) => {
+    const res = results[i];
+    if (res?.isError) {
+      for (const slug of page) out.set(slug, "failed");
+      return;
+    }
+    if (!res?.data) return;
+    const looks = Array.isArray(res.data.looks)
+      ? (res.data.looks as KindLookAnswer[])
+      : [];
+    for (const look of looks) out.set(look.profileSlug, look);
+    for (const slug of page) if (!out.has(slug)) out.set(slug, "failed");
+  });
+  return out;
+}
+
 /** The slugs `kindLooks` resolves, in pages of `size` (the door's maximum). */
 export function slugPages(slugs: readonly string[], size = 50): string[][] {
   const out: string[][] = [];

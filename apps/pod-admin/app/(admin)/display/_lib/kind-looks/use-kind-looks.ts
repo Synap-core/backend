@@ -25,10 +25,10 @@ import { kindLooksT } from "./copy";
 import {
   LOOK_FILTER_CHOOSERS,
   kindLookRows,
+  lookAnswersOf,
   slugPages,
   splitLooks,
   type ChosenBy,
-  type KindLookAnswer,
   type KindLookRow,
 } from "./kind-looks-model";
 
@@ -73,17 +73,14 @@ export function useKindLookRows({
       )
     )
   );
-  const answers = useMemo(() => {
-    const out = new Map<string, KindLookAnswer | "failed">();
-    slugPages(slugs).forEach((page, i) => {
-      const res = pages[i];
-      if (res?.isError) page.forEach((s) => out.set(s, "failed"));
-      for (const look of (res?.data?.looks ?? []) as KindLookAnswer[]) {
-        out.set(look.profileSlug, look);
-      }
-    });
-    return out;
-  }, [slugs, pages]);
+  const answers = useMemo(
+    () =>
+      lookAnswersOf(
+        slugPages(slugs),
+        pages.map((p) => ({ isError: p.isError, data: p.data }))
+      ),
+    [slugs, pages]
+  );
   const cellNames = useMemo(
     () => new Map((cells.data ?? []).map((c) => [c.typeKey, c.name] as const)),
     [cells.data]
@@ -128,12 +125,16 @@ export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
   // The items (a chosen look, or one that could not be read) and the kinds
   // Synap's default draws, folded into one line (founder, 7 Dec 2026).
   const split = useMemo(() => splitLooks(shown), [shown]);
+  // Whether ANY kind (filters aside) is listed: "no kind has a look of its
+  // own" is said only then; a filter that leaves none is a no-match.
+  const anyListed = useMemo(() => splitLooks(rows).listed.length > 0, [rows]);
   return {
     rows,
     shown,
     listed: split.listed,
     defaults: split.defaults,
     pending: split.pending,
+    anyListed,
     chosenBy,
     profiles,
     cells,

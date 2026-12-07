@@ -18,7 +18,7 @@
  */
 import { builtInCells } from "../blocks/cells/_lib/cells-model";
 import type { DisplayTabKey } from "./display-tabs";
-import { hasChosenLook, type KindLookRow } from "./kind-looks/kind-looks-model";
+import { splitLooks, type KindLookRow } from "./kind-looks/kind-looks-model";
 
 export type CountRead =
   { state: "loading" } | { state: "failed" } | { state: "counted"; n: number };
@@ -59,7 +59,9 @@ export function chosenLookCount(read: {
   if (read.profiles.isError || read.pagesFailed) return { state: "failed" };
   if (read.profiles.data === undefined) return { state: "loading" };
   if (read.rows.some((r) => r.look === null)) return { state: "loading" };
-  return { state: "counted", n: read.rows.filter(hasChosenLook).length };
+  // A kind whose look could not be read is listed (never folded into the
+  // default), so it is counted: the sidebar and the list say one number.
+  return { state: "counted", n: splitLooks(read.rows).listed.length };
 }
 
 /** How many cells Cells lists: the built-ins plus the custom rows. */

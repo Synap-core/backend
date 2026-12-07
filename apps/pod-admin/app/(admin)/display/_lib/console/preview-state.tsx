@@ -66,7 +66,6 @@ export function PreviewState({
   }
   return (
     <div
-      role="status"
       data-preview-state={kind}
       className="flex flex-col items-center gap-2 px-3 py-6 text-center"
     >

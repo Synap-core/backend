@@ -53,6 +53,10 @@ export const en = {
     "A page records its source when it links its document and that document links back to it.",
   "source.failed": "Couldn’t check this page’s source document.",
   "source.untitled": "Untitled document",
+  "source.hidden":
+    "This page links a document you cannot open: its source may be that one.",
+  "source.more":
+    "This page links more documents than were checked: its source may be among them.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -103,6 +107,10 @@ export const fr: Catalog<typeof en> = {
     "Une page enregistre sa source quand elle renvoie à son document et que ce document renvoie vers la page.",
   "source.failed": "Impossible de vérifier le document source de cette page.",
   "source.untitled": "Document sans titre",
+  "source.hidden":
+    "Cette page renvoie à un document que vous ne pouvez pas ouvrir : sa source est peut-être celui-ci.",
+  "source.more":
+    "Cette page renvoie à plus de documents que ceux vérifiés : sa source est peut-être parmi eux.",
 };
 
 export const CATALOGS = { en, fr };

@@ -147,14 +147,22 @@ describe("a page's source document (reports/markdown-first: linked both ways)", 
 
   it("reads the documents a page links, in order, once each, never itself", () => {
     expect(openLinkIds(html)).toEqual([SESSION, MD, PAGE]);
-    expect(sourceCandidates(html, PAGE)).toEqual([SESSION, MD]);
+    expect(sourceCandidates(html, PAGE)).toEqual({
+      ids: [SESSION, MD],
+      more: false,
+    });
     const many = Array.from(
       { length: SOURCE_CANDIDATES_MAX + 3 },
       (_, i) =>
         `/open/${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`
     ).join(" ");
-    expect(sourceCandidates(many, PAGE)).toHaveLength(SOURCE_CANDIDATES_MAX);
-    expect(sourceCandidates("<p>no links</p>", PAGE)).toEqual([]);
+    const capped = sourceCandidates(many, PAGE);
+    expect(capped.ids).toHaveLength(SOURCE_CANDIDATES_MAX);
+    expect(capped.more).toBe(true);
+    expect(sourceCandidates("<p>no links</p>", PAGE)).toEqual({
+      ids: [],
+      more: false,
+    });
   });
 
   it("finds the linked document that links the page back", () => {
@@ -203,5 +211,22 @@ describe("a page's source document (reports/markdown-first: linked both ways)", 
         PAGE
       )
     ).toEqual({ state: "failed" });
+  });
+
+  it("never says none when it could not check every link", () => {
+    const oneWay = { id: MD, state: "ok" as const, title: null, content: "" };
+    // More links than were read: unknown, not none.
+    expect(sourceDocumentOf([oneWay], PAGE, { more: true })).toEqual({
+      state: "unknown",
+      why: "more",
+    });
+    // A linked document the viewer may not read may be the source.
+    expect(
+      sourceDocumentOf([oneWay, { id: SESSION, state: "hidden" }], PAGE)
+    ).toEqual({ state: "unknown", why: "hidden" });
+    // Every link read, none links back: none.
+    expect(sourceDocumentOf([oneWay], PAGE, { more: false })).toEqual({
+      state: "none",
+    });
   });
 });

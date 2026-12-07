@@ -123,7 +123,7 @@ function KindLooksInner() {
                 {navLabel("kinds")}
               </Link>
             </span>
-          ) : looks.shown.length === 0 ? (
+          ) : looks.shown.length === 0 || looks.anyListed ? (
             <NoMatch place="kinds" message={t("list.noMatch")} />
           ) : (
             // Every kind shown uses Synap's default: the line below lists them.
@@ -158,6 +158,9 @@ function KindLooksInner() {
               )}
               {!reading && looks.defaults.length > 0 && (
                 <DefaultLooksLine
+                  // Re-seeded when the list empties or fills: open when it
+                  // is all the section holds.
+                  key={listed.length === 0 ? "alone" : "under"}
                   rows={looks.defaults}
                   filters={filters}
                   open={listed.length === 0}
@@ -228,7 +231,7 @@ function DefaultLooksLine({
       <button
         type="button"
         aria-expanded={open}
-        aria-controls={id}
+        aria-controls={open ? id : undefined}
         onClick={() => setOpen((v) => !v)}
         className={`flex items-center gap-1.5 rounded-sm py-1 text-left text-[12.5px] text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`}
       >
@@ -238,22 +241,21 @@ function DefaultLooksLine({
         />
         {t("defaults.line", { n: rows.length })}
       </button>
-      <ul
-        id={id}
-        hidden={!open}
-        className="flex flex-wrap gap-x-4 gap-y-1 pb-1 pl-5 pt-1"
-      >
-        {rows.map((row) => (
-          <li key={row.slug}>
-            <Link
-              href={consoleItemHref("kinds", row.slug, filters)}
-              className={`rounded-sm text-[12.5px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
-            >
-              {row.name}
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {/* Drawn only when open: a `hidden` list with `flex` stays shown. */}
+      {open && (
+        <ul id={id} className="flex flex-wrap gap-x-4 gap-y-1 pb-1 pl-5 pt-1">
+          {rows.map((row) => (
+            <li key={row.slug}>
+              <Link
+                href={consoleItemHref("kinds", row.slug, filters)}
+                className={`rounded-sm text-[12.5px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
+              >
+                {row.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

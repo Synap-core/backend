@@ -47,7 +47,6 @@ export const en = {
   "console.notFound":
     "This item is not in the list any more, or you cannot see it.",
   "console.tryAgain": "Try again",
-  "console.failed": "Couldn’t read this item.",
   "console.clearFilters": "Clear filters",
   "preview.failed": "Couldn’t read this cell",
   "preview.notHere": "No small preview",
@@ -109,7 +108,6 @@ export const fr: Catalog<typeof en> = {
   "console.notFound":
     "Cet élément n’est plus dans la liste, ou vous ne pouvez pas le voir.",
   "console.tryAgain": "Réessayer",
-  "console.failed": "Impossible de lire cet élément.",
   "console.clearFilters": "Effacer les filtres",
   "preview.failed": "Impossible de lire cette cellule",
   "preview.notHere": "Pas de petit aperçu",

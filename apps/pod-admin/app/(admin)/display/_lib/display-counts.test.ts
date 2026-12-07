@@ -95,6 +95,16 @@ describe("the Looks count (founder, 7 Dec 2026: what Looks lists)", () => {
     ).toEqual({ state: "counted", n: 0 });
   });
 
+  it("counts a look that could not be read, as the list lists it", () => {
+    expect(
+      chosenLookCount({
+        profiles,
+        pagesFailed: false,
+        rows: [chosen, byDefault, { look: "failed", chosenBy: null }],
+      })
+    ).toEqual({ state: "counted", n: 2 });
+  });
+
   it("is loading while a look is read, and failed when a read failed", () => {
     expect(
       chosenLookCount({

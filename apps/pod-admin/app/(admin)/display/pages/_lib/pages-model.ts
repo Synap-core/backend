@@ -120,40 +120,50 @@ export function openLinkIds(content: string): string[] {
   return out;
 }
 
-/** The documents a page links that may be its source (never itself). */
+/**
+ * The documents a page links that may be its source (never itself), at most
+ * `max`; `more` says the page links more than were taken, so "none" cannot
+ * be said.
+ */
 export function sourceCandidates(
   html: string,
   pageId: string,
   max: number = SOURCE_CANDIDATES_MAX
-): string[] {
+): { ids: string[]; more: boolean } {
   const self = pageId.toLowerCase();
-  return openLinkIds(html)
-    .filter((id) => id !== self)
-    .slice(0, max);
+  const all = openLinkIds(html).filter((id) => id !== self);
+  return { ids: all.slice(0, max), more: all.length > max };
 }
 
 /** One candidate's read: its body when it is a document the viewer can read. */
 export type SourceCandidateRead =
   | { id: string; state: "loading" }
   | { id: string; state: "failed" }
-  /** Not a document, or not one the viewer may read: not a source. */
+  /** Not a document (a session, a record): not a source. */
   | { id: string; state: "absent" }
+  /** A document the viewer may not read: it may be the source. */
+  | { id: string; state: "hidden" }
   | { id: string; state: "ok"; title: string | null; content: string };
 
 export type SourceDocument =
   | { state: "loading" }
   | { state: "failed" }
   | { state: "found"; id: string; title: string | null }
+  /** Not found among what could be checked: hidden ones, or more links. */
+  | { state: "unknown"; why: "hidden" | "more" }
   | { state: "none" };
 
 /**
  * The page's source, PURE: the first linked document whose body links the
  * page back. While a candidate is read it is loading; a candidate whose read
- * failed (not a "not found") makes the answer failed, never "none".
+ * failed (not a "not found") makes the answer failed, never "none"; a linked
+ * document the viewer may not read, or more links than were read, make it
+ * unknown, never "none".
  */
 export function sourceDocumentOf(
   candidates: readonly SourceCandidateRead[],
-  pageId: string
+  pageId: string,
+  { more = false }: { more?: boolean } = {}
 ): SourceDocument {
   const self = pageId.toLowerCase();
   for (const c of candidates) {
@@ -164,5 +174,8 @@ export function sourceDocumentOf(
   if (candidates.some((c) => c.state === "loading"))
     return { state: "loading" };
   if (candidates.some((c) => c.state === "failed")) return { state: "failed" };
+  if (candidates.some((c) => c.state === "hidden"))
+    return { state: "unknown", why: "hidden" };
+  if (more) return { state: "unknown", why: "more" };
   return { state: "none" };
 }

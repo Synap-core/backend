@@ -256,7 +256,9 @@ function SourceDocumentFact({
   onRetryPage: () => void;
 }) {
   const t = useT(CATALOGS);
-  const ids = html ? sourceCandidates(html, pageId) : [];
+  const { ids, more } = html
+    ? sourceCandidates(html, pageId)
+    : { ids: [], more: false };
   const reads = trpc.useQueries((q) =>
     ids.map((documentId) =>
       q.documents.get(
@@ -281,11 +283,13 @@ function SourceDocumentFact({
     if (r.isError) {
       const code = (r.error as { data?: { code?: unknown } } | null)?.data
         ?.code;
-      return code === "NOT_FOUND" ||
-        code === "FORBIDDEN" ||
-        code === "BAD_REQUEST"
+      // Not found, or not a text document: not a source. Forbidden: a
+      // document this viewer may not read, which may be the source.
+      return code === "NOT_FOUND" || code === "BAD_REQUEST"
         ? { id: cid, state: "absent" }
-        : { id: cid, state: "failed" };
+        : code === "FORBIDDEN"
+          ? { id: cid, state: "hidden" }
+          : { id: cid, state: "failed" };
     }
     const answer = r.data as
       { document?: { title?: string | null }; content?: unknown } | undefined;
@@ -298,7 +302,7 @@ function SourceDocumentFact({
         }
       : { id: cid, state: "absent" };
   });
-  const source = sourceDocumentOf(candidates, pageId);
+  const source = sourceDocumentOf(candidates, pageId, { more });
   if (source.state === "loading") {
     return (
       <div className="h-6 rounded-md bg-foreground/[0.04] shimmer-pulse" />
@@ -310,6 +314,13 @@ function SourceDocumentFact({
         message={t("source.failed")}
         onRetry={() => reads.forEach((r) => r.isError && void r.refetch())}
       />
+    );
+  }
+  if (source.state === "unknown") {
+    return (
+      <p className="text-[12.5px] text-foreground/65">
+        {t(source.why === "hidden" ? "source.hidden" : "source.more")}
+      </p>
     );
   }
   if (source.state === "none") {
