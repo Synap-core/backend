@@ -434,6 +434,16 @@ describe("content is drawn, never injected", () => {
           "cell-preview.tsx"
         ),
         join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
+        // The engine object pages (wave eb60e1fd): every place that mounts a
+        // playbook, an automation, a run or a capability page, each drawing
+        // one body frame at most (`engine-home-renderer.test.ts`).
+        join("app", "(admin)", "automations", "[id]", "page.tsx"),
+        join("app", "(admin)", "processes", "[id]", "page.tsx"),
+        join("app", "_lib", "beside", "beside-panel.tsx"),
+        join("app", "open", "_views", "automation-view.tsx"),
+        join("app", "open", "_views", "capability-view.tsx"),
+        join("app", "open", "_views", "playbook-view.tsx"),
+        join("app", "open", "_views", "run-view.tsx"),
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
         // Storage's page mounts the forecast section (`ForecastSection`).
         join("app", "(admin)", "storage", "page.tsx"),
