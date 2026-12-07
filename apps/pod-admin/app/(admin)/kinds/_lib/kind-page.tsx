@@ -224,13 +224,13 @@ export function KindPage() {
         >
           {role ? (
             <ResourceRowEmpty message={t("records.role")} />
-          ) : records.isLoading ? (
-            <ResourceRowSkeleton count={3} />
           ) : records.isError ? (
             <ResourceRowError
               message={t("records.failed")}
               onRetry={() => void records.refetch()}
             />
+          ) : !records.data ? (
+            <ResourceRowSkeleton count={3} />
           ) : records.data.items.length === 0 ? (
             <ResourceRowEmpty message={t("records.none")} />
           ) : (
