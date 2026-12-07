@@ -2115,6 +2115,32 @@ export async function runResolvedSkill(
 
   if (outcome.kind === "run" && outcomeDidTheWork(outcome.result)) {
     await markSkillProven(skill.id);
+    // The outside media the verb DECLARES it hands back (`metadata.media`)
+    // are held as pod files through the one door for outside media, here,
+    // once, for both doors (run-media.ts). Before the write-back; a failure
+    // is reported on the result (`heldMedia`), never an error of the run.
+    const delivered = outcome.result;
+    const heldMedia = await import("./run-media.js")
+      .then(({ holdDeclaredRunMedia }) =>
+        holdDeclaredRunMedia({
+          skillName: skill.name,
+          metadata: skill.metadata,
+          parameters,
+          result: delivered,
+          userId: ctx.userId,
+          workspaceId: ctx.workspaceId,
+          agentUserId: ctx.agentUserId ?? null,
+          sessionId: ctx.sessionId ?? null,
+        })
+      )
+      .catch((err: unknown) => {
+        logger.error(
+          { err, skillId: skill.id },
+          "run media not held after a delivered run"
+        );
+        return null;
+      });
+    if (heldMedia) extras.heldMedia = heldMedia;
     // Same one place, same reason: both doors (direct run, approved proposal)
     // record the outside id on the object the run named (verb-write-back.ts).
     const writeBack = await applyVerbWriteBack({

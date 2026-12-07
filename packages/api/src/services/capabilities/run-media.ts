@@ -1,0 +1,131 @@
+/**
+ * RUN MEDIA — a verb that hands back outside media (a generated image, a
+ * rendered video) has those bytes HELD as pod files as part of the same act,
+ * through the one door for outside media (`holdExternalMedia`, design "one
+ * door for outside media", pod document a16285af).
+ *
+ * DECLARED, not coded: the skill carries `metadata.media` (catalog-authored;
+ * the applier's `projectSkillMetadata` installs it and the drift comparator
+ * converges it; `declaredMediaOutput` in capability-drift.ts reads it with
+ * THE parser of `@synap-core/types/capability-media`). The run result names
+ * the media at the declared `from` path; the HOST fetches them, after a
+ * delivered run, at every tier. A skill's code never gets a byte bridge: it
+ * could aim pod fetches anywhere, while here the pod fetches only what a
+ * delivered run returned, under the declaration's kinds, types, hosts and
+ * item cap, through its own guarded fetch.
+ *
+ * Called from ONE place, `runResolvedSkill` (execute-capability.ts), before
+ * the write-back: both doors that run a capability (a direct run, an approved
+ * proposal) go through it. A failure here never turns a delivered run into an
+ * error (a retry would make the media twice); it is REPORTED on the run
+ * result (`heldMedia`), one item per media.
+ */
+import {
+  readCapabilityMediaOut,
+  type HeldMediaReport,
+} from "@synap-core/types/capability-media";
+import { createLogger } from "@synap-core/core";
+import {
+  holdExternalMedia,
+  type HoldExternalMediaDeps,
+  type HoldExternalMediaInput,
+} from "../media-copy/hold-external-media.js";
+import { declaredMediaOutput } from "./capability-drift.js";
+
+const logger = createLogger({ module: "run-media" });
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Hold the media one delivered run handed back, as its skill declares.
+ * `null` when the skill declares no media (the door is not called), or the
+ * run handed back none.
+ */
+export async function holdDeclaredRunMedia(
+  args: {
+    skillName: string;
+    /** The run skill's `metadata` (the loaders select it: `ResolvedSkillRow`). */
+    metadata: unknown;
+    parameters: Record<string, unknown> | undefined;
+    result: unknown;
+    /** The identity the run executed as. */
+    userId: string;
+    workspaceId: string | null;
+    agentUserId?: string | null;
+    sessionId?: string | null;
+  },
+  deps: {
+    hold?: (
+      input: HoldExternalMediaInput,
+      deps?: HoldExternalMediaDeps
+    ) => Promise<HeldMediaReport>;
+  } = {}
+): Promise<HeldMediaReport | null> {
+  const declared = declaredMediaOutput(
+    args.metadata as Record<string, unknown> | null
+  );
+  if (!declared) return null;
+  const { items, unreadable } = readCapabilityMediaOut(args.result, declared);
+  if (items.length === 0 && unreadable === 0) return null;
+
+  const target = declared.linkTo
+    ? args.parameters?.[declared.linkTo.entityParam]
+    : undefined;
+  const linkTo =
+    declared.linkTo && typeof target === "string" && UUID.test(target)
+      ? [{ entityId: target, relation: declared.linkTo.relation }]
+      : [];
+
+  const hold = deps.hold ?? holdExternalMedia;
+  let report: HeldMediaReport;
+  try {
+    report = await hold({
+      sources: items.map((m) => ({
+        url: m.url,
+        kind: m.kind,
+        ...(m.mime ? { mime: m.mime } : {}),
+        ...(m.name ? { name: m.name } : {}),
+        ...(m.role ? { role: m.role } : {}),
+      })),
+      actor: {
+        userId: args.userId,
+        workspaceId: args.workspaceId,
+        ...(args.agentUserId ? { agentUserId: args.agentUserId } : {}),
+        sessionId: args.sessionId ?? null,
+      },
+      origin: { kind: "capability", verb: args.skillName },
+      policy: {
+        kinds: declared.kinds,
+        ...(declared.mimes ? { mimes: declared.mimes } : {}),
+        ...(declared.maxBytes !== undefined
+          ? { maxBytes: declared.maxBytes }
+          : {}),
+        maxItems: declared.maxItems,
+        ...(declared.hosts ? { hosts: declared.hosts } : {}),
+        keepSourceUrl: declared.keepSourceUrl,
+        ...(declared.role ? { role: declared.role } : {}),
+      },
+      ...(linkTo.length ? { links: { entities: linkTo } } : {}),
+    });
+  } catch (err) {
+    // The door never throws by contract; if it ever does, every item is
+    // reported failed: never an empty answer for a failure.
+    logger.error(
+      { err, skill: args.skillName },
+      "run media: the door threw after a delivered run"
+    );
+    report = {
+      items: items.map((_, index) => ({
+        index,
+        status: "failed" as const,
+        reason: "store_failed" as const,
+        links: [],
+      })),
+      held: 0,
+      reused: 0,
+      proposed: 0,
+      failed: items.length,
+    };
+  }
+  return unreadable > 0 ? { ...report, unreadable } : report;
+}
