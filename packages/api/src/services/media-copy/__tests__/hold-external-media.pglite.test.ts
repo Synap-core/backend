@@ -1,0 +1,394 @@
+/**
+ * The one door for outside media (`holdExternalMedia`, design a16285af) on
+ * PGlite (tables from the Drizzle schema), through the REAL SQL of the bytes
+ * ledger (`findHeldFileBySha256`), the REAL guarded fetchers
+ * (`fetchExternalImage` / `fetchGuardedBytes`, over injected responses) and
+ * the REAL ask-time file floor a publishing verb uses (`checkPodFilesAtAsk` →
+ * `readableFileEntity`).
+ *
+ * Stubbed through the door's `deps`: the socket, the store (a `documents` row
+ * with the metadata it was handed), the governed file create (a `file`
+ * entity row, or a `proposed` answer for a strict policy: its own governance
+ * is `create-governed-file-entity`'s tests), and the governed relation door
+ * (a `relations` row under the 0239 unique key, `exists` on a re-link: the
+ * real door's idempotency is `relations.create`'s). The logger is captured.
+ *
+ * Rows rule out:
+ *  - a URL held as a bookmark instead of a pod file a publishing verb accepts;
+ *  - the same bytes from two URLs minting two files (the ledger);
+ *  - an expired URL leaving an entity or a document behind, or no item;
+ *  - a proposed file whose links are faked as made, or whose bytes are lost;
+ *  - a re-run linking the file to its subject twice;
+ *  - an http or off-list URL reaching the network at all;
+ *  - a signed URL's query reaching a log line or a property.
+ *
+ * UNRUN on the authoring machine (the Mac runs no tests). Revert reasoning,
+ * per row: hold a bookmark (skip `acquireMediaBytes`) and the first row goes
+ * red on `checkPodFilesAtAsk` (`no_stored_bytes`); drop ledger reuse and the
+ * two-URL row counts two entities; drop the per-item failure and the 403 row
+ * has no item; give a proposed file `linked` states and the strict row goes
+ * red; skip links on a reuse and the re-run row finds no `exists`; move the
+ * scheme/host check after the fetch and the blocked row sees a request; log
+ * the URL instead of the host and the signed-URL row finds the secret.
+ */
+import { randomUUID } from "node:crypto";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  db: null as unknown,
+  logs: [] as unknown[],
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  h.db = db;
+  return { ...actual, db, getDb: async () => db };
+});
+vi.mock("@synap-core/core", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const capture =
+    (level: string) =>
+    (...args: unknown[]) =>
+      void h.logs.push({ level, args });
+  const logger = {
+    info: capture("info"),
+    warn: capture("warn"),
+    error: capture("error"),
+    debug: capture("debug"),
+    child: () => logger,
+  };
+  return { ...actual, createLogger: () => logger };
+});
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import "../../../access/grant-read.js";
+import { checkPodFilesAtAsk } from "../../capabilities/file-parameters.js";
+import {
+  holdExternalMedia,
+  type HoldExternalMediaDeps,
+  type HoldExternalMediaInput,
+} from "../hold-external-media.js";
+import { png } from "./fixtures.js";
+
+const OWNER = randomUUID();
+const WS = randomUUID();
+const POST = randomUUID(); // the object the media is for
+const FILE_PROFILE = randomUUID();
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+beforeAll(async () => {
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
+  // The 0239 edge key, so a re-link is a conflict, as in production.
+  await h.client!.exec(
+    `create unique index relations_edge_test on relations (source_entity_id, target_entity_id, type, workspace_id)`
+  );
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    OWNER,
+    "owner@example.test",
+  ]);
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1,$2,'owner')`,
+    [randomUUID(), OWNER]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Studio',$2,'{}'::jsonb)`,
+    [WS, OWNER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), WS, OWNER]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
+     values ($1,'file','File','kind','system','workspace',true,'{}'::jsonb,null)`,
+    [FILE_PROFILE]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+     values ($1,$2,$3,'post','A post','{}'::jsonb,'{}'::jsonb)`,
+    [POST, OWNER, WS]
+  );
+}, 120_000);
+
+const IMAGE = Buffer.from(png(40, 30));
+const OTHER_IMAGE = Buffer.from(png(41, 30));
+
+let requests: string[] = [];
+let web: Record<string, () => Response> = {};
+let mode: "created" | "proposed" = "created";
+
+beforeEach(() => {
+  requests = [];
+  web = {};
+  mode = "created";
+  h.logs.length = 0;
+});
+
+function serve(bytes: Buffer, type = "image/png") {
+  return () =>
+    new Response(bytes, { status: 200, headers: { "content-type": type } });
+}
+
+const count = async (table: "entities" | "documents" | "relations") =>
+  Number(
+    (
+      await q<{ n: number }>(
+        `select count(*)::int as n from ${table}${table === "entities" ? " where type = 'file'" : ""}`
+      )
+    ).rows[0]!.n
+  );
+
+function deps(): HoldExternalMediaDeps {
+  return {
+    database: h.db as never,
+    sleep: async () => undefined,
+    fetch: async (url: string) => {
+      requests.push(url);
+      const make = web[url];
+      if (!make) throw new Error(`unexpected fetch ${url}`);
+      return make();
+    },
+    store: {
+      // The store-only door: a stored document row with the ledger key.
+      storeBuffer: async (p) => {
+        const id = randomUUID();
+        await q(
+          `insert into documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata)
+           values ($1,$2,$3,$4,'file','',$5,$6,$7,$8::jsonb)`,
+          [
+            id,
+            p.userId,
+            p.workspaceId,
+            p.filename,
+            `files/${id}`,
+            p.buffer.length,
+            p.mimeType,
+            JSON.stringify(p.metadata ?? {}),
+          ]
+        );
+        return {
+          documentId: id,
+          storageKey: `files/${id}`,
+          storageUrl: "",
+          size: p.buffer.length,
+          document: { id, storageKey: `files/${id}` },
+        };
+      },
+    },
+    // The governed create's two answers: a `file` entity, or a proposal.
+    createFile: async (stored, params) => {
+      if (mode === "proposed") {
+        return {
+          status: "proposed",
+          proposalId: randomUUID(),
+          documentId: stored.documentId,
+        };
+      }
+      const id = randomUUID();
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data, document_id)
+         values ($1,$2,$3,$4,'file',$5,$6::jsonb,'{}'::jsonb,$7)`,
+        [
+          id,
+          params.userId,
+          params.workspaceId,
+          FILE_PROFILE,
+          params.title ?? params.filename,
+          JSON.stringify(params.properties ?? {}),
+          stored.documentId,
+        ]
+      );
+      return {
+        status: "created",
+        fileEntityId: id,
+        documentId: stored.documentId,
+      };
+    },
+    createRelation: async (input) => {
+      const { rows } = await q<{ id: string }>(
+        `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+         values ($1,$2,$3,$4,$5,$6) on conflict do nothing returning id`,
+        [
+          randomUUID(),
+          OWNER,
+          input.workspaceId,
+          input.sourceEntityId,
+          input.targetEntityId,
+          input.type,
+        ]
+      );
+      return rows[0] ? { id: rows[0].id } : { status: "exists" };
+    },
+  };
+}
+
+const capabilityCall = (
+  urls: string[],
+  over: Partial<HoldExternalMediaInput> = {}
+): HoldExternalMediaInput => ({
+  sources: urls.map((url) => ({ url, kind: "image" as const })),
+  actor: { userId: OWNER, workspaceId: WS },
+  origin: { kind: "capability", verb: "fal_generate_image" },
+  policy: { kinds: ["image"], role: "generated" },
+  links: { entities: [{ entityId: POST, relation: "media_for" }] },
+  ...over,
+});
+
+describe("holdExternalMedia on PGlite", () => {
+  it("a URL becomes a pod file a publishing verb accepts", async () => {
+    const url = "https://v3.fal.media/files/a/out.png";
+    web[url] = serve(IMAGE);
+    const report = await holdExternalMedia(capabilityCall([url]), deps());
+    expect(report.items).toHaveLength(1);
+    const item = report.items[0]!;
+    expect(item).toMatchObject({
+      status: "held",
+      kind: "image",
+      mime: "image/png",
+    });
+    // The file a publish verb is handed: stored bytes, readable by its owner.
+    const asked = await checkPodFilesAtAsk(
+      { parameters: { media: "file[]:url" } },
+      { media: [item.fileEntityId] },
+      OWNER
+    );
+    expect(asked).toMatchObject({ ok: true });
+    // Linked to the post through the governed door.
+    expect(item.links).toEqual([
+      expect.objectContaining({
+        target: POST,
+        relation: "media_for",
+        state: "linked",
+      }),
+    ]);
+  });
+
+  it("the same bytes from two URLs are ONE file (the ledger), still linked", async () => {
+    const a = "https://v3.fal.media/files/b/one.png";
+    const b = "https://v3.fal.media/files/c/two.png";
+    web[a] = serve(OTHER_IMAGE);
+    web[b] = serve(OTHER_IMAGE);
+    const before = await count("entities");
+    const report = await holdExternalMedia(capabilityCall([a, b]), deps());
+    expect(report.items.map((i) => i.status)).toEqual(["held", "reused"]);
+    expect(report.items[1]!.fileEntityId).toBe(report.items[0]!.fileEntityId);
+    expect((await count("entities")) - before).toBe(1);
+    // The reused file's link is applied idempotently: the edge exists once.
+    expect(report.items[1]!.links[0]!.state).toBe("exists");
+  });
+
+  it("a 403 is exactly one failed item: no entity, no document, no retry", async () => {
+    const url = "https://v3.fal.media/files/gone.png";
+    web[url] = () => new Response("denied", { status: 403 });
+    const [entities, documents] = [
+      await count("entities"),
+      await count("documents"),
+    ];
+    const report = await holdExternalMedia(capabilityCall([url]), deps());
+    expect(report).toMatchObject({ held: 0, failed: 1 });
+    expect(report.items).toEqual([
+      expect.objectContaining({
+        index: 0,
+        status: "failed",
+        reason: "expired",
+      }),
+    ]);
+    expect(requests).toEqual([url]);
+    expect(await count("entities")).toBe(entities);
+    expect(await count("documents")).toBe(documents);
+  });
+
+  it("a strict policy: proposed, the bytes held, the links pending (never faked)", async () => {
+    mode = "proposed";
+    const url = "https://v3.fal.media/files/strict.png";
+    web[url] = serve(Buffer.from(png(42, 30)));
+    const [entities, documents] = [
+      await count("entities"),
+      await count("documents"),
+    ];
+    const report = await holdExternalMedia(capabilityCall([url]), deps());
+    const item = report.items[0]!;
+    expect(item.status).toBe("proposed");
+    expect(item.proposalId).toBeTruthy();
+    expect(item.links).toEqual([
+      { target: POST, relation: "media_for", state: "pending" },
+    ]);
+    expect(await count("entities")).toBe(entities);
+    expect(await count("documents")).toBe(documents + 1);
+  });
+
+  it("the link to the subject exists ONCE after two runs", async () => {
+    const url = "https://v3.fal.media/files/twice.png";
+    web[url] = serve(Buffer.from(png(43, 30)));
+    const first = await holdExternalMedia(capabilityCall([url]), deps());
+    const second = await holdExternalMedia(capabilityCall([url]), deps());
+    const file = first.items[0]!.fileEntityId!;
+    expect(second.items[0]).toMatchObject({
+      status: "reused",
+      fileEntityId: file,
+    });
+    const { rows } = await q<{ n: number }>(
+      `select count(*)::int as n from relations where source_entity_id = $1 and target_entity_id = $2 and type = 'media_for'`,
+      [file, POST]
+    );
+    expect(rows[0]!.n).toBe(1);
+  });
+
+  it("an http URL and an off-list host are refused before any request", async () => {
+    const report = await holdExternalMedia(
+      capabilityCall(
+        ["http://v3.fal.media/files/x.png", "https://evil.example.com/x.png"],
+        { policy: { kinds: ["image"], hosts: ["*.fal.media"] } }
+      ),
+      deps()
+    );
+    expect(report.items.map((i) => i.reason)).toEqual([
+      "blocked",
+      "blocked_host",
+    ]);
+    expect(requests).toEqual([]);
+  });
+
+  it("a signed URL's query reaches no log line and no property", async () => {
+    const url =
+      "https://v3.fal.media/files/signed/pic.png?X-Amz-Signature=TOPSECRET&X-Amz-Credential=KEY";
+    web[url] = serve(Buffer.from(png(44, 30)));
+    const report = await holdExternalMedia(capabilityCall([url]), deps());
+    const item = report.items[0]!;
+    expect(item.status).toBe("held");
+    const {
+      rows: [row],
+    } = await q<{ properties: Record<string, unknown> }>(
+      `select properties from entities where id = $1`,
+      [item.fileEntityId]
+    );
+    expect(row!.properties["source-url"]).toBe(
+      "https://v3.fal.media/files/signed/pic.png"
+    );
+    expect(row!.properties["source-verb"]).toBe("fal_generate_image");
+    expect(row!.properties["media-role"]).toBe("generated");
+    expect(h.logs.length).toBeGreaterThan(0);
+    expect(JSON.stringify(h.logs)).not.toContain("TOPSECRET");
+    expect(JSON.stringify(row)).not.toContain("TOPSECRET");
+    expect(JSON.stringify(report)).not.toContain("TOPSECRET");
+  });
+});
