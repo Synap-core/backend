@@ -122,8 +122,11 @@ export function ObjectConsole<K extends string>({
   /** The ONE state mark of the header. */
   badge?: { kind: StatusKind; label: string } | null;
   summary?: ReactNode;
-  /** At most one: the next move. */
-  primary?: ReactNode;
+  /**
+   * At most one: the next move. A function when the move opens an inspector
+   * tab (Apply to a kind opens Used by).
+   */
+  primary?: ReactNode | ((api: ConsoleCanvasApi) => ReactNode);
   /** The ⋯ menu; omitted when empty. */
   menu?: readonly ConsoleMenuItem[];
   /** The canvas's views; the switch is drawn only with two or more. */
@@ -187,7 +190,7 @@ export function ObjectConsole<K extends string>({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {primary}
+          {typeof primary === "function" ? primary({ openInspector }) : primary}
           {!docked && (
             <Button
               size="sm"

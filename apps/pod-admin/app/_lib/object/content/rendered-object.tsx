@@ -54,8 +54,10 @@ import {
   cellDeclaresInput,
   cellModuleKitLayers,
   type CellFrameProposed,
+  type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
+import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import { readFailure, type DrawFailure } from "./draw-failure";
@@ -181,6 +183,8 @@ export function ModuleCell({
   failedContent,
   room,
   proposed,
+  review,
+  readSurface,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -201,6 +205,10 @@ export function ModuleCell({
   room?: FrameRoomTarget | null;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
   proposed?: CellFrameProposed | null;
+  /** A cell not approved yet: run in review mode (`ModuleFrame`). */
+  review?: CellFrameReview | null;
+  /** The surface its reads are checked as (a kept version). */
+  readSurface?: FrameSurface | null;
 }) {
   // The kit layers the cell imports (`@synap/kit/editor`), read on demand.
   const layers = useMemo(() => cellModuleKitLayers(source.code), [source.code]);
@@ -240,6 +248,8 @@ export function ModuleCell({
           failedContent={failedContent}
           room={room}
           proposed={proposed}
+          review={review}
+          readSurface={readSurface}
         />
       );
   }

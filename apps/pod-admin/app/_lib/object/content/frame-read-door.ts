@@ -29,11 +29,26 @@ import type { BridgeClient } from "./html-bridge-reads";
 export interface FrameReadLens {
   workspaceId: string | null;
   projectId?: string | null;
+  /**
+   * A review surface only (a kept cell version, previewed): the PERSON chose
+   * "Run with my data" after the permissions card. The door then answers the
+   * reads that version declares, as the viewer; without it the pod refuses
+   * every read of a review surface (`FRAME_READ_REVIEW_SAMPLE_ONLY`) and the
+   * host answers from sample data (`review-mode.ts`).
+   */
+  withMyData?: boolean;
 }
 
-/** The surface a frame draws, as the door names it. */
+/**
+ * The surface a frame draws, as the door names it. `cell-version`: one kept
+ * version of a cell (a draft, the live one, an earlier one), previewed on the
+ * cell's page in Display; it reads in the cell's own space, only what THAT
+ * version declares (backend#1676).
+ */
 export type FrameSurface =
-  { kind: "cell"; typeKey: string } | { kind: "document"; id: string };
+  | { kind: "cell"; typeKey: string }
+  | { kind: "document"; id: string }
+  | { kind: "cell-version"; cellId: string; version: number };
 
 export type FrameRead = (
   op: CellBridgeReadOp,
@@ -52,12 +67,17 @@ export function readThroughFrameDoor(
     surface,
     op,
     params,
-    // A cell reads in the host's lens; a page reads in its own space.
+    // A cell reads in the host's lens; a page and a cell version read in
+    // their own space.
     ...(surface.kind === "cell"
       ? {
           workspaceId: lens.workspaceId,
           ...(lens.projectId ? { projectId: lens.projectId } : {}),
         }
+      : {}),
+    // Only a review surface carries the person's opt-in, and only when given.
+    ...(surface.kind === "cell-version" && lens.withMyData === true
+      ? { withMyData: true }
       : {}),
   });
 }
