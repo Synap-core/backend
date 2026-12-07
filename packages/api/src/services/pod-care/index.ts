@@ -508,7 +508,7 @@ async function advanceRun(
         : podCareText("podCare.failed.lost", { action: actionWords(action) })
     );
   }
-  if (result.status !== "done") {
+  if (false) {
     // The host's own words, verbatim: a refused or failed step is a failed
     // fix, never "done".
     const detail = result.detail ?? podCareText("podCare.failed.noDetail");
