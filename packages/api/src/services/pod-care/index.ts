@@ -498,7 +498,12 @@ async function advanceRun(
       host.pending?.id === run.requestId ||
       host.last.read === "unreadable" ||
       host.last.read === "not_ready";
-    if (waiting && !timedOut) return { ops: [], failure: null };
+    if (waiting && !timedOut) {
+      run.freed.push(null);
+      run.step += 1;
+      run.requestId = null;
+      return advanceRun(metric, c, host, deps, now);
+    }
     return fail(
       waiting
         ? podCareText("podCare.failed.timeout", {
