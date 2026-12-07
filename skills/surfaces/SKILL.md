@@ -312,6 +312,48 @@ SynapWidget.onInit(async (config, context) => {
 
 All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, properties, createdAt, … }`.
 
+#### Every read op
+
+<!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
+
+Frame contract 13. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+
+- `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
+- `entities.get`: `id`
+- `views.list`: `type`, `profileSlug`, `limit`, `offset`
+- `profiles.list`: `creatableOnly`
+- `lifecycle.board`: `profileSlug`, `trackId`, `windowDays`, `firstN`, `column`, `cursor`, `limit`, `workedBy`
+- `flow.of`: `profileSlug`, `profileSlugs`, `trackId`, `windowDays`, `firstN`, `properties`
+- `lifecycle.throughput`: `profileSlug`, `trackId`, `bucket`, `count`
+- `attention.needsYou`: `profileSlug`, `profileSlugs`, `trackId`, `limit`
+- `attention.count`: `profileSlug`, `trackId`
+- `sessions.list`: `profileSlug`, `entityId`, `status`, `kind`, `limit`
+- `lifecycle.home`: no params
+- `lifecycle.moving`: `limit`
+- `documents.get`: `documentId`, `format`
+- `lens.page`: `since`
+- `sessions.get`: `id`
+- `playbook.process`: `playbookId`, `playbookIds`
+- `playbook.scorecard`: `playbookId`
+- `project.pillars`: `id`
+- `views.get`: `id`
+- `views.execute`: `id`, `limit`, `offset`
+- `profiles.get`: `identifier`, `fill`
+- `propertyDefs.list`: `profileId`
+- `lifecycle.get`: `profileSlug`
+- `graph.of`: `id`, `direction`, `type`, `limit`, `offset`
+- `automations.list`: `status`, `limit`, `offset`
+- `automations.runs`: `automationId`, `limit`
+- `playbooks.list`: `status`, `limit`, `cursor`
+- `surfaces.of`: `kind`, `id`
+- `connections.list`: no params
+- `capabilities.list`: `limit`
+- `space.health`: no params
+
+<!-- generated:frame-read-ops:end -->
+
+The relations of a thing are a read too, never a copy baked into the page: `graph.of` answers an entity's relations (`id` required; `direction` `source`, `target` or `both`, the default; `type` one relation type; `limit` at most 100).
+
 #### Intent reads (a kind's pipeline, goal, needs-you, sessions)
 
 The same reads a kind's own page makes, so a frame can be that kind's dashboard. The host stamps the lens (the active space and project); a `workspaceId` / `projectId` you pass is ignored. `trackId` narrows to one goal.
