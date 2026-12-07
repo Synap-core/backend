@@ -925,6 +925,15 @@ export async function reconcileWorkspaceFromDefinition(
           )
         : null;
       const live = declaredDef ?? liveOverlay ?? liveBase;
+      // The kind's one lifecycle is declared on ANOTHER space's overlay: that
+      // space owns its options. This space reuses it as is and never merges
+      // its own template options in (two spaces would flip them on every sync).
+      if (
+        declaredDef &&
+        declaredDef.workspaceId &&
+        declaredDef.workspaceId !== workspaceId
+      )
+        continue;
       if (!live && (await linksGlobal(prop.slug))) {
         // The field already exists on this profile through the shared global
         // def. Never write the global; never add a same-slug twin beside it.

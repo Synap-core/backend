@@ -369,7 +369,13 @@ describe("reconcile declares the catalog lifecycle", () => {
         profileOf("content-os", "campaign"),
       ]);
       expect(again.properties.lifecycles?.refused).toEqual([]);
-      expect(await statusDefs()).toHaveLength(2);
+      // Nothing flipped, nothing rewritten: WS still holds the lifecycle and
+      // the other space's sync leaves its options alone (no churn).
+      expect(await statusDefs()).toEqual([
+        { workspace_id: WS, is_lifecycle: true },
+        { workspace_id: other, is_lifecycle: false },
+      ]);
+      expect(again.properties.enumsUpdated ?? []).toEqual([]);
     });
   });
 
