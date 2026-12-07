@@ -19,6 +19,20 @@
  * proposal) go through it. A failure here never turns a delivered run into an
  * error (a retry would make the media twice); it is REPORTED on the run
  * result (`heldMedia`), one item per media.
+ *
+ * BLOCKING, by design in this PR: the run's answer waits for the hold. It is
+ * bounded by the door's own per-item timeouts, items in sequence (at most the
+ * declaration's `maxItems`, default 8, ceiling 32): a buffered download has a
+ * 30 s budget (three attempts on a transient refusal, 1 s of backoff); a
+ * streamed video 30 s to its headers, 60 s idle, 30 min in all, per attempt.
+ * Moving a long video hold off the run is PR 3 (a job), not this seam.
+ *
+ * THE ACTOR is the identity the run executed as (`ctx.agentUserId`), never
+ * the run's `provenance`: an approved `capability.run` replays as the
+ * approving person with no agent, and `provenance` is "never read by any
+ * gate" (execute-capability.ts, `runResolvedSkillInner` ctx). The file
+ * create IS a gate: an agent actor there would re-gate (and, under a strict
+ * policy, re-propose) a write the person already approved.
  */
 import {
   readCapabilityMediaOut,
