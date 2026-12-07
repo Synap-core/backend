@@ -295,7 +295,7 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
   it("keeps the source's origin on the file, never its query", async () => {
     await store(ctx({ sourceUrl: IMAGE }));
     const props = h.creates[0]!.properties as Record<string, unknown>;
-    expect(props["source-url"]).toBe(
+    expect(props["sourceUrl"]).toBe(
       "https://v3.fal.media/files/zebra/out%20one.png"
     );
     expect(JSON.stringify(h.creates[0])).not.toContain("sig=abc");

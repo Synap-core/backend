@@ -327,7 +327,7 @@ describe("runInboundAttachmentIngest", () => {
   });
 
   // S4. Fails with the fix reverted (keepSourceUrl "origin"): a bot's file
-  // URL, token in its path, lands on the file as `source-url`.
+  // URL, token in its path, lands on the file as `sourceUrl`.
   it("an inbound file keeps no source URL (a bot token can live in the path)", async () => {
     const url = "https://api.telegram.org/file/bot123:SECRET/documents/a.pdf";
     h.responses.set(
@@ -337,8 +337,8 @@ describe("runInboundAttachmentIngest", () => {
     );
     await runInboundAttachmentIngest(job([url]) as never, deps([url]));
     expect(h.fileProps).toHaveLength(1);
-    expect(h.fileProps[0]).not.toHaveProperty("source-url");
-    expect(h.fileProps[0]).toMatchObject({ "source-provider": "telegram" });
+    expect(h.fileProps[0]).not.toHaveProperty("sourceUrl");
+    expect(h.fileProps[0]).toMatchObject({ sourceProvider: "telegram" });
   });
 
   // S-A. Fails with the fix reverted (no any-inert fallback from the stream):

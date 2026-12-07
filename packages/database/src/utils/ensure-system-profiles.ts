@@ -424,11 +424,12 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
       { slug: "fileSize", required: false, displayOrder: 2 },
       { slug: "tags", required: false, displayOrder: 3 },
       // Outside media held by the pod (hold-external-media.ts): optional,
-      // written only on files that came from a URL.
-      { slug: "source-url", required: false, displayOrder: 4 },
-      { slug: "source-verb", required: false, displayOrder: 5 },
-      { slug: "source-provider", required: false, displayOrder: 6 },
-      { slug: "media-role", required: false, displayOrder: 7 },
+      // written only on files that came from a URL. camelCase, like the
+      // kind's own properties above.
+      { slug: "sourceUrl", required: false, displayOrder: 4 },
+      { slug: "sourceVerb", required: false, displayOrder: 5 },
+      { slug: "sourceProvider", required: false, displayOrder: 6 },
+      { slug: "mediaRole", required: false, displayOrder: 7 },
     ],
   },
   // 'capture' property assignment removed — the profile itself is gone.
@@ -1091,25 +1092,25 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       // and the role the capability declared. Written by the pod, read by
       // people: read-only.
       {
-        slug: "source-url",
+        slug: "sourceUrl",
         valueType: PropertyValueType.STRING,
         constraints: {},
         uiHints: { label: "Source URL", inputType: "url", readOnly: true },
       },
       {
-        slug: "source-verb",
+        slug: "sourceVerb",
         valueType: PropertyValueType.STRING,
         constraints: {},
         uiHints: { label: "Made by", inputType: "text", readOnly: true },
       },
       {
-        slug: "source-provider",
+        slug: "sourceProvider",
         valueType: PropertyValueType.STRING,
         constraints: {},
         uiHints: { label: "Received from", inputType: "text", readOnly: true },
       },
       {
-        slug: "media-role",
+        slug: "mediaRole",
         valueType: PropertyValueType.STRING,
         constraints: {},
         uiHints: { label: "Media role", inputType: "text", readOnly: true },

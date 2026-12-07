@@ -83,13 +83,12 @@ export type { MediaSource } from "./acquire-media-bytes.js";
 const logger = createLogger({ module: "media-intake" });
 
 /**
- * Scopes handed to the governed file door's caller context when the caller
- * has no key of its own (a capability run, a connector): `entities.create`
- * reads none of them (governance keys on the acting agent and the key grant
- * in the request's ambient context); the value mirrors the door's other
- * non-HTTP callers.
+ * THE scopes handed to the governed file door's caller context by a non-HTTP
+ * caller with no key of its own (a capability run, a connector, the PDF
+ * verbs): `entities.create` reads none of them (governance keys on the
+ * acting agent and the key grant in the request's ambient context).
  */
-const DOOR_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
+export const DOOR_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
 
 /** Who asks. A person owns the file; an agent is only the actor. */
 export interface MediaActor {
@@ -130,7 +129,7 @@ export interface MediaPolicy {
   httpsOnly?: boolean;
   /** Default "origin": scheme + host + path, never the query. */
   keepSourceUrl?: KeepSourceUrl;
-  /** `media-role` on each file, unless the item names its own. */
+  /** `mediaRole` on each file, unless the item names its own. */
   role?: string;
 }
 
@@ -389,7 +388,10 @@ function report(items: HeldMediaItem[]): HeldMediaReport {
   };
 }
 
-/** The properties the door writes on a file it holds (all optional, read-only). */
+/**
+ * The properties the door writes on a file it holds (all optional,
+ * read-only), camelCase like the `file` kind's own (`mimeType`, `fileSize`).
+ */
 function fileProperties(
   source: MediaSource,
   input: HoldExternalMediaInput
@@ -400,17 +402,17 @@ function fileProperties(
     (input.policy?.keepSourceUrl ?? "origin") === "origin"
   ) {
     const origin = mediaSourceOrigin(source.url);
-    if (origin) props["source-url"] = origin;
+    if (origin) props.sourceUrl = origin;
   }
   if (input.origin.kind === "capability") {
-    props["source-verb"] = input.origin.verb;
-    if (input.origin.provider) props["source-provider"] = input.origin.provider;
+    props.sourceVerb = input.origin.verb;
+    if (input.origin.provider) props.sourceProvider = input.origin.provider;
   }
   if (input.origin.kind === "connector") {
-    props["source-provider"] = input.origin.provider;
+    props.sourceProvider = input.origin.provider;
   }
   const role = source.role ?? input.policy?.role;
-  if (role) props["media-role"] = role;
+  if (role) props.mediaRole = role;
   return props;
 }
 

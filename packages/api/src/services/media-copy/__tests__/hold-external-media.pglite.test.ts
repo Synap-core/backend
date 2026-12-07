@@ -494,11 +494,11 @@ describe("holdExternalMedia on PGlite", () => {
       `select properties from entities where id = $1`,
       [item.fileEntityId]
     );
-    expect(row!.properties["source-url"]).toBe(
+    expect(row!.properties["sourceUrl"]).toBe(
       "https://v3.fal.media/files/signed/pic.png"
     );
-    expect(row!.properties["source-verb"]).toBe("fal_generate_image");
-    expect(row!.properties["media-role"]).toBe("generated");
+    expect(row!.properties["sourceVerb"]).toBe("fal_generate_image");
+    expect(row!.properties["mediaRole"]).toBe("generated");
     expect(h.logs.length).toBeGreaterThan(0);
     expect(JSON.stringify(h.logs)).not.toContain("TOPSECRET");
     expect(JSON.stringify(row)).not.toContain("TOPSECRET");

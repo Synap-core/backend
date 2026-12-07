@@ -14,7 +14,7 @@
  *     mimes: ["image/png"],          // optional: narrows, never widens
  *     maxItems: 4,                   // default 8
  *     hosts: ["*.fal.media"],        // optional: checked before any fetch
- *     role: "generated",             // optional: `media-role` on each file
+ *     role: "generated",             // optional: `mediaRole` on each file
  *     linkTo: { entityParam: "postId", relation: "media_for" },
  *     keepSourceUrl: "origin",       // "origin" (scheme+host+path) | "none"
  *   }
