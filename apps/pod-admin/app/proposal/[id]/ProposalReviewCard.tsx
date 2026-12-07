@@ -176,6 +176,7 @@ import {
   undoMark,
   type ProposalChangeInput,
   aboutObject,
+  isGraphPayload,
 } from "./proposal-review-model";
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
@@ -653,15 +654,6 @@ const ACTING_SOURCES: ReadonlySet<GraphItemKey> = new Set<GraphItemKey>([
   "rules",
   "updates",
 ]);
-
-/** The stored payload's capture-graph operations, when it is a graph. */
-function isGraphPayload(payload: unknown): boolean {
-  return (
-    !!payload &&
-    typeof payload === "object" &&
-    Array.isArray((payload as { operations?: unknown }).operations)
-  );
-}
 
 function graphKindsOf(payload: unknown): string[] {
   if (!isGraphPayload(payload)) return [];
@@ -1151,7 +1143,9 @@ export function ProposalReviewBody({
      draws it, its change folded under it. Pending, rejected or set aside,
      the request stays as it was asked. */
   const live: LiveObjectRef | null =
-    decided?.mark !== "approved"
+    // On the object's own page the reader is already on it (`place="object"`):
+    // the decided line and the folded change, never the object inside itself.
+    place === "object" || decided?.mark !== "approved"
       ? null
       : landedDocument
         ? { kind: "document", id: landedDocument }
@@ -1462,13 +1456,15 @@ export function ProposalReviewBody({
             proposalId={p.id}
             decidedAt={decidedAt}
             open={
-              live
-                ? { kind: live.kind, id: live.id }
-                : landedDocument
-                  ? { kind: "document", id: landedDocument }
-                  : madeSubject
-                    ? { kind: madeSubject.openKind, id: madeSubject.id }
-                    : null
+              place === "object"
+                ? null
+                : live
+                  ? { kind: live.kind, id: live.id }
+                  : landedDocument
+                    ? { kind: "document", id: landedDocument }
+                    : madeSubject
+                      ? { kind: madeSubject.openKind, id: madeSubject.id }
+                      : null
             }
             // An undone decision is a new state: read the request again, the
             // same way a decision does.
@@ -1481,6 +1477,7 @@ export function ProposalReviewBody({
             with the change folded under it. */}
         <LiveOrChange
           live={live}
+          fold={place === "object" && !!decided}
           hasChange={
             !!sessionUpdate ||
             !!stagesAfter ||
@@ -1537,6 +1534,9 @@ export function ProposalReviewBody({
                 actionable={actionable}
                 regions={docChanges}
                 fallback={<DocumentChanges changes={docChanges} />}
+                // On the page's own page, while it waits: an HTML page is
+                // drawn in its full-size frame there (decided, it folds).
+                fill={place === "object" && !decided}
               />
             )
           ) : move && entityFramed ? (

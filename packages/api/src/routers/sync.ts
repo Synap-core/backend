@@ -1230,6 +1230,12 @@ const SUPPLEMENTARY_TABLES: Record<
           // value is not one this pod computed. Cleared on update too, so a
           // synced change of content never keeps the stamp of the old one.
           contentSha256: null,
+          // NULL unconditionally, for the same reason: a kept version of this
+          // pod describes content written HERE (`widget_definition_versions`,
+          // 0480; versions are not replicated). A synced change of content
+          // must not keep pointing at the version it replaced; the next local
+          // write records the next version.
+          liveVersion: null,
           role:
             (row.role as typeof widgetDefinitions.$inferInsert.role) ??
             "widget",
@@ -1266,6 +1272,7 @@ const SUPPLEMENTARY_TABLES: Record<
           version: values.version,
           trustLevel: values.trustLevel,
           contentSha256: values.contentSha256,
+          liveVersion: null,
           role: values.role,
           contentKind: values.contentKind,
           viewRendererViewTypes: values.viewRendererViewTypes,

@@ -462,11 +462,13 @@ export const detachPackageInputSchema = z.object({
 // ─── Renderer bundle updates ────────────────────────────────────────────────
 
 /**
- * How long a new renderer bundle version waits, from its publish, before it
- * applies on its own, by the pod's update channel
- * (`pod_settings.settings.updates.channel`): a bad version Synap retires
- * within that time never reaches the pod. A version Synap retired on the pod
- * skips the wait.
+ * How long a renderer bundle update waits before it applies on its own, by
+ * the pod's update channel (`pod_settings.settings.updates.channel`): a bad
+ * version Synap retires within that time never reaches the pod. It counts
+ * from the publish of the OLDEST version newer than the installed one that
+ * the pod has waited on, then the newest version applies, so frequent
+ * publishes never restart it. A version Synap retired on the pod skips the
+ * wait.
  */
 export const RENDERER_BUNDLE_SOAK_MS = {
   fast: 60 * 60 * 1000,

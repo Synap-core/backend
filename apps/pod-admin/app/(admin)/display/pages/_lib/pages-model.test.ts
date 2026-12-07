@@ -3,6 +3,7 @@ import { catalogProblems } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
 import {
   pageSecondary,
+  pageSpaceWord,
   pageTitle,
   pagesFilterInput,
   type AdminPageRow,
@@ -68,5 +69,63 @@ describe("pagesFilterInput", () => {
 describe("catalogs", () => {
   it("French has every English key, with the same placeholders", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
+  });
+});
+
+describe("a page's space, in words (code review U5)", () => {
+  const W = { podWide: "Pod-wide", failed: "Failed", unknown: "Unknown" };
+  const spaces = (
+    over: Partial<{
+      data: { id: string; name: string }[];
+      isLoading: boolean;
+      isError: boolean;
+    }> = {}
+  ) => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    ...over,
+  });
+
+  it("says pod-wide only for a page that lives in no space", () => {
+    expect(pageSpaceWord(null, { row: null, spaces: spaces() }, W)).toBe(
+      "Pod-wide"
+    );
+  });
+
+  it("never says pod-wide for a page in a space whose name is not read", () => {
+    expect(
+      pageSpaceWord(
+        "ws-1",
+        { row: null, spaces: spaces({ isLoading: true }) },
+        W
+      )
+    ).toBe("…");
+    expect(
+      pageSpaceWord("ws-1", { row: null, spaces: spaces({ isError: true }) }, W)
+    ).toBe("Failed");
+    expect(
+      pageSpaceWord("ws-1", { row: null, spaces: spaces({ data: [] }) }, W)
+    ).toBe("Unknown");
+  });
+
+  it("names the space from the list row, else from the spaces list", () => {
+    expect(
+      pageSpaceWord(
+        "ws-1",
+        {
+          row: { workspaceId: "ws-1", workspaceName: "Sales" },
+          spaces: spaces({ isError: true }),
+        },
+        W
+      )
+    ).toBe("Sales");
+    expect(
+      pageSpaceWord(
+        "ws-1",
+        { row: null, spaces: spaces({ data: [{ id: "ws-1", name: "Ops" }] }) },
+        W
+      )
+    ).toBe("Ops");
   });
 });

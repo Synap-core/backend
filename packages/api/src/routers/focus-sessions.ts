@@ -765,8 +765,9 @@ export const focusSessionsRouter = router({
    * says which), `subjectEntityId` to the sessions on one thing. Both are
    * clauses of the list's WHERE; goal-filed and worker sessions are often
    * `run`-kind, so pair them with `kind: "all"`. `query` narrows it to the
-   * sessions found by words (topics split on commas), settled work of any age
-   * included.
+   * sessions found by words (topics split on commas) or by meaning
+   * (`session-meaning.ts`), settled work of any age included; `topics` says
+   * what each topic found.
    */
   graph: protectedProcedure
     .input(

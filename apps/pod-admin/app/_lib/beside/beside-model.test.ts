@@ -3,6 +3,8 @@ import {
   BESIDE_KINDS,
   besideKey,
   besideMenu,
+  besideObject,
+  besideParamValue,
   besideTarget,
   opensBeside,
   parseBesideParam,
@@ -16,17 +18,37 @@ const ID = "44444444-4444-4444-8444-444444444444";
 const ID2 = "55555555-5555-4555-8555-555555555555";
 
 describe("which objects open beside", () => {
-  it("an entity, a session, a goal, a process and a room open beside", () => {
+  it("an entity, a session, a goal, a process, a room and a document's time open beside", () => {
     expect([...BESIDE_KINDS]).toEqual([
       "entity",
       "session",
       "track",
       "playbook",
       "channel",
+      "time",
     ]);
     for (const kind of BESIDE_KINDS) {
       expect(besideTarget(kind, ID), kind).toEqual({ kind, id: ID });
     }
+  });
+
+  it("a document's time is about that document, and only a uuid names it", () => {
+    expect(besideTarget("time", ID)).toEqual({ kind: "time", id: ID });
+    expect(besideTarget("TIME", ID)).toEqual({ kind: "time", id: ID });
+    expect(besideTarget("time", "not-a-uuid")).toBeNull();
+    expect(besideTarget("time", "../x")).toBeNull();
+    expect(besideObject({ kind: "time", id: ID })).toEqual({
+      kind: "document",
+      id: ID,
+    });
+    expect(besideObject({ kind: "session", id: ID })).toEqual({
+      kind: "session",
+      id: ID,
+    });
+    // The Time door is the only way in: a document itself still opens as a page.
+    expect(besideTarget("document", ID)).toBeNull();
+    const value = besideParamValue({ kind: "time", id: ID });
+    expect(parseBesideParam(value)).toEqual({ kind: "time", id: ID });
   });
 
   it("a document, a view, a proposal and a space open as a page", () => {

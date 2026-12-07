@@ -10,6 +10,7 @@ import {
   CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
   CELL_FRAME_REVIEW_SANDBOX,
+  CELL_FRAME_SANDBOX,
   CELL_FRAME_CHANNEL_SCRIPT,
   FRAME_BLOB_URLS_SCRIPT,
   FRAME_IMPORT_MAP_SCRIPT,
@@ -18,6 +19,7 @@ import {
   SYNAP_WIDGET_SDK,
   buildCellModuleFrameCsp,
   buildCellModuleFrameSrcdoc,
+  cellFrameSandbox,
   cellModuleHostModulesRefusal,
   cellModuleKitLayers,
   cellModuleNeedsJsxDev,
@@ -71,6 +73,37 @@ describe("the module frame", () => {
     expect(CELL_FRAME_REVIEW_SANDBOX).not.toMatch(
       /modals|same-origin|popups|top/
     );
+  });
+
+  // What a host gets when it asks THE sandbox door (`cellFrameSandbox`) for
+  // a frame, read as the browser reads the attribute: a set of grants. Not
+  // covered: whether a host sets the attribute it got (no host runs review
+  // mode yet; that test comes with the first one).
+  it("the sandbox a host is handed: dialogs for an approved module cell, never for a frame in review", () => {
+    const grants = (sandbox: string) => new Set(sandbox.split(/\s+/));
+    const sample = async () => ({});
+    for (const review of [
+      { source: "pod", sample } as const,
+      { source: "pod", sample, withMyData: true } as const,
+      { source: "outside", sample } as const,
+    ]) {
+      for (const frame of ["module", "page"] as const) {
+        const given = grants(cellFrameSandbox(frame, review));
+        expect(given.has("allow-scripts"), `${frame} ${review.source}`).toBe(
+          true
+        );
+        expect(given.has("allow-modals"), `${frame} ${review.source}`).toBe(
+          false
+        );
+        expect([...given].every((g) => g === "allow-scripts")).toBe(true);
+      }
+    }
+    const approved = grants(cellFrameSandbox("module", undefined));
+    expect(approved.has("allow-modals")).toBe(true);
+    expect(cellFrameSandbox("module", undefined)).toBe(
+      CELL_MODULE_FRAME_SANDBOX
+    );
+    expect(cellFrameSandbox("page", undefined)).toBe(CELL_FRAME_SANDBOX);
   });
 
   it("writes the policy as the FIRST element of the head", () => {

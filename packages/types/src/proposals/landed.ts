@@ -250,7 +250,7 @@ export interface ProposalLandedRow {
 }
 
 /** A capture or import graph: its `targetId` is a correlation id, no object. */
-function isGraph(row: ProposalLandedRow): boolean {
+export function isProposalGraph(row: ProposalLandedRow): boolean {
   return (
     row.targetType === "composite" ||
     (row.proposalType ?? "").endsWith(".graph") ||
@@ -267,7 +267,7 @@ function isGraph(row: ProposalLandedRow): boolean {
 function intentObject(
   row: ProposalLandedRow
 ): { kind: ProposalLandedKind; id: string } | null {
-  if (isPlaybookSessionStartProposal(row) || isGraph(row)) return null;
+  if (isPlaybookSessionStartProposal(row) || isProposalGraph(row)) return null;
   const data = record(row.data);
   const verb = resolveProposalAction(row);
   const applied = isProposalApplied(row);

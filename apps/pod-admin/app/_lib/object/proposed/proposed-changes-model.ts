@@ -150,3 +150,26 @@ export function shownChange(
 ): PendingChange | null {
   return items.find((c) => c.id === picked) ?? items[0] ?? null;
 }
+
+/**
+ * What `?change=<id>` opens on an object's page (`/proposal/<id>` sends a
+ * request about one object there). Still waiting: the change drawn in place
+ * (the picker's own panel). Anything else (decided, withdrawn, a request the
+ * list did not return): the request itself above the object, which draws its
+ * decided line with the change folded. Nothing while the waiting list is
+ * still being read, or when the address names no change.
+ */
+export type OpenedChange =
+  | { kind: "none" }
+  | { kind: "waiting"; id: string }
+  | { kind: "decided"; id: string };
+
+export function openedChange(
+  changeId: string | null,
+  read: { status: "loading" | "failed" | "ok"; ids: readonly string[] }
+): OpenedChange {
+  if (!changeId || read.status === "loading") return { kind: "none" };
+  return read.ids.includes(changeId)
+    ? { kind: "waiting", id: changeId }
+    : { kind: "decided", id: changeId };
+}

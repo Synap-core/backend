@@ -61,12 +61,12 @@ export interface DisplayPlace {
 /** Every place, in order; the places of one tab are its parts, in order. */
 export const DISPLAY_PLACES = [
   { key: "views", tab: "views", layout: true, search: "search.views" },
-  { key: "pages", tab: "pages", layout: true, search: "search.pages" },
+  { key: "pages", tab: "pages", layout: false, search: "search.pages" },
   {
     key: "kinds",
     tab: "looks",
     label: "part.kinds",
-    layout: true,
+    layout: false,
     search: "search.kinds",
   },
   { key: "surfaces", tab: "looks", label: "part.surfaces", layout: true },
@@ -74,13 +74,110 @@ export const DISPLAY_PLACES = [
     key: "cells",
     tab: "blocks",
     label: "part.cells",
-    layout: true,
+    layout: false,
     search: "search.cells",
   },
   { key: "renderers", tab: "blocks", label: "part.renderers", layout: false },
 ] as const satisfies readonly DisplayPlace[];
 
 export type DisplayPlaceKey = (typeof DISPLAY_PLACES)[number]["key"];
+
+/**
+ * The console (founder-validated design, 6 Dec 2026, proposal e02f38db): the
+ * sidebar's three sections, each one place whose list is a gallery of
+ * previews. An item (a look, a cell, a page) opens as its OWN full page
+ * (founder, 7 Dec 2026): `/display/looks/kinds/<slug>`,
+ * `/display/blocks/cells/<key>`, `/display/pages/<id>`, its canvas and
+ * inspector at full width, a trail back to its section. The other places
+ * (Views and boards, Single objects, Renderers) keep their own pages and are
+ * listed under the sections, as plain doors.
+ */
+export const CONSOLE_SECTIONS = [
+  { key: "looks", place: "kinds", label: "section.looks" },
+  { key: "cells", place: "cells", label: "section.cells" },
+  { key: "pages", place: "pages", label: "section.pages" },
+] as const satisfies readonly {
+  key: string;
+  place: DisplayPlaceKey;
+  label: DisplayCopyKey;
+}[];
+
+export type ConsoleSectionKey = (typeof CONSOLE_SECTIONS)[number]["key"];
+
+/** The places that keep their own page, listed under the sections. */
+export const OTHER_PLACES = [
+  { place: "views", label: "tab.views" },
+  { place: "surfaces", label: "part.surfaces" },
+  { place: "renderers", label: "part.renderers" },
+] as const satisfies readonly {
+  place: DisplayPlaceKey;
+  label: DisplayCopyKey;
+}[];
+
+/**
+ * The query that opened an item inside its section's list before item pages
+ * (`?open=<key>`): an old address, redirected to the item's page
+ * (`useOpenRedirect`), never written any more.
+ */
+export const OPEN_PARAM = "open";
+
+/** The query that filters a section by where its items live (shared). */
+export const SPACE_PARAM = "space";
+
+/** The console section a place is, or null (a place with its own page). */
+export function consoleSectionOf(
+  place: DisplayPlaceKey | null
+): ConsoleSectionKey | null {
+  return CONSOLE_SECTIONS.find((s) => s.place === place)?.key ?? null;
+}
+
+/**
+ * The ONE spelling of a link to an item of a section: its own page under its
+ * place (`/display/blocks/cells/<key>`, the key encoded: a cell key holds
+ * colons), with the place's current filters (`query`) so its trail returns
+ * to the filtered list. `key` null = the section's list.
+ */
+export function consoleItemHref(
+  place: DisplayPlaceKey,
+  key: string | null,
+  query?: Record<string, string>
+): string {
+  const next: Record<string, string> = { ...(query ?? {}) };
+  delete next[OPEN_PARAM];
+  if (!key) return displayTabHref(place, next);
+  const href = `${displayTabHref(place)}/${encodeURIComponent(key)}`;
+  const qs = new URLSearchParams(next).toString();
+  return qs ? `${href}?${qs}` : href;
+}
+
+/**
+ * The item a pathname is the page of (`/display/pages/<id>`), or null: a
+ * list, another place, an old address. Only the console's sections have
+ * item pages; the key comes back decoded (`displayItemKey`).
+ */
+export function displayItemOf(
+  pathname: string
+): { place: DisplayPlaceKey; section: ConsoleSectionKey; key: string } | null {
+  const place = activeDisplayPlace(pathname);
+  const section = consoleSectionOf(place);
+  if (!place || !section) return null;
+  const depth = displayPlacePath(place).split("/").length;
+  const rest = segments(pathname).slice(depth);
+  if (rest.length !== 1 || !rest[0]) return null;
+  return { place, section, key: displayItemKey(rest[0]) };
+}
+
+/**
+ * An item's key as its route segment gives it, decoded once (a segment
+ * that is not valid encoding is kept as it came).
+ */
+export function displayItemKey(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
 
 /** The places of a tab, in order (one for a tab with no parts). */
 export function displayParts(tab: DisplayTabKey): readonly DisplayPlace[] {
@@ -132,9 +229,12 @@ export function displayTabLanding(tab: DisplayTabKey): string {
   return displayTabHref(displayParts(tab)[0].key as DisplayPlaceKey);
 }
 
-/** Where `/display` lands: the first tab of the list. */
+/**
+ * Where `/display` lands: the console's first section (Looks), the page's
+ * subject since the console (Views and boards keep their own page).
+ */
 export function defaultDisplayTabHref(): string {
-  return displayTabLanding(DISPLAY_TABS[0].key);
+  return displayTabHref(CONSOLE_SECTIONS[0].place);
 }
 
 function segments(pathname: string): string[] {

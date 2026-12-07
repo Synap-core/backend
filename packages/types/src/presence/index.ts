@@ -592,6 +592,12 @@ export const SENSITIVE_ACTIONS = {
   "machines.setHostsServices": "setup",
   "machines.setWakesAgents": "setup",
   "machines.setBelongsTo": "setup",
+  // A tool put on, or changed on, one of the person's computers from pod admin
+  // (`installations.request`: install or update with its settings, folders it
+  // writes and a program it starts at sign-in). Founder, 6 Dec 2026: it takes
+  // a proof of presence; checking or removing one (`installations.maintain`)
+  // does not.
+  "installations.request": "setup",
   // A secret's value, shown to the session.
   "secretsVault.reveal": "setup",
   // An agent's role, capabilities and whether its writes need a proposal.
@@ -673,6 +679,7 @@ export const SENSITIVE_ACTION_TOKENS = {
   "machines.setHostsServices": { action: "update", objectKind: "machine" },
   "machines.setWakesAgents": { action: "update", objectKind: "machine" },
   "machines.setBelongsTo": { action: "update", objectKind: "machine" },
+  "installations.request": { action: "install", objectKind: "installation" },
   "secretsVault.reveal": { action: "see", objectKind: "secret" },
   "agentUsers.create": { action: "create", objectKind: "agent" },
   "agentUsers.update": { action: "update", objectKind: "agent" },

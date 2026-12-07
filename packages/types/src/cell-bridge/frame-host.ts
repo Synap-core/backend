@@ -43,9 +43,9 @@
  *     or an error when the host gives none;
  *   - REVIEW MODE (`review`, `review-mode.ts`): a cell not approved yet.
  *     Every write is denied first (`CELL_FRAME_REVIEW_WRITE_REFUSED`);
- *     navigate, open-panel and surface:open reach no `on.*` (links off); a
- *     candidate from outside the pod reads only `review.sample`, never
- *     `read`;
+ *     navigate, open-panel and surface:open reach no `on.*` (links off); it
+ *     reads only `review.sample`, never `read`, unless it is this pod's and
+ *     the person chose "Run with my data" (`cellFrameReviewRead`);
  *   - navigate, toast, open-panel, surface:open, context-update → `on.*`; a
  *     web address is never handed to `on.navigate`: it goes to
  *     `on.openExternal` without its query and fragment, for the host to ask
@@ -151,8 +151,8 @@ export interface CellFrameHostOptions {
   write?: (request: CellFrameWriteRequest) => Promise<CellBridgeMutateResult>;
   /**
    * The frame runs a cell that is not approved yet (`review-mode.ts`): no
-   * write, no link, and for a candidate from outside the pod, sample reads
-   * only. Absent: the frame is not in review.
+   * write, no link, and sample reads unless the person opted in to their own
+   * data. Absent: the frame is not in review.
    */
   review?: CellFrameReview;
   on?: {
@@ -223,7 +223,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
   let mounted = false;
   const mechanism = options.mechanism ?? "module";
   const review = options.review;
-  // In review, a candidate from outside the pod reads sample data only.
+  // In review, sample data unless the person chose "Run with my data".
   const read = cellFrameReviewRead(review, options.read);
   // In review, nothing the frame asks leaves it: links reach no host door.
   const on: NonNullable<CellFrameHostOptions["on"]> = review

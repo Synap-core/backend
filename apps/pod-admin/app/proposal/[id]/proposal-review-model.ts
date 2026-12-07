@@ -279,3 +279,12 @@ export function landedEntityOf(
     name: only.name?.trim() || null,
   };
 }
+
+/** The stored payload's capture-graph operations, when it is a graph. */
+export function isGraphPayload(payload: unknown): boolean {
+  return (
+    !!payload &&
+    typeof payload === "object" &&
+    Array.isArray((payload as { operations?: unknown }).operations)
+  );
+}
