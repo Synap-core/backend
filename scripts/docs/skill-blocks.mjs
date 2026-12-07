@@ -14,8 +14,8 @@
  * scripts/docs/gen-reference.ts writes every block (`pnpm docs:reference`) and
  * its `--check` fails when a committed block differs (the CI check
  * "Reference docs are current"). The tripwire
- * packages/api/src/__tripwires__/skill-frame-read-ops-generated.test.ts checks
- * the same blocks without building the API.
+ * packages/api/src/__tripwires__/skill-tool-tokens-resolve.test.ts (its frame
+ * read ops part) checks the same blocks without building the API.
  *
  * Pure: no imports. The caller passes the table it read from the source, so
  * this file never holds a copy of it.
