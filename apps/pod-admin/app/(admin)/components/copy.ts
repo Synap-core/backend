@@ -1,16 +1,13 @@
 /**
  * The console shell's words (side nav, phone drawer, top bar, shared row
  * states), as catalogs (`@synap-core/types/i18n`): English is the source and
- * the type. The client scope's places speak the client's words (decision
- * G1): Requests ("Demandes"), History ("Historique"), and in French the
- * team ("Équipe"); the operator's groups behind "All tools" stay English
- * (rule i18n §7: a tool stays English until it goes to clients). DRAFT French ("vous"), awaiting
- * the founder's review.
+ * the type. DRAFT French ("vous"), awaiting the founder's review.
  *
- * `nav.<id>` holds the label of each client place that is not a kind's
- * noun; Agents is the vocabulary's plural (`resolveObjectNounPlural`). The
- * English words equal `lib/console-nav.ts`'s labels, pinned by
- * `shell-copy.test.ts`.
+ * The sidebar's words (decision 8ec6b558): `nav.group.<id>` names a group,
+ * `nav.section.<id>` a section, `nav.page.<id>` a page of a section's list
+ * that is not a kind's noun (a kind-backed page says the vocabulary's
+ * plural, `resolveObjectNounPlural`). Every English word equals
+ * `lib/console-nav.ts`'s, pinned by `shell-copy.test.ts`.
  */
 import {
   ambientCatalogLocale,
@@ -19,15 +16,38 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
-  "nav.home": "Home",
-  "nav.review": "Requests",
-  "nav.history": "History",
-  "nav.members": "Members",
-  "nav.display": "Display",
-  "nav.settings": "Settings",
+  "nav.group.work": "Your work",
+  "nav.group.pod": "Your pod",
+  "nav.group.network": "Your network",
+  "nav.group.running": "Running the pod",
+  "nav.section.home": "Home",
+  "nav.section.display": "Display",
+  "nav.section.data": "Data",
+  "nav.section.engine": "Engine",
+  "nav.section.apps": "Apps",
+  "nav.section.devices": "Devices",
+  "nav.section.people": "People and agents",
+  "nav.section.governance": "Rules and access",
+  "nav.section.marketplace": "Marketplace",
+  "nav.section.pod": "Pod",
+  "nav.section.show": "Show the pages in {section}",
+  "nav.section.hide": "Hide the pages in {section}",
+  "nav.page.displayViews": "Views and boards",
+  "nav.page.displayPages": "Pages",
+  "nav.page.displayLooks": "Looks",
+  "nav.page.displayBlocks": "Building blocks",
+  "nav.page.kinds": "Kinds",
+  "nav.page.members": "Members",
+  "nav.page.whoCan": "Who can do what",
+  "nav.page.health": "Pod health",
+  "nav.page.security": "Pod security",
+  "nav.page.keys": "Keys",
+  "nav.page.backups": "Backups",
+  "nav.page.updates": "Pod updates",
+  "nav.page.intelligence": "Intelligence",
+  "nav.page.errors": "Server errors",
+  "nav.page.audit": "Audit log",
   "nav.label": "Console",
-  "nav.allTools": "All tools",
-  "nav.allTools.hint": "Every operator page: jobs, data, keys, server",
   "nav.memberPreview": "Preview member menu",
   "nav.memberPreview.hint":
     "See the menu and Home a member sees. Your access does not change.",
@@ -61,6 +81,7 @@ export const en = {
   "user.devices": "My devices",
   "user.notifications": "My notifications",
   "user.vault": "My vault",
+  "user.review": "How I review",
   "user.plan": "Plan",
   "user.billing": "Billing",
   "user.support": "Support",
@@ -88,16 +109,38 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "nav.home": "Accueil",
-  "nav.review": "Demandes",
-  "nav.history": "Historique",
-  "nav.members": "Équipe",
-  "nav.display": "Apparence",
-  "nav.settings": "Réglages",
+  "nav.group.work": "Votre travail",
+  "nav.group.pod": "Votre pod",
+  "nav.group.network": "Votre réseau",
+  "nav.group.running": "Faire tourner le pod",
+  "nav.section.home": "Accueil",
+  "nav.section.display": "Apparence",
+  "nav.section.data": "Données",
+  "nav.section.engine": "Moteur",
+  "nav.section.apps": "Applications",
+  "nav.section.devices": "Appareils",
+  "nav.section.people": "Personnes et agents",
+  "nav.section.governance": "Règles et accès",
+  "nav.section.marketplace": "Catalogue",
+  "nav.section.pod": "Pod",
+  "nav.section.show": "Afficher les pages de {section}",
+  "nav.section.hide": "Masquer les pages de {section}",
+  "nav.page.displayViews": "Vues et tableaux",
+  "nav.page.displayPages": "Pages",
+  "nav.page.displayLooks": "Apparences",
+  "nav.page.displayBlocks": "Briques",
+  "nav.page.kinds": "Types",
+  "nav.page.members": "Équipe",
+  "nav.page.whoCan": "Qui peut faire quoi",
+  "nav.page.health": "Santé du pod",
+  "nav.page.security": "Sécurité du pod",
+  "nav.page.keys": "Clés",
+  "nav.page.backups": "Sauvegardes",
+  "nav.page.updates": "Mises à jour du pod",
+  "nav.page.intelligence": "Intelligence",
+  "nav.page.errors": "Erreurs du serveur",
+  "nav.page.audit": "Journal d’audit",
   "nav.label": "Console",
-  "nav.allTools": "Outils avancés",
-  "nav.allTools.hint":
-    "Toutes les pages de l’opérateur : travaux, données, clés, serveur",
   "nav.memberPreview": "Aperçu du menu membre",
   "nav.memberPreview.hint":
     "Voyez le menu et l’accueil d’un membre. Vos accès ne changent pas.",
@@ -133,6 +176,7 @@ export const fr: Catalog<typeof en> = {
   "user.devices": "Mes appareils",
   "user.notifications": "Mes notifications",
   "user.vault": "Mon coffre",
+  "user.review": "Ma façon de valider",
   "user.plan": "Abonnement",
   "user.billing": "Facturation",
   "user.support": "Assistance",

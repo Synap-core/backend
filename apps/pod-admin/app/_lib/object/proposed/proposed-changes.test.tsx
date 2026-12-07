@@ -292,6 +292,65 @@ function documentEdit(id: string) {
   };
 }
 
+/** An HTML page (an agent's report) and its whole-page replacement. */
+const PAGE_HEAD =
+  "<!doctype html><html><head><style>:root{--a:1}</style></head>";
+const PAGE_BEFORE = `${PAGE_HEAD}<body><h1>OLD-HEADLINE</h1></body></html>`;
+const PAGE_AFTER = `${PAGE_HEAD}<body><h1>NEW-HEADLINE</h1></body></html>`;
+
+function pageReplace(id: string, status = "pending") {
+  const payload = {
+    id: ids.DOC,
+    title: "Weekly report",
+    documentId: ids.DOC,
+    ops: [{ op: "replace_all", content: PAGE_AFTER }],
+    preview: [{ sectionId: null, title: null, before: "old", after: "new" }],
+    baseVersion: 1,
+  };
+  return {
+    ...base,
+    id,
+    status,
+    targetType: "document",
+    targetId: ids.DOC,
+    targetName: "Weekly report",
+    proposalType: "update",
+    createdAt: new Date(Date.now() - 3_600_000),
+    data: {
+      data: payload,
+      changeType: "update",
+      targetType: "document",
+      ...(status === "approved"
+        ? {
+            materialized: {
+              documentEdit: {
+                documentId: ids.DOC,
+                granularity: "body",
+                changes: [
+                  {
+                    before: PAGE_BEFORE,
+                    after: PAGE_AFTER,
+                    title: null,
+                    sectionId: null,
+                  },
+                ],
+              },
+            },
+          }
+        : {}),
+    },
+    request: {
+      targetType: "document",
+      targetId: ids.DOC,
+      changeType: "update",
+      data: payload,
+    },
+    review: { changes: [] },
+  };
+}
+
+const iframes = (html: string) => html.match(/<iframe\b[^>]*>/g) ?? [];
+
 function sessionStep(id: string) {
   const payload = { id: ids.SESSION, currentStage: "review" };
   return {
@@ -343,6 +402,7 @@ function changes(
     pick() {},
     close() {},
     decided() {},
+    decidedChangeId: null,
     ...over,
   };
 }
@@ -472,6 +532,84 @@ describe("opened on the document: the whole document, the change in place", () =
   });
 });
 
+/* S4 (founder, 7 Dec 2026: "the link to an update is a link to the view
+   with, inside of it, the update"): an HTML page's update is drawn in the
+   page's own full-size frame, Before / After a toggle on that one frame. */
+describe("opened on an HTML page: the page's own frame, Before / After", () => {
+  beforeEach(() => {
+    state.document = {
+      document: { type: "html", workspaceId: null },
+      content: PAGE_BEFORE,
+    };
+  });
+
+  it("a pending update draws in the page frame, full size, with Before / After", () => {
+    const p = pageReplace(ids.OLD);
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(text(html)).not.toContain(BODY);
+    // ONE frame, filling the window as the live page's does.
+    expect(iframes(html)).toHaveLength(1);
+    expect(html).toMatch(/data-frame-fill=""[^>]*>\s*<iframe\b/);
+    expect(iframes(html)[0]).toContain("h-full w-full");
+    // The toggle on it: Before and After, opening on After (the change).
+    const panel = html.slice(html.indexOf("data-html-update"));
+    expect(panel).toContain('aria-label="Read this change as"');
+    expect(text(panel)).toContain("Before");
+    expect(text(panel)).toContain("After");
+    expect(html).toContain('data-html-side="after"');
+    expect(panel).toContain("NEW-HEADLINE");
+    expect(panel).not.toContain("OLD-HEADLINE");
+    // No preview tabs any more: no Result, no side-by-side boxes.
+    expect(text(panel)).not.toContain("Result");
+    expect(text(panel)).not.toContain("Before | After");
+    expect(html).not.toContain("data-html-preview");
+    // Decided on the page, with the one bar.
+    expect(presses.has(APPROVE)).toBe(true);
+  });
+
+  it("After mounts no bridge, and the frame says so in one line", () => {
+    const p = pageReplace(ids.OLD);
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(iframes(html)[0]).toContain('data-frame-reads="none"');
+    expect(html).not.toContain(`data-frame-reads="document:`);
+    expect(text(html)).toContain(
+      "Not approved yet: this page reads none of your data."
+    );
+  });
+
+  it("approved: the live page shows, the change folded and never filling", () => {
+    state.proposals[ids.OLD] = {
+      ...pageReplace(ids.OLD, "approved"),
+      landed: [
+        {
+          id: ids.DOC,
+          kind: "document",
+          name: "Weekly report",
+          role: "updated",
+          next: null,
+        },
+      ],
+    };
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    expect(html).toContain("data-decided-line");
+    // The page as it is now, once, after the decided line.
+    expect(text(html)).toContain(BODY);
+    expect(html.indexOf("data-decided-line")).toBeLessThan(html.indexOf(BODY));
+    // What changed, folded: the same frame, inline, reading nothing.
+    const fold = html.slice(
+      html.indexOf("data-what-changed"),
+      html.indexOf(BODY)
+    );
+    expect(fold).toContain('data-html-side="after"');
+    expect(fold).not.toContain("data-frame-fill");
+    for (const f of iframes(fold)) {
+      expect(f).toContain('data-frame-reads="none"');
+    }
+  });
+});
+
 describe("opened on the session: the step it moves to, on the session", () => {
   it("draws the session layer, and the bar", () => {
     const p = sessionStep(ids.OLD);
@@ -567,5 +705,35 @@ describe("after a decision", () => {
     render(changes([p], { open: true, decided: () => (decided += 1) }));
     presses.get(APPROVE)!();
     await vi.waitFor(() => expect(decided).toBe(1));
+  });
+});
+
+describe("a request the address named, decided: on the object, not the card", () => {
+  it("the decided line and 'What changed' folded, then the object as it is", () => {
+    state.proposals[ids.OLD] = {
+      ...ownerUpdate(ids.OLD, "Ada", 2),
+      status: "approved",
+      landed: [
+        {
+          id: ids.TASK,
+          kind: "entity",
+          name: "Ship the onboarding",
+          role: "updated",
+          profileSlug: "task",
+          next: null,
+        },
+      ],
+    };
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    expect(html).toContain("data-decided-line");
+    expect(html).toContain("data-what-changed");
+    // The object is not drawn inside itself, and is drawn once, after.
+    expect(html).not.toContain("data-live-object");
+    expect(html.indexOf("data-decided-line")).toBeLessThan(html.indexOf(BODY));
+    expect(text(html)).toContain(BODY);
+  });
+
+  it("nothing named: only the object", () => {
+    expect(render(changes([]))).not.toContain("data-decided-line");
   });
 });

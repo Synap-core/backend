@@ -319,7 +319,7 @@ function documentCreate(status: string, content: string) {
 
 const render = () =>
   renderToStaticMarkup(
-    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" details />
   );
 
 beforeEach(() => {
@@ -549,13 +549,25 @@ describe("an Update document request whose document is an HTML page", () => {
     expect(html).not.toContain("data-text-diff");
   });
 
-  it("offers Result, Before | After and Lines, opening on the result", () => {
+  it("the request page draws it in the same one frame, Before / After a toggle on it", () => {
     state.proposal = documentUpdate("pending");
     state.document = liveDocument("html", PAGE_BEFORE);
-    const out = text(render());
-    expect(out).toContain("Result");
-    expect(out).toContain("Before | After");
+    const html = render();
+    const panel = html.slice(html.indexOf("data-html-update"));
+    // The page frame's own panel (the one the object's page draws), opening
+    // on After, inline here (the object's page draws it full size).
+    expect(html).toContain('data-html-side="after"');
+    expect(panel).toContain('aria-label="Read this change as"');
+    const out = text(panel);
+    expect(out).toContain("Before");
+    expect(out).toContain("After");
     expect(out).toContain("Lines");
+    // The preview tabs are gone: no Result, no two boxes side by side.
+    expect(out).not.toContain("Result");
+    expect(out).not.toContain("Before | After");
+    expect(html).not.toContain("data-html-preview");
+    expect(iframes(panel)).toHaveLength(1);
+    expect(html).not.toContain("data-frame-fill");
   });
 
   it("reads the document by its id, in its raw form", () => {
@@ -572,9 +584,9 @@ describe("an Update document request whose document is an HTML page", () => {
     state.proposal = documentUpdate("approved", { stamped: true });
     // The document is now the AFTER: it must not be taken for the "before".
     state.document = liveDocument("html", PAGE_AFTER);
-    const out = text(render());
-    expect(out).toContain("Before | After");
-    expect(out).not.toContain("only the result is shown");
+    const html = render();
+    expect(html).toContain('aria-label="Read this change as"');
+    expect(text(html)).not.toContain("only the new page is shown");
   });
 
   it("an approved change with nothing stamped shows the result and says why not more", () => {
@@ -582,8 +594,8 @@ describe("an Update document request whose document is an HTML page", () => {
     state.document = liveDocument("html", PAGE_AFTER);
     const html = render();
     const out = text(html);
-    expect(out).toContain("only the result is shown");
-    expect(out).not.toContain("Before | After");
+    expect(out).toContain("only the new page is shown");
+    expect(html).not.toContain('aria-label="Read this change as"');
     expect(iframes(html.slice(html.indexOf("data-html-update")))).toHaveLength(
       1
     );
@@ -1338,7 +1350,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     const fold = foldOf(html);
     expect(text(fold)).toContain("What changed");
     expect(fold).toContain("data-html-update");
-    expect(text(fold)).toContain("Before | After");
+    expect(fold).toContain('aria-label="Read this change as"');
     expect(text(fold)).toContain("The change as it was asked.");
     // A preview in the fold still reads nothing.
     expect(iframes(fold).length).toBeGreaterThan(0);
@@ -1355,7 +1367,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     expect(html).not.toContain("data-what-changed");
     expect(html).toContain('data-proposed-frame="proposed"');
     expect(text(html)).toContain(
-      "Preview. It reads nothing from your pod until approved."
+      "Not approved yet: this page reads none of your data."
     );
     expect(iframes(html).length).toBeGreaterThan(0);
     for (const f of iframes(html)) {

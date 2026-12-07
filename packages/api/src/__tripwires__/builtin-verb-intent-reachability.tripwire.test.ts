@@ -366,6 +366,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Reads the lens page the pod already computes for a scope. Pod-local, writes nothing, no artifact produced for a consumer.",
   "measure.check":
     "Counts what one pod read op answers and compares it with a criterion's bar. Pod-local, writes nothing; reached by name from a capability criterion, never by intent.",
+  "pod_health.read_section":
+    "Reads one pod health section (marks, KPIs, trends) as diagnose does. Pod-local, writes nothing; reached by name from a playbook stage's tools, never by intent.",
   // ── configuration revision: the pod administering itself ───────────────
   "playbook.update": "Revises a playbook definition stored in the pod.",
   "playbook.archive": "Retires a playbook stored in the pod.",
@@ -383,6 +385,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Proposes retiring a kind or role. Pod schema administration.",
   "property_def.propose_retire":
     "Proposes retiring a property definition. Pod schema administration.",
+  "pod_hygiene.propose_pack":
+    "Files a cleanup pack of pod-internal tidying an agent's analysis found (sessions, asks, automations, kinds, merges, links, agents, rules). Pod administration that only files a review; nothing external is reached and nothing is applied.",
   // ── marketplace: Synap's own catalog, not an outside corpus ────────────
   "market.search":
     "Searches the pod's cache of Synap's marketplace catalog for things to install. search_external sent a 'search the web' agent to the catalog; web.search holds search_web.",

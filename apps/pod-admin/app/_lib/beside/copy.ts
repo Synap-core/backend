@@ -14,6 +14,7 @@ export const en = {
   "panel.linkCopied": "Link copied: this page with it beside.",
   "panel.copyFailed": "Couldn’t copy the link.",
   "panel.retry": "Try again",
+  "panel.time": "Time",
   // The off switch: whether a page's "open this" lands beside or replaces
   // the page. Remembered in this browser, for this person.
   "panel.switch.off": "Always open in this tab",
@@ -34,6 +35,7 @@ export const fr: Catalog<typeof en> = {
   "panel.linkCopied": "Lien copié : cette page, avec l’élément à côté.",
   "panel.copyFailed": "Impossible de copier le lien.",
   "panel.retry": "Réessayer",
+  "panel.time": "Historique",
   "panel.switch.off": "Toujours ouvrir dans cet onglet",
   "panel.switch.on": "Ouvrir de nouveau à côté de la page",
   "panel.switch.offDone": "Les éléments s’ouvrent maintenant dans cet onglet.",

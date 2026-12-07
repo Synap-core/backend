@@ -43,6 +43,11 @@
 #                 read-back compares the password's last 6; the W7 layout
 #                 migrates into state/kit; the kit dir's owner uid equals the
 #                 backend image's user (deploy/Dockerfile).
+#   U. W0       — the dump, MinIO export and push run under nice/ionice (the
+#                 drill does not); a scheduled hour with an unchanged write
+#                 signature pushes nothing and records an ok row with the last
+#                 snapshot id; a pending failed push or an unpushed newest dump
+#                 is never skipped.
 #   L. layout   — the compose service's paths equal the script's _BK_CT_*.
 #
 # NOT covered (needs a daemon / network): real restic/mc/pg binaries, the
@@ -202,6 +207,7 @@ cat > "$T/bin/psql" <<'SH'
 #!/bin/sh
 echo "psql PGHOST=${PGHOST:-} $*" >> "$CALLS"
 case "$*" in
+  *pg_stat_user_tables*) [ -n "${FAKE_SIG:-}" ] && echo "$FAKE_SIG" || exit 1 ;;
   *pg_database*) printf 'synap\nkratos\n' ;;
   *"from api_keys"*)
     case "${PGHOST:-}" in *synap-drill*) echo "${FAKE_DRILL_FP:-${FAKE_USERS:-5}|${FAKE_ENTS:-100}|1}" ;;
@@ -216,6 +222,9 @@ printf '#!/bin/sh\necho "pg_restore PGHOST=${PGHOST:-} $*" >> "$CALLS"; cat >/de
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/pg_isready"
 printf '#!/bin/sh\necho "initdb $*" >> "$CALLS"\n' > "$T/bin/initdb"
 printf '#!/bin/sh\necho "pg_ctl $*" >> "$CALLS"\n' > "$T/bin/pg_ctl"
+# nice / ionice log their argv, then run the rest.
+printf '#!/bin/sh\necho "nice $*" >> "$CALLS"; [ "$1" = -n ] && shift 2; exec "$@"\n' > "$T/bin/nice"
+printf '#!/bin/sh\necho "ionice $*" >> "$CALLS"; while [ "${1#-}" != "$1" ]; do shift 2; done; exec "$@"\n' > "$T/bin/ionice"
 cat > "$T/bin/curl" <<'SH'
 #!/bin/sh
 echo "curl $*" >> "$CALLS"
@@ -541,6 +550,40 @@ ct sh -c '. "$1"; backup_run scheduled' _ "$SAFETY" >"$T/out" 2>&1; rc=$?
 [ "$rc" = 0 ] && calls_since "$m" | grep "^restic backup" | grep >/dev/null -- "--tag trigger:scheduled" \
     && ok "the loop's push (backup_run scheduled) is tagged trigger:scheduled" || bad "scheduled tag: rc=$rc $(calls_since "$m" | grep '^restic backup')"
 grep -q '^        if backup_run scheduled ' "$SAFETY" && ok "backup_loop pushes as scheduled" || bad "backup_loop does not call backup_run scheduled"
+
+echo "── U. lowest priority, and an unchanged hour pushes nothing (finding 8e977380, decision D4 109ff6c8)"
+sched() { ct "$@" sh -c '. "$1"; backup_run scheduled' _ "$SAFETY"; }
+newest() { ls -1d "$T/backups/"*-auto 2>/dev/null | tail -n 1; }
+m=$(mark)
+fresh_second
+sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
+d="$(newest)"; sid="$(ls "$REPO/snaps" | grep -v meta | tail -1)"
+[ "$rc" = 0 ] && [ "$(cat "$d/snapshot" 2>/dev/null)" = "$sid" ] \
+    && ok "a pushed dump records its snapshot id beside it (what an unchanged run reports)" || bad "snapshot file: rc=$rc $(cat "$d/snapshot" 2>&1) sid=$sid $(cat "$T/out")"
+calls_since "$m" | grep -E '^nice -n 19 ionice -c 3 ' | grep >/dev/null -E 'restic backup' \
+    && calls_since "$m" | grep -E '^nice -n 19 ionice -c 3 ' | grep >/dev/null -E 'mc --config-dir [^ ]+ mirror' \
+    && calls_since "$m" | grep >/dev/null -E '^nice -n 19 ionice -c 3 pg_dump ' \
+    && ok "dump, MinIO export and restic push all run under nice -n 19 + ionice idle" || bad "push priority: $(calls_since "$m" | grep -E '^(nice|ionice)')"
+m=$(mark); : > "$RUNS"
+fresh_second
+sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(newest)" = "$d" ] && ! calls_since "$m" | grep >/dev/null -E '^(restic backup|mc .* mirror)' \
+    && grep -q "'backup', 'ok'.*'$sid'.*'unchanged since " "$RUNS" && calls_since "$m" | grep >/dev/null "^curl .*https://hc.example/ping/abc" \
+    && ok "unchanged hour: no dump, no export, no push; an ok row with the last snapshot id; heartbeat pinged" \
+    || bad "unchanged push: rc=$rc newest=$(newest) runs=$(cat "$RUNS") $(calls_since "$m" | grep -E '^(restic|mc|curl)')"
+echo "push failed earlier" > "$T/backups/.push-failed"; m=$(mark)
+fresh_second
+sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && calls_since "$m" | grep >/dev/null '^restic backup' && [ ! -e "$T/backups/.push-failed" ] \
+    && ok "a failed push pending → dumps and pushes even when unchanged" || bad "skipped with .push-failed: rc=$rc $(cat "$T/out")"
+rm -f "$(newest)/snapshot"; m=$(mark)
+fresh_second
+sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && calls_since "$m" | grep >/dev/null '^restic backup' \
+    && ok "the newest dump never reached the repository → dumps and pushes even when unchanged" || bad "skipped an unpushed dump: rc=$rc"
+m=$(mark)
+ct sh "$SAFETY" drill >"$T/out" 2>&1
+! calls_since "$m" | grep >/dev/null -E '^nice ' && ok "the drill keeps its normal priority (only backup_run lowers itself)" || bad "drill ran niced: $(calls_since "$m" | grep '^nice')"
 
 echo "── T. retention (founder rules 2a/2b)"
 RREPO="$T/repo-ret"; mkdir -p "$RREPO/snaps"; cp "$REPO/config" "$RREPO/config"

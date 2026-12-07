@@ -103,6 +103,10 @@ const ExecuteCapabilityProposedSchema = z
     /** Idempotency receipt — `duplicate-ignored` when this proposal is the
      * replay of a prior submission rather than a newly queued one. */
     ackState: z.enum(["applied", "proposed", "duplicate-ignored"]),
+    /** A self-gated verb's own answer beside the proposal it filed (e.g.
+     * `pod_hygiene.propose_pack`: filed, refused, failed, suppressed).
+     * Absent for a generic capability-run proposal. */
+    result: z.unknown().optional(),
   })
   .openapi("ExecuteCapabilityProposed");
 
@@ -480,6 +484,8 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
             // Idempotency receipt — tells the caller whether this proposal was
             // queued now or is the replay of a prior submission.
             ackState: outcome.ackState,
+            // A self-gated verb's own answer (what it filed, refused…).
+            ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           });
         case "run":
           return c.json(

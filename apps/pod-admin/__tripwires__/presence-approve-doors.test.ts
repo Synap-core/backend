@@ -326,6 +326,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action machines.setHostsServices",
         "action machines.setWakesAgents",
         "action machines.setBelongsTo",
+        // A tool installed or changed on a computer (founder, 6 Dec 2026).
+        "action installations.request",
       ].sort()
     );
   });

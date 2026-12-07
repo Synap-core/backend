@@ -7,7 +7,10 @@
 
 import { readProjectPillarFields } from "../../../services/projects/pillar-health.js";
 import { z } from "zod";
-import { isProjectIcon } from "@synap-core/types/projects";
+import {
+  colorSlotSchema,
+  identityIconSchema,
+} from "../../../schemas/visual-identity.js";
 import {
   db,
   projects,
@@ -65,11 +68,7 @@ import {
 } from "../../../utils/project-scope.js";
 
 /** One emoji or `glyph:<lucide-name>` (`isProjectIcon`); `null` clears. */
-const ProjectIconSchema = z
-  .string()
-  .refine(isProjectIcon, "icon must be one emoji or glyph:<lucide-name>")
-  .nullable()
-  .optional();
+const ProjectIconSchema = identityIconSchema.nullable().optional();
 
 const CreateProjectSchema = z.object({
   name: z.string().min(1).max(255),
@@ -88,7 +87,7 @@ const CreateProjectSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   workspaceId: z.string().uuid().optional(),
   /** Identity-palette slot (1–12) — parity with tRPC `projects.create`. */
-  colorSlot: z.number().int().min(1).max(12).nullable().optional(),
+  colorSlot: colorSlotSchema.nullable().optional(),
   /** One emoji or `glyph:<lucide-name>` (0328) — parity with tRPC. */
   icon: ProjectIconSchema,
   /**
@@ -115,7 +114,7 @@ const UpdateProjectSchema = z.object({
   /** Deadline. `null` clears it; omitted = untouched. */
   targetDate: z.coerce.date().nullable().optional(),
   /** Identity-palette slot (1–12). `null` clears it (parity with tRPC). */
-  colorSlot: z.number().int().min(1).max(12).nullable().optional(),
+  colorSlot: colorSlotSchema.nullable().optional(),
   /** The place's mark (0328). `null` clears it (parity with tRPC). */
   icon: ProjectIconSchema,
   /** SAMPLE (demo) data (0347) — parity with tRPC `projects.update`. */

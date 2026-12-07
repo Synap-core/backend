@@ -841,6 +841,31 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "detail",
     addedBy: "0476_health_snapshots.sql",
   },
+  // Cell versions (0480): every cell write records a version and moves the
+  // row's pointer in the same transaction; a missing table or column fails
+  // every cell write.
+  {
+    table: "widget_definitions",
+    column: "live_version",
+    addedBy: "0480_widget_definition_versions.sql",
+  },
+  {
+    table: "widget_definition_versions",
+    column: "definition",
+    addedBy: "0480_widget_definition_versions.sql",
+  },
+  // Renderer bundle soak (0481): every 10-minute update pass reads and
+  // writes the version the soak counts from; a missing column fails the pass.
+  {
+    table: "renderer_bundle_updates",
+    column: "waiting_since_version",
+    addedBy: "0481_renderer_bundle_waiting_since.sql",
+  },
+  {
+    table: "renderer_bundle_updates",
+    column: "waiting_since_published_at",
+    addedBy: "0481_renderer_bundle_waiting_since.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {

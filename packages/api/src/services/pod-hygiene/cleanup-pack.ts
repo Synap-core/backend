@@ -2,8 +2,8 @@
  * Pod hygiene CLEANUP PACK — the scanner half: a reviewable pack PROPOSED to the
  * human, never applied.
  *
- * Per human owner, ONE pending `pod_hygiene/cleanup_pack` proposal (schema 2,
- * the item model in `@synap-core/types/pod-hygiene`) listing:
+ * Per human owner, ONE pending `pod_hygiene/cleanup_pack` proposal (schema 3,
+ * the item model in `@synap-core/types/pod-hygiene`, `origin: "scan"`) listing:
  *   - `close_session`  work sessions the reaper already marked `stale`, with no
  *                      activity for STALE_SESSION_DAYS;
  *   - `withdraw_ask`   asks the person still owes on a session that ENDED
@@ -18,6 +18,11 @@
  *                      passes — a kind it would refuse is counted, never packed,
  *                      so a reviewer never approves a guaranteed refusal.
  * Old proposals are NOT packed: an expiry cannot be taken back (FD1).
+ *
+ * An agent files its own pack of what its analysis found through
+ * `pod_hygiene.propose_pack` (`./propose-pack.ts`, `origin: "analysis"`). The
+ * don't-nag rule below reads every pack, whoever filed it; the cron's
+ * supersede only ever recalls its OWN (scan) packs.
  *
  * Lives in @synap/api because the session KIND is an api-owned SSOT; the jobs
  * worker reaches it through the `registerCleanupPackRunner` IoC slot.
@@ -77,9 +82,14 @@ import {
   describeCleanupAction,
   readPackItems,
   stableItemRef,
+  type CleanupItemOrigin,
   type CleanupPackAction,
-  type CleanupPackItemV2,
+  type CleanupPackItem,
 } from "@synap-core/types/pod-hygiene";
+import {
+  isItemAccepted,
+  readItemDispositions,
+} from "@synap-core/types/proposals/item-pack";
 import { shortenTitle } from "@synap-core/types/titles";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { emitSideEffects } from "@synap/events";
@@ -117,17 +127,21 @@ const PACK_REASONING =
 
 /** One packable item and the human who reviews it. */
 export interface CleanupCandidate {
-  item: CleanupPackItemV2;
+  item: CleanupPackItem;
   ownerUserId: string;
 }
 
-/** The stored `data` of a schema-2 pack — no `changeType`, no `properties`. */
+/** The stored `data` of a schema-3 pack — no `changeType`, no `properties`. */
 export interface CleanupPackData {
   schema: typeof CLEANUP_PACK_SCHEMA;
+  /** Who found its items: the cron (`scan`) or an agent's analysis. */
+  origin: CleanupItemOrigin;
+  /** An analysis pack: the agent that filed it and the session it ran in. */
+  filedBy?: { agentUserId: string | null; sessionId: string | null };
   sourceId: string;
   summary: string;
   reasoning: string;
-  items: CleanupPackItemV2[];
+  items: CleanupPackItem[];
   truncated: Record<CleanupPackAction, number>;
   thresholds: {
     staleSessionDays: number;
@@ -146,7 +160,7 @@ export interface CleanupPackData {
 const iso = (value: Date | string): string => new Date(value).toISOString();
 
 /** Longest-idle first: last activity when known, else creation. */
-function idleSince(item: CleanupPackItemV2): number {
+function idleSince(item: CleanupPackItem): number {
   return Date.parse(item.evidence.lastActivityAt ?? item.evidence.createdAt);
 }
 
@@ -158,10 +172,10 @@ function idleSince(item: CleanupPackItemV2): number {
 export function buildCleanupPackItems(
   candidates: readonly CleanupCandidate[]
 ): {
-  items: CleanupPackItemV2[];
+  items: CleanupPackItem[];
   truncated: Record<CleanupPackAction, number>;
 } {
-  const items: CleanupPackItemV2[] = [];
+  const items: CleanupPackItem[] = [];
   const truncated = {} as Record<CleanupPackAction, number>;
   for (const action of CLEANUP_PACK_ACTIONS) {
     const mine = candidates
@@ -181,7 +195,7 @@ export function buildCleanupPackItems(
 
 /** PURE: the pack title, one shared-vocabulary clause per non-empty group. */
 export function buildCleanupPackSummary(
-  items: readonly CleanupPackItemV2[]
+  items: readonly CleanupPackItem[]
 ): string {
   const clauses = CLEANUP_PACK_ACTIONS.map(
     (action) =>
@@ -207,6 +221,15 @@ export interface PackRow {
 
 export type SuppressionReason = "open" | "kept" | "refused" | "rejectedPack";
 
+/** PURE: who filed a stored pack. A pack with no `origin` is the cron's (v1, v2). */
+export function packOrigin(data: unknown): CleanupItemOrigin {
+  return data &&
+    typeof data === "object" &&
+    (data as { origin?: unknown }).origin === "analysis"
+    ? "analysis"
+    : "scan";
+}
+
 /** PURE: an undecided pack this old is superseded instead of left to block. */
 export function isSupersedable(row: PackRow, now: Date): boolean {
   return (
@@ -218,10 +241,13 @@ export function isSupersedable(row: PackRow, now: Date): boolean {
 /**
  * PURE — THE don't-nag RULE: which item refs must not be proposed again, and why.
  *
+ *   kept          left out as ACCEPTED (reason code `accepted`, "keep it as
+ *                 it is") in ANY pack, whatever its status or age: no expiry
  *   open          named in a pending pack that is not yet supersedable
  *   rejectedPack  in a pack REJECTED whole within REJECTED_PACK_SILENCE_DAYS
  *   kept          left out (`dispositions[ref].status === "reject"`) in a pack
- *                 decided within KEEP_DAYS for the item's subject kind
+ *                 decided within KEEP_DAYS for the item's subject kind, or
+ *                 applied and then undone on its own (`reverted`) in it
  *   refused       refused at apply in a pack decided within REFUSED_SETTLE_DAYS
  *
  * "Decided" is a STATUS (approved / rejected) with `reviewedAt` inside the
@@ -248,6 +274,11 @@ export function suppressedRefs(
   for (const row of rows) {
     const items = readPackItems(row.data).items.filter((i) => !i.legacy);
     if (items.length === 0) continue;
+
+    // A person's "keep it as it is" outlives the pack it was said in.
+    for (const i of items) {
+      if (isItemAccepted(row.data, i.ref)) mark(i.ref, "kept");
+    }
 
     if (row.status === ProposalStatus.PENDING) {
       if (isSupersedable(row, now)) continue;
@@ -288,6 +319,13 @@ export function suppressedRefs(
         continue;
       }
       if (
+        outcomes?.[i.ref]?.outcome === "reverted" &&
+        within(row.reviewedAt, keepDays)
+      ) {
+        mark(i.ref, "kept");
+        continue;
+      }
+      if (
         outcomes?.[i.ref]?.outcome === "refused" &&
         within(row.reviewedAt, REFUSED_SETTLE_DAYS)
       ) {
@@ -298,23 +336,74 @@ export function suppressedRefs(
   return out;
 }
 
+/**
+ * PURE: every item ref a person left out as ACCEPTED ("keep it as it is"),
+ * across the rows given. The metric twin of the don't-nag rule's first arm.
+ */
+export function acceptedRefsOf(
+  rows: readonly { data: unknown }[]
+): Set<string> {
+  const out = new Set<string>();
+  for (const row of rows) {
+    for (const [ref, d] of Object.entries(readItemDispositions(row.data))) {
+      if (d?.status === "reject" && d.reasonCode === "accepted") out.add(ref);
+    }
+  }
+  return out;
+}
+
 // ── DB tier ──────────────────────────────────────────────────────────────────
+
+/** SQL: the pack holds at least one item left out as accepted. */
+const HAS_ACCEPTED_ITEM = drizzleSql`jsonb_path_exists(${proposals.data}, '$.dispositions.* ? (@.reasonCode == "accepted")')`;
+
+/**
+ * Every cleanup pack item a person left out as ACCEPTED, pod-wide or for one
+ * owner — for metrics ("how much did the person keep as it is"). Reads every
+ * pack that holds one, whatever its age or status.
+ */
+export async function acceptedItemRefs(
+  opts: { ownerUserId?: string } = {}
+): Promise<Set<string>> {
+  const rows = await db
+    // Only the key this reads (rule read-performance): never the whole
+    // `data` over every pack that ever kept an item.
+    .select({
+      data: drizzleSql<unknown>`jsonb_build_object('dispositions', ${proposals.data} -> 'dispositions')`,
+    })
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.targetType, "pod_hygiene"),
+        eq(proposals.proposalType, "cleanup_pack"),
+        HAS_ACCEPTED_ITEM,
+        ...(opts.ownerUserId
+          ? [eq(proposals.subjectUserId, opts.ownerUserId)]
+          : [])
+      )
+    );
+  return acceptedRefsOf(rows);
+}
 
 export function cutoffIso(now: Date, days: number): string {
   // postgres.js: never bind a Date — bind the ISO string.
   return new Date(now.getTime() - days * DAY_MS).toISOString();
 }
 
-interface StoredPack extends PackRow {
+export interface StoredPack extends PackRow {
   id: string;
   ownerUserId: string;
+  /** The agent that filed an analysis pack; null for the cron's. */
+  agentUserId: string | null;
 }
 
-/** Every pack the don't-nag rule or the supersede can act on — SQL-bounded only. */
-async function loadPackRows(now: Date): Promise<StoredPack[]> {
+/**
+ * Every pack the don't-nag rule or a supersede can act on — SQL-bounded only.
+ * Read by the cron and by the agent filing door (`propose-pack.ts`).
+ */
+export async function loadPackRows(now: Date): Promise<StoredPack[]> {
   const widest = Math.max(
-    KEEP_DAYS.kind,
-    KEEP_DAYS.session,
+    ...Object.values(KEEP_DAYS),
     REFUSED_SETTLE_DAYS,
     REJECTED_PACK_SILENCE_DAYS
   );
@@ -324,9 +413,20 @@ async function loadPackRows(now: Date): Promise<StoredPack[]> {
       status: proposals.status,
       createdAt: proposals.createdAt,
       reviewedAt: proposals.reviewedAt,
-      data: proposals.data,
+      // The keys the don't-nag rule and the supersede read, never the whole
+      // `data` (rule read-performance). `items` is whole: the shared reader
+      // validates each item before its ref counts (at most
+      // MAX_ITEMS_PER_PACK per pack).
+      data: drizzleSql<unknown>`jsonb_build_object(
+        'schema', ${proposals.data} -> 'schema',
+        'origin', ${proposals.data} -> 'origin',
+        'items', ${proposals.data} -> 'items',
+        'dispositions', ${proposals.data} -> 'dispositions',
+        'outcomes', ${proposals.data} -> 'outcomes'
+      )`,
       subjectUserId: proposals.subjectUserId,
       targetId: proposals.targetId,
+      agentUserId: proposals.agentUserId,
     })
     .from(proposals)
     .where(
@@ -335,6 +435,8 @@ async function loadPackRows(now: Date): Promise<StoredPack[]> {
         eq(proposals.proposalType, "cleanup_pack"),
         or(
           eq(proposals.status, ProposalStatus.PENDING),
+          // An accepted item is kept with no expiry: its pack is read at any age.
+          HAS_ACCEPTED_ITEM,
           and(
             inArray(proposals.status, [
               ProposalStatus.APPROVED,
@@ -351,6 +453,7 @@ async function loadPackRows(now: Date): Promise<StoredPack[]> {
   return rows.map((r) => ({
     id: r.id,
     ownerUserId: r.subjectUserId ?? r.targetId,
+    agentUserId: r.agentUserId ?? null,
     status: r.status,
     createdAt: new Date(r.createdAt),
     reviewedAt: r.reviewedAt ? new Date(r.reviewedAt) : null,
@@ -359,7 +462,7 @@ async function loadPackRows(now: Date): Promise<StoredPack[]> {
 }
 
 /** A zero-entity kind before its retire preflight has run. */
-interface KindCandidate {
+export interface KindCandidate {
   profileId: string;
   name: string;
   ownerUserId: string;
@@ -424,6 +527,7 @@ export async function gatherCleanupCandidates(
         risk: "low",
         // Apply-time re-validation: the session must still be idle SINCE this.
         snapshot: { updatedAt: iso(s.updatedAt) },
+        origin: "scan",
       },
     });
   }
@@ -473,6 +577,7 @@ export async function gatherCleanupCandidates(
           reversible: CLEANUP_ACTION_REVERSIBLE.withdraw_ask,
           risk: "low",
           snapshot: { updatedAt: iso(s.updatedAt) },
+          origin: "scan",
         },
       });
     }
@@ -516,6 +621,7 @@ export async function gatherCleanupCandidates(
         reversible: CLEANUP_ACTION_REVERSIBLE.archive_automation,
         risk: "low",
         snapshot: { updatedAt: f.createdAt },
+        origin: "scan",
       },
     });
   }
@@ -608,9 +714,9 @@ export async function gatherCleanupCandidates(
  * Run the retire preflight for a kind and build its item from the evidence.
  * `null` when the preflight would refuse — that kind is counted, never packed.
  */
-async function preflightKindItem(
+export async function preflightKindItem(
   k: KindCandidate
-): Promise<CleanupPackItemV2 | null> {
+): Promise<CleanupPackItem | null> {
   const inspection = await inspectProfileRetirement(k.profileId);
   if (!inspection || inspection.decision.verdict !== "retirable") return null;
   const d = inspection.dependents;
@@ -636,6 +742,7 @@ async function preflightKindItem(
     reversible: CLEANUP_ACTION_REVERSIBLE.retire_profile,
     risk: "low",
     snapshot: { updatedAt: k.updatedAt },
+    origin: "scan",
   };
 }
 
@@ -645,7 +752,7 @@ async function preflightKindItem(
  * is deliberately NOT set: a supersede is not a decision and buys no silence.
  * PENDING is re-asserted, so a pack the owner decided meanwhile is never touched.
  */
-async function supersedePack(
+export async function supersedePack(
   id: string,
   supersededBy: string | null,
   now: Date
@@ -732,7 +839,9 @@ export async function fileCleanupPacks(
   }
   const stalePacksByOwner = new Map<string, StoredPack[]>();
   for (const row of packRows) {
-    if (isSupersedable(row, now))
+    // The cron recalls only its own packs: an agent's analysis pack is that
+    // agent's to supersede (`propose-pack.ts`).
+    if (isSupersedable(row, now) && packOrigin(row.data) === "scan")
       pushTo(stalePacksByOwner, row.ownerUserId, row);
   }
 
@@ -776,6 +885,7 @@ export async function fileCleanupPacks(
     if (items.length > 0) {
       const data: CleanupPackData = {
         schema: CLEANUP_PACK_SCHEMA,
+        origin: "scan",
         sourceId: ownerUserId,
         summary: buildCleanupPackSummary(items),
         reasoning: PACK_REASONING,

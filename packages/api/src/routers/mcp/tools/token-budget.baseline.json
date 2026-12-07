@@ -55,7 +55,7 @@
     "synap_get_session": 2682,
     "synap_get_thread_context": 772,
     "synap_get_timeline": 1144,
-    "synap_get_work_graph": 2979,
+    "synap_get_work_graph": 3098,
     "synap_get_work_release": 946,
     "synap_governance": 671,
     "synap_grant_profile_access": 1186,

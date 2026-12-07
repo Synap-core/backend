@@ -645,6 +645,64 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "pod_hygiene.propose_pack",
+      kind: "builtin",
+      scope: "pod",
+      description:
+        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
+      parameters: {
+        type: "object",
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: {
+              type: "object",
+              required: ["action", "subjectId", "analysis"],
+              properties: {
+                action: {
+                  type: "string",
+                  enum: [
+                    "close_session",
+                    "withdraw_ask",
+                    "archive_automation",
+                    "retire_profile",
+                    "merge_entities",
+                    "merge_playbooks",
+                    "add_link",
+                    "retire_agent",
+                    "widen_auto_approve",
+                    "propose_reaction",
+                  ],
+                },
+                subjectId: { type: "string" },
+                qualifier: { type: "string" },
+                params: { type: "object" },
+                analysis: {
+                  type: "object",
+                  required: ["verdict", "claim"],
+                  properties: {
+                    verdict: {
+                      type: "string",
+                      enum: ["evidence", "inconclusive"],
+                    },
+                    claim: { type: "string", maxLength: 500 },
+                  },
+                },
+              },
+            },
+          },
+          sessionId: {
+            type: "string",
+            format: "uuid",
+            description: "The session the analysis ran in.",
+          },
+        },
+      },
+    },
+    {
       name: "property_def.propose_retire",
       kind: "builtin",
       scope: "pod",
@@ -1508,6 +1566,27 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       parameters: {
         type: "object",
         properties: {},
+      },
+    },
+    {
+      name: "pod_health.read_section",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal health read: reached by name, from a
+      // playbook stage's tools (INTENTIONALLY_UNROUTABLE in the
+      // intent-reachability tripwire).
+      description:
+        "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one, with full access. A key or AI whose access limit is narrower than full access gets { status: 'withheld', section, reason, allowed } (allowed = the sections it may read), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
+      parameters: {
+        type: "object",
+        required: ["section"],
+        properties: {
+          section: {
+            type: "string",
+            enum: ["work", "reactions"],
+            description: "The health section to read.",
+          },
+        },
       },
     },
     {

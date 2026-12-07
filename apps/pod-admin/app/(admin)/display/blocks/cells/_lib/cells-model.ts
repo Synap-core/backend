@@ -159,3 +159,26 @@ export function cellsListState(input: {
     usageLine: input.usageFailed && !listError,
   };
 }
+
+/**
+ * The part of a kind's look a cell is made for (its `contentKind`), or null:
+ * it draws no look, so "Apply to a kind" is not offered for it.
+ */
+export function lookPartOf(
+  contentKind: string | null | undefined
+): "card" | "detail" | null {
+  if (contentKind === "entity-card") return "card";
+  if (contentKind === "entity-detail") return "detail";
+  return null;
+}
+
+/** The setting names a cell's config schema declares (its `properties`). */
+export function schemaProps(schema: unknown): string[] {
+  const props =
+    schema && typeof schema === "object"
+      ? (schema as { properties?: unknown }).properties
+      : undefined;
+  return props && typeof props === "object" && !Array.isArray(props)
+    ? Object.keys(props as Record<string, unknown>)
+    : [];
+}

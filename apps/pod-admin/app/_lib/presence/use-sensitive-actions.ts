@@ -221,6 +221,21 @@ export function useSetMachineHostsServices(
   );
 }
 
+/**
+ * Install or update a tool on one of the person's computers (decision
+ * 8023c577), with its settings: a sensitive action (founder, 6 Dec 2026).
+ * Checking or removing one is `installations.maintain`, everyday.
+ */
+export function useRequestInstallation(
+  defaults?: ActionHandlers<typeof trpc.installations.request.useMutation>
+) {
+  return useSensitiveAction(
+    "installations.request",
+    trpc.installations.request.useMutation(),
+    defaults
+  );
+}
+
 /** "Wakes agents": the pod may count on this computer's waker (plan v2 slice 4). */
 export function useSetMachineWakesAgents(
   defaults?: ActionHandlers<typeof trpc.machines.setWakesAgents.useMutation>

@@ -14,16 +14,19 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const defineCell = vi.fn(async (_args: { workspaceId: string | null }) => ({
-  id: "cell-1",
-}));
+const defineCell = vi.fn(
+  async (_args: { workspaceId: string | null; reads?: unknown }) => ({
+    id: "cell-1",
+  })
+);
 // Partial, like the database mocks below: the executor also imports
 // `storedCellContentForPayload` from this module (fingerprint check).
 vi.mock("../../../services/cells/define-cell.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../../services/cells/define-cell.js")
   >()),
-  defineCell: (args: { workspaceId: string | null }) => defineCell(args),
+  defineCell: (args: { workspaceId: string | null; reads?: unknown }) =>
+    defineCell(args),
 }));
 vi.mock("../executors/shared.js", () => ({ reportApproved: () => undefined }));
 // A pod-wide cell is approved only by a pod admin (surfaces review M1): the
@@ -72,6 +75,8 @@ const executor = proposalExecRegistry.resolveExact("cell/define");
 const run = async (args: {
   proposalWorkspaceId: string | null;
   payloadWorkspaceId?: string | null;
+  /** Extra payload fields (e.g. `reads`). */
+  payload?: Record<string, unknown>;
 }) => {
   if (!executor) throw new Error("cell/define executor not registered");
   await executor.execute({
@@ -92,6 +97,7 @@ const run = async (args: {
           ...("payloadWorkspaceId" in args
             ? { workspaceId: args.payloadWorkspaceId }
             : {}),
+          ...args.payload,
         },
       },
     },
@@ -148,5 +154,29 @@ describe("cell/define approval scope", () => {
       run({ proposalWorkspaceId: null, payloadWorkspaceId: null })
     ).rejects.toThrow(/pod admin/);
     expect(defineCell).not.toHaveBeenCalled();
+  });
+});
+
+// FX-5 (side-effects review 7201a122, R-C2): what approval installs reads no
+// more than what review ran. Review runs a candidate with the reads its
+// payload declares, and NOTHING when it declares none (frame-read.pglite
+// "a candidate that declares NO reads reads nothing"); approval used to store
+// NULL there, which a stored cell reads as "undeclared: every ceiling op".
+describe("cell/define approval reads: what review showed", () => {
+  it("a payload that declares no reads (absent or null) is stored as [] (reads nothing), never null", async () => {
+    for (const payload of [{}, { reads: null }]) {
+      defineCell.mockClear();
+      const call = await run({ proposalWorkspaceId: "ws-reviewed", payload });
+      expect(call.reads, JSON.stringify(payload)).toEqual([]);
+    }
+  });
+
+  it("a payload that declares reads is stored as declared", async () => {
+    const reads = [{ op: "entities.list", params: { profileSlug: "deal" } }];
+    const call = await run({
+      proposalWorkspaceId: "ws-reviewed",
+      payload: { reads },
+    });
+    expect(call.reads).toEqual(reads);
   });
 });

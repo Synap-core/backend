@@ -9,7 +9,10 @@
  * `{kind:"document", id}`, `{kind:"draft", draftId}` for the caller's own
  * unsaved draft, `{kind:"board", documentId}`, or `{kind:"proposal",
  * proposalId}` for a pending cell proposal run in review) and its lens (`workspaceId`, used for a cell or a draft; a
- * page reads in its own space). The pod refuses a read the surface does not
+ * page reads in its own space). A proposal surface reads real data only when
+ * the call carries `withMyData: true` (the viewer chose "Run with my data");
+ * otherwise FORBIDDEN, `cause.reasonCode: "FRAME_READ_REVIEW_SAMPLE_ONLY"`.
+ * The pod refuses a read the surface does not
  * declare (FORBIDDEN, `cause.reasonCode: "FRAME_READ_UNDECLARED"`), runs the
  * rest as the viewer, and logs every call. A query: it changes no pod data
  * (the log line is the door's own record).
@@ -44,6 +47,13 @@ export const frameReadInput = z.object({
    * the project the caller reads, answered per space. A page ignores it.
    */
   projectId: z.string().uuid().nullable().optional(),
+  /**
+   * A proposal surface only: the viewer chose "Run with my data" after the
+   * permissions card. Absent or false: the pod serves no real row to a review
+   * frame (403, `cause.reasonCode: "FRAME_READ_REVIEW_SAMPLE_ONLY"`) and the
+   * host answers from sample data. Other surfaces ignore it.
+   */
+  withMyData: z.boolean().optional(),
 });
 
 const TRPC_CODE = {
