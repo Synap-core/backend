@@ -252,7 +252,7 @@ const text = (html: string) =>
 
 const render = () =>
   renderToStaticMarkup(
-    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" details />
   );
 
 const press = (key: string) => {

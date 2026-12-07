@@ -1372,11 +1372,10 @@ export const sessionHandlers = {
     // RESUME (`work-graph-resume.ts`): the lean node plus the ask, liveness,
     // what it owes the person, its PRs and branches, and its designs, read
     // ONCE for the whole window before the reply is fitted.
-    const resumeModule =
-      detailArg === "resume" || parsedQuery
+    const resume =
+      detailArg === "resume"
         ? await import("../../../services/focus-sessions/work-graph-resume.js")
         : null;
-    const resume = detailArg === "resume" ? resumeModule : null;
     const designs = resume
       ? await resume.readResumeDesigns(db, built.nodes)
       : null;
@@ -1399,14 +1398,11 @@ export const sessionHandlers = {
             : null,
       };
     };
-    // Which topic found which session: from the whole window built, so a
-    // node the reply budget leaves out is still counted (`window.omitted`).
-    const topics =
-      parsedQuery?.ok && resumeModule
-        ? resumeModule.resumeTopics(parsedQuery.topics, built.nodes)
-        : undefined;
+    // Which topic found which session, by words and by meaning: the
+    // service's own count over the whole window built, so a node the reply
+    // budget leaves out is still counted (`window.omitted`).
     const replyOf = (graph: typeof built) => ({
-      ...(topics ? { topics } : {}),
+      ...(graph.topics ? { topics: graph.topics } : {}),
       // `lean` (default): enough to draw and to choose — a full node carries
       // goal, criteria, stages and metadata (the list measured 62 KB for 50).
       nodes:

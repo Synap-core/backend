@@ -18,6 +18,7 @@ import {
   DIAGNOSE_DESTINATION,
   DIAGNOSE_IN_APP,
   NAV_ITEMS,
+  NAV_SECTIONS,
   navItem,
   navHref,
   pendingIssuerHref,
@@ -59,6 +60,43 @@ describe("console nav", () => {
     expect(missing).toEqual([]);
   });
 
+  it("points every section of its own at a page that exists, gated as an admin page", () => {
+    // Decision 8ec6b558: a section without a landing item has a page of its
+    // own (`/data`, `/pod`…). A missing page is a dead row; one under a
+    // self-service or matcher-excluded prefix renders with the wrong gate.
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const own = NAV_SECTIONS.filter((s) => !s.landing);
+    expect(own.length).toBeGreaterThan(3);
+    expect(
+      own
+        .filter((s) => !existsSync(join(adminDir, s.href, "page.tsx")))
+        .map((s) => s.href)
+    ).toEqual([]);
+    expect(
+      own
+        .filter(
+          (s) =>
+            isSelfService(s.href) ||
+            isMatcherExcluded(s.href) ||
+            isBannedAdminPath(s.href) ||
+            routeAccess(s.href) !== "admin"
+        )
+        .map((s) => s.href)
+    ).toEqual([]);
+  });
+
+  it("sends a member's row only to a page their session may open", () => {
+    // A member's row is their OWN self-service page (signed-in tier); an
+    // admin page there would 403 every member who clicks it.
+    const memberRows = NAV_SECTIONS.flatMap((s) =>
+      s.memberHref ? [s.memberHref] : []
+    );
+    expect(memberRows.length).toBeGreaterThan(0);
+    expect(memberRows.filter((h) => routeAccess(h) !== "signed-in")).toEqual(
+      []
+    );
+  });
+
   it("has unique ids and unique hrefs", () => {
     expect(NAV_IDS.size).toBe(NAV_ITEMS.length);
     expect(new Set(NAV_ITEMS.map((i) => i.href)).size).toBe(NAV_ITEMS.length);
@@ -73,15 +111,32 @@ describe("console nav", () => {
     expect(bad).toEqual([]);
   });
 
-  it("gives members Home, Requests, History and Settings only", () => {
+  it("gives members Home, Requests, History, Settings, Tools and Rules only", () => {
+    // A page joins this list only after every read behind it was audited as
+    // floored on the caller (decision 8ec6b558, plan Lane C), never by a nav
+    // edit alone.
     const memberIds = NAV_ITEMS.filter((i) => i.audience === "member").map(
       (i) => i.id
     );
+    expect([...memberIds].sort()).toEqual(
+      ["history", "home", "review", "rules", "settings", "tools"].sort()
+    );
+  });
+
+  it("opens every member page to a member's session, and no admin page", () => {
+    // The nav and the proxy decide together: a `member` item whose path the
+    // proxy refuses sends every member to /forbidden; an `admin` item whose
+    // path the proxy opens shows a page to members that no audit opened.
+    const member = NAV_ITEMS.filter((i) => i.audience === "member");
+    expect(member.length).toBeGreaterThan(3);
     expect(
-      memberIds.every((id) =>
-        ["home", "review", "history", "settings"].includes(id)
-      )
-    ).toBe(true);
+      member.filter((i) => routeAccess(i.href) !== "signed-in").map((i) => i.id)
+    ).toEqual([]);
+    expect(
+      NAV_ITEMS.filter(
+        (i) => i.audience === "admin" && routeAccess(i.href) !== "admin"
+      ).map((i) => i.id)
+    ).toEqual([]);
   });
 
   it("turns every legacy entry into a redirect", () => {

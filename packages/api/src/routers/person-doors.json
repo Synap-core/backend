@@ -81,6 +81,7 @@
     "propertyDefs.changeLifecycleOptions",
     "propertyDefs.delete",
     "propertyDefs.proposeRetire",
+    "proposals.revertItem",
     "proposals.submit",
     "proposals.withdraw",
     "realtime.roomTicket",

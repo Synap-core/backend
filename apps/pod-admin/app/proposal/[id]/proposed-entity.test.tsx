@@ -222,7 +222,7 @@ const text = (html: string) =>
 
 const render = () =>
   renderToStaticMarkup(
-    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" details />
   );
 
 const headingOf = (html: string) =>
@@ -359,6 +359,22 @@ beforeEach(() => {
   presses.clear();
   revertCalls.length = 0;
   state.entity = liveTask({ status: "merged", owner: "OWNER-NOW" });
+});
+
+describe("a request about one existing entity opens on the entity", () => {
+  it("without ?details=1 the card is not drawn: the reader is sent to the entity's page", () => {
+    state.proposal = ownerUpdate("approved", { landed: landedTask("updated") });
+    const html = renderToStaticMarkup(
+      <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    );
+    expect(html).not.toContain("data-live-object");
+    expect(html).not.toContain("data-decided-line");
+  });
+
+  it("with ?details=1 the full card is drawn", () => {
+    state.proposal = ownerUpdate("approved", { landed: landedTask("updated") });
+    expect(render()).toContain("data-decided-line");
+  });
 });
 
 describe("an approved entity update: the entity itself, live", () => {

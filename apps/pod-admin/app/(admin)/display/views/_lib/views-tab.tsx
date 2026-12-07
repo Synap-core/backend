@@ -37,7 +37,7 @@ import { useT } from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../../lib/format";
 import { openIn } from "../../../../../lib/open-in";
-import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { objectMark } from "../../../../_lib/object/kind-icon";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { FormModal } from "../../../components/form-modal";
@@ -63,7 +63,6 @@ import {
 const LIMIT = 50;
 /** The Space chip's id for "no space"; a space id is a UUID, so no clash. */
 const POD_WIDE = "pod-wide";
-const ViewIcon = kindIcon("view");
 
 export function ViewsTab() {
   const t = useT(CATALOGS);
@@ -355,11 +354,14 @@ function ViewCard({
 }) {
   const t = useT(CATALOGS);
   const name = viewName(row, t("row.untitled"));
+  // The view's lens mark: its own icon and colour (kanban, calendar, …).
+  const mark = objectMark("view", { subtype: row.type });
   return (
     <div data-row-id={row.id} className="contents">
       <GalleryCard
         href={openIn({ kind: "object", objectKind: "view", id: row.id }).href}
-        Icon={ViewIcon}
+        Icon={mark.Icon}
+        color={mark.color}
         title={name}
         chip={humanizeToken(row.type)}
         description={[
@@ -438,10 +440,12 @@ function ViewRowView({
   const t = useT(CATALOGS);
   const name = viewName(row, t("row.untitled"));
   const href = openIn({ kind: "object", objectKind: "view", id: row.id }).href;
+  const mark = objectMark("view", { subtype: row.type });
   return (
     <div data-row-id={row.id}>
       <ResourceRow
-        Icon={ViewIcon}
+        Icon={mark.Icon}
+        color={mark.color}
         primary={name}
         secondary={[
           humanizeToken(row.type),

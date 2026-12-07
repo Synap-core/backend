@@ -1,8 +1,12 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { CardBody, CardHeader, Spinner } from "@heroui/react";
-import { resolveProposalAction } from "@synap-core/types/proposals";
+import {
+  proposalOpenPath,
+  resolveProposalAction,
+} from "@synap-core/types/proposals";
 import { openIn } from "../../../lib/open-in";
 import { ExitLink } from "../../../lib/exit-link";
 import { statusPillFor } from "../../(admin)/components/status-tone";
@@ -32,13 +36,25 @@ import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
 
+/** Sends the reader to the object the request is about (its own component: the router is read only when it redirects). */
+function OpenOnObject({ path }: { path: string }) {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(path);
+  }, [path, router]);
+  return null;
+}
+
 export function ProposalReview({
   proposalId,
+  details = false,
   podHost,
   identity,
   canGoHome,
 }: {
   proposalId: string;
+  /** `?details=1`: the full request card, never the object. */
+  details?: boolean;
   podHost?: string;
   identity?: string;
   /** The reader is a member or an admin: the mark leads Home. */
@@ -47,6 +63,15 @@ export function ProposalReview({
   const { query, sourceExits, sourceState, workspaceName } =
     useProposalReview(proposalId);
   const utils = trpc.useUtils();
+  // A request about one existing object opens on that object, the change shown
+  // in place; an approved create opens the one object it made (`landed`). The
+  // ONE rule (`proposalOpenPath`); the card stays one `?details=1` away.
+  const objectPath = query.data
+    ? proposalOpenPath(
+        { ...query.data, status: reviewStatus(query.data) },
+        { details }
+      )
+    : null;
   // Decided HERE — what `afterDecisionShown` reads.
   const [decided, setDecided] = useState(false);
   // When the request's own newest event IS its status ("Approval failed",
@@ -100,10 +125,11 @@ export function ProposalReview({
     </ReceiverShell>
   );
 
-  if (query.isLoading) {
+  if (query.isLoading || objectPath) {
     return shell(
       <CardBody className="items-center gap-3 px-7 py-16">
         <Spinner label={t("read.loading")} />
+        {objectPath && <OpenOnObject path={objectPath} />}
       </CardBody>
     );
   }

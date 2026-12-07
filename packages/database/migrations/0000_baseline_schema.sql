@@ -3576,9 +3576,26 @@ ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "status" text NOT NULL
 ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "fallback" text;
 ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "placements" jsonb;
 ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "anchor_kinds" jsonb;
+-- The kept version the row holds now (0480): widget_definition_versions.version.
+-- NULL = none describes it (a row replicated from another pod).
+ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "live_version" integer;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "widget_def_type_key_workspace_uniq"
   ON "widget_definitions" ("type_key", "workspace_id");
+
+-- widget_definition_versions (0480): every kept version of a cell definition.
+-- Append-only, written by defineCell in the transaction of the write it
+-- records. No foreign key (a kept version outlives the row, as for playbooks).
+CREATE TABLE IF NOT EXISTS "widget_definition_versions" (
+  "widget_definition_id" uuid        NOT NULL,
+  "version"              integer     NOT NULL,
+  "definition"           jsonb       NOT NULL,
+  "content_sha256"       text,
+  "created_by"           text,
+  "proposal_id"          uuid,
+  "created_at"           timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY ("widget_definition_id", "version")
+);
 
 -- frame_read_log (0456): one row per read a framed surface asked the frame
 -- read door for, answered or refused. No foreign key (an append log).
@@ -5526,6 +5543,9 @@ CREATE TABLE IF NOT EXISTS "renderer_bundle_updates" (
   "paused_at"           timestamptz,
   "updated_at"          timestamptz NOT NULL DEFAULT now()
 );
+-- 0481: the soak counts from the oldest version the pod has waited on.
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_version" text;
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_published_at" timestamptz;
 
 -- Account recovery codes (0294). Pod-local one-time look-up secrets; only a
 -- scrypt hash is stored. One batch per user; used_at NULL = unused.

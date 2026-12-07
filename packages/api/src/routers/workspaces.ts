@@ -70,6 +70,7 @@ import { invalidCatalogDefinition } from "../services/package-updates/refusals.j
 import { emitSideEffects, getBoss } from "@synap/events";
 import { storage } from "@synap/storage";
 import { workspaceRuntimePrimarySurfaceSchema } from "../schemas/workspace-primary-surface.js";
+import { visualIdentitySchema } from "../schemas/visual-identity.js";
 import { assertPrimarySurfaceOpens } from "../services/workspace-primary-surface-check.js";
 import { logger, isPodReadableWorkspace } from "./workspaces/helpers.js";
 import {
@@ -96,6 +97,7 @@ import {
 } from "../utils/workspace-archive.js";
 import { AccessContext } from "../access/index.js";
 import { readSpaceStats } from "../services/workspace-stats.js";
+import { readAdminSpaceOverview } from "../services/workspace-admin-overview.js";
 import { isHiddenAsArchived } from "../utils/workspace-archived.js";
 
 export { isPodReadableWorkspace } from "./workspaces/helpers.js";
@@ -490,6 +492,24 @@ const coreProcedures = {
               "settings.aiGovernance.autoApproveFor may not auto-approve " +
               "destructive actions (delete/archive/purge). Rejected entries: " +
               unsafe.join(", "),
+          });
+        }
+      }
+
+      // 0a. Visual identity (decision 8ec6b558): `settings.identity` is the
+      // project's colour slot + icon, validated by the ONE shared schema
+      // before governance, so a proposal can never carry a value the
+      // approval would store unchecked. `null` clears it.
+      if (input.settings && "identity" in input.settings) {
+        const parsed = visualIdentitySchema
+          .nullable()
+          .safeParse(input.settings.identity);
+        if (!parsed.success) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `settings.identity is invalid: ${parsed.error.issues
+              .map((issue) => issue.message)
+              .join("; ")}`,
           });
         }
       }
@@ -1147,6 +1167,16 @@ const coreProcedures = {
   }),
 
   /**
+   * Admin: every space on the pod as a grid card reads it (decision
+   * 8ec6b558): identity, intent label, member / entity / kind counts, last
+   * activity, the projects that use it and its source edges. A SEPARATE read
+   * from `adminListAll` (five pickers and the search modal read that one and
+   * must not pay the grouped count). Four queries whatever the number of
+   * spaces (`services/workspace-admin-overview.ts`).
+   */
+  adminOverview: podAdminProcedure.query(() => readAdminSpaceOverview()),
+
+  /**
    * Admin: force-delete any workspace (pod-admin only)
    *
    * Blocked for system workspaces (systemSlug set in settings).
@@ -1300,6 +1330,7 @@ export const workspacesRouter = router({
   archive: coreProcedures.archive,
   adminGet: coreProcedures.adminGet,
   adminListAll: coreProcedures.adminListAll,
+  adminOverview: coreProcedures.adminOverview,
   adminDelete: coreProcedures.adminDelete,
   addMember: inviteProcedures.addMember,
   listMembers: inviteProcedures.listMembers,

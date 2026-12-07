@@ -1,0 +1,197 @@
+"use client";
+
+/**
+ * `TimePanel` — a document's time in the beside panel (time-dimension plan
+ * 3c716c27, founder 6 Dec 2026: one feed with filters, docked as a column).
+ * It reads its four sources through doors that exist, TOGETHER (none waits
+ * for the slowest), and hands the answers to `timeModel`:
+ *
+ *   waiting   `proposals.list` by target, pending (`pendingChangesInput`:
+ *             the object door's own read, so one cache answers both)
+ *   acts      `activity.list({ subject })`, the requests and their decisions
+ *   versions  `documents.listVersions`
+ *   comments  `comments.list` (open threads)
+ *
+ * Each source fails ALONE: the others still draw, and the failed one says so
+ * with its own Try again (`source failed`, never "nothing happened"). The
+ * reads are the viewer's own floors; nothing here widens one.
+ */
+
+import { useMemo, useState, useSyncExternalStore } from "react";
+import { Button } from "@heroui/react";
+import { History } from "lucide-react";
+import type { ActivityRow } from "@synap-core/types/activity";
+import {
+  proposalRequesterParts,
+  type ProposalRequesterFacts,
+} from "@synap-core/types/proposals";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
+import { trpc } from "../../../../lib/trpc";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
+import { useBeside } from "../../beside/beside-host";
+import { HISTORY_LINE_READ } from "../history/history-line-model";
+import { pendingChangesInput } from "../proposed/proposed-changes-model";
+import type { WaitingProposal } from "../history/history-line";
+import { TIME_CATALOGS } from "./copy";
+import { TimePanelView } from "./time-panel-view";
+import {
+  TIME_VERSIONS_READ,
+  timeModel,
+  type Source,
+  type ThreadFacts,
+  type TimeActor,
+  type TimeFilter,
+  type VersionFacts,
+  type WaitingFacts,
+} from "./time-panel-model";
+
+/** A read as a source: loading, failed with its own retry, or its items. */
+function sourceOf<Q extends { isError: boolean; refetch: () => unknown }, T>(
+  query: Q,
+  items: T[] | undefined
+): Source<T> {
+  if (query.isError)
+    return { status: "failed", retry: () => void query.refetch() };
+  return items ? { status: "ok", items } : { status: "loading" };
+}
+
+/** The waiting request's requester, as the feed names it. */
+function waitingActor(p: WaitingProposal): TimeActor {
+  const parts = proposalRequesterParts(p as ProposalRequesterFacts);
+  const kind = parts.actor?.role === "agent" ? "agent" : "person";
+  return { kind, name: parts.actor?.name ?? null, you: false };
+}
+
+function waitingFacts(p: WaitingProposal): WaitingFacts {
+  const payload = p.request?.data ?? p.data;
+  return {
+    id: p.id,
+    createdAt: p.createdAt,
+    heading: proposalHeading(p, payload).heading,
+    actor: waitingActor(p),
+    session:
+      p.sessionId && p.sessionGoal
+        ? { id: p.sessionId, title: p.sessionGoal }
+        : null,
+  };
+}
+
+function subscribeOnline(onChange: () => void): () => void {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+/** The browser's connection, as a React value (online while rendering on the server). */
+function useOnline(): boolean {
+  return useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true
+  );
+}
+
+export function TimePanel({ documentId }: { documentId: string }) {
+  const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
+  const waiting = trpc.proposals.list.useQuery(
+    pendingChangesInput(documentId),
+    { staleTime: 30_000 }
+  );
+  const acts = trpc.activity.list.useQuery(
+    { subject: { kind: "document", id: documentId }, limit: HISTORY_LINE_READ },
+    { staleTime: 30_000 }
+  );
+  const versions = trpc.documents.listVersions.useQuery(
+    { documentId, limit: TIME_VERSIONS_READ },
+    { staleTime: 30_000 }
+  );
+  const comments = trpc.comments.list.useQuery(
+    { object: { type: "document", id: documentId }, state: "open" },
+    { staleTime: 30_000 }
+  );
+  const [filter, setFilter] = useState<TimeFilter>("all");
+  const online = useOnline();
+
+  const model = useMemo(
+    () =>
+      timeModel(
+        {
+          waiting: sourceOf(
+            waiting,
+            waiting.data
+              ? (
+                  (waiting.data.items ?? []) as unknown as WaitingProposal[]
+                ).map(waitingFacts)
+              : undefined
+          ),
+          acts: sourceOf(
+            acts,
+            acts.data ? (acts.data.items as ActivityRow[]) : undefined
+          ),
+          versions: sourceOf(
+            versions,
+            versions.data
+              ? (versions.data.versions as unknown as VersionFacts[])
+              : undefined
+          ),
+          comments: sourceOf(
+            comments,
+            comments.data
+              ? (comments.data.threads as unknown as ThreadFacts[])
+              : undefined
+          ),
+        },
+        me.data?.id ?? null
+      ),
+    // The query objects change identity every render; their data is the key.
+    [
+      waiting.data,
+      waiting.isError,
+      acts.data,
+      acts.isError,
+      versions.data,
+      versions.isError,
+      comments.data,
+      comments.isError,
+      me.data?.id,
+    ]
+  );
+
+  return (
+    <TimePanelView
+      model={model}
+      filter={filter}
+      onFilter={setFilter}
+      online={online}
+    />
+  );
+}
+
+/**
+ * The Time door on a document's page header: opens the time panel beside the
+ * page. Nothing where nothing opens beside (no host, a window under 1024 px,
+ * the person switched it off): a page's door never changes the page.
+ */
+export function TimeDoor({ documentId }: { documentId: string }) {
+  const door = useBeside();
+  const t = useT(TIME_CATALOGS);
+  const wide = useMediaQuery(LG_UP);
+  if (!door || !door.on || !wide) return null;
+  return (
+    <Button
+      size="sm"
+      variant="flat"
+      radius="full"
+      data-time-door=""
+      title={t("door.title")}
+      startContent={<History aria-hidden className="h-3.5 w-3.5" />}
+      onPress={() => void door.open("time", documentId)}
+    >
+      {t("door.time")}
+    </Button>
+  );
+}

@@ -25,7 +25,9 @@
  * A pod with no frame cell that could draw the subject (a self-hosted pod
  * with no bundle, a view type no installed cell declares) resolves to
  * nothing as soon as the status answers: the bindings are not read, and
- * the page draws its own content with no skeleton.
+ * the page draws its own content with no skeleton. A record's page
+ * (`entity-detail`) still reads them: its own look may be an attached page
+ * (`readsBindings`), which needs no cell.
  */
 
 import {
@@ -212,6 +214,21 @@ export function couldDrawHere(
   );
 }
 
+/**
+ * Whether the subject's bindings read is worth making: whenever a cell here
+ * could draw it, and ALWAYS for a record's page (`entity-detail`): its own
+ * look may be a page or a view attached to it (its kind's attached page,
+ * `presentation.detail`), which pod admin opens with no cell at all, so a pod
+ * with no bundle still opens a design on its page.
+ */
+export function readsBindings(
+  status: RenderersStatus,
+  subject: RendererSubject
+): boolean {
+  if (subject.kind !== "entity") return false;
+  return subject.slot === "entity-detail" || couldDrawHere(status, subject);
+}
+
 /** A read's state, as `useQuery` hands it. */
 export interface ReadLike {
   isLoading: boolean;
@@ -253,7 +270,10 @@ export function objectRendererState(input: {
   if (input.status.isLoading) return { state: "loading" };
   const status = readRenderersStatus(input.status.data);
   if (!status) return failed({ step: "resolve", unusable: true });
-  if (!couldDrawHere(status, input.subject)) {
+  if (
+    !couldDrawHere(status, input.subject) &&
+    !readsBindings(status, input.subject)
+  ) {
     return {
       state: "resolved",
       resolution: { kind: "none", readFailed: false },
@@ -307,8 +327,7 @@ export function useObjectRenderer(
   const entity = subject.kind === "entity" ? subject : null;
   // The bindings are read only when a cell here could draw the entity.
   const parsed = readRenderersStatus(status.data);
-  const worthReading =
-    entity !== null && parsed !== null && couldDrawHere(parsed, subject);
+  const worthReading = parsed !== null && readsBindings(parsed, subject);
   const effective = trpc.profiles.getEffectiveRenderers.useQuery(
     effectiveRenderersInput(subject, lens),
     { enabled: worthReading, retry: false }

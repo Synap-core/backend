@@ -60,6 +60,7 @@ import {
   ModuleCell,
   RenderedObject,
   RendererNotice,
+  type AttachedLookToDraw,
   type FallbackContext,
 } from "./rendered-object";
 import { forgetHostModules } from "./use-host-modules";
@@ -357,6 +358,62 @@ describe("a record's slot never waits on a renderer that cannot come", () => {
     const frames = iframes(out);
     expect(frames).toHaveLength(1);
     expect(frames[0]).toContain('aria-hidden="true"');
+  });
+});
+
+describe("a record that opens on a page attached to it (its kind's attached page)", () => {
+  const PAGE = "33333333-3333-4333-8333-333333333333";
+  const opensOnPage = {
+    data: {
+      "entity-detail": null,
+      sources: { "entity-detail": "default" },
+      attached: {
+        "entity-detail": {
+          surface: { type: "document", id: PAGE },
+          body: "html",
+          title: "Storage page, 3 variants",
+        },
+        "entity-card": null,
+      },
+    },
+  };
+  const drawWithLook = (
+    look?: (l: AttachedLookToDraw) => ReactElement | null
+  ) =>
+    html(
+      <RenderedObject
+        subject={detail}
+        workspaceId="ws-1"
+        title="Acme"
+        fallback={FALLBACK}
+        {...(look ? { attachedLook: look } : {})}
+      />
+    );
+  const showPage = (l: AttachedLookToDraw) => (
+    <p>
+      PAGE:{l.surface.id}:{l.body}:{l.title}
+    </p>
+  );
+
+  it("the page's drawing of the attached page replaces its own content", () => {
+    reads.effective = opensOnPage;
+    expect(drawWithLook(showPage)).toBe(
+      `<p>PAGE:${PAGE}:html:Storage page, 3 variants</p>`
+    );
+  });
+
+  it("on a pod with no renderer bundle too: the page needs no cell", () => {
+    reads.status = { data: { bundle: null, defaults: {}, installed: [] } };
+    reads.effective = opensOnPage;
+    expect(drawWithLook(showPage)).toBe(
+      `<p>PAGE:${PAGE}:html:Storage page, 3 variants</p>`
+    );
+  });
+
+  it("a page that does not draw it (null), or one with no drawing, keeps its own content", () => {
+    reads.effective = opensOnPage;
+    expect(drawWithLook(() => null)).toBe("<p>IDENTITY-CARD</p>");
+    expect(drawWithLook()).toBe("<p>IDENTITY-CARD</p>");
   });
 });
 

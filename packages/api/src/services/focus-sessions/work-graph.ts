@@ -192,6 +192,12 @@ import {
 
 import { resolveSessionSubject } from "./session-subject.js";
 import { parseSessionQuery, type SessionTopic } from "./session-topics.js";
+import {
+  readSessionsByMeaning,
+  SESSION_MEANING_UNAVAILABLE,
+  type SessionMeaningRead,
+} from "./session-meaning.js";
+import { resumeTopics, type ResumeTopic } from "./work-graph-resume.js";
 import { TRPCError } from "@trpc/server";
 import { loadSessionLiveness } from "../runs/session-liveness.js";
 
@@ -599,6 +605,11 @@ export function toWorkGraphHubNode(
 }
 
 export interface WorkGraph {
+  /**
+   * With `query`: what each topic found, by its words and by its meaning
+   * (`resumeTopics`). Absent without a query.
+   */
+  topics?: ResumeTopic[];
   nodes: WorkGraphNode[];
   edges: WorkGraphEdge[];
   pullRequests: WorkGraphPullRequest[];
@@ -776,6 +787,22 @@ export async function buildWorkGraph(
         }
       : {}),
   };
+  // By meaning too (`session-meaning.ts`): the sessions each topic means,
+  // among those the same window admits, join the window beside the words.
+  // A failed comparison is `unavailable` on each topic, never "none".
+  let meaning: SessionMeaningRead | undefined;
+  if (topics) {
+    const candidates: SessionListQuery = { ...windowQuery, topics: undefined };
+    const read = await settle(LOG, "meaning", SESSION_MEANING_UNAVAILABLE, () =>
+      readSessionsByMeaning(candidates, topics!)
+    );
+    meaning = read.status === "ok" ? read.value : read;
+    if (meaning.status === "ok") {
+      windowQuery.topicSessionIds = [
+        ...new Set(meaning.byTopic.flat().map((m) => m.sessionId)),
+      ];
+    }
+  }
   const windowRows = await queryUserSessions(
     windowQuery,
     ceiling,
@@ -1231,6 +1258,7 @@ export async function buildWorkGraph(
   );
 
   return {
+    ...(topics ? { topics: resumeTopics(topics, nodes, meaning) } : {}),
     nodes,
     edges: [...drawn, ...drawnBeyond],
     pullRequests: prs.items,
@@ -1265,7 +1293,15 @@ export async function buildWorkGraph(
 }
 
 /** The graph's lists cut by their own rule in `keepWorkGraphNodes`. */
-const OWN_PARTS = new Set(["nodes", "edges", "goals", "decisions", "entities"]);
+const OWN_PARTS = new Set([
+  "nodes",
+  "edges",
+  "goals",
+  "decisions",
+  "entities",
+  // Counted over the whole window built: a cut node stays counted.
+  "topics",
+]);
 
 /**
  * The rows of a list that name their sessions (`sessionId`, or

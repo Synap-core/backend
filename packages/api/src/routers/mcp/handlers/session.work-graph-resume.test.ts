@@ -17,6 +17,36 @@ const DESIGN = "55555555-5555-4555-8555-555555555555";
 const h = vi.hoisted(() => ({
   inputs: [] as unknown[],
   designsFail: false,
+  /** What the service counted per topic (`resumeTopics`, by words and meaning). */
+  topics: [
+    {
+      topic: "display page",
+      words: ["display", "page"],
+      matched: 1,
+      sessionIds: ["s1"],
+      byWords: ["s1"],
+      byMeaning: [{ sessionId: "s1", similarity: 0.91 }],
+      meaning: { status: "ok" },
+    },
+    {
+      topic: "timeline for docs",
+      words: ["timeline", "docs"],
+      matched: 1,
+      sessionIds: ["s2"],
+      byWords: [],
+      byMeaning: [{ sessionId: "s2", similarity: 0.62 }],
+      meaning: { status: "ok" },
+    },
+    {
+      topic: "billing",
+      words: ["billing"],
+      matched: 0,
+      sessionIds: [],
+      byWords: [],
+      byMeaning: [],
+      meaning: { status: "ok" },
+    },
+  ],
 }));
 
 vi.mock("../../../services/focus-sessions/work-graph.js", async (orig) => {
@@ -26,6 +56,7 @@ vi.mock("../../../services/focus-sessions/work-graph.js", async (orig) => {
     buildWorkGraph: async (input: unknown) => {
       h.inputs.push(input);
       return {
+        ...((input as { query?: string }).query ? { topics: h.topics } : {}),
         nodes: [
           {
             id: "s1",
@@ -178,21 +209,19 @@ describe("synap_get_work_graph — the resume read", () => {
     expect(h.inputs[0]).toMatchObject({ query: QUERY });
   });
 
-  it("says which topic found which session, and the one that found none", async () => {
+  it("forwards what the service found per topic, by words and by meaning", async () => {
     const r = body(await call({ query: QUERY }));
-    expect(r.topics).toEqual([
-      expect.objectContaining({
-        topic: "display page",
-        matched: 1,
-        sessionIds: ["s1"],
-      }),
-      expect.objectContaining({
-        topic: "channel renderer",
-        matched: 1,
-        sessionIds: ["s2"],
-      }),
-      expect.objectContaining({ topic: "timeline for docs", matched: 0 }),
-    ]);
+    // The service's own count, whole: never recounted from the cut nodes.
+    expect(r.topics).toEqual(h.topics);
+    expect(r.topics?.[1]).toMatchObject({
+      byWords: [],
+      byMeaning: [{ sessionId: "s2", similarity: 0.62 }],
+    });
+  });
+
+  it("carries no topics without a query", async () => {
+    const r = body(await call({}));
+    expect(r).not.toHaveProperty("topics");
   });
 
   it("refuses a query with no word to match, and reads nothing", async () => {

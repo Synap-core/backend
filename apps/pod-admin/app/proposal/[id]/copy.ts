@@ -86,16 +86,18 @@ export const en = {
   "read.signIn": "You’re signed out. Taking you to sign in…",
   "read.retry": "Try again",
   "html.reading.label": "Read this change as",
-  "html.reading.result": "Result",
-  "html.reading.side": "Before | After",
   "html.reading.lines": "Lines",
+  // One line on the one frame: the new page runs with no data door until it
+  // is approved (decision 508800cf); Before is the live page as it runs.
+  "html.afterNote": "Not approved yet: this page reads none of your data.",
+  "html.beforeNow": "The page as it is now.",
   "html.before": "Before",
   "html.after": "After",
   "html.loading": "Reading the page…",
   "html.unreadable":
     "The current page couldn’t be read, so this shows the text changes instead.",
   "html.noBefore":
-    "The previous page isn’t kept for this change, so only the result is shown.",
+    "The previous page isn’t kept for this change, so only the new page is shown.",
   "html.unchanged": "The page is the same before and after.",
   openInDesktop: "Open in the Synap desktop app",
   "decide.pickFirst": "Pick the record for each item first.",
@@ -352,16 +354,17 @@ export const fr: Catalog<typeof en> = {
   "read.signIn": "Votre compte n’est plus connecté. Ouverture de la connexion…",
   "read.retry": "Réessayer",
   "html.reading.label": "Lire ce changement comme",
-  "html.reading.result": "Résultat",
-  "html.reading.side": "Avant | Après",
   "html.reading.lines": "Lignes",
+  "html.afterNote":
+    "Pas encore approuvée : cette page ne lit aucune de vos données.",
+  "html.beforeNow": "La page telle qu’elle est maintenant.",
   "html.before": "Avant",
   "html.after": "Après",
   "html.loading": "Lecture de la page…",
   "html.unreadable":
     "La page actuelle n’a pas pu être lue : voici à la place les changements du texte.",
   "html.noBefore":
-    "La page précédente n’est pas conservée pour ce changement : seul le résultat est affiché.",
+    "La page précédente n’est pas conservée pour ce changement : seule la nouvelle page est affichée.",
   "html.unchanged": "La page est identique avant et après.",
   openInDesktop: "Ouvrir dans l’application Synap pour ordinateur",
   "decide.pickFirst": "Choisissez d’abord la fiche de chaque élément.",

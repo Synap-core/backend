@@ -12,6 +12,11 @@
  * legacy mirror (`systemData.renderer`), and once detached the mirror must
  * not come back.
  *
+ * A kind that leads its page with an attached page (`presentation.detail:
+ * attached-page`, the ui-design kind): its record's first attached HTML page
+ * is its detail look with no slot named; a kind that declares nothing keeps
+ * its fields.
+ *
  * Not seen: production Postgres constraints, the proposal an agent's attach
  * files, a host's own drawing of the answer.
  */
@@ -64,6 +69,10 @@ const E = randomUUID(); // a deal in W
 const P = randomUUID(); // Alice's deal in no space
 const LOOK = randomUUID(); // a cell instance in W: the deal's own page
 const VIEW = randomUUID(); // a board in W
+const DESIGN_KIND = randomUUID(); // a kind whose page leads with its page
+const D = randomUUID(); // a design in W, of that kind
+const PAGE = randomUUID(); // an HTML page in W
+const NOTES = randomUUID(); // a markdown document in W
 
 const PAGE_CELL = "cell:acme:deal-page";
 const MIRROR_CELL = "cell:acme:legacy-page";
@@ -140,6 +149,23 @@ beforeAll(async () => {
   await q(
     `insert into views (id, workspace_id, user_id, name, type, category) values ($1,$2,$3,'Deal room','bento','structured')`,
     [VIEW, W, ALICE]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, scope, ui_hints) values ($1,'ui-design','UI Design','system',$2::jsonb)`,
+    [
+      DESIGN_KIND,
+      JSON.stringify({
+        presentation: { family: "media", detail: "attached-page" },
+      }),
+    ]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, title, profile_id) values ($1,$2,$3,'ui-design','Storage page',$4)`,
+    [D, ALICE, W, DESIGN_KIND]
+  );
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,$3,'Storage page, 3 variants','html'), ($4,$2,$3,'Design notes','markdown')`,
+    [PAGE, ALICE, W, NOTES]
   );
 }, 60_000);
 
@@ -226,5 +252,67 @@ describe("an entity opens on the surface attached to it", () => {
     expect((await looksOf(undefined)).attached).toBe(null);
     expect((await looksOf(E, CAROL)).attached).toBe(null);
     expect((await looksOf("not-a-uuid")).attached).toBe(null);
+  });
+});
+
+describe("a kind that leads its page with its attached page", () => {
+  const designLooks = (subjectId: string) =>
+    profilesRouter.createCaller(ctx(ALICE)).getEffectiveRenderers({
+      profileSlug: "ui-design",
+      contentKind: "entity-detail",
+      subjectId,
+    });
+
+  it("a design with only a markdown document attached keeps its fields", async () => {
+    await surfaces().attach({
+      anchor: { kind: "entity", id: D },
+      surface: { type: "document", id: NOTES },
+    });
+    expect((await designLooks(D)).attached?.["entity-detail"]).toBe(null);
+  });
+
+  it("its first attached HTML page, in no slot, is its detail look", async () => {
+    await surfaces().attach({
+      anchor: { kind: "entity", id: D },
+      surface: { type: "document", id: PAGE },
+    });
+    const answer = await designLooks(D);
+    expect(answer.attached?.["entity-detail"]).toEqual({
+      surface: { type: "document", id: PAGE },
+      body: "html",
+      title: "Storage page, 3 variants",
+    });
+    // Through the one resolution, as pod admin hands it over: the design
+    // opens on its page.
+    expect(
+      resolveObjectRenderer({
+        subject: {
+          kind: "entity",
+          slot: "entity-detail",
+          entityId: D,
+          profileSlug: "ui-design",
+        },
+        effective: { state: "ok", result: answer },
+        installed: (key) => installed.find((c) => c.key === key),
+        host: { localFallback: () => HOST_PAGE },
+      })
+    ).toMatchObject({
+      kind: "surface",
+      surface: { type: "document", id: PAGE },
+      body: "html",
+      via: "attached-surface",
+    });
+  });
+
+  it("a kind that declares no lead keeps its fields with the same page attached", async () => {
+    await surfaces().attach({
+      anchor: { kind: "entity", id: E },
+      surface: { type: "document", id: PAGE },
+    });
+    expect((await looksOf(E)).attached?.["entity-detail"]).toBe(null);
+    await surfaces().detach({
+      anchor: { kind: "entity", id: E },
+      surface: { type: "document", id: PAGE },
+    });
   });
 });

@@ -19,6 +19,7 @@ import {
   couldDrawHere,
   objectRendererState,
   readRenderersStatus,
+  readsBindings,
   resolveForPodAdmin,
   type RenderersStatus,
 } from "./use-object-renderer";
@@ -232,6 +233,37 @@ describe("objectRendererState — the reads, end to end", () => {
       ],
     })!;
     expect(couldDrawHere(directOnly, card)).toBe(false);
+  });
+
+  it("readsBindings: a record's page is always read (its look may be an attached page); its card only when a cell could draw it", () => {
+    const none = readRenderersStatus({
+      bundle: null,
+      defaults: {},
+      installed: [],
+    })!;
+    const page: RendererSubject = { ...card, slot: "entity-detail" };
+    expect(readsBindings(none, page)).toBe(true);
+    expect(readsBindings(none, card)).toBe(false);
+    expect(readsBindings(none, board)).toBe(false);
+    expect(readsBindings(readRenderersStatus(WIRE)!, card)).toBe(true);
+    // End to end: no bundle, the record's own look is a page → it opens on it.
+    const state = objectRendererState({
+      subject: page,
+      status: ok({ bundle: null, defaults: {}, installed: [] }),
+      effective: ok({
+        attached: {
+          "entity-detail": {
+            surface: { type: "document", id: VIEW },
+            body: "html",
+          },
+          "entity-card": null,
+        },
+      }),
+    });
+    expect(state).toMatchObject({
+      state: "resolved",
+      resolution: { kind: "surface", surface: { id: VIEW }, body: "html" },
+    });
   });
 
   it("a failed bindings read still resolves, and says it read only part", () => {

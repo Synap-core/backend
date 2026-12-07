@@ -4,7 +4,8 @@
  * (derived: a new place joins by existing) and fails when one of them
  *   (1) draws a toolbar or a search box of its own (`ListToolbar`,
  *       `FilterRow`, `ListSearch`): the frame draws the one row;
- *   (2) draws a filter chip outside `DisplayFilters`, the slot of that row;
+ *   (2) draws a filter chip outside `DisplayFilters`, the slot of that row
+ *       (the frame's own Space chip is IN the row: the frame is exempt);
  *   (3) wraps its list in a card: every `ListCard` here is `variant="flat"`
  *       (the items are already cards or framed rows).
  * The frame itself (`display-frame.tsx`) is the one file allowed (1).
@@ -73,6 +74,9 @@ describe("the Display page's one toolbar row and flat lists", () => {
 
   it("puts every filter chip in the row's slot", () => {
     for (const { rel, text } of FILES) {
+      // The frame draws the row itself, with the Space chip the three
+      // console sections share.
+      if (rel === FRAME) continue;
       if (!/<FilterChip\b/.test(text)) continue;
       expect(text, rel).toMatch(/<DisplayFilters>/);
     }

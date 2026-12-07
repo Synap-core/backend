@@ -10,7 +10,9 @@
  * The change waiting on the reader leads (the present before the past). On
  * a page that decides it in place (`proposed`, wave 7 slice 4) the chip is
  * the object door's own (`ProposedChangesChip`): it opens the change on the
- * page; elsewhere it is a door to its request page. Open: the
+ * page, and so does the waiting frame's Review; elsewhere each is a door
+ * straight to the object's page with the change drawn there, by the ONE rule
+ * (`proposalOpenPath`), else to its request page. Open: the
  * waiting change on top in the request page's dashed proposed frame, then the
  * 5 newest acts (one act one row, repeats grouped, rejected and undone ones
  * muted), the rest folded behind "Show all N changes" (the full History,
@@ -40,6 +42,7 @@ import {
 } from "@synap-core/types/activity";
 import type { TFunction } from "@synap-core/types/i18n";
 import {
+  proposalOpenPath,
   proposalRequesterParts,
   type ProposalRequesterFacts,
 } from "@synap-core/types/proposals";
@@ -319,6 +322,7 @@ export function HistoryLineView({
               model={model}
               pending={pending}
               showAllHref={showAllHref}
+              proposed={proposed}
               t={t}
             />
           )}
@@ -362,10 +366,7 @@ function WaitingChip({
   if (items.length === 1 && !more) {
     return (
       <a
-        href={
-          openIn({ kind: "object", objectKind: "proposal", id: items[0]!.id })
-            .href
-        }
+        href={waitingHref(items[0]!)}
         data-history-part="waiting"
         className={chip}
       >
@@ -389,16 +390,29 @@ function WaitingChip({
   );
 }
 
+/**
+ * Where a waiting change opens: on the object it changes, the change drawn
+ * there (`proposalOpenPath`, the ONE rule); else its request page.
+ */
+export function waitingHref(p: WaitingProposal): string {
+  return (
+    proposalOpenPath({ ...p, status: "pending" }) ??
+    openIn({ kind: "object", objectKind: "proposal", id: p.id }).href
+  );
+}
+
 /** The open line: Now, the newest acts, the fold, how it was made. */
 function Timeline({
   model,
   pending,
   showAllHref,
+  proposed,
   t,
 }: {
   model: HistoryLineModel;
   pending: WaitingProposal[];
   showAllHref: string;
+  proposed?: ProposedChanges;
   t: T;
 }) {
   const items: Array<{
@@ -414,7 +428,7 @@ function Timeline({
       when: t("act.now"),
       mark: "now",
       node: "now",
-      body: <WaitingFrame p={p} t={t} />,
+      body: <WaitingFrame p={p} proposed={proposed} t={t} />,
     });
   for (const act of model.shown)
     items.push({
@@ -476,16 +490,26 @@ function Timeline({
   );
 }
 
-/** The waiting change in the request page's dashed proposed frame. */
-function WaitingFrame({ p, t }: { p: WaitingProposal; t: T }) {
+/**
+ * The waiting change in the request page's dashed proposed frame. On a page
+ * that decides it in place (`proposed`), Review opens it there; elsewhere it
+ * is a door to the object's page with the change (`waitingHref`).
+ */
+function WaitingFrame({
+  p,
+  proposed,
+  t,
+}: {
+  p: WaitingProposal;
+  proposed?: ProposedChanges;
+  t: T;
+}) {
   const payload = p.request?.data ?? p.data;
   const { heading } = proposalHeading(p, payload);
   const parts = proposalRequesterParts(p as ProposalRequesterFacts);
-  const href = openIn({
-    kind: "object",
-    objectKind: "proposal",
-    id: p.id,
-  }).href;
+  const inPlace =
+    proposed?.read.status === "ok" &&
+    proposed.read.items.some((c) => c.id === p.id);
   return (
     <div
       data-history-part="waiting-frame"
@@ -524,23 +548,35 @@ function WaitingFrame({ p, t }: { p: WaitingProposal; t: T }) {
         }}
       />
       <div>
-        <Button
-          as="a"
-          href={href}
-          size="sm"
-          color="primary"
-          radius="full"
-          endContent={<ArrowUpRight aria-hidden className="h-3.5 w-3.5" />}
-        >
-          {t("pending.review")}
-        </Button>
+        {inPlace ? (
+          <Button
+            size="sm"
+            color="primary"
+            radius="full"
+            data-history-part="waiting-in-place"
+            onPress={() => proposed!.pick(p.id)}
+          >
+            {t("pending.review")}
+          </Button>
+        ) : (
+          <Button
+            as="a"
+            href={waitingHref(p)}
+            size="sm"
+            color="primary"
+            radius="full"
+            endContent={<ArrowUpRight aria-hidden className="h-3.5 w-3.5" />}
+          >
+            {t("pending.review")}
+          </Button>
+        )}
       </div>
     </div>
   );
 }
 
 /** One past act: what changed, who, through which request, decided how. */
-function ActBody({ act, t }: { act: HistoryAct; t: T }) {
+export function ActBody({ act, t }: { act: HistoryAct; t: T }) {
   const line = t("act.line", { verb: act.verb, object: act.object });
   return (
     <div

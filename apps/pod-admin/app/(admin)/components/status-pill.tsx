@@ -106,3 +106,28 @@ export function StatusPill({
     </Chip>
   );
 }
+
+/**
+ * The pill's dot alone, for a dense list (Display's sidebar tree): the same
+ * tone, its words kept for assistive tech and as a tooltip.
+ */
+export function StatusDot({
+  kind,
+  label,
+}: {
+  kind: StatusKind;
+  label: string;
+}) {
+  return (
+    <span
+      title={label}
+      className="inline-flex h-3 w-3 shrink-0 items-center justify-center"
+    >
+      <span
+        aria-hidden
+        className={`inline-block h-1.5 w-1.5 rounded-full ${palette[kind].dot}`}
+      />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}

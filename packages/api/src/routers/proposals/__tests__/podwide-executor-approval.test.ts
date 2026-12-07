@@ -546,7 +546,11 @@ describe("the pod-wide authority gate runs BEFORE any executor dispatch", () => 
     // simply re-pin. The four are: approve, revise, batchApprove, revert.
     // SIX since 2026-10-29 (decision fa6c8833): `repairOptions` and `repair`
     // are NEW doors that read the SAME shared ladder, not inline copies.
-    expect(ROUTER.match(/await computeCanReviewApproval\(/g)?.length).toBe(6);
+    // SEVEN since 2026-12-06 (pod health W2, backend#1618): `revertItem`
+    // undoes ONE item of a cleanup pack with the reviewer's authority, so it
+    // asks the SAME shared ladder `revert` asks (purpose "approve", the
+    // agent-class floor) — a new door on the shared gate, not an inline copy.
+    expect(ROUTER.match(/await computeCanReviewApproval\(/g)?.length).toBe(7);
     // Non-vacuity: a renamed helper would make BOTH counts zero and the
     // assertions above trivially unsatisfiable rather than silently true.
     expect(ROUTER.length).toBeGreaterThan(1000);

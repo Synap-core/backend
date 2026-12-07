@@ -16,7 +16,7 @@ vi.mock("next/navigation", () => ({
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { BesidePanel } from "./beside-panel-view";
 import { BesideObject } from "./beside-frame";
-import { BESIDE_KINDS, type BesideKind } from "./beside-model";
+import { BESIDE_KINDS, besideObject, type BesideKind } from "./beside-model";
 import { en } from "./copy";
 
 const ID = "44444444-4444-4444-8444-444444444444";
@@ -58,8 +58,10 @@ describe("the beside panel's head", () => {
   it("its Open as a page is a door to the object's page", () => {
     for (const kind of BESIDE_KINDS) {
       const html = panel(kind);
+      // A document's time is about that document: its page.
+      const about = besideObject({ kind, id: ID }).kind;
       const door = html.match(
-        new RegExp(`<a[^>]*href="(/open/${kind}/${ID})"[^>]*>`)
+        new RegExp(`<a[^>]*href="(/open/${about}/${ID})"[^>]*>`)
       );
       expect(door, kind).not.toBeNull();
       expect(door![0]).toContain(`aria-label="${en["panel.openPage"]}"`);

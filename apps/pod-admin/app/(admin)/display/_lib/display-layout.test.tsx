@@ -4,8 +4,8 @@
  * (`preferences.getViewModes` / `updateViewMode`, context `display`): the
  * switch draws what the pod kept, and choosing writes it there. The pod side
  * (the door accepts and keeps `display`) is `preferences.review.pglite.test.ts`.
- * Also: every place's toolbar ends with the same switches, the part switch
- * only on a tab with parts, the layout switch only on a place with a list.
+ * Also: the switch is drawn only above a place that keeps its own list
+ * (the console sections draw galleries of previews, with no switch).
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -103,30 +103,28 @@ describe("the one gallery / list switch", () => {
   });
 });
 
-describe("a place's toolbar end", () => {
-  it("has the part switch on a tab with parts, the current part marked", () => {
-    h.pathname = "/display/looks/surfaces";
+describe("the switch above a place with its own page", () => {
+  it("is drawn above a place that keeps its own list (Views and boards)", () => {
+    h.pathname = "/display/views";
     const out = renderToStaticMarkup(<DisplayToolbarEnd />);
-    expect(out).toContain('href="/display/looks/kinds"');
-    expect(out).toContain('href="/display/looks/surfaces"');
-    expect(out).toContain(en["part.kinds"]);
-    const current = out.match(/<a[^>]*aria-current="page"[^>]*>/g) ?? [];
-    expect(current).toHaveLength(1);
-    expect(current[0]).toContain('href="/display/looks/surfaces"');
     expect(out).toContain(`aria-label="${en["layout.gallery"]}"`);
-  });
-
-  it("has no part switch on a tab of one place", () => {
-    h.pathname = "/display/pages";
-    const out = renderToStaticMarkup(<DisplayToolbarEnd />);
+    // The part switch is gone: the sidebar lists every place.
     expect(out).not.toContain("aria-current");
-    expect(out).toContain(`aria-label="${en["layout.gallery"]}"`);
   });
 
-  it("has no layout switch on a place with no list (Renderers)", () => {
+  it("is not drawn on a console section (its gallery has no layout switch)", () => {
+    for (const path of [
+      "/display/pages",
+      "/display/looks/kinds",
+      "/display/blocks/cells",
+    ]) {
+      h.pathname = path;
+      expect(renderToStaticMarkup(<DisplayToolbarEnd />), path).toBe("");
+    }
+  });
+
+  it("is not drawn on a place with no list (Renderers)", () => {
     h.pathname = "/display/blocks/renderers";
-    const out = renderToStaticMarkup(<DisplayToolbarEnd />);
-    expect(out).toContain('href="/display/blocks/cells"');
-    expect(out).not.toContain(`aria-label="${en["layout.gallery"]}"`);
+    expect(renderToStaticMarkup(<DisplayToolbarEnd />)).toBe("");
   });
 });
