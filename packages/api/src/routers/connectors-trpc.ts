@@ -76,6 +76,7 @@ import {
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
+import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
 import {
   deriveProviderConnection,
   providerConnectionMap,
@@ -507,6 +508,17 @@ export const connectorsRouter = router({
       broker,
       listed.connections
     );
+    // A self-hosted pod gets no control-plane poke after an OAuth flow: this
+    // refetch is where it learns what a (re)authorised connection may reach.
+    if (broker.mode === "local") {
+      await refreshUnreadConnectionScopes(broker, ctx.userId!).catch(
+        (err: unknown) =>
+          logger.warn(
+            { err },
+            "connections: could not refresh granted scopes (the list itself was returned)"
+          )
+      );
+    }
     return annotatePendingInstall(listed.connections, pendingInstall);
   }),
 
@@ -1426,6 +1438,10 @@ export const connectorsRouter = router({
    * procedure has always had). `registryConnectionId` is the registry row id, the
    * identity the sync door and connection governance rules key on.
    * `accountEmail` is not stored on the pod — returned `null`.
+   *
+   * What each connection may reach: `scopes` = the OAuth scopes its provider
+   * granted (`null` = not reported, or not read yet: `scopesReadAt` null),
+   * `scopesSource` (`granted`), `scopesReadAt`. Never the requested scopes.
    */
   allConnections: podAdminProcedure.query(async () => {
     const registry = await db
@@ -1435,6 +1451,9 @@ export const connectorsRouter = router({
         accountHint: secrets.accountHint,
         workspaceId: secrets.workspaceId,
         connectionState: secrets.connectionState,
+        grantedScopes: secrets.grantedScopes,
+        scopesSource: secrets.scopesSource,
+        scopesReadAt: secrets.scopesReadAt,
         createdAt: secrets.createdAt,
       })
       .from(secrets)
@@ -1497,6 +1516,12 @@ export const connectorsRouter = router({
         accountEmail: null,
         status,
         lastSyncedAt: lastRunAt ? new Date(lastRunAt) : null,
+        scopes:
+          r.grantedScopes && r.grantedScopes.length > 0
+            ? r.grantedScopes
+            : null,
+        scopesSource: r.scopesSource ?? null,
+        scopesReadAt: r.scopesReadAt ?? null,
         createdAt: r.createdAt,
       };
     });

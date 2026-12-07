@@ -878,6 +878,23 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "approved_from",
     addedBy: "0482_widget_definition_version_drafts.sql",
   },
+  // What a connection may reach (0485): the connection mirror writes and
+  // pod admin's Sources reads the granted scopes; a missing column fails both.
+  {
+    table: "secrets",
+    column: "granted_scopes",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  {
+    table: "secrets",
+    column: "scopes_source",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  {
+    table: "secrets",
+    column: "scopes_read_at",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {

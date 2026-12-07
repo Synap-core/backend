@@ -27539,6 +27539,13 @@ export interface SyncConnectorConnection {
 	 * of the same provider, never superseded by a reconnect (stale-connections).
 	 */
 	objectScoped?: boolean;
+	/**
+	 * The OAuth scopes the provider granted (`granted-scopes.ts`). Only the
+	 * by-id read (`getConnectionResult`) carries it; a list never does.
+	 * `undefined` = the broker did not say (keep what is stored); `null` = read,
+	 * and the provider reported none.
+	 */
+	grantedScopes?: string[] | null;
 }
 /**
  * ARGUMENT VALIDATION AT THE PROPOSE MOMENT — check the call against the verb's
@@ -43138,6 +43145,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastSyncedAt: Date | null;
 				providerId: string;
 				registryConnectionId: string;
+				scopes: string[] | null;
+				scopesReadAt: Date | null;
+				scopesSource: string | null;
 				status: string;
 				workspaceId: string | null;
 				workspaceName: string | null;
@@ -49573,6 +49583,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ApplyGovConfigChangeResult;
+		}>;
+		skillHosts: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				skills: {
+					hosts: string[];
+					name: string;
+					skillId: string;
+				}[];
+				truncated: boolean;
+			};
 		}>;
 	}>>;
 	governanceCeilings: import("@trpc/server").TRPCBuiltRouter<{
@@ -65825,6 +65847,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					kind: "proposal";
 					proposalId: string;
+				} | {
+					cellId: string;
+					kind: "cell-version";
+					version: number;
 				};
 				withMyData?: boolean | undefined;
 				workspaceId?: string | null | undefined;
