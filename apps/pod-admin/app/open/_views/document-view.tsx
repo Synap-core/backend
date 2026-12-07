@@ -42,9 +42,14 @@
  *                        reader under it, read-only (`module-frame`)
  *
  * The changes waiting on it (wave 7 slice 4): "1 proposed change" above the
- * body opens the oldest IN PLACE of it, the whole document with the change
- * marked, decided there through the request's own body and bar
- * (`proposed-changes.tsx`); once decided, the document is read again.
+ * body opens the oldest IN PLACE of it, decided there through the request's
+ * own body and bar (`proposed-changes.tsx`); once decided, the document is
+ * read again. A text edit is drawn INSIDE the document's view (founder, 7 Dec
+ * 2026: "the link to an update is a link to the view with, inside of it, the
+ * update"): the document itself at the reader's measure, inserted and removed
+ * text marked where it applies, one line saying who asked, the bar on the
+ * page; no request frame around it, no Read · Source switch (the source
+ * would be the document as it is, not as the change leaves it).
  */
 
 import { useState } from "react";
@@ -177,14 +182,18 @@ export function DocumentView({
   // browser's document page, its measure and table of contents), and a
   // stored HTML page, run FULL SIZE by default (founder, 4 Dec 2026).
   const editorPage = editable && editorDraws;
-  const page = editorPage || content.kind === "page";
+  // A change shown on a text document is drawn in the reader's place, the
+  // document with its marks at the prose measure (the editor is not mounted
+  // while it waits on you), so the page reads as a document, not a fill.
+  const changeShown = proposed.open;
+  const page = (editorPage && !changeShown) || content.kind === "page";
   const title = doc.title?.trim() || "Untitled document";
   // Read · Source on the title row, only where there is a source to show
   // (a stored page's HTML, a text's Markdown): Read is the default. Never
   // under Synap's editor: its edits go through the live room and this page
   // reads the document once, so its Source would show the text as it was
   // when the page opened, as if it were current.
-  const source = editorPage ? null : documentSource(content);
+  const source = editorPage || changeShown ? null : documentSource(content);
   const showing: DocumentMode = source ? mode : "read";
   const modes = source
     ? {

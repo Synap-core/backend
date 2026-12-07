@@ -14,6 +14,11 @@
  *           the same layer (the document with its marks, the entity's
  *           fields, the session's outputs and criteria) and the same
  *           decision bar (`DecisionBar`, `proposals.approve` / `reject`).
+ *           A text edit of a document and an entity's change are drawn
+ *           INSIDE the object's view (`changeInViewOf`): the document with
+ *           its marks, the entity's detail cell (handed `proposed` when it
+ *           declared it) or its fields, one line saying who asked, the bar;
+ *           no request frame around them.
  *           "Show as it is now" goes back to the object.
  *   several one at a time, oldest first, never merged; a picker ("2 of 3")
  *           and the overlap said when two touch the same part.
