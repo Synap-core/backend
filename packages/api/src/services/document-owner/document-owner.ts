@@ -26,7 +26,7 @@
  * facts): it is never turned into `null`.
  */
 
-import { alias } from "drizzle-orm/pg-core";
+import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { and, asc, db, drizzleSql, eq, isNull } from "@synap/database";
 import { entities, profiles } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -38,18 +38,24 @@ export interface DocumentOwner {
   profileSlug: string;
 }
 
-type EntitiesTable = typeof entities;
+/** The `entities` columns the rule reads: the table itself, or an alias of it. */
+interface EntityColumns {
+  id: AnyPgColumn;
+  documentId: AnyPgColumn;
+  deletedAt: AnyPgColumn;
+  createdAt: AnyPgColumn;
+}
 
 /** The live entities whose body `documentId` is (the owner rule's candidates). */
 export function owningEntityWhere(
   documentId: string,
-  table: EntitiesTable = entities
+  table: EntityColumns = entities
 ) {
   return and(eq(table.documentId, documentId), isNull(table.deletedAt));
 }
 
 /** The owner rule's order: the oldest first, the id breaks a tie. */
-export function owningEntityOrder(table: EntitiesTable = entities) {
+export function owningEntityOrder(table: EntityColumns = entities) {
   return [asc(table.createdAt), asc(table.id)] as const;
 }
 
