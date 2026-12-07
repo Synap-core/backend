@@ -794,7 +794,7 @@ export async function applyPodCareAnswer(
     const answer = slot?.answer as SlotAnswer | undefined;
     if (!slot || !answer) return done({ ran: false, reason: "no_answer" });
     const by = answer.answeredBy;
-    if (!owner || !isUuid(by) || by !== owner || s.userId !== owner)
+    if (!owner || !isUuid(by) || s.userId !== owner)
       return done({ ran: false, reason: "not_the_owner" });
     if (answer.via === "relayed")
       return done({ ran: false, reason: "relayed" });
