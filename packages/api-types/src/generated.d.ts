@@ -22859,6 +22859,27 @@ export interface InboundWebhookSource {
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
 }
+export type PdfEngineState = "down" | "off" | "ok";
+/** What a page shows after "PDF on the pod". */
+export type DocumentPdfExportAnswer = {
+	fileEntityId: string;
+	status: "created";
+	title: string;
+} | {
+	proposalId: string | null;
+	reviewUrl: string | null;
+	status: "proposed";
+} | {
+	/**
+	 * The refusal's machine code (`PDF_ENGINE_OFF`, `DOCUMENT_NOT_READABLE`,
+	 * `NOT_A_TEXT_DOCUMENT`, …) for the page's own words; `null` when the
+	 * failure carried none.
+	 */
+	code: string | null;
+	/** The door's own sentence: a detail, never the headline. */
+	detail: string;
+	status: "failed";
+};
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
 	"saved_without_ai",
@@ -44000,6 +44021,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				alreadyEnded?: undefined;
 				success: boolean;
+			};
+		}>;
+		exportPdf: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: DocumentPdfExportAnswer;
+		}>;
+		exportStatus: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				pdfEngine: PdfEngineState;
 			};
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
