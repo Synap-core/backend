@@ -72,10 +72,7 @@ import { storage } from "@synap/storage";
 import { workspaceRuntimePrimarySurfaceSchema } from "../schemas/workspace-primary-surface.js";
 import { visualIdentitySchema } from "../schemas/visual-identity.js";
 import { assertPrimarySurfaceOpens } from "../services/workspace-primary-surface-check.js";
-import {
-  healthIgnoreKeyRefusal,
-  normalizeHealthIgnore,
-} from "../services/space-contract/space-health.js";
+import { normalizeHealthIgnore } from "../services/space-contract/space-health.js";
 import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { logger, isPodReadableWorkspace } from "./workspaces/helpers.js";
