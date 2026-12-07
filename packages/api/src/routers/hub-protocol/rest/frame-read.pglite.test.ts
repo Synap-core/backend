@@ -774,6 +774,244 @@ describe("what a space runs, read through the door (the machinery reads)", () =>
   });
 });
 
+describe("one object of the machinery, read through the door (the per-object engine reads)", () => {
+  // A's page in A's second space. Rules out "the door answers an object the
+  // viewer cannot read" (B's, in B's space, answered as NOT_FOUND and never
+  // carrying its content), "the answer carries a prompt, an address, a
+  // trigger's settings, a run's payload or a step's inputs", and "a run's
+  // steps come back without their status".
+  const surface = { kind: "document", id: C_PAGE };
+  const AUTO_C = randomUUID();
+  const AUTO_B = randomUUID();
+  const RUN_C = randomUUID();
+  const RUN_B = randomUUID();
+  const PB_C = randomUUID();
+  const PB_B = randomUUID();
+  const CAP_C = randomUUID();
+  const CAP_B = randomUUID();
+
+  beforeAll(async () => {
+    const flow = JSON.stringify({
+      nodes: [
+        {
+          id: "t",
+          type: "trigger",
+          position: { x: 1, y: 2 },
+          data: {
+            triggerType: "event",
+            config: {
+              eventPattern: "entity.transition.completed",
+              filters: { profileSlug: "deal" },
+              secretHeader: "hdr-s3cret",
+            },
+          },
+        },
+        {
+          id: "w",
+          type: "webhook",
+          data: { label: "Ping", url: "https://hooks.example/s3cret-url" },
+        },
+        {
+          id: "r",
+          type: "playbook_run",
+          data: {
+            playbookId: PB_C,
+            playbookName: "Follow up",
+            prompt: "private prompt",
+          },
+        },
+      ],
+      edges: [
+        { id: "e1", source: "t", target: "w" },
+        { id: "e2", source: "w", target: "r", label: "then" },
+      ],
+    });
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, state, metadata, run_count, success_count, failure_count)
+       values ($1,$2,$3,'Obj C rule','event',$4::jsonb,$5::jsonb,'active','{}','{}',3,2,1),
+              ($6,$7,$8,'Obj B rule','manual','{}'::jsonb,'{"nodes":[{"id":"bt","type":"trigger","data":{"label":"B only"}}],"edges":[]}'::jsonb,'active','{}','{}',1,1,0)`,
+      [
+        AUTO_C,
+        WC,
+        A,
+        JSON.stringify({
+          eventPattern: "entity.transition.completed",
+          secretToken: "trigger-s3cret",
+        }),
+        flow,
+        AUTO_B,
+        WB,
+        B,
+      ]
+    );
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status, trigger_payload, started_at)
+       values ($1,$2,$3,'failed','{"email":"obj-lead@x.test"}'::jsonb, now()),
+              ($4,$5,$6,'completed','{}'::jsonb, now())`,
+      [RUN_C, AUTO_C, WC, RUN_B, AUTO_B, WB]
+    );
+    await q(
+      `insert into automation_step_runs (run_id, node_id, status, resolved_inputs, output, error_message)
+       values ($1,'t','completed','{"in":"step-input-s3cret"}'::jsonb,'{"out":"step-output-s3cret"}'::jsonb,null),
+              ($1,'w','failed','{}'::jsonb,'{}'::jsonb,'timed out'),
+              ($2,'bt','completed','{}'::jsonb,'{}'::jsonb,null)`,
+      [RUN_C, RUN_B]
+    );
+    const stages = JSON.stringify([
+      {
+        key: "draft",
+        name: "Draft",
+        goal: "Write it",
+        category: "started",
+        criteria: [
+          { key: "c1", statement: "Reads well", check: { kind: "judge" } },
+        ],
+        expectedOutputs: [
+          { key: "post", kind: "document", label: "Post", owner: "human" },
+        ],
+      },
+    ]);
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, stages, guidance)
+       values ($1,$2,$3,'Obj C playbook','private goal text',$4::jsonb,'[{"ref":"guidance-s3cret"}]'::jsonb),
+              ($5,$6,$7,'Obj B playbook','g','[]'::jsonb,'[]'::jsonb)`,
+      [PB_C, WC, A, stages, PB_B, WB, B]
+    );
+    await q(
+      `insert into capabilities (id, workspace_id, created_by, name, metadata)
+       values ($1,$2,$3,'Obj C capability','{"internal":"cap-s3cret"}'::jsonb),
+              ($4,$5,$6,'Obj B capability','{}'::jsonb)`,
+      [CAP_C, WC, A, CAP_B, WB, B]
+    );
+  });
+
+  const get = async (op: string, id: string) => {
+    const res = await read({ surface, op, params: { id } });
+    return { res, body: await res.json() };
+  };
+  const NOT_THERE = ["Obj B", "B only", RUN_B];
+
+  it("playbooks.get: the definition with its stages, never the goal template or guidance; another space's is refused", async () => {
+    const { res, body } = await get("playbooks.get", PB_C);
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({
+      id: PB_C,
+      name: "Obj C playbook",
+      stages: [
+        {
+          key: "draft",
+          goal: "Write it",
+          criteria: [{ key: "c1", check: "judge" }],
+          expectedOutputs: [{ label: "Post", owner: "human" }],
+        },
+      ],
+    });
+    const wire = JSON.stringify(body);
+    for (const leaked of [
+      "private goal text",
+      "guidance-s3cret",
+      "goalTemplate",
+    ])
+      expect(wire).not.toContain(leaked);
+    const other = await get("playbooks.get", PB_B);
+    expect(other.res.status).not.toBe(200);
+    expect(JSON.stringify(other.body)).not.toContain("Obj B");
+  });
+
+  it("automations.get: the flow with the keys a map reads and its recent runs with per-step status; no prompt, address, setting, payload or step input; another space's is refused", async () => {
+    const { res, body } = await get("automations.get", AUTO_C);
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({
+      id: AUTO_C,
+      trigger: { eventPattern: "entity.transition.completed" },
+      runCounts: { total: 3, succeeded: 2, failed: 1 },
+      flowCut: false,
+    });
+    const nodes = body.flowDefinition.nodes as Array<Record<string, unknown>>;
+    expect(nodes.map((n) => n.id)).toEqual(["t", "w", "r"]);
+    expect(nodes[0]).toMatchObject({
+      data: {
+        triggerType: "event",
+        config: { filters: { profileSlug: "deal" } },
+      },
+    });
+    expect(nodes[2]).toMatchObject({
+      data: { playbookId: PB_C, playbookName: "Follow up" },
+    });
+    expect(body.flowDefinition.edges).toHaveLength(2);
+    expect(body.runs).toHaveLength(1);
+    expect(body.runs[0]).toMatchObject({
+      id: RUN_C,
+      status: "failed",
+      nodeStatus: { t: "completed", w: "failed" },
+    });
+    const wire = JSON.stringify(body);
+    for (const leaked of [
+      "private prompt",
+      "s3cret",
+      "hooks.example",
+      "obj-lead@x.test",
+      "position",
+      "triggerConfig",
+    ])
+      expect(wire).not.toContain(leaked);
+    const other = await get("automations.get", AUTO_B);
+    expect(other.res.status).not.toBe(200);
+    for (const t of NOT_THERE)
+      expect(JSON.stringify(other.body)).not.toContain(t);
+  });
+
+  it("automations.run: the run with each step's status and its error, no payload and no step input or output; another space's is refused", async () => {
+    const { res, body } = await get("automations.run", RUN_C);
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({
+      id: RUN_C,
+      automationId: AUTO_C,
+      status: "failed",
+      nodeStatus: { t: "completed", w: "failed" },
+    });
+    expect(
+      (
+        body.steps as Array<{ nodeId: string; errorMessage: string | null }>
+      ).find((s) => s.nodeId === "w")?.errorMessage
+    ).toBe("timed out");
+    const wire = JSON.stringify(body);
+    for (const leaked of ["obj-lead@x.test", "s3cret", "triggerPayload"])
+      expect(wire).not.toContain(leaked);
+    const other = await get("automations.run", RUN_B);
+    expect(other.res.status).not.toBe(200);
+    expect(JSON.stringify(other.body)).not.toContain("bt");
+  });
+
+  it("capabilities.get: the capability with its parts, never its metadata; another space's is refused", async () => {
+    const { res, body } = await get("capabilities.get", CAP_C);
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({
+      id: CAP_C,
+      name: "Obj C capability",
+      extends: null,
+      addOns: [],
+      parts: { connections: [], builtins: [], skills: [] },
+    });
+    expect(JSON.stringify(body)).not.toContain("cap-s3cret");
+    const other = await get("capabilities.get", CAP_B);
+    expect(other.res.status).not.toBe(200);
+    expect(JSON.stringify(other.body)).not.toContain("Obj B");
+  });
+
+  it("an op of this set asked with no id is the frame's 400, not a server error", async () => {
+    for (const op of [
+      "playbooks.get",
+      "automations.get",
+      "automations.run",
+      "capabilities.get",
+    ]) {
+      const res = await read({ surface, op, params: {} });
+      expect(res.status, op).toBe(400);
+    }
+  });
+});
+
 describe("a pod app's board ({kind: board, documentId})", () => {
   const surface = { kind: "board", documentId: BOARD_A };
 

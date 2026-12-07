@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_READ_OP_NAMES,
   CELL_BRIDGE_SDK,
@@ -26,6 +27,11 @@ import {
   projectPillarsAnswer,
   automationsListAnswer,
   automationRunsAnswer,
+  automationGetAnswer,
+  automationRunAnswer,
+  playbookGetAnswer,
+  capabilityGetAnswer,
+  AUTOMATION_FRAME_MAX_NODES,
   playbooksListAnswer,
   surfacesOfAnswer,
   connectionsListAnswer,
@@ -494,6 +500,10 @@ describe("the read allowlist", () => {
         "surfaces.of",
         "connections.list",
         "capabilities.list",
+        "playbooks.get",
+        "automations.get",
+        "automations.run",
+        "capabilities.get",
         "space.health",
         "pod.forecasts",
       ].sort()
@@ -1059,6 +1069,64 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
     expect(
       pickBridgeParams("surfaces.of", { kind: "workspace", id: "w1", ...spoof })
     ).toEqual({ kind: "workspace", id: "w1" });
+  });
+});
+
+describe("one object of the machinery: lean answers (the per-object engine reads)", () => {
+  it("each op names one object by its id, nothing else", () => {
+    const spoof = { workspaceId: "w", projectId: "p", limit: 5 };
+    for (const op of [
+      "playbooks.get",
+      "automations.get",
+      "automations.run",
+      "capabilities.get",
+    ] as const)
+      expect(pickBridgeParams(op, { id: "x", ...spoof })).toEqual({ id: "x" });
+  });
+
+  it("none of them reads across a project's spaces: they are reads of one object by its id", () => {
+    for (const op of [
+      "playbooks.get",
+      "automations.get",
+      "automations.run",
+      "capabilities.get",
+    ] as const)
+      expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has(op)).toBe(false);
+  });
+
+  it("an answer that was not its read throws, never an empty object", () => {
+    expect(() => playbookGetAnswer({})).toThrow();
+    expect(() => automationGetAnswer({}, [])).toThrow();
+    expect(() => automationRunAnswer({ run: {} })).toThrow();
+    expect(() => capabilityGetAnswer({ capability: {} })).toThrow();
+  });
+
+  it("automations.get cuts a flow past the step ceiling and says so, and drops the edges of a cut step", () => {
+    const nodes = Array.from(
+      { length: AUTOMATION_FRAME_MAX_NODES + 3 },
+      (_, i) => ({ id: `n${i}`, type: "command", data: { prompt: "p" } })
+    );
+    const last = nodes[nodes.length - 1]!.id;
+    const answer = automationGetAnswer(
+      {
+        id: "a",
+        name: "A",
+        flowDefinition: {
+          nodes,
+          edges: [
+            { id: "ok", source: "n0", target: "n1" },
+            { id: "cut", source: "n0", target: last },
+          ],
+        },
+      },
+      []
+    );
+    expect(answer.flowDefinition.nodes).toHaveLength(
+      AUTOMATION_FRAME_MAX_NODES
+    );
+    expect(answer.flowDefinition.edges.map((e) => e.id)).toEqual(["ok"]);
+    expect(answer.flowCut).toBe(true);
+    expect(JSON.stringify(answer)).not.toContain('"prompt"');
   });
 });
 
