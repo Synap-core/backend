@@ -63,6 +63,14 @@ vi.mock("../utils/document-edit-access.js", async (importOriginal) => {
   };
 });
 
+// The owner and share reads have their own suite (documents.owner.pglite.test.ts).
+vi.mock("../services/document-owner/document-owner.js", () => ({
+  readDocumentOwner: vi.fn(async () => null),
+}));
+vi.mock("../services/sharing/can-share-document.js", () => ({
+  canShareDocument: vi.fn(async () => false),
+}));
+
 const { documentsRouter } = await import("./documents.js");
 const caller = documentsRouter.createCaller({
   userId: "user-1",
