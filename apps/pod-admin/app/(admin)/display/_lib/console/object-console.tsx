@@ -16,6 +16,11 @@
  *
  * Pod admin chrome only: what the canvas draws is the item's own renderer
  * (a cell in its frame, a page in its page frame), never re-drawn here.
+ *
+ * "Open as its own page" (founder, 7 Dec 2026) is a small icon button at the
+ * end of the canvas's switch row, never a header button or a ⋯ item: it opens
+ * the item's reader page (`/open/cell/<key>`, `/open/document/<id>`), the
+ * same one a shared link opens, in this tab.
  */
 import {
   Button,
@@ -25,8 +30,14 @@ import {
   DropdownTrigger,
   Tab,
   Tabs,
+  Tooltip,
 } from "@heroui/react";
-import { ChevronRight, MoreHorizontal, PanelRight } from "lucide-react";
+import {
+  ChevronRight,
+  Maximize2,
+  MoreHorizontal,
+  PanelRight,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useEffect, useId, useState, type ReactNode } from "react";
@@ -79,6 +90,12 @@ export interface InspectorTab {
   content: ReactNode;
 }
 
+/** What the canvas may ask of the console: show one inspector tab. */
+export interface ConsoleCanvasApi {
+  /** Select the inspector's `tab`; under 1024 px, open its drawer too. */
+  openInspector: (tab: string) => void;
+}
+
 export function ObjectConsole<K extends string>({
   back,
   Icon,
@@ -92,6 +109,7 @@ export function ObjectConsole<K extends string>({
   view,
   onView,
   canvasCaption,
+  pageHref,
   canvas,
   inspector,
 }: {
@@ -114,20 +132,34 @@ export function ObjectConsole<K extends string>({
   onView: (next: K) => void;
   /** One quiet line over the canvas (what it is drawn on). */
   canvasCaption?: ReactNode;
-  canvas: ReactNode;
+  /** The item's own page: the small icon at the end of the switch row. */
+  pageHref?: string | null;
+  /** The thing itself; a function when its states lead to the inspector. */
+  canvas: ReactNode | ((api: ConsoleCanvasApi) => ReactNode);
   inspector: readonly InspectorTab[];
 }) {
   const t = useT(CATALOGS);
   const docked = useMediaQuery(INSPECTOR_DOCKED);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tab, setTab] = useState<string | null>(null);
+  const openInspector = (key: string) => {
+    setTab(key);
+    if (!docked) setDrawerOpen(true);
+  };
   // Widening the window docks the inspector: a drawer left open would come
   // back open the next time the window narrows.
   useEffect(() => {
     if (docked) setDrawerOpen(false);
   }, [docked]);
   const panel = (
-    <InspectorTabs tabs={inspector} label={t("console.inspector")} />
+    <InspectorTabs
+      tabs={inspector}
+      label={t("console.inspector")}
+      selected={tab}
+      onSelect={setTab}
+    />
   );
+  const pageName = t("console.openPage");
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -213,7 +245,7 @@ export function ObjectConsole<K extends string>({
         }
       >
         <section aria-label={title} className="flex min-w-0 flex-col gap-3">
-          {(views.length > 1 || canvasCaption) && (
+          {(views.length > 1 || canvasCaption || pageHref) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               {views.length > 1 ? (
                 <SegmentedChoice<K>
@@ -225,15 +257,33 @@ export function ObjectConsole<K extends string>({
               ) : (
                 <span />
               )}
-              {canvasCaption && (
-                <span className="min-w-0 truncate text-[12px] text-foreground/65">
-                  {canvasCaption}
-                </span>
-              )}
+              <div className="flex min-w-0 items-center gap-2">
+                {canvasCaption && (
+                  <span className="min-w-0 truncate text-[12px] text-foreground/65">
+                    {canvasCaption}
+                  </span>
+                )}
+                {pageHref && (
+                  <Tooltip content={pageName} delay={300} closeDelay={0}>
+                    <Button
+                      as={Link}
+                      href={pageHref}
+                      isIconOnly
+                      size="sm"
+                      variant="light"
+                      radius="md"
+                      aria-label={pageName}
+                      className="text-foreground/65"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" aria-hidden />
+                    </Button>
+                  </Tooltip>
+                )}
+              </div>
             </div>
           )}
           <div className="min-h-[16rem] rounded-2xl bg-foreground/[0.03] p-4 ring-1 ring-inset ring-foreground/10 sm:p-6">
-            {canvas}
+            {typeof canvas === "function" ? canvas({ openInspector }) : canvas}
           </div>
         </section>
         {docked ? (
@@ -340,15 +390,23 @@ export function ConsoleItemMissing({
 function InspectorTabs({
   tabs,
   label,
+  selected,
+  onSelect,
 }: {
   tabs: readonly InspectorTab[];
   label: string;
+  /** The tab shown; null = the first. */
+  selected: string | null;
+  onSelect: (key: string) => void;
 }) {
   if (tabs.length === 1) return <>{tabs[0]!.content}</>;
+  const current = tabs.find((tab) => tab.key === selected)?.key ?? tabs[0]!.key;
   return (
     <Tabs
       aria-label={label}
       variant="underlined"
+      selectedKey={current}
+      onSelectionChange={(key) => onSelect(String(key))}
       classNames={{
         tabList: "gap-4 px-0",
         tab: "h-9 px-1",

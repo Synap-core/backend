@@ -75,6 +75,7 @@ import { assertPrimarySurfaceOpens } from "../services/workspace-primary-surface
 import { normalizeHealthIgnore } from "../services/space-contract/space-health.js";
 import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
+import { applyWorkspaceStartPage } from "../services/workspace-start-page.js";
 import { logger, isPodReadableWorkspace } from "./workspaces/helpers.js";
 import {
   SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
@@ -715,13 +716,13 @@ const coreProcedures = {
         };
       }
 
-      const dbConn = await getDb();
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-      await workspaceRepo.setPrimarySurface(
-        input.workspaceId,
-        input.primarySurface,
-        ctx.userId
-      );
+      // The workspace's home binding (canonical, the one resolution reads it)
+      // and its `primarySurface` mirror (`workspace-start-page.ts`).
+      await applyWorkspaceStartPage({
+        workspaceId: input.workspaceId,
+        primarySurface: input.primarySurface,
+        userId: ctx.userId,
+      });
 
       auditLog({
         subjectType: "workspaces",

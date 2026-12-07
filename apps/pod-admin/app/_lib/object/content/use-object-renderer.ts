@@ -208,6 +208,9 @@ export function couldDrawHere(
   if (subject.kind === "entity") return true;
   if (subject.kind === "document")
     return bundleFallback(status, subject) !== null;
+  // An engine object's page or a scope's Home: a binding may name any cell
+  // (its pages are wired by lane H of wave eb60e1fd).
+  if (subject.kind !== "view") return true;
   return (
     frames.some((c) => c.viewTypes.includes(subject.viewType)) ||
     bundleFallback(status, subject) !== null

@@ -96,6 +96,7 @@ import {
 import { keyHref } from "../keys/_lib/key-model";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleRole } from "./side-nav-role";
+import type { ConsoleRole } from "../../../lib/route-policy";
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -207,6 +208,19 @@ const CATEGORY_ORDER: ResultCategory[] = [
   "audit",
 ];
 
+/**
+ * The categories this viewer's palette asks for: only those whose destination
+ * they may open (a result that lands on /forbidden is not a result). A
+ * member's never include an admin door, and their reads are never sent.
+ */
+export function reachableSearchCategories(role: ConsoleRole): SearchCategory[] {
+  return CATEGORY_ORDER.filter(
+    (c): c is SearchCategory =>
+      !isFoundCategory(c) &&
+      navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
+  );
+}
+
 // ─── Component ─────────────────────────────────────────────────────
 
 export function SearchModal({ isOpen, onClose }: SearchModalProps) {
@@ -217,17 +231,7 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
   const listboxId = useId();
   const optionId = (idx: number) => `${listboxId}-option-${idx}`;
   const role = useConsoleRole();
-  // Only the categories whose destination this viewer may open: a result
-  // that lands on /forbidden is not a result.
-  const reachable = useMemo(
-    () =>
-      CATEGORY_ORDER.filter(
-        (c): c is SearchCategory =>
-          !isFoundCategory(c) &&
-          navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
-      ),
-    [role]
-  );
+  const reachable = useMemo(() => reachableSearchCategories(role), [role]);
   const can = (c: SearchCategory) => isOpen && reachable.includes(c);
 
   // Reset internal state every time the modal opens — operators expect a

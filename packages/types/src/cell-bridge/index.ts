@@ -48,7 +48,10 @@
  *   7. Tokens, when a host hands them in (the `tokens` option of
  *      `wrapHtmlForFrame`, built by `frameTokensCss`): the host's `--synap-*`
  *      values in the reader's theme, as the frame's first style; then the
- *      project's brand (the `brand` option, `frameTokensWithBrand`).
+ *      project's brand (the `brand` option, `frameTokensWithBrand`). A page
+ *      that draws with the tokens also gets the themed base
+ *      (`CELL_FRAME_THEMED_BASE`: the reader's surface, text colour and body
+ *      font, at zero specificity so the author's own styles win).
  *   8. Context, when the host gives it (`window.synap.context()`,
  *      `surface-context.ts`, contract v3): the anchor, its space, project and
  *      goal, the host's filters, the brand, the locale and the theme. Plain
@@ -102,6 +105,14 @@ export {
   automationsListAnswer,
   automationRunsAnswer,
   automationTriggerSummary,
+  automationGetAnswer,
+  automationRunAnswer,
+  playbookGetAnswer,
+  capabilityGetAnswer,
+  AUTOMATION_FRAME_MAX_NODES,
+  AUTOMATION_FRAME_MAX_EDGES,
+  AUTOMATION_FRAME_RECENT_RUNS,
+  type AutomationRunFrameRow,
   playbooksListAnswer,
   surfacesOfAnswer,
   connectionsListAnswer,
@@ -159,15 +170,26 @@ export {
   CELL_FRAME_CSP_DIRECTIVES,
   CELL_FRAME_MAX_BYTES,
   CELL_FRAME_SANDBOX,
+  CELL_FRAME_THEMED_BASE,
   FRAME_TOKEN_PREFIX,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
   cellFrameHeadBlock,
   frameTokensCss,
+  frameUsesTokens,
   htmlByteLength,
   wrapHtmlForFrame,
   type CellFrameOptions,
 } from "./frame.js";
+export {
+  FRAME_TOKEN_GUESSES,
+  FRAME_TOKEN_NAMES,
+  MAX_UNKNOWN_FRAME_TOKENS,
+  isFrameTokenName,
+  nearestFrameToken,
+  unknownFrameTokens,
+  type UnknownFrameToken,
+} from "./frame-token-names.js";
 export {
   CELL_FRAME_LINK_DOOR,
   FRAME_NAVIGATE_TYPE,
@@ -193,6 +215,17 @@ export {
   type FrameModuleAnswer,
   type FrameModuleRequest,
 } from "./frame-modules.js";
+export {
+  CELL_FRAME_HOTKEY_SCRIPT,
+  FRAME_HOTKEY_COMMAND_BAR,
+  FRAME_HOTKEY_TYPE,
+  FRAME_HOTKEYS,
+  isCommandBarChord,
+  parseFrameHotkey,
+  type FrameHotkey,
+  type FrameHotkeyMessage,
+  type HotkeyEventLike,
+} from "./frame-hotkeys.js";
 export { frameExternalOrigins } from "./external-origins.js";
 export {
   frameEsmShAt,

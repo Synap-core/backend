@@ -24,6 +24,9 @@
  * approval per space, write mode); `narrow` and `setWriteMode` are the
  * owner's; `adminPodApps` / `adminRevokeClient` / `adminPolicy` /
  * `adminSetPolicy` the pod admin's, never an agent's.
+ *
+ * Apps MADE on the pod (`madeOnPod`) are not this table: they are entities of
+ * the system kind `app` (design 490b7334), read through the access layer.
  */
 
 import { presenceInput } from "../utils/presence-input.js";
@@ -64,6 +67,9 @@ import {
   setPodAppPolicy,
 } from "../services/pod-app-policy.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
+import { readMadeOnPod } from "../services/made-on-pod.js";
+import { AccessContext } from "../access/index.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
 import type { Context } from "../types/context.js";
 
 const PublicId = z.string().min(1).max(200);
@@ -498,4 +504,21 @@ export const appsRouter = router({
         unverifiedLive: await countLiveUnverifiedConnections(),
       };
     }),
+
+  /**
+   * "Made on your pod" (pod admin › Apps): the app RECORDS (system kind `app`)
+   * and the published sites no record names yet, each section failing on its
+   * own (`services/made-on-pod.ts`). Every member reads what the access layer
+   * lets them read; a pod admin, as a person, reads all (decision 58ced0a0).
+   */
+  madeOnPod: protectedProcedure.query(async ({ ctx }) => {
+    const asPerson = !isAgentCaller({
+      agentUserId: ctx.agentUserId,
+      keyType: ctx.keyType,
+    });
+    return readMadeOnPod({
+      access: AccessContext.from(ctx),
+      podAdmin: asPerson && (await isPodAdmin(ctx.userId)),
+    });
+  }),
 });
