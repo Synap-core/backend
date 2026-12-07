@@ -308,54 +308,6 @@ export function registerChatRoutes(app: HubHono): void {
     });
   });
 
-  // ── GET /chat/turns/:turnId/events ───────────────────────────────────────
-  registerOpenApi(app, {
-    method: "get",
-    path: "/chat/turns/:turnId/events",
-    tags: ["Chat"],
-    summary: "Replay an app's chat turn after a disconnect (SSE)",
-    description:
-      "The turn's journaled frames after `after` (exclusive event seq), as AI-SDK UI message stream v1; the stream then closes. " +
-      "Read again with the last seq while the turn still runs. Requires hub-protocol.read scope.",
-    request: { params: TurnIdParams },
-    responses: {
-      200: {
-        description: "text/event-stream of the journaled frames",
-        schema: z.string(),
-      },
-      400: { description: "Invalid turnId or after", schema: ErrorSchema },
-      403: {
-        description: "Missing scope, or an agent key",
-        schema: ErrorSchema,
-      },
-      404: { description: "Chat turn not found", schema: ErrorSchema },
-    },
-  });
-
-  app.get("/chat/turns/:turnId/events", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.read required" },
-        403
-      );
-    }
-    const agentRefusal = refuseAgent(c);
-    if (agentRefusal) return agentRefusal;
-    const turnId = requireUuidParam(c, "turnId");
-    if (turnId instanceof Response) return turnId;
-    const after = parseAfterSeq(c.req.query("after"));
-    if (after === null) {
-      return c.json({ error: "after must be a non-negative integer" }, 400);
-    }
-    const turn = await findAppTurn(
-      turnId,
-      c.get("userId") as string,
-      getRequestGrant()
-    );
-    if (!turn) return c.json({ error: "Chat turn not found" }, 404);
-    return chatTurnEventsResponse(c, turn, after);
-  });
-
   // ── POST /chat/turns/:turnId/cancel ──────────────────────────────────────
   registerOpenApi(app, {
     method: "post",
@@ -404,6 +356,54 @@ export function registerChatRoutes(app: HubHono): void {
       return c.json({ error: "Chat turn not found or no longer active" }, 404);
     }
     return cancelChatTurnResponse(c, { turnId: turn.id, userId });
+  });
+
+  // ── GET /chat/turns/:turnId/events ───────────────────────────────────────
+  registerOpenApi(app, {
+    method: "get",
+    path: "/chat/turns/:turnId/events",
+    tags: ["Chat"],
+    summary: "Replay an app's chat turn after a disconnect (SSE)",
+    description:
+      "The turn's journaled frames after `after` (exclusive event seq), as AI-SDK UI message stream v1; the stream then closes. " +
+      "Read again with the last seq while the turn still runs. Requires hub-protocol.read scope.",
+    request: { params: TurnIdParams },
+    responses: {
+      200: {
+        description: "text/event-stream of the journaled frames",
+        schema: z.string(),
+      },
+      400: { description: "Invalid turnId or after", schema: ErrorSchema },
+      403: {
+        description: "Missing scope, or an agent key",
+        schema: ErrorSchema,
+      },
+      404: { description: "Chat turn not found", schema: ErrorSchema },
+    },
+  });
+
+  app.get("/chat/turns/:turnId/events", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.read required" },
+        403
+      );
+    }
+    const agentRefusal = refuseAgent(c);
+    if (agentRefusal) return agentRefusal;
+    const turnId = requireUuidParam(c, "turnId");
+    if (turnId instanceof Response) return turnId;
+    const after = parseAfterSeq(c.req.query("after"));
+    if (after === null) {
+      return c.json({ error: "after must be a non-negative integer" }, 400);
+    }
+    const turn = await findAppTurn(
+      turnId,
+      c.get("userId") as string,
+      getRequestGrant()
+    );
+    if (!turn) return c.json({ error: "Chat turn not found" }, 404);
+    return chatTurnEventsResponse(c, turn, after);
   });
 
   // ── POST /chat/stream (deprecated) ───────────────────────────────────────

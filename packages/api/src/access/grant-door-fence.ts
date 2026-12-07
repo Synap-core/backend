@@ -1200,6 +1200,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // the gate is the verb that lets an app use it, `chat.stream` (an app that
   // may not run a turn has no use for the list), as POST /chat/stream.
   [/^\/ai-providers\/available\/?$/, NARROWED("chat", [], "stream")],
+  // GET /chat/turns/:turnId/events (the replay of an app's durable turn): the
+  // turn is found through the grant's person and refused when its workspace is
+  // beyond `chat.stream` (`findAppTurn`, rest/chat.ts), so the verb that lets an
+  // app run a turn is the verb that lets it follow one.
+  [/^\/chat\/turns\/[^/]+\/events\/?$/, NARROWED("chat", [], "stream")],
   [/^\/messaging\/accounts\/?$/, PERSON("messaging")],
   // How the person's connected tools are doing (finding 67b6c332, founder,
   // 2026-11-17: an agent could not tell whether a Google connection kept
