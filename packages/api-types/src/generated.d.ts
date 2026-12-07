@@ -7544,14 +7544,23 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"limit"
 	];
+	readonly "automations.get": readonly [
+		"id"
+	];
 	readonly "automations.list": readonly [
 		"status",
 		"limit",
 		"offset"
 	];
+	readonly "automations.run": readonly [
+		"id"
+	];
 	readonly "automations.runs": readonly [
 		"automationId",
 		"limit"
+	];
+	readonly "capabilities.get": readonly [
+		"id"
 	];
 	readonly "capabilities.list": readonly [
 		"limit"
@@ -7620,6 +7629,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "playbook.scorecard": readonly [
 		"playbookId"
+	];
+	readonly "playbooks.get": readonly [
+		"id"
 	];
 	readonly "playbooks.list": readonly [
 		"status",
@@ -11628,6 +11640,8 @@ export interface EffectiveProperty extends PropertyDef {
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
  *
  *   `"user"`      — a `renderer_bindings` row scoped to the calling user.
+ *   `"project"`   — a `renderer_bindings` row scoped to the project the host
+ *                   passed (0487).
  *   `"pod"`       — a `renderer_bindings` row scoped pod-wide.
  *   `"workspace"` — a workspace binding: a `renderer_bindings` row scoped to a
  *                   workspace, OR the legacy `workspaces.settings
@@ -11641,7 +11655,7 @@ export interface EffectiveProperty extends PropertyDef {
  * `@synap-core/cell-runtime`, whose precedence flip fires on that value alone),
  * so widening the union changes no behaviour.
  */
-export type ProfileRendererSource = "default" | "pod" | "profile" | "user" | "workspace";
+export type ProfileRendererSource = "default" | "pod" | "profile" | "project" | "user" | "workspace";
 /**
  * Capability renderers — the capability-subject analogue of a profile's
  * `defaultRenderers`. A capability is NOT a row in `profiles` (it lives in the
@@ -60417,6 +60431,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | undefined;
 				profileSlug: string;
+				projectId?: string | undefined;
 				subjectId?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -60675,6 +60690,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				contentKind: "collection" | "entity-card" | "entity-detail" | "entity-profile";
 				profileSlug: string;
+				projectId?: string | undefined;
 				ref: {
 					cellKey: string;
 					displayMode?: string | undefined;
@@ -60740,7 +60756,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "source-app";
 					title?: string | undefined;
 				} | null;
-				scope?: "pod" | "user" | "workspace" | undefined;
+				scope?: "pod" | "project" | "user" | "workspace" | undefined;
 				subjectId?: string | undefined;
 				surface?: "app" | "mcp-app" | undefined;
 			};
