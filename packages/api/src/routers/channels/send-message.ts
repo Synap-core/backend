@@ -355,8 +355,10 @@ export const sendMessageProcedure = protectedProcedure
     // A capture room: the owner's comment is a turn (founder rule 2026-10-12),
     // and the agent that answers it sees the note and the current suggestions.
     // Turn-only: the message persists the caller's context, never the note.
+    // Never for an app's turn: a capture turn is a second agent turn
+    // (`triggerAutoRespond`) that is not signed under the Synap AI ceiling.
     let captureTurn: Awaited<ReturnType<typeof planCaptureCommentTurn>> = null;
-    if (!input.ephemeral && !ctx.agentUserId) {
+    if (!input.ephemeral && !ctx.agentUserId && !ctx.appTurn) {
       try {
         captureTurn = await planCaptureCommentTurn({ channelId, userId });
       } catch (err) {
@@ -1092,6 +1094,9 @@ export const sendMessageProcedure = protectedProcedure
       workspaceId,
       sourceMessageId: userMessageId,
       agentUserId: agentUserId ?? resolvedService.agentUserId,
+      // An app started this turn (the Hub app turn door): its delegation reads
+      // under the person's Synap AI ceiling only, and is never left unsigned.
+      ...(ctx.appTurn ? { ceilingRequired: true } : {}),
       mcpServers: mcpServersList,
       deepAnalysis: input.deepAnalysis,
       ...(agentOverrides !== undefined ? { agentOverrides } : {}),

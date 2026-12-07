@@ -15,13 +15,15 @@
  *           step that gives it a look pod admin can draw.
  *
  * What a frame says once it runs (a cell that stops) is the frame's own
- * state (`module-frame`, `draw-failure`), not this one.
+ * state (`module-frame`, `draw-failure`), not this one; except a frame that
+ * says it needs a subject (`needs-subject`): that is NOTHING TO SHOW, drawn
+ * here as `empty` by `ModuleFrameEnd`.
  */
 import { Button } from "@heroui/react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { markChipStyle } from "../../../components/gallery-card";
 import { ResourceRowError } from "../../../components/resource-row";
-import { IdentityMark } from "./cell-thumb";
 
 export type PreviewStateKind = "empty" | "failed" | "app";
 
@@ -91,6 +93,32 @@ export function PreviewState({
           {door}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The item's mark and, when it has one, its word, where no cell is drawn. */
+export function IdentityMark({
+  Icon,
+  label,
+  color,
+}: {
+  Icon: LucideIcon;
+  label?: string;
+  color?: string;
+}) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-1.5 text-foreground/65">
+      <span
+        className={[
+          "flex h-9 w-9 items-center justify-center rounded-xl",
+          color ? "" : "bg-foreground/[0.06]",
+        ].join(" ")}
+        style={color ? markChipStyle(color) : undefined}
+      >
+        <Icon size={18} aria-hidden />
+      </span>
+      {label && <span className="text-[11px]">{label}</span>}
     </div>
   );
 }
