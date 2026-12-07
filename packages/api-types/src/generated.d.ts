@@ -65530,6 +65530,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "proposal";
 					proposalId: string;
 				};
+				withMyData?: boolean | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
