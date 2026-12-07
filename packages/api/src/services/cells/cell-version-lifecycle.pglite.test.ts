@@ -73,7 +73,7 @@ vi.mock("../../utils/permission-check.js", () => ({
   },
 }));
 
-import { runWithActingAgent } from "@synap/database";
+import { runWithActingAgent, runWithGrant } from "@synap/database";
 import { widgetDefinitions } from "@synap/database/schema";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { defineCell } from "./define-cell.js";
@@ -326,6 +326,43 @@ describe("only an owner or admin makes a draft live", () => {
     h.podAdmin = true;
     await approveCellDraft({ cellId: cell.id, version: 2, userId: "admin-1" });
     expect((await rowOf(null)).live_version).toBe(3);
+  });
+
+  it("a draft saved before the live version moved is refused: it would overwrite it unseen", async () => {
+    const cell = await draftOf(WS);
+    await defineCell({
+      name: "Deal card",
+      typeKey: TYPE_KEY,
+      workspaceId: WS,
+      rendererSource: "export default () => 'v3, written after the draft';",
+      userId: "owner-1",
+    });
+    expect((await rowOf(WS)).live_version).toBe(3);
+    await expect(
+      approveCellDraft({ cellId: cell.id, version: 2, userId: "owner-1" })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await rowOf(WS)).live_version).toBe(3);
+  });
+
+  it("an owner's key whose grant does not name cell.define cannot approve", async () => {
+    const cell = await draftOf(WS);
+    const readOnly = {
+      scopes: [
+        {
+          permissions: ["entity"],
+          workspaceIds: null,
+          projectIds: null,
+          entityIds: null,
+        },
+      ],
+      clientId: null,
+    };
+    await expect(
+      runWithGrant(readOnly as never, () =>
+        approveCellDraft({ cellId: cell.id, version: 2, userId: "owner-1" })
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await rowOf(WS)).live_version).toBe(1);
   });
 
   it("a version that is not a draft cannot be approved (revise it first)", async () => {

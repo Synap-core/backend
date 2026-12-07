@@ -127,6 +127,10 @@ import {
 } from "../../proposals/execution-registry.js";
 import { registerCellExecutors } from "../../proposals/executors/cell.js";
 import { registerCellsRoutes } from "./cells.js";
+import {
+  saveCellDraft,
+  sendCellDraftForReview,
+} from "../../../services/cells/cell-version-lifecycle.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const ADMIN = randomUUID(); // pod admin, owner of WS
@@ -432,5 +436,84 @@ describe("M1: a pod-wide cell is defined by a pod admin only", () => {
     expect((await q(look)).rows).toHaveLength(0);
     await approve("cell/define", row, ADMIN);
     expect((await q(look)).rows).toHaveLength(1);
+  });
+});
+
+// Slice V3 on the real gate, access layer and executor: an editor's draft,
+// sent for review, is filed as a proposal NAMING it; an editor cannot approve
+// it; a proposal whose payload no longer says what the draft holds is
+// refused; an owner's approval makes the draft live and the new live version
+// names it.
+describe("a draft sent for review, approved through the executor", () => {
+  it("files a proposal naming the draft; refused for an editor or a drifted payload; an owner makes it live", async () => {
+    const created = await call("POST", "/cells/define", {
+      asUser: ADMIN,
+      body: { name: "Drafted cell", rendererSource: SOURCE, workspaceId: WS },
+    });
+    expect(created.status).toBe(201);
+    const [cell] = (
+      await q<{ id: string; live_version: number }>(
+        `select id, live_version from widget_definitions where type_key = 'generated:drafted-cell' and workspace_id = $1`,
+        [WS]
+      )
+    ).rows;
+    expect(cell!.live_version).toBe(1);
+
+    const NEXT = "export default () => 'next';";
+    const draft = await saveCellDraft({
+      cellId: cell!.id,
+      userId: MEMBER,
+      changes: { rendererSource: NEXT },
+    });
+    expect(draft.version).toBe(2);
+    const sent = await sendCellDraftForReview({
+      cellId: cell!.id,
+      version: 2,
+      userId: MEMBER,
+    });
+    expect(sent.status).toBe("proposed");
+    const row = (await proposalsFor("define")).find(
+      (r) => r.id === sent.proposalId
+    )!;
+    expect(row.status).toBe("pending");
+    const payload = (row.data as { data: Record<string, unknown> }).data;
+    expect(payload.cellVersion).toEqual({ cellId: cell!.id, version: 2 });
+
+    const live = async () =>
+      (
+        await q<{ live_version: number; renderer_source: string }>(
+          `select live_version, renderer_source from widget_definitions where id = $1`,
+          [cell!.id]
+        )
+      ).rows[0]!;
+
+    await expect(approve("cell/define", row, MEMBER)).rejects.toThrow(
+      /owner or admin/
+    );
+    // `name` is outside the content fingerprint: only the draft check sees it.
+    const drifted = {
+      ...row,
+      data: { ...(row.data as object), data: { ...payload, name: "Renamed" } },
+    };
+    await expect(approve("cell/define", drifted, ADMIN)).rejects.toThrow(
+      /no longer says what draft 2 holds/
+    );
+    expect(await live()).toEqual({ live_version: 1, renderer_source: SOURCE });
+
+    await approve("cell/define", row, ADMIN);
+    expect(await live()).toEqual({ live_version: 3, renderer_source: NEXT });
+    const { rows: versions } = await q<{
+      version: number;
+      draft: boolean;
+      approved_from: number | null;
+    }>(
+      `select version, draft, approved_from from widget_definition_versions where widget_definition_id = $1 order by version`,
+      [cell!.id]
+    );
+    expect(versions).toEqual([
+      { version: 1, draft: false, approved_from: null },
+      { version: 2, draft: true, approved_from: null },
+      { version: 3, draft: false, approved_from: 2 },
+    ]);
   });
 });

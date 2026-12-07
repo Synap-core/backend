@@ -31,7 +31,6 @@ import {
   drizzleSql,
   eq,
   getActingAgentUserId,
-  isNull,
   proposals,
   widgetDefinitionVersions,
   type WidgetDefinition,
@@ -135,6 +134,16 @@ function assertKeyConfined(
   if (!scope.ok) throw new CellVersionError("FORBIDDEN", scope.error);
 }
 
+/** The calling key's grant names `cell.define` in the cell's space. */
+async function assertGrantAllowsDefine(cell: CellRow): Promise<void> {
+  const grantDenied = await grantWriteDenial({
+    subjectType: "cell",
+    action: "define",
+    workspaceId: cell.workspaceId ?? null,
+  });
+  if (grantDenied) throw new CellVersionError("FORBIDDEN", grantDenied);
+}
+
 async function assertMayDraft(
   userId: string,
   cell: CellRow,
@@ -161,12 +170,7 @@ async function assertMayDraft(
       "Only a pod admin keeps drafts of a pod-wide cell: every space draws it."
     );
   }
-  const grantDenied = await grantWriteDenial({
-    subjectType: "cell",
-    action: "define",
-    workspaceId: cell.workspaceId ?? null,
-  });
-  if (grantDenied) throw new CellVersionError("FORBIDDEN", grantDenied);
+  await assertGrantAllowsDefine(cell);
   if (!cell.isActive) {
     throw new CellVersionError(
       "CONFLICT",
@@ -221,9 +225,9 @@ async function pendingReviewsOf(cell: CellRow): Promise<Map<number, string>> {
         eq(proposals.targetType, "cell"),
         eq(proposals.proposalType, "define"),
         eq(proposals.status, ProposalStatus.PENDING),
-        cell.workspaceId
-          ? eq(proposals.workspaceId, cell.workspaceId)
-          : isNull(proposals.workspaceId),
+        // Not filtered on the proposal's space: a `revise` can move it, and
+        // it still names this draft (the executor refuses it in another
+        // space).
         drizzleSql`${proposals.data} -> 'data' -> 'cellVersion' ->> 'cellId' = ${cell.id}`
       )
     );
@@ -660,6 +664,7 @@ export async function approveCellDraft(input: {
   const cell = await loadCell(input.cellId);
   await assertMayRead(input.userId, cell);
   assertKeyConfined(cell, input.keyWorkspaceId);
+  await assertGrantAllowsDefine(cell);
   if (!cell.isActive) {
     throw new CellVersionError(
       "CONFLICT",
@@ -669,6 +674,18 @@ export async function approveCellDraft(input: {
   const refusal = await cellLiveRefusal(input.userId, cell.workspaceId ?? null);
   if (refusal) throw new CellVersionError("FORBIDDEN", refusal.error);
   const draft = await loadDraft(cell, input.version);
+  // A version made live AFTER this draft was saved would be overwritten by
+  // it, with nobody having compared the two: refused. Numbers only grow, so
+  // a live version above the draft's number is one written since. (A draft
+  // based on an OLDER version, a way back, has a higher number than the live
+  // one and goes through.)
+  if (cell.liveVersion != null && cell.liveVersion > input.version) {
+    throw new CellVersionError(
+      "CONFLICT",
+      `Version ${cell.liveVersion} went live after draft ${input.version} was saved. ` +
+        `Nothing was made live: revise version ${cell.liveVersion} (or this draft) into a new draft and approve that.`
+    );
+  }
   const d = draft.definition;
   const { assertMayWriteNamespacedTypeKey } =
     await import("./namespaced-type-key.js");
