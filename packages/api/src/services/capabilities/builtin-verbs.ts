@@ -4105,7 +4105,7 @@ const automationRecommendHealthHandler: BuiltinVerbHandler = async (
  * is answered `{status:'withheld', section, reason, allowed}`; a plain member
  * is refused. A failed read throws, never an empty answer.
  */
-const podHealthReadSectionParams = z
+export const podHealthReadSectionParams = z
   .object({ section: z.enum(HEALTH_SECTIONS) })
   .strict();
 
@@ -4824,7 +4824,7 @@ const propertyDefProposeRetireHandler: BuiltinVerbHandler = async (
  * are reported, never re-filed. Pod owner or admin, or an agent acting for
  * one; a plain member is refused.
  */
-const podHygieneProposePackParams = z
+export const podHygieneProposePackParams = z
   .object({
     items: z
       .array(
