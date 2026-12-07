@@ -863,9 +863,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS "documents_upload_storage_key_unique"
 CREATE INDEX IF NOT EXISTS "documents_library_items_idx"
   ON "documents" ("user_id", "created_at" DESC, "id")
   WHERE "deleted_at" IS NULL AND "metadata" ? 'importItem';
--- The per-person bytes ledger (mirrors 0483).
-CREATE INDEX IF NOT EXISTS "documents_user_file_sha256_idx"
-  ON "documents" ("user_id", (("metadata" #>> '{intakeSource,fileSha256}')))
+-- The one door for outside media's bytes ledger (mirrors 0483).
+CREATE INDEX IF NOT EXISTS "documents_user_held_media_sha256_idx"
+  ON "documents" ("user_id", (("metadata" #>> '{heldMedia,sha256}')))
   WHERE "deleted_at" IS NULL;
 
 CREATE TABLE IF NOT EXISTS "document_versions" (

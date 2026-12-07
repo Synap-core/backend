@@ -20,7 +20,12 @@
  *  - a proposed file whose links are faked as made, or whose bytes are lost;
  *  - a re-run linking the file to its subject twice;
  *  - an http or off-list URL reaching the network at all;
- *  - a signed URL's query reaching a log line or a property.
+ *  - a signed URL's query reaching a log line or a property;
+ *  - a held file read as a run's capture (`liveCapturesWhere`), and a
+ *    refused attach (store_file `attachToEntityId`) leaving its staged
+ *    document behind: the door's ledger is its own key, never
+ *    `intakeSource`;
+ *  - the ledger query no longer naming migration 0483's index expression.
  *
  * UNRUN on the authoring machine (the Mac runs no tests). Revert reasoning,
  * per row: hold a bookmark (skip `acquireMediaBytes`) and the first row goes
@@ -30,6 +35,14 @@
  * red; skip links on a reuse and the re-run row finds no `exists`; move the
  * scheme/host check after the fetch and the blocked row sees a request; log
  * the URL instead of the host and the signed-URL row finds the secret.
+ * Stamp `intakeSource` again (on the stored file or on the staged
+ * provenance) and the capture row matches the file, and the refused-attach
+ * row finds the staged document kept (`discardSourceBlob` keeps any row with
+ * `intakeSource`); render the ledger path as a bound parameter, or change
+ * the key on one side only, and the index row goes red. The refused-attach
+ * row drives the REAL staging (`stageSourceBlob`) and the REAL gate-and-
+ * attach (`gateAndAttachStagedSourceBlob` → `discardSourceBlob`): only the
+ * permission verdict and object storage are stubbed.
  */
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +54,10 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   logs: [] as unknown[],
+  /** Object keys `storage.delete` was asked to remove. */
+  deleted: [] as string[],
+  /** The governed attach's verdict (only the source-of rows reach it). */
+  perm: { denied: true, reason: "test policy refuses" } as unknown,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -52,8 +69,30 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
   h.db = db;
-  return { ...actual, db, getDb: async () => db };
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: { append: async () => undefined },
+  };
 });
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (userId: string, kind: string, id: string, ext: string) =>
+      `${userId}/${kind}/${id}.${ext}`,
+    upload: async (key: string, body: Buffer | string) => ({
+      url: `mem://${key}`,
+      path: key,
+      size: Buffer.byteLength(body),
+      checksum: "x",
+    }),
+    delete: async (key: string) => void h.deleted.push(key),
+  },
+}));
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: async () => h.perm,
+}));
 vi.mock("@synap-core/core", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const capture =
@@ -70,8 +109,17 @@ vi.mock("@synap-core/core", async (importOriginal) => {
   return { ...actual, createLogger: () => logger };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { getTableConfig, PgDialect, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { and, db, documents, eq } from "@synap/database";
+import { liveCapturesWhere } from "../../captures/capture-scope.js";
+import {
+  fileSha256Of,
+  HELD_MEDIA_SHA256_PATH,
+  heldFileHashExpr,
+} from "../../intake/known-source-hashes.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
 import { checkPodFilesAtAsk } from "../../capabilities/file-parameters.js";
@@ -150,6 +198,7 @@ beforeEach(() => {
   socketDeps = [];
   mode = "created";
   h.logs.length = 0;
+  h.deleted.length = 0;
 });
 
 function serve(bytes: Buffer, type = "image/png") {
@@ -457,5 +506,76 @@ describe("holdExternalMedia on PGlite", () => {
       status: "failed",
       reason: "type_not_allowed",
     });
+  });
+  // Fails with the fix reverted (the ledger under `intakeSource`): the held
+  // file's document is a live capture, so captures.get, give-to-agent and the
+  // camera-roll check would read it as one.
+  it("a held file is not a run's capture: its ledger is the door's own key", async () => {
+    const bytes = Buffer.from(png(48, 30));
+    const url = "https://v3.fal.media/files/not-a-capture.png";
+    web[url] = serve(bytes);
+    const report = await holdExternalMedia(capabilityCall([url]), deps());
+    const item = report.items[0]!;
+    expect(item.status).toBe("held");
+    const {
+      rows: [row],
+    } = await q<{ metadata: Record<string, unknown> }>(
+      `select metadata from documents where id = $1`,
+      [item.documentId]
+    );
+    expect(row!.metadata).toEqual({
+      heldMedia: { sha256: fileSha256Of(bytes) },
+    });
+    // `db` is the PGlite database (the `@synap/database` mock above).
+    const captures = await db
+      .select({ id: documents.id })
+      .from(documents)
+      .where(and(eq(documents.id, item.documentId!), liveCapturesWhere()));
+    expect(captures).toEqual([]);
+  });
+
+  // Fails with the fix reverted (the ledger stamped on staged provenance
+  // under `intakeSource`): `discardSourceBlob` keeps the row, so a refused
+  // store_file attach leaves its document (and object) forever.
+  it("a refused attach (store_file attachToEntityId) leaves no document and no object", async () => {
+    const documentsBefore = await count("documents");
+    const report = await holdExternalMedia(
+      {
+        sources: [
+          {
+            bytes: Buffer.from("a,b\n1,2\n"),
+            mime: "text/csv",
+            name: "rows.csv",
+          },
+        ],
+        actor: { userId: OWNER, workspaceId: WS, agentUserId: randomUUID() },
+        origin: { kind: "agent-store" },
+        as: { kind: "source-of", entityId: POST },
+      },
+      { ...deps(), rateLimit: () => undefined }
+    );
+    expect(report.items[0]).toMatchObject({
+      status: "failed",
+      reason: "denied",
+    });
+    expect(await count("documents")).toBe(documentsBefore);
+    expect(h.deleted).toHaveLength(1);
+  });
+
+  // Fails when the key changes on one side only, or when the path is sent as
+  // a bound parameter (Postgres then cannot match the expression index).
+  it("the ledger query names migration 0483's index expression exactly", () => {
+    const rendered = new PgDialect().sqlToQuery(heldFileHashExpr);
+    expect(rendered.params).toEqual([]);
+    expect(rendered.sql).toContain(`#>> '${HELD_MEDIA_SHA256_PATH}'`);
+    expect(HELD_MEDIA_SHA256_PATH).toBe("{heldMedia,sha256}");
+    const migrations = join(__dirname, "../../../../../database/migrations");
+    const indexed = `("user_id", (("metadata" #>> '${HELD_MEDIA_SHA256_PATH}')))`;
+    for (const file of [
+      "0483_documents_held_media_sha256_index.sql",
+      "0000_baseline_schema.sql",
+    ]) {
+      expect(readFileSync(join(migrations, file), "utf8")).toContain(indexed);
+    }
   });
 });

@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
   respond: (() => new Response("x")) as (url: string) => Response,
   stores: [] as Array<Record<string, unknown>>,
   creates: [] as Array<Record<string, unknown>>,
-  /** The ledger: fileSha256 -> the file that holds those bytes. */
+  /** The ledger: sha256 -> the file that holds those bytes. */
   held: new Map<string, { fileEntityId: string; documentId: string }>(),
   lastSha: "",
 }));
@@ -58,8 +58,8 @@ vi.mock("../../file-upload.js", async (importOriginal) => ({
   storeDocumentFromBuffer: async (p: Record<string, unknown>) => {
     h.stores.push(p);
     h.lastSha = String(
-      (p.metadata as { intakeSource?: { fileSha256?: string } } | undefined)
-        ?.intakeSource?.fileSha256 ?? ""
+      (p.metadata as { heldMedia?: { sha256?: string } } | undefined)?.heldMedia
+        ?.sha256 ?? ""
     );
     return {
       documentId: `doc-${String(p.filename)}`,

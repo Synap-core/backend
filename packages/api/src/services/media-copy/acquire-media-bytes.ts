@@ -25,12 +25,16 @@
  *                    bytes: THE per-type table (C4,
  *                    `maxUploadBytesForMimeType`), buffered bytes also under
  *                    the buffered bound, narrowed by the call's `maxBytes`.
- *   sha256         → the per-person bytes ledger (`intakeSource.fileSha256`).
+ *   sha256         → the door's own bytes ledger (`metadata.heldMedia`,
+ *                    `heldMediaMetadata`: never `intakeSource`, which means
+ *                    "a run's capture" to the pod).
  *   ledger reuse   → a live `file` of the same person already holding the
  *                    same bytes and type is REUSED: nothing is stored.
  *   store          → a `documents` row stamped with the sha (a file to be
  *                    minted by the governed create), or a STAGED source blob
- *                    (bytes kept as provenance of an existing entity).
+ *                    (bytes kept as provenance of an existing entity: no
+ *                    ledger stamp, it is never reused, and the discard of a
+ *                    refused attach must find nothing that keeps it).
  *
  * Never throws: every refusal is a typed reason from the shared vocabulary
  * (`@synap-core/types/capability-media`). Never logs a URL: the caller logs
@@ -83,6 +87,7 @@ import {
 import {
   fileSha256Of,
   findHeldFileBySha256,
+  heldMediaMetadata,
 } from "../intake/known-source-hashes.js";
 
 // Coverage floor: every reason the guarded download can give is a word of
@@ -557,9 +562,10 @@ export async function acquireMediaBytes(
     filename: mediaFilename(src.name, "url" in src ? src.url : undefined),
     attempts,
   };
-  const ledger = { intakeSource: { fileSha256: facts.sha256 } };
   try {
     if (input.as.kind === "source-of") {
+      // No ledger stamp: staged provenance is never reused, and a refused
+      // attach must leave nothing that keeps the blob (`discardSourceBlob`).
       const staged = await store.stageSource({
         userId: input.owner.userId,
         buffer: bytes,
@@ -567,7 +573,6 @@ export async function acquireMediaBytes(
         filename: facts.filename,
         workspaceId: input.owner.workspaceId,
         keyScope: input.as.entityId,
-        metadata: ledger,
       });
       return { ok: true, outcome: "staged", staged, ...facts };
     }
@@ -589,7 +594,7 @@ export async function acquireMediaBytes(
       ...(input.owner.agentUserId
         ? { actorAgentUserId: input.owner.agentUserId }
         : {}),
-      metadata: ledger,
+      metadata: heldMediaMetadata(facts.sha256),
     });
     return { ok: true, outcome: "stored", document, ...facts };
   } catch (err) {
@@ -708,7 +713,7 @@ async function acquireStreamedVideo(
       ...(input.owner.agentUserId
         ? { agentUserId: input.owner.agentUserId }
         : {}),
-      metadata: { intakeSource: { fileSha256: sha } },
+      metadata: heldMediaMetadata(sha),
     });
     return { ok: true, outcome: "stored", document, ...facts };
   } catch (err) {

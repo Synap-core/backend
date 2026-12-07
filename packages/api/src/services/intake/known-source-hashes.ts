@@ -15,9 +15,14 @@
  * No column: `documents` has no checksum of its own (`document_versions` does,
  * but over whatever body the version stores — extracted markdown for a
  * text-only source, not the photo), so the ledger lives in the jsonb marker
- * the staging door already owns. Indexed on `(user_id, fileSha256)` for live
- * rows (migration 0483, `documents_user_file_sha256_idx`); `sourceSha256`
- * lookups still scan the person's rows.
+ * the staging door already owns. Unindexed per-user jsonb scan: add an
+ * expression index if volumes grow.
+ *
+ * The one door for outside media keeps its OWN ledger key
+ * (`metadata.heldMedia.sha256`, {@link HELD_MEDIA_METADATA_KEY}), never
+ * `intakeSource`: `intakeSource` means "a run's capture" to the pod (the
+ * captures list and `get`, give-to-agent, `knownSourceHashes`, and the
+ * discard of a refused proposal's staged blob all key on it).
  *
  * Owner floor: every read is `documents.user_id = userId`. A hash another user
  * imported is indistinguishable from an unknown hash — never revealed.
@@ -304,13 +309,39 @@ export async function findStoredDocumentBySha256(input: {
 }
 
 /**
+ * THE metadata key of the one door for outside media's bytes ledger:
+ * `documents.metadata.heldMedia = { sha256 }` on every document the door
+ * stores for a new file (`acquire-media-bytes.ts`). Its own key, never
+ * `intakeSource` (see the header).
+ */
+export const HELD_MEDIA_METADATA_KEY = "heldMedia";
+
+/** The jsonb path of the ledger's sha, as Postgres reads it. */
+export const HELD_MEDIA_SHA256_PATH = `{${HELD_MEDIA_METADATA_KEY},sha256}`;
+
+/** The metadata a stored held file carries. */
+export function heldMediaMetadata(sha256: string): Record<string, unknown> {
+  return { [HELD_MEDIA_METADATA_KEY]: { sha256 } };
+}
+
+/**
+ * The ledger expression. The path is rendered as a LITERAL (never a bound
+ * parameter): migration 0483's `documents_user_held_media_sha256_idx` is on
+ * this exact expression, and Postgres uses an expression index only when the
+ * query names the same expression (pinned by the door's PGlite test).
+ */
+export const heldFileHashExpr = drizzleSql<
+  string | null
+>`${documentsTable.metadata} #>> ${drizzleSql.raw(`'${HELD_MEDIA_SHA256_PATH}'`)}`;
+
+/**
  * A live `file` entity of this user whose document ALREADY HOLDS these exact
- * bytes (the `fileSha256` key) as a real stored blob of this exact mime: the
- * one door for outside media (`hold-external-media.ts`) answers `reused` with
- * it instead of minting a second file. Owner-floored on BOTH rows (the entity
- * and its document); newest first. A document no live file entity points at
- * (a media copy, a staged intake source, a proposed file not yet approved)
- * does not qualify: it is not a file the person holds.
+ * bytes (the door's own `heldMedia.sha256` key) as a real stored blob of this
+ * exact mime: the one door for outside media (`hold-external-media.ts`)
+ * answers `reused` with it instead of minting a second file. Owner-floored on
+ * BOTH rows (the entity and its document); newest first. A document no live
+ * file entity points at (a media copy, a staged intake source, a proposed
+ * file not yet approved) does not qualify: it is not a file the person holds.
  */
 export async function findHeldFileBySha256(input: {
   database: typeof DbType;
@@ -330,7 +361,7 @@ export async function findHeldFileBySha256(input: {
       and(
         eq(documentsTable.userId, input.userId),
         isNull(documentsTable.deletedAt),
-        drizzleSql`${fileHashExpr} = ${input.fileSha256.toLowerCase()}`,
+        drizzleSql`${heldFileHashExpr} = ${input.fileSha256.toLowerCase()}`,
         drizzleSql`${documentsTable.storageKey} IS NOT NULL`,
         eq(documentsTable.mimeType, input.mimeType),
         eq(entitiesTable.userId, input.userId),
