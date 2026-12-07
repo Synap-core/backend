@@ -1093,6 +1093,15 @@ export const capabilityHandlers = {
           'intent is required — say what you want to DO, in your own words (e.g. "send an email to a client"). To browse instead of search, call synap_list_capabilities with no query.',
       });
     }
+    // An EMPTY catalogs list is refused, like tRPC `knowledge.find` (`.min(1)`):
+    // it used to read as "all of them", an answer to a question nobody asked.
+    // Omitting `catalogs` is how to say "all".
+    if (Array.isArray(args.catalogs) && args.catalogs.length === 0) {
+      return ok({
+        error:
+          "catalogs is an empty list — name at least one catalog to search, or omit `catalogs` to search all of them.",
+      });
+    }
     // Same lens rule as synap_list_capabilities: absent = POD altitude, which
     // is what "what can this pod do?" almost always means. A LENS, never an
     // authorization — `listCapabilities` reads null as pod altitude.
@@ -1108,8 +1117,7 @@ export const capabilityHandlers = {
       workspaceId: wsId,
       userId,
       ...(agentUserId ? { agentUserId } : {}),
-      // An empty list falls back to all of them (the service) — never
-      // "searched nothing, no match".
+      // Omitted = all of them; an empty list was refused above.
       ...(args.catalogs ? { catalogs: args.catalogs } : {}),
       ...(args.limit !== undefined ? { limit: args.limit } : {}),
       ...(args.explain === true ? { explain: true } : {}),

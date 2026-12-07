@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Home's Requests card: Review's count (`signals.count`) as its one door, and
- * — on a desktop — one link to Work in the desktop app. No rows: pod admin
- * runs the pod, the work is done in the apps (founder, 16 Nov 2026).
+ * Home's Requests card: Review's count (`signals.count`) as its one door. No
+ * rows: Review lists and decides them. No link to another app either: pod
+ * admin is where what needs you is handled (founder, 4 and 7 Dec 2026).
  *
  * The count has three facts and the card says each one apart: still loading
  * (a skeleton), read and zero ("Nothing waits for you."), and a read that
@@ -13,7 +13,6 @@
 import { Button } from "@heroui/react";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
 
 import { navHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -52,12 +51,9 @@ export function requestsCount(query: {
 export function RequestsCardView({
   state,
   onRetry,
-  workLink,
 }: {
   state: RequestsCount;
   onRetry: () => void;
-  /** The link to Work in the desktop app; null on a phone. */
-  workLink: ReactNode;
 }) {
   const t = useT(CATALOGS);
   return (
@@ -88,7 +84,6 @@ export function RequestsCardView({
       ) : state.kind === "empty" ? (
         <ResourceRowEmpty message={t("requests.empty")} />
       ) : null}
-      {workLink && <div className="mt-2 flex justify-start">{workLink}</div>}
     </SectionCard>
   );
 }

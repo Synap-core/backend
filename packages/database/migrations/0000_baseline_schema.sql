@@ -3060,6 +3060,9 @@ CREATE TABLE IF NOT EXISTS "secrets" (
   "connection_state"       text,
   "auth_fail_count"        integer NOT NULL DEFAULT 0,
   "last_auth_error_at"     timestamp with time zone,
+  "granted_scopes"         text[],
+  "scopes_source"          text,
+  "scopes_read_at"         timestamp with time zone,
   "deleted_at"             timestamp with time zone,
   "deleted_by"             text,
   "created_at"             timestamp with time zone NOT NULL DEFAULT now(),
@@ -3125,6 +3128,10 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "is_pod_wide"   boolean NOT NULL 
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "connection_state"   text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "auth_fail_count"    integer NOT NULL DEFAULT 0;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "last_auth_error_at" timestamp with time zone;
+-- What a connection may reach (0485): the scopes its provider granted.
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "granted_scopes" text[];
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_source"  text;
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_read_at" timestamp with time zone;
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide") WHERE "is_default" AND "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_capability" ON "secrets" ("capability_id") WHERE "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_context" ON "secrets" ("context_type", "context_id");

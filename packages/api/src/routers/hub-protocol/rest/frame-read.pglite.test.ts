@@ -82,6 +82,36 @@
  *    per read"). Measured on the SQL PGlite receives, so it sees the
  *    drizzle query and the visibility rule's, not the shape of either.
  *
+ *  - A KEPT CELL VERSION previewed (`{kind:"cell-version", cellId, version}`,
+ *    cell map 96e557eb slice C3, the abuse cases of security model
+ *    0d30aa11): the version's declared read, opted in, is answered as the
+ *    viewer in the CELL's own space whatever lens the host names, logged
+ *    `cell-version` `<cellId>@<version>` (rules out "the host chooses where
+ *    a version reads"); a draft declares what IT declares, not what the
+ *    live cell declares (rules out "a version borrows the live row's
+ *    reads"); an undeclared op is 403 FRAME_READ_UNDECLARED, logged refused;
+ *    a version that declares nothing (null) or `[]` reads nothing (rules out
+ *    "an undeclared version reads everything", the stored-cell default);
+ *    without the opt-in the declared read is 403
+ *    FRAME_READ_REVIEW_SAMPLE_ONLY, no row (rules out "a preview reads the
+ *    viewer's data by default"); a version of a cell in a space the viewer
+ *    cannot read (a draft), a version that does not exist, a cell that does
+ *    not exist: the same 404, nothing logged, whatever lens is named (rules
+ *    out "a version id of another space is a surface" and "a draft is seen
+ *    without access to its cell"), while B reads that draft of B's own space
+ *    (the 404 is the viewer's); a pod-wide cell's version reads in the
+ *    host's lens; a key bound to another space: 403 FRAME_SPACE_FORBIDDEN,
+ *    nothing logged; one read loads the version once and never its whole
+ *    `definition` (the source).
+ *  - THE OPT-IN IS A PERSON'S (founder, 7 Dec 2026): `withMyData: true` on a
+ *    proposal or a cell version from an agent key (`agentUserId`), the
+ *    Intelligence Service's key (`is_internal`) or a key handed to another
+ *    app (a non-CLI integration key) is 403 FRAME_READ_PERSON_ONLY, logged
+ *    refused, no row (rules out "an agent opts a reviewer's data into code
+ *    nobody approved"); the person's own CLI key opts in (rules out "every
+ *    key is refused"), and an agent asking WITHOUT the opt-in gets the sample
+ *    refusal, not the person one.
+ *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
  * same `frameRead`), every op of the table (`entities.list` and the machinery
  * reads `automations.list`, `automations.runs`, `playbooks.list` run; the
@@ -192,13 +222,28 @@ const DECLARED = [{ op: "entities.list", params: { profileSlug: "deal" } }];
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-function read(body: unknown, asUser = A, keyWorkspaceId?: string) {
+/** What the hub auth middleware sets about the calling key, when it matters. */
+interface KeyVars {
+  agentUserId?: string;
+  keyType?: string;
+  keyHubId?: string;
+}
+
+function read(
+  body: unknown,
+  asUser = A,
+  keyWorkspaceId?: string,
+  key: KeyVars = {}
+) {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
     c.set("userId", asUser);
     c.set("scopes", ["hub-protocol.read"]);
     // What the hub auth middleware sets for a key bound to one space.
     if (keyWorkspaceId) c.set("keyWorkspaceId", keyWorkspaceId);
+    if (key.agentUserId) c.set("agentUserId", key.agentUserId);
+    if (key.keyType) c.set("keyType", key.keyType);
+    if (key.keyHubId) c.set("keyHubId", key.keyHubId);
     await next();
   });
   registerFrameReadRoutes(app);
@@ -1184,5 +1229,413 @@ describe("a proposed cell in review ({kind: proposal, proposalId})", () => {
     expect(answer).toMatchObject({ code: "FRAME_SPACE_FORBIDDEN" });
     expect(JSON.stringify(answer)).not.toContain(D_A);
     expect(await logCount()).toBe(before);
+  });
+});
+
+describe("a kept cell version previewed ({kind: cell-version, cellId, version})", () => {
+  const CELL_A = randomUUID(); // a cell of A's space
+  const CELL_B = randomUUID(); // a cell of B's space: A may not read it
+  const CELL_POD = randomUUID(); // a pod-wide cell
+  const GET_ONLY = [{ op: "entities.get" }];
+
+  beforeAll(async () => {
+    // The live row of A's cell declares the deal reads (version 1); its
+    // drafts declare other things, kept beside it.
+    for (const [id, key, ws, live] of [
+      [CELL_A, "generated:preview-a", WA, 1],
+      [CELL_B, "generated:preview-b", WB, 1],
+      [CELL_POD, "generated:preview-pod", null, 1],
+    ] as const) {
+      await q(
+        `insert into widget_definitions (id, type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads, live_version)
+         values ($1,$2,$3,'Preview','frame','export default () => null',true,$4::jsonb,$5)`,
+        [id, key, ws, JSON.stringify(DECLARED), live]
+      );
+    }
+    const def = (reads: unknown) =>
+      JSON.stringify({
+        name: "Preview",
+        rendererSource: "export default () => null",
+        reads,
+      });
+    for (const [cellId, version, reads, draft, by] of [
+      [CELL_A, 1, DECLARED, false, A], // live
+      [CELL_A, 2, GET_ONLY, true, A], // a draft: entities.get only
+      [CELL_A, 3, null, true, A], // a draft that declares nothing
+      [CELL_A, 4, [], true, A], // a draft that declares an empty list
+      [CELL_B, 1, DECLARED, false, B], // B's live version
+      [CELL_B, 2, DECLARED, true, B], // B's draft
+      [CELL_POD, 1, DECLARED, false, A],
+    ] as const) {
+      await q(
+        `insert into widget_definition_versions (widget_definition_id, version, definition, created_by, draft)
+         values ($1,$2,$3::jsonb,$4,$5)`,
+        [cellId, version, def(reads), by, draft]
+      );
+    }
+  });
+
+  const surface = (cellId: string, version: number) => ({
+    kind: "cell-version",
+    cellId,
+    version,
+  });
+
+  it("the version's declared read, opted in: answered as the viewer, in the cell's own space whatever lens the host names, logged cell-version", async () => {
+    const res = await read({
+      surface: surface(CELL_A, 1),
+      op: "entities.list",
+      params: { profileSlug: "deal", limit: 50 },
+      workspaceId: WC,
+      withMyData: true,
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_A]);
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "cell-version",
+      surface_key: `${CELL_A}@1`,
+      op: "entities.list",
+      allowed: true,
+      declared: true,
+      user_id: A,
+      workspace_id: WA,
+    });
+  });
+
+  it("a draft declares what IT declares, never what the live cell declares", async () => {
+    const live = await read({
+      surface: surface(CELL_A, 2),
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+      withMyData: true,
+    });
+    expect(live.status).toBe(403);
+    const answer = await live.json();
+    expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(JSON.stringify(answer)).not.toContain(D_A);
+    const own = await read({
+      surface: surface(CELL_A, 2),
+      op: "entities.get",
+      params: { id: D_A },
+      withMyData: true,
+    });
+    expect(own.status).toBe(200);
+    expect(JSON.stringify(await own.json())).toContain(D_A);
+  });
+
+  it("an undeclared op (documents.get): 403 FRAME_READ_UNDECLARED, logged refused", async () => {
+    const res = await read({
+      surface: surface(CELL_A, 1),
+      op: "documents.get",
+      params: { documentId: PAGE },
+      withMyData: true,
+    });
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(JSON.stringify(answer)).not.toContain("Page");
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "cell-version",
+      surface_key: `${CELL_A}@1`,
+      op: "documents.get",
+      allowed: false,
+      declared: true,
+    });
+  });
+
+  it("a version that declares nothing (null) or [] reads nothing: 403 FRAME_READ_UNDECLARED", async () => {
+    for (const [version, declared] of [
+      [3, false],
+      [4, true],
+    ] as const) {
+      const res = await read({
+        surface: surface(CELL_A, version),
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+        withMyData: true,
+      });
+      expect(res.status, String(version)).toBe(403);
+      const answer = await res.json();
+      expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+      expect(JSON.stringify(answer)).not.toContain(D_A);
+      expect(await lastLog()).toMatchObject({
+        surface_key: `${CELL_A}@${version}`,
+        allowed: false,
+        declared,
+      });
+    }
+  });
+
+  it("without the opt-in, the DECLARED read is refused: 403 FRAME_READ_REVIEW_SAMPLE_ONLY, logged refused, no row", async () => {
+    for (const optIn of [{}, { withMyData: false }]) {
+      const before = await logCount();
+      const res = await read({
+        surface: surface(CELL_A, 1),
+        op: "entities.list",
+        params: { profileSlug: "deal", limit: 50 },
+        ...optIn,
+      });
+      expect(res.status, JSON.stringify(optIn)).toBe(403);
+      const answer = await res.json();
+      expect(answer).toMatchObject({ code: "FRAME_READ_REVIEW_SAMPLE_ONLY" });
+      expect(JSON.stringify(answer)).not.toContain(D_A);
+      expect(await logCount()).toBe(before + 1);
+      expect(await lastLog()).toMatchObject({
+        surface_kind: "cell-version",
+        allowed: false,
+      });
+    }
+  });
+
+  it("hidden the same way: a draft of a cell in a space the viewer cannot read, a missing version, a missing cell: 404, nothing logged, whatever lens", async () => {
+    for (const [cellId, version] of [
+      [CELL_B, 2],
+      [CELL_B, 1],
+      [CELL_A, 99],
+      [randomUUID(), 1],
+    ] as const) {
+      for (const workspaceId of [undefined, WA, WB]) {
+        const before = await logCount();
+        const res = await read({
+          surface: surface(cellId, version),
+          op: "entities.list",
+          params: { profileSlug: "deal" },
+          withMyData: true,
+          ...(workspaceId ? { workspaceId } : {}),
+        });
+        expect(res.status, `${cellId}@${version} in ${workspaceId}`).toBe(404);
+        const answer = await res.json();
+        expect(answer).toMatchObject({ code: "FRAME_SURFACE_NOT_FOUND" });
+        expect(JSON.stringify(answer)).not.toContain(D_B);
+        expect(await logCount()).toBe(before);
+      }
+    }
+  });
+
+  it("B's own draft, read by B: answered in B's space (the 404 is the viewer's)", async () => {
+    const res = await read(
+      {
+        surface: surface(CELL_B, 2),
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+        withMyData: true,
+      },
+      B
+    );
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_B]);
+  });
+
+  it("a pod-wide cell's version reads in the host's lens", async () => {
+    const res = await read({
+      surface: surface(CELL_POD, 1),
+      op: "entities.list",
+      params: { profileSlug: "deal", limit: 50 },
+      workspaceId: WC,
+      withMyData: true,
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_C]);
+  });
+
+  it("a key bound to another space: 403 FRAME_SPACE_FORBIDDEN, nothing logged", async () => {
+    const before = await logCount();
+    const res = await read(
+      {
+        surface: surface(CELL_A, 1),
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+        withMyData: true,
+      },
+      A,
+      WC
+    );
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_SPACE_FORBIDDEN" });
+    expect(JSON.stringify(answer)).not.toContain(D_A);
+    expect(await logCount()).toBe(before);
+  });
+
+  it("a malformed version (0, 1.5, a string) is a 400 naming the version, nothing logged", async () => {
+    for (const version of [0, 1.5, "1"]) {
+      const before = await logCount();
+      const res = await read({
+        surface: { kind: "cell-version", cellId: CELL_A, version },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+        withMyData: true,
+      });
+      expect(res.status, String(version)).toBe(400);
+      // The version is what is refused, not the surface kind.
+      expect(String(((await res.json()) as { error: string }).error)).toMatch(
+        /surface\.version/
+      );
+      expect(await logCount()).toBe(before);
+    }
+  });
+
+  it("one read loads the version ONCE and never its whole definition (the cell source)", async () => {
+    const client = h.client as unknown as {
+      query: (...args: unknown[]) => Promise<unknown>;
+    };
+    const original = client.query.bind(client);
+    const seen: Array<{ sql: string; params: unknown[] }> = [];
+    const spy = vi.spyOn(client, "query").mockImplementation((...args) => {
+      seen.push({
+        sql: String(args[0]),
+        params: Array.isArray(args[1]) ? args[1] : [],
+      });
+      return original(...args);
+    });
+    try {
+      const res = await read({
+        surface: surface(CELL_A, 1),
+        op: "entities.list",
+        params: { profileSlug: "deal", limit: 50 },
+        withMyData: true,
+      });
+      expect(res.status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    const versionReads = seen
+      .filter(
+        (s) =>
+          /\bfrom\s+"widget_definition_versions"/i.test(s.sql) &&
+          s.params.includes(CELL_A)
+      )
+      .map((s) => s.sql);
+    expect(seen.length, "the spy sees the door's queries").toBeGreaterThan(2);
+    expect(versionReads, versionReads.join("\n---\n")).toHaveLength(1);
+    // The whole definition is a bare `"definition"` column; the projection
+    // reads `"definition" -> 'reads'` only.
+    expect(versionReads[0]).toMatch(/"definition"\s*->\s*'reads'/);
+    expect(versionReads[0]!.replace(/"definition"\s*->/g, "")).not.toMatch(
+      /"definition"/
+    );
+  });
+});
+
+describe("only a person opts a review surface into real data (founder, 7 Dec 2026)", () => {
+  const P_OPT = randomUUID(); // pending cell/define in A's space, declares deal reads
+  const CELL_OPT = randomUUID(); // a cell of A's space, version 1 declares deal reads
+  const AGENT = randomUUID();
+
+  beforeAll(async () => {
+    await q(
+      `insert into proposals (id, created_by, status, workspace_id, target_type, target_id, proposal_type, data)
+       values ($1,$2,'pending',$3,'cell','candidate','define',$4::jsonb)`,
+      [
+        P_OPT,
+        A,
+        WA,
+        JSON.stringify({
+          data: {
+            name: "Candidate",
+            rendererSource: "export default () => null",
+            reads: DECLARED,
+          },
+        }),
+      ]
+    );
+    await q(
+      `insert into widget_definitions (id, type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads, live_version)
+       values ($1,'generated:opt-in',$2,'Opt in','frame','export default () => null',true,$3::jsonb,1)`,
+      [CELL_OPT, WA, JSON.stringify(DECLARED)]
+    );
+    await q(
+      `insert into widget_definition_versions (widget_definition_id, version, definition, created_by, draft)
+       values ($1,1,$2::jsonb,$3,false)`,
+      [CELL_OPT, JSON.stringify({ name: "Opt in", reads: DECLARED }), A]
+    );
+  });
+
+  const surfaces = [
+    { kind: "proposal", proposalId: P_OPT },
+    { kind: "cell-version", cellId: CELL_OPT, version: 1 },
+  ];
+  const notPeople: Array<[string, KeyVars]> = [
+    ["an agent key", { agentUserId: AGENT, keyType: "agent" }],
+    ["the Intelligence Service's key", { keyType: "is_internal" }],
+    [
+      "a key handed to another app",
+      { keyType: "hub_inbound", keyHubId: "integration:custom" },
+    ],
+  ];
+
+  it("withMyData from an agent or an app's key: 403 FRAME_READ_PERSON_ONLY, logged refused, no row", async () => {
+    for (const s of surfaces) {
+      for (const [who, key] of notPeople) {
+        const before = await logCount();
+        const res = await read(
+          {
+            surface: s,
+            op: "entities.list",
+            params: { profileSlug: "deal", limit: 50 },
+            withMyData: true,
+          },
+          A,
+          undefined,
+          key
+        );
+        expect(res.status, `${s.kind} / ${who}`).toBe(403);
+        const answer = await res.json();
+        expect(answer, `${s.kind} / ${who}`).toMatchObject({
+          code: "FRAME_READ_PERSON_ONLY",
+        });
+        expect(String((answer as { error: string }).error)).toMatch(
+          /Only a person/
+        );
+        expect(JSON.stringify(answer)).not.toContain(D_A);
+        expect(await logCount()).toBe(before + 1);
+        expect(await lastLog()).toMatchObject({
+          surface_kind: s.kind,
+          allowed: false,
+        });
+      }
+    }
+  });
+
+  it("the same read from the person (no key, or their own CLI key): answered", async () => {
+    for (const s of surfaces) {
+      for (const key of [
+        {},
+        { keyType: "hub_inbound", keyHubId: "integration:cli" },
+      ] as KeyVars[]) {
+        const res = await read(
+          {
+            surface: s,
+            op: "entities.list",
+            params: { profileSlug: "deal", limit: 50 },
+            withMyData: true,
+          },
+          A,
+          undefined,
+          key
+        );
+        expect(res.status, `${s.kind} / ${JSON.stringify(key)}`).toBe(200);
+        expect(idsOf(await res.json())).toEqual([D_A]);
+      }
+    }
+  });
+
+  it("an agent WITHOUT the opt-in gets the sample refusal, not the person one", async () => {
+    for (const s of surfaces) {
+      const res = await read(
+        {
+          surface: s,
+          op: "entities.list",
+          params: { profileSlug: "deal" },
+        },
+        A,
+        undefined,
+        { agentUserId: AGENT, keyType: "agent" }
+      );
+      expect(res.status, s.kind).toBe(403);
+      expect(await res.json()).toMatchObject({
+        code: "FRAME_READ_REVIEW_SAMPLE_ONLY",
+      });
+    }
   });
 });

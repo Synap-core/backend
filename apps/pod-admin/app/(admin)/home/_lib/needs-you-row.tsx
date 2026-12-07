@@ -122,7 +122,7 @@ export function NeedsYouRowView({ row }: { row: NeedsYouRow }) {
  * click did not open the app. A phone that cannot follow it gets the console
  * page that covers it, or no button (the line beneath the list says why).
  */
-export function ActionLink({ exit, label }: { exit: Exit; label: string }) {
+function ActionLink({ exit, label }: { exit: Exit; label: string }) {
   const placed = usePlacedExit(exit);
   const open = useAppOpenAttempt(placed);
   const href = rowHref(placed);
