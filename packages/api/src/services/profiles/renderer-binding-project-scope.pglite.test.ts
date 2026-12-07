@@ -91,7 +91,8 @@ const cellRef = (cellKey: string) => ({
   cellKey,
   props: {},
 });
-const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
 
 const bind = (
   userId: string,
@@ -137,10 +138,10 @@ beforeAll(async () => {
   await h.client!.exec(`BEGIN; ${M0487} COMMIT;`);
   await h.client!.exec(`BEGIN; ${M0487} COMMIT;`);
 
-  await q(`insert into workspaces (id, name, owner_id) values ($1, 'Space', $2)`, [
-    WS,
-    EDITOR,
-  ]);
+  await q(
+    `insert into workspaces (id, name, owner_id) values ($1, 'Space', $2)`,
+    [WS, EDITOR]
+  );
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values
        (gen_random_uuid(), $1, $2, 'editor'),
@@ -186,19 +187,23 @@ describe("migration 0487", () => {
         [PROJECT]
       )
     ).rejects.toThrow(/renderer_bindings_active_unique/);
-    await q(`delete from renderer_bindings where subject_kind = 'unique-probe'`);
+    await q(
+      `delete from renderer_bindings where subject_kind = 'unique-probe'`
+    );
   });
 });
 
 describe("project-scoped renderer bindings", () => {
   it("the write floor: an editor writes, a viewer is refused, an outsider sees nothing", async () => {
-    await expect(bind(VIEWER, "project", "viewer-card", PROJECT)).rejects
-      .toMatchObject({ code: "FORBIDDEN" });
-    await expect(bind(OUTSIDER, "project", "outsider-card", PROJECT)).rejects
-      .toMatchObject({ code: "NOT_FOUND" });
-    await expect(bind(EDITOR, "project")).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-    });
+    await expect(
+      bind(VIEWER, "project", "viewer-card", PROJECT)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      bind(OUTSIDER, "project", "outsider-card", PROJECT)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      bind(EDITOR, "project", "no-project-card")
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(
       bind(EDITOR, "workspace", "ws-card", PROJECT)
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });

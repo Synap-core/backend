@@ -340,7 +340,11 @@ export const RENDERER_STORE_READERS: Record<
     // A project's Home resolves in that project (`bindingProjectFor`); any
     // project only when the caller can read it. Loaded only when there is a
     // project to check: the access floor's import graph stays off this path.
-    const projectCandidate = bindingProjectFor(subjectKind, subjectId, projectId);
+    const projectCandidate = bindingProjectFor(
+      subjectKind,
+      subjectId,
+      projectId
+    );
     const readableProject = projectCandidate
       ? await (
           await import("../profiles/renderer-binding-authz.js")

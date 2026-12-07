@@ -3689,12 +3689,16 @@
             "type": "object"
           },
           "scope": {
-            "description": "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you.",
+            "description": "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you; 'project' = inside one project (needs projectId), beats the space's.",
             "type": "string",
-            "enum": ["workspace", "pod", "user"]
+            "enum": ["workspace", "pod", "user", "project"]
           },
           "workspaceId": {
             "description": "Workspace UUID.",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Project UUID, for scope 'project'.",
             "type": "string"
           },
           "reasoning": {

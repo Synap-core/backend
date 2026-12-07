@@ -251,7 +251,9 @@ export function bindingProjectFor(
   subjectId: string | null | undefined,
   projectId: string | null | undefined
 ): string | null {
-  return subjectKind === "project" && subjectId ? subjectId : (projectId ?? null);
+  return subjectKind === "project" && subjectId
+    ? subjectId
+    : (projectId ?? null);
 }
 
 /**
