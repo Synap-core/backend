@@ -357,7 +357,7 @@ export async function runFrameReadOp(
         documentId: required(op, "a documentId", str(p.documentId)),
         format: str(p.format) === "readable" ? "readable" : "raw",
       });
-      return read;
+      return { ...read, owner: _owner, canShare: _canShare };
     }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).
