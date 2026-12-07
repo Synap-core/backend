@@ -49,26 +49,18 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isAllowedMimeType } from "../routers/file-upload.js";
 
-/** Types a browser executes as a document when navigated to. */
-const ACTIVE_MIME_TYPES = [
-  "text/html",
-  "image/svg+xml",
-  "application/xhtml+xml",
-  "text/xml",
-  "application/xml",
-];
-
-/** Types a page RUNS or APPLIES when it includes them as a subresource. */
-const SCRIPT_OR_STYLE_MIME_TYPES = [
-  "text/javascript",
-  "application/javascript",
-  "application/x-javascript",
-  "application/ecmascript",
-  "text/ecmascript",
-  "text/css",
-];
-
 const STORAGE_SRC = resolve(__dirname, "../../../storage/src");
+
+/**
+ * THE two lists of runnable types, read from the storage package's SOURCE
+ * (`active-types.ts`: the serve path's override and the one door for outside
+ * media read the same file), never a copy kept here.
+ */
+const { DOCUMENT_ACTIVE_MIME_TYPES, SCRIPT_OR_STYLE_MIME_TYPES } =
+  (await import(/* @vite-ignore */ join(STORAGE_SRC, "active-types.ts"))) as {
+    DOCUMENT_ACTIVE_MIME_TYPES: readonly string[];
+    SCRIPT_OR_STYLE_MIME_TYPES: readonly string[];
+  };
 
 /**
  * The provider SOURCE, not `@synap/storage`'s built `dist` (a stale dist would
@@ -162,7 +154,7 @@ function signedGetBody(src: string): string | null {
   return m ? m[1]! : null;
 }
 
-const allowedActive = ACTIVE_MIME_TYPES.filter(isAllowedMimeType);
+const allowedActive = DOCUMENT_ACTIVE_MIME_TYPES.filter(isAllowedMimeType);
 const allowedScript = SCRIPT_OR_STYLE_MIME_TYPES.filter(isAllowedMimeType);
 
 /** The storage package's own override, from SOURCE (like the providers). */
@@ -176,6 +168,21 @@ async function overrideFromSource(): Promise<
 }
 
 describe("active upload types require attachment-disposition signed GETs", () => {
+  it("the shared lists hold the types this guard exists for (non-vacuity)", () => {
+    // Literal on purpose: the lists are shared, so a type dropped from them
+    // must still fail here, not pass by agreement.
+    expect(DOCUMENT_ACTIVE_MIME_TYPES).toEqual(
+      expect.arrayContaining(["text/html", "image/svg+xml", "application/xml"])
+    );
+    expect(SCRIPT_OR_STYLE_MIME_TYPES).toEqual(
+      expect.arrayContaining([
+        "text/javascript",
+        "application/javascript",
+        "text/css",
+      ])
+    );
+  });
+
   it("the scan sees the real classifier and the real signers (non-vacuity)", () => {
     // The classifier is live: an inert type passes, an executable does not.
     expect(isAllowedMimeType("application/pdf")).toBe(true);

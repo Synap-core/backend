@@ -70,6 +70,7 @@ import { fetchExternalVideoToSink } from "./fetch-video.js";
 import { sniffImageSize, sniffImageType } from "./image-sniff.js";
 import { sniffVideoType, VIDEO_SNIFF_HEAD_BYTES } from "./video-sniff.js";
 import { isStorageUnconfigured } from "./storage-unavailable.js";
+import { isActiveMimeType } from "@synap/storage/active-types";
 import {
   isAllowedMimeType,
   storeDocumentFromBuffer,
@@ -113,20 +114,12 @@ export type MediaSource =
 /**
  * Which types a call accepts. `store-allowed` (default): the store's
  * allow-list (`isAllowedMimeType`). `any-inert`: any type except one a
- * browser can run (a connector's attachments keep their old permissiveness,
+ * browser can run (`isActiveMimeType`, THE list in
+ * `@synap/storage/active-types`: a connector's attachments keep their old permissiveness,
  * founder-overridable decision of this PR); a file with no type at all is
  * kept as `application/octet-stream`.
  */
 export type AcceptTypes = "store-allowed" | "any-inert";
-
-/** The script-capable types `any-inert` refuses. */
-const ACTIVE_MIME_TYPES: readonly string[] = [
-  "image/svg+xml",
-  "text/html",
-  "application/xhtml+xml",
-  "application/javascript",
-  "text/javascript",
-];
 
 /** A buffered download's whole budget (headers + body). */
 const FETCH_TIMEOUT_MS = 30_000;
@@ -347,7 +340,9 @@ function judgeDownloaded(
     mime = "application/octet-stream";
   }
   if (accept === "any-inert") {
-    if (ACTIVE_MIME_TYPES.includes(mime)) {
+    // THE runnable types (`@synap/storage/active-types`, the list the serve
+    // path and its tripwire read): a document or a script/style type.
+    if (isActiveMimeType(mime)) {
       return { ok: false, reason: "type_not_allowed" };
     }
   } else if (!isAllowedMimeType(mime)) {
