@@ -3,9 +3,11 @@
 /**
  * Space detail page — /workspaces/[id]
  *
- * Opens on the space's map (plan d6587451, wave 3: the `space-map` cell of
- * the pod's renderer bundle, `SpaceMap`); `?layer=` focuses one layer.
- * Then Overview · Members · API Keys · Connections · Governance.
+ * Opens on the space's home (design dddd1207: its start page hosted in the
+ * page, `SpaceHome`; `?project=` narrows it to one project), then its map
+ * (plan d6587451, wave 3: the `space-map` cell of the pod's renderer bundle,
+ * `SpaceMap`; `?layer=` focuses one layer), then Overview · Members · API
+ * Keys · Connections · Governance.
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
  * the default (`SPACE_TABS`). The map reads at the project page's width,
  * the other tabs at the console's (`spacePageWidth`).
@@ -33,6 +35,7 @@ import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { SpaceMap } from "../../../_lib/space-map/space-map";
+import { SpaceHome } from "../../../_lib/space-home/space-home";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import {
@@ -144,6 +147,19 @@ function WorkspaceDetailInner() {
     loaded || (wsQuery.isLoading ? <TabSkeleton /> : null);
   // Every tab, by key; `SPACE_TABS` orders them (the map first).
   const tabsByKey: Record<(typeof SPACE_TABS)[number], UrlTab> = {
+    home: {
+      key: "home",
+      label: t("home.tab"),
+      content: body(
+        ws && (
+          <SpaceHome
+            workspaceId={ws.id}
+            name={ws.name}
+            door={<DesktopExit workspaceId={ws.id} />}
+          />
+        )
+      ),
+    },
     map: {
       key: "map",
       label: t("map.tab"),

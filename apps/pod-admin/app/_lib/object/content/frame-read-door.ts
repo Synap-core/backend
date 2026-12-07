@@ -13,6 +13,11 @@
  * project the caller reads. The params go as the frame host picked them;
  * never a `workspaceId` or `projectId` among them.
  *
+ * A cell may instead carry the host's project FILTER (`projectFilter`, frame
+ * contract 15): the read stays in the one space and answers only what is
+ * filed in that project. The host stamps it, never the cell's params; it is
+ * never sent with a project lens.
+ *
  * A refusal (403 `FRAME_READ_UNDECLARED` / `FRAME_SPACE_FORBIDDEN`, 400
  * `FRAME_READ_UNKNOWN_OP`, 404) throws: the frame host answers the frame with
  * the error, never with an empty answer.
@@ -29,6 +34,8 @@ import type { BridgeClient } from "./html-bridge-reads";
 export interface FrameReadLens {
   workspaceId: string | null;
   projectId?: string | null;
+  /** This space, only what is filed in this project (a cell with a space). */
+  projectFilter?: string | null;
 }
 
 /** The surface a frame draws, as the door names it. */
@@ -57,6 +64,9 @@ export function readThroughFrameDoor(
       ? {
           workspaceId: lens.workspaceId,
           ...(lens.projectId ? { projectId: lens.projectId } : {}),
+          ...(lens.projectFilter && !lens.projectId
+            ? { projectFilter: lens.projectFilter }
+            : {}),
         }
       : {}),
   });

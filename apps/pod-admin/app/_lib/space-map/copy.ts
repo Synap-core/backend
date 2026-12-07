@@ -42,6 +42,28 @@ export const en = {
   "space.notFoundHint": "It may have been deleted, or the link is stale.",
   "space.loadFailed": "This space couldn’t be loaded.",
   // A member's map on /open (decision 2fc8b713): the name read failed.
+  // The space's home (the page's first tab, design dddd1207).
+  "home.tab": "Home",
+  "home.project.label": "Project",
+  "home.project.all": "Whole space",
+  "home.project.unavailable": "The projects couldn’t be listed.",
+  "home.unavailable":
+    "This space’s start page isn’t available on this pod. Showing its map.",
+  "home.unreadable": "This space’s home couldn’t be read. Showing its map.",
+  "home.noMain": "This space has no main thing to open on. Showing its map.",
+  "home.door": "This space opens on {title}.",
+  "home.door.open": "Open",
+  "home.main": "Opens on {noun}.",
+  "home.loadFailed": "This space’s home couldn’t be loaded.",
+  "home.empty.title": "Nothing in {project} yet",
+  "home.empty.body": "This project has nothing filed in this space.",
+  "home.empty.start": "Start: {name}",
+  "home.empty.more": "+{count} more",
+  "home.empty.noPlaybook":
+    "No playbook of this space starts a project’s work yet.",
+  "home.empty.started": "Started: {name}",
+  "home.empty.checkFailed":
+    "Couldn’t check whether this project has anything here.",
   "open.map.loadFailed":
     "{kind, select, project {This project couldn’t be loaded.} other {This space couldn’t be loaded.}}",
 } as const;
@@ -75,6 +97,29 @@ export const fr: Catalog<typeof en> = {
   "space.notFoundHint":
     "Il a peut-être été supprimé, ou le lien n’est plus valable.",
   "space.loadFailed": "Cet espace n’a pas pu être chargé.",
+  "home.tab": "Accueil",
+  "home.project.label": "Projet",
+  "home.project.all": "Tout l’espace",
+  "home.project.unavailable": "Les projets n’ont pas pu être listés.",
+  "home.unavailable":
+    "La page d’accueil de cet espace n’est pas disponible sur ce pod. Voici sa carte.",
+  "home.unreadable":
+    "L’accueil de cet espace n’a pas pu être lu. Voici sa carte.",
+  "home.noMain":
+    "Cet espace n’a pas d’objet principal sur lequel s’ouvrir. Voici sa carte.",
+  "home.door": "Cet espace s’ouvre sur {title}.",
+  "home.door.open": "Ouvrir",
+  "home.main": "S’ouvre sur {noun}.",
+  "home.loadFailed": "L’accueil de cet espace n’a pas pu être chargé.",
+  "home.empty.title": "Rien dans {project} pour l’instant",
+  "home.empty.body": "Ce projet n’a rien de classé dans cet espace.",
+  "home.empty.start": "Démarrer : {name}",
+  "home.empty.more": "+{count} autres",
+  "home.empty.noPlaybook":
+    "Aucun playbook de cet espace ne démarre encore le travail d’un projet.",
+  "home.empty.started": "Démarré : {name}",
+  "home.empty.checkFailed":
+    "Impossible de vérifier si ce projet a quelque chose ici.",
   "open.map.loadFailed":
     "{kind, select, project {Ce projet n’a pas pu être chargé.} other {Cet espace n’a pas pu être chargé.}}",
 };

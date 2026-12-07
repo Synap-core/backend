@@ -1,9 +1,10 @@
 /**
- * The space page opens on its map (plan d6587451, wave 3): the first tab is
- * the default `UrlTabs` lands on, and every tab the page had before stays
- * reachable after it. The page builds its tabs in this order, reads at the
- * project page's width on its map, tells a missing space from a failed read,
- * and says every word through its catalog.
+ * The space page opens on its home (design dddd1207) and keeps its map second
+ * (plan d6587451, wave 3): the first tab is the default `UrlTabs` lands on, and
+ * every tab the page had before stays reachable after it. The page builds its
+ * tabs in this order, reads at the project page's width on its home and map,
+ * tells a missing space from a failed read, and says every word through its
+ * catalog.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -22,12 +23,14 @@ const source = (path: string) =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
 describe("the space page's tabs", () => {
-  it("open on the map, and keep every tab it had", () => {
-    expect(SPACE_TABS[0]).toBe("map");
+  it("open on the home, the map second, and keep every tab it had", () => {
+    expect(SPACE_TABS[0]).toBe("home");
+    expect(SPACE_TABS[1]).toBe("map");
     expect([...SPACE_TABS].sort()).toEqual([
       "api-keys",
       "connections",
       "governance",
+      "home",
       "map",
       "members",
       "overview",
@@ -43,13 +46,16 @@ describe("the space page's tabs", () => {
     expect(page).toMatch(
       /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
     );
+    // The home is the start page hosted in the page, never drawn by it.
+    expect(page).toMatch(/<SpaceHome\s+workspaceId=\{ws\.id\}/);
   });
 });
 
 describe("the space page's width follows the tab shown", () => {
-  it("the map (no ?tab=, ?tab=map, or a tab no one has) reads wide", () => {
-    expect(spaceTabShown(null)).toBe("map");
-    expect(spaceTabShown("nope")).toBe("map");
+  it("the home (no ?tab=, ?tab=home, or a tab no one has) and the map read wide", () => {
+    expect(spaceTabShown(null)).toBe("home");
+    expect(spaceTabShown("nope")).toBe("home");
+    expect(spacePageWidth("home")).toBe("wide");
     expect(spacePageWidth(null)).toBe("wide");
     expect(spacePageWidth("")).toBe("wide");
     expect(spacePageWidth("map")).toBe("wide");
@@ -57,7 +63,9 @@ describe("the space page's width follows the tab shown", () => {
   });
 
   it("every other tab keeps the console's column", () => {
-    for (const tab of SPACE_TABS.filter((key) => key !== "map")) {
+    for (const tab of SPACE_TABS.filter(
+      (key) => key !== "map" && key !== "home"
+    )) {
       expect(spaceTabShown(tab)).toBe(tab);
       expect(spacePageWidth(tab)).toBe("console");
     }
@@ -73,7 +81,8 @@ describe("the space page's width follows the tab shown", () => {
 describe("a link to one tab of a space", () => {
   it("names the tab, the first one by omitting ?tab=", () => {
     expect(spaceTabHref("w1", "members")).toBe("/workspaces/w1?tab=members");
-    expect(spaceTabHref("w1", "map")).toBe("/workspaces/w1");
+    expect(spaceTabHref("w1", "home")).toBe("/workspaces/w1");
+    expect(spaceTabHref("w1", "map")).toBe("/workspaces/w1?tab=map");
   });
 
   it("“Members, keys & governance” on the Spaces page opens Members, not the map", () => {

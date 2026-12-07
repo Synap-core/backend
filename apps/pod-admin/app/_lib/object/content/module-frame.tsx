@@ -121,6 +121,13 @@ export interface ModuleFrameIdentity {
   anchor?: ScopeFrameAnchor;
   /** The host's filters on what it shows (`?layer=`), over the context's. */
   filters?: Record<string, unknown>;
+  /**
+   * The host's project FILTER (frame contract 15): this space, only what is
+   * filed in this project (the space's start page, picked by project). The
+   * host stamps it on every read, never the cell's params; another project
+   * is another frame (the host keys the cell on it).
+   */
+  projectFilter?: string;
 }
 
 /**
@@ -133,6 +140,8 @@ export function createModuleFrameHost(options: {
   client: BridgeClient;
   lens: CellFrameLens;
   identity: ModuleFrameIdentity;
+  /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
+  projectFilter?: string;
   theme: () => "light" | "dark";
   /** The console's language: the frame's words follow it (`synap:init` `locale`). */
   locale?: () => Locale;
@@ -193,7 +202,13 @@ export function createModuleFrameHost(options: {
     read: frameReadFor(
       client,
       identity.typeKey ? { kind: "cell", typeKey: identity.typeKey } : null,
-      { workspaceId: lens.workspaceId, projectId: lens.projectId ?? null }
+      {
+        workspaceId: lens.workspaceId,
+        projectId: lens.projectId ?? null,
+        ...(options.projectFilter
+          ? { projectFilter: options.projectFilter }
+          : {}),
+      }
     ),
     write: async (request) => {
       let result: CellBridgeMutateResult;
@@ -885,9 +900,15 @@ export function ModuleFrame({
     ]
   );
 
-  const lens = frameLensFor(anchor, workspaceId, frameContext);
+  const lens = frameLensFor(
+    anchor,
+    workspaceId,
+    frameContext,
+    identity.projectFilter
+  );
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
+  const filterKey = lens.projectFilter ?? "";
   const { typeKey, viewId, entityId, profileSlug } = identity;
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
   // The page's live room, relayed to this frame run (`use-frame-room`).
@@ -907,6 +928,7 @@ export function ModuleFrame({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
+      ...(filterKey ? { projectFilter: filterKey } : {}),
       identity: frameIdentity,
       ...(proposedKey
         ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
@@ -959,6 +981,7 @@ export function ModuleFrame({
     client,
     lensKey,
     projectKey,
+    filterKey,
     typeKey,
     viewId,
     entityId,

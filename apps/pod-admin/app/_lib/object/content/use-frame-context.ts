@@ -97,9 +97,24 @@ export function withHostFilters(
 export function frameLensFor(
   anchor: FrameAnchor | null,
   workspaceId: string | null,
-  state: FrameContextState
-): { workspaceId: string | null; projectId: string | null } {
-  if (anchor?.kind !== "project") return { workspaceId, projectId: null };
+  state: FrameContextState,
+  /**
+   * The host's project FILTER (frame contract 15): this space, only what is
+   * filed in this project. Only a frame in a space that is not itself on a
+   * project carries it; the host stamps it, never the frame's params.
+   */
+  projectFilter?: string | null
+): {
+  workspaceId: string | null;
+  projectId: string | null;
+  projectFilter?: string;
+} {
+  if (anchor?.kind !== "project")
+    return {
+      workspaceId,
+      projectId: null,
+      ...(workspaceId && projectFilter ? { projectFilter } : {}),
+    };
   const context = state.state === "ready" ? state.context : null;
   return {
     workspaceId:
