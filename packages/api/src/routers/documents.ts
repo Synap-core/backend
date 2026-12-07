@@ -529,7 +529,7 @@ export const documentsRouter = router({
       const [{ allowed: canEdit, reason: editReason }, ownership] =
         await Promise.all([
           canEditDocument(userId, document),
-          readDocumentOwner(userId, document.id).then(async (owner) => ({
+          readDocumentOwner(userId, document.id).catch(() => null).then(async (owner) => ({
             owner,
             canShare: await canShareDocument(userId, document.id, owner),
           })),
