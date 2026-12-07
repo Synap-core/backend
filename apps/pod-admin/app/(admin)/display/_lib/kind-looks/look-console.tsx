@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One kind's look, open in the console: the canvas draws what each part of
+ * One kind's look, as its own page (`/display/looks/kinds/<slug>`): the canvas draws what each part of
  * the look draws (Preview: the cell of each part, as its own page draws it;
  * Real data: the kind's latest record drawn as every surface draws it, by
  * the one renderer resolution), and the inspector says which cell draws
@@ -17,7 +17,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { navHref } from "../../../../../lib/console-nav";
 import { trpc } from "../../../../../lib/trpc";
-import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { objectMark } from "../../../../_lib/object/kind-icon";
 import { objectPage } from "../../../../_lib/object/content/markdown-model";
 import { RenderedObject } from "../../../../_lib/object/content/rendered-object";
 import { ConfirmModal } from "../../../components/confirm-modal";
@@ -28,12 +28,15 @@ import {
   InspectorFact,
   InspectorSection,
   ObjectConsole,
+  type ConsoleBack,
   type ConsoleMenuItem,
 } from "../console/object-console";
 import { consoleItemHref } from "../display-tabs";
+import { FOCUS_OUTLINE } from "../focus";
 import { ChangeLook } from "./change-look";
 import { kindLooksT } from "./copy";
 import {
+  canResetFrom,
   resetScopeOf,
   type CellMetaLike,
   type KindLookRow,
@@ -52,7 +55,7 @@ export function LookConsole({
   cells,
 }: {
   row: KindLookRow;
-  back: { href: string; label: string };
+  back: ConsoleBack;
   cells: {
     data?: readonly CellMetaLike[];
     isError: boolean;
@@ -76,7 +79,7 @@ export function LookConsole({
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
   });
-  const Icon = kindIcon(row.slug);
+  const mark = objectMark(row.slug);
   const look = row.look;
   const latest = records.data?.items?.[0] ?? null;
   const partWord = (part: LookPart) =>
@@ -86,7 +89,7 @@ export function LookConsole({
     look && look !== "failed" && state?.kind !== "proposed"
       ? (["card", "detail"] as const).flatMap((part) => {
           const source = look[part].source;
-          return source && resetScopeOf(source) ? [{ part, source }] : [];
+          return source && canResetFrom(source) ? [{ part, source }] : [];
         })
       : [];
   const menu: ConsoleMenuItem[] = resets.map(({ part, source }) => ({
@@ -99,7 +102,7 @@ export function LookConsole({
     p.cellKey ? (
       <Link
         href={consoleItemHref("cells", p.cellKey)}
-        className="rounded-sm underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className={`rounded-sm underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
       >
         {p.name}
       </Link>
@@ -136,7 +139,8 @@ export function LookConsole({
     <>
       <ObjectConsole<LookView>
         back={back}
-        Icon={Icon}
+        Icon={mark.Icon}
+        color={mark.color}
         title={row.name}
         badge={lookBadge(row, state, t)}
         summary={t("section.hint")}
@@ -287,7 +291,7 @@ export function LookConsole({
                         {homeName}
                       </Link>
                     ) : (
-                      (homeName ?? "…")
+                      (homeName ?? (spaces.isError ? t("state.failed") : "…"))
                     )}
                   </InspectorFact>
                 </InspectorSection>
@@ -360,13 +364,13 @@ export function LookCanvas({
   };
 }) {
   const t = kindLooksT();
-  const Icon = kindIcon(row.slug);
+  const { Icon, color } = objectMark(row.slug);
   const look = row.look;
   const latest = records.latest;
   const partWord = (part: LookPart) =>
     part === "card" ? t("change.part.card") : t("change.part.detail");
   return look === null ? (
-    <div className="h-40 animate-pulse rounded-xl bg-foreground/[0.04]" />
+    <div className="h-40 shimmer-pulse rounded-xl bg-foreground/[0.04]" />
   ) : look === "failed" ? (
     <p className="text-[12.5px] text-status-down">{t("row.failed")}</p>
   ) : view === "preview" ? (
@@ -386,14 +390,18 @@ export function LookCanvas({
             />
           ) : (
             <div className="h-28">
-              <IdentityMark Icon={Icon} label={t("preview.default")} />
+              <IdentityMark
+                Icon={Icon}
+                color={color}
+                label={t("preview.default")}
+              />
             </div>
           )}
         </figure>
       ))}
     </div>
   ) : records.isLoading ? (
-    <div className="h-40 animate-pulse rounded-xl bg-foreground/[0.04]" />
+    <div className="h-40 shimmer-pulse rounded-xl bg-foreground/[0.04]" />
   ) : records.isError ? (
     <ResourceRowError message={t("real.failed")} onRetry={records.refetch} />
   ) : !latest ? (
@@ -418,7 +426,11 @@ export function LookCanvas({
             title={latest.title?.trim() || t("real.untitled")}
             fallback={
               <div className="h-28">
-                <IdentityMark Icon={Icon} label={t("preview.default")} />
+                <IdentityMark
+                  Icon={Icon}
+                  color={color}
+                  label={t("preview.default")}
+                />
               </div>
             }
           />

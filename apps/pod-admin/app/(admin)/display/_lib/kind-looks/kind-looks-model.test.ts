@@ -4,6 +4,7 @@ import {
   kindLookRows,
   lookWriteOutcome,
   pickableCells,
+  canResetFrom,
   resetScopeOf,
   slugPages,
   writeSpaceFor,
@@ -30,6 +31,16 @@ describe("who chose a look", () => {
     expect(resetScopeOf("profile")).toBe("pod");
     expect(resetScopeOf("pod")).toBe("pod");
     expect(resetScopeOf("default")).toBe(null);
+  });
+
+  it("offers Reset only for a choice the pod can clear (never a pod-wide one)", () => {
+    expect(canResetFrom("user")).toBe(true);
+    expect(canResetFrom("workspace")).toBe(true);
+    // The server refuses clearing a pod-scoped default (FX-9).
+    expect(canResetFrom("pod")).toBe(false);
+    expect(canResetFrom("profile")).toBe(false);
+    expect(canResetFrom("default")).toBe(false);
+    expect(canResetFrom(null)).toBe(false);
   });
 });
 

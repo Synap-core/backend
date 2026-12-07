@@ -2,10 +2,10 @@
  * The Display frame as a console (founder-validated design, 6 Dec 2026): a
  * slim sidebar with the search, ONE row of filters (the Space chip on the
  * three sections, then the place's own chip in the row's slot), the three
- * sections Looks, Cells and Pages with their counts (the current one opened
- * into its tree), then the places that keep their own pages; "Needs
- * attention" stays ONE slim row that opens the place fixing its most urgent
- * item.
+ * sections Looks, Cells and Pages with their counts, then the places that
+ * keep their own pages; "Needs attention" stays ONE slim row that opens the
+ * place fixing its most urgent item. An item (a look, a cell, a page) is its
+ * own full page: no header, no sidebar (founder, 7 Dec 2026).
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,13 +52,6 @@ vi.mock("./use-display-counts", () => ({
     blocks: { state: "loading" },
   }),
 }));
-// The tree reads its section's list: its own test is `section-tree.test`.
-vi.mock("./console/section-tree", () => ({
-  SectionTree: ({ section }: { section: string }) => (
-    <p data-tree={section}>tree</p>
-  ),
-}));
-
 import { en } from "./copy";
 import {
   AttentionRow,
@@ -118,15 +111,19 @@ describe("DisplaySideNav", () => {
     expect(link(out, displayTabHref("renderers"))).toContain(
       'aria-current="page"'
     );
-    expect(out).not.toContain("data-tree");
   });
 
-  it("opens the current section into its tree, and only that one", () => {
+  it("marks the current section, with no tree under it (items list in the gallery)", () => {
     const out = renderToStaticMarkup(
       <DisplaySideNav place="cells" counts={COUNTS} />
     );
     expect(link(out, displayTabHref("cells"))).toContain('aria-current="page"');
-    expect(out.match(/data-tree="[^"]+"/g)).toEqual(['data-tree="cells"']);
+    expect(out.match(/aria-current="page"/g)).toHaveLength(1);
+    // Two lists (the sections, the other places), each a list of doors only.
+    expect(out.match(/<ul\b/g)).toHaveLength(2);
+    expect(out.match(/<a\b/g)).toHaveLength(
+      CONSOLE_SECTIONS.length + OTHER_PLACES.length
+    );
   });
 
   it("keeps the Space filter on a link to another section, nothing else", () => {
@@ -283,5 +280,32 @@ describe("the sidebar's search and filter row", () => {
       </DisplayFilters>
     );
     expect(out).toBe("<span>chip</span>");
+  });
+});
+
+describe("an item's own page", () => {
+  it("draws only the page column: no Display header, no sidebar, no attention row", () => {
+    h.pathname = "/display/blocks/cells/cell%3Acrm%3Adeal-board";
+    h.attention = [HELD];
+    const out = renderToStaticMarkup(
+      <DisplayFrame>
+        <p>item</p>
+      </DisplayFrame>
+    );
+    expect(out).toContain("<p>item</p>");
+    expect(out).not.toContain("<nav");
+    expect(out).not.toContain("<h1");
+    expect(out).not.toContain(HELD.text);
+    expect(inputs(out)).toHaveLength(0);
+  });
+
+  it("keeps the browse frame on a section's list", () => {
+    h.pathname = "/display/blocks/cells";
+    const out = renderToStaticMarkup(
+      <DisplayFrame>
+        <p>rows</p>
+      </DisplayFrame>
+    );
+    expect(out).toContain(`<nav aria-label="${en["tabs.label"]}"`);
   });
 });
