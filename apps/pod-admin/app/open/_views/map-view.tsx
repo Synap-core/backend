@@ -1,18 +1,19 @@
 "use client";
 
 /**
- * `/open/workspace/<id>` and `/open/project/<id>` for a reader who is not a
- * pod admin (decision 2fc8b713, 3 Dec 2026: members see the map too). A pod
- * admin is sent to the console page, which opens on the same map
- * (`openRedirect`); the console pages are pod-admin only, so a member gets
- * the map here, on `/open`, within what they can read.
+ * `/open/workspace/<id>` for a reader who is not a pod admin (decision
+ * 2fc8b713, 3 Dec 2026: members see the map too). A pod admin is sent to the
+ * console page, which opens on the same map (`openRedirect`); the console
+ * pages are pod-admin only, so a member gets the map here, on `/open`, within
+ * what they can read. A project has its own page since lane G2
+ * (`project-view.tsx`: its Home, its map a tab away).
  *
  * The object is named by `diagnose.resolveOpen` (user-floored, the same read
- * as the bounce card), and `mapOpenTarget` decides: the space or the project
- * this reader sees draws its map (`SpaceMap`, anchored to it, the link's
- * `?layer=` focus, every read floored by the frame read door). A space or a
- * project the reader cannot see, or a stale id, keeps the bounce card. A
- * failed read says so with Retry, never the bounce card.
+ * as the bounce card), and `mapOpenTarget` decides: the space this reader
+ * sees draws its map (`SpaceMap`, anchored to it, the link's `?layer=`
+ * focus, every read floored by the frame read door). A space the reader
+ * cannot see, or a stale id, keeps the bounce card. A failed read says so
+ * with Retry, never the bounce card.
  */
 
 import { trpc } from "../../../lib/trpc";

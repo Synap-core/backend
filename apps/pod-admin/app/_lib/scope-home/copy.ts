@@ -16,8 +16,13 @@ export const en = {
   "home.invite.title":
     "{kind, select, project {Give this project a Home} other {Give this space a Home}}",
   "home.invite.body":
-    "{kind, select, project {Nothing is drawn here until you choose what this project opens on.} other {Nothing is drawn here until you choose what this space opens on.}}",
+    "{kind, select, project {Start with a whiteboard to think the project through. Nothing is drawn here until you make one.} other {Nothing is drawn here until you choose what this space opens on.}}",
   "home.pick.title": "Choose the Home of {name}",
+  // A project's first Home (lane G2, founder 7 Dec 2026): a whiteboard.
+  "home.pick.whiteboard.label": "A whiteboard",
+  "home.pick.whiteboard.body":
+    "Notes, records, views and ideas on one canvas. It becomes the project’s Home.",
+  "home.pick.whiteboard.start": "Start with a whiteboard",
   "home.pick.view.label": "A page or a bento",
   "home.pick.view.placeholder": "Pick one",
   "home.pick.view.none":
@@ -37,7 +42,7 @@ export const en = {
   "home.pick.close": "Close",
   // The request a person hands their AI: the doors an agent already has.
   "home.ai.request":
-    "{kind, select, project {Make a Home for the project “{name}” (project {id}): build a bento of what matters in it, and attach it to the project in its detail slot with synap_create_surface.} other {Make a Home for the space “{name}” (workspace {id}): build a bento of what matters in it with synap_create_view, then set it as the space’s start page with synap_set_start_page.}}",
+    "{kind, select, project {Make a Home for the project “{name}” (project {id}): start a whiteboard to think it through (its goals, the records and views that matter), made for the project in its detail slot with synap_create_surface (body whiteboard, slot detail).} other {Make a Home for the space “{name}” (workspace {id}): build a bento of what matters in it with synap_create_view, then set it as the space’s start page with synap_set_start_page.}}",
   // Receipts.
   "home.set": "Home set",
   "home.proposed": "Sent for review: the Home changes once it is approved.",
@@ -59,8 +64,12 @@ export const fr: Catalog<typeof en> = {
   "home.invite.title":
     "{kind, select, project {Donnez un accueil à ce projet} other {Donnez un accueil à cet espace}}",
   "home.invite.body":
-    "{kind, select, project {Rien n’est affiché ici tant que vous n’avez pas choisi sur quoi ce projet s’ouvre.} other {Rien n’est affiché ici tant que vous n’avez pas choisi sur quoi cet espace s’ouvre.}}",
+    "{kind, select, project {Commencez par un tableau blanc pour réfléchir au projet. Rien n’est affiché ici tant que vous n’en avez pas créé un.} other {Rien n’est affiché ici tant que vous n’avez pas choisi sur quoi cet espace s’ouvre.}}",
   "home.pick.title": "Choisir l’accueil de {name}",
+  "home.pick.whiteboard.label": "Un tableau blanc",
+  "home.pick.whiteboard.body":
+    "Notes, fiches, vues et idées sur une même toile. Il devient l’accueil du projet.",
+  "home.pick.whiteboard.start": "Commencer par un tableau blanc",
   "home.pick.view.label": "Une page ou un tableau de bord",
   "home.pick.view.placeholder": "Choisir",
   "home.pick.view.none":
@@ -80,7 +89,7 @@ export const fr: Catalog<typeof en> = {
   "home.pick.ai.copied": "Copié",
   "home.pick.close": "Fermer",
   "home.ai.request":
-    "{kind, select, project {Crée un accueil pour le projet « {name} » (project {id}) : un tableau de bord de ce qui compte, attaché au projet dans son emplacement detail avec synap_create_surface.} other {Crée un accueil pour l’espace « {name} » (workspace {id}) : un tableau de bord de ce qui compte avec synap_create_view, puis définis-le comme page de départ de l’espace avec synap_set_start_page.}}",
+    "{kind, select, project {Crée un accueil pour le projet « {name} » (project {id}) : un tableau blanc pour y réfléchir (ses objectifs, les fiches et vues qui comptent), créé pour le projet dans son emplacement detail avec synap_create_surface (body whiteboard, slot detail).} other {Crée un accueil pour l’espace « {name} » (workspace {id}) : un tableau de bord de ce qui compte avec synap_create_view, puis définis-le comme page de départ de l’espace avec synap_set_start_page.}}",
   "home.set": "Accueil défini",
   "home.proposed":
     "Envoyé pour validation : l’accueil change une fois la demande approuvée.",

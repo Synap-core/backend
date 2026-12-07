@@ -32,10 +32,19 @@ describe("parseOpenParams", () => {
     });
   });
 
-  it("marks known bounce kinds (safe id) for the app deep link", () => {
+  it("hosts a project: its page opens on its Home (lane G2)", () => {
     expect(parseOpenParams("project", UUID)).toEqual({
-      status: "bounce",
+      status: "host",
       type: "project",
+      id: UUID,
+    });
+    expect(parseOpenParams("project", "not-a-uuid").status).toBe("invalid-id");
+  });
+
+  it("marks known bounce kinds (safe id) for the app deep link", () => {
+    expect(parseOpenParams("workspace", UUID)).toEqual({
+      status: "bounce",
+      type: "workspace",
       id: UUID,
     });
     expect(parseOpenParams("proposal", UUID)).toEqual({
@@ -139,7 +148,7 @@ describe("openRedirect", () => {
     );
   });
 
-  it("leaves a member on /open, where the project's map is drawn (the project page is pod-admin only)", () => {
+  it("leaves a member on /open, where the project's Home is drawn (the project page is pod-admin only)", () => {
     expect(openRedirect(parseOpenParams("project", UUID), false)).toBeNull();
   });
 
@@ -159,7 +168,7 @@ describe("openRedirect", () => {
   });
 });
 
-describe("a member's space or project link draws the map on /open (decision 2fc8b713)", () => {
+describe("a member's space link draws the map on /open (decision 2fc8b713)", () => {
   const source = (path: string) =>
     readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 

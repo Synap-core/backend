@@ -15,6 +15,7 @@ import { catalogProblems } from "@synap-core/types/i18n";
 const SPACE = "22222222-2222-4222-8222-222222222222";
 const PROJECT = "33333333-3333-4333-8333-333333333333";
 const HOME_VIEW = "55555555-5555-4555-8555-555555555555";
+const BOARD = "66666666-6666-4666-8666-666666666666";
 const MAP = "cell:synap-renderers:space-map";
 const BUNDLE = {
   slug: "synap-renderers",
@@ -35,6 +36,12 @@ const h = vi.hoisted(() => ({
   contextAsked: [] as unknown[],
   startPage: [] as unknown[],
   binding: [] as { input: unknown; opts: unknown }[],
+  created: [] as unknown[],
+  createAnswer: { status: "created" } as {
+    status: string;
+    proposalId?: string;
+  },
+  invalidated: [] as string[],
   presses: new Map<string, () => unknown>(),
   toasts: [] as unknown[],
 }));
@@ -46,7 +53,20 @@ vi.mock("../../../lib/trpc", () => {
   return {
     trpc: {
       useUtils: () => ({
-        profiles: { getEffectiveRenderers: { invalidate: async () => {} } },
+        profiles: {
+          getEffectiveRenderers: {
+            invalidate: async () => {
+              h.invalidated.push("profiles.getEffectiveRenderers");
+            },
+          },
+        },
+        surfaces: {
+          forObject: {
+            invalidate: async () => {
+              h.invalidated.push("surfaces.forObject");
+            },
+          },
+        },
         client: {
           profiles: {
             setProfileRendererOverride: {
@@ -85,6 +105,15 @@ vi.mock("../../../lib/trpc", () => {
         },
       },
       surfaces: {
+        create: {
+          useMutation: () => ({
+            isPending: false,
+            mutateAsync: async (input: unknown) => {
+              h.created.push(input);
+              return h.createAnswer;
+            },
+          }),
+        },
         context: {
           useQuery: (input: unknown) => {
             h.contextAsked.push(input);
@@ -123,7 +152,12 @@ vi.mock("@heroui/react", async (importOriginal) => {
 
 import { ScopeHome, HomeChoices, type HomeScope } from "./scope-home";
 import { SCOPE_HOME_CATALOGS, en } from "./copy";
-import { homeState, homeViewChoices, homeWrite } from "./model";
+import {
+  homeState,
+  homeViewChoices,
+  homeWrite,
+  projectWhiteboardHome,
+} from "./model";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const space: HomeScope = {
@@ -162,6 +196,9 @@ beforeEach(() => {
   h.contextAsked = [];
   h.startPage = [];
   h.binding = [];
+  h.created = [];
+  h.createAnswer = { status: "created" };
+  h.invalidated = [];
   h.presses = new Map();
   h.toasts = [];
 });
@@ -292,5 +329,105 @@ describe("the model", () => {
 
   it("speaks through its catalog, French included", () => {
     expect(catalogProblems(SCOPE_HOME_CATALOGS)).toEqual([]);
+  });
+});
+
+describe("a project starts on a whiteboard (lane G2, founder 7 Dec 2026)", () => {
+  it("its invitation leads with ONE filled act: Start with a whiteboard", () => {
+    const out = html(<ScopeHome scope={project} />);
+    expect(out).toContain(
+      "Start with a whiteboard to think the project through"
+    );
+    expect(out).toContain(en["home.pick.whiteboard.start"]);
+    const buttons = out.match(/<button/g) ?? [];
+    const filled = out.match(/data-color="primary"/g) ?? [];
+    // Start with a whiteboard (filled), Set as Home, Use the map, Copy the
+    // request (+ the picker's Select): the budget holds.
+    expect(buttons.length).toBeLessThanOrEqual(15);
+    expect(filled).toHaveLength(1);
+    expect(out.indexOf(en["home.pick.whiteboard.start"])).toBeLessThan(
+      out.indexOf(en["home.pick.view.set"])
+    );
+    // Nothing is drawn or created by itself.
+    expect(h.cellAsked).toEqual([]);
+    expect(h.created).toEqual([]);
+  });
+
+  it("a space keeps its page or bento pick as the filled act, with no whiteboard", () => {
+    const out = html(<ScopeHome scope={space} />);
+    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
+  });
+
+  it("Change Home does not offer a second whiteboard beside the Home", () => {
+    const out = html(<HomeChoices scope={project} />);
+    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
+  });
+
+  it("a reader without the pod-admin view list is not offered the page or bento pick", () => {
+    const out = html(<ScopeHome scope={project} canPickView={false} />);
+    expect(out).toContain(en["home.pick.whiteboard.start"]);
+    expect(out).not.toContain(en["home.pick.view.label"]);
+    expect(out).not.toContain(en["home.pick.view.failed"]);
+  });
+
+  it("the press makes the whiteboard FOR the project in its detail slot, then re-reads the Home", async () => {
+    html(<ScopeHome scope={project} />);
+    await h.presses.get(en["home.pick.whiteboard.start"])!();
+    expect(h.created).toEqual([
+      {
+        anchor: { kind: "project", id: PROJECT },
+        body: "whiteboard",
+        title: "Launch",
+        slot: "detail",
+      },
+    ]);
+    expect(h.binding).toEqual([]);
+    expect(h.toasts).toEqual([{ title: en["home.set"], color: "default" }]);
+    expect(h.invalidated.sort()).toEqual([
+      "profiles.getEffectiveRenderers",
+      "surfaces.forObject",
+    ]);
+  });
+
+  it("sent for review is a success the receipt says, nothing re-read", async () => {
+    h.createAnswer = { status: "proposed", proposalId: "p-1" };
+    html(<ScopeHome scope={project} />);
+    await h.presses.get(en["home.pick.whiteboard.start"])!();
+    expect(h.toasts).toEqual([
+      { title: en["home.proposed"], color: "default" },
+    ]);
+    expect(h.invalidated).toEqual([]);
+  });
+
+  it("a project whose whiteboard is attached in its detail slot opens on it", () => {
+    h.effective = ok({
+      "entity-detail": { kind: "cell", cellKey: "entity-detail" },
+      sources: { "entity-detail": "default" },
+      attached: {
+        "entity-detail": {
+          surface: { type: "view", id: BOARD },
+          body: "whiteboard",
+          title: "Launch",
+        },
+        "entity-card": null,
+      },
+    });
+    h.viewGet = ok({ view: { id: BOARD, name: "Launch", type: "whiteboard" } });
+    const out = html(<ScopeHome scope={project} />);
+    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
+    expect(out).toContain(`/open/view/${BOARD}`);
+  });
+
+  it("a failed Home read is a failure, never the whiteboard invitation", () => {
+    h.effective = { isLoading: false, error: new Error("boom"), data: null };
+    const out = html(<ScopeHome scope={project} />);
+    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
+    expect(out).not.toContain("Give this project a Home");
+  });
+
+  it("the write is the pure input (a blank name is never refused)", () => {
+    expect(projectWhiteboardHome({ id: PROJECT, name: "  " }).title).toBe(
+      "Whiteboard"
+    );
   });
 });

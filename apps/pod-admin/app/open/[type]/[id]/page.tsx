@@ -13,8 +13,9 @@
  * re-gated by its own door. A document's body and a conversation's latest
  * messages read here too. Authoring and replying live in the Synap app
  * (`synap://open/{type}/{id}`). Known bounce kinds (proposal, settings, …)
- * never pretend to render here; a space and a project draw their map for a
- * member (decision 2fc8b713), with the link's `?layer=` focus.
+ * never pretend to render here; a space draws its map for a member
+ * (decision 2fc8b713), with the link's `?layer=` focus, and a project opens
+ * on its Home (lane G2).
  *
  * `?flowType=` addresses a run (`{flowType, id}`); the public route forwards
  * it and the run page falls back to the resolver without it. `?surface=`
@@ -81,7 +82,7 @@ export default async function OpenPage({
   // here for two things: the Synap mark leads Home only for a member or an
   // admin (`opensHome`), and the role-aware kinds (a space's, a project's
   // and an agent's console pages are pod-admin only, so a member stays on
-  // `/open`: a space's or a project's map, an agent's receiver page,
+  // `/open`: a space's map, a project's Home, an agent's receiver page,
   // `openRedirect`).
   const role = await podAdminRole(h);
   const viewerIsPodAdmin =
@@ -89,8 +90,9 @@ export default async function OpenPage({
     ROLE_AWARE_KINDS.has(parsed.type) &&
     role === "admin";
   // The review surface lives at /proposal/:id, a space's page at
-  // /workspaces/:id, a project's at /projects/:id (each on its map, with the
-  // link's `?layer=`), an agent's at /agents/:id: don't draw a card for any.
+  // /workspaces/:id (on its map, with the link's `?layer=`), a project's at
+  // /projects/:id (on its Home), an agent's at /agents/:id: don't draw a card
+  // for any.
   const focus = parseMapLayer(layer);
   const to = openRedirect(parsed, viewerIsPodAdmin, focus);
   if (to) redirect(to);

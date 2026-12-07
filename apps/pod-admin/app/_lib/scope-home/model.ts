@@ -178,3 +178,29 @@ export function homeWrite(
     },
   };
 }
+
+/**
+ * A project's first Home: a whiteboard made FOR the project and attached in
+ * its `detail` slot (lane G2, wave 16d6efaf; founder 7 Dec 2026: a project
+ * starts on a whiteboard to think it through, never a default bento). The one
+ * governed door that makes a surface on an object (`surfaces.create`, which
+ * MCP's `synap_create_surface` also calls); the one resolution then reads it
+ * as the Home's attached look, ahead of any binding. No column: the Home IS
+ * the surface in the project's `detail` slot.
+ */
+export function projectWhiteboardHome(scope: { id: string; name: string }): {
+  anchor: { kind: "project"; id: string };
+  body: "whiteboard";
+  title: string;
+  slot: "detail";
+} {
+  const name = scope.name.trim().slice(0, 200);
+  return {
+    anchor: { kind: "project", id: scope.id },
+    body: "whiteboard",
+    // `surfaces.create` takes 1 to 200 characters: a project always has a
+    // name, the fallback only keeps a blank one from being refused.
+    title: name || "Whiteboard",
+    slot: "detail",
+  };
+}
