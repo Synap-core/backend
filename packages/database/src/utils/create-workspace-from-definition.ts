@@ -1257,36 +1257,30 @@ export async function createWorkspaceFromDefinition(
       //                               already carries workspace scope via
       //                               profile.workspace_id.
       const overlayWorkspaceId = profileIsReused ? workspaceId : null;
-      // EXCEPT the lifecycle property: the lifecycle is profile-wide
-      // (`profile_properties` has no workspace), so its def is never one
-      // workspace's overlay — one that every other lens of the kind cannot
-      // read, and a second space reusing the kind (content-os after marketing
-      // on `campaign`) linked a second overlay of the slug that
-      // `declareLifecycle` refused. The def the profile already has (linked
-      // from ANY workspace, or its base) is reused; else a BASE def is created.
-      // Same rule as the re-sync (`reconcileWorkspaceFromDefinition`).
+      // The lifecycle property of a reused profile follows the same rule as
+      // the re-sync (`reconcileWorkspaceFromDefinition`): a kind holds ONE
+      // lifecycle designation pod-wide, so when the profile ALREADY declares
+      // a def of that slug as its lifecycle (another space's overlay), it is
+      // reused and no second overlay is linked (two overlays of one slug is
+      // what `declareLifecycle` refused, leaving the kind with no lifecycle).
+      // Otherwise this space's overlay is created, as above; never a pod-wide
+      // base def. Per-space lifecycles are the deferred C9 lens.
       const reusedLifecycleSlug =
         profileIsReused && profile.lifecycle
           ? profile.lifecycle.property
           : null;
-      let reusedLifecycleDefExists = false;
+      let reusedLifecycleDeclared = false;
       if (reusedLifecycleSlug && !existingPropSlugs.has(reusedLifecycleSlug)) {
         try {
-          const links = await profilePropRepo.getByProfile(created!.id);
+          const declared = (
+            await profilePropRepo.getByProfile(created!.id)
+          ).filter((l) => l.isLifecycle);
           const defs = await propDefRepo.getManyByIds(
-            links.map((l) => l.propertyDefId)
+            declared.map((l) => l.propertyDefId)
           );
-          const base = await propDefRepo.getBySlug(
-            reusedLifecycleSlug,
-            created!.id,
-            null
+          reusedLifecycleDeclared = [...defs.values()].some(
+            (d) => d.slug === reusedLifecycleSlug && d.profileId === created!.id
           );
-          reusedLifecycleDefExists =
-            base?.profileId === created!.id ||
-            [...defs.values()].some(
-              (d) =>
-                d.slug === reusedLifecycleSlug && d.profileId === created!.id
-            );
         } catch (err) {
           await handleStepError(
             `profiles[${profile.slug}].existingProperties`,
@@ -1297,10 +1291,10 @@ export async function createWorkspaceFromDefinition(
 
       for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
         const prop = resolvedProperties![i];
-        const reusedLifecycle = prop.slug === reusedLifecycleSlug;
         // For reused profiles, skip properties that already exist
         if (profileIsReused && existingPropSlugs.has(prop.slug)) continue;
-        if (reusedLifecycle && reusedLifecycleDefExists) continue;
+        if (prop.slug === reusedLifecycleSlug && reusedLifecycleDeclared)
+          continue;
         try {
           // Merge targetProfileSlug into constraints for entity_id properties,
           // and fold the `enumValues` authoring spelling into `constraints.enum`.
@@ -1327,7 +1321,7 @@ export async function createWorkspaceFromDefinition(
               ? { constraints: propConstraints }
               : {}),
             profileId: created!.id,
-            workspaceId: reusedLifecycle ? null : overlayWorkspaceId,
+            workspaceId: overlayWorkspaceId,
           });
           await profilePropRepo.link({
             profileId: created!.id,
@@ -1353,6 +1347,7 @@ export async function createWorkspaceFromDefinition(
           profileId: created!.id,
           propertySlug: profile.lifecycle.property,
           keepExisting: profileIsReused,
+          workspaceId,
         });
         if (declared.status === "refused" && profileIsReused) {
           logger.warn(

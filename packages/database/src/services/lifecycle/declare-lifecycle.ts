@@ -182,33 +182,46 @@ export interface LifecycleLinkCandidate {
   isLifecycle: boolean;
   /** The def's owner profile (`null` = a pod-wide global def). */
   profileId: string | null;
-  /** The def's workspace (`null` = a base def, every lens sees it). */
+  /** The def's workspace (`null` = a base def; set = that space's overlay). */
   workspaceId: string | null;
 }
 
 /**
  * WHICH link of a profile to `slug` is its lifecycle, when it has several.
- * The lifecycle is profile-wide (`profile_properties` has no workspace), so
- * the def it names must be one every lens reads. In order:
+ *
+ * A kind holds ONE lifecycle designation pod-wide (the partial unique index
+ * `profile_properties_one_lifecycle_uniq`; `getEffectiveLifecycle` reads it
+ * whatever the lens). A template's lifecycle on a REUSED kind stays scoped to
+ * the space that makes it: its def is that space's OVERLAY, never a pod-wide
+ * base def written for it. Per-space lifecycles (each space its own
+ * designation) are the deferred overlay-append lens, C9 — not this door.
+ *
+ * Several spaces reusing a kind (marketing and content-os on `campaign`) is
+ * how a profile came to link one slug more than once: every overlay of a
+ * reused profile links to the same profile pod-wide. In order:
  *  1. exactly one link → that one;
- *  2. several → the one already declared the lifecycle, if any (a pod where
- *     the lifecycle works keeps it — nothing moves);
- *  3. else the profile's ONE base def (its own, `workspace_id` NULL);
- *  4. else refused, naming every def and its workspace — no guess.
- * Several workspaces each adding an overlay of a REUSED profile (marketing
- * and content-os both on `campaign`) is how a profile came to link one slug
- * twice: every overlay of a reused profile links to the same profile pod-wide.
+ *  2. the one already declared the lifecycle (it works: nothing moves);
+ *  3. the CALLING space's own overlay, if exactly one (`workspaceId`);
+ *  4. the profile's one base def, if exactly one;
+ *  5. else refused, naming every def and its workspace — no guess.
  */
 export function pickLifecycleLink<C extends LifecycleLinkCandidate>(
   profileId: string,
   slug: string,
-  candidates: readonly C[]
+  candidates: readonly C[],
+  workspaceId?: string | null
 ): { link: C } | { reason: string } {
   if (candidates.length === 0)
     return { reason: `"${slug}" is not linked to this profile` };
   if (candidates.length === 1) return { link: candidates[0] };
   const declared = candidates.filter((c) => c.isLifecycle);
   if (declared.length === 1) return { link: declared[0] };
+  const own = workspaceId
+    ? candidates.filter(
+        (c) => c.profileId === profileId && c.workspaceId === workspaceId
+      )
+    : [];
+  if (own.length === 1) return { link: own[0] };
   const bases = candidates.filter(
     (c) => c.profileId === profileId && c.workspaceId === null
   );
@@ -226,7 +239,7 @@ export function pickLifecycleLink<C extends LifecycleLinkCandidate>(
     )
     .join(", ");
   return {
-    reason: `"${slug}" is linked ${candidates.length} times (${defs}) and none is the profile's one base def; declare it on a base def`,
+    reason: `"${slug}" is linked ${candidates.length} times (${defs}): none is the declared lifecycle, the declaring space's one overlay or the profile's one base def`,
   };
 }
 
@@ -246,10 +259,20 @@ export type DeclareLifecycleResult =
  * kind, or a shared role another template created): it may declare the
  * lifecycle the profile does not have yet, but never replace one the profile
  * already declares — that is answered `kept`, and nothing is written.
+ *
+ * `workspaceId` (optional): the space declaring it, so that among several
+ * links of the slug its OWN overlay is the one picked (`pickLifecycleLink`).
+ * Omitted, a slug linked several times resolves only to the declared or the
+ * base def, as before.
  */
 export async function declareLifecycle(
   db: Db,
-  input: { profileId: string; propertySlug: string; keepExisting?: boolean }
+  input: {
+    profileId: string;
+    propertySlug: string;
+    keepExisting?: boolean;
+    workspaceId?: string | null;
+  }
 ): Promise<DeclareLifecycleResult> {
   const links = await db
     .select({
@@ -278,7 +301,8 @@ export async function declareLifecycle(
   const picked = pickLifecycleLink(
     input.profileId,
     input.propertySlug,
-    links.filter((l) => l.slug === input.propertySlug)
+    links.filter((l) => l.slug === input.propertySlug),
+    input.workspaceId
   );
   if (!("link" in picked)) return { status: "refused", reason: picked.reason };
   const link = picked.link;

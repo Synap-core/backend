@@ -167,7 +167,7 @@ describe("boot pass — the version stamp waits for what it checked", () => {
     h.lifecyclesRefused = [
       {
         profile: "campaign",
-        reason: '"campaign-status" is linked 2 times (…) and none is the profile\'s one base def; declare it on a base def',
+        reason: '"campaign-status" is linked 2 times (…): none is the declared lifecycle, the declaring space\'s one overlay or the profile\'s one base def',
       },
     ];
     await reconcileWorkspacesToTemplates();

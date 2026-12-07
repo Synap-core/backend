@@ -7,15 +7,19 @@
  * read the space "current": drift compared only the stored version stamp with
  * the catalog's, never the live schema. This axis compares the template's
  * declaration with what the pod's ONE lifecycle reader
- * (`ProfileResolutionService.getEffectiveLifecycles`) answers for the kind the
- * space sees (`ProfileRepository.getBySlugsForWorkspace`, the slug lens).
+ * (`ProfileResolutionService.getEffectiveLifecycles`, profile-wide) answers
+ * for the kind the space sees (`ProfileRepository.getBySlugsForWorkspace`,
+ * the slug lens). On a kind several spaces reuse, that lifecycle is declared
+ * on the overlay of the space that made it first; every space reads it.
  *
  * The rule, per declared kind the space sees (a declared kind the space does
  * not see at all is a profile problem the apply reports as a kind conflict,
  * not a lifecycle one, and is not counted here):
  *  - `no-lifecycle`  — the kind declares no lifecycle;
  *  - `other-property`— the kind's lifecycle is another property (a reused kind
- *    that already ran its own: `declareLifecycle` answered `kept`);
+ *    that already ran its own: `declareLifecycle` answered `kept`). A kind
+ *    holds ONE lifecycle designation pod-wide (per-space lifecycles are the
+ *    deferred C9 lens), so health says it but does not count it as drift;
  *  - `options-differ`— a template option is absent from the live lifecycle or
  *    carries another category. Live options the template does not name are
  *    NOT a difference: the re-sync converges options as a non-destructive

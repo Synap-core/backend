@@ -74,7 +74,6 @@ import {
 } from "./property-enum.js";
 import {
   declareLifecycle,
-  pickLifecycleLink,
   withLifecycleOptions,
 } from "../services/lifecycle/declare-lifecycle.js";
 import { setLifecycleInitialStatus } from "../services/lifecycle/lifecycle-def-guard.js";
@@ -880,59 +879,52 @@ export async function reconcileWorkspaceFromDefinition(
       }
       return linkedGlobalSlugs.has(slug);
     };
-    // The LIFECYCLE property of a reused profile is never a workspace overlay.
-    // The lifecycle is profile-wide (`profile_properties` has no workspace),
-    // so an overlay made it ONE workspace's def that every other lens of the
-    // kind cannot read, and a second space reusing the kind (content-os after
-    // marketing on `campaign`) linked a second overlay of the slug, which
-    // `declareLifecycle` then refused: the kind had no lifecycle at all. Its
-    // def is the one the profile already links (`pickLifecycleLink`: the only
-    // one, the declared one, or the base), else a BASE def is created.
+    // The LIFECYCLE property of a reused profile. A kind holds ONE lifecycle
+    // designation pod-wide (`profile_properties` has no workspace; the
+    // partial unique index allows one `is_lifecycle` link per profile), and a
+    // template's lifecycle on a reused kind stays scoped to the space that
+    // makes it: its def is that space's OVERLAY, never a pod-wide base def.
+    // Per-space lifecycles are the deferred overlay-append lens (C9).
+    // Order: (a) the def of that slug ALREADY declared the lifecycle, from
+    // whichever space (so a second space reusing `campaign` never links a
+    // second overlay of it, which `declareLifecycle` used to refuse, leaving
+    // the kind with no lifecycle); (b) this space's own overlay; (c) the one
+    // base def; (d) else this space's overlay is created, as before.
     const reusedLifecycleSlug =
       lifecycleFolded && profileIsReused && profile.lifecycle
         ? profile.lifecycle.property
         : null;
-    const linkedLifecycleDef = async (
+    const declaredLifecycleDef = async (
       slug: string
     ): Promise<PropertyDef | null> => {
       const links = await profilePropRepo.getByProfile(resolved.id);
+      const declared = links.filter((l) => l.isLifecycle);
+      if (declared.length === 0) return null;
       const defs = await propDefRepo.getManyByIds(
-        links.map((l) => l.propertyDefId)
+        declared.map((l) => l.propertyDefId)
       );
-      const candidates = links.flatMap((l) => {
-        const def = ownDef(defs.get(l.propertyDefId) ?? null);
-        return def && def.slug === slug
-          ? [
-              {
-                propertyDefId: def.id,
-                isLifecycle: l.isLifecycle,
-                profileId: def.profileId,
-                workspaceId: def.workspaceId,
-                def,
-              },
-            ]
-          : [];
-      });
-      const picked = pickLifecycleLink(resolved.id, slug, candidates);
-      if ("link" in picked) return picked.link.def;
-      // None linked, or several and no base: the base def, linked or not (an
-      // existing one is never created twice: one base per profile and slug).
-      return ownDef(await propDefRepo.getBySlug(slug, resolved.id, null));
+      return (
+        [...defs.values()]
+          .map((d) => ownDef(d))
+          .find((d) => d !== null && d.slug === slug) ?? null
+      );
     };
     for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
       const prop = resolvedProperties![i];
-      const reusedLifecycle = prop.slug === reusedLifecycleSlug;
-      // Is this slug already present in THIS workspace's lens (base or overlay)?
-      const liveBase = reusedLifecycle
-        ? await linkedLifecycleDef(prop.slug)
-        : ownDef(await propDefRepo.getBySlug(prop.slug, resolved.id, null));
-      const liveOverlay =
-        profileIsReused && !reusedLifecycle
-          ? ownDef(
-              await propDefRepo.getBySlug(prop.slug, resolved.id, workspaceId)
-            )
+      const declaredDef =
+        prop.slug === reusedLifecycleSlug
+          ? await declaredLifecycleDef(prop.slug)
           : null;
-      const live = liveOverlay ?? liveBase;
+      // Is this slug already present in THIS workspace's lens (base or overlay)?
+      const liveBase = ownDef(
+        await propDefRepo.getBySlug(prop.slug, resolved.id, null)
+      );
+      const liveOverlay = profileIsReused
+        ? ownDef(
+            await propDefRepo.getBySlug(prop.slug, resolved.id, workspaceId)
+          )
+        : null;
+      const live = declaredDef ?? liveOverlay ?? liveBase;
       if (!live && (await linksGlobal(prop.slug))) {
         // The field already exists on this profile through the shared global
         // def. Never write the global; never add a same-slug twin beside it.
@@ -1069,7 +1061,7 @@ export async function reconcileWorkspaceFromDefinition(
             ? { constraints: propConstraints }
             : {}),
           profileId: resolved.id,
-          workspaceId: reusedLifecycle ? null : overlayWorkspaceId,
+          workspaceId: overlayWorkspaceId,
         });
         await profilePropRepo.link({
           profileId: resolved.id,
@@ -1089,6 +1081,7 @@ export async function reconcileWorkspaceFromDefinition(
         profileId: resolved.id,
         propertySlug: profile.lifecycle.property,
         keepExisting: profileIsReused,
+        workspaceId,
       });
       if (declared.status === "refused") {
         report.properties.lifecycles!.refused.push({

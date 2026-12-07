@@ -10,8 +10,10 @@
  * Pinned:
  *  - two workspace overlays of `campaign-status`, no base, none declared (the
  *    live state): `no-lifecycle`, the space reads DRIFTED, with a warning;
- *  - the template's lifecycle declared on a base def: nothing missing, not
- *    drifted (the stamp alone decides again);
+ *  - the template's lifecycle declared on the overlay of the space that made
+ *    it first (ANOTHER space: one designation per kind pod-wide, read
+ *    whatever the lens): nothing missing, not drifted (the stamp alone
+ *    decides again);
  *  - the kind's lifecycle is ANOTHER property (declareLifecycle answered
  *    `kept`): said as `other-property` with a warning, but NOT drift: no
  *    re-apply can clear it, so it never flags the space for an update;
@@ -166,10 +168,11 @@ describe("template health — the kinds' lifecycles against the template", () =>
     );
   });
 
-  it("the template's lifecycle declared on a base def: nothing missing, not drifted", async () => {
+  it("the template's lifecycle declared on the declaring space's overlay (another space): nothing missing, not drifted", async () => {
     const ws = await space();
+    const first = await space();
     await statusDef({
-      workspaceId: null,
+      workspaceId: first,
       options: declared!.options,
       isLifecycle: true,
     });
@@ -182,7 +185,7 @@ describe("template health — the kinds' lifecycles against the template", () =>
   it("an extra option the pod added is not a difference", async () => {
     const ws = await space();
     await statusDef({
-      workspaceId: null,
+      workspaceId: ws,
       options: [...declared!.options, { key: "archived", category: "lost" }],
       isLifecycle: true,
     });
@@ -193,7 +196,7 @@ describe("template health — the kinds' lifecycles against the template", () =>
     const ws = await space();
     const [first, ...rest] = declared!.options;
     await statusDef({
-      workspaceId: null,
+      workspaceId: ws,
       options: [
         { ...first!, category: first!.category === "done" ? "lost" : "done" },
         ...rest,
