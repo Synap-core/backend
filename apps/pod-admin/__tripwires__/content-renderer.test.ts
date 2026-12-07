@@ -422,6 +422,8 @@ describe("content is drawn, never injected", () => {
         ),
         join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
+        // Storage's page mounts the forecast section (`ForecastSection`).
+        join("app", "(admin)", "storage", "page.tsx"),
         join("app", "(admin)", "workspaces", "[id]", "page.tsx"),
         join("app", "open", "[type]", "[id]", "OpenSurface.tsx"),
         join("app", "open", "_views", "attached-surface-view.tsx"),
