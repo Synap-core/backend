@@ -12,7 +12,10 @@
  *  - no restore test yet: "Not tested", never "Restores";
  *  - a failed run and a kept-aside run are named with their reason in
  *    Happened (rules out "a failure folded into the last good copy");
- *  - never: no scope rows, the plain note (rules out "an empty healthy page").
+ *  - never: no scope rows, the plain note (rules out "an empty healthy page");
+ *  - destination first by default (founder, 7 Dec 2026): the destination
+ *    row, then its scopes under it; the grid opens on the same rows, one
+ *    column per destination, a scope not copied there says "No copy".
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -23,7 +26,11 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 
-import { backupOverview, type BackupStatusLike } from "./backup-model";
+import {
+  backupGrid,
+  backupOverview,
+  type BackupStatusLike,
+} from "./backup-model";
 import { BackupOverviewView } from "./backup-overview-view";
 
 const NOW = Date.parse("2026-12-06T13:24:00.000Z");
@@ -158,5 +165,39 @@ describe("backupOverview", () => {
     );
     expect(html).toContain("never recorded a backup");
     expect(html).not.toContain("Copied");
+  });
+
+  it("destination first by default: the destination, then its scopes under it", () => {
+    const html = renderToStaticMarkup(
+      <BackupOverviewView data={base()} now={NOW} />
+    );
+    const dest = html.indexOf("Off this machine, encrypted");
+    expect(dest).toBeGreaterThan(-1);
+    expect(html.indexOf("Database")).toBeGreaterThan(dest);
+    expect(html.indexOf("Restore test")).toBeGreaterThan(
+      html.indexOf("Settings and secrets")
+    );
+    expect(html).toContain("Show as a grid");
+    expect(html).not.toContain('data-testid="backups-grid"');
+  });
+
+  it("the grid: the same rows by destination, a scope not copied there says No copy", () => {
+    const local = base({ offsite: false, lastDrill: null });
+    const grid = backupGrid(backupOverview(local, f));
+    expect(grid?.columns.map((c) => c.title)).toEqual(["This server’s disk"]);
+    expect(
+      grid?.rows.map((r) => [r.title, r.cells[0].mark.label, r.cells[0].line])
+    ).toEqual([
+      ["Database", "This server only", "Last copy 12 min ago"],
+      ["Files", "Not copied", "No copy"],
+      ["Settings and secrets", "Not copied", "No copy"],
+      ["Restore test", "Not tested", "Runs only on copies off this machine"],
+    ]);
+    const html = renderToStaticMarkup(
+      <BackupOverviewView data={local} now={NOW} initialLayout="grid" />
+    );
+    expect(html).toContain('data-testid="backups-grid"');
+    expect(html).toContain("Show by destination");
+    expect(html).toContain("No copy");
   });
 });

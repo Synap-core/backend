@@ -406,3 +406,53 @@ export function backupOverview(
 
   return { header, thisServerOnly, scopes, destination, drill, happened };
 }
+
+// ─── The grid (founder, 7 Dec 2026: "a possible openable grid view") ──
+
+export interface BackupGridCell {
+  mark: Verdict;
+  line: string;
+}
+
+export interface BackupGrid {
+  /** One column per destination (today one: off this machine, or this server). */
+  columns: Array<{ key: string; title: string }>;
+  /** One row per scope, then the restore test; one cell per column. */
+  rows: Array<{ key: string; title: string; cells: BackupGridCell[] }>;
+}
+
+/**
+ * The overview as a scope × destination grid: the SAME rows, laid out by
+ * destination (never a second derivation). A scope not copied to a
+ * destination says so in its cell.
+ */
+export function backupGrid(o: BackupOverview): BackupGrid | null {
+  if (!o.destination) return null;
+  const last = o.destination.line.split(" · ")[0] ?? "";
+  return {
+    columns: [{ key: o.destination.key, title: o.destination.title }],
+    rows: [
+      ...o.scopes.map((s) => ({
+        key: s.key,
+        title: s.title,
+        cells: [
+          {
+            mark: s.mark,
+            line: s.mark.kind === "down" ? "No copy" : last,
+          },
+        ],
+      })),
+      ...(o.drill
+        ? [
+            {
+              key: o.drill.key,
+              title: o.drill.title,
+              cells: [
+                { mark: o.drill.mark, line: o.drill.line.split(" · ")[0] },
+              ],
+            },
+          ]
+        : []),
+    ],
+  };
+}
