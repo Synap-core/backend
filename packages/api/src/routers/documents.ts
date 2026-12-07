@@ -64,7 +64,10 @@ import {
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
 import { rosterReadFor } from "../access/session-visibility.js";
-import { readDocumentOwner } from "../services/document-owner/document-owner.js";
+import {
+  readDocumentOwner,
+  type DocumentOwner,
+} from "../services/document-owner/document-owner.js";
 import { canShareDocument } from "../services/sharing/can-share-document.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
@@ -96,6 +99,15 @@ const DocumentTypeSchema = z.enum([
   "pdf",
   "docx",
 ]);
+
+/**
+ * `documents.get`'s owner and share right. Optional in the answer's TYPE only
+ * (additive for dependents); the door always fills both.
+ */
+interface DocumentSharing {
+  owner?: DocumentOwner | null;
+  canShare?: boolean;
+}
 
 function mimeTypeForDocType(type: string): string {
   const map: Record<string, string> = {
@@ -526,13 +538,18 @@ export const documentsRouter = router({
       // owner). `canShare`: the share doors' own gates, false for a viewer.
       // Both run beside the edit check; a failed read fails the get, never
       // reads as null or false.
+      // Typed OPTIONAL on the wire so a dependent built against the earlier
+      // answer (the app sample world's `satisfies` handlers) still compiles;
+      // this door always sends both.
       const [{ allowed: canEdit, reason: editReason }, ownership] =
         await Promise.all([
           canEditDocument(userId, document),
-          readDocumentOwner(userId, document.id).then(async (owner) => ({
-            owner,
-            canShare: await canShareDocument(userId, document.id, owner),
-          })),
+          readDocumentOwner(userId, document.id).then(
+            async (owner): Promise<DocumentSharing> => ({
+              owner,
+              canShare: await canShareDocument(userId, document.id, owner),
+            })
+          ),
         ]);
 
       if (input.format === "readable") {
@@ -558,8 +575,7 @@ export const documentsRouter = router({
         content,
         canEdit,
         editReason,
-        owner: ownership.owner,
-        canShare: ownership.canShare,
+        ...ownership,
         format: input.format,
         ...(omitted
           ? {
