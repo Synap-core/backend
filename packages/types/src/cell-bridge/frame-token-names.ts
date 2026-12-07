@@ -447,7 +447,6 @@ export const FRAME_TOKEN_GUESSES: Readonly<Record<string, string>> = {
   line: "border-color",
   divider: "border-color",
   "border-subtle": "border-color-subtle",
-  radius: "radius-card",
   "radius-lg": "radius-card",
   "radius-md": "radius-control",
   "radius-sm": "radius-chip",
