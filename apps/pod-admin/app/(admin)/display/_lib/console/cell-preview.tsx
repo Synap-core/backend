@@ -3,25 +3,34 @@
 /**
  * A cell drawn in the console's canvas, exactly as its own page draws it
  * (`CellRun`, `/open/cell/<key>`): a module cell in its frame, an HTML page
- * in the page frame. A cell pod admin cannot draw (a built-in, which is host
- * code the app draws; an app's own cell) shows its mark and the door to the
- * app. A failed read says so with Try again, never as "no preview".
+ * in the page frame. When it is not drawn, ONE of three states says why
+ * (`PreviewState`, founder, 7 Dec 2026), never one as another:
+ *
+ *   - nothing to show: the cell is made for a subject (a record, a view, a
+ *     document: `cellSubjectOf`) and the preview has none to give it; the
+ *     caller's action gives it one (Real data, Used by);
+ *   - couldn't read it: the read failed, with Try again;
+ *   - drawn by the app only: a built-in (host code the app draws) or an
+ *     app's own cell, with the door to the app.
  */
 import { Box } from "lucide-react";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../../lib/trpc";
 import { OpenInAppLink } from "../../../../_lib/object/open-in-app-link";
 import { CellRun, cellRunsHere } from "../../../../open/_views/cell-view";
-import { ResourceRowError } from "../../../components/resource-row";
 import { CATALOGS } from "../copy";
-import { IdentityMark } from "./cell-thumb";
+import { cellSubjectOf } from "./cell-subject";
+import { PreviewState } from "./preview-state";
 
 export function CellPreview({
   cellKey,
   title,
+  invite,
 }: {
   cellKey: string;
   title: string;
+  /** Nothing to show: the action that gives the cell a subject. */
+  invite?: { label: string; onPress: () => void } | null;
 }) {
   const t = useT(CATALOGS);
   const query = trpc.widgetDefinitions.get.useQuery(
@@ -36,23 +45,41 @@ export function CellPreview({
   }
   if (query.isError) {
     return (
-      <ResourceRowError
-        message={t("console.failed")}
+      <PreviewState
+        kind="failed"
+        Icon={Box}
+        title={t("preview.failed")}
+        body={t("state.failed.body")}
         onRetry={() => void query.refetch()}
       />
     );
   }
   if (query.data && cellRunsHere(query.data)) {
+    const subject = cellSubjectOf(
+      (query.data as { contentKind?: unknown }).contentKind
+    );
+    if (subject) {
+      return (
+        <PreviewState
+          kind="empty"
+          Icon={Box}
+          title={t("state.empty.title")}
+          body={t("state.empty.body", { what: subject })}
+          action={invite}
+        />
+      );
+    }
     return (
       <CellRun typeKey={cellKey} data={query.data} title={title} door={door} />
     );
   }
   return (
-    <div className="flex flex-col items-center gap-3 py-6">
-      <div className="h-24">
-        <IdentityMark Icon={Box} label={t("preview.none")} />
-      </div>
-      {door}
-    </div>
+    <PreviewState
+      kind="app"
+      Icon={Box}
+      title={t("state.app.title")}
+      body={t("state.app.body")}
+      door={door}
+    />
   );
 }
