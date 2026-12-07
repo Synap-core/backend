@@ -43984,7 +43984,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				canEdit: boolean;
-				canShare: boolean;
+				canShare?: boolean;
 				content: string;
 				contentOmitted?: "binary" | undefined;
 				document: {
@@ -44018,7 +44018,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				editReason: "not_member" | "not_owner" | "pod_shared_read" | "view_only" | null;
 				fileUrlPath?: string | undefined;
 				format: "raw" | "readable";
-				owner: DocumentOwner | null;
+				owner?: DocumentOwner | null;
 			};
 		}>;
 		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
