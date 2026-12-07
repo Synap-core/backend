@@ -33,6 +33,7 @@ import { CapabilityView } from "../../_views/capability-view";
 import { CellView } from "../../_views/cell-view";
 import { ChannelView } from "../../_views/channel-view";
 import { DocumentView } from "../../_views/document-view";
+import { DocumentPrintView } from "../../_views/document-print-view";
 import { EntityView } from "../../_views/entity-view";
 import { PlaybookView } from "../../_views/playbook-view";
 import { RunView } from "../../_views/run-view";
@@ -58,6 +59,11 @@ interface SurfaceProps {
    * project's map.
    */
   layer?: SpaceMapLayer | null;
+  /**
+   * `?print=1` off the link (`parseOpenPrintParam`): a document opens in its
+   * print view (the Export menu's "Print or save as PDF").
+   */
+  print?: boolean;
 }
 
 /**
@@ -105,6 +111,7 @@ function OpenSurfaceBody({
   viewerIsPodAdmin,
   surface,
   layer = null,
+  print = false,
 }: SurfaceProps) {
   if (
     surface &&
@@ -186,7 +193,11 @@ function OpenSurfaceBody({
             <AgentView id={parsed.id} viewerIsPodAdmin={viewerIsPodAdmin} />
           );
         case "document":
-          return <DocumentView id={parsed.id} />;
+          return print ? (
+            <DocumentPrintView id={parsed.id} />
+          ) : (
+            <DocumentView id={parsed.id} />
+          );
         case "channel":
           return <ChannelView id={parsed.id} />;
         case "track":

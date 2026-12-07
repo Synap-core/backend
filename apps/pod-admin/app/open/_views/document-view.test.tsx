@@ -52,6 +52,16 @@ vi.mock("../../../lib/trpc", () => ({
           refetch: () => {},
         }),
       },
+      // The header's Export menu: the engine is off on this pod.
+      exportStatus: {
+        useQuery: () => ({ data: { pdfEngine: "off" }, error: null }),
+      },
+      exportPdf: {
+        useMutation: () => ({
+          isPending: false,
+          mutateAsync: async () => ({}),
+        }),
+      },
     },
     workspaces: { list: { useQuery: () => ({ data: [] }) } },
     useUtils: () => ({ client: {} }),
