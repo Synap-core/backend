@@ -82,6 +82,7 @@ import {
 import type { BridgeClient } from "./html-bridge-reads";
 import { frameReadFor } from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
 import { NotRun, useFullSize } from "./html-frame";
 import { useFillHeight } from "./fill-height";
@@ -849,6 +850,8 @@ export function ModuleFrame({
   // is another frame load (it rebuilds the srcdoc below); an equal one is not.
   const proposedKey = proposed ? JSON.stringify(proposed) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
+  // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
+  const hotkeys = useFrameHotkeys();
   const refusal = useMemo(
     () => moduleFrameRefusal(code, hostModules, JSON.parse(depsKey)),
     [code, hostModules, depsKey]
@@ -870,9 +873,11 @@ export function ModuleFrame({
               externalHosts: hostsKey ? hostsKey.split(" ") : [],
               hostModules,
               brandCss,
+              hotkeys,
             }),
     // The theme is read through its ref: a change is posted, not rebuilt.
     [
+      hotkeys,
       code,
       hostsKey,
       hostModules,
@@ -1000,6 +1005,10 @@ export function ModuleFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, run);
   // A kit layer the frame asks for on demand (the diagram engine): contract v12.
   useFrameModuleDoor(frameRef, live, run);
+  // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`;
+  // not `on.hotkey` of the bridge host, which a cell in review or a preview
+  // might not have running).
+  useFrameHotkeyDoor(frameRef, live, run);
 
   // The reader switched theme: the running frame repaints itself (on its
   // reply port, never on its window: `postToFrame`).

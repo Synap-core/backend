@@ -207,6 +207,17 @@ export {
   type FrameModuleAnswer,
   type FrameModuleRequest,
 } from "./frame-modules.js";
+export {
+  CELL_FRAME_HOTKEY_SCRIPT,
+  FRAME_HOTKEY_COMMAND_BAR,
+  FRAME_HOTKEY_TYPE,
+  FRAME_HOTKEYS,
+  isCommandBarChord,
+  parseFrameHotkey,
+  type FrameHotkey,
+  type FrameHotkeyMessage,
+  type HotkeyEventLike,
+} from "./frame-hotkeys.js";
 export { frameExternalOrigins } from "./external-origins.js";
 export {
   frameEsmShAt,
