@@ -683,8 +683,18 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       {
         const { registerLibraryKeepAliveHandler } =
           await import("@synap/jobs/workers/library-keep-alive-worker.js");
-        const { runLibraryKeepAlive } = await import("@synap/api");
+        const { runLibraryKeepAlive, expireLibraryRelayFiles } =
+          await import("@synap/api");
         registerLibraryKeepAliveHandler(async () => {
+          // Pod files relayed to a computer library and never confirmed are
+          // deleted after their expiry (wave d7da2a59): the same daily pass.
+          try {
+            const expired = await expireLibraryRelayFiles();
+            if (expired > 0)
+              log.info({ expired }, "Library relay files expired");
+          } catch (err) {
+            log.error({ err }, "Library relay file expiry FAILED");
+          }
           const { archived, suggested, resurfaced } =
             await runLibraryKeepAlive();
           return { archived, suggested, resurfaced };
