@@ -531,7 +531,9 @@ export const documentsRouter = router({
           canEditDocument(userId, document),
           readDocumentOwner(userId, document.id).then(async (owner) => ({
             owner,
-            canShare: await canShareDocument(userId, document.id, owner),
+            canShare: await canShareDocument(userId, document.id, owner).catch(
+              () => false
+            ),
           })),
         ]);
 
