@@ -85,8 +85,7 @@ export function declaredTemplateLifecycles(
     const options = (Array.isArray(lc.options) ? lc.options : []).flatMap(
       (o) => {
         const opt = o as { key?: unknown; category?: unknown };
-        return typeof opt?.key === "string" &&
-          typeof opt.category === "string"
+        return typeof opt?.key === "string" && typeof opt.category === "string"
           ? [{ key: opt.key, category: opt.category }]
           : [];
       }

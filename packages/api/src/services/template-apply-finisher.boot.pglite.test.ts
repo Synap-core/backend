@@ -338,7 +338,7 @@ describe("finishTemplateApply — what layer 1 itself did not converge", () => {
   // A template lifecycle the re-sync could not declare (`campaign`, reused by
   // two spaces, 2026-12-07: no lifecycle on the pod while the stamp moved).
   const line =
-    'lifecycle:campaign: "campaign-status" is linked 2 times (…): none is the declared lifecycle, the declaring space\'s one overlay or the profile\'s one base def';
+    "lifecycle:campaign: \"campaign-status\" is linked 2 times (…): none is the declared lifecycle, the declaring space's one overlay or the profile's one base def";
 
   it("a lifecycle refusal withholds the stamp and records the space partial, with its line", async () => {
     const id = await space("active");
