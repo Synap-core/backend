@@ -3652,7 +3652,15 @@
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["profile", "capability", "playbook", "view"]
+                "enum": [
+                  "profile",
+                  "capability",
+                  "playbook",
+                  "view",
+                  "automation",
+                  "run",
+                  "home"
+                ]
               },
               "id": {
                 "type": "string"
