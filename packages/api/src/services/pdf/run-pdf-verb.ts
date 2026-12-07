@@ -216,6 +216,7 @@ export async function runPdfVerb(
     };
   }
 
+  // PR 3 removes this copy: holdExternalMedia's link step makes these edges.
   // One edge per distinct source, new file → source. Each through the governed
   // relations door; an edge that fails is REPORTED (the file already exists and
   // is not undone), never swallowed.

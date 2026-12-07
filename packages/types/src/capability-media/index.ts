@@ -34,20 +34,45 @@ export type MediaKind = (typeof MEDIA_KINDS)[number];
 const MB = 1024 * 1024;
 
 /**
- * THE table of byte ceilings, one per kind. A declaration (`maxBytes`) or a
- * call's policy may narrow it, never widen it. Images match the media copy's
- * 25 MB (a large photo fits, a video does not); a video streams straight
- * into storage, so its ceiling is the pod's default video cap (an operator
- * may lower it with `SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES`); audio and other
- * documents are held in memory while they are checked, so they share the
- * image ceiling.
+ * The buffered bound: a file the pod holds in memory while it checks it (a
+ * multipart or base64 upload, a downloaded file that is not streamed) is at
+ * most this big. `MAX_FILE_SIZE` in the api's `routers/file-upload.ts` is
+ * this value.
  */
-export const MEDIA_KIND_MAX_BYTES: Readonly<Record<MediaKind, number>> = {
-  image: 25 * MB,
-  video: 1024 * MB,
-  audio: 25 * MB,
-  document: 25 * MB,
-};
+export const FILE_BUFFERED_MAX_BYTES = 10 * MB;
+
+/**
+ * THE per-type file ceiling (contract C4), moved here from the api's
+ * `routers/file-upload.ts` (which re-exports it) so the one door for outside
+ * media, the upload doors and the declaration parser read ONE table. Bytes
+ * that go straight to object storage (a presigned PUT, a streamed video) may
+ * reach it; buffered bytes are also bounded by {@link FILE_BUFFERED_MAX_BYTES}
+ * ({@link maxBufferedUploadBytes}).
+ */
+export function maxUploadBytesForMimeType(mimeType: string): number {
+  if (mimeType.startsWith("video/")) return 500 * MB;
+  if (mimeType.startsWith("audio/")) return 100 * MB;
+  if (mimeType === "application/zip") return 200 * MB;
+  if (mimeType.startsWith("font/")) return 5 * MB;
+  return FILE_BUFFERED_MAX_BYTES;
+}
+
+/** Byte cap of the buffered (multipart / base64 / downloaded) doors for this mime. */
+export function maxBufferedUploadBytes(mimeType: string): number {
+  return Math.min(FILE_BUFFERED_MAX_BYTES, maxUploadBytesForMimeType(mimeType));
+}
+
+/**
+ * The most bytes the one door for outside media holds for a KIND, derived
+ * from the table above: a video is streamed into storage (its type's
+ * ceiling), every other kind is buffered while it is checked (the buffered
+ * bound). A declaration's `maxBytes` may narrow it, never widen it.
+ */
+export function mediaKindMaxBytes(kind: MediaKind): number {
+  return kind === "video"
+    ? maxUploadBytesForMimeType("video/*")
+    : FILE_BUFFERED_MAX_BYTES;
+}
 
 /** Most items one call (or one run's declaration) may hand over by default. */
 export const MEDIA_MAX_ITEMS_DEFAULT = 8;
@@ -98,23 +123,6 @@ export const MEDIA_INTAKE_FAILURES = [
 ] as const;
 export type MediaIntakeFailure = (typeof MEDIA_INTAKE_FAILURES)[number];
 
-/** Reasons trying again cannot change: the same call fails the same way. */
-export const PERMANENT_MEDIA_INTAKE_FAILURES = [
-  "blocked",
-  "expired",
-  "http_4xx",
-  "too_large",
-  "empty",
-  "not_image",
-  "not_video",
-  "type_mismatch",
-  "type_not_allowed",
-  "blocked_host",
-  "too_many",
-  "no_workspace",
-  "denied",
-] as const satisfies readonly MediaIntakeFailure[];
-
 /** Reasons the door itself retries inside one call (twice, short backoff). */
 export const RETRIED_FETCH_FAILURES = [
   "http_5xx",
@@ -122,12 +130,6 @@ export const RETRIED_FETCH_FAILURES = [
   "http_retry_later",
   "fetch_failed",
 ] as const satisfies readonly MediaIntakeFailure[];
-
-export function isPermanentMediaIntakeFailure(reason: string): boolean {
-  return (PERMANENT_MEDIA_INTAKE_FAILURES as readonly string[]).includes(
-    reason
-  );
-}
 
 /** The kind a type names: `image/*`, `video/*`, `audio/*`, else a document. */
 export function mediaKindOfMime(mime: string): MediaKind {
@@ -144,6 +146,35 @@ export function baseMimeType(
 ): string | null {
   const t = contentType?.split(";")[0]?.trim().toLowerCase();
   return t ? t : null;
+}
+
+/**
+ * A type pattern a declaration or a call's policy may name: an exact type
+ * (`image/png`) or a whole family (`image/*`). Never a bare star, nor star-slash-star:
+ * "any type" is not a narrowing, so it is not a pattern.
+ */
+const MIME_PATTERN = /^[a-z0-9.+-]+\/(\*|[a-z0-9.+-]+)$/;
+
+export function isMimePattern(pattern: string): boolean {
+  return MIME_PATTERN.test(pattern);
+}
+
+/**
+ * Does `mime` match one of `patterns`? THE matcher of a type allow-list (the
+ * parser validates with {@link isMimePattern}; the pod's door filters with
+ * this): `image/*` matches any `image/...`, a plain pattern only itself.
+ */
+export function mimeMatches(
+  mime: string,
+  patterns: readonly string[]
+): boolean {
+  const m = mime.trim().toLowerCase();
+  return patterns.some((p) => {
+    const pattern = p.toLowerCase();
+    return pattern.endsWith("/*")
+      ? m.startsWith(pattern.slice(0, -1))
+      : m === pattern;
+  });
 }
 
 const HOST = /^(\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$/;
@@ -195,10 +226,7 @@ const declaredMediaSchema = z
       .regex(/^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/)
       .optional(),
     kinds: z.array(kindSchema).min(1),
-    mimes: z
-      .array(z.string().regex(/^[a-z0-9.+-]+\/[a-z0-9.+*-]+$/))
-      .min(1)
-      .optional(),
+    mimes: z.array(z.string().refine(isMimePattern)).min(1).optional(),
     maxItems: z.number().int().min(1).max(MEDIA_MAX_ITEMS_CEILING).optional(),
     maxBytes: z.number().int().min(1).optional(),
     hosts: z.array(z.string().refine(isMediaHostPattern)).min(1).optional(),
@@ -224,7 +252,7 @@ const declaredMediaSchema = z
   .refine(
     (d) =>
       d.maxBytes === undefined ||
-      d.kinds.every((k) => d.maxBytes! <= MEDIA_KIND_MAX_BYTES[k])
+      d.kinds.every((k) => d.maxBytes! <= mediaKindMaxBytes(k))
   );
 
 /** A capability's media declaration, defaults applied. */

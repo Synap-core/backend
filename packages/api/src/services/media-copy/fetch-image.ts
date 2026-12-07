@@ -19,7 +19,6 @@
  * Never throws: every refusal is a typed reason the caller records.
  */
 
-import { MEDIA_KIND_MAX_BYTES } from "@synap-core/types/capability-media";
 import {
   openGuardedMedia,
   readBodyCapped,
@@ -34,11 +33,9 @@ import {
   type CopiedImageMime,
 } from "./image-sniff.js";
 
-/**
- * Images up to 25 MB: a large photo fits, a video or a dump does not. THE
- * table of ceilings is `MEDIA_KIND_MAX_BYTES` (@synap-core/types).
- */
-export const MEDIA_COPY_MAX_BYTES = MEDIA_KIND_MAX_BYTES.image;
+/** Images up to 25 MB: a large photo fits, a video or a dump does not. */
+// PR 3 removes this copy: the Library and cover copies move onto the one door and its one table (C4).
+export const MEDIA_COPY_MAX_BYTES = 25 * 1024 * 1024;
 /**
  * A decoder allocates width × height × 4 bytes whatever the file size: a tiny
  * crafted header can claim a 60k × 60k canvas (a decompression bomb for every

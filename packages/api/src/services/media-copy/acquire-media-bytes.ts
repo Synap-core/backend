@@ -6,18 +6,25 @@
  * both a fetcher and a store (the Library and cover copies are its ratchet
  * baseline until they move here, PR 3).
  *
- *   guarded fetch  → by kind: an image through `fetchExternalImage` (bytes
- *                    sniffed, decoder bounds), a video through
- *                    `fetchExternalVideoToSink` (sniffed head, streamed
- *                    straight into storage), anything else through
- *                    `fetchGuardedBytes` (the served type must match a
- *                    declared one and be a type the store accepts). Every
- *                    hop is SSRF-guarded and, under `httpsOnly`, https.
+ *   guarded fetch  → every hop SSRF-guarded (`safePublicFetch`), https under
+ *                    `httpsOnly`, and the declared hosts checked on EVERY hop
+ *                    (a redirect off the list is `blocked_host`). A video
+ *                    for a new file streams straight into storage
+ *                    (`fetchExternalVideoToSink`, sniffed head); everything
+ *                    else is buffered (`fetchGuardedBytes`).
+ *   one sniff rule → a URL's bytes that claim (or turn out) to be an image or
+ *                    a video are SNIFFED: the bytes decide the type. An image
+ *                    or video the sniffer cannot confirm is refused, unless
+ *                    the call accepts any inert type (a connector's
+ *                    attachments), which keeps the served type.
  *   retry          → a transient refusal (5xx, timeout, "later", a dropped
  *                    socket) is tried twice more in the same call, with a
  *                    short backoff; a permanent one never.
- *   policy         → the kinds, mimes and byte ceiling the caller allows
- *                    (ONE table of ceilings: `MEDIA_KIND_MAX_BYTES`).
+ *   policy         → kinds, type patterns (`image/*`), the accepted types
+ *                    (the store's allow-list, or any inert type) and the
+ *                    bytes: THE per-type table (C4,
+ *                    `maxUploadBytesForMimeType`), buffered bytes also under
+ *                    the buffered bound, narrowed by the call's `maxBytes`.
  *   sha256         → the per-person bytes ledger (`intakeSource.fileSha256`).
  *   ledger reuse   → a live `file` of the same person already holding the
  *                    same bytes and type is REUSED: nothing is stored.
@@ -31,17 +38,25 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { safePublicFetch, type SafePublicFetchInit } from "@synap/shared-utils";
+import {
+  safePublicFetch,
+  type SafePublicFetchDeps,
+  type SafePublicFetchInit,
+} from "@synap/shared-utils";
 import {
   db as defaultDb,
   eventRepository,
   EntityBodyService,
 } from "@synap/database";
 import {
-  MEDIA_KIND_MAX_BYTES,
+  FILE_BUFFERED_MAX_BYTES,
   RETRIED_FETCH_FAILURES,
   baseMimeType,
+  maxBufferedUploadBytes,
+  maxUploadBytesForMimeType,
+  mediaHostAllowed,
   mediaKindOfMime,
+  mimeMatches,
   type MediaIntakeFailure,
   type MediaKind,
 } from "@synap-core/types/capability-media";
@@ -50,19 +65,17 @@ import {
   type GuardedFetchDeps,
   type RemoteFetchFailure,
 } from "./remote-fetch.js";
-import { fetchExternalImage } from "./fetch-image.js";
-import {
-  fetchExternalVideoToSink,
-  libraryMediaVideoMaxBytes,
-} from "./fetch-video.js";
-import { isStorageUnconfigured } from "./copy-entity-media.js";
+import { exceedsImageBounds } from "./fetch-image.js";
+import { fetchExternalVideoToSink } from "./fetch-video.js";
+import { sniffImageSize, sniffImageType } from "./image-sniff.js";
+import { sniffVideoType, VIDEO_SNIFF_HEAD_BYTES } from "./video-sniff.js";
+import { isStorageUnconfigured } from "./storage-unavailable.js";
 import {
   isAllowedMimeType,
   storeDocumentFromBuffer,
   type StoredDocument,
 } from "../../routers/file-upload.js";
 import {
-  SOURCE_BLOB_MAX_BYTES,
   stageSourceBlob,
   type StagedSourceBlob,
 } from "../../utils/store-entity-source-blob.js";
@@ -97,24 +110,31 @@ export type MediaSource =
       role?: string;
     };
 
-/** A non-image, non-video download's whole budget (headers + body). */
+/**
+ * Which types a call accepts. `store-allowed` (default): the store's
+ * allow-list (`isAllowedMimeType`). `any-inert`: any type except one a
+ * browser can run (a connector's attachments keep their old permissiveness,
+ * founder-overridable decision of this PR); a file with no type at all is
+ * kept as `application/octet-stream`.
+ */
+export type AcceptTypes = "store-allowed" | "any-inert";
+
+/** The script-capable types `any-inert` refuses. */
+const ACTIVE_MIME_TYPES: readonly string[] = [
+  "image/svg+xml",
+  "text/html",
+  "application/xhtml+xml",
+  "application/javascript",
+  "text/javascript",
+];
+
+/** A buffered download's whole budget (headers + body). */
 const FETCH_TIMEOUT_MS = 30_000;
 /** Backoff before the 2nd and 3rd attempt of a transient refusal. */
 const RETRY_BACKOFF_MS = [250, 750] as const;
 
-/**
- * The byte ceiling of a kind: THE table (`MEDIA_KIND_MAX_BYTES`); a video's
- * is also bounded by the operator's video cap
- * (`SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES`), which can only lower it.
- */
-export function mediaKindCeiling(kind: MediaKind): number {
-  return kind === "video"
-    ? Math.min(MEDIA_KIND_MAX_BYTES.video, libraryMediaVideoMaxBytes())
-    : MEDIA_KIND_MAX_BYTES[kind];
-}
-
 /** The storage seams of the byte layer (default: the real doors). */
-export interface AcquireStoreDeps {
+interface AcquireStoreDeps {
   /** Store buffered bytes as a `documents` row (no entity). */
   storeBuffer: typeof storeDocumentFromBuffer;
   /** Stage bytes as a source blob (a `documents` row, no entity). */
@@ -150,15 +170,24 @@ export interface AcquireStoreDeps {
 
 export interface AcquireDeps {
   database?: typeof defaultDb;
-  /** The socket (default: the pinned `safePublicFetch`, https-only on demand). */
-  fetch?: GuardedFetchDeps["fetch"];
+  /**
+   * The pinned socket (default `safePublicFetch`). The door always calls it
+   * with its own deps (`httpsOnly`, `isAllowedHost`), so a stub sees what the
+   * door asked the real one to enforce.
+   */
+  fetch?: (
+    url: string,
+    init?: SafePublicFetchInit,
+    maxRedirects?: number,
+    deps?: SafePublicFetchDeps
+  ) => Promise<Response>;
   validate?: GuardedFetchDeps["validate"];
   store?: Partial<AcquireStoreDeps>;
   sleep?: (ms: number) => Promise<void>;
 }
 
 /** Every storage seam, defaulted to the real door. */
-export function resolveStoreDeps(deps: AcquireDeps): AcquireStoreDeps {
+function resolveStoreDeps(deps: AcquireDeps): AcquireStoreDeps {
   const database = deps.database ?? defaultDb;
   return {
     storeBuffer: deps.store?.storeBuffer ?? storeDocumentFromBuffer,
@@ -215,17 +244,41 @@ export function resolveStoreDeps(deps: AcquireDeps): AcquireStoreDeps {
   };
 }
 
-/** The one fetch the door makes: the pinned door, https on every hop. */
-function httpsOnlyFetch(
-  url: string,
-  init?: SafePublicFetchInit,
-  maxRedirects?: number
-): Promise<Response> {
-  return safePublicFetch(url, init, maxRedirects, { httpsOnly: true });
+/**
+ * The guarded socket of one call: the pinned door with `httpsOnly` and, when
+ * the call names hosts, `isAllowedHost` on EVERY hop. `hostRefused()` says
+ * whether a refusal came from the host list (so `blocked` reads
+ * `blocked_host`): a typed flag set by the check itself, never a message
+ * match.
+ */
+function guardedSocket(
+  input: Pick<AcquireMediaInput, "httpsOnly" | "hosts">,
+  deps: AcquireDeps
+): { fetch: GuardedFetchDeps["fetch"]; hostRefused: () => boolean } {
+  let refused = false;
+  const hosts = input.hosts;
+  const pinned = deps.fetch ?? safePublicFetch;
+  const socketDeps: SafePublicFetchDeps = {
+    ...(input.httpsOnly ? { httpsOnly: true } : {}),
+    ...(hosts
+      ? {
+          isAllowedHost: (hostname: string) => {
+            const ok = mediaHostAllowed(hostname, hosts);
+            if (!ok) refused = true;
+            return ok;
+          },
+        }
+      : {}),
+  };
+  return {
+    fetch: (url, init, maxRedirects) =>
+      pinned(url, init, maxRedirects, socketDeps),
+    hostRefused: () => refused,
+  };
 }
 
 /** A file name: the caller's, else the URL's last path segment, else "download". */
-export function mediaFilename(name: string | undefined, url?: string): string {
+function mediaFilename(name: string | undefined, url?: string): string {
   const clean = (s: string) => s.replace(/[\\/\0]/g, "").trim();
   if (name && clean(name)) return clean(name);
   if (url) {
@@ -245,93 +298,69 @@ export function mediaFilename(name: string | undefined, url?: string): string {
   return "download";
 }
 
-type Fetched =
-  | { ok: true; bytes: Buffer; mime: string; kind: MediaKind }
+type Judged =
+  | { ok: true; mime: string; kind: MediaKind }
   | { ok: false; reason: MediaIntakeFailure };
 
+const isMediaType = (mime: string | null): mime is string =>
+  !!mime && (mime.startsWith("image/") || mime.startsWith("video/"));
+
 /**
- * The served-vs-declared type rule (moved here from the deleted
- * `services/files/fetch-url-file.ts`): a server that names no real type
- * (absent, or the generic octet-stream) leaves the declared one; a server
- * that names one must agree with a declared one; the result must be a type
- * the store accepts.
+ * THE type rule of downloaded bytes: the served type against a declared one
+ * (moved here from the deleted `services/files/fetch-url-file.ts`), then the
+ * ONE sniff rule (an image or a video is what its bytes prove), then the
+ * accepted types.
  */
-function judgeServedType(
+function judgeDownloaded(
+  bytes: Buffer,
   served: string | null,
-  declared: string | null
-): { ok: true; mime: string } | { ok: false; reason: MediaIntakeFailure } {
+  declared: string | null,
+  accept: AcceptTypes
+): Judged {
   const generic = !served || served === "application/octet-stream";
   if (declared && !generic && served !== declared) {
     return { ok: false, reason: "type_mismatch" };
   }
-  const mime = generic ? declared : served;
-  if (!mime || !isAllowedMimeType(mime)) {
+  let mime = generic ? declared : served;
+  const head = bytes.subarray(0, VIDEO_SNIFF_HEAD_BYTES);
+  const image = sniffImageType(head);
+  const sniffed: string | null = image ?? sniffVideoType(head);
+  if (isMediaType(mime)) {
+    if (sniffed) {
+      // The bytes decide; a caller that DECLARED another exact type is told.
+      if (declared && declared !== sniffed) {
+        return { ok: false, reason: "type_mismatch" };
+      }
+      mime = sniffed;
+    } else if (accept !== "any-inert") {
+      return {
+        ok: false,
+        reason: mime.startsWith("image/") ? "not_image" : "not_video",
+      };
+    }
+  } else if (!mime && sniffed) {
+    mime = sniffed;
+  }
+  if (!mime) {
+    if (accept !== "any-inert")
+      return { ok: false, reason: "type_not_allowed" };
+    mime = "application/octet-stream";
+  }
+  if (accept === "any-inert") {
+    if (ACTIVE_MIME_TYPES.includes(mime)) {
+      return { ok: false, reason: "type_not_allowed" };
+    }
+  } else if (!isAllowedMimeType(mime)) {
     return { ok: false, reason: "type_not_allowed" };
   }
-  return { ok: true, mime };
-}
-
-/**
- * ONE guarded, buffered download, by kind. No kind (a caller that does not
- * know what the URL is) reads it as any file and takes the kind of the type
- * it turns out to be. Never throws.
- */
-export async function fetchMediaBytes(
-  url: string,
-  opts: {
-    kind?: MediaKind;
-    declaredMime?: string;
-    maxBytes: number;
-    httpsOnly: boolean;
-    fetch?: GuardedFetchDeps["fetch"];
-    validate?: GuardedFetchDeps["validate"];
-  }
-): Promise<Fetched> {
-  const fetch = opts.fetch ?? (opts.httpsOnly ? httpsOnlyFetch : undefined);
-  const declared = baseMimeType(opts.declaredMime);
-  if (opts.kind === "image") {
-    const got = await fetchExternalImage(url, {
-      fetch,
-      validate: opts.validate,
-      maxBytes: opts.maxBytes,
-    });
-    if (!got.ok) return got;
-    if (declared && declared !== got.mime) {
-      return { ok: false, reason: "type_mismatch" };
+  if (image && image === mime) {
+    // The decoder bounds of an image (a tiny header can claim a huge canvas).
+    const size = sniffImageSize(bytes, image);
+    if (size && exceedsImageBounds(size)) {
+      return { ok: false, reason: "too_large" };
     }
-    return { ok: true, bytes: got.bytes, mime: got.mime, kind: "image" };
   }
-  if (opts.kind === "video") {
-    const got = await fetchExternalVideoToSink(
-      url,
-      async (body) => {
-        const chunks: Uint8Array[] = [];
-        for await (const c of body) chunks.push(c);
-        return Buffer.concat(chunks);
-      },
-      { fetch, validate: opts.validate, maxBytes: opts.maxBytes }
-    );
-    if (!got.ok) return { ok: false, reason: got.reason };
-    if (declared && declared !== got.mime) {
-      return { ok: false, reason: "type_mismatch" };
-    }
-    return { ok: true, bytes: got.stored, mime: got.mime, kind: "video" };
-  }
-  const got = await fetchGuardedBytes(url, {
-    maxBytes: opts.maxBytes,
-    timeoutMs: FETCH_TIMEOUT_MS,
-    accept: declared ?? "*/*",
-    fetch,
-    validate: opts.validate,
-  });
-  if (!got.ok) return got;
-  const judged = judgeServedType(baseMimeType(got.contentType), declared);
-  if (!judged.ok) return judged;
-  const kind = mediaKindOfMime(judged.mime);
-  if (opts.kind && kind !== opts.kind) {
-    return { ok: false, reason: "type_mismatch" };
-  }
-  return { ok: true, bytes: got.bytes, mime: judged.mime, kind };
+  return { ok: true, mime, kind: mediaKindOfMime(mime) };
 }
 
 /** Run `attempt`, again up to twice for a transient refusal. */
@@ -361,11 +390,14 @@ export interface AcquireMediaInput {
   source: MediaSource;
   /** The kinds this call accepts. */
   kinds: readonly MediaKind[];
-  /** The types it accepts (narrows only). */
+  /** The type patterns it accepts (`image/png`, `image/*`); narrows only. */
   mimes?: readonly string[];
-  /** Narrows the kind's ceiling, never widens it. */
+  /** Narrows THE per-type ceiling, never widens it. */
   maxBytes?: number;
   httpsOnly: boolean;
+  /** Host patterns every hop must match (`*.fal.media`). */
+  hosts?: readonly string[];
+  accept?: AcceptTypes;
   /** A new pod file (with ledger reuse), or provenance of an existing entity. */
   as:
     | { kind: "file"; reuse: boolean; title?: string }
@@ -398,36 +430,28 @@ export type AcquireResult =
       cause?: unknown;
     };
 
-/** The kind/type/size policy, applied to what the bytes turned out to be. */
+/**
+ * The call's own policy on what the bytes turned out to be: kinds, type
+ * patterns, and the bytes under THE per-type table (streamed: the type's
+ * ceiling; buffered: also the buffered bound), narrowed by `maxBytes`.
+ */
 function policyRefusal(
   input: AcquireMediaInput,
   kind: MediaKind,
   mime: string,
-  size: number
+  size: number,
+  streamed: boolean
 ): MediaIntakeFailure | null {
   if (!input.kinds.includes(kind)) return "type_not_allowed";
-  if (input.mimes && !input.mimes.includes(mime)) return "type_not_allowed";
-  if (!isAllowedMimeType(mime)) return "type_not_allowed";
+  if (input.mimes && !mimeMatches(mime, input.mimes)) {
+    return "type_not_allowed";
+  }
   if (size === 0) return "empty";
-  const cap = Math.min(mediaKindCeiling(kind), input.maxBytes ?? Infinity);
-  if (size > cap) return "too_large";
+  const ceiling = streamed
+    ? maxUploadBytesForMimeType(mime)
+    : maxBufferedUploadBytes(mime);
+  if (size > Math.min(ceiling, input.maxBytes ?? Infinity)) return "too_large";
   return null;
-}
-
-/**
- * The byte cap a download of `kind` may read. A download of a kind not known
- * before the bytes arrive is BUFFERED, so it reads at most the largest
- * buffered ceiling (never the video one: a video is streamed only when the
- * caller says it is one).
- */
-function downloadCap(input: AcquireMediaInput, kind?: MediaKind): number {
-  const buffered = input.kinds.filter((k) => k !== "video");
-  const kinds = kind ? [kind] : buffered.length ? buffered : input.kinds;
-  const ceiling = Math.max(...kinds.map(mediaKindCeiling));
-  return Math.min(
-    kind ? ceiling : Math.min(ceiling, MEDIA_KIND_MAX_BYTES.image),
-    input.maxBytes ?? Infinity
-  );
 }
 
 /**
@@ -446,32 +470,20 @@ function expectedKind(
 
 /**
  * One source → bytes held by the pod (stored, staged or reused). The caller
- * (`holdExternalMedia`) has already checked the URL's scheme and host. Never
- * throws: a store that throws is `store_failed` (or `store_unavailable` when
- * the pod has no usable storage), with its cause for the caller's log.
+ * (`holdExternalMedia`) has already checked the first URL's scheme and host;
+ * the socket checks every redirect again. Never throws: a store that throws
+ * is `store_failed` (or `store_unavailable` when the pod has no usable
+ * storage), with its cause for the caller's log.
  */
 export async function acquireMediaBytes(
-  asked: AcquireMediaInput,
+  input: AcquireMediaInput,
   deps: AcquireDeps = {}
 ): Promise<AcquireResult> {
-  // A staged source blob is held in memory and capped by its own door.
-  const input: AcquireMediaInput =
-    asked.as.kind === "source-of"
-      ? {
-          ...asked,
-          maxBytes: Math.min(asked.maxBytes ?? Infinity, SOURCE_BLOB_MAX_BYTES),
-        }
-      : asked;
   const store = resolveStoreDeps(deps);
   const sleep =
     deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const src = input.source;
-  const storeFailure = (err: unknown, attempts: number): AcquireResult => ({
-    ok: false,
-    reason: isStorageUnconfigured(err) ? "store_unavailable" : "store_failed",
-    attempts,
-    cause: err,
-  });
+  const accept = input.accept ?? "store-allowed";
 
   const urlKind = "url" in src ? expectedKind(src, input.kinds) : undefined;
   // A video for a new file streams straight into storage: never buffered.
@@ -484,27 +496,52 @@ export async function acquireMediaBytes(
   let kind: MediaKind;
   let attempts = 1;
   if ("url" in src) {
+    const socket = guardedSocket(input, deps);
     const { result, attempts: n } = await withRetries(
       () =>
-        fetchMediaBytes(src.url, {
-          kind: urlKind,
-          declaredMime: src.mime,
-          maxBytes: downloadCap(input, urlKind),
-          httpsOnly: input.httpsOnly,
-          fetch: deps.fetch,
+        fetchGuardedBytes(src.url, {
+          maxBytes: Math.min(
+            FILE_BUFFERED_MAX_BYTES,
+            input.maxBytes ?? Infinity
+          ),
+          timeoutMs: FETCH_TIMEOUT_MS,
+          accept: baseMimeType(src.mime) ?? "*/*",
+          fetch: socket.fetch,
           validate: deps.validate,
         }),
       sleep
     );
     attempts = n;
-    if (!result.ok) return { ok: false, reason: result.reason, attempts };
-    ({ bytes, mime, kind } = result);
+    if (!result.ok) {
+      const reason =
+        result.reason === "blocked" && socket.hostRefused()
+          ? "blocked_host"
+          : result.reason;
+      return { ok: false, reason, attempts };
+    }
+    const judged = judgeDownloaded(
+      result.bytes,
+      baseMimeType(result.contentType),
+      baseMimeType(src.mime),
+      accept
+    );
+    if (!judged.ok) return { ok: false, reason: judged.reason, attempts };
+    if (urlKind && judged.kind !== urlKind) {
+      return { ok: false, reason: "type_mismatch", attempts };
+    }
+    ({ mime, kind } = judged);
+    bytes = result.bytes;
   } else {
+    // Bytes in hand are the caller's own (an agent's inline file): the
+    // store's type rule, as at the upload doors; no sniff.
     bytes = src.bytes;
     mime = baseMimeType(src.mime) ?? "";
     kind = src.kind ?? mediaKindOfMime(mime);
+    if (!isAllowedMimeType(mime)) {
+      return { ok: false, reason: "type_not_allowed", attempts };
+    }
   }
-  const refused = policyRefusal(input, kind, mime, bytes.length);
+  const refused = policyRefusal(input, kind, mime, bytes.length, false);
   if (refused) return { ok: false, reason: refused, attempts };
 
   const facts: AcquiredFacts = {
@@ -551,7 +588,12 @@ export async function acquireMediaBytes(
     });
     return { ok: true, outcome: "stored", document, ...facts };
   } catch (err) {
-    return storeFailure(err, attempts);
+    return {
+      ok: false,
+      reason: isStorageUnconfigured(err) ? "store_unavailable" : "store_failed",
+      attempts,
+      cause: err,
+    };
   }
 }
 
@@ -567,6 +609,7 @@ async function acquireStreamedVideo(
 ): Promise<AcquireResult> {
   const asFile = input.as as Extract<AcquireMediaInput["as"], { kind: "file" }>;
   const filename = mediaFilename(src.name, src.url);
+  const socket = guardedSocket(input, deps);
   let key = "";
   const { result: got, attempts } = await withRetries(
     () =>
@@ -577,9 +620,13 @@ async function acquireStreamedVideo(
           return store.uploadStream(key, body, mime);
         },
         {
-          fetch: deps.fetch ?? (input.httpsOnly ? httpsOnlyFetch : undefined),
+          fetch: socket.fetch,
           validate: deps.validate,
-          maxBytes: downloadCap(input, "video"),
+          // THE per-type ceiling of a streamed video, narrowed by the call.
+          maxBytes: Math.min(
+            maxUploadBytesForMimeType("video/*"),
+            input.maxBytes ?? Infinity
+          ),
         }
       ),
     sleep
@@ -595,7 +642,11 @@ async function acquireStreamedVideo(
         cause: got.cause,
       };
     }
-    return { ok: false, reason: got.reason, attempts };
+    const reason =
+      got.reason === "blocked" && socket.hostRefused()
+        ? "blocked_host"
+        : got.reason;
+    return { ok: false, reason, attempts };
   }
   const discard = () => store.removeObject(key).catch(() => undefined);
   const declared = baseMimeType(src.mime);
@@ -603,7 +654,10 @@ async function acquireStreamedVideo(
     await discard();
     return { ok: false, reason: "type_mismatch", attempts };
   }
-  const refused = policyRefusal(input, "video", got.mime, got.bytes);
+  const refused =
+    input.accept === "any-inert" || isAllowedMimeType(got.mime)
+      ? policyRefusal(input, "video", got.mime, got.bytes, true)
+      : "type_not_allowed";
   if (refused) {
     await discard();
     return { ok: false, reason: refused, attempts };

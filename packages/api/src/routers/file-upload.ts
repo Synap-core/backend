@@ -45,11 +45,21 @@ import {
   parsePresignedUploadKey,
 } from "./file-upload-presign.js";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  FILE_BUFFERED_MAX_BYTES,
+  maxBufferedUploadBytes,
+  maxUploadBytesForMimeType,
+} from "@synap-core/types/capability-media";
 
 const logger = createLogger({ module: "file-upload" });
 
-/** Max file size: 10 MB */
-export const MAX_FILE_SIZE = 10 * 1024 * 1024;
+/**
+ * Max buffered file size: 10 MB. THE value and the per-type table (contract
+ * C4) live in `@synap-core/types/capability-media`, read by the upload doors
+ * and the one door for outside media alike.
+ */
+export const MAX_FILE_SIZE = FILE_BUFFERED_MAX_BYTES;
+export { maxUploadBytesForMimeType, maxBufferedUploadBytes };
 
 /** Allowed MIME type prefixes and exact types */
 const ALLOWED_MIME_TYPES = new Set([
@@ -86,27 +96,6 @@ export function isAllowedMimeType(mimeType: string): boolean {
   if (mimeType.startsWith("audio/")) return true;
   if (mimeType.startsWith("video/")) return true;
   return ALLOWED_MIME_TYPES.has(mimeType);
-}
-
-const MB = 1024 * 1024;
-
-/**
- * Per-mime upload ceiling (contract C4). The buffered multipart doors are still
- * bounded by {@link MAX_FILE_SIZE} (the API holds the whole body in memory);
- * anything larger goes through the presigned lane (`file-upload-presign.ts`),
- * where the bytes go straight to object storage.
- */
-export function maxUploadBytesForMimeType(mimeType: string): number {
-  if (mimeType.startsWith("video/")) return 500 * MB;
-  if (mimeType.startsWith("audio/")) return 100 * MB;
-  if (mimeType === "application/zip") return 200 * MB;
-  if (mimeType.startsWith("font/")) return 5 * MB;
-  return MAX_FILE_SIZE;
-}
-
-/** Byte cap of the buffered (multipart / base64) doors for this mime. */
-export function maxBufferedUploadBytes(mimeType: string): number {
-  return Math.min(MAX_FILE_SIZE, maxUploadBytesForMimeType(mimeType));
 }
 
 /** `brand-asset.asset-kind` for an upload's mime (contract C3). */

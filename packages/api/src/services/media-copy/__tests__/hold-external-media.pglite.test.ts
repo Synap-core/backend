@@ -81,6 +81,10 @@ import {
   type HoldExternalMediaInput,
 } from "../hold-external-media.js";
 import { png } from "./fixtures.js";
+import {
+  BlockedOutboundError,
+  type SafePublicFetchDeps,
+} from "@synap/shared-utils";
 
 const OWNER = randomUUID();
 const WS = randomUUID();
@@ -134,11 +138,16 @@ const OTHER_IMAGE = Buffer.from(png(41, 30));
 
 let requests: string[] = [];
 let web: Record<string, () => Response> = {};
+/** url -> the host its (simulated) redirect goes to. */
+let redirects: Record<string, string> = {};
+let socketDeps: SafePublicFetchDeps[] = [];
 let mode: "created" | "proposed" = "created";
 
 beforeEach(() => {
   requests = [];
   web = {};
+  redirects = {};
+  socketDeps = [];
   mode = "created";
   h.logs.length = 0;
 });
@@ -161,8 +170,21 @@ function deps(): HoldExternalMediaDeps {
   return {
     database: h.db as never,
     sleep: async () => undefined,
-    fetch: async (url: string) => {
+    // The pinned socket: it receives the door's own deps, so a row can play
+    // the real door's redirect check (`isAllowedHost` on every hop).
+    fetch: async (url, _init, _maxRedirects, socket) => {
       requests.push(url);
+      socketDeps.push(socket ?? {});
+      const redirect = redirects[url];
+      if (
+        redirect &&
+        socket?.isAllowedHost &&
+        !socket.isAllowedHost(redirect)
+      ) {
+        throw new BlockedOutboundError(
+          `a redirect went to '${redirect}', which is not an allowed host`
+        );
+      }
       const make = web[url];
       if (!make) throw new Error(`unexpected fetch ${url}`);
       return make();
@@ -390,5 +412,50 @@ describe("holdExternalMedia on PGlite", () => {
     expect(JSON.stringify(h.logs)).not.toContain("TOPSECRET");
     expect(JSON.stringify(row)).not.toContain("TOPSECRET");
     expect(JSON.stringify(report)).not.toContain("TOPSECRET");
+  });
+
+  // S2. Fails with the fix reverted (hosts checked on the first URL only):
+  // the socket gets no `isAllowedHost`, follows the redirect, and the bytes
+  // from the other host are held.
+  it("a redirect off the declared hosts is blocked_host, and nothing is stored", async () => {
+    const url = "https://v3.fal.media/files/hop.png";
+    redirects[url] = "elsewhere.example.com";
+    web[url] = serve(Buffer.from(png(45, 30)));
+    const documents = await count("documents");
+    const report = await holdExternalMedia(
+      capabilityCall([url], {
+        policy: { kinds: ["image"], hosts: ["*.fal.media"] },
+      }),
+      deps()
+    );
+    expect(report.items[0]).toMatchObject({
+      status: "failed",
+      reason: "blocked_host",
+    });
+    expect(typeof socketDeps[0]!.isAllowedHost).toBe("function");
+    expect(socketDeps[0]!.httpsOnly).toBe(true);
+    expect(await count("documents")).toBe(documents);
+  });
+
+  // M2. Fails with the fix reverted (exact `includes`): `image/*` matches
+  // nothing and the png is refused.
+  it("a type pattern `image/*` admits a png; `video/*` refuses it", async () => {
+    const a = "https://v3.fal.media/files/family-a.png";
+    const b = "https://v3.fal.media/files/family-b.png";
+    web[a] = serve(Buffer.from(png(46, 30)));
+    web[b] = serve(Buffer.from(png(47, 30)));
+    const admitted = await holdExternalMedia(
+      capabilityCall([a], { policy: { kinds: ["image"], mimes: ["image/*"] } }),
+      deps()
+    );
+    expect(admitted.items[0]!.status).toBe("held");
+    const refused = await holdExternalMedia(
+      capabilityCall([b], { policy: { kinds: ["image"], mimes: ["video/*"] } }),
+      deps()
+    );
+    expect(refused.items[0]).toMatchObject({
+      status: "failed",
+      reason: "type_not_allowed",
+    });
   });
 });

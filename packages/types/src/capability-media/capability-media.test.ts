@@ -17,8 +17,10 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  MEDIA_KIND_MAX_BYTES,
-  isPermanentMediaIntakeFailure,
+  isMimePattern,
+  maxUploadBytesForMimeType,
+  mediaKindMaxBytes,
+  mimeMatches,
   mediaHostAllowed,
   mediaKindOfMime,
   mediaSourceOrigin,
@@ -49,21 +51,21 @@ describe("parseDeclaredMediaOutput", () => {
     expect(
       parseDeclaredMediaOutput({
         kinds: ["image"],
-        maxBytes: MEDIA_KIND_MAX_BYTES.image + 1,
+        maxBytes: mediaKindMaxBytes("image") + 1,
       })
     ).toBeUndefined();
     // At the ceiling it narrows nothing and still parses.
     expect(
       parseDeclaredMediaOutput({
         kinds: ["image"],
-        maxBytes: MEDIA_KIND_MAX_BYTES.image,
+        maxBytes: mediaKindMaxBytes("image"),
       })?.maxBytes
-    ).toBe(MEDIA_KIND_MAX_BYTES.image);
+    ).toBe(mediaKindMaxBytes("image"));
     // A video ceiling is not an image ceiling: with both kinds the smaller binds.
     expect(
       parseDeclaredMediaOutput({
         kinds: ["image", "video"],
-        maxBytes: MEDIA_KIND_MAX_BYTES.image + 1,
+        maxBytes: mediaKindMaxBytes("image") + 1,
       })
     ).toBeUndefined();
   });
@@ -157,10 +159,42 @@ describe("helpers", () => {
     );
   });
 
-  it("mediaKindOfMime and the permanent split", () => {
+  it("mediaKindOfMime", () => {
     expect(mediaKindOfMime("video/mp4")).toBe("video");
     expect(mediaKindOfMime("application/pdf")).toBe("document");
-    expect(isPermanentMediaIntakeFailure("expired")).toBe(true);
-    expect(isPermanentMediaIntakeFailure("timeout")).toBe(false);
+  });
+
+  // Fails with the fix reverted (exact `includes`): image/* matches nothing.
+  it("mimeMatches honours a family wildcard and nothing wider", () => {
+    expect(mimeMatches("image/png", ["image/*"])).toBe(true);
+    expect(mimeMatches("Image/PNG", ["image/*"])).toBe(true);
+    expect(mimeMatches("video/mp4", ["image/*"])).toBe(false);
+    expect(mimeMatches("image/png", ["image/jpeg"])).toBe(false);
+    expect(mimeMatches("image/png", ["image/png"])).toBe(true);
+  });
+
+  // Fails with the old regex (subtype class with `*` in it): `image/png*`
+  // parsed; a bare star or star-slash-star never did and never may.
+  it("a mime pattern is an exact type or one family, never 'any'", () => {
+    expect(isMimePattern("image/*")).toBe(true);
+    expect(isMimePattern("image/png")).toBe(true);
+    for (const bad of ["*", "*/*", "image/png*", "image/", "IMAGE/PNG"]) {
+      expect(isMimePattern(bad)).toBe(false);
+    }
+    expect(
+      parseDeclaredMediaOutput({ kinds: ["image"], mimes: ["*/*"] })
+    ).toBeUndefined();
+    expect(
+      parseDeclaredMediaOutput({ kinds: ["image"], mimes: ["image/*"] })?.mimes
+    ).toEqual(["image/*"]);
+  });
+
+  it("the kind ceilings derive from THE per-type table (C4)", () => {
+    expect(mediaKindMaxBytes("video")).toBe(
+      maxUploadBytesForMimeType("video/mp4")
+    );
+    expect(mediaKindMaxBytes("image")).toBe(
+      maxUploadBytesForMimeType("image/png")
+    );
   });
 });

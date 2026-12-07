@@ -58,6 +58,7 @@ import {
 } from "@synap-core/types/capability-media";
 import {
   acquireMediaBytes,
+  type AcceptTypes,
   type AcquireDeps,
   type AcquireResult,
   type MediaSource,
@@ -112,11 +113,18 @@ export type MediaOrigin =
 /** What this call accepts. Every field narrows; none widens a ceiling. */
 export interface MediaPolicy {
   kinds?: readonly MediaKind[];
+  /** Type patterns (`image/png`, `image/*`); narrows only. */
   mimes?: readonly string[];
+  /** Narrows THE per-type ceiling (`maxUploadBytesForMimeType`), never widens it. */
   maxBytes?: number;
   maxItems?: number;
-  /** Host patterns (`*.fal.media`), checked before any fetch. */
+  /**
+   * Host patterns (`*.fal.media`): the first URL is checked before any fetch,
+   * every redirect by the pinned socket (a hop off the list: `blocked_host`).
+   */
   hosts?: readonly string[];
+  /** Default `store-allowed`; `any-inert` for a connector's attachments. */
+  accept?: AcceptTypes;
   /** Default true: https on the first URL and on every redirect. */
   httpsOnly?: boolean;
   /** Default "origin": scheme + host + path, never the query. */
@@ -124,6 +132,22 @@ export interface MediaPolicy {
   /** `media-role` on each file, unless the item names its own. */
   role?: string;
 }
+
+/**
+ * A connector's attachments (an inbound message's files): DECISION applied in
+ * this PR, founder-overridable: they keep their previous permissiveness (any
+ * served type except a script-capable one, `accept: "any-inert"`), the
+ * previous 25 MB per attachment (THE per-type table still binds: a buffered
+ * file stays under the buffered bound), plain http as before (every hop still
+ * refused off public addresses), and NO source URL on the file (a bot's file
+ * URL can carry its token in the path).
+ */
+export const CONNECTOR_ATTACHMENT_POLICY: MediaPolicy = {
+  accept: "any-inert",
+  maxBytes: 25 * 1024 * 1024,
+  httpsOnly: false,
+  keepSourceUrl: "none",
+};
 
 export interface HoldExternalMediaInput {
   sources: readonly MediaSource[];
@@ -486,6 +510,8 @@ export async function holdExternalMedia(
         kinds,
         ...(policy.mimes ? { mimes: policy.mimes } : {}),
         ...(policy.maxBytes !== undefined ? { maxBytes: policy.maxBytes } : {}),
+        ...(policy.hosts ? { hosts: policy.hosts } : {}),
+        ...(policy.accept ? { accept: policy.accept } : {}),
         httpsOnly,
         as:
           as.kind === "source-of"

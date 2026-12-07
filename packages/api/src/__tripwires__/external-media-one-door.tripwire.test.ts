@@ -153,7 +153,7 @@ describe("tripwire G2: outside media enter through one door", () => {
         "fetchGuardedBytes",
         "fetchExternalImage",
         "fetchExternalVideoToSink",
-        "fetchMediaBytes",
+        "acquireMediaBytes",
       ])
     );
     // The byte layer itself is detected (the scan can see a real match).

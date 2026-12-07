@@ -346,10 +346,6 @@
       "types": "./dist/capability-intents/index.d.ts",
       "import": "./dist/capability-intents/index.js"
     },
-    "./capability-media": {
-      "types": "./dist/capability-media/index.d.ts",
-      "import": "./dist/capability-media/index.js"
-    },
     "./needs": {
       "types": "./dist/needs/index.d.ts",
       "import": "./dist/needs/index.js"

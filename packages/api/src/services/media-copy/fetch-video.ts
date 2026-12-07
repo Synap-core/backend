@@ -22,7 +22,6 @@
  */
 
 import { envInt } from "@synap/shared-utils";
-import { MEDIA_KIND_MAX_BYTES } from "@synap-core/types/capability-media";
 import {
   openGuardedMedia,
   type GuardedFetchDeps,
@@ -35,8 +34,8 @@ import {
   type CopiedVideoMime,
 } from "./video-sniff.js";
 
-/** The default cap: THE table's video ceiling (`MEDIA_KIND_MAX_BYTES`). */
-export const LIBRARY_MEDIA_VIDEO_MAX_BYTES_DEFAULT = MEDIA_KIND_MAX_BYTES.video;
+// PR 3 removes this copy: the Library copy moves onto the one door and its one table (C4).
+export const LIBRARY_MEDIA_VIDEO_MAX_BYTES_DEFAULT = 1024 * 1024 * 1024;
 export const VIDEO_HEADERS_TIMEOUT_MS = 30_000;
 export const VIDEO_IDLE_TIMEOUT_MS = 60_000;
 export const VIDEO_TOTAL_TIMEOUT_MS = 30 * 60_000;
