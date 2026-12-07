@@ -819,6 +819,7 @@ const captureHandler = async (
           "identity dedup against EXISTING entities: a match links instead of creating, so its properties would not be validated at write time",
           "workspace re-routing of a lens-less graph: slugs and profiles were checked against the lens you sent (pod-wide base layer when none), a routed workspace may accept more",
           "governance: whether the write auto-applies or is proposed",
+          "a key limited to spaces: whether its grant allows each step where it lands (checked when you file: a refused step is named and nothing is filed)",
         ],
       });
     }
@@ -1044,41 +1045,54 @@ const captureHandler = async (
     } catch (err) {
       logger.warn({ err, userId }, "capture: pending text scan failed");
     }
-    const graphResult = await submitCaptureGraph({
-      ...(graphIntake.intake.sourceDocumentIds.length
-        ? { sourceDocumentIds: graphIntake.intake.sourceDocumentIds }
-        : {}),
-      userId,
-      ...(agentUserId ? { agentUserId } : {}),
-      workspaceId: graphWsId,
-      ...(captureProjectId ? { projectId: captureProjectId } : {}),
-      // Origin is the door, not a caller claim: an MCP caller is an agent.
-      source: "agent",
-      ...(graphSessionId ? { sessionId: graphSessionId } : {}),
-      // Shape-validated above (profileSlug present, refs unique and
-      // resolvable) — the remaining fields are optional and pass straight
-      // through to the same core the HTTP door feeds.
-      entities: graphEntities as unknown as Parameters<
-        typeof submitCaptureGraph
-      >[0]["entities"],
-      relations: captureRelations as unknown as Parameters<
-        typeof submitCaptureGraph
-      >[0]["relations"],
-      // The connected plan rides the SAME proposal as the entities, filed in
-      // the session above so it is discussable (and revisable) in its room.
-      ...(capturePlanStepCount > 0 ? { plan: capturePlan } : {}),
-      // Agent-supplied summary wins (it is the precise one). When the agent
-      // sent none, quote the text it DID send rather than letting the core's
-      // entity-count fallback stand as the reviewer's only description.
-      ...(graphSummary ? { summary: graphSummary } : {}),
-      // Provenance for a mixed text+entities payload (bounded by the core to
-      // proposal data — reviewable, never silently discarded). The 8000-char
-      // slice that used to live here was one of THREE different caller-side
-      // caps; `submitCaptureGraph` now enforces RAW_SOURCE_MAX_CHARS itself.
-      ...(captureNormalizedText
-        ? { rawSource: { rawText: captureRawText } }
-        : {}),
-    });
+    let graphResult: Awaited<ReturnType<typeof submitCaptureGraph>>;
+    try {
+      graphResult = await submitCaptureGraph({
+        ...(graphIntake.intake.sourceDocumentIds.length
+          ? { sourceDocumentIds: graphIntake.intake.sourceDocumentIds }
+          : {}),
+        userId,
+        ...(agentUserId ? { agentUserId } : {}),
+        workspaceId: graphWsId,
+        ...(captureProjectId ? { projectId: captureProjectId } : {}),
+        // Origin is the door, not a caller claim: an MCP caller is an agent.
+        source: "agent",
+        ...(graphSessionId ? { sessionId: graphSessionId } : {}),
+        // Shape-validated above (profileSlug present, refs unique and
+        // resolvable) — the remaining fields are optional and pass straight
+        // through to the same core the HTTP door feeds.
+        entities: graphEntities as unknown as Parameters<
+          typeof submitCaptureGraph
+        >[0]["entities"],
+        relations: captureRelations as unknown as Parameters<
+          typeof submitCaptureGraph
+        >[0]["relations"],
+        // The connected plan rides the SAME proposal as the entities, filed in
+        // the session above so it is discussable (and revisable) in its room.
+        ...(capturePlanStepCount > 0 ? { plan: capturePlan } : {}),
+        // Agent-supplied summary wins (it is the precise one). When the agent
+        // sent none, quote the text it DID send rather than letting the core's
+        // entity-count fallback stand as the reviewer's only description.
+        ...(graphSummary ? { summary: graphSummary } : {}),
+        // Provenance for a mixed text+entities payload (bounded by the core to
+        // proposal data — reviewable, never silently discarded). The 8000-char
+        // slice that used to live here was one of THREE different caller-side
+        // caps; `submitCaptureGraph` now enforces RAW_SOURCE_MAX_CHARS itself.
+        ...(captureNormalizedText
+          ? { rawSource: { rawText: captureRawText } }
+          : {}),
+      });
+    } catch (err) {
+      // A key limited to spaces filed a step outside them: refused at
+      // filing, the step and its failure class named. Nothing was filed.
+      const { FencedPlanStepError } =
+        await import("../../../services/capture-agent/fenced-capture-graph.js");
+      if (err instanceof FencedPlanStepError)
+        return toolError(
+          `Tool '${toolName}': refused (${err.errorClass}). ${err.message} Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others.`
+        );
+      throw err;
+    }
     // The terminal is policy-derived: `applied` (materialized now, whitelisted
     // graph), `partial` (entities landed, at least one submitted relation did
     // NOT) or `proposed` (pending review).
