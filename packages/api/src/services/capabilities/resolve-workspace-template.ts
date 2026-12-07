@@ -190,9 +190,14 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
  * Resolve ONE workspace template — `cp_catalog_cache`-first (the FRESHEST
  * template a synced pod knows about), frozen-bundle fallback on any cache
  * miss or CP failure. Never throws.
+ *
+ * `fetchBody: false` (a READ such as template health, which must never wait
+ * on the Control Plane): a cache row without its body falls back to the
+ * bundle instead of fetching it.
  */
 export async function resolveWorkspaceTemplate(
-  slug: string
+  slug: string,
+  opts: { fetchBody?: boolean } = {}
 ): Promise<ResolvedWorkspaceTemplate | null> {
   try {
     const [row] = await db
@@ -222,7 +227,9 @@ export async function resolveWorkspaceTemplate(
     if (row) {
       const fetched =
         (row.definition as unknown as PackageDefinitionOutput | null) ??
-        (await fetchFullDefinitionResilient(row.source, slug, row.version));
+        (opts.fetchBody === false
+          ? null
+          : await fetchFullDefinitionResilient(row.source, slug, row.version));
       // Synap's signature rule: a template its signed index does not vouch
       // for is not used (enforced), so the bundle answers instead.
       const packageDefinition =

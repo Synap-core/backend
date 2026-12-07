@@ -58,6 +58,12 @@ import {
   REQUIRED_LINK_DEBT_UNCHECKED_WARNING,
   type RequiredLinkDebt,
 } from "./links/required-links.js";
+import {
+  missingLifecyclesByWorkspace,
+  missingLifecycleWarning,
+  MISSING_LIFECYCLES_UNCHECKED_WARNING,
+  type MissingLifecycle,
+} from "./lifecycle/template-lifecycle-health.js";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   packageHasUpdate,
@@ -1020,11 +1026,21 @@ export interface WorkspaceTemplateHealth extends TemplateHealth {
    */
   missingRequiredLinks: RequiredLinkDebt[] | null;
   /**
+   * The kinds this space's template gives a `lifecycle` that the pod does not
+   * run as declared (`missingLifecyclesByWorkspace`: no kind, no lifecycle,
+   * another property, or a template option missing / with another
+   * category). Non-empty counts the space as DRIFTED: the version stamp
+   * cannot vouch for a lifecycle the pod does not have. `[]` = all run as
+   * declared; `null` = could not be checked (said in `warnings`).
+   */
+  missingLifecycles: MissingLifecycle[] | null;
+  /**
    * Non-fatal template problems in this space — the apply warning, a retired /
    * unlisted template (`lifecycleWarning`), each overlay's warning, a read
    * that could not be checked, and an `always` skill whose body is over the
-   * per-skill budget (it loads on demand instead), and one line per kind
-   * missing a required link. Empty when there are none.
+   * per-skill budget (it loads on demand instead), one line per kind
+   * missing a required link, and one line per kind not running its
+   * template's lifecycle. Empty when there are none.
    */
   warnings: string[];
 }
@@ -1101,22 +1117,41 @@ export async function listWorkspaceTemplateHealth(
   );
   const warningsByWs = await alwaysSkillWarningsByWorkspace(active);
   const stepsByWs = await templateStepsByWorkspace(active, viewerUserId);
-  const linkDebt = await requiredLinkDebtByWorkspace(
-    active.map((r) => r.id)
-  ).catch((err: unknown) => {
-    logger.warn({ err }, "required-link debt could not be read");
-    return null;
-  });
+  const [linkDebt, lifecycleDebt] = await Promise.all([
+    requiredLinkDebtByWorkspace(active.map((r) => r.id)).catch(
+      (err: unknown) => {
+        logger.warn({ err }, "required-link debt could not be read");
+        return null;
+      }
+    ),
+    missingLifecyclesByWorkspace(active).catch((err: unknown) => {
+      logger.warn({ err }, "template lifecycles could not be checked");
+      return null;
+    }),
+  ]);
   return active.map((r) => {
     const missingRequiredLinks = linkDebt ? (linkDebt.get(r.id) ?? []) : null;
+    // Every row has an entry; an absent one (a failed read) is unchecked.
+    const missingLifecycles = lifecycleDebt?.get(r.id) ?? null;
     const recorded = readTemplateState(r.settings);
     const pkgSlug = recorded?.slug ?? null;
-    const health = templateHealthFor(
+    const stamped = templateHealthFor(
       pkgSlug,
       recorded?.version ?? null,
       catalog,
       r.settings
     );
+    const health = {
+      ...stamped,
+      drifted: stamped.drifted || (missingLifecycles?.length ?? 0) > 0,
+    };
+    // A retired / unlisted template already says it gets no updates; one
+    // that did not resolve for another reason says the check did not run.
+    const lifecyclesUnchecked =
+      missingLifecycles === null &&
+      pkgSlug !== null &&
+      stamped.lifecycle !== "retired" &&
+      stamped.lifecycle !== "unlisted";
     const overlays = overlayHealthFor(r.settings, catalog);
     const { stepWarnings, ...step } = stepsByWs.get(r.id)!;
     return {
@@ -1127,6 +1162,7 @@ export async function listWorkspaceTemplateHealth(
       overlays,
       ...step,
       missingRequiredLinks,
+      missingLifecycles,
       warnings: [
         ...(step.applyWarning ? [step.applyWarning] : []),
         ...stepWarnings,
@@ -1138,6 +1174,8 @@ export async function listWorkspaceTemplateHealth(
         ...(missingRequiredLinks
           ? missingRequiredLinks.map(requiredLinkDebtWarning)
           : [REQUIRED_LINK_DEBT_UNCHECKED_WARNING]),
+        ...(missingLifecycles ?? []).map(missingLifecycleWarning),
+        ...(lifecyclesUnchecked ? [MISSING_LIFECYCLES_UNCHECKED_WARNING] : []),
       ],
     };
   });

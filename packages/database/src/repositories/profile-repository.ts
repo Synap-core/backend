@@ -508,6 +508,35 @@ export class ProfileRepository {
   }
 
   /**
+   * {@link getBySlugForWorkspace} for many slugs in ONE read: the same
+   * visibility floor and the same precedence rule, per slug. A slug nothing
+   * visible carries is absent from the map.
+   */
+  async getBySlugsForWorkspace(
+    slugs: readonly string[],
+    workspaceId: string,
+    userId?: string
+  ): Promise<Map<string, Profile>> {
+    const out = new Map<string, Profile>();
+    if (slugs.length === 0) return out;
+    const rows = await this.db
+      .select({ p: profiles })
+      .from(profiles)
+      .where(
+        and(
+          inArray(profiles.slug, [...new Set(slugs)]),
+          eq(profiles.isActive, true),
+          slugResolvableWhere(),
+          kindVisibleWhere({ workspaceId, userId })
+        )
+      );
+    const byPrecedence = compareForSlug("workspace", workspaceId);
+    rows.sort((a, b) => byPrecedence(a.p, b.p));
+    for (const { p } of rows) if (!out.has(p.slug)) out.set(p.slug, p);
+    return out;
+  }
+
+  /**
    * All active profiles carrying a slug, across EVERY scope (system/shared/
    * workspace/user) and workspace. Unlike `getBySlug`/`getBySlugForWorkspace`
    * this applies NO visibility floor — it is the pod-wide DEDUP probe used by
