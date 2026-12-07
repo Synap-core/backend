@@ -373,6 +373,9 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
+        // A space's home: its start page cell, run by the space page with the
+        // host-stamped project filter (`space-home/`, `scope-frame.test.tsx`).
+        join("app", "_lib", "space-home", "space-home.tsx"),
         // Storage's disk forecast: the bundle's `forecast` cell, placed by
         // the page (`storage-view.test.tsx`).
         join("app", "(admin)", "storage", "_lib", "storage-view.tsx"),
