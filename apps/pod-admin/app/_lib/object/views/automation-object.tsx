@@ -189,27 +189,30 @@ export function AutomationObject({
                 workspaceId={rule.workspaceId ?? null}
                 title={rule.name}
                 fallback={
-              <div className="flex flex-col gap-4">
-                {description && (
-                  <p className="text-[13px] leading-relaxed text-foreground/80">
-                    {description}
-                  </p>
-                )}
-                {when.onlyIf.length > 0 && (
-                  <FactsGrid
-                    columns={2}
-                    facts={[
-                      { label: "Only if", value: when.onlyIf.join(" and ") },
-                    ]}
-                  />
-                )}
-                {!description && when.onlyIf.length === 0 && (
-                  <p className="text-[12.5px] text-foreground/65">
-                    No description and no conditions: it runs whenever its
-                    trigger happens.
-                  </p>
-                )}
-              </div>
+                  <div className="flex flex-col gap-4">
+                    {description && (
+                      <p className="text-[13px] leading-relaxed text-foreground/80">
+                        {description}
+                      </p>
+                    )}
+                    {when.onlyIf.length > 0 && (
+                      <FactsGrid
+                        columns={2}
+                        facts={[
+                          {
+                            label: "Only if",
+                            value: when.onlyIf.join(" and "),
+                          },
+                        ]}
+                      />
+                    )}
+                    {!description && when.onlyIf.length === 0 && (
+                      <p className="text-[12.5px] text-foreground/65">
+                        No description and no conditions: it runs whenever its
+                        trigger happens.
+                      </p>
+                    )}
+                  </div>
                 }
               />
             ),

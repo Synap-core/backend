@@ -284,8 +284,7 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
       }
       const outcome = lookWriteOutcome(res);
       addToast({
-        title:
-          outcome.kind === "proposed" ? t("home.proposed") : t("home.set"),
+        title: outcome.kind === "proposed" ? t("home.proposed") : t("home.set"),
         color: "default",
       });
       if (outcome.kind === "applied") {
@@ -352,8 +351,7 @@ export function HomeChoices({
               {t("home.pick.view.retry")}
             </Button>
           </div>
-        ) : !scope.workspaceId ||
-          (!views.isLoading && choices.length === 0) ? (
+        ) : !scope.workspaceId || (!views.isLoading && choices.length === 0) ? (
           <p className="text-small text-foreground/70">
             {t("home.pick.view.none", { kind: scope.of })}
           </p>

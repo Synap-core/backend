@@ -109,9 +109,7 @@ function ProjectPageInner() {
         description={project.description ?? undefined}
         actions={
           <>
-            {homeIsSet && (
-              <ChangeHomeButton onPress={() => setPicking(true)} />
-            )}
+            {homeIsSet && <ChangeHomeButton onPress={() => setPicking(true)} />}
             {door}
           </>
         }

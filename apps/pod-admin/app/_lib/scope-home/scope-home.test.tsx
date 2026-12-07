@@ -101,11 +101,7 @@ vi.mock("../../../lib/trpc", () => {
 vi.mock("@heroui/react", async (importOriginal) => {
   const real = await importOriginal<typeof import("@heroui/react")>();
   const text = (n: ReactNode): string =>
-    typeof n === "string"
-      ? n
-      : Array.isArray(n)
-        ? n.map(text).join("")
-        : "";
+    typeof n === "string" ? n : Array.isArray(n) ? n.map(text).join("") : "";
   const Button = (props: {
     children?: ReactNode;
     onPress?: () => unknown;

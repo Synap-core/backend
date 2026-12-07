@@ -177,9 +177,10 @@ describe("an engine page: bound cell, else the bundle's default, else its own bo
       kind: "playbook",
       id: PLAYBOOK,
     });
-    expect(
-      subjectFrameAnchor(run, { kind: "playbook_run", id: RUN })
-    ).toEqual({ kind: "playbook_run", id: RUN });
+    expect(subjectFrameAnchor(run, { kind: "playbook_run", id: RUN })).toEqual({
+      kind: "playbook_run",
+      id: RUN,
+    });
     // A capability: no anchor the pod places.
     expect(
       subjectFrameAnchor({
@@ -248,14 +249,12 @@ describe("a scope's Home: what is bound, never a default", () => {
   });
 
   it("reads its binding as the space's or the project's Home row", () => {
-    expect(effectiveRenderersInput(spaceHome, { workspaceId: SPACE })).toEqual(
-      {
-        profileSlug: "workspace",
-        contentKind: "entity-detail",
-        workspaceId: SPACE,
-        subjectId: SPACE,
-      }
-    );
+    expect(effectiveRenderersInput(spaceHome, { workspaceId: SPACE })).toEqual({
+      profileSlug: "workspace",
+      contentKind: "entity-detail",
+      workspaceId: SPACE,
+      subjectId: SPACE,
+    });
     expect(
       effectiveRenderersInput(projectHome, { workspaceId: null })
     ).toMatchObject({ profileSlug: "project", subjectId: PROJECT });
