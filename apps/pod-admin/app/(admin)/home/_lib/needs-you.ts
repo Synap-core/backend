@@ -13,9 +13,11 @@
  * — headline, no link — because a link we have not verified is worse than none.
  *
  * Where a row goes is decided by `DIAGNOSE_DESTINATION` (lib/console-nav.ts),
- * the one table that places a section on a console page; a section whose work
- * moved to the desktop app (`DIAGNOSE_IN_APP`) opens Work there, on the
- * reading it names.
+ * the one table that places a section on a console page. A section with no
+ * console page of its own (`DIAGNOSE_IN_APP`: failing flows, stuck runs)
+ * opens in place to list what it names, each a door to its own page here
+ * (a flow's, a run's): pod admin is where what needs you is handled
+ * (founder, 4 and 7 Dec 2026), so no row sends the reader to another app.
  */
 
 import {
@@ -28,7 +30,8 @@ import {
   type NavAudience,
   type NavId,
 } from "../../../../lib/console-nav";
-import { openIn, WORK_EXIT, type Exit } from "../../../../lib/open-in";
+import { openIn, type Exit } from "../../../../lib/open-in";
+import { isRunFlowType } from "../../../open/open-model";
 import type { UpdateIssue } from "../../updates/_lib/updates-model";
 
 export type HealthStatus = "ok" | "attention" | "degraded";
@@ -124,6 +127,11 @@ function consoleRoute(href: string): Exit {
 /** The one queue every decision lands in. */
 const REVIEW_QUEUE: Exit = consoleRoute(navHref("review"));
 
+/** A console page, under the row's own verb. */
+function openPageAs(id: NavId, label: string): NeedsYouAction {
+  return { kind: "link", label, exit: consoleRoute(navHref(id)) };
+}
+
 /** "Open <page>" to the console page a section belongs to. */
 function openPage(
   id: NavId,
@@ -136,25 +144,22 @@ function openPage(
   };
 }
 
-/**
- * Jobs and Runs left the console (`WORK_MOVED_TO_APP`): a failing flow opens
- * Work › Activity's Failed list, a stuck run Moving now, in the desktop app.
- */
-const IN_APP_ACTION = {
-  failed_flows: {
-    kind: "link",
-    label: "Open in the desktop app",
-    exit: WORK_EXIT.failed,
-  },
-  stuck_runs: {
-    kind: "link",
-    label: "Open in the desktop app",
-    exit: WORK_EXIT.moving,
-  },
-} as const satisfies Record<string, NeedsYouAction>;
+/** A flow's own page here (an automation's or a playbook's), when it has one. */
+function flowExit(flow: unknown): Exit | undefined {
+  const type = str(flow, "flowType");
+  const id = str(flow, "flowId");
+  return id && (type === "automation" || type === "playbook")
+    ? openIn({ kind: "object", objectKind: type, id })
+    : undefined;
+}
 
-function inAppAction(key: string): NeedsYouAction | undefined {
-  return (IN_APP_ACTION as Record<string, NeedsYouAction | undefined>)[key];
+/** A run's own page here: a run is addressed by its id AND its flow type. */
+function runExit(run: unknown): Exit | undefined {
+  const id = str(run, "id");
+  const flowType = str(run, "flowType");
+  return id && isRunFlowType(flowType)
+    ? openIn({ kind: "object", objectKind: "run", id, params: { flowType } })
+    : undefined;
 }
 
 // ── Narrowing readers for `detail` ──────────────────────────────────────────
@@ -251,12 +256,22 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
     // reader opens Runs (which lists every flow and its failures).
     let worstName: string | null = null;
     let worstFailed: number | null = null;
-    for (const f of list(s.detail, "flows")) {
+    const items: NeedsYouItem[] = [];
+    for (const [i, f] of list(s.detail, "flows").entries()) {
       const name = str(f, "flowName");
       const failed = num(f, "failedCount");
       if (name && failed !== null && failed > (worstFailed ?? -1)) {
         worstName = name;
         worstFailed = failed;
+      }
+      if (name) {
+        items.push({
+          id: str(f, "flowId") ?? `flow-${i}`,
+          label: name,
+          meta:
+            failed !== null ? `failed ${plural(failed, "time")}` : undefined,
+          exit: flowExit(f),
+        });
       }
     }
     return {
@@ -269,8 +284,9 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
           : failedTotal !== null
             ? plural(failedTotal, "failed run")
             : undefined,
-      action: IN_APP_ACTION.failed_flows,
-      items: [],
+      // Each failing flow opens its own page here, where its runs are.
+      action: expandOrNone("Show flows", items),
+      items,
     };
   },
 
@@ -287,14 +303,32 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
           (threshold !== null ? ` after ${threshold}h` : "") +
           (idle > 0 ? `, ${idle} more idle` : "")
         : `${plural(idle, "run")} running but idle`;
+    // The aged runs, then the idle ones, each opening its own run page here.
+    const seen = new Set<string>();
+    const items: NeedsYouItem[] = [];
+    const add = (r: unknown, meta: string) => {
+      const id = str(r, "id");
+      const name = str(r, "flowName");
+      if (!id || !name || seen.has(id)) return;
+      seen.add(id);
+      items.push({ id, label: name, meta, exit: runExit(r) });
+    };
+    for (const r of list(s.detail, "oldest")) {
+      const age = num(r, "ageHours");
+      add(r, age !== null ? `running ${formatAgeHours(age)}` : "running");
+    }
+    for (const r of list(s.detail, "idlest")) {
+      const idleFor = num(r, "idleMinutes");
+      add(r, idleFor !== null ? `idle ${Math.round(idleFor)} min` : "idle");
+    }
     return {
       headline,
       secondary:
         oldestName && oldestAge !== null
           ? `Oldest: “${oldestName}”, ${formatAgeHours(oldestAge)}`
           : undefined,
-      action: IN_APP_ACTION.stuck_runs,
-      items: [],
+      action: expandOrNone("Show runs", items),
+      items,
     };
   },
 
@@ -332,11 +366,9 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
         rate !== null && reviewed !== null
           ? `${Math.round(rate * 100)}% of ${reviewed} reviewed — the review rules may be asking too much`
           : undefined,
-      action: {
-        kind: "link",
-        label: "Tune rules",
-        exit: openIn({ kind: "settings", section: "ai-governance" }),
-      },
+      // How the person reviews and the pod's defaults for how agents act:
+      // Settings › Review, a page every reader of this row may open.
+      action: openPageAs("settings", "Tune rules"),
       items: [],
     };
   },
@@ -405,9 +437,7 @@ function sectionRow(s: DiagnoseSection): NeedsYouRow {
     // read: the server's own headline — linked to the page that owns the
     // section when the nav places it, otherwise not linked at all.
     headline: s.headline,
-    action: page
-      ? openPage(page)
-      : (inAppAction(s.key) ?? ({ kind: "none" } as const)),
+    action: page ? openPage(page) : ({ kind: "none" } as const),
     items: [],
   };
   return { key: s.key, tone, ...body };

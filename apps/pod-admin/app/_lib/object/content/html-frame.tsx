@@ -27,6 +27,7 @@ import {
   CELL_FRAME_SANDBOX,
   createCellBridgeHost,
   frameNetworkCodeRefusal,
+  frameUsesTokens,
   resetFrameChannel,
   type CellBridgeEventLike,
   type CellBridgeTarget,
@@ -103,6 +104,19 @@ export function NotRun({
   );
 }
 
+/**
+ * What the frame element paints behind a page. A page that wears the reader's
+ * theme (it reads the host's tokens, and the host handed them in) paints its
+ * own themed base in the frame (`CELL_FRAME_THEMED_BASE`), so the element
+ * paints nothing: until 7 Dec 2026 it painted white under every page, and a
+ * themed card's pale text sat on that white in the dark console. A page that
+ * reads no token was written for a browser's plain white page: it keeps the
+ * white, or its default black text would sit on the dark console.
+ */
+export function frameBackdrop(themed: boolean): "bg-transparent" | "bg-white" {
+  return themed ? "bg-transparent" : "bg-white";
+}
+
 /** The sandboxed element itself. Presentational: no bridge, no data. */
 export function SandboxedFrame({
   srcDoc,
@@ -111,6 +125,7 @@ export function SandboxedFrame({
   onLoad,
   fill = false,
   reads,
+  themed = false,
 }: {
   srcDoc: string;
   title: string;
@@ -124,12 +139,16 @@ export function SandboxedFrame({
    * that runs live and a preview that reads nothing can be told apart.
    */
   reads?: string;
+  /** The page wears the reader's theme: the element paints no white under it (`frameBackdrop`). */
+  themed?: boolean;
 }) {
+  const backdrop = frameBackdrop(themed);
   return (
     <iframe
       ref={frameRef}
       title={title}
       data-frame-reads={reads}
+      data-frame-themed={themed ? "" : undefined}
       srcDoc={srcDoc}
       sandbox={CELL_FRAME_SANDBOX}
       allow=""
@@ -137,8 +156,8 @@ export function SandboxedFrame({
       onLoad={onLoad}
       className={
         fill
-          ? "block h-full w-full bg-white"
-          : "block h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg bg-white ring-1 ring-inset ring-foreground/10"
+          ? `block h-full w-full ${backdrop}`
+          : `block h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg ${backdrop} ring-1 ring-inset ring-foreground/10`
       }
     />
   );
@@ -251,28 +270,35 @@ export function HtmlFrame({
     useConsoleLocale()
   );
   const brand = frameBrandCss(context);
+  // `themed`: the console hands its tokens in and the page draws with them,
+  // so the page wears the reader's theme: the frame writes its themed base
+  // (`wrapHtmlForFrame`), the widget compat writes no light palette, and the
+  // element paints no white under it (`frameBackdrop`).
   // ⌘K inside the page opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
-  const srcDoc = useMemo(
-    () =>
-      wrapHtmlForFrame(withWidgetCompat(html, { sample: !bridge }), {
-        links: true,
-        hotkeys,
-        // The project's brand, after the console's tokens (contract v3).
-        brand,
-        // A page's content is read in the browser, never on the server; the
-        // guard keeps a server render from touching `document`.
-        tokens:
-          typeof document === "undefined"
-            ? undefined
-            : frameTokensCss(
-                document.styleSheets,
-                getComputedStyle(document.body)
-              ),
-      }),
+  const { srcDoc, themed } = useMemo(() => {
+    // A page's content is read in the browser, never on the server; the
+    // guard keeps a server render from touching `document`.
+    const tokens =
+      typeof document === "undefined"
+        ? undefined
+        : frameTokensCss(document.styleSheets, getComputedStyle(document.body));
+    const wearsTheme = Boolean(tokens) && frameUsesTokens(html);
+    return {
+      themed: wearsTheme,
+      srcDoc: wrapHtmlForFrame(
+        withWidgetCompat(html, { sample: !bridge, themed: wearsTheme }),
+        {
+          links: true,
+          hotkeys,
+          // The project's brand, after the console's tokens (contract v3).
+          brand,
+          tokens,
+        }
+      ),
+    };
     // `resolvedTheme` is not read here: `getComputedStyle` reads its effect.
-    [html, bridge, resolvedTheme, brand, hotkeys]
-  );
+  }, [html, bridge, resolvedTheme, brand, hotkeys]);
   const answerContext = useMemo(() => frameContextAnswer(context), [context]);
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
@@ -389,7 +415,7 @@ export function HtmlFrame({
       ref={setBox}
       data-frame-fill={fill ? "" : undefined}
       style={fillHeight === undefined ? undefined : { height: fillHeight }}
-      className={filled ? "h-full w-full bg-white" : undefined}
+      className={filled ? `h-full w-full ${frameBackdrop(themed)}` : undefined}
     >
       <SandboxedFrame
         key={run}
@@ -398,6 +424,7 @@ export function HtmlFrame({
         srcDoc={srcDoc}
         fill={filled}
         reads={reads}
+        themed={themed}
         onLoad={() => {
           // The srcdoc's own load is the first; any later one is the frame
           // leaving for another address.

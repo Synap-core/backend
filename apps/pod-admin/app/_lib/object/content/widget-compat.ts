@@ -16,9 +16,19 @@
  *   - `navigate`, `resize`, `toast`, `error`, `openPanel`, `onUpdate` and
  *     `subscribe` are accepted and do nothing: pod admin is not the work
  *     surface, so a card's "open this" has nowhere to go here.
- *   - The five `--synap-*` tokens the cards draw with, in the light palette
- *     (the frame is a white page; values from `app/synap-tokens.css`'s light
- *     block). A frame is its own document: the console's tokens do not reach it.
+ *   - The tokens the cards draw with. A frame is its own document, so two
+ *     cases:
+ *       - `themed` (the host handed the console's own tokens in, and the card
+ *         reads them): the card wears the reader's theme, so the block writes
+ *         NO light colour. It names only `--synap-primary-foreground`, the one
+ *         name the widget host gave cards that the token layer does not
+ *         declare, as the token that means it (`--synap-primary-button-text`,
+ *         the text on a primary fill). Until 7 Dec 2026 the light palette was
+ *         written here after the console's tokens, so a card in the dark
+ *         console drew its pale text on the white the block forced.
+ *       - otherwise (no host tokens: a server render, a test): the five names
+ *         in the light palette (values from `app/synap-tokens.css`'s light
+ *         block), as before.
  *
  * With `sample`, the entity a card asks for (`entities.get`) is answered from
  * a sample person INSIDE the frame, and the card is given its id: a preview of
@@ -56,6 +66,9 @@ export const PREVIEW_SAMPLE_ENTITY = {
 
 const LIGHT_TOKENS = `:root{--synap-foreground:#26211c;--synap-background:#ffffff;--synap-border:rgba(50,38,22,.16);--synap-primary:#a86e2e;--synap-primary-foreground:#ffffff}`;
 
+/** With the host's tokens: no colour of its own, the one undeclared name pointed at its token. */
+const THEMED_TOKENS = `:root{--synap-primary-foreground:var(--synap-primary-button-text)}`;
+
 /** The widget API names a card calls: the cue that a page is written for it. */
 const WIDGET_HOST_API = /\bSynapWidget\b/;
 
@@ -70,7 +83,14 @@ function inlineJson(value: unknown): string {
 }
 
 /** The compat block, as markup: one style, one script, no closing-tag text inside. */
-export function widgetCompatBlock({ sample }: { sample: boolean }): string {
+export function widgetCompatBlock({
+  sample,
+  themed = false,
+}: {
+  sample: boolean;
+  /** The host hands its own tokens in and the card reads them: no light palette. */
+  themed?: boolean;
+}): string {
   const script = `(function(){
   "use strict";
   if (window.SynapWidget) return;
@@ -90,7 +110,7 @@ export function widgetCompatBlock({ sample }: { sample: boolean }): string {
     mutate: function (operation, payload) { return window.synap.mutate(operation, payload); }
   };
 })();`;
-  return `<style>${LIGHT_TOKENS}</style><script>${script}</script>`;
+  return `<style>${themed ? THEMED_TOKENS : LIGHT_TOKENS}</style><script>${script}</script>`;
 }
 
 const LEADING_DOCTYPE = /^(\uFEFF?\s*<!doctype[^>]*>)/i;
@@ -103,10 +123,10 @@ const LEADING_DOCTYPE = /^(\uFEFF?\s*<!doctype[^>]*>)/i;
  */
 export function withWidgetCompat(
   html: string,
-  { sample }: { sample: boolean }
+  { sample, themed = false }: { sample: boolean; themed?: boolean }
 ): string {
   if (!usesWidgetHost(html)) return html;
-  const block = widgetCompatBlock({ sample });
+  const block = widgetCompatBlock({ sample, themed });
   const doctype = LEADING_DOCTYPE.exec(html);
   if (!doctype) return block + html;
   const lead = doctype[1]!;

@@ -24,6 +24,32 @@ const mod = (text: string): LintSource => ({
 });
 
 describe("lintTokens", () => {
+  it("flags a token name no host declares, with the nearest real token, and never a declared one", () => {
+    const found = lintTokens(
+      html(
+        [
+          "<style>",
+          "  body { color: var(--synap-fg); background: var(--synap-background); }",
+          "  .t { font-family: var(--synap-font-sans, system-ui); }",
+          "  /* var(--synap-commented-out) */",
+          "</style>",
+        ].join("\n")
+      )
+    );
+    expect(
+      found.map((f) => [f.line, f.kind, f.found, f.property, f.suggestion])
+    ).toEqual([
+      [2, "colour", "var(--synap-fg)", "color", "var(--synap-color)"],
+      [
+        3,
+        "font",
+        "var(--synap-font-sans)",
+        "font-family",
+        "var(--synap-font-body)",
+      ],
+    ]);
+  });
+
   it("finds a hand-written hex, rgb() and named colour, with its line, property and token", () => {
     const found = lintTokens(
       html(

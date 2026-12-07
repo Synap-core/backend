@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
 import {
+  SOURCE_CANDIDATES_MAX,
+  openLinkIds,
+  sourceCandidates,
+  sourceDocumentOf,
   pageSecondary,
   pageSpaceWord,
   pageTitle,
@@ -127,5 +131,102 @@ describe("a page's space, in words (code review U5)", () => {
         W
       )
     ).toBe("Ops");
+  });
+});
+
+describe("a page's source document (reports/markdown-first: linked both ways)", () => {
+  const PAGE = "aaaaaaaa-0000-4000-8000-000000000001";
+  const MD = "bbbbbbbb-0000-4000-8000-000000000002";
+  const SESSION = "cccccccc-0000-4000-8000-000000000003";
+  const html = [
+    `<a href="https://pod.example.live/open/${SESSION}">Wave session</a>`,
+    `<a href="/open/document/${MD.toUpperCase()}">Source</a>`,
+    `<a href="/open/${PAGE}">this page</a>`,
+    `<a href="/open/${MD}">again</a>`,
+  ].join("");
+
+  it("reads the documents a page links, in order, once each, never itself", () => {
+    expect(openLinkIds(html)).toEqual([SESSION, MD, PAGE]);
+    expect(sourceCandidates(html, PAGE)).toEqual({
+      ids: [SESSION, MD],
+      more: false,
+    });
+    const many = Array.from(
+      { length: SOURCE_CANDIDATES_MAX + 3 },
+      (_, i) =>
+        `/open/${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`
+    ).join(" ");
+    const capped = sourceCandidates(many, PAGE);
+    expect(capped.ids).toHaveLength(SOURCE_CANDIDATES_MAX);
+    expect(capped.more).toBe(true);
+    expect(sourceCandidates("<p>no links</p>", PAGE)).toEqual({
+      ids: [],
+      more: false,
+    });
+  });
+
+  it("finds the linked document that links the page back", () => {
+    expect(
+      sourceDocumentOf(
+        [
+          { id: SESSION, state: "absent" },
+          {
+            id: MD,
+            state: "ok",
+            title: "Brief",
+            content: `# Brief\n\nHTML view: /open/${PAGE}`,
+          },
+        ],
+        PAGE
+      )
+    ).toEqual({ state: "found", id: MD, title: "Brief" });
+  });
+
+  it("never calls a one-way link a source", () => {
+    expect(
+      sourceDocumentOf(
+        [{ id: MD, state: "ok", title: "Brief", content: "# Brief" }],
+        PAGE
+      )
+    ).toEqual({ state: "none" });
+    expect(sourceDocumentOf([], PAGE)).toEqual({ state: "none" });
+  });
+
+  it("waits on a read in flight and says a failed read failed, never none", () => {
+    expect(
+      sourceDocumentOf(
+        [
+          { id: SESSION, state: "loading" },
+          { id: MD, state: "ok", title: null, content: "" },
+        ],
+        PAGE
+      )
+    ).toEqual({ state: "loading" });
+    expect(
+      sourceDocumentOf(
+        [
+          { id: SESSION, state: "failed" },
+          { id: MD, state: "absent" },
+        ],
+        PAGE
+      )
+    ).toEqual({ state: "failed" });
+  });
+
+  it("never says none when it could not check every link", () => {
+    const oneWay = { id: MD, state: "ok" as const, title: null, content: "" };
+    // More links than were read: unknown, not none.
+    expect(sourceDocumentOf([oneWay], PAGE, { more: true })).toEqual({
+      state: "unknown",
+      why: "more",
+    });
+    // A linked document the viewer may not read may be the source.
+    expect(
+      sourceDocumentOf([oneWay, { id: SESSION, state: "hidden" }], PAGE)
+    ).toEqual({ state: "unknown", why: "hidden" });
+    // Every link read, none links back: none.
+    expect(sourceDocumentOf([oneWay], PAGE, { more: false })).toEqual({
+      state: "none",
+    });
   });
 });
