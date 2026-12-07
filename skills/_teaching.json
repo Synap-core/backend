@@ -326,6 +326,17 @@
       "capability": null
     }
   },
+  "synap/pod-health": {
+    "teachesTools": ["synap_diagnose", "synap_run_capability"],
+    "skillGroup": "govern",
+    "alwaysOn": false,
+    "summary": "Analyze pod health (owner or admin): read the work and reactions marks (pod_health.read_section, the same read as synap_diagnose type work / reactions), look closer, file ONE cleanup pack (pod_hygiene.propose_pack, evidence or inconclusive per item), never apply anything, report in the room.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
   "synap/workspace-design": {
     "teachesTools": [
       "create_workspace",

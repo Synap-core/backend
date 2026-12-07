@@ -139,10 +139,14 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   // on an archived automation yet.
   archive_automation: false,
   retire_profile: false,
-  // v3: each flips with the handler that ships its `revert`.
-  merge_entities: false,
-  merge_playbooks: false,
-  add_link: false,
+  // v3: each flips with the handler that ships its `revert`; the inverse
+  // door is `proposals.revertItem` (per item).
+  // `unmergeEntities` from the stored stamp and snapshots.
+  merge_entities: true,
+  // The archived playbook goes back to its prior status.
+  merge_playbooks: true,
+  // `relations.delete` of exactly the relation the item created.
+  add_link: true,
   retire_agent: false,
   widen_auto_approve: false,
   propose_reaction: false,

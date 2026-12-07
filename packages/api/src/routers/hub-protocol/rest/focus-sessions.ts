@@ -294,6 +294,29 @@ const WorkGraphSectionWireSchema = z.object({
 
 /** `GET /focus-sessions/graph` — `WorkGraph` (`services/focus-sessions/work-graph.ts`). */
 const WorkGraphWireSchema = z.object({
+  /**
+   * With `query`: what each topic found (`resumeTopics`), by its words and
+   * by its meaning. `matched: 0` = none found, not "not started";
+   * `meaning.status: unavailable` = only its words were matched.
+   */
+  topics: z
+    .array(
+      z.object({
+        topic: z.string(),
+        words: z.array(z.string()),
+        matched: z.number(),
+        sessionIds: z.array(z.string()),
+        byWords: z.array(z.string()),
+        byMeaning: z.array(
+          z.object({ sessionId: z.string(), similarity: z.number() })
+        ),
+        meaning: z.object({
+          status: z.enum(["ok", "unavailable"]),
+          reason: z.string().optional(),
+        }),
+      })
+    )
+    .optional(),
   /** A list row (`focusSessions.list({ nextMove: true })`'s projection) + `inWindow`. */
   nodes: z.array(
     FocusSessionWireSchema.extend({
@@ -1066,7 +1089,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "(its subject, or a worker targeting it). `query` narrows it to the " +
       "sessions found by words: topics separated by commas, every word of a " +
       "topic in the session's title or goal, settled work of any age " +
-      "included; a query with no word to match is a 400. " +
+      "included, and to the sessions each topic MEANS (its words and the " +
+      "session's title and goal compared by the pod's embedding model, among " +
+      "the 95 open first then newest moved); `topics` says what each topic " +
+      "found, by words and by meaning with each similarity, and says when " +
+      "the meaning half could not be read. A query with no word to match is a 400. " +
       "Each goal carries its method " +
       "(`playbookId`, `currentStage`, `stages`). For an unbound key, pod-wide when neither " +
       "`workspaceId` nor `projectId` is given. A workspace-bound key reads " +

@@ -36,7 +36,7 @@ export default async function ProposalPage({
 }: ProposalPageProps) {
   const { id } = await params;
   // `?details=1` keeps the full request card: without it a request about one
-  // existing object opens on that object (`proposalObjectPath`).
+  // existing object opens on that object (`proposalOpenPath`).
   const { details } = await searchParams;
   // Same header plumbing the (admin) layout uses. A decision surface reached
   // from an email has to say WHICH pod it speaks for and who the reader is

@@ -713,7 +713,13 @@ export async function approveCellDraft(input: {
       ? { contentKind: d.contentKind as ContentKind }
       : {}),
     viewTypes: (d.viewRendererViewTypes as string[] | null) ?? null,
-    reads: (d.reads as CellBridgeDeclaredReads | null) ?? null,
+    // READS = WHAT REVIEW SHOWED (FX-5, as the `cell/define` executor): a
+    // draft approved through its review proposal that declares none stores
+    // `[]` (reads nothing), never NULL (undeclared). An owner's own approve,
+    // with no review, keeps the draft's declaration as it is.
+    reads:
+      (d.reads as CellBridgeDeclaredReads | null) ??
+      (input.proposalId ? [] : null),
     writes: (d.writes as CellBridgeDeclaredWrites | null) ?? null,
     approvedFromVersion: input.version,
     ...(input.proposalId ? { proposalId: input.proposalId } : {}),

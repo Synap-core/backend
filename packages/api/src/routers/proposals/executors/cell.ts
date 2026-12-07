@@ -155,6 +155,8 @@ export async function applyCellDefineProposal(
     );
   }
 
+  const frameIo = declaredFrameIoOf(innerData);
+
   // WHO MAKES A CELL LIVE (founder, 7 Dec 2026, `cell-live-rule.ts`): the
   // approver is an owner or admin of the reviewed space (a pod admin for a
   // pod-wide cell). The review ladder's cell rung refuses anyone else first;
@@ -264,7 +266,16 @@ export async function applyCellDefineProposal(
     // doors. Re-checked against the ceiling, never trusted: a payload that no
     // longer parses is refused and the proposal stays pending. An agent's
     // approved define stays `generated` (no `trustLevel`): its writes propose.
-    ...declaredFrameIoOf(innerData),
+    // READS = WHAT REVIEW SHOWED (side-effects review 7201a122 FX-5, R-C2):
+    // review runs a candidate with the reads its payload declares and, when
+    // it declares none, reads nothing (`frame-read.ts`, proposal surface).
+    // Approving one that declares none therefore stores `[]` (reads nothing),
+    // never NULL (undeclared: every ceiling op answered) and never the old
+    // declaration of the row it updates. Only this approve path: a person's
+    // own define, Synap's built-ins and package installs (`cell/install`,
+    // `installRendererBundle`) keep NULL as undeclared.
+    ...frameIo,
+    reads: frameIo.reads ?? [],
     // The version this approval keeps names it (`widget_definition_versions`).
     proposalId: input.proposalId,
     userId,

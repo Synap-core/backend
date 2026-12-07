@@ -296,6 +296,13 @@ describe("only an owner or admin makes a draft live", () => {
         [3, false, 2],
       ]);
       expect(versions[2]!.created_by).toBe(`${role}-1`);
+      // An owner's own approve (no review) keeps the declaration as drafted:
+      // undeclared stays NULL (FX-5 applies to approvals of a review only).
+      const { rows: readsRow } = await q<{ reads: unknown }>(
+        `select reads from widget_definitions where id = $1`,
+        [cell.id]
+      );
+      expect(readsRow[0]!.reads).toBeNull();
       const listed = await listCellVersions({ cellId: cell.id, userId: "x" });
       expect(listed.versions.map((v) => [v.version, v.state])).toEqual([
         [3, "live"],

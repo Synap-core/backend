@@ -40,6 +40,9 @@ export const en = {
   "reads.title": "What it may read",
   "reads.none": "No pod data: it reads nothing.",
   "reads.any": "Anything you can read",
+  "reads.failed": "Couldn’t read what this page may read.",
+  "row.spaceFailed": "Couldn’t read its space",
+  "row.spaceUnknown": "A space you cannot see",
   "attached.title": "Objects that carry it",
   "attached.count":
     "{n, plural, =0 {Not attached to any object} one {Attached to # object} other {Attached to # objects}}",
@@ -82,6 +85,9 @@ export const fr: Catalog<typeof en> = {
   "reads.title": "Ce qu’elle peut lire",
   "reads.none": "Aucune donnée du pod : elle ne lit rien.",
   "reads.any": "Tout ce que vous pouvez lire",
+  "reads.failed": "Impossible de lire ce que cette page peut lire.",
+  "row.spaceFailed": "Impossible de lire son espace",
+  "row.spaceUnknown": "Un espace que vous ne voyez pas",
   "attached.title": "Objets qui la portent",
   "attached.count":
     "{n, plural, =0 {Attachée à aucun objet} one {Attachée à # objet} other {Attachée à # objets}}",

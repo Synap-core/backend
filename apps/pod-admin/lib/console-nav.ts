@@ -78,7 +78,11 @@ export interface NavItem {
    * the tripwire, so a registry rename cannot silently fork the nav's word.
    */
   kind?: string;
-  /** Who sees it: members get Home, Requests, History and Settings; the rest is admin. */
+  /**
+   * Who sees it: members get Home, Requests, History, Settings, Tools and
+   * Rules; the rest is admin. A `member` item's page must be a member console
+   * path (route-policy), pinned by the console-nav tripwire.
+   */
   audience: NavAudience;
   /**
    * A page folded into another item's page: reached from it, never listed in
@@ -180,7 +184,9 @@ export const NAV_PAGES = [
     label: "Rules",
     icon: "ListChecks",
     kind: "rule",
-    audience: "admin",
+    // Read-only for a member: the rules that apply to their work (decision
+    // 8ec6b558; its reads are floored, route-policy MEMBER_CONSOLE_PATHS).
+    audience: "member",
   },
   {
     id: "spaces",
@@ -389,7 +395,9 @@ export const NAV_PAGES = [
         destination: "/tools?type=capabilities",
       },
     ],
-    audience: "admin",
+    // Read-only for a member: what is on the pod that they can see (decision
+    // 8ec6b558; its reads are floored, route-policy MEMBER_CONSOLE_PATHS).
+    audience: "member",
   },
   {
     id: "marketplace",

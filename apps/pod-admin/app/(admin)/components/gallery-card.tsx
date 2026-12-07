@@ -8,6 +8,10 @@
  * looks like when drawn is its own page's business (a cell runs in its
  * frame there), never re-drawn here.
  *
+ * `color` (an identity token from the vocabulary door, `objectMark`) tints the
+ * glyph chip and draws a thin top edge, so a type reads at a glance; the
+ * chip word stays, so colour is never the only cue.
+ *
  * The whole card is ONE door to `href`: the name is the link, stretched over
  * the card. `actions` (a menu, a Change button) sit above the stretched link
  * and stay their own controls; nothing nests a button inside the link.
@@ -15,15 +19,27 @@
 import { Chip } from "@heroui/react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 /** The gallery's grid: one column on a phone, up to three at wide windows. */
 export const GALLERY_GRID =
   "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
 
+/**
+ * A type's glyph chip tinted by its identity token: the glyph in the token
+ * (a graphic, 3:1 on the card ground in both themes), a film of it behind.
+ */
+export function markChipStyle(color: string): CSSProperties {
+  return {
+    color,
+    backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)`,
+  };
+}
+
 export function GalleryCard({
   href,
   Icon,
+  color,
   title,
   chip,
   description,
@@ -34,6 +50,8 @@ export function GalleryCard({
   /** The item's own page; absent = the card is not a door (no page yet). */
   href?: string;
   Icon: LucideIcon;
+  /** The type's identity colour token (`objectMark(...).color`); none = neutral. */
+  color?: string;
   title: string;
   /** What it is, in a word ("Built-in", "Kanban"). */
   chip?: string;
@@ -54,14 +72,28 @@ export function GalleryCard({
         "group relative flex flex-col gap-2 rounded-2xl p-4",
         "bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10",
         href
-          ? "transition-colors hover:bg-foreground/[0.07] has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40"
+          ? "transition-colors hover:bg-foreground/[0.07] has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-focus"
           : "",
       ].join(" ")}
     >
+      {color && (
+        <span
+          aria-hidden
+          data-type-edge
+          className="pointer-events-none absolute inset-x-5 top-0 h-[3px] rounded-b-full"
+          style={{ backgroundColor: color }}
+        />
+      )}
       {preview}
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06] text-foreground/70">
+          <span
+            className={[
+              "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
+              color ? "" : "bg-foreground/[0.06] text-foreground/70",
+            ].join(" ")}
+            style={color ? markChipStyle(color) : undefined}
+          >
             <Icon size={14} aria-hidden />
           </span>
           {href ? (

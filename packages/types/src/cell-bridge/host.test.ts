@@ -487,8 +487,26 @@ describe("the page bridge host — a page in review (review-mode.ts)", () => {
     });
   });
 
-  it("a candidate of this pod reads through the host's door, and still writes nothing", async () => {
-    const { posted, read, send } = setup(undefined, { source: "pod" });
+  it("a candidate of this pod reads sample data by default: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, { source: "pod", sample });
+    await send(query("entities.list", { profileSlug: "task" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledTimes(1);
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+      data: { items: ["sample"] },
+    });
+  });
+
+  it("once the person chose Run with my data, a candidate of this pod reads through the host's door, and still writes nothing", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, {
+      source: "pod",
+      sample,
+      withMyData: true,
+    });
     await send(query("entities.list", { profileSlug: "task" }));
     await send({
       type: "synap:mutate",
@@ -497,6 +515,7 @@ describe("the page bridge host — a page in review (review-mode.ts)", () => {
       payload: { profileSlug: "task" },
     });
     expect(read).toHaveBeenCalledTimes(1);
+    expect(sample).not.toHaveBeenCalled();
     expect(posted.map((p) => p.message)).toEqual([
       { type: "synap:query:result", id: "q1", data: { ok: true } },
       {

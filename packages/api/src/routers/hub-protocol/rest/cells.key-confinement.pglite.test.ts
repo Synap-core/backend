@@ -502,6 +502,13 @@ describe("a draft sent for review, approved through the executor", () => {
 
     await approve("cell/define", row, ADMIN);
     expect(await live()).toEqual({ live_version: 3, renderer_source: NEXT });
+    // FX-5: approved through its review, a draft that declares no reads
+    // stores [] (what review showed: nothing), never NULL (undeclared).
+    const { rows: readsRow } = await q<{ reads: unknown }>(
+      `select reads from widget_definitions where id = $1`,
+      [cell!.id]
+    );
+    expect(readsRow[0]!.reads).toEqual([]);
     const { rows: versions } = await q<{
       version: number;
       draft: boolean;

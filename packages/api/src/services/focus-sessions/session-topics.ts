@@ -18,7 +18,7 @@
  * was not started.
  */
 
-import { and, ilike, or, focusSessions } from "@synap/database";
+import { and, ilike, inArray, or, focusSessions } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { escapeLikePattern } from "../../utils/like-pattern.js";
 
@@ -108,12 +108,15 @@ export function parseSessionQuery(query: string): ParsedSessionQuery {
 
 /**
  * THE window clause: a session whose title or goal holds every word of at
- * least one topic. `topics` must be non-empty (a parsed query).
+ * least one topic, or one of `alsoIds` (the sessions a topic means,
+ * `session-meaning.ts`). `topics` must be non-empty (a parsed query).
  */
 export function sessionTopicsWhere(
-  topics: ReadonlyArray<{ words: readonly string[] }>
+  topics: ReadonlyArray<{ words: readonly string[] }>,
+  alsoIds: readonly string[] = []
 ): SQL {
   return or(
+    ...(alsoIds.length > 0 ? [inArray(focusSessions.id, [...alsoIds])] : []),
     ...topics.map((t) =>
       and(
         ...t.words.map((w) => {
