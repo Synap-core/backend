@@ -12,7 +12,7 @@
  */
 import { Button } from "@heroui/react";
 import { AppWindow, Globe } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
 import {
@@ -33,7 +33,7 @@ export function MadeOnPodSection() {
     [made.data]
   );
 
-  let body;
+  let body: ReactNode;
   if (made.isLoading) {
     body = <ResourceRowSkeleton count={2} />;
   } else if (made.isError || !model || model.allFailed) {
@@ -84,7 +84,8 @@ export function MadeOnPodSection() {
     <SectionCard
       title={t("made.title")}
       hint={t("made.hint")}
-      count={model && !model.allFailed ? model.cards.length : null}
+      // A partly failed read is not a count of everything made.
+      count={model && model.failed.length === 0 ? model.cards.length : null}
     >
       {body}
     </SectionCard>
