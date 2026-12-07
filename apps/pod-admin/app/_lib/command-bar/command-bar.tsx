@@ -87,7 +87,9 @@ export function CommandBarProvider({
   const open = useCallback(() => {
     if (openRef.current) return;
     openRef.current = true;
-    returnTo.current = (document.activeElement as FocusTarget | null) ?? null;
+    const active = document.activeElement;
+    // An iframe is an HTMLElement: focusing it puts the reader back inside.
+    returnTo.current = active instanceof HTMLElement ? active : null;
     setIsOpen(true);
   }, []);
   const close = useCallback(() => {
