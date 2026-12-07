@@ -6,31 +6,18 @@
  */
 
 import { eq, and } from "drizzle-orm";
+import { getViewCategory } from "@synap-core/types/views";
+import type { ViewTypeKey } from "@synap-core/types/renderables";
 import { views } from "../schema/views.js";
 import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import type { View, NewView } from "../schema/views.js";
 
 /**
- * View type - matches ViewType from @synap-core/types
- * Defined here to avoid circular dependency
- * Re-exported from database package for use in jobs/executors
+ * View type: every key of the catalog (`VIEW_TYPE_KEYS`), plus any string a
+ * caller already holds. Re-exported from database package for jobs/executors.
  */
-export type ViewType =
-  | "whiteboard"
-  | "table"
-  | "kanban"
-  | "list"
-  | "grid"
-  | "gallery"
-  | "calendar"
-  | "gantt"
-  | "timeline"
-  | "mindmap"
-  | "graph"
-  | "flow"
-  | "bento"
-  | (string & {});
+export type ViewType = ViewTypeKey | (string & {});
 
 export interface CreateViewInput {
   id?: string;
@@ -83,17 +70,8 @@ export class ViewRepository extends BaseRepository<
    * Emits: views.create.completed
    */
   async create(data: CreateViewInput, userId: string): Promise<View> {
-    // Determine category from type
-    // Canvas views: whiteboard, mindmap
-    // Composite views: bento
-    // Structured views: everything else
-    const canvasTypes: ViewType[] = ["whiteboard", "mindmap"];
-    const compositeTypes: ViewType[] = ["bento"];
-    const category = canvasTypes.includes(data.type)
-      ? "canvas"
-      : compositeTypes.includes(data.type)
-        ? "composite"
-        : "structured";
+    // Category comes from the catalog: ONE derivation (getViewCategory)
+    const category = getViewCategory(data.type);
 
     // Validate scopeProfileIds for structured views
     if (
@@ -150,7 +128,14 @@ export class ViewRepository extends BaseRepository<
     };
 
     if (data.name !== undefined) updateData.name = data.name;
-    if (data.type !== undefined) updateData.type = data.type;
+    // A new type recomputes the stored category: it is derived from the
+    // type, never kept on its own.
+    const nextCategory =
+      data.type !== undefined ? getViewCategory(data.type) : undefined;
+    if (data.type !== undefined) {
+      updateData.type = data.type;
+      updateData.category = nextCategory;
+    }
     if (data.description !== undefined)
       updateData.description = data.description;
     if (data.scopeProfileIds !== undefined) {
@@ -160,7 +145,7 @@ export class ViewRepository extends BaseRepository<
       });
       if (
         view &&
-        view.category === "structured" &&
+        (nextCategory ?? view.category) === "structured" &&
         (!data.scopeProfileIds || data.scopeProfileIds.length === 0)
       ) {
         throw new Error("scopeProfileIds cannot be empty for structured views");
