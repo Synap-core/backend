@@ -37,8 +37,6 @@ export const en = {
   "count.doneThisWeek": "{n} done this week",
   "count.none": "Nothing open; no runs this week",
   "count.unmeasured": "Some counts couldn’t be read.",
-  "count.reassure":
-    "Runs are worked in the desktop app: each count opens them there.",
   "fact.installedFrom": "Installed from",
   "fact.version": "Version",
   "fact.runs": "Runs",
@@ -119,8 +117,6 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# terminée cette semaine} other {# terminées cette semaine}}",
   "count.none": "Rien en cours ; aucune exécution cette semaine",
   "count.unmeasured": "Certains comptes n’ont pas pu être lus.",
-  "count.reassure":
-    "Les exécutions se traitent dans l’app de bureau : chaque compte les y ouvre.",
   "fact.installedFrom": "Installé depuis",
   "fact.version": "Version",
   "fact.runs": "Exécutions",

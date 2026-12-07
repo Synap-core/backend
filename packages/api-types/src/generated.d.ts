@@ -65880,7 +65880,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		context: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				id: string;
-				kind: "document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "view" | "workspace";
+				kind: "automation" | "automation_run" | "document" | "entity" | "playbook" | "playbook_run" | "profile" | "project" | "session" | "track" | "view" | "workspace";
 				locale?: string | undefined;
 				projectId?: string | undefined;
 				theme?: "dark" | "light" | undefined;

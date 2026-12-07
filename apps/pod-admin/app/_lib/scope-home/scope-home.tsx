@@ -1,0 +1,472 @@
+"use client";
+
+/**
+ * A scope's Home on pod admin's space and project pages (wave eb60e1fd lane
+ * H; decision 544dfb81, founder 7 Dec 2026). What it is comes from the ONE
+ * resolution (`useObjectRenderer`, subject `home`, `model.ts` `homeState`):
+ *
+ *   a cell       runs in a module frame anchored to the space or the project
+ *   a view       (a page, a bento) opens as the Home: the view drawn by the
+ *                renderer the resolution picks for it, else a door to its page
+ *   a document   its page runs in the isolated frame
+ *   nothing      the INVITATION to make one (`HomeChoices`): a page or a bento
+ *                of the space, the space map, or a request for an AI. Pod
+ *                admin never draws a Home by itself.
+ *
+ * "Change Home" (`ChangeHomeButton`, the page header's act) opens the same
+ * choices in a dialog (`HomePicker`). Every choice writes through the door
+ * that already stores a Home (`homeWrite`): governed, so `proposed` is a
+ * success the receipt says.
+ */
+
+import { useState, type ReactNode } from "react";
+import Link from "next/link";
+import {
+  addToast,
+  Button,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalHeader,
+  Select,
+  SelectItem,
+} from "@heroui/react";
+import type { HomeOwnerKind } from "@synap-core/types/renderer-resolution";
+import { viewBindingRender } from "@synap-core/types/renderer-resolution";
+import { trpc } from "../../../lib/trpc";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { CopyButton } from "../copy-button";
+import {
+  CellByKey,
+  FailedWithDoor,
+  RenderedObject,
+} from "../object/content/rendered-object";
+import { RendererSkeleton } from "../object/content/module-frame";
+import { readFailure } from "../object/content/draw-failure";
+import { DocumentContentSection } from "../object/content/content-block";
+import { useDocumentContent } from "../object/content/use-document-content";
+import { useObjectRenderer } from "../object/content/use-object-renderer";
+import {
+  lookWriteOutcome,
+  writeSpaceFor,
+} from "../../(admin)/display/_lib/kind-looks/kind-looks-model";
+import { spaceMapPlacement } from "../space-map/model";
+import { SCOPE_HOME_CATALOGS } from "./copy";
+import {
+  homeState,
+  homeSubject,
+  homeViewChoices,
+  homeWrite,
+  type HomeChoice,
+  type HomeState,
+} from "./model";
+
+/** Where a Home is: the space or the project, and the lens it reads in. */
+export interface HomeScope {
+  of: HomeOwnerKind;
+  id: string;
+  /** Its name (the frame's title, the picker's heading). */
+  name: string;
+  /** The space it reads in: the space itself, or the project's own space. */
+  workspaceId: string | null;
+}
+
+/** The Home's state, read through the one resolution. */
+export function useHomeState(scope: HomeScope): HomeState {
+  return homeState(
+    useObjectRenderer(homeSubject(scope.of, scope.id), {
+      workspaceId: scope.workspaceId,
+    })
+  );
+}
+
+/** The Home of a space or a project: what is bound, else the invitation. */
+export function ScopeHome({ scope }: { scope: HomeScope }) {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  const home = useHomeState(scope);
+  switch (home.state) {
+    case "loading":
+      return <RendererSkeleton fill subject="cell" />;
+    case "failed":
+      return (
+        <FailedWithDoor
+          subject="cell"
+          failure={home.failure}
+          retry={home.retry}
+        />
+      );
+    case "cell":
+      return (
+        <CellByKey
+          // A new Home is a new frame, never the old one fed another cell.
+          key={home.cellKey}
+          cellKey={home.cellKey}
+          identity={{ anchor: { kind: scope.of, id: scope.id } }}
+          workspaceId={scope.workspaceId}
+          title={scope.name}
+          fill
+          fallback={<Undrawable />}
+          subject="cell"
+        />
+      );
+    case "undrawable":
+      return <Undrawable />;
+    case "surface":
+      if (home.surface.type === "view") {
+        return (
+          <HomeView
+            viewId={home.surface.id}
+            title={home.title}
+            workspaceId={scope.workspaceId}
+          />
+        );
+      }
+      if (home.surface.type === "document") {
+        return (
+          <HomePage documentId={home.surface.id} title={home.title ?? null} />
+        );
+      }
+      return <Undrawable />;
+    case "unbound":
+      return (
+        <section
+          aria-label={t("home.invite.title", { kind: scope.of })}
+          className="flex flex-col gap-4 rounded-lg bg-content2 px-4 py-4"
+        >
+          <div className="flex flex-col gap-1">
+            <h2 className="text-small font-medium text-foreground">
+              {t("home.invite.title", { kind: scope.of })}
+            </h2>
+            <p className="max-w-prose text-small text-foreground/70">
+              {t("home.invite.body", { kind: scope.of })}
+            </p>
+          </div>
+          <HomeChoices scope={scope} />
+        </section>
+      );
+  }
+}
+
+/** A bound cell this pod cannot run: said, beside the header's Change Home. */
+function Undrawable() {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  return (
+    <p className="rounded-lg bg-content2 px-3 py-3 text-small text-foreground/85">
+      {t("home.undrawable")}
+    </p>
+  );
+}
+
+/**
+ * A view opened as the Home: drawn by the renderer the one resolution picks
+ * for it (`RenderedObject`, subject `view`), else a door to its own page.
+ */
+function HomeView({
+  viewId,
+  title,
+  workspaceId,
+}: {
+  viewId: string;
+  title: string | null;
+  workspaceId: string | null;
+}) {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  const query = trpc.views.get.useQuery({ id: viewId }, { retry: false });
+  const view = (
+    query.data as
+      | {
+          view?: {
+            id?: string;
+            name?: string | null;
+            type?: string | null;
+            workspaceId?: string | null;
+            config?: unknown;
+          };
+        }
+      | undefined
+  )?.view;
+  if (query.isLoading) return <RendererSkeleton fill subject="view" />;
+  if (query.error || !view) {
+    return (
+      <FailedWithDoor
+        subject="view"
+        failure={readFailure("resolve", query.error)}
+        retry={() => void query.refetch()}
+      />
+    );
+  }
+  const name = view.name?.trim() || title || t("home.untitled");
+  const door = (
+    <Link
+      href={`/open/view/${encodeURIComponent(viewId)}`}
+      className="text-small font-medium text-primary underline-offset-2 hover:underline"
+    >
+      {t("home.open", { title: name })}
+    </Link>
+  );
+  return (
+    <RenderedObject
+      subject={{
+        kind: "view",
+        viewId,
+        viewType: view.type?.trim() ?? "",
+        render: viewBindingRender(view.config),
+      }}
+      workspaceId={view.workspaceId ?? workspaceId}
+      title={name}
+      fill
+      fallback={door}
+    />
+  );
+}
+
+/** A page (a document) opened as the Home, run in the isolated frame. */
+function HomePage({
+  documentId,
+  title,
+}: {
+  documentId: string;
+  title: string | null;
+}) {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  const page = useDocumentContent(documentId);
+  return (
+    <DocumentContentSection
+      title={title ?? t("home.untitled")}
+      content={page.content}
+      onRetry={page.retry}
+    />
+  );
+}
+
+/**
+ * Write a Home choice through its owner's one door, then say what happened:
+ * set, sent for review, or failed (with why). Re-reads the Home once applied.
+ */
+export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  const utils = trpc.useUtils();
+  const startPage = trpc.workspaces.setPrimarySurface.useMutation();
+  const [binding, setBinding] = useState(false);
+  const mySpaces = trpc.workspaces.list.useQuery(undefined, {
+    enabled: scope.of === "project",
+    staleTime: 60_000,
+    retry: false,
+  });
+  const pending = startPage.isPending || binding;
+  const choose = async (choice: HomeChoice) => {
+    const write = homeWrite(scope.of, scope.id, choice);
+    try {
+      let res: { status?: string; proposalId?: string | null };
+      if (write.door === "start-page") {
+        res = await startPage.mutateAsync(write.input);
+      } else {
+        const ws = writeSpaceFor({
+          scope: "pod",
+          lens: scope.workspaceId,
+          kindWorkspaceId: null,
+          mySpaceIds: (mySpaces.data ?? []).map((s) => s.id),
+        });
+        if (!ws) {
+          addToast({ title: t("home.noSpace"), color: "warning" });
+          return;
+        }
+        // `workspaceProcedure`: the write is sent in a space the person is in.
+        setBinding(true);
+        try {
+          res = await utils.client.profiles.setProfileRendererOverride.mutate(
+            write.input,
+            { context: { workspaceId: ws } }
+          );
+        } finally {
+          setBinding(false);
+        }
+      }
+      const outcome = lookWriteOutcome(res);
+      addToast({
+        title:
+          outcome.kind === "proposed" ? t("home.proposed") : t("home.set"),
+        color: "default",
+      });
+      if (outcome.kind === "applied") {
+        await utils.profiles.getEffectiveRenderers.invalidate();
+      }
+      onDone?.();
+    } catch (err) {
+      addToast({
+        title: t("home.failed"),
+        description: err instanceof Error ? err.message : undefined,
+        color: "danger",
+      });
+    }
+  };
+  return { choose, pending };
+}
+
+/**
+ * The choices of a Home: a page or a bento of the space (ONE filled act, Set
+ * as Home), the space map (when the pod's bundle carries it), or a request
+ * for an AI. What the invitation shows and what Change Home opens.
+ */
+export function HomeChoices({
+  scope,
+  onDone,
+}: {
+  scope: HomeScope;
+  onDone?: () => void;
+}) {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  const views = trpc.views.adminList.useQuery(
+    { workspaceId: scope.workspaceId ?? "", limit: 50 },
+    { enabled: Boolean(scope.workspaceId), retry: false, staleTime: 30_000 }
+  );
+  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const map = spaceMapPlacement(status);
+  const write = useHomeWrite(scope, onDone);
+  const [picked, setPicked] = useState<string | null>(null);
+  const choices = homeViewChoices(views.data?.items ?? []);
+  const pickedChoice = choices.find((c) => c.id === picked) ?? null;
+
+  const row = (label: string, body: ReactNode, act: ReactNode) => (
+    <div className="flex flex-col gap-2 border-t border-foreground/[0.06] pt-3 first:border-t-0 first:pt-0">
+      <p className="text-small font-medium text-foreground">{label}</p>
+      {body}
+      {act}
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      {row(
+        t("home.pick.view.label"),
+        views.isError ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-small text-foreground/70">
+              {t("home.pick.view.failed")}
+            </p>
+            <Button
+              size="sm"
+              variant="flat"
+              onPress={() => void views.refetch()}
+            >
+              {t("home.pick.view.retry")}
+            </Button>
+          </div>
+        ) : !scope.workspaceId ||
+          (!views.isLoading && choices.length === 0) ? (
+          <p className="text-small text-foreground/70">
+            {t("home.pick.view.none", { kind: scope.of })}
+          </p>
+        ) : (
+          <Select
+            size="sm"
+            radius="md"
+            variant="bordered"
+            className="max-w-sm"
+            aria-label={t("home.pick.view.label")}
+            placeholder={t("home.pick.view.placeholder")}
+            isLoading={views.isLoading}
+            selectedKeys={picked ? [picked] : []}
+            onSelectionChange={(keys) => {
+              const k = Array.from(keys as Set<string>)[0];
+              setPicked(k ?? null);
+            }}
+          >
+            {choices.map((c) => (
+              <SelectItem key={c.id}>{c.name || c.type}</SelectItem>
+            ))}
+          </Select>
+        ),
+        choices.length > 0 ? (
+          <div>
+            <Button
+              size="sm"
+              color="primary"
+              isDisabled={!pickedChoice || write.pending}
+              isLoading={write.pending}
+              onPress={() => {
+                if (!pickedChoice) return;
+                void write.choose({
+                  kind: "view",
+                  viewId: pickedChoice.id,
+                  ...(pickedChoice.name ? { title: pickedChoice.name } : {}),
+                });
+              }}
+            >
+              {t("home.pick.view.set")}
+            </Button>
+          </div>
+        ) : null
+      )}
+      {map.state === "cell" &&
+        row(
+          t("home.pick.map.label"),
+          <p className="max-w-prose text-small text-foreground/70">
+            {t("home.pick.map.body", { kind: scope.of })}
+          </p>,
+          <div>
+            <Button
+              size="sm"
+              variant="flat"
+              isDisabled={write.pending}
+              onPress={() =>
+                void write.choose({ kind: "cell", cellKey: map.cellKey })
+              }
+            >
+              {t("home.pick.map.use")}
+            </Button>
+          </div>
+        )}
+      {row(
+        t("home.pick.ai.label"),
+        <p className="max-w-prose text-small text-foreground/70">
+          {t("home.pick.ai.body")}
+        </p>,
+        <div>
+          <CopyButton
+            text={t("home.ai.request", {
+              kind: scope.of,
+              name: scope.name,
+              id: scope.id,
+            })}
+            label={t("home.pick.ai.copy")}
+            copiedLabel={t("home.pick.ai.copied")}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "Change Home": the page header's act that opens the picker. */
+export function ChangeHomeButton({ onPress }: { onPress: () => void }) {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  return (
+    <Button size="sm" variant="flat" radius="md" onPress={onPress}>
+      {t("home.change")}
+    </Button>
+  );
+}
+
+/** The same choices as the invitation, in a dialog. */
+export function HomePicker({
+  scope,
+  isOpen,
+  onClose,
+}: {
+  scope: HomeScope;
+  isOpen: boolean;
+  onClose: () => void;
+}) {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} size="lg">
+      <ModalContent>
+        <ModalHeader>{t("home.pick.title", { name: scope.name })}</ModalHeader>
+        <ModalBody className="pb-6">
+          {isOpen && <HomeChoices scope={scope} onDone={onClose} />}
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  );
+}

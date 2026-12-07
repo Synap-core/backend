@@ -55756,7 +55756,10 @@
                 "playbook",
                 "session",
                 "document",
-                "view"
+                "view",
+                "automation",
+                "automation_run",
+                "playbook_run"
               ]
             },
             "required": true,

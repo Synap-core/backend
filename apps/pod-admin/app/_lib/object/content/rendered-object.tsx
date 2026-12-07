@@ -82,6 +82,7 @@ import {
 } from "./renderer-pick";
 import { rendererSwitchT } from "./renderer-switch-copy";
 import { roomTargetFor, type FrameRoomTarget } from "./use-frame-room";
+import type { FrameAnchor } from "./use-frame-context";
 
 export { RendererSkeleton };
 
@@ -378,6 +379,13 @@ export function useDrawsCell(
   return state.state === "resolved" && drawn.cellKey !== null;
 }
 
+/** A frame identity naming only its anchor (none: an empty identity). */
+function frameAnchorIdentity(
+  anchor: FrameAnchor | null
+): Omit<ModuleFrameIdentity, "typeKey"> {
+  return anchor ? { anchor } : {};
+}
+
 /** A surface the object opens on, as the page is handed it to draw. */
 export interface AttachedLookToDraw {
   surface: AttachedSurfaceRef;
@@ -389,6 +397,31 @@ export interface AttachedLookToDraw {
 /** What the page's own content is told: whether no bundle is on this pod. */
 export interface FallbackContext {
   notInstalled: boolean;
+}
+
+/**
+ * The anchor a cell drawing `subject` is opened on (its `synap:init`
+ * `anchor`, frame contract v3): a scope's Home on the space or project
+ * itself; an engine object on itself, by the anchor kind the pod places
+ * (`surfaces.context`): a playbook, an automation, and a run by the table it
+ * lives in, which only its page knows (`anchor`). A capability has no anchor
+ * the pod places: its cell gets none. Anything else: none (its init names it).
+ */
+export function subjectFrameAnchor(
+  subject: RendererSubject,
+  anchor?: FrameAnchor | null
+): FrameAnchor | null {
+  if (anchor !== undefined) return anchor;
+  if (subject.kind === "home") return { kind: subject.of, id: subject.id };
+  if (subject.kind === "engine") {
+    if (
+      subject.objectKind === "playbook" ||
+      subject.objectKind === "automation"
+    ) {
+      return { kind: subject.objectKind, id: subject.objectId };
+    }
+  }
+  return null;
 }
 
 /**
@@ -405,6 +438,7 @@ export function RenderedObject({
   roomDocumentId,
   proposed,
   attachedLook,
+  anchor,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -432,6 +466,11 @@ export function RenderedObject({
    * Absent: the fallback.
    */
   attachedLook?: (look: AttachedLookToDraw) => ReactNode | null;
+  /**
+   * The object a drawing cell is anchored to, when the subject alone cannot
+   * say it (a run: `playbook_run` or `automation_run`); `subjectFrameAnchor`.
+   */
+  anchor?: FrameAnchor | null;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -443,8 +482,9 @@ export function RenderedObject({
   const own = (notInstalled: boolean): ReactNode =>
     typeof fallback === "function" ? fallback({ notInstalled }) : fallback;
   // A record's own content is complete without a renderer: it is drawn
-  // while the reads load, and stays when they fail.
-  const record = subject.kind === "entity";
+  // while the reads load, and stays when they fail. So is an engine object's
+  // hand-drawn page (its playbook, automation, run or capability body).
+  const record = subject.kind === "entity" || subject.kind === "engine";
   // The person picked the basic look (the switch, or a failed draw's door):
   // the page's own content, whatever the renderers' reads say.
   if (drawn.applied?.kind === "basic") return <>{own(false)}</>;
@@ -499,7 +539,7 @@ export function RenderedObject({
             : {}
           : subject.kind === "entity"
             ? { entityId: subject.entityId, profileSlug: subject.profileSlug }
-            : {};
+            : frameAnchorIdentity(subjectFrameAnchor(subject, anchor));
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">

@@ -1,0 +1,300 @@
+/**
+ * A scope's Home (wave eb60e1fd lane H; decision 544dfb81): a bound cell
+ * draws it, anchored to the space or the project; a bound view opens as it;
+ * nothing bound shows the INVITATION (never the space map by itself); a
+ * failed read is a failure, never the invitation. Change Home's choices
+ * write through the door that already stores a Home: a space's start page
+ * (`workspaces.setPrimarySurface`), a project's Home row
+ * (`profiles.setProfileRendererOverride`, profileSlug `project`).
+ */
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import type { ReactElement, ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { catalogProblems } from "@synap-core/types/i18n";
+
+const SPACE = "22222222-2222-4222-8222-222222222222";
+const PROJECT = "33333333-3333-4333-8333-333333333333";
+const HOME_VIEW = "55555555-5555-4555-8555-555555555555";
+const MAP = "cell:synap-renderers:space-map";
+const BUNDLE = {
+  slug: "synap-renderers",
+  version: "1.0.0",
+  setSha256: "abc",
+  reactVersion: "19",
+};
+
+type Read = { isLoading: boolean; error: unknown; data: unknown };
+const ok = (data: unknown): Read => ({ isLoading: false, error: null, data });
+
+const h = vi.hoisted(() => ({
+  status: null as unknown as Read,
+  effective: null as unknown as Read,
+  views: null as unknown as Read,
+  viewGet: null as unknown as Read,
+  cellAsked: [] as unknown[],
+  contextAsked: [] as unknown[],
+  startPage: [] as unknown[],
+  binding: [] as { input: unknown; opts: unknown }[],
+  presses: new Map<string, () => unknown>(),
+  toasts: [] as unknown[],
+}));
+
+vi.mock("../../../lib/trpc", () => {
+  const query = (get: () => Read) => ({
+    useQuery: () => ({ ...get(), isError: !!get().error, refetch: () => {} }),
+  });
+  return {
+    trpc: {
+      useUtils: () => ({
+        profiles: { getEffectiveRenderers: { invalidate: async () => {} } },
+        client: {
+          profiles: {
+            setProfileRendererOverride: {
+              mutate: async (input: unknown, opts: unknown) => {
+                h.binding.push({ input, opts });
+                return { success: true, status: "applied" };
+              },
+            },
+          },
+        },
+      }),
+      renderers: { status: query(() => h.status) },
+      profiles: { getEffectiveRenderers: query(() => h.effective) },
+      views: {
+        adminList: query(() => h.views),
+        get: query(() => h.viewGet),
+      },
+      workspaces: {
+        list: query(() => ok([{ id: SPACE, name: "Brand" }])),
+        setPrimarySurface: {
+          useMutation: () => ({
+            isPending: false,
+            mutateAsync: async (input: unknown) => {
+              h.startPage.push(input);
+              return { status: "updated" };
+            },
+          }),
+        },
+      },
+      widgetDefinitions: {
+        get: {
+          useQuery: (input: unknown) => {
+            h.cellAsked.push(input);
+            return { isLoading: true, error: null, data: undefined };
+          },
+        },
+      },
+      surfaces: {
+        context: {
+          useQuery: (input: unknown) => {
+            h.contextAsked.push(input);
+            return { data: undefined, isError: false, refetch: () => {} };
+          },
+        },
+      },
+      documents: { get: query(() => ok(null)) },
+    },
+  };
+});
+
+/* Record each button's handler under its words; draw a plain button. */
+vi.mock("@heroui/react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@heroui/react")>();
+  const text = (n: ReactNode): string =>
+    typeof n === "string"
+      ? n
+      : Array.isArray(n)
+        ? n.map(text).join("")
+        : "";
+  const Button = (props: {
+    children?: ReactNode;
+    onPress?: () => unknown;
+    color?: string;
+  }) => {
+    if (props.onPress) h.presses.set(text(props.children), props.onPress);
+    return (
+      <button type="button" data-color={props.color ?? "default"}>
+        {props.children}
+      </button>
+    );
+  };
+  return {
+    ...real,
+    Button,
+    addToast: (t: unknown) => h.toasts.push(t),
+  };
+});
+
+import { ScopeHome, HomeChoices, type HomeScope } from "./scope-home";
+import { SCOPE_HOME_CATALOGS, en } from "./copy";
+import { homeState, homeViewChoices, homeWrite } from "./model";
+
+const html = (el: ReactElement) => renderToStaticMarkup(el);
+const space: HomeScope = {
+  of: "workspace",
+  id: SPACE,
+  name: "Brand",
+  workspaceId: SPACE,
+};
+const project: HomeScope = {
+  of: "project",
+  id: PROJECT,
+  name: "Launch",
+  workspaceId: SPACE,
+};
+const installed = [
+  { key: MAP, runtime: "frame", contentKind: "widget", viewTypes: [] },
+];
+const page = (bound: unknown, source: string | null) =>
+  ok({
+    "entity-detail": bound,
+    sources: { "entity-detail": source },
+    attached: { "entity-detail": null, "entity-card": null },
+  });
+
+beforeEach(() => {
+  h.status = ok({ bundle: BUNDLE, defaults: {}, installed });
+  h.effective = page({ kind: "cell", cellKey: "entity-detail" }, "default");
+  h.views = ok({
+    items: [
+      { id: "v-table", name: "Leads", type: "table" },
+      { id: HOME_VIEW, name: "Cockpit", type: "bento" },
+    ],
+  });
+  h.viewGet = ok({ view: { id: HOME_VIEW, name: "Cockpit", type: "bento" } });
+  h.cellAsked = [];
+  h.contextAsked = [];
+  h.startPage = [];
+  h.binding = [];
+  h.presses = new Map();
+  h.toasts = [];
+});
+
+describe("the Home draws what is bound", () => {
+  it("a bound cell runs, opened on the space", () => {
+    h.effective = page({ kind: "cell", cellKey: MAP, props: {} }, "workspace");
+    html(<ScopeHome scope={space} />);
+    expect(h.cellAsked).toEqual([{ typeKey: MAP }]);
+  });
+
+  it("a bound view opens as the Home (its own resolution, else its door)", () => {
+    h.effective = page(
+      { kind: "view", viewId: HOME_VIEW, title: "Cockpit" },
+      "workspace"
+    );
+    const out = html(<ScopeHome scope={space} />);
+    expect(out).toContain(`/open/view/${HOME_VIEW}`);
+    expect(out).not.toContain(en["home.pick.view.set"]);
+  });
+});
+
+describe("nothing bound: the invitation, never a default", () => {
+  it("invites to make a Home, offering a page or bento, the map and an AI", () => {
+    const out = html(<ScopeHome scope={space} />);
+    expect(out).toContain("Give this space a Home");
+    expect(out).toContain(en["home.pick.view.set"]);
+    expect(out).toContain(en["home.pick.map.use"]);
+    expect(out).toContain(en["home.pick.ai.copy"]);
+    // The map is a choice, not drawn: no cell was read.
+    expect(h.cellAsked).toEqual([]);
+  });
+
+  it("counts its controls: at most 15, and ONE filled button", () => {
+    const out = html(<ScopeHome scope={space} />);
+    const buttons = out.match(/<button/g) ?? [];
+    const filled = out.match(/data-color="primary"/g) ?? [];
+    // Set as Home, Use the map, Copy the request (+ the picker's Select).
+    expect(buttons.length).toBeLessThanOrEqual(15);
+    expect(filled.length).toBe(1);
+  });
+
+  it("a failed binding read is a failure, never the invitation", () => {
+    h.effective = { isLoading: false, error: new Error("boom"), data: null };
+    const out = html(<ScopeHome scope={space} />);
+    expect(out).not.toContain("Give this space a Home");
+  });
+
+  it("no space map in the bundle: that choice is left out", () => {
+    h.status = ok({ bundle: null, defaults: {}, installed: [] });
+    const out = html(<ScopeHome scope={space} />);
+    expect(out).toContain("Give this space a Home");
+    expect(out).not.toContain(en["home.pick.map.use"]);
+  });
+});
+
+describe("Change Home writes through the door that stores a Home", () => {
+  it("a space: the map becomes its start page (workspaces.setPrimarySurface)", async () => {
+    html(<HomeChoices scope={space} />);
+    await h.presses.get(en["home.pick.map.use"])!();
+    expect(h.startPage).toEqual([
+      { workspaceId: SPACE, primarySurface: { kind: "cell", cellKey: MAP } },
+    ]);
+    expect(h.binding).toEqual([]);
+    expect(h.toasts).toEqual([{ title: en["home.set"], color: "default" }]);
+  });
+
+  it("a project: its Home row (profiles.setProfileRendererOverride), sent in a space", async () => {
+    html(<HomeChoices scope={project} />);
+    await h.presses.get(en["home.pick.map.use"])!();
+    expect(h.startPage).toEqual([]);
+    expect(h.binding).toEqual([
+      {
+        input: {
+          profileSlug: "project",
+          contentKind: "entity-detail",
+          subjectId: PROJECT,
+          scope: "pod",
+          ref: { kind: "cell", cellKey: MAP, props: {} },
+        },
+        opts: { context: { workspaceId: SPACE } },
+      },
+    ]);
+  });
+
+  it("a page or a bento: the view, by id (pure)", () => {
+    expect(
+      homeWrite("workspace", SPACE, {
+        kind: "view",
+        viewId: HOME_VIEW,
+        title: "Cockpit",
+      })
+    ).toEqual({
+      door: "start-page",
+      input: {
+        workspaceId: SPACE,
+        primarySurface: { kind: "view", viewId: HOME_VIEW, title: "Cockpit" },
+      },
+    });
+  });
+});
+
+describe("the model", () => {
+  it("lists bentos first, then the other views by name", () => {
+    expect(
+      homeViewChoices([
+        { id: "a", name: "Zeta", type: "table" },
+        { id: "b", name: "Alpha", type: "kanban" },
+        { id: "c", name: "Cockpit", type: "bento" },
+      ]).map((c) => c.id)
+    ).toEqual(["c", "b", "a"]);
+  });
+
+  it("a bound cell this pod cannot run is said, not drawn", () => {
+    expect(
+      homeState({
+        state: "resolved",
+        resolution: {
+          kind: "cell",
+          ref: { kind: "cell", cellKey: "cell:desktop:only" },
+          via: "binding",
+          readFailed: false,
+        },
+        status: { bundle: null, defaults: {}, installed: [] },
+      })
+    ).toEqual({ state: "undrawable" });
+  });
+
+  it("speaks through its catalog, French included", () => {
+    expect(catalogProblems(SCOPE_HOME_CATALOGS)).toEqual([]);
+  });
+});

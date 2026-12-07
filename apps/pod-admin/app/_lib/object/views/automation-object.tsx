@@ -12,6 +12,13 @@
  * misbehaving automation never waits", `automations.pause`); a draft or a
  * paused one offers TURN ON, through the governed door (`useProcessStatus`:
  * an agent's key proposes). Running it now and authoring live in the app.
+ *
+ * Its Overview is drawn through the one renderer resolution (wave eb60e1fd,
+ * subject `engine` / `automation`, `RenderedObject`): a cell bound to this
+ * rule, else the bundle's `defaults.automation` cell, else the hand-drawn
+ * description and conditions. The cell is anchored to the rule (its
+ * `synap:init` `anchor`). The header, its acts and the Runs tab stay the
+ * host's.
  */
 
 import { useState } from "react";
@@ -41,6 +48,7 @@ import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { FactsGrid } from "../facts-grid";
 import type { ObjectFrame } from "./object-frame";
+import { RenderedObject } from "../content/rendered-object";
 
 /** Runs the Runs tab lists — the same window the console's run drawer reads. */
 const RUNS_SHOWN = 25;
@@ -171,6 +179,16 @@ export function AutomationObject({
             key: "overview",
             label: "Overview",
             content: (
+              <RenderedObject
+                subject={{
+                  kind: "engine",
+                  objectKind: "automation",
+                  slot: "detail",
+                  objectId: id,
+                }}
+                workspaceId={rule.workspaceId ?? null}
+                title={rule.name}
+                fallback={
               <div className="flex flex-col gap-4">
                 {description && (
                   <p className="text-[13px] leading-relaxed text-foreground/80">
@@ -192,6 +210,8 @@ export function AutomationObject({
                   </p>
                 )}
               </div>
+                }
+              />
             ),
           },
           {

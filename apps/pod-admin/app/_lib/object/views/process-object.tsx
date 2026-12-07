@@ -12,9 +12,16 @@
  * own spaces; only a pod admin also asks the all-spaces door.
  *
  * Decision D4 (founder, 16 Nov 2026): pod admin shows the definition, its
- * needs, automations and who may run it, and the COUNTS of its runs, each a
- * door to the desktop app where runs are worked. No run list here
- * (CLAUDE.md: pod admin is not a work surface).
+ * needs, automations and who may run it, and the COUNTS of its runs. Pod
+ * admin is now the one app (decision 544dfb81): the page no longer says runs
+ * are worked in the desktop app (finding 8b94dfc4).
+ *
+ * The body is drawn through the one renderer resolution (wave eb60e1fd,
+ * subject `engine` / `playbook`, `RenderedObject`): a cell attached or bound
+ * to this playbook, else the bundle's `defaults.playbook` cell, else the
+ * hand-drawn blocks below. The cell is anchored to the playbook (its
+ * `synap:init` `anchor`). The header, its acts, the needs (a governed write)
+ * and who may run it stay the host's.
  *
  * Acts: Pause / Turn on (`useProcessStatus`: `playbooks.update` status,
  * governed: an agent-owned space proposes, and the receipt opens that request)
@@ -66,6 +73,7 @@ import {
   stepUses,
 } from "../../../(admin)/processes/_lib/process-page";
 import { TurnOnButton, useProcessStatus } from "../use-process-status";
+import { RenderedObject } from "../content/rendered-object";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
@@ -248,15 +256,29 @@ export function ProcessObject({
     factColumns: 4,
     children: (
       <div className="flex flex-col gap-6">
-        {/* REASSURE: why the counts open elsewhere (D4), when there are some. */}
-        {week.doors.length > 0 && (
-          <p className="text-[12.5px] text-foreground/65">
-            {t("count.reassure")}
-          </p>
+        <RenderedObject
+          subject={{
+            kind: "engine",
+            objectKind: "playbook",
+            slot: "detail",
+            objectId: id,
+          }}
+          workspaceId={workspaceId}
+          title={def.name}
+          fallback={
+            <div className="flex flex-col gap-6">
+              {blocks
+                .filter((block) => block !== "needs")
+                .map((block) => (
+                  <Block key={block} block={block} read={read} id={id} t={t} />
+                ))}
+            </div>
+          }
+        />
+        {/* The needs are a governed write: the host's, whoever draws the rest. */}
+        {blocks.includes("needs") && (
+          <Block block="needs" read={read} id={id} t={t} />
         )}
-        {blocks.map((block) => (
-          <Block key={block} block={block} read={read} id={id} t={t} />
-        ))}
         <SectionCard
           title={t("access.title")}
           actions={
