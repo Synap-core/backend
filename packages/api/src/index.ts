@@ -497,6 +497,7 @@ export {
   type ResolvedKindSyncConfig,
 } from "./services/event-sync/connection-sync.js";
 export { reconcileLiveConnections } from "./services/capabilities/capability-nango-sync.js";
+export { refreshPokedConnectionScopes } from "./services/capabilities/connection-scopes.js";
 export { scanStaleProposals } from "./services/proposals/scan-stale-proposals.js";
 // Exported for @synap/jobs' learning-loop IoC slots (governance-tighten-cron,
 // prompt-quality-cron): jobs cannot import this package statically.
