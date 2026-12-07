@@ -21,6 +21,7 @@ import { createLogger } from "@synap-core/core";
 import type { HeldMediaItem } from "@synap-core/types/capability-media";
 import type { InboundAttachmentJobData } from "@synap/jobs/workers/inbound-attachment-worker.js";
 import {
+  CONNECTOR_ATTACHMENT_POLICY,
   holdExternalMedia,
   type HoldExternalMediaDeps,
 } from "../media-copy/hold-external-media.js";
@@ -61,9 +62,9 @@ export async function runInboundAttachmentIngest(
       // The pod owner receives it: human provenance, no agent.
       actor: { userId: input.userId, workspaceId: input.workspaceId },
       origin: { kind: "connector", provider: input.provider },
-      // Providers have served attachments over plain http: kept as before.
-      // The guarded fetch still refuses every non-public address on every hop.
-      policy: { httpsOnly: false },
+      // Policy DATA of the one door, not a second path: any inert type, 25
+      // MB, http as before, no source URL kept (CONNECTOR_ATTACHMENT_POLICY).
+      policy: CONNECTOR_ATTACHMENT_POLICY,
       links: {
         channel: { channelId: input.channelId, messageId: input.messageId },
       },

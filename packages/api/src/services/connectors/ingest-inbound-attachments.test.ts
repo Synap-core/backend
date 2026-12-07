@@ -15,7 +15,8 @@
  * validator and the real capped reader run), the store, the ledger, the
  * governed create, and the database the runner writes to.
  *
- * UNRUN on the authoring machine. Revert reasoning: put back the old
+ * UNRUN on the authoring machine. Each newer row states its own revert
+ * reasoning. Revert reasoning of the first three: put back the old
  * runner's fold (entity ids only, by url) and "an expired attachment is a
  * visible heldFailure" goes red (the message keeps no `heldFailure`); drop
  * the channel link from the door's call and the first test goes red on
@@ -31,18 +32,26 @@ const h = {
   links: [] as Array<Record<string, unknown>>,
   responses: new Map<string, () => Response>(),
   metadataPatch: null as unknown,
+  /** The properties each governed file create was given. */
+  fileProps: [] as Array<Record<string, unknown>>,
+  /** Objects a streamed upload was opened for. */
+  streamed: [] as string[],
 };
+
+type Att = string | { url: string; type: string };
+const att = (a: Att) =>
+  typeof a === "string" ? { url: a, type: "document" } : a;
 
 const PDF = Buffer.from("%PDF-1.7 the quarterly report");
 
-function job(urls: string[]) {
+function job(urls: Att[]) {
   return {
     channelId: "channel-1",
     messageId: "message-1",
     userId: "user-1",
     workspaceId: "workspace-1",
     provider: "telegram",
-    attachments: urls.map((url) => ({ url, type: "document" })),
+    attachments: urls.map(att),
   };
 }
 
@@ -56,13 +65,16 @@ function patchedAttachments(): Array<Record<string, unknown>> {
   return json ? (JSON.parse(json) as { attachments: [] }).attachments : [];
 }
 
-function deps(urls: string[]): HoldExternalMediaDeps {
+function deps(urls: Att[]): HoldExternalMediaDeps {
   const database = {
     query: {
       messages: {
         findFirst: async () => ({
           metadata: {
-            attachments: urls.map((url) => ({ type: "document", url })),
+            attachments: urls.map((a) => ({
+              type: att(a).type,
+              url: att(a).url,
+            })),
           },
         }),
       },
@@ -91,6 +103,11 @@ function deps(urls: string[]): HoldExternalMediaDeps {
     sleep: async () => undefined,
     store: {
       findHeldFile: async () => null,
+      uploadStream: async (key, body) => {
+        h.streamed.push(key);
+        for await (const _chunk of body) void _chunk;
+        return { size: 0, checksum: "sha256:" + "0".repeat(64) };
+      },
       storeBuffer: async (p) => {
         h.stored.push(p);
         return {
@@ -102,11 +119,14 @@ function deps(urls: string[]): HoldExternalMediaDeps {
         };
       },
     },
-    createFile: async (stored) => ({
-      status: "created",
-      fileEntityId: `file-${stored.documentId}`,
-      documentId: stored.documentId,
-    }),
+    createFile: async (stored, params) => {
+      h.fileProps.push(params.properties ?? {});
+      return {
+        status: "created",
+        fileEntityId: `file-${stored.documentId}`,
+        documentId: stored.documentId,
+      };
+    },
   };
 }
 
@@ -116,6 +136,8 @@ beforeEach(() => {
   h.links.length = 0;
   h.responses.clear();
   h.metadataPatch = null;
+  h.fileProps.length = 0;
+  h.streamed.length = 0;
 });
 
 describe("runInboundAttachmentIngest", () => {
@@ -208,5 +230,96 @@ describe("runInboundAttachmentIngest", () => {
     expect(patchedAttachments()).toEqual([
       { type: "document", url: gone, heldFailure: "expired" },
     ]);
+  });
+
+  // M1. Fails with the fix reverted (no connector maxBytes): a declared video
+  // streams under the 500 MB video ceiling and the 30 MB body is opened.
+  it("a declared video over the connector's 25 MB is refused before a byte is stored", async () => {
+    const big = "https://files.example.com/clip.mp4";
+    h.responses.set(
+      big,
+      () =>
+        new Response("x", {
+          headers: {
+            "content-type": "video/mp4",
+            "content-length": String(30 * 1024 * 1024),
+          },
+        })
+    );
+    const atts = [{ url: big, type: "video/mp4" }];
+    const result = await runInboundAttachmentIngest(
+      job(atts) as never,
+      deps(atts)
+    );
+    expect(result).toEqual({ stored: 0, skipped: 1 });
+    expect(h.streamed).toHaveLength(0);
+    expect(h.stored).toHaveLength(0);
+    expect(patchedAttachments()).toEqual([
+      { type: "video/mp4", url: big, heldFailure: "too_large" },
+    ]);
+  });
+
+  // S5. Fails with the fix reverted (the store's allow-list for connectors):
+  // .doc, an untyped file and a heic were refused; and without the active
+  // deny-list an svg would be held.
+  it("any inert type is held (doc, untyped, heic); an svg is refused, visibly", async () => {
+    const doc = "https://files.example.com/a.doc";
+    const raw = "https://files.example.com/blob";
+    const heic = "https://files.example.com/p.heic";
+    const svg = "https://files.example.com/x.svg";
+    h.responses.set(
+      doc,
+      () =>
+        new Response("doc bytes", {
+          headers: { "content-type": "application/msword" },
+        })
+    );
+    h.responses.set(raw, () => new Response(Buffer.from([1, 2, 3, 4])));
+    h.responses.set(
+      heic,
+      () =>
+        new Response(Buffer.from("....ftypheic not sniffable here"), {
+          headers: { "content-type": "image/heic" },
+        })
+    );
+    h.responses.set(
+      svg,
+      () =>
+        new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+          headers: { "content-type": "image/svg+xml" },
+        })
+    );
+    const atts = [doc, raw, heic, svg];
+    const result = await runInboundAttachmentIngest(
+      job(atts) as never,
+      deps(atts)
+    );
+    expect(result).toEqual({ stored: 3, skipped: 1 });
+    expect(h.stored.map((s) => s.mimeType)).toEqual([
+      "application/msword",
+      "application/octet-stream",
+      "image/heic",
+    ]);
+    expect(patchedAttachments().map((a) => a.heldFailure ?? "held")).toEqual([
+      "held",
+      "held",
+      "held",
+      "type_not_allowed",
+    ]);
+  });
+
+  // S4. Fails with the fix reverted (keepSourceUrl "origin"): a bot's file
+  // URL, token in its path, lands on the file as `source-url`.
+  it("an inbound file keeps no source URL (a bot token can live in the path)", async () => {
+    const url = "https://api.telegram.org/file/bot123:SECRET/documents/a.pdf";
+    h.responses.set(
+      url,
+      () =>
+        new Response(PDF, { headers: { "content-type": "application/pdf" } })
+    );
+    await runInboundAttachmentIngest(job([url]) as never, deps([url]));
+    expect(h.fileProps).toHaveLength(1);
+    expect(h.fileProps[0]).not.toHaveProperty("source-url");
+    expect(h.fileProps[0]).toMatchObject({ "source-provider": "telegram" });
   });
 });

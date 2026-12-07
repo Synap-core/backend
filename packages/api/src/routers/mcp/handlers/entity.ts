@@ -16,7 +16,7 @@ import {
   bodyPlacementFor,
   withPlacementWarning,
 } from "../../../services/entity-body/body-placement.js";
-import { MAX_FILE_SIZE } from "../../file-upload.js";
+import { MEDIA_KINDS } from "@synap-core/types/capability-media";
 import type { MediaSource } from "../../../services/media-copy/hold-external-media.js";
 import {
   db,
@@ -810,14 +810,6 @@ export const entityHandlers = {
           : // Exactly one of the three was given (checked above).
             Buffer.from(args.contentBase64!, "base64");
       if (buffer.length === 0) throw new Error("Decoded file is empty.");
-      // The inline payload's own bound (the JSON body holds the whole file);
-      // the door then applies the kind's ceiling, as for a URL.
-      if (buffer.length > MAX_FILE_SIZE) {
-        throw new Error(
-          `File too large. Maximum size is ${MAX_FILE_SIZE / 1024 / 1024}MB via this inline path. ` +
-            "For a bigger file, call `synap_request_upload`, PUT the bytes, then `synap_store_file({uploadToken})`."
-        );
-      }
       source = { bytes: buffer, mime: mimeType, name: filename };
     }
 
@@ -851,6 +843,10 @@ export const entityHandlers = {
         ...(args.expectedLabel ? { expectedLabel: args.expectedLabel } : {}),
       },
       origin: { kind: "agent-store" },
+      // Every kind; the bytes under THE per-type table (C4): buffered files
+      // (inline, or a URL that is not a video) up to the buffered bound, a
+      // video URL streamed up to its type's ceiling.
+      policy: { kinds: MEDIA_KINDS },
       as: attachToEntityId
         ? { kind: "source-of", entityId: attachToEntityId }
         : { kind: "file", ...(title ? { title } : {}) },
@@ -858,7 +854,10 @@ export const entityHandlers = {
     const item = report.items[0]!;
     if (item.status === "failed") {
       throw new Error(
-        `Could not store the file: ${heldMediaFailureSentence(item)}.`
+        `Could not store the file: ${heldMediaFailureSentence(item)}.` +
+          (item.reason === "too_large"
+            ? " For a bigger file, call `synap_request_upload`, PUT the bytes, then `synap_store_file({uploadToken})`."
+            : "")
       );
     }
     if (attachToEntityId) {

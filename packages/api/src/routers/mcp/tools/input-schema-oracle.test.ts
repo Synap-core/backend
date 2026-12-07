@@ -90,9 +90,9 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_space_brief.properties.brief.description":
     "main's space-brief intents: the brief's description names `intents`",
   // The one door for outside media (design a16285af): a URL is held under
-  // the kind's byte ceiling (25 MB for an image), no longer the 10 MB inline cap.
+  // THE per-type table (C4) and an image or a video must be what its bytes are.
   "synap_store_file.properties.sourceUrl.description":
-    "the one door for outside media raised the sourceUrl cap to the kind ceiling (25 MB)",
+    "the one door for outside media: the sourceUrl text names the sniff rule; its caps are the tool's",
   "synap_update_session.properties.criteria.maxItems":
     "the stored-list cap of backend#1484: playbook criteria plus the session's own (24)",
   "synap_set_track_params.properties.params.additionalProperties": VACUOUS_OPEN,

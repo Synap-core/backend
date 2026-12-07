@@ -11,7 +11,9 @@
  * this proves THIS door asks for it (`httpsOnly`, the redirect budget) and that
  * the downloaded bytes, type and name reach the governed store.
  *
- * UNRUN on the authoring machine. Revert reasoning: drop the ledger reuse in
+ * UNRUN on the authoring machine. Revert reasoning: trust the served type
+ * again (no sniff on the buffered path) and "an image is what its bytes are"
+ * goes red; drop the ledger reuse in
  * `acquireMediaBytes` (store every time) and "the same bytes stored twice are
  * ONE file" goes red (two stores, two creates); drop `httpsOnly` from the
  * door's fetch and the filed case goes red on `deps`.
@@ -104,10 +106,12 @@ vi.mock("../../../services/focus-sessions/record-session-artifact.js", () => ({
 import { BlockedOutboundError } from "@synap/shared-utils";
 import { entityHandlers } from "./entity.js";
 import type { McpToolContext } from "./shared.js";
+import { png } from "../../../services/media-copy/__tests__/fixtures.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const IMAGE = "https://v3.fal.media/files/zebra/out%20one.png?sig=abc";
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+// A REAL PNG header (signature + IHDR): the one sniff rule reads the bytes.
+const PNG = Buffer.from(png(40, 30));
 
 function ctx(args: Record<string, unknown>): McpToolContext {
   return {
@@ -170,13 +174,13 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
     expect(h.stores).toHaveLength(0);
   });
 
-  it("refuses a file past the 25MB ceiling from its Content-Length (ONE table of ceilings)", async () => {
+  it("refuses a file past the buffered bound (10MB, THE per-type table) from its Content-Length", async () => {
     h.respond = () =>
       new Response(PNG, {
         status: 200,
         headers: {
           "content-type": "image/png",
-          "content-length": String(26 * 1024 * 1024),
+          "content-length": String(11 * 1024 * 1024),
         },
       });
     await expect(store(ctx({ sourceUrl: IMAGE }))).rejects.toThrow(
@@ -196,6 +200,28 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
       });
     await expect(store(ctx({ sourceUrl: IMAGE }))).rejects.toThrow(
       /type of file is not allowed/
+    );
+    expect(h.stores).toHaveLength(0);
+  });
+
+  // One sniff rule (fails with the fix reverted: the generic path trusted the
+  // served type, so markup served as image/png, or an undeclared svg, was kept).
+  it("an image is what its bytes are: a fake png and an svg are refused, nothing stored", async () => {
+    h.respond = () =>
+      new Response("<html><script>x()</script></html>", {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    await expect(store(ctx({ sourceUrl: IMAGE }))).rejects.toThrow(
+      /not an image/
+    );
+    h.respond = () =>
+      new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+        status: 200,
+        headers: { "content-type": "image/svg+xml" },
+      });
+    await expect(store(ctx({ sourceUrl: IMAGE }))).rejects.toThrow(
+      /not an image/
     );
     expect(h.stores).toHaveLength(0);
   });
