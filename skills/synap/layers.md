@@ -26,7 +26,7 @@ Data with no way to see it is half done. Whenever you create an object, offer it
 | a project                    | its home: a whiteboard (`from-intent`, "Starting a project")                                                                |
 | a space                      | the view or bento that makes it usable, never an empty scaffold                                                             |
 
-Offer, do not impose: one line and one confirm. A display is a look at the same data, never a copy of it (`rules/apps-are-views-of-pod-state`, `surfaces`).
+A view is a saved query plus a preferred layout (decision eaea6d25): it holds no records, so changing the look never moves data. Offer, do not impose: one line and one confirm. A display is a look at the same data, never a copy of it (`rules/apps-are-views-of-pod-state`, `surfaces`).
 
 ### Reaching the person
 
