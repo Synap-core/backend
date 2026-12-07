@@ -220,8 +220,14 @@ export interface RendererBundleDefaults {
  * page slot the pod reads engine pages under. Part of the frame contract's
  * shape (contract 15).
  */
-export const ENGINE_PAGE_DEFAULT_SLOTS = ["playbook", "automation", "run"] as const;
- from the pod that runs it: the bundle is built against
+export const ENGINE_PAGE_DEFAULT_SLOTS = [
+  "playbook",
+  "automation",
+  "run",
+] as const;
+
+/**
+ * What a bundle needs from the pod that runs it: the bundle is built against
  * backend `main`, while a `stable` pod runs an older release. Optional, every
  * field optional; absent = no requirement. A requirement this pod does not
  * know (a newer contract's) is unmet, never invalid: the bundle waits for the
