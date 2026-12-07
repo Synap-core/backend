@@ -54,7 +54,7 @@ const OVERVIEW: KindOverviewLike[] = [
     links: [
       {
         relationSlug: "works_at",
-        relationName: "Works at",
+        relationName: "Works At",
         direction: "out",
         otherProfileId: "p-company",
         otherSlug: "company",

@@ -13,6 +13,7 @@
 import {
   humanizeToken,
   resolveStatusLabel,
+  sentenceCaseLabel,
 } from "@synap-core/types/vocabulary";
 import { resolvePropertyLabel } from "@synap-core/types/property-render";
 import type { KindRow } from "./kinds-model";
@@ -129,7 +130,8 @@ export function filterKindCards(
 export interface WireFieldLike {
   slug?: string | null;
   valueType?: string | null;
-  uiHints?: Record<string, unknown> | null;
+  /** Read through `resolvePropertyLabel`; anything not an object is none. */
+  uiHints?: unknown;
   required?: boolean | null;
   displayOrder?: number | null;
   isLifecycle?: boolean | null;
@@ -155,7 +157,10 @@ export function kindFields(defs: readonly WireFieldLike[] | null): KindField[] {
                 slug: d.slug,
                 label: resolvePropertyLabel({
                   slug: d.slug,
-                  uiHints: d.uiHints ?? null,
+                  uiHints:
+                    d.uiHints && typeof d.uiHints === "object"
+                      ? (d.uiHints as Record<string, unknown>)
+                      : null,
                 }),
                 type: humanizeToken(d.valueType || "string"),
                 required: d.required === true,
@@ -201,7 +206,10 @@ export function kindLinkRows(
 ): KindLinkRow[] {
   return (overview?.links ?? []).map((l) => ({
     key: `${l.direction}:${l.relationSlug}:${l.otherProfileId}`,
-    relation: l.relationName || humanizeToken(l.relationSlug),
+    // A stored name reads like every other label ("Works At" → "Works at").
+    relation: l.relationName.trim()
+      ? sentenceCaseLabel(l.relationName)
+      : humanizeToken(l.relationSlug),
     direction: l.direction,
     other: {
       slug: l.otherSlug,
