@@ -389,6 +389,17 @@ describe("diagnoseHtmlPage — what the one frame policy refuses, said to the au
     ]);
   });
 
+  it("a page that reads a token no host declares is a warning naming the real one, on its line", () => {
+    const out = diagnoseHtmlPage(
+      "<!doctype html>\n<style>body{background:var(--synap-bg);color:var(--synap-color)}</style>\n<p>x</p>"
+    );
+    expect(out.map((d) => [d.code, d.severity, d.line])).toEqual([
+      ["unknown_token", "warning", 2],
+    ]);
+    expect(out[0]!.message).toContain("var(--synap-bg)");
+    expect(out[0]!.message).toContain("var(--synap-background)");
+  });
+
   it("a self-contained page, raw HTML and all, has nothing to say", () => {
     expect(
       diagnoseHtmlPage(

@@ -180,22 +180,15 @@ function LiveEntity({
 export function LiveOrChange({
   live,
   hasChange = true,
-  fold = false,
   children,
 }: {
   live: LiveObjectRef | null;
   hasChange?: boolean;
-  /** No object to draw (the reader is on it), but the request is decided: fold the change. */
-  fold?: boolean;
   children: ReactNode;
 }) {
-  if (!live) {
-    return fold && hasChange ? (
-      <ChangeFold>{children}</ChangeFold>
-    ) : (
-      <>{children}</>
-    );
-  }
+  // Decided ON the object it changed, the request body folds its change
+  // itself, under its one decided line (`ProposalReviewBody`).
+  if (!live) return <>{children}</>;
   return (
     <>
       <LiveObject object={live} />

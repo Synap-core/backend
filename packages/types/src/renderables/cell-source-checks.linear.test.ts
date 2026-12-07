@@ -63,6 +63,13 @@ const OPENINGS = [
   ' data-src="',
   '<a href="',
   "<a ",
+  // The token-name scan (unknown_token advice): a name run, a read, a
+  // declaration, and a read whose name runs on into the next one.
+  "var(--synap-",
+  "--synap-",
+  "var(   --synap-a",
+  "--synap-a:",
+  "var(--synap-x-",
 ];
 
 describe("checkCellSource answers in time linear in the source", () => {

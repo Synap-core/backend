@@ -9,15 +9,21 @@
  * by `defineCell` in the transaction of the write it records. The tripwire
  * `__tripwires__/cell-versions-append-only.test.ts` holds both.
  *
- * Who makes a version live (founder decision, 6 Dec 2026), DECIDED, NOT YET
- * ENFORCED: an owner or admin of the cell's space (a pod admin for a pod-wide
- * cell), any version including their own. Today only the agent floor holds
- * (`defineCell` refuses an acting agent): any other writer a door admits makes
- * its version live by the write that records it, until the approve act of
- * slice V3 enforces the owner/admin rule.
+ * Who makes a version live (founder decisions, 6 and 7 Dec 2026), ENFORCED
+ * since slice V3: an owner or admin of the cell's space (a pod admin for a
+ * pod-wide cell), any version including their own. An agent always proposes
+ * (`defineCell` refuses an acting agent); a space editor proposes too (the
+ * governance gate asks `manage` of a person for `cell/define`, the review
+ * ladder's cell rung admits only an owner or admin). The rule and the doors:
+ * `@synap/api` `services/cells/cell-live-rule.ts`. Installs a person approves
+ * (stamped `installed`) keep their own gates.
  *
- * No `draft` / `proposed` status is stored anywhere (same decision): a
- * proposed cell is a pending `cell/define` proposal.
+ * A DRAFT (0482, `draft` true) is a version kept beside the live one: the row
+ * and its pointer do not move. Approving it writes the cell through
+ * `defineCell`, which keeps a NEW live version naming the draft in
+ * `approved_from`; the draft itself stays a draft. No `proposed` status is
+ * stored anywhere: a version in review is a pending `cell/define` proposal
+ * that names it.
  *
  * No foreign key, as for playbook versions: a kept version outlives any later
  * cleanup of the cell row.
@@ -30,6 +36,7 @@ import {
   timestamp,
   jsonb,
   integer,
+  boolean,
   primaryKey,
 } from "drizzle-orm/pg-core";
 
@@ -52,6 +59,10 @@ export const widgetDefinitionVersions = pgTable(
     createdBy: text("created_by"),
     /** The `cell/define` proposal whose approval wrote it, if any. */
     proposalId: uuid("proposal_id"),
+    /** A draft, saved beside the live version and never live itself (0482). */
+    draft: boolean("draft").notNull().default(false),
+    /** On a version made live by approving a draft: that draft's number (0482). */
+    approvedFrom: integer("approved_from"),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
       .notNull()
       .defaultNow(),

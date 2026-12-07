@@ -866,6 +866,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "waiting_since_published_at",
     addedBy: "0481_renderer_bundle_waiting_since.sql",
   },
+  // Draft cell versions (0482): every version write names whether it is a
+  // draft; a missing column fails every cell write.
+  {
+    table: "widget_definition_versions",
+    column: "draft",
+    addedBy: "0482_widget_definition_version_drafts.sql",
+  },
+  {
+    table: "widget_definition_versions",
+    column: "approved_from",
+    addedBy: "0482_widget_definition_version_drafts.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {

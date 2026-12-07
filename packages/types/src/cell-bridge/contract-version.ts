@@ -64,5 +64,9 @@
  *      was four): a document's live cells come on demand as `kit:cells`.
  *      Every pod's install check holds the cap, so from 13 the shape also
  *      holds it: an older pod HOLDS a five-layer bundle instead of refusing it.
+ *  14  what the pod forecasts: `pod.forecasts` (each measured trend the
+ *      pod-health tick fits, today its disks: value, limit, growth a day,
+ *      days left and the history fitted; lean through `podForecastsAnswer`),
+ *      a pod admin's pod-wide read
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 13;
+export const CELL_BRIDGE_CONTRACT_VERSION = 14;

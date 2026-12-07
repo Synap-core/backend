@@ -292,6 +292,17 @@ export {
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
 export { systemLifecycleKeys } from "./utils/ensure-system-lifecycles.js";
+export {
+  APP_KIND,
+  APP_MADE_BY,
+  APP_READ_SCOPES,
+  APP_TYPES,
+  readAppReads,
+  type AppMadeBy,
+  type AppRead,
+  type AppReadScope,
+  type AppType,
+} from "./utils/app-record.js";
 
 // Machine-written property defs (read-only in every editor) + their pass
 export {
@@ -687,6 +698,14 @@ export {
   type SyncEvent,
   type MaterializeOptions,
 } from "./utils/sync-materializer.js";
+
+export {
+  replicaStorageKey,
+  replicaStoragePrefix,
+  peerMayWriteWorkspace,
+  planReceivedFile,
+  type ReceivedFilePlan,
+} from "./utils/sync-replica-scope.js";
 
 export {
   advanceOutboundSyncCursorAfterPushSuccess,

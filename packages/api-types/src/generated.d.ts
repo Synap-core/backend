@@ -7626,6 +7626,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"cursor"
 	];
+	readonly "pod.forecasts": readonly [
+	];
 	readonly "profiles.get": readonly [
 		"identifier",
 		"fill"
@@ -7671,6 +7673,56 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 };
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
+/** Where a forecast stands, as the pod-health tick marks it. */
+export type PodForecastLevel = "critical" | "ok" | "unavailable" | "warning";
+/**
+ * Why a forecast has no days-left figure: too little history to fit a trend
+ * (`history`), a trend that is flat or shrinking (`not-growing`), or a value
+ * the host did not send this time (`unread`). Null when it has one.
+ */
+export type PodForecastGap = "history" | "not-growing" | "unread";
+/** One point of the history the trend was fitted to. */
+export interface PodForecastPoint {
+	at: string;
+	value: number;
+}
+/** One measured trend: a value, its limit, its growth and when it reaches the limit. */
+export interface PodForecast {
+	/** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
+	subject: string;
+	/** What is measured: today only `disk`. */
+	kind: "disk";
+	/** The measured thing's own name (`data`, `docker`). */
+	label: string;
+	unit: "bytes";
+	level: PodForecastLevel;
+	/** When its alert began (null when it is not alerting). */
+	since: string | null;
+	value: number | null;
+	limit: number | null;
+	free: number | null;
+	/** The value as a share of the limit (0-100), the threshold's measure. */
+	percent: number | null;
+	/** Growth a day over the history (least squares); negative = shrinking. */
+	growthPerDay: number | null;
+	/** Whole days until the limit at that rate; null with a `gap`. */
+	daysLeft: number | null;
+	/** How many days the history spans. */
+	historyDays: number | null;
+	gap: PodForecastGap | null;
+	/** The history the trend was fitted to, oldest first. */
+	history: PodForecastPoint[];
+}
+/** The `pod.forecasts` answer. */
+export interface PodForecastsAnswer {
+	/** When the host last sent its readings (null: never). */
+	sampledAt: string | null;
+	/** fresh | stale | unreadable | absent: the host's readings, as health reads them. */
+	hostState: "absent" | "fresh" | "stale" | "unreadable";
+	/** The least history (days) a trend is fitted on. */
+	minHistoryDays: number;
+	forecasts: PodForecast[];
+}
 declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly create_entity: {
 		readonly profileSlug: "string!";
@@ -12229,6 +12281,7 @@ export interface WorkspacePlacement {
  * gravity".
  */
 export type ProjectResolutionRung = 1 | 2 | 3 | 3.5 | 4;
+export type BackupHealth = "failed" | "never" | "ok" | "stale" | "suspect";
 /** What a run used: recorded in the run's definition snapshot. */
 export interface GuidanceUsed {
 	ref: string;
@@ -14065,6 +14118,27 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_TYPES: readonly [
+	"site",
+	"private-app",
+	"landing"
+];
+export type AppType = (typeof APP_TYPES)[number];
+declare const APP_MADE_BY: readonly [
+	"website-factory",
+	"playbook"
+];
+export type AppMadeBy = (typeof APP_MADE_BY)[number];
+declare const APP_READ_SCOPES: readonly [
+	"space",
+	"pod"
+];
+export type AppReadScope = (typeof APP_READ_SCOPES)[number];
+/** One kind the app reads (`reads`): kinds, never entity ids. */
+export interface AppRead {
+	kind: string;
+	scope: AppReadScope;
+}
 /** Why a declared `relation` was not written to `relation_def_id`. */
 export type PropertyRelationRefusedReason = 
 /** The owning profile never entered `profileMap` (kind conflict → skipped). */
@@ -22696,6 +22770,41 @@ export interface OpenAccessRequestRow {
 	readonly holderName: string | null;
 	readonly updatedAt: Date;
 }
+export interface MadeAppRow {
+	id: string;
+	title: string;
+	appType: AppType | null;
+	/** The lifecycle status (`appStatus`) and its category, from the columns. */
+	status: string | null;
+	statusCategory: string | null;
+	address: string | null;
+	/** The space it belongs to (the entity's own home). */
+	workspaceId: string | null;
+	reads: AppRead[];
+	madeBy: AppMadeBy | null;
+	siteId: string | null;
+	updatedAt: string;
+}
+export interface UnrecordedSiteRow {
+	siteId: string;
+	projectId: string;
+	/** The project's name, when the reader may read the project. */
+	name: string | null;
+	workspaceId: string | null;
+	/** The site's own state (`draft` / `published`): its public doors' authority. */
+	state: string | null;
+	updatedAt: string;
+}
+export type MadeOnPodSection<T> = {
+	rows: T[];
+	status: "ok";
+} | {
+	status: "error";
+};
+export interface MadeOnPod {
+	records: MadeOnPodSection<MadeAppRow>;
+	sites: MadeOnPodSection<UnrecordedSiteRow>;
+}
 export interface QueueHealth {
 	failed: number;
 	pastDue: number;
@@ -29576,6 +29685,8 @@ export interface ApplyGovConfigChangeResult {
 	ids: string[];
 	subject: SettingsUpdateProposalData["store"];
 }
+/** Where a kept version stands. Derived on read, never stored. */
+export type CellVersionState = "approved" | "draft" | "in_review" | "live" | "superseded";
 export interface RendererStatus {
 	bundle: {
 		reactVersion: string;
@@ -37202,6 +37313,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revoked_at: Date | null;
 			}[];
 		}>;
+		madeOnPod: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: MadeOnPod;
+		}>;
 		narrow: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				approved: {
@@ -41012,6 +41128,171 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		versions: import("@trpc/server").TRPCBuiltRouter<{
+			ctx: Context;
+			errorShape: {
+				code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+				data: {
+					candidates?: {
+						id: string;
+						title: string | null;
+						type: string;
+					}[] | undefined;
+					captureQuestionStatus?: string | undefined;
+					causeUrl?: string | undefined;
+					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+					currentStatus?: string | null;
+					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+					expectedStatus?: string | null;
+					fieldErrors?: FieldErrors;
+					httpStatus: number;
+					opRef?: string | undefined;
+					path?: string;
+					pendingProposalId?: string | undefined;
+					proposalId?: string | undefined;
+					reasonCode?: string;
+					stack?: string;
+				};
+				message: string;
+			};
+			meta: object;
+			transformer: true;
+		}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+			approve: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					liveVersion: number | null;
+					typeKey: string;
+				};
+			}>;
+			get: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					approvedFrom: number | null;
+					cellId: string;
+					contentSha256: string | null;
+					createdAt: Date;
+					createdBy: string | null;
+					definition: {
+						anchorKinds: unknown;
+						category: unknown;
+						configSchema: unknown;
+						contentKind: unknown;
+						contentSha256: unknown;
+						defaultConfig: unknown;
+						defaultSize: unknown;
+						deps: unknown;
+						description: unknown;
+						externalHosts: unknown;
+						fallback: unknown;
+						icon: unknown;
+						minSize: unknown;
+						name: unknown;
+						placements: unknown;
+						reads: unknown;
+						rendererSource: unknown;
+						rendererType: unknown;
+						version: unknown;
+						viewRendererViewTypes: unknown;
+						writes: unknown;
+					};
+					draft: boolean;
+					liveVersion: number | null;
+					proposalId: string | null;
+					reviewProposalId: string | null;
+					state: CellVersionState;
+					typeKey: string;
+					version: number;
+					workspaceId: string | null;
+				};
+			}>;
+			list: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					cellId: string;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					liveVersion: number | null;
+					typeKey: string;
+					versions: {
+						approvedFrom: number | null;
+						contentSha256: string | null;
+						createdAt: Date;
+						createdBy: string | null;
+						draft: boolean;
+						name: string | null;
+						proposalId: string | null;
+						reviewProposalId: string | null;
+						state: CellVersionState;
+						version: number;
+					}[];
+					workspaceId: string | null;
+				};
+			}>;
+			revise: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					version: number;
+				};
+			}>;
+			saveDraft: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					baseVersion?: number | undefined;
+					cellId: string;
+					changes: {
+						configSchema?: Record<string, unknown> | undefined;
+						contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget" | undefined;
+						defaultConfig?: Record<string, unknown> | undefined;
+						description?: string | null | undefined;
+						icon?: string | null | undefined;
+						minSize?: {
+							h: number;
+							w: number;
+						} | null | undefined;
+						name?: string | undefined;
+						reads?: unknown;
+						rendererSource?: string | undefined;
+						viewTypes?: string[] | null | undefined;
+						writes?: unknown;
+					};
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					version: number;
+				};
+			}>;
+			sendForReview: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					reasoning?: string | undefined;
+					version: number;
+				};
+				meta: object;
+				output: {
+					deduped?: boolean;
+					proposalId: string;
+					reviewPath?: string;
+					reviewUrl?: string;
+					status: "proposed";
+				};
+			}>;
+		}>>;
 	}>>;
 	channelGateway: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
@@ -58346,6 +58627,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		forecasts: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PodForecastsAnswer;
+		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -65939,8 +66225,26 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				cadenceMinutes: number | null;
+				health: BackupHealth;
+				lastAttemptAt: Date | null;
+				lastAttemptDetail: string | null;
 				lastBackupAt: Date | null;
+				lastDrill: {
+					at: Date;
+					detail: string | null;
+					status: "failed" | "ok" | "suspect";
+				} | null;
 				location: string | null;
+				offsite: boolean;
+				recent: {
+					at: Date;
+					detail: string | null;
+					kind: "backup" | "drill";
+					offsite: boolean | null;
+					sizeBytes: number | null;
+					status: "failed" | "ok" | "suspect";
+				}[];
 				sizeBytes: number | null;
 				status: "error" | "never" | "ok" | "stale";
 			};

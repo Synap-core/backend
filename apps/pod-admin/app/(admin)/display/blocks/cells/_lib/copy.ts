@@ -52,7 +52,6 @@ export const en = {
   "cells.apply.hint": "It will draw the {part} of the kind you choose.",
   "cells.apply.kindsFailed": "Couldn’t read the pod’s kinds.",
   "cells.code.none": "No source to show here: the app draws this cell.",
-  "cells.menu.openPage": "Open its own page",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -104,7 +103,6 @@ export const fr: Catalog<typeof en> = {
   "cells.apply.kindsFailed": "Impossible de lire les types du pod.",
   "cells.code.none":
     "Aucune source à montrer ici : l’app dessine cette cellule.",
-  "cells.menu.openPage": "Ouvrir sa propre page",
 };
 
 export const CATALOGS = { en, fr };

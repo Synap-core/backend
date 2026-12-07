@@ -381,3 +381,16 @@ describe("synap_find: a request reaches the space that declares it (DRAFT reques
     expect(out.scoring.spaces.scale).toMatch(/at least that match's coverage/);
   });
 });
+
+describe("synap_find: an empty catalogs list is refused", () => {
+  it("names the way out and searches nothing; a named catalog still searches", async () => {
+    const refused = await find({ intent: "deal", catalogs: [] });
+    expect(refused.error).toMatch(/catalogs is an empty list/);
+    expect(refused.error).toMatch(/omit `catalogs`/);
+    expect(h.memberCalls).toEqual([]);
+    expect(h.tablesRead).toEqual([]);
+
+    const named = await find({ intent: "deal", catalogs: ["spaces"] });
+    expect(named.error).toBeUndefined();
+  });
+});

@@ -9,8 +9,11 @@
  * "Apply to a kind" for a cell made for a kind's card or detail: the same
  * one write as a look's Change, `ChangeLook`).
  *
- * ⋯ holds Retire (a custom cell of one space, as before) and the cell's own
- * page. Not here yet: editing, versions, the AI beside it (later lanes), and
+ * ⋯ holds Retire (a custom cell of one space, as before); the cell's own
+ * page is the small icon at the end of the canvas's switch row. A cell made
+ * for a subject (a card, a view, a document) has nothing to show in Preview:
+ * its invite opens Used by, where it is placed or applied to a kind. Not
+ * here yet: editing, versions, the AI beside it (later lanes), and
  * applying a cell to one record, a space or a project (no pod admin door).
  */
 import { useState } from "react";
@@ -20,6 +23,7 @@ import {
   resolveActionLabel,
 } from "@synap-core/types/vocabulary";
 import { useT } from "../../../../../../lib/i18n/locale-provider";
+import { CATALOGS as DISPLAY } from "../../../_lib/copy";
 import { trpc } from "../../../../../../lib/trpc";
 import {
   builtInCell,
@@ -37,6 +41,7 @@ import {
   InspectorSection,
   ObjectConsole,
   type ConsoleBack,
+  type ConsoleCanvasApi,
   type ConsoleMenuItem,
 } from "../../../_lib/console/object-console";
 import { ChangeLook } from "../../../_lib/kind-looks/change-look";
@@ -62,6 +67,7 @@ export function CellConsole({
   onRetire: () => void;
 }) {
   const t = useT(CATALOGS);
+  const shell = useT(DISPLAY);
   const open = openT();
   const [view, setView] = useState<CellView>("preview");
   const custom = row.origin === "custom";
@@ -90,9 +96,6 @@ export function CellConsole({
   const page = cellHref(row);
 
   const menu: ConsoleMenuItem[] = [
-    ...(page
-      ? [{ key: "page", label: t("cells.menu.openPage"), href: page }]
-      : []),
     ...(row.retirable
       ? [
           {
@@ -111,7 +114,7 @@ export function CellConsole({
   ];
   const showing: CellView = source ? view : "preview";
 
-  const canvas =
+  const canvas = ({ openInspector }: ConsoleCanvasApi) =>
     showing === "code" && source ? (
       <pre
         aria-label={t("cells.view.code")}
@@ -120,7 +123,14 @@ export function CellConsole({
         {source}
       </pre>
     ) : (
-      <CellPreview cellKey={row.key} title={row.name} />
+      <CellPreview
+        cellKey={row.key}
+        title={row.name}
+        invite={{
+          label: part ? t("cells.apply.open") : shell("action.whereUsed"),
+          onPress: () => openInspector("used"),
+        }}
+      />
     );
 
   const propsList = schemaProps(data?.configSchema);
@@ -149,6 +159,7 @@ export function CellConsole({
       views={views}
       view={showing}
       onView={setView}
+      pageHref={page}
       canvas={canvas}
       inspector={[
         {

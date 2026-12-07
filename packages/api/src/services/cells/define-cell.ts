@@ -10,12 +10,14 @@
  * Every write is one transaction (or the caller's) that also KEEPS the
  * definition as written as the cell's next version and points the row at it
  * (`recordCellVersion`, `cell-versions.ts`, migration 0480). Versions are only
- * ever added. Who makes a version live: today any writer a door admits, as
- * the write that records it, except an acting agent, which always proposes
- * (the floor at the top of `defineCell`, the only rule enforced here). The
- * founder's rule (6 Dec 2026: an owner or admin of the cell's space, a pod
- * admin for a pod-wide cell) is decided, NOT YET ENFORCED: the approve act of
- * slice V3 enforces it.
+ * ever added. Who makes a version live (founder, 6 and 7 Dec 2026): an owner
+ * or admin of the cell's space, a pod admin for a pod-wide cell; an agent
+ * always proposes (the floor at the top of `defineCell`). This writer does not
+ * check the person: its callers do (`cell-live-rule.ts` names them). The
+ * direct doors ask the governance gate, which asks `manage` of a person for
+ * `cell/define`; an approval asks `cellLiveRefusal` of the approver; the
+ * install doors (`trustLevel: "installed"`) keep their own gates. A tripwire
+ * (`__tripwires__/widget-definitions-one-writer.test.ts`) classifies every caller.
  */
 
 import {
@@ -494,6 +496,12 @@ export interface DefineCellInput {
    * approve executor passes it. Never taken from a request body.
    */
   proposalId?: string;
+  /**
+   * The DRAFT version this write approves (`cell-version-lifecycle.ts`), kept
+   * on the live version it records (`widget_definition_versions.approved_from`).
+   * Only the draft approve path passes it. Never taken from a request body.
+   */
+  approvedFromVersion?: number;
   /**
    * Acting user — stamped on the realtime event and on the version this write
    * keeps (`created_by`); with `placeOn`, the view's writer.
@@ -1094,6 +1102,7 @@ async function writeCell(
   await recordCellVersion(db, id, {
     createdBy: input.userId,
     proposalId: input.proposalId,
+    approvedFrom: input.approvedFromVersion,
   });
 
   return { id, typeKey, changeType, advice, contentSha256 };
