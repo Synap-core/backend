@@ -536,6 +536,118 @@ export const AUTOMATION_FRAME_RECENT_RUNS = 5;
 const MAX_STAGES = 60;
 
 /**
+ * Who runs a playbook or one of its steps, as the author declared it: the run's
+ * own agent (`self`), Synap AI, a persona, an agent by id, a role on a
+ * computer, an engine on a computer. Names and ids only (never a credential);
+ * a list is the ordered fallbacks.
+ */
+export type PlaybookRunnerRefFrame =
+  | "self"
+  | "synap_ai"
+  | { synapAi: { persona?: string } }
+  | { agentId: string }
+  | { role: string; computer?: string }
+  | { engine: string; computer?: string };
+export type PlaybookRunnerFrame =
+  PlaybookRunnerRefFrame | PlaybookRunnerRefFrame[];
+
+function runnerRefOf(v: unknown): PlaybookRunnerRefFrame | null {
+  if (v === "self" || v === "synap_ai") return v;
+  const r = recordOf(v);
+  const computer = textOrNull(r.computer, 200);
+  if ("synapAi" in r) {
+    const persona = textOrNull(recordOf(r.synapAi).persona, 120);
+    return { synapAi: persona ? { persona } : {} };
+  }
+  const agentId = textOrNull(r.agentId, 200);
+  if (agentId) return { agentId };
+  const role = textOrNull(r.role, 120);
+  if (role) return { role, ...(computer ? { computer } : {}) };
+  const engine = textOrNull(r.engine, 120);
+  if (engine) return { engine, ...(computer ? { computer } : {}) };
+  return null;
+}
+
+function runnerOf(v: unknown): PlaybookRunnerFrame | null {
+  if (Array.isArray(v)) {
+    const refs = v
+      .slice(0, 8)
+      .map(runnerRefOf)
+      .filter((x): x is PlaybookRunnerRefFrame => x !== null);
+    return refs.length > 0 ? refs : null;
+  }
+  return runnerRefOf(v);
+}
+
+/** One declared activator (what starts a playbook), without anything a person typed as data. */
+export interface PlaybookActivatorFrame {
+  on: string;
+  status: string | string[] | null;
+  cron: string | null;
+  timezone: string | null;
+  startsPaused: boolean;
+  handToAgentId: string | null;
+  min: number | null;
+  playbook: string | null;
+  outcome: string | null;
+  size: string | null;
+  mode: string | null;
+  maxPendingApprovals: number | null;
+  /** Leave out a thing that carries this property. */
+  unless: { property: string } | null;
+  /** Keep a thing whose property holds one of these status values. */
+  only: { property: string; in: string[] } | null;
+}
+
+function activatorsOf(subjectProfile: unknown, row: unknown) {
+  const list = recordOf(subjectProfile).activators ?? recordOf(row).activators;
+  return (Array.isArray(list) ? list : [])
+    .slice(0, 12)
+    .map(recordOf)
+    .filter((a) => typeof a.on === "string")
+    .map((a): PlaybookActivatorFrame => {
+      const unless = recordOf(a.unless);
+      const only = recordOf(a.only);
+      return {
+        on: String(a.on).slice(0, 32),
+        status: Array.isArray(a.status)
+          ? a.status
+              .filter((x): x is string => typeof x === "string")
+              .slice(0, 20)
+              .map((x) => x.slice(0, 200))
+          : textOrNull(a.status, 200),
+        cron: textOrNull(a.cron, 120),
+        timezone: textOrNull(a.timezone, 64),
+        startsPaused: a.startsPaused === true,
+        handToAgentId: textOrNull(a.handToAgentId, 64),
+        min: typeof a.min === "number" ? a.min : null,
+        playbook: textOrNull(a.playbook, 200),
+        outcome: textOrNull(a.outcome, 32),
+        size: textOrNull(a.size, 32),
+        mode: textOrNull(a.mode, 32),
+        maxPendingApprovals:
+          typeof a.maxPendingApprovals === "number"
+            ? a.maxPendingApprovals
+            : null,
+        unless: textOrNull(unless.property, 120)
+          ? { property: textOrNull(unless.property, 120)! }
+          : null,
+        only: textOrNull(only.property, 120)
+          ? {
+              property: textOrNull(only.property, 120)!,
+              in: Array.isArray(only.in)
+                ? only.in
+                    .filter((x): x is string => typeof x === "string")
+                    .slice(0, 50)
+                    .map((x) => x.slice(0, 200))
+                : [],
+            }
+          : null,
+      };
+    });
+}
+
+/**
  * The `playbooks.get` answer: ONE playbook as the flow-map adapter reads a
  * playbook row (`fromPlaybook`): its definition with the stages (criteria and
  * expected outputs, each trimmed), its params (names only), its schedule and
@@ -553,6 +665,10 @@ export function playbookGetAnswer(answer: unknown): {
   version: number | null;
   subjectProfile: string | null;
   flowAutomationId: string | null;
+  /** Who runs it, as declared (a step may name its own). */
+  runner: PlaybookRunnerFrame | null;
+  /** What starts it (`subjectProfile.activators`). */
+  activators: PlaybookActivatorFrame[];
   params: Array<{
     name: string;
     required: boolean;
@@ -565,6 +681,12 @@ export function playbookGetAnswer(answer: unknown): {
     goal: string;
     description: string | null;
     category: string | null;
+    /** The subject status this step works in, and the one its approved work reaches. */
+    subjectStatus: string | null;
+    onApproved: string | null;
+    /** What the step waits for: a person, a check, or a named proposal. */
+    gate: { kind: string; proposalType: string | null } | null;
+    runner: PlaybookRunnerFrame | null;
     criteria: Array<{
       key: string;
       label: string | null;
@@ -602,6 +724,8 @@ export function playbookGetAnswer(answer: unknown): {
         : (textOrNull(subject.profileSlug, 120) ??
           textOrNull(subject.slug, 120)),
     flowAutomationId: textOrNull(p.flowAutomationId, 64),
+    runner: runnerOf(p.runner),
+    activators: activatorsOf(p.subjectProfile, p),
     params: params
       .slice(0, 50)
       .map(recordOf)
@@ -629,6 +753,21 @@ export function playbookGetAnswer(answer: unknown): {
         goal: textOrNull(s.goal, 1000) ?? "",
         description: textOrNull(s.description, 500),
         category: textOrNull(s.category, 32),
+        subjectStatus: textOrNull(s.subjectStatus, 200),
+        onApproved: textOrNull(s.onApproved, 200),
+        gate: textOrNull(recordOf(s.gate).kind, 32)
+          ? {
+              kind: textOrNull(recordOf(s.gate).kind, 32)!,
+              proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+            }
+          : typeof recordOf(s.gate).proposalType === "string"
+            ? {
+                // an awaited gate: no `kind`, only the proposal it waits for
+                kind: "awaits",
+                proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+              }
+            : null,
+        runner: runnerOf(s.runner),
         criteria: (Array.isArray(s.criteria) ? s.criteria : [])
           .slice(0, 30)
           .map(recordOf)
@@ -682,7 +821,45 @@ const STEP_DATA_TEXT_KEYS = [
   "verbId",
   "capabilityId",
   "profileSlug",
+  // The labels the automation registry's summaries read (wave eb60e1fd,
+  // lane E): a step's title and its kind, never its configuration.
+  "commandTitle",
+  "skillTitle",
+  "automationName",
+  "verbLabel",
+  "capabilityName",
+  "cellKind",
+  "stepType",
+  "outputType",
+  "eventType",
+  "eventPattern",
+  "schedule",
+  "cronExpression",
+  "status",
 ] as const;
+
+/** A condition's field and operator: structure. Its literal value can carry data and stays on the pod. */
+const CONDITION_FIELD_KEYS = ["field", "property", "key", "path"] as const;
+const CONDITION_OPERATOR_KEYS = ["operator", "op"] as const;
+
+function conditionRows(
+  v: unknown
+): Array<{ field: string | null; operator: string | null }> {
+  if (!Array.isArray(v)) return [];
+  return v
+    .slice(0, 20)
+    .map(recordOf)
+    .map((c) => ({
+      field:
+        CONDITION_FIELD_KEYS.map((k) => textOrNull(c[k], 120)).find(Boolean) ??
+        null,
+      operator:
+        CONDITION_OPERATOR_KEYS.map((k) => textOrNull(c[k], 32)).find(
+          Boolean
+        ) ?? null,
+    }))
+    .filter((c) => c.field !== null || c.operator !== null);
+}
 
 function stepData(data: unknown): Record<string, unknown> {
   const d = recordOf(data);
@@ -691,6 +868,18 @@ function stepData(data: unknown): Record<string, unknown> {
     const v = textOrNull(d[key], 200);
     if (v) out[key] = v;
   }
+  // A wait's duration ("5m", or a number of seconds).
+  if (typeof d.duration === "number" && Number.isFinite(d.duration)) {
+    out.duration = d.duration;
+  } else {
+    const duration = textOrNull(d.duration, 64);
+    if (duration) out.duration = duration;
+  }
+  // A condition's rows: the field and the operator, never the value compared
+  // with (a literal can be a person's data). A bare expression string is not
+  // kept for the same reason.
+  const conditions = conditionRows(d.conditions);
+  if (conditions.length > 0) out.conditions = conditions;
   // A switch's cases: the handle and its label.
   if (Array.isArray(d.cases)) {
     out.cases = d.cases

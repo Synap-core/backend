@@ -820,6 +820,41 @@ describe("one object of the machinery, read through the door (the per-object eng
             prompt: "private prompt",
           },
         },
+        {
+          id: "k",
+          type: "command",
+          data: {
+            label: "Draft",
+            commandTitle: "Draft the reply",
+            skillTitle: "Writer",
+            automationName: "Sub rule",
+            verbLabel: "Send",
+            capabilityName: "Mail",
+            cellKind: "table",
+            stepType: "notify",
+            outputType: "notification",
+            eventType: "deal.won",
+            schedule: "0 9 * * 1",
+            cronExpression: "0 9 * * 1",
+            status: "active",
+            duration: "5m",
+            prompt: "k-prompt-s3cret",
+            config: { prompt: "cfg-s3cret", apiKey: "sk-s3cret" },
+          },
+        },
+        {
+          id: "c",
+          type: "condition",
+          data: {
+            label: "Big deal?",
+            expression: "amount > 9999-expr-s3cret",
+            conditions: [
+              { field: "amount", operator: "gt", value: "cond-s3cret" },
+              { property: "stage", op: "eq", value: "lit-s3cret" },
+            ],
+            secretKey: "ck-s3cret",
+          },
+        },
       ],
       edges: [
         { id: "e1", source: "t", target: "w" },
@@ -863,6 +898,10 @@ describe("one object of the machinery, read through the door (the per-object eng
         name: "Draft",
         goal: "Write it",
         category: "started",
+        subjectStatus: "drafting",
+        onApproved: "approved",
+        gate: { kind: "human", proposalType: "stage_gate" },
+        runner: { role: "writer", computer: "mac", token: "runner-s3cret" },
         criteria: [
           { key: "c1", statement: "Reads well", check: { kind: "judge" } },
         ],
@@ -872,10 +911,33 @@ describe("one object of the machinery, read through the door (the per-object eng
       },
     ]);
     await q(
-      `insert into playbooks (id, workspace_id, created_by, name, goal_template, stages, guidance)
-       values ($1,$2,$3,'Obj C playbook','private goal text',$4::jsonb,'[{"ref":"guidance-s3cret"}]'::jsonb),
-              ($5,$6,$7,'Obj B playbook','g','[]'::jsonb,'[]'::jsonb)`,
-      [PB_C, WC, A, stages, PB_B, WB, B]
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, stages, guidance, runner, subject_profile)
+       values ($1,$2,$3,'Obj C playbook','private goal text',$4::jsonb,'[{"ref":"guidance-s3cret"}]'::jsonb,$8::jsonb,$9::jsonb),
+              ($5,$6,$7,'Obj B playbook','g','[]'::jsonb,'[]'::jsonb,null,null)`,
+      [
+        PB_C,
+        WC,
+        A,
+        stages,
+        PB_B,
+        WB,
+        B,
+        JSON.stringify([{ agentId: "agent-1", apiKey: "runner-s3cret" }]),
+        JSON.stringify({
+          profileSlug: "deal",
+          activators: [
+            {
+              on: "enters_status",
+              status: "review",
+              mode: "propose",
+              only: { property: "stage", in: ["a", "b"] },
+              unless: { property: "hold", present: true },
+              webhookSecret: "act-s3cret",
+            },
+            { on: "schedule", cron: "0 9 * * 1", timezone: "Europe/Paris" },
+          ],
+        }),
+      ]
     );
     await q(
       `insert into capabilities (id, workspace_id, created_by, name, metadata)
@@ -903,7 +965,22 @@ describe("one object of the machinery, read through the door (the per-object eng
           goal: "Write it",
           criteria: [{ key: "c1", check: "judge" }],
           expectedOutputs: [{ label: "Post", owner: "human" }],
+          subjectStatus: "drafting",
+          onApproved: "approved",
+          gate: { kind: "human", proposalType: "stage_gate" },
+          runner: { role: "writer", computer: "mac" },
         },
+      ],
+      runner: [{ agentId: "agent-1" }],
+      activators: [
+        {
+          on: "enters_status",
+          status: "review",
+          mode: "propose",
+          only: { property: "stage", in: ["a", "b"] },
+          unless: { property: "hold" },
+        },
+        { on: "schedule", cron: "0 9 * * 1", timezone: "Europe/Paris" },
       ],
     });
     const wire = JSON.stringify(body);
@@ -911,6 +988,7 @@ describe("one object of the machinery, read through the door (the per-object eng
       "private goal text",
       "guidance-s3cret",
       "goalTemplate",
+      "s3cret",
     ])
       expect(wire).not.toContain(leaked);
     const other = await get("playbooks.get", PB_B);
@@ -928,7 +1006,35 @@ describe("one object of the machinery, read through the door (the per-object eng
       flowCut: false,
     });
     const nodes = body.flowDefinition.nodes as Array<Record<string, unknown>>;
-    expect(nodes.map((n) => n.id)).toEqual(["t", "w", "r"]);
+    expect(nodes.map((n) => n.id)).toEqual(["t", "w", "r", "k", "c"]);
+    // The labels, structure and status the registry summaries read.
+    expect(nodes[3]).toMatchObject({
+      data: {
+        commandTitle: "Draft the reply",
+        skillTitle: "Writer",
+        automationName: "Sub rule",
+        verbLabel: "Send",
+        capabilityName: "Mail",
+        cellKind: "table",
+        stepType: "notify",
+        outputType: "notification",
+        eventType: "deal.won",
+        schedule: "0 9 * * 1",
+        cronExpression: "0 9 * * 1",
+        status: "active",
+        duration: "5m",
+      },
+    });
+    // A condition keeps its fields and operators, never the compared value
+    // or the expression text.
+    expect(nodes[4]!.data).toEqual({
+      label: "Big deal?",
+      conditions: [
+        { field: "amount", operator: "gt" },
+        { field: "stage", operator: "eq" },
+      ],
+    });
+    expect(JSON.stringify(nodes[3]!.data)).not.toContain("config");
     expect(nodes[0]).toMatchObject({
       data: {
         triggerType: "event",
