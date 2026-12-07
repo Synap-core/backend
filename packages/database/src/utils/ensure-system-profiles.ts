@@ -21,6 +21,7 @@ import { ensureMachineWrittenPropertiesReadOnly } from "./machine-written-proper
 import { PROVENANCE_VALUES } from "./provenance.js";
 import { LINKEDIN_CONNECTION_VALUES } from "./linkedin-reach-values.js";
 import { foldPropertyKey } from "../services/did-you-mean.js";
+import { APP_KIND, APP_MADE_BY, APP_TYPES } from "./app-record.js";
 import { WORKSPACE_MEMBERSHIP_ROLE_CATEGORY } from "./facet-visibility.js";
 import {
   ensureSystemLifecycles,
@@ -665,6 +666,31 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
       { slug: "channel", required: false, displayOrder: 5 },
     ],
   },
+  // App — an app made ON the pod: a site, a private app, a landing page
+  // (design 490b7334, Lane D1b). Seeded on every pod: pod-wide, default-present.
+  // Its ONE lifecycle is `appStatus`, declared in ensure-system-lifecycles.ts
+  // (`live` and `retired` are a person's call). The space it belongs to is the
+  // entity's own home, never a property. Its other fields are its own defs
+  // (appOwnDefs): `address`, `reads` and `repo` are generic slugs.
+  {
+    profileSlug: "app",
+    propertySlugs: [
+      { slug: "title", required: true, displayOrder: 0 },
+      {
+        slug: "appStatus",
+        required: false,
+        defaultValue: "draft",
+        displayOrder: 1,
+      },
+      { slug: "appType", required: false, displayOrder: 2 },
+      { slug: "address", required: false, displayOrder: 3 },
+      { slug: "reads", required: false, displayOrder: 4 },
+      { slug: "madeBy", required: false, displayOrder: 5 },
+      { slug: "sourcePlaybookId", required: false, displayOrder: 6 },
+      { slug: "siteId", required: false, displayOrder: 7 },
+      { slug: "repo", required: false, displayOrder: 8 },
+    ],
+  },
   // User Observation — uo_* properties
   {
     profileSlug: "user_observation",
@@ -786,6 +812,7 @@ export const SYSTEM_PROFILE_SLUGS: ReadonlySet<string> = new Set([
   "knowledge",
   "issue",
   "snippet",
+  "app",
   "report",
   "user_observation",
   // Demand signal — a tool the user uses that Synap cannot connect yet
@@ -856,6 +883,85 @@ function snippetOwnDefs() {
         helpText: "Where it is sent or pasted, e.g. LinkedIn, else email.",
       },
     },
+  ] as const;
+}
+
+/**
+ * The app kind's own fields (design 490b7334). `address`, `reads` and `repo`
+ * are generic slugs a template may already hold as global defs with another
+ * type, so, as for snippet, every field but `title` and the lifecycle is a
+ * profile-scoped def converged on every pass. Values from `app-record.ts`.
+ */
+function appOwnDefs() {
+  return [
+    {
+      slug: "appType",
+      valueType: PropertyValueType.STRING,
+      constraints: { enum: [...APP_TYPES] },
+      uiHints: { label: "Type", inputType: "select" },
+    },
+    {
+      slug: "address",
+      valueType: PropertyValueType.STRING,
+      constraints: { maxLength: 2000 },
+      uiHints: {
+        label: "Address",
+        inputType: "url",
+        helpText:
+          "Where the app is reached. Empty while a private app is a draft.",
+      },
+    },
+    {
+      slug: "reads",
+      valueType: PropertyValueType.ARRAY,
+      constraints: {},
+      uiHints: {
+        label: "Reads",
+        inputType: "json",
+        helpText:
+          'The kinds it reads: {kind, scope: "space" | "pod"}. Kinds, never records.',
+      },
+    },
+    {
+      slug: "madeBy",
+      valueType: PropertyValueType.STRING,
+      constraints: { enum: [...APP_MADE_BY] },
+      uiHints: { label: "Made by", inputType: "select" },
+    },
+    {
+      slug: "sourcePlaybookId",
+      valueType: PropertyValueType.STRING,
+      constraints: { maxLength: 64 },
+      uiHints: {
+        label: "Made from playbook",
+        inputType: "text",
+        helpText: "The playbook whose UI this app is.",
+      },
+    },
+    {
+      slug: "siteId",
+      valueType: PropertyValueType.STRING,
+      constraints: { maxLength: 64 },
+      uiHints: {
+        label: "Site",
+        inputType: "text",
+        helpText: "The published site row, when the app is a showcase site.",
+      },
+    },
+    {
+      slug: "repo",
+      valueType: PropertyValueType.STRING,
+      constraints: { maxLength: 2000 },
+      uiHints: { label: "Code", inputType: "url" },
+    },
+  ] as const;
+}
+
+/** The system kinds whose fields are their own profile-scoped defs. */
+function profileOwnDefs() {
+  return [
+    { profileSlug: "snippet", defs: snippetOwnDefs() },
+    { profileSlug: APP_KIND, defs: appOwnDefs() },
   ] as const;
 }
 
@@ -1478,6 +1584,15 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         },
         uiHints: { label: "Status", inputType: "select", displayAs: "status" },
       },
+      // App — the kind's ONE lifecycle (its other fields are appOwnDefs).
+      {
+        slug: "appStatus",
+        valueType: PropertyValueType.STRING,
+        constraints: {
+          enum: systemLifecycleKeys("appStatus"),
+        },
+        uiHints: { label: "Status", inputType: "select", displayAs: "status" },
+      },
       {
         slug: "conclusion",
         valueType: PropertyValueType.STRING,
@@ -2073,6 +2188,17 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
             "Reusable text with {variables}: an email, a message, a reply or a prompt. Starts as a draft; a person makes it current.",
         },
       },
+      // App — an app made on the pod (see its link entry above).
+      {
+        slug: "app",
+        displayName: "App",
+        uiHints: {
+          icon: "app-window",
+          color: "#14B8A6",
+          description:
+            "An app made on this pod: a site, a private app or a landing page, with where it lives and what it reads. Starts as a draft; a person makes it live.",
+        },
+      },
       // Report — a generated, read-only narrative artifact over a lens.
       // The body lives in a linked document (markdown + directives); the
       // properties below are only what the header needs to make sense.
@@ -2152,6 +2278,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       "knowledge",
       "issue",
       "snippet",
+      "app",
       "user_observation",
       "file",
       "tool_request",
@@ -2329,24 +2456,28 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       }
     }
 
-    // `snippet` owns its four fields: profile-scoped defs (never the shared
-    // global slug, see snippetOwnDefs), converged on every pass. A foreign
-    // global def of the same slug is left exactly as it is.
-    const snippetScopedDefIds = new Map<string, string>();
-    {
-      const snippetProfileId = createdProfiles.get("snippet");
-      if (!snippetProfileId) {
-        throw new Error("System snippet profile was not created or resolved");
+    // `snippet` and `app` own their fields: profile-scoped defs (never the
+    // shared global slug, see snippetOwnDefs / appOwnDefs), converged on every
+    // pass. A foreign global def of the same slug is left exactly as it is.
+    const ownScopedDefIds = new Map<string, Map<string, string>>();
+    for (const { profileSlug, defs } of profileOwnDefs()) {
+      const ownerProfileId = createdProfiles.get(profileSlug);
+      if (!ownerProfileId) {
+        throw new Error(
+          `System ${profileSlug} profile was not created or resolved`
+        );
       }
+      const ids = new Map<string, string>();
+      ownScopedDefIds.set(profileSlug, ids);
       const same = (a: unknown, b: unknown) =>
         JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
-      for (const def of snippetOwnDefs()) {
+      for (const def of defs) {
         const scoped = await propertyDefRepo.getBySlug(
           def.slug,
-          snippetProfileId,
+          ownerProfileId,
           null
         );
-        if (scoped?.profileId === snippetProfileId) {
+        if (scoped?.profileId === ownerProfileId) {
           if (
             scoped.valueType !== def.valueType ||
             !same(scoped.constraints ?? {}, def.constraints) ||
@@ -2358,14 +2489,14 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
               uiHints: def.uiHints,
             });
           }
-          snippetScopedDefIds.set(def.slug, scoped.id);
+          ids.set(def.slug, scoped.id);
         } else {
           const created = await propertyDefRepo.create({
             ...def,
-            profileId: snippetProfileId,
+            profileId: ownerProfileId,
             workspaceId: null,
           });
-          snippetScopedDefIds.set(def.slug, created.id);
+          ids.set(def.slug, created.id);
           propertiesCreated++;
         }
       }
@@ -2498,9 +2629,8 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         const propertyDefId =
           (link.profileSlug === "knowledge"
             ? knowledgeScopedDefIds.get(prop.slug)
-            : link.profileSlug === "snippet"
-              ? snippetScopedDefIds.get(prop.slug)
-              : undefined) ?? createdPropertyDefs.get(prop.slug);
+            : ownScopedDefIds.get(link.profileSlug)?.get(prop.slug)) ??
+          createdPropertyDefs.get(prop.slug);
         if (!propertyDefId) continue;
 
         // Link is idempotent (onConflictDoUpdate), so safe to call always
