@@ -109,7 +109,7 @@ describe("print view: a text document", () => {
     expect(h.asked).toContain("readable");
     const body = findElement(tree(), ContentBlock);
     expect(body, "the body is drawn by ContentBlock").not.toBeNull();
-    const prepared = body!.props.prepared as { text: string };
+    const prepared = (body!.props as { prepared: { text: string } }).prepared;
     expect(prepared.text).toBe(READABLE);
     expect(prepared.text).not.toContain(":::synap");
   });
