@@ -155,7 +155,9 @@ export const govConfigRouter = router({
           visibleSkillsWhere(ctx.userId, undefined, { allSpaces: true }),
           eq(skills.status, "active"),
           drizzleSql`jsonb_typeof(${hostsKey}) = 'array'`,
-          drizzleSql`jsonb_array_length(${hostsKey}) > 0`
+          // Not `jsonb_array_length(...) > 0`: SQL does not short-circuit an
+          // AND, and that function throws on a skill whose value is a scalar.
+          drizzleSql`${hostsKey} <> '[]'::jsonb`
         )
       )
       .orderBy(asc(skills.name))
