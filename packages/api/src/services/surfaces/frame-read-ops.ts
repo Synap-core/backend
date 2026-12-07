@@ -350,11 +350,14 @@ export async function runFrameReadOp(
       // a published page keeps its reads in a public snapshot, where the
       // owning entity's kind and the publisher's share right would outlive
       // the reader's floor.
-      const { owner: _owner, canShare: _canShare, ...read } =
-        await documentsRouter.createCaller(ctx).get({
-          documentId: required(op, "a documentId", str(p.documentId)),
-          format: str(p.format) === "readable" ? "readable" : "raw",
-        });
+      const {
+        owner: _owner,
+        canShare: _canShare,
+        ...read
+      } = await documentsRouter.createCaller(ctx).get({
+        documentId: required(op, "a documentId", str(p.documentId)),
+        format: str(p.format) === "readable" ? "readable" : "raw",
+      });
       return read;
     }
     // One object by its id: the procedure its own page reads, unlensed (the
