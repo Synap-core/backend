@@ -135,7 +135,7 @@ export function JsonField({
       onValueChange={onChange}
       minRows={4}
       maxRows={16}
-      spellCheck={false}
+      spellCheck="false"
       isInvalid={problem !== undefined}
       errorMessage={
         problem === "json"

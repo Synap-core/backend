@@ -156,7 +156,7 @@ describe("a cell version in review: what it may do", () => {
   const iframe = (markup: string) =>
     markup.match(/<iframe\b[^>]*>/i)?.[0] ?? "";
   const attr = (tag: string, name: string) =>
-    tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1] ?? null;
+    tag.match(new RegExp(`\\s${name}="([^"]*)"`, "i"))?.[1] ?? null;
   const unescape = (s: string) =>
     s
       .replace(/&lt;/g, "<")

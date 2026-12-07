@@ -387,7 +387,7 @@ export function CellConsole({
             problems.source ? t("cells.form.required.source") : undefined
           }
           classNames={{ input: "font-mono text-[12px] leading-5" }}
-          spellCheck={false}
+          spellCheck="false"
         />
       ) : (
         <pre

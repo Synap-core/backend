@@ -35,7 +35,6 @@
 import {
   CELL_FRAME_MOUNT_TIMEOUT_MS,
   CELL_FRAME_READY_TIMEOUT_MS,
-  CELL_MODULE_FRAME_SANDBOX,
   buildCellModuleFrameSrcdoc,
   cellFrameSandbox,
   cellModuleHostModulesRefusal,
@@ -750,7 +749,7 @@ export function ModuleSandbox({
   full = false,
   bare = false,
   hidden = false,
-  sandbox = CELL_MODULE_FRAME_SANDBOX,
+  review,
 }: {
   srcDoc: string;
   title: string;
@@ -766,15 +765,18 @@ export function ModuleSandbox({
   bare?: boolean;
   /** Starting: laid out but unseen, under its cover, until the cell is ready. */
   hidden?: boolean;
-  /** The frame's sandbox, from the leaf (`cellFrameSandbox`); review drops dialogs. */
-  sandbox?: string;
+  /**
+   * A cell not approved yet: the leaf's review sandbox (scripts only, no
+   * dialogs) instead of the module frame's (`cellFrameSandbox`).
+   */
+  review?: CellFrameReview | null;
 }) {
   return (
     <iframe
       ref={frameRef}
       title={title}
       srcDoc={srcDoc}
-      sandbox={sandbox}
+      sandbox={cellFrameSandbox("module", review ?? undefined)}
       allow=""
       referrerPolicy="no-referrer"
       onLoad={onLoad}
@@ -1214,10 +1216,7 @@ export function ModuleFrame({
               full={fullSize.isFull}
               bare={fill}
               hidden={starting}
-              sandbox={cellFrameSandbox(
-                "module",
-                reviewKey ? (reviewRef.current ?? undefined) : undefined
-              )}
+              review={reviewKey ? reviewRef.current : null}
               onLoad={() => {
                 // The srcdoc's own load is the first; a later one is the
                 // frame leaving for another address.

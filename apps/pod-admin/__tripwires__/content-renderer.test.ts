@@ -195,8 +195,13 @@ describe("content is drawn, never injected", () => {
     expect(code.find((f) => f.path === door)?.body).toContain(
       "sandbox={CELL_FRAME_SANDBOX}"
     );
+    // The module frame's sandbox is the leaf's decision (`cellFrameSandbox`):
+    // `CELL_MODULE_FRAME_SANDBOX`, or the review sandbox (scripts only) for a
+    // cell not approved yet (Display's cell page previewing a version). Which
+    // one each gets is pinned by `module-frame.test.tsx` and
+    // `module-frame-review.test.tsx`.
     const moduleBody = code.find((f) => f.path === moduleDoor)?.body ?? "";
-    expect(moduleBody).toContain("sandbox={CELL_MODULE_FRAME_SANDBOX}");
+    expect(moduleBody).toContain('sandbox={cellFrameSandbox("module", ');
     // srcdoc only: the module frame never takes a `src` address.
     expect(moduleBody).not.toMatch(/<iframe\b[^>]*\ssrc=/);
     const sameOrigin = code.filter((f) => /allow-same-origin/.test(f.body));
@@ -259,6 +264,18 @@ describe("content is drawn, never injected", () => {
     // A cell's own page (`/open/cell/<key>`) runs a page cell as a
     // document's body does: the same bridged frame.
     const cellPage = join("app", "open", "_views", "cell-view.tsx");
+    // Display's cell page previews ONE kept version of a page cell in review
+    // mode: sample reads unless the person opts in, no link out
+    // (`module-frame-review.test.tsx`).
+    const versionPreview = join(
+      "app",
+      "(admin)",
+      "display",
+      "blocks",
+      "cells",
+      "_lib",
+      "cell-version-preview.tsx"
+    );
     expect(sites.sort()).toEqual(
       [
         pageSite,
@@ -266,6 +283,7 @@ describe("content is drawn, never injected", () => {
         previewDoor,
         connectedSite,
         cellPage,
+        versionPreview,
         ...proposalSites,
       ].sort()
     );
@@ -291,6 +309,16 @@ describe("content is drawn, never injected", () => {
           "cell-preview.tsx"
         ),
         join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
+        // The cell page draws its version's Preview (`CellVersionPreview`).
+        join(
+          "app",
+          "(admin)",
+          "display",
+          "blocks",
+          "cells",
+          "_lib",
+          "cell-console.tsx"
+        ),
         join("app", "(admin)", "display", "pages", "_lib", "page-console.tsx"),
         join("app", "_lib", "object", "views", "session-body.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
@@ -394,6 +422,18 @@ describe("content is drawn, never injected", () => {
           "kind-looks",
           "look-console.tsx"
         ),
+        // Display's cell page, its Preview of ONE kept version: in review
+        // mode, sample data unless the person opts in, one frame per page
+        // (`module-frame-review.test.tsx`).
+        join(
+          "app",
+          "(admin)",
+          "display",
+          "blocks",
+          "cells",
+          "_lib",
+          "cell-version-preview.tsx"
+        ),
       ].sort()
     );
     // Non-vacuity: the door mounts the frame by its name.
@@ -421,6 +461,16 @@ describe("content is drawn, never injected", () => {
           "cell-preview.tsx"
         ),
         join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
+        // The cell page draws its version's Preview (`CellVersionPreview`).
+        join(
+          "app",
+          "(admin)",
+          "display",
+          "blocks",
+          "cells",
+          "_lib",
+          "cell-console.tsx"
+        ),
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
         // Storage's page mounts the forecast section (`ForecastSection`).
         join("app", "(admin)", "storage", "page.tsx"),

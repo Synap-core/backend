@@ -15,7 +15,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
-const { h } = vi.hoisted(() => ({
+// Read by the mock factories, which are hoisted above the file.
+const { h, mutation } = vi.hoisted(() => ({
+  mutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
   h: {
     role: "owner" as string | null,
     spacesFail: false,
@@ -37,7 +39,6 @@ const query = (data: unknown, over: Record<string, unknown> = {}) => ({
   refetch: () => {},
   ...over,
 });
-const mutation = () => ({ mutateAsync: vi.fn(), isPending: false });
 
 vi.mock("../../../../../../lib/trpc", () => ({
   trpc: {
