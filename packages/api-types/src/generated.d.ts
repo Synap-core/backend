@@ -29566,6 +29566,8 @@ export interface ApplyGovConfigChangeResult {
 	ids: string[];
 	subject: SettingsUpdateProposalData["store"];
 }
+/** Where a kept version stands. Derived on read, never stored. */
+export type CellVersionState = "approved" | "draft" | "in_review" | "live" | "superseded";
 export interface RendererStatus {
 	bundle: {
 		reactVersion: string;
@@ -41002,6 +41004,171 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		versions: import("@trpc/server").TRPCBuiltRouter<{
+			ctx: Context;
+			errorShape: {
+				code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+				data: {
+					candidates?: {
+						id: string;
+						title: string | null;
+						type: string;
+					}[] | undefined;
+					captureQuestionStatus?: string | undefined;
+					causeUrl?: string | undefined;
+					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+					currentStatus?: string | null;
+					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+					expectedStatus?: string | null;
+					fieldErrors?: FieldErrors;
+					httpStatus: number;
+					opRef?: string | undefined;
+					path?: string;
+					pendingProposalId?: string | undefined;
+					proposalId?: string | undefined;
+					reasonCode?: string;
+					stack?: string;
+				};
+				message: string;
+			};
+			meta: object;
+			transformer: true;
+		}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+			approve: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					liveVersion: number | null;
+					typeKey: string;
+				};
+			}>;
+			get: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					approvedFrom: number | null;
+					cellId: string;
+					contentSha256: string | null;
+					createdAt: Date;
+					createdBy: string | null;
+					definition: {
+						anchorKinds: unknown;
+						category: unknown;
+						configSchema: unknown;
+						contentKind: unknown;
+						contentSha256: unknown;
+						defaultConfig: unknown;
+						defaultSize: unknown;
+						deps: unknown;
+						description: unknown;
+						externalHosts: unknown;
+						fallback: unknown;
+						icon: unknown;
+						minSize: unknown;
+						name: unknown;
+						placements: unknown;
+						reads: unknown;
+						rendererSource: unknown;
+						rendererType: unknown;
+						version: unknown;
+						viewRendererViewTypes: unknown;
+						writes: unknown;
+					};
+					draft: boolean;
+					liveVersion: number | null;
+					proposalId: string | null;
+					reviewProposalId: string | null;
+					state: CellVersionState;
+					typeKey: string;
+					version: number;
+					workspaceId: string | null;
+				};
+			}>;
+			list: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					cellId: string;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					liveVersion: number | null;
+					typeKey: string;
+					versions: {
+						approvedFrom: number | null;
+						contentSha256: string | null;
+						createdAt: Date;
+						createdBy: string | null;
+						draft: boolean;
+						name: string | null;
+						proposalId: string | null;
+						reviewProposalId: string | null;
+						state: CellVersionState;
+						version: number;
+					}[];
+					workspaceId: string | null;
+				};
+			}>;
+			revise: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					version: number;
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					version: number;
+				};
+			}>;
+			saveDraft: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					baseVersion?: number | undefined;
+					cellId: string;
+					changes: {
+						configSchema?: Record<string, unknown> | undefined;
+						contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | "widget" | undefined;
+						defaultConfig?: Record<string, unknown> | undefined;
+						description?: string | null | undefined;
+						icon?: string | null | undefined;
+						minSize?: {
+							h: number;
+							w: number;
+						} | null | undefined;
+						name?: string | undefined;
+						reads?: unknown;
+						rendererSource?: string | undefined;
+						viewTypes?: string[] | null | undefined;
+						writes?: unknown;
+					};
+				};
+				meta: object;
+				output: {
+					cellId: string;
+					version: number;
+				};
+			}>;
+			sendForReview: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					cellId: string;
+					reasoning?: string | undefined;
+					version: number;
+				};
+				meta: object;
+				output: {
+					deduped?: boolean;
+					proposalId: string;
+					reviewPath?: string;
+					reviewUrl?: string;
+					status: "proposed";
+				};
+			}>;
+		}>>;
 	}>>;
 	channelGateway: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;

@@ -484,8 +484,9 @@ export function registerCellsRoutes(app: HubHono): void {
       return c.json({ error: "Access denied to workspace" }, 403);
     }
 
-    // The grant bounds every key — the governance gate below runs for agents
-    // only, so a non-agent key would otherwise define renderer code unbounded.
+    // The grant bounds every key. Asked here, before the define-time checks,
+    // so a key refused by its grant reads that refusal first (the governance
+    // gate below asks it again).
     const grantDenied = await grantWriteDenial({
       subjectType: "cell",
       action: "define",
@@ -520,22 +521,24 @@ export function registerCellsRoutes(app: HubHono): void {
       // The view's name rides in the proposal so the reviewer sees where the
       // tile lands; whether the APPROVER may write that view is checked again
       // when it is approved (and, on the direct path, by `defineCell`).
-      const proposedPlacement =
-        placeOn && agentUserId
-          ? await checkCellPlacement(placeOn, {
-              cellWorkspaceId: workspaceId ?? null,
-              userId: userId ?? "",
-              permission: "read",
-            })
-          : undefined;
+      const proposedPlacement = placeOn
+        ? await checkCellPlacement(placeOn, {
+            cellWorkspaceId: workspaceId ?? null,
+            userId: userId ?? "",
+            permission: "read",
+          })
+        : undefined;
 
-      // Governance membrane — AGENT callers only. Operator-initiated defines
-      // (CLI `synap cell push` / `synap artifact`, which post to this same
-      // route with no agentUserId) stay DIRECT writes: hub-protocol calls are
-      // all branded source:"intelligence", so gating them unconditionally would
-      // route an operator's own CLI push to a proposal. Mirrors the identical
-      // `if (input.agentUserId)` carve-out in automationsRouter.create.
-      if (agentUserId) {
+      // Governance membrane — EVERY caller (founder, 7 Dec 2026: only an
+      // owner or admin of the space makes a cell version live). An agent
+      // always proposes. A person's own key (CLI `synap cell push` /
+      // `synap artifact`, no agentUserId) is branded `api`, not
+      // `intelligence`, so an owner's or admin's push stays a DIRECT write;
+      // the gate asks `manage` of a person for `cell/define`, so an editor's
+      // push is filed as a proposal an owner or admin approves (or refused
+      // with the route when nobody else could approve it). Before 7 Dec 2026
+      // a person's key skipped the gate and any editor wrote live.
+      {
         const { checkPermissionOrPropose, proposedMessageFor } =
           await import("../../../utils/permission-check.js");
         const perm = await checkPermissionOrPropose({
@@ -546,11 +549,10 @@ export function registerCellsRoutes(app: HubHono): void {
           action: "define",
           // Agent-authored AI-generated renderer source — brand the provenance
           // "intelligence" for consistent attribution/telemetry, matching the
-          // automation execute door (automations.ts). Reached only on the agent
-          // path (`if (agentUserId)`); on the not-agent defence-in-depth
-          // fall-through in checkPermissionOrPropose this now routes to a
-          // proposal instead of a direct grant — the safer direction.
-          source: "intelligence",
+          // automation execute door (automations.ts). A person's own key is
+          // `api`: the gate's human path (role check, a proposal for a role
+          // that cannot make the cell live).
+          source: agentUserId ? "intelligence" : "api",
           // Carry the FULL define input so the `cell/define` approve-executor
           // materializes a real cell on approval, not a labelled shell.
           data: {
@@ -584,7 +586,11 @@ export function registerCellsRoutes(app: HubHono): void {
         if ("denied" in perm && perm.denied) {
           return c.json({ error: perm.reason }, 403);
         }
-        if ("proposalId" in perm) {
+        if (
+          "proposalId" in perm &&
+          perm.proposalId &&
+          !("granted" in perm && perm.granted)
+        ) {
           return jsonGoverned(c, {
             status: "proposed",
             proposalId: perm.proposalId,
@@ -595,7 +601,9 @@ export function registerCellsRoutes(app: HubHono): void {
             ...(perm.deduped ? { deduped: true } : {}),
             message: proposedMessageFor(
               perm.proposalType,
-              "Cell definition proposed for review (AI-generated renderer source is governed) — it materializes on approval."
+              agentUserId
+                ? "Cell definition proposed for review (AI-generated renderer source is governed) — it materializes on approval."
+                : "Cell definition proposed for review: only an owner or admin of this space makes a cell version live. It materializes once one of them approves it."
             ),
             ...(advice.length > 0 ? { advice } : {}),
           });
