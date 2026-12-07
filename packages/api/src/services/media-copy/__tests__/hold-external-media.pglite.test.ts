@@ -232,7 +232,10 @@ beforeEach(() => {
 
 function serve(bytes: Buffer, type = "image/png") {
   return () =>
-    new Response(bytes, { status: 200, headers: { "content-type": type } });
+    new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: { "content-type": type },
+    });
 }
 
 const count = async (table: "entities" | "documents" | "relations") =>
