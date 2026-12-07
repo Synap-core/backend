@@ -197,6 +197,10 @@ describe("audience (admin links for admins only)", () => {
       { page: "review" },
       { page: "review", type: "changes" },
       { page: "accountSecurity" },
+      // Read-only for a member (decision 8ec6b558): reads floored on them.
+      { page: "tools" },
+      { page: "tools", focus: "c" },
+      { page: "rules" },
     ] as ConsoleTarget[]) {
       expect(consoleTargetVisibleTo(t, "member"), t.page).toBe(true);
     }

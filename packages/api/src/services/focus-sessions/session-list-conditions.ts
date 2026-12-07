@@ -119,6 +119,8 @@ export interface SessionListQuery {
    * (`session-topics.ts`, the resume read). A parsed query: never empty.
    */
   topics?: ReadonlyArray<{ words: readonly string[] }>;
+  /** With `topics`: sessions also admitted, the ones a topic means (`session-meaning.ts`). */
+  topicSessionIds?: readonly string[];
   /**
    * Only sessions filed in NO project (`projectId IS NULL`) — Home's "Unfiled".
    * A separate flag, not a project-lens value: in the shared scope filter a
@@ -246,6 +248,7 @@ export function sessionListConditions({
   ids,
   q,
   topics,
+  topicSessionIds,
   unfiled,
   includeTrackedRuns,
   trackId,
@@ -368,7 +371,7 @@ export function sessionListConditions({
     );
   }
   if (topics && topics.length > 0) {
-    conditions.push(sessionTopicsWhere(topics));
+    conditions.push(sessionTopicsWhere(topics, topicSessionIds));
   }
 
   return conditions;

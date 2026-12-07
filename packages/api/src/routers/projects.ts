@@ -6,7 +6,7 @@
  */
 
 import { z } from "zod";
-import { router, podProcedure } from "../trpc.js";
+import { router, podProcedure, podAdminProcedure } from "../trpc.js";
 import {
   projects,
   eq,
@@ -25,7 +25,10 @@ import {
   type PlaybookStageCategory,
 } from "@synap/playbooks";
 import { TRPCError } from "@trpc/server";
-import { isProjectIcon } from "@synap-core/types/projects";
+import {
+  colorSlotSchema,
+  identityIconSchema,
+} from "../schemas/visual-identity.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
 import { emitSideEffects } from "@synap/events";
@@ -40,6 +43,7 @@ import {
 } from "../utils/project-subject.js";
 import { getProjectPath } from "../services/projects/project-path.js";
 import { createProjectGoverned } from "../services/projects/create-project.js";
+import { readAdminProjectList } from "../services/projects/admin-list.js";
 import { updateProjectGoverned } from "../services/projects/update-project.js";
 import { deleteProjectGoverned } from "../services/projects/delete-project.js";
 import { fileEntitiesGoverned } from "../services/projects/file-entities.js";
@@ -109,11 +113,7 @@ export function resolveProjectPhaseCategory(
  * A project's icon on the wire: one emoji or `glyph:<lucide-name>`
  * (`isProjectIcon`, the one parser); `null` clears it, omitted = untouched.
  */
-const projectIconInput = z
-  .string()
-  .refine(isProjectIcon, "icon must be one emoji or glyph:<lucide-name>")
-  .nullable()
-  .optional();
+const projectIconInput = identityIconSchema.nullable().optional();
 
 export const projectsRouter = router({
   /**
@@ -212,6 +212,14 @@ export const projectsRouter = router({
         projects: withSubject,
       };
     }),
+
+  /**
+   * Admin: EVERY project on the pod, as a grid card reads it (decision
+   * 8ec6b558): identity, status, main goal, goal counts and the spaces it
+   * uses. Pod-admin only; a constant number of queries
+   * (`services/projects/admin-list.ts`). tRPC only: the Hub has no admin twin.
+   */
+  adminList: podAdminProcedure.query(() => readAdminProjectList()),
 
   /**
    * Get a single project by ID
@@ -495,7 +503,7 @@ export const projectsRouter = router({
         settings: z.record(z.string(), z.unknown()).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
         /** Identity-palette slot (1–12) — see `projects.update`. */
-        colorSlot: z.number().int().min(1).max(12).nullable().optional(),
+        colorSlot: colorSlotSchema.nullable().optional(),
         /** The place's mark: one emoji or `glyph:<lucide-name>` (0328). */
         icon: projectIconInput,
         /**
@@ -627,7 +635,7 @@ export const projectsRouter = router({
          * The project's colour as an identity-palette SLOT (1–12), never a
          * hex — see `projects.color_slot` (0271). `null` clears the choice.
          */
-        colorSlot: z.number().int().min(1).max(12).nullable().optional(),
+        colorSlot: colorSlotSchema.nullable().optional(),
         /** The place's mark (0328). `null` clears it. */
         icon: projectIconInput,
         /**

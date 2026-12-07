@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   appliedEdit,
+  beforeIsLive,
   htmlPages,
   htmlReadings,
   htmlReplaceCandidate,
@@ -166,24 +167,46 @@ describe("htmlPages — which two pages are honest to draw", () => {
   });
 });
 
-describe("htmlReadings — what can honestly be offered", () => {
-  it("offers all three when both pages are known and differ", () => {
+describe("htmlReadings — what the one frame can honestly show", () => {
+  it("offers Before, After and Lines when both pages are known and differ", () => {
     expect(htmlReadings({ before: OLD, after: PAGE })).toEqual([
-      "result",
-      "side",
+      "before",
+      "after",
       "lines",
     ]);
   });
 
-  it("offers the result alone when the old page is unknown", () => {
-    expect(htmlReadings({ before: null, after: PAGE })).toEqual(["result"]);
+  it("offers After alone when the old page is unknown", () => {
+    expect(htmlReadings({ before: null, after: PAGE })).toEqual(["after"]);
   });
 
-  it("offers the result alone when nothing changed, and says so", () => {
-    expect(htmlReadings({ before: PAGE, after: PAGE })).toEqual(["result"]);
+  it("offers After alone when nothing changed, and says so", () => {
+    expect(htmlReadings({ before: PAGE, after: PAGE })).toEqual(["after"]);
     expect(htmlUnchanged({ before: PAGE, after: PAGE })).toBe(true);
     expect(htmlUnchanged({ before: OLD, after: PAGE })).toBe(false);
     // Unknown is not "unchanged".
     expect(htmlUnchanged({ before: null, after: PAGE })).toBe(false);
+  });
+});
+
+describe("beforeIsLive — only the live page reads", () => {
+  const stamped = {
+    materialized: {
+      documentEdit: {
+        changes: [{ before: OLD, after: PAGE, title: null, sectionId: null }],
+      },
+    },
+  };
+
+  it("while it waits (or was rejected) Before is the live document", () => {
+    expect(beforeIsLive({ status: "pending", envelope: {} })).toBe(true);
+    expect(beforeIsLive({ status: "rejected", envelope: {} })).toBe(true);
+  });
+
+  it("once applied, or stamped, Before is a copy: it reads nothing", () => {
+    expect(beforeIsLive({ status: "approved", envelope: {} })).toBe(false);
+    expect(beforeIsLive({ status: "auto_approved", envelope: {} })).toBe(false);
+    expect(beforeIsLive({ status: "approved", envelope: stamped })).toBe(false);
+    expect(beforeIsLive({ status: "pending", envelope: stamped })).toBe(false);
   });
 });

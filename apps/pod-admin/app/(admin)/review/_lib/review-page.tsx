@@ -188,6 +188,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         id: p.id,
         proposalType: p.proposalType,
         targetType: p.targetType,
+        targetId: p.targetId,
         viewerCanReview: p.viewerCanReview,
         appName: p.appName,
         agentName: p.agentName,

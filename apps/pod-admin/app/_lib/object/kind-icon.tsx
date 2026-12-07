@@ -27,49 +27,66 @@ import {
   Bot,
   Box,
   Boxes,
+  BrainCircuit,
   Building2,
   Calendar,
+  CalendarDays,
   Camera,
   CheckSquare,
   ClipboardList,
   Code,
+  Columns,
   Database,
   FileText,
   FolderKanban,
+  GanttChart,
+  GitBranch,
+  GitCommitHorizontal,
   GitPullRequest,
   Globe,
   GraduationCap,
+  Grid3x3,
   Handshake,
   Image as ImageIcon,
+  Images,
   Keyboard,
   Laptop,
   LayoutDashboard,
   LayoutGrid,
   Lightbulb,
+  List,
+  Map as MapIcon,
+  MapPin,
   MessageSquare,
   Monitor,
   MonitorSmartphone,
+  Network,
   Newspaper,
+  PenTool,
   Play,
   Puzzle,
   Route,
   Rss,
   Scale,
   Server,
+  Sheet,
   ShieldCheck,
   SquareCode,
   SquareDashedBottomCode,
+  Table2,
   Terminal,
   TerminalSquare,
   TrendingUp,
   User,
   UserCheck,
+  Workflow,
   Wrench,
   Zap,
   type LucideIcon,
 } from "lucide-react";
 import {
   resolveObjectIcon,
+  resolveObjectIdentity,
   resolveObjectNoun,
   type ProfileIdentityInput,
 } from "@synap-core/types/vocabulary";
@@ -83,43 +100,59 @@ const BY_NAME: Record<string, LucideIcon> = {
   Bot,
   Box,
   Boxes,
+  BrainCircuit,
   Building2,
   Calendar,
+  CalendarDays,
   Camera,
   CheckSquare,
   ClipboardList,
   Code,
+  Columns,
   Database,
   FileText,
   FolderKanban,
+  GanttChart,
+  GitBranch,
+  GitCommitHorizontal,
   GitPullRequest,
   Globe,
   GraduationCap,
+  Grid3x3,
   Handshake,
   Image: ImageIcon,
+  Images,
   Keyboard,
   Laptop,
   LayoutDashboard,
   LayoutGrid,
   Lightbulb,
+  List,
+  Map: MapIcon,
+  MapPin,
   MessageSquare,
   Monitor,
   MonitorSmartphone,
+  Network,
   Newspaper,
+  PenTool,
   Play,
   Puzzle,
   Route,
   Rss,
   Scale,
   Server,
+  Sheet,
   ShieldCheck,
   SquareCode,
   SquareDashedBottomCode,
+  Table2,
   Terminal,
   TerminalSquare,
   TrendingUp,
   User,
   UserCheck,
+  Workflow,
   Wrench,
   Zap,
 };
@@ -133,6 +166,36 @@ export function kindIcon(
   profile?: ProfileIdentityInput | null
 ): LucideIcon {
   return BY_NAME[resolveObjectIcon(kind, profile)] ?? Box;
+}
+
+/** An object's type mark: its icon, its colour token and its type word. */
+export interface ObjectMark {
+  Icon: LucideIcon;
+  /** A `--synap-identity-*` token in `var()` (or a profile's own colour). */
+  color: string;
+  label: string;
+}
+
+/**
+ * An object's type mark, from the ONE door (`resolveObjectIdentity`): the
+ * icon and the colour of its kind, and for a view those of its lens
+ * (`subtype`: kanban, calendar, …; founder, 7 Dec 2026: each type its own
+ * colour AND icon). The label is always drawn beside it: colour is never
+ * the only cue.
+ */
+export function objectMark(
+  kind: string,
+  {
+    profile,
+    subtype,
+  }: { profile?: ProfileIdentityInput | null; subtype?: string | null } = {}
+): ObjectMark {
+  const identity = resolveObjectIdentity(kind, profile, subtype);
+  return {
+    Icon: BY_NAME[identity.icon] ?? Box,
+    color: identity.color,
+    label: identity.label,
+  };
 }
 
 export function kindLabel(kind: string): string {

@@ -59,8 +59,19 @@ export type CellFrameHostMessage =
  *   not-drawn  the renderer does not draw this object (a view type its cell
  *              has no drawing for): the host shows what it shows with no
  *              renderer (the object's identity card and its door to the app).
+ *   needs-subject  the renderer draws ONE object (a saved view, an entity, a
+ *              document) and was opened without it: nothing failed, it needs
+ *              input. The host says what it draws and lets the person pick
+ *              one, never "Couldn't draw" with a Retry that cannot succeed
+ *              (Board opened with only its key, 7 Dec 2026). Sent by a
+ *              renderer bundle's frame (synap-app `RendererFrame`,
+ *              `WhiteboardFrame`) as `bridge.error(message, "needs-subject")`.
+ *
+ * Additive: a host that does not know a reason drops it (`parseCellFrameMessage`)
+ * and treats the error as it treats any other, so an older console keeps its
+ * behaviour, and a host maps each reason it knows to its own state.
  */
-export const CELL_FRAME_ERROR_REASONS = ["not-drawn"] as const;
+export const CELL_FRAME_ERROR_REASONS = ["not-drawn", "needs-subject"] as const;
 export type CellFrameErrorReason = (typeof CELL_FRAME_ERROR_REASONS)[number];
 
 /** The longest error a frame may report; a longer one is cut. */

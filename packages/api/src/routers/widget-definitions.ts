@@ -19,6 +19,7 @@ import { getDb, and, eq, or, isNull, asc } from "@synap/database";
 import { widgetDefinitions, CONTENT_KINDS } from "@synap/database/schema";
 import { scopedDb, accessFor } from "../access/index.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { cellLiveRuleMessage } from "../services/cells/cell-live-rule.js";
 // SECURITY: `compileWidgetSource` is UN-ROUTED from this router — its only
 // caller was the `native` branch below. The import is REMOVED (not left
 // unused); the function itself is kept on disk at `../utils/widget-compiler.ts`
@@ -71,8 +72,21 @@ function extractCodeBlock(text: string): string {
   return text.trim();
 }
 
+/**
+ * How a generated cell looks, the same three lines the skill teaches
+ * (`skills/surfaces/cell-authoring.md`): the host owns the frame, the cell
+ * owns its content, and it draws only with token names the host declares.
+ * Until 7 Dec 2026 the prompt said nothing about colour, and generated cells
+ * guessed `--synap-bg`, `--synap-fg` and `--synap-foreground`.
+ */
+export const CELL_CODEGEN_LOOK_RULES = `How it looks: the host owns the frame, you own the content.
+- Never hard-code a background: leave html alone and keep the root or body transparent. The host paints the reader's surface (light or dark) behind your cell.
+- Set the text colour: \`color: var(--synap-color)\` on the root or body, \`font-family: var(--synap-font-body)\`.
+- Draw only with these tokens (no hex, no rgb, no other --synap- name): --synap-background (page surface), --synap-background-surface (a card or inset), --synap-color (text), --synap-muted (secondary text), --synap-border-color (borders), --synap-primary (the one accent), --synap-primary-button and --synap-primary-button-text (a filled button), --synap-success, --synap-warning, --synap-error, --synap-font-body, --synap-font-heading, --synap-font-mono, --synap-radius-card. Never --synap-bg, --synap-fg, --synap-foreground or --synap-text.
+- Show loading, empty and failed as three different states: a failed read says it failed, never "0 items".`;
+
 /** Compact system brief telling the IS how to author a frame cell. */
-function buildCellCodegenPrompt(
+export function buildCellCodegenPrompt(
   description: string,
   language: "react" | "module",
   existingCode: string | undefined
@@ -89,6 +103,7 @@ function buildCellCodegenPrompt(
   return [
     "You are a Synap Cell author. Generate ONLY the source code for a sandboxed frame cell.",
     language === "react" ? reactRules : moduleRules,
+    CELL_CODEGEN_LOOK_RULES,
     "Return the code in a single fenced code block, no prose before or after.",
     existingCode
       ? `Modify the following existing cell per the request, returning the FULL updated source:\n\n${existingCode}`
@@ -99,13 +114,12 @@ function buildCellCodegenPrompt(
     .join("\n\n");
 }
 
-function requireAdminRole(role: string | undefined | null) {
+function requireAdminRole(
+  role: string | undefined | null,
+  message = "Only workspace owners and admins can manage widget definitions."
+) {
   if (!["owner", "admin"].includes(role ?? "")) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "Only workspace owners and admins can manage widget definitions.",
-    });
+    throw new TRPCError({ code: "FORBIDDEN", message });
   }
 }
 
@@ -445,7 +459,10 @@ export const widgetDefinitionsRouter = router({
     .input(WidgetUpsertSchema)
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
-      requireAdminRole(ctx.workspaceRole);
+      // Writing a cell makes its version live: an owner or admin of the
+      // space only (founder, 7 Dec 2026, `cell-live-rule.ts`). Anyone else
+      // reads who can and the draft route.
+      requireAdminRole(ctx.workspaceRole, cellLiveRuleMessage("space"));
       // A key bound to one space writes cells in that space only (review H3).
       const workspaceId = resolveConfinedWorkspace(
         ctx.keyType,

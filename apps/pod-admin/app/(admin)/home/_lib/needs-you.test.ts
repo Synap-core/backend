@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { openIn, WORK_EXIT } from "../../../../lib/open-in";
 import {
   buildNeedsYou,
   formatAgeHours,
@@ -262,7 +261,7 @@ describe("buildNeedsYou link building", () => {
     );
   });
 
-  it("names the worst failing flow and opens Runs", () => {
+  it("names the worst failing flow, and lists each with its own page here", () => {
     const [row] = buildNeedsYou({
       sections: [
         section("failed_flows", "degraded", {
@@ -283,29 +282,26 @@ describe("buildNeedsYou link building", () => {
       ],
     }).rows;
     expect(row.headline).toBe("2 flows failing in the last 7 days");
-    expect(row.secondary).toBe("“AI Dev Session” failed 10 times");
-    // Runs left the console (`WORK_MOVED_TO_APP`): Work › Activity's
-    // Failed list, in the desktop app — not Work's default reading.
-    expect(row.action).toEqual({
-      kind: "link",
-      label: "Open in the desktop app",
-      exit: WORK_EXIT.failed,
-    });
-    expect(row.action.kind === "link" && row.action.exit.href).toBe(
-      "synap://open/app/sessions?view=activity&filter=failed"
-    );
+    // Pod admin handles what needs you (founder, 7 Dec 2026): the row opens
+    // in place, each failing flow a door to its own page here.
+    expect(row.action).toEqual({ kind: "expand", label: "Show flows" });
+    expect(
+      row.items.map((i) => [i.label, i.meta, i.exit?.href ?? null])
+    ).toEqual([
+      ["CRM Hygiene", "failed 1 time", null],
+      ["AI Dev Session", "failed 10 times", "/open/playbook/pb-1"],
+    ]);
+    expect(row.items.every((i) => !i.exit?.isDesktopLink)).toBe(true);
   });
 
-  it("keeps the desktop link when a moved section's detail drifted", () => {
+  it("sends nobody to another app when a moved section's detail drifted", () => {
     // `failed_flows` with no `failingFlows` falls back to the server headline,
-    // still linked to its reading in the desktop app.
+    // and no page here names its flows: no link, rather than another app.
     const [row] = buildNeedsYou({
       sections: [section("failed_flows", "degraded", {}, "Flows are failing")],
     }).rows;
     expect(row.headline).toBe("Flows are failing");
-    expect(row.action.kind === "link" && row.action.exit).toEqual(
-      WORK_EXIT.failed
-    );
+    expect(row.action).toEqual({ kind: "none" });
   });
 
   it("falls back to the failed-run total when no flow is named", () => {
@@ -321,7 +317,7 @@ describe("buildNeedsYou link building", () => {
     expect(row.secondary).toBe("3 failed runs");
   });
 
-  it("sends stuck runs to Work in the app, naming the oldest", () => {
+  it("lists stuck runs, each opening its own run page here, naming the oldest", () => {
     const [row] = buildNeedsYou({
       sections: [
         section("stuck_runs", "degraded", {
@@ -339,14 +335,15 @@ describe("buildNeedsYou link building", () => {
     }).rows;
     expect(row.headline).toBe("1 run still going after 24h, 1 more idle");
     expect(row.secondary).toBe("Oldest: “Sync”, 30h");
-    expect(row.action).toEqual({
-      kind: "link",
-      label: "Open in the desktop app",
-      exit: WORK_EXIT.moving,
-    });
-    expect(row.action.kind === "link" && row.action.exit.href).toBe(
-      "synap://open/app/sessions?view=moving"
-    );
+    expect(row.action).toEqual({ kind: "expand", label: "Show runs" });
+    // A run is addressed by id AND flow type; one with no valid flow type is
+    // named, not linked.
+    expect(
+      row.items.map((i) => [i.label, i.meta, i.exit?.href ?? null])
+    ).toEqual([
+      ["Sync", "running 30h", "/open/run/r1?flowType=playbook"],
+      ["Import", "idle 42 min", null],
+    ]);
   });
 
   it("sends agents at their proposal cap to Agents", () => {
@@ -381,15 +378,69 @@ describe("buildNeedsYou link building", () => {
     expect(row.action.kind === "link" && row.action.exit.href).toBe("/kinds");
   });
 
-  it("keeps the approve-rate finding's tuning in the app", () => {
+  it("tunes the approve-rate finding's rules here, in Settings › Review", () => {
     const [row] = buildNeedsYou({
       sections: [section("review_queue", "attention")],
     }).rows;
     expect(row.action).toEqual({
       kind: "link",
       label: "Tune rules",
-      exit: openIn({ kind: "settings", section: "ai-governance" }),
+      exit: { href: "/settings/review", isDesktopLink: false },
     });
+  });
+
+  it("no row or item of Needs you opens another app (founder, 7 Dec 2026)", () => {
+    const keys = [
+      "resources",
+      "review_backlog",
+      "capabilities",
+      "failed_flows",
+      "stuck_runs",
+      "agent_activity",
+      "duplicate_proposals",
+      "review_queue",
+      "quality_by_prompt_version",
+      "schema_hygiene",
+      "schema_contract",
+      "some_future_section",
+    ];
+    const { rows, hiddenRows } = buildNeedsYou({
+      sections: keys.map((k) =>
+        section(k, "degraded", {
+          pending: 1,
+          verbsAwaitingEnable: 1,
+          failingFlows: 1,
+          flows: [
+            {
+              flowName: "F",
+              failedCount: 1,
+              flowType: "automation",
+              flowId: "a1",
+            },
+          ],
+          count: 1,
+          oldest: [
+            { id: "r1", flowType: "automation", flowName: "R", ageHours: 30 },
+          ],
+          overCap: [{}],
+          clusters: [{}],
+          zeroEntityKinds: [{ profileId: "p1", displayName: "K" }],
+        })
+      ),
+      syncErrors: [{ id: "peer", label: "Laptop", error: "x" }],
+      updateIssue: null,
+    });
+    const exits = [...rows, ...hiddenRows].flatMap((r) => [
+      ...(r.action.kind === "link" ? [r.action.exit] : []),
+      ...r.items.flatMap((i) => (i.exit ? [i.exit] : [])),
+    ]);
+    expect(exits.length).toBeGreaterThan(5);
+    expect(exits.filter((e) => e.isDesktopLink)).toEqual([]);
+    for (const r of [...rows, ...hiddenRows]) {
+      if (r.action.kind === "link") {
+        expect(r.action.label).not.toMatch(/desktop app|Relay|Synap app/);
+      }
+    }
   });
 
   it("lets failing peers expand in place", () => {
@@ -415,8 +466,12 @@ describe("buildNeedsYou for a member (D8)", () => {
 
   it("keeps only rows whose page a member can open, plus unplaced keys", () => {
     const result = buildNeedsYou({ sections, audience: "member" });
+    // `capabilities` leads to Tools, a member page since decision 8ec6b558
+    // (backend#1640); its data is floored on the caller (diagnose/global.ts,
+    // userVisibleWhere). `failed_flows` still leads to an admin page.
     expect(result.rows.map((r) => r.key)).toEqual([
       "review_backlog",
+      "capabilities",
       "review_queue",
       "brand_new_check",
     ]);

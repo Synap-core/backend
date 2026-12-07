@@ -85,11 +85,27 @@ describe("the side nav's sections", () => {
     expect(requests?.[0]).toContain(">3<");
   });
 
-  it("gives a member their own rows only", () => {
+  it("gives a member their own rows, and Tools and Rules, only", () => {
     const html = draw("member", "/home");
     expect(link(html, "/my-devices")).not.toBeNull();
     expect(link(html, "/my-connections")).not.toBeNull();
-    for (const href of ["/pod", "/data", "/devices", "/applications"]) {
+    // Engine and Rules and access lead a member to the one page each opens
+    // to them; the sections' own pages stay admin pages.
+    expect(link(html, "/tools")).not.toBeNull();
+    expect(link(html, "/rules")).not.toBeNull();
+    for (const href of [
+      "/pod",
+      "/data",
+      "/devices",
+      "/applications",
+      "/engine",
+      "/governance",
+      "/processes",
+      "/automations",
+      "/members",
+      "/agents",
+      "/marketplace",
+    ]) {
       expect(link(html, href), href).toBeNull();
     }
   });

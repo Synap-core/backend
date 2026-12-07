@@ -147,6 +147,14 @@ export interface ClaimedDocumentRevision {
   contentChanged: boolean;
   /** Checkpoint-only claim that found nothing new to record. */
   skipped: boolean;
+  /**
+   * The checkpoint row that holds the content as it stands after this claim,
+   * when the claim knows one: the row it cut, or, for a checkpoint-only claim
+   * that found nothing new (`skipped`), the last checkpoint it matched. A
+   * proposal records it as the BASE it was drafted on, so its approval can
+   * merge with what was written since (`services/document-patch/draft-merge`).
+   */
+  contentVersionId: string | null;
 }
 
 /** The storage checksum format (`sha256:<hex>`) — the one every provider stamps. */
@@ -339,6 +347,7 @@ export async function claimDocumentRevision(
   let undoVersionId: string | null = null;
   let checkpointVersionId: string | null = null;
   let skipped = false;
+  let matchedVersionId: string | null = null;
 
   if (!writesContent) {
     // Checkpoint-only (snapshot). The content is whatever the last writer
@@ -349,6 +358,7 @@ export async function claimDocumentRevision(
       !!lastRow && checksumMatchesContent(lastRow.checksum, current);
     if (unchanged && options.skipIfUnchanged) {
       skipped = true;
+      matchedVersionId = lastRow?.id ?? null;
     } else {
       checkpointVersionId = await insertRow(
         current,
@@ -422,6 +432,7 @@ export async function claimDocumentRevision(
     authorSwitched,
     contentChanged: writesContent,
     skipped,
+    contentVersionId: checkpointVersionId ?? matchedVersionId,
   };
 }
 

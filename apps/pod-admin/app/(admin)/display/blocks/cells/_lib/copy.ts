@@ -20,6 +20,7 @@ export const en = {
   "cells.used": "Used by {names}",
   "cells.used.more": "Used by {names} and {more} more",
   "cells.unused": "Not used",
+  "cells.mark.used": "In use",
   "cells.unused.partial": "Not used where it could be checked",
   "cells.empty": "No cells on this pod.",
   "cells.noMatch": "No cell matches these filters.",
@@ -51,7 +52,6 @@ export const en = {
   "cells.apply.hint": "It will draw the {part} of the kind you choose.",
   "cells.apply.kindsFailed": "Couldn’t read the pod’s kinds.",
   "cells.code.none": "No source to show here: the app draws this cell.",
-  "cells.menu.openPage": "Open its own page",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -69,6 +69,7 @@ export const fr: Catalog<typeof en> = {
   "cells.used": "Utilisée par {names}",
   "cells.used.more": "Utilisée par {names} et {more} autres",
   "cells.unused": "Inutilisée",
+  "cells.mark.used": "Utilisée",
   "cells.unused.partial": "Inutilisée là où on a pu vérifier",
   "cells.empty": "Aucune cellule sur ce pod.",
   "cells.noMatch": "Aucune cellule ne correspond à ces filtres.",
@@ -102,7 +103,6 @@ export const fr: Catalog<typeof en> = {
   "cells.apply.kindsFailed": "Impossible de lire les types du pod.",
   "cells.code.none":
     "Aucune source à montrer ici : l’app dessine cette cellule.",
-  "cells.menu.openPage": "Ouvrir sa propre page",
 };
 
 export const CATALOGS = { en, fr };

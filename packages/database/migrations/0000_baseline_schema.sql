@@ -3597,6 +3597,11 @@ CREATE TABLE IF NOT EXISTS "widget_definition_versions" (
   PRIMARY KEY ("widget_definition_id", "version")
 );
 
+-- Draft versions (0482): a draft is kept beside the live one and never moves
+-- the pointer; a version made live from a draft names it.
+ALTER TABLE "widget_definition_versions" ADD COLUMN IF NOT EXISTS "draft" boolean NOT NULL DEFAULT false;
+ALTER TABLE "widget_definition_versions" ADD COLUMN IF NOT EXISTS "approved_from" integer;
+
 -- frame_read_log (0456): one row per read a framed surface asked the frame
 -- read door for, answered or refused. No foreign key (an append log).
 CREATE TABLE IF NOT EXISTS "frame_read_log" (
@@ -5543,6 +5548,9 @@ CREATE TABLE IF NOT EXISTS "renderer_bundle_updates" (
   "paused_at"           timestamptz,
   "updated_at"          timestamptz NOT NULL DEFAULT now()
 );
+-- 0481: the soak counts from the oldest version the pod has waited on.
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_version" text;
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_published_at" timestamptz;
 
 -- Account recovery codes (0294). Pod-local one-time look-up secrets; only a
 -- scrypt hash is stored. One batch per user; used_at NULL = unused.
