@@ -27,6 +27,7 @@ import {
   hostModulesReadThroughManifest,
   hostModulesState,
   withKitLayers,
+  type HostModuleManifestQuery,
 } from "./use-host-modules";
 import {
   answerModuleRequest,
@@ -61,7 +62,7 @@ const manifest = (setSha256 = "s1"): HostModuleManifest => ({
     sha256,
   })),
 });
-const answered = (data: unknown) => ({
+const answered = (data: unknown): HostModuleManifestQuery => ({
   error: null,
   data,
   refetch: () => {},
