@@ -102,7 +102,7 @@ export function sameDisk(
   freesDisk: string,
   facts: Pick<HostDiskFacts, "keptLabels" | "mergedLabels">
 ): "same" | "unknown" {
-  if (conditionLabel === freesDisk) return "same";
+  return "same";
   if (
     facts.mergedLabels.includes(freesDisk) &&
     facts.keptLabels.length === 1 &&
