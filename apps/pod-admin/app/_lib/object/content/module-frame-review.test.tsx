@@ -1,5 +1,5 @@
 /**
- * A module cell run in REVIEW MODE by pod admin (the cell page's Preview of
+ * A cell (module or HTML page) run in REVIEW MODE by pod admin (the cell page's Preview of
  * a kept version, Display › Cells): the leaf's review mode
  * (`@synap-core/types/cell-bridge`, `review-mode.ts`) turned on by this host,
  * with BOTH halves (the host option and the sandbox), and its reads named as
@@ -33,6 +33,7 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import { ModuleFrame, createModuleFrameHost } from "./module-frame";
+import { createPageFrameHost } from "./html-frame";
 import type { BridgeClient } from "./html-bridge-reads";
 
 const CELL = "33333333-3333-4333-8333-333333333333";
@@ -201,5 +202,77 @@ describe("a cell version in review: what it may do", () => {
     );
     expect(attr(tag, "sandbox")).toBe("allow-scripts allow-modals");
     expect(unescape(attr(tag, "srcdoc") ?? "")).toContain("api.example.com");
+  });
+});
+
+describe("an HTML-page cell version in review: what it reads", () => {
+  function pageHarness(review: CellFrameReview) {
+    const posted: Record<string, unknown>[] = [];
+    const frame = {
+      postMessage: (message: unknown) =>
+        posted.push(message as Record<string, unknown>),
+    };
+    const calls: Array<[string, unknown]> = [];
+    const client = {
+      surfaces: {
+        frameRead: {
+          query: async (input: unknown) => {
+            calls.push(["surfaces.frameRead", input]);
+            return { id: ENTITY };
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    const onMessage = createPageFrameHost({
+      frameWindow: () => frame,
+      client,
+      surface: { kind: "cell-version", cellId: CELL, version: 3 },
+      workspaceId: "ws-1",
+      review,
+    });
+    void onMessage({
+      source: frame,
+      origin: "null",
+      data: { type: "synap:hello" },
+      ports: [
+        {
+          postMessage: (m: unknown) => {
+            if ((m as { type?: unknown }).type !== "synap:channel:ready")
+              frame.postMessage(m);
+          },
+        },
+      ],
+    });
+    const send = (data: unknown) =>
+      onMessage({ source: frame, origin: "null", data });
+    return { posted, calls, send };
+  }
+
+  it("on sample data, the page's read is the host's sample and the pod is never asked", async () => {
+    const sample = vi.fn(async () => SAMPLE_ANSWER);
+    const h = pageHarness({ source: "pod", sample });
+    await h.send(READ);
+    expect(h.calls).toEqual([]);
+    expect(sample).toHaveBeenCalledWith("entities.get", { id: ENTITY });
+  });
+
+  it("on the person's data, the page reads as the VERSION, with the opt-in", async () => {
+    const h = pageHarness({
+      source: "pod",
+      sample: async () => SAMPLE_ANSWER,
+      withMyData: true,
+    });
+    await h.send(READ);
+    expect(h.calls).toEqual([
+      [
+        "surfaces.frameRead",
+        {
+          surface: { kind: "cell-version", cellId: CELL, version: 3 },
+          op: "entities.get",
+          params: { id: ENTITY },
+          withMyData: true,
+        },
+      ],
+    ]);
   });
 });

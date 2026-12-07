@@ -14,10 +14,10 @@
  * read. Then the frame reads through the pod's door with the person's
  * opt-in, only what the version declares, read only.
  *
- * A version whose source is an HTML page runs with NO bridge (it reads
- * nothing: pod admin's page frame has no review mode yet). A cell made for a
- * subject (a record, a view, a document) has nothing to draw without one: it
- * says so (`PreviewState` empty), never "couldn't draw".
+ * A module cell runs in its module frame, an HTML page in the page frame,
+ * both in review mode. A cell made for a subject (a record, a view, a
+ * document) has nothing to draw without one: it says so (`PreviewState`
+ * empty), never "couldn't draw".
  */
 import { Button } from "@heroui/react";
 import { Box, ShieldCheck } from "lucide-react";
@@ -87,23 +87,11 @@ export function CellVersionPreview({
     );
   }
   const source = moduleCellSource(def);
-  if (!source) {
-    const page = cellEmbedRead({ isLoading: false, error: null, data: def });
-    if (page.state === "page" && !page.tooLarge) {
-      return (
-        <div className="flex flex-col gap-3">
-          <PreviewCaption>
-            {t("cells.preview.noData", { n: version })}
-          </PreviewCaption>
-          <HtmlFrame
-            html={page.html}
-            workspaceId={workspaceId}
-            title={title}
-            bridge={false}
-          />
-        </div>
-      );
-    }
+  const page = source
+    ? null
+    : cellEmbedRead({ isLoading: false, error: null, data: def });
+  const html = page?.state === "page" && !page.tooLarge ? page.html : null;
+  if (!source && html === null) {
     return (
       <PreviewState
         kind="app"
@@ -113,6 +101,10 @@ export function CellVersionPreview({
       />
     );
   }
+  const review = mine ? ON_MY_DATA : ON_SAMPLE;
+  const readSurface = { kind: "cell-version" as const, cellId, version };
+  // Another version, or the other data, is another frame run.
+  const run = `${version}:${mine ? "mine" : "sample"}`;
   const reads = declaredWords(definition.reads);
   // A version that reads nothing has no "my data" to run on.
   const canOptIn = reads.kind !== "none";
@@ -146,16 +138,26 @@ export function CellVersionPreview({
           onCancel={() => setAsking(false)}
         />
       )}
-      <ModuleCell
-        // Another version, or the other data, is another frame run.
-        key={`${version}:${mine ? "mine" : "sample"}`}
-        source={source}
-        identity={{ typeKey: cellKey }}
-        workspaceId={workspaceId}
-        title={title}
-        review={mine ? ON_MY_DATA : ON_SAMPLE}
-        readSurface={{ kind: "cell-version", cellId, version }}
-      />
+      {source ? (
+        <ModuleCell
+          key={run}
+          source={source}
+          identity={{ typeKey: cellKey }}
+          workspaceId={workspaceId}
+          title={title}
+          review={review}
+          readSurface={readSurface}
+        />
+      ) : (
+        <HtmlFrame
+          key={run}
+          html={html ?? ""}
+          workspaceId={workspaceId}
+          title={title}
+          surface={readSurface}
+          review={review}
+        />
+      )}
     </div>
   );
 }

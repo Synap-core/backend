@@ -31,6 +31,7 @@ import {
   resetFrameChannel,
   type CellBridgeEventLike,
   type CellBridgeTarget,
+  type CellFrameReview,
   type SurfaceContext,
   frameTokensCss,
   wrapHtmlForFrame,
@@ -116,6 +117,15 @@ export function frameBackdrop(themed: boolean): "bg-transparent" | "bg-white" {
   return themed ? "bg-transparent" : "bg-white";
 }
 
+/** A cell version's surface from its key (`<cellId>@<version>`), or null. */
+function cellVersionSurfaceOf(key: string): FrameSurface | null {
+  const at = key.lastIndexOf("@");
+  const version = Number(key.slice(at + 1));
+  return at > 0 && Number.isInteger(version) && version > 0
+    ? { kind: "cell-version", cellId: key.slice(0, at), version }
+    : null;
+}
+
 /** The sandboxed element itself. Presentational: no bridge, no data. */
 export function SandboxedFrame({
   srcDoc,
@@ -175,13 +185,24 @@ export function createPageFrameHost(options: {
   /** The page's space: a cell's reads run in it (a page reads in its own). */
   workspaceId: string | null;
   context?: () => Promise<SurfaceContext>;
+  /**
+   * The page is not approved yet (a kept cell version, previewed): the leaf's
+   * review mode answers its reads from sample data unless the person opted
+   * in, and then the door reads carry that opt-in (`review-mode.ts`).
+   */
+  review?: CellFrameReview;
 }): (event: CellBridgeEventLike) => Promise<void> {
+  const review = options.review;
   return createCellBridgeHost({
     frameWindow: options.frameWindow,
     read: frameReadFor(options.client, options.surface, {
       workspaceId: options.workspaceId,
+      ...(review?.source === "pod" && review.withMyData === true
+        ? { withMyData: true }
+        : {}),
     }),
     ...(options.context ? { context: options.context } : {}),
+    ...(review ? { review } : {}),
   });
 }
 
@@ -203,6 +224,7 @@ export function HtmlFrame({
   bridge = true,
   anchor,
   surface,
+  review,
 }: {
   html: string;
   /** The page's space: the lens every read is stamped with. */
@@ -236,6 +258,13 @@ export function HtmlFrame({
    * draws, but reads nothing of the viewer's pod.
    */
   bridge?: boolean;
+  /**
+   * A page not approved yet, run in REVIEW MODE (`review-mode.ts`): its
+   * reads answered from the host's sample data unless the person chose "Run
+   * with my data", and no link leaves it. Its sandbox is already the review
+   * one (scripts only).
+   */
+  review?: CellFrameReview | null;
 }) {
   const client = trpc.useUtils().client;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -319,14 +348,19 @@ export function HtmlFrame({
 
   // The surface by value: a caller's new but equal object keeps the bridge.
   const surfaceKind = surface?.kind ?? null;
-  // A page frame runs no review: a cell version's surface reads nothing here.
   const surfaceKey = surface
     ? surface.kind === "cell"
       ? surface.typeKey
       : surface.kind === "document"
         ? surface.id
-        : null
+        : `${surface.cellId}@${surface.version}`
     : null;
+  // Review mode by value; the sample read is the caller's stable function.
+  const reviewKey = review
+    ? `${review.source}:${review.source === "pod" && review.withMyData === true ? "mine" : "sample"}`
+    : "";
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
   // The door every read of this frame goes to, as a mark on the frame.
   const reads =
     bridge && surfaceKind && surfaceKey
@@ -339,13 +373,16 @@ export function HtmlFrame({
         ? { kind: "cell", typeKey: surfaceKey }
         : surfaceKind === "document" && surfaceKey
           ? { kind: "document", id: surfaceKey }
-          : null;
+          : surfaceKind === "cell-version" && surfaceKey
+            ? cellVersionSurfaceOf(surfaceKey)
+            : null;
     const host = createPageFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
       surface: readAs,
       workspaceId,
       context: answerContext,
+      ...(reviewKey && reviewRef.current ? { review: reviewRef.current } : {}),
     });
     const onMessage = (event: MessageEvent) => void host(event);
     window.addEventListener("message", onMessage);
@@ -360,6 +397,7 @@ export function HtmlFrame({
     refusal,
     run,
     answerContext,
+    reviewKey,
   ]);
 
   // The link door and the "open this" intent: the page asks, the reader's
@@ -367,7 +405,12 @@ export function HtmlFrame({
   // `frame-link-door`). They answer with or without the data bridge: a
   // preview with no bridge has links too, and an unanswered click would be a
   // dead link.
-  const linkDoor = useFrameLinkDoor(frameRef, !left && !refusal, run);
+  // In review no link leaves the page: the door does not listen.
+  const linkDoor = useFrameLinkDoor(
+    frameRef,
+    !left && !refusal && !reviewKey,
+    run
+  );
 
   if (refusal) {
     const t = frameT();
