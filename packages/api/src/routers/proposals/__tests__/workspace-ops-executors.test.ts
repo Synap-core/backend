@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   materialize: vi.fn(),
   applyMove: vi.fn(),
   applyShare: vi.fn(),
+  setIgnore: vi.fn(),
   membership: { role: "owner" } as { role: string } | null,
   proposalStatus: "pending",
   updates: [] as unknown[],
@@ -82,6 +83,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
+    getDb: async () => ({}),
+    eventRepository: {},
+    WorkspaceRepository: class {
+      setHealthIgnore(...a: unknown[]) {
+        return h.setIgnore(...a);
+      }
+    },
     getWorkspaceMembership: async () => h.membership,
     db: {
       // The proposal door's one statement (`WITH … UPDATE`).
@@ -168,6 +176,7 @@ beforeEach(() => {
     h.materialize,
     h.applyMove,
     h.applyShare,
+    h.setIgnore,
   ])
     fn.mockReset();
   h.ctxs = [];
@@ -380,4 +389,57 @@ describe("workspace/update — a move into the space, a share with it", () => {
       expect(h.updates).toHaveLength(0);
     }
   );
+});
+
+describe("workspace/update — set_health_ignore", () => {
+  it("records the trimmed key and reason through the ONE writer, as the approver", async () => {
+    const res = await run("workspace/update", {
+      id: WS,
+      operation: "set_health_ignore",
+      key: " relation-as-property:deal.owner ",
+      reason: " global property def ",
+    });
+    expect(h.setIgnore).toHaveBeenCalledWith(
+      WS,
+      "relation-as-property:deal.owner",
+      "global property def",
+      APPROVER
+    );
+    expect(res).toMatchObject({ success: true, primaryId: WS });
+    expect(h.updates).toHaveLength(1);
+  });
+
+  it("reason null is the removal", async () => {
+    await run("workspace/update", {
+      id: WS,
+      operation: "set_health_ignore",
+      key: "always-on-skills",
+      reason: null,
+    });
+    expect(h.setIgnore).toHaveBeenCalledWith(
+      WS,
+      "always-on-skills",
+      null,
+      APPROVER
+    );
+  });
+
+  it.each([
+    ["a key the health check cannot produce", { key: "bogus", reason: "x" }],
+    ["a missing reason (never read as a removal)", { key: "always-on-skills" }],
+    [
+      "a blank reason",
+      { key: "relation-as-property:deal.owner", reason: "   " },
+    ],
+  ])("%s is refused and nothing is written or approved", async (_n, body) => {
+    await expect(
+      run("workspace/update", {
+        id: WS,
+        operation: "set_health_ignore",
+        ...body,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.setIgnore).not.toHaveBeenCalled();
+    expect(h.updates).toHaveLength(0);
+  });
 });
