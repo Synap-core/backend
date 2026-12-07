@@ -7,6 +7,7 @@ import {
   CELL_BRIDGE_WRITE_REFUSED,
   CELL_FRAME_MAX_BYTES,
   CELL_FRAME_SANDBOX,
+  CELL_FRAME_THEMED_BASE,
   FRAME_OPEN_KINDS,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
@@ -14,6 +15,7 @@ import {
   cellFrameHeadBlock,
   frameExternalOrigins,
   frameTokensCss,
+  frameUsesTokens,
   htmlByteLength,
   isCellBridgeReadOp,
   narrowHomeToSpace,
@@ -374,6 +376,87 @@ describe("the host's tokens in the frame", () => {
         getPropertyValue: () => "red",
       })
     ).toBe("");
+  });
+});
+
+/*
+ * The themed base (diagnosis 906929e9-7620-4ad7-af76-7fca174cc56b, 3a): a
+ * page that draws with the host's tokens gets the reader's surface, text
+ * colour and body font behind it; every other page is framed as before. The
+ * fixtures are the shapes of the real cards and pages on the pod (7 Dec 2026).
+ */
+describe("the themed base: the host owns the frame, the author owns the content", () => {
+  const TOKENS = ":root{--synap-background:#26211c;--synap-color:#f4ecdc}";
+  const BASE = `<style data-synap-base>${CELL_FRAME_THEMED_BASE}</style>`;
+  // A generated card as the skill taught it: transparent body, token text.
+  const CARD =
+    "<!DOCTYPE html><html><head><style>body { background: transparent; color: var(--synap-foreground); }</style></head><body><div class=card>Léa</div></body></html>";
+  // A card that paints its own dark page with no token (code-intelligence-graph).
+  const OWN_DARK =
+    "<!DOCTYPE html><html><head><style>body { background: #0f1117; color: #e2e8f0; }</style></head><body>graph</body></html>";
+  // A report that reads the tokens AND paints its own body (D1 v2 design page).
+  const OWN_BODY =
+    "<!doctype html><html><head><style>html,body{margin:0}body{background:var(--synap-background);color:var(--synap-foreground)}</style></head><body>report</body></html>";
+
+  it("a page that reads the tokens gets the base, after the tokens and before every byte the author wrote", () => {
+    const out = wrapHtmlForFrame(CARD, { tokens: TOKENS });
+    const tokens = out.indexOf("<style data-synap-tokens>");
+    const base = out.indexOf(BASE);
+    expect(tokens).toBeGreaterThan(-1);
+    expect(base).toBeGreaterThan(tokens);
+    expect(base).toBeLessThan(out.indexOf("<script>"));
+    expect(base).toBeLessThan(out.indexOf("body { background: transparent"));
+    expect(out.startsWith("<!DOCTYPE html>")).toBe(true);
+  });
+
+  it("paints the reader's surface, text colour and body font, at zero specificity and never !important", () => {
+    expect(CELL_FRAME_THEMED_BASE).toBe(
+      ":where(html){background:var(--synap-background);color:var(--synap-color);font-family:var(--synap-font-body)}"
+    );
+    // `:where()` has no specificity: any author rule on html, body or a class
+    // outranks it, and it sits before them, so it loses every tie too.
+    expect(CELL_FRAME_THEMED_BASE.startsWith(":where(html){")).toBe(true);
+    expect(CELL_FRAME_THEMED_BASE).not.toContain("!important");
+    expect(CELL_FRAME_THEMED_BASE).not.toMatch(/(^|[,}])\s*(html|body)\s*\{/);
+  });
+
+  it("a page that paints its own background with no token is framed byte for byte as before", () => {
+    expect(wrapHtmlForFrame(OWN_DARK, { tokens: TOKENS })).toBe(
+      "<!DOCTYPE html>" +
+        cellFrameHeadBlock({ tokens: TOKENS }) +
+        OWN_DARK.slice("<!DOCTYPE html>".length)
+    );
+    expect(wrapHtmlForFrame(OWN_DARK, { tokens: TOKENS })).not.toContain(
+      "data-synap-base"
+    );
+  });
+
+  it("a page that reads the tokens and paints its own body keeps every rule it wrote, unchanged and after the base", () => {
+    const out = wrapHtmlForFrame(OWN_BODY, { tokens: TOKENS });
+    const authored = OWN_BODY.slice("<!doctype html>".length);
+    expect(out.endsWith(authored)).toBe(true);
+    expect(out.indexOf(BASE)).toBeLessThan(out.indexOf(authored));
+    // The only bytes added for it are the base itself.
+    expect(out.replace(BASE, "")).toBe(
+      "<!doctype html>" + cellFrameHeadBlock({ tokens: TOKENS }) + authored
+    );
+  });
+
+  it("no tokens handed in: no base, even for a page that reads them (a base with no values paints nothing honest)", () => {
+    expect(wrapHtmlForFrame(CARD)).not.toContain("data-synap-base");
+    expect(wrapHtmlForFrame(CARD, { tokens: "" })).not.toContain(
+      "data-synap-base"
+    );
+  });
+
+  it("frameUsesTokens: a var(--synap-…) read, nothing else", () => {
+    expect(frameUsesTokens(CARD)).toBe(true);
+    expect(
+      frameUsesTokens("<p style='color: var( --synap-color )'>a</p>")
+    ).toBe(true);
+    expect(frameUsesTokens(OWN_DARK)).toBe(false);
+    // Declaring a token of its own is not wearing the host's.
+    expect(frameUsesTokens(":root{--synap-x:red}")).toBe(false);
   });
 });
 
