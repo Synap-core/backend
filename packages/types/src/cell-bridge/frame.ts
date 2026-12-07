@@ -6,6 +6,7 @@
 import { CELL_BRIDGE_SDK } from "./sdk.js";
 import { CELL_FRAME_LINK_DOOR } from "./frame-links.js";
 import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
+import { CELL_FRAME_HOTKEY_SCRIPT } from "./frame-hotkeys.js";
 import { frameExternalOrigins } from "./external-origins.js";
 import { frameTokensWithBrand } from "./surface-context.js";
 
@@ -93,6 +94,12 @@ export interface CellFrameOptions {
    */
   links?: boolean;
   /**
+   * Hand the command bar's chord (⌘K / Ctrl+K) to the host (`synap:hotkey`,
+   * `frame-hotkeys.ts`) instead of letting the frame keep it. Only a host
+   * that opens its bar on the message may ask for this.
+   */
+  hotkeys?: boolean;
+  /**
    * The host's design tokens, as CSS (`frameTokensCss`): written as the
    * frame's first `<style>`, so a page draws with `var(--synap-…)` in the
    * reader's theme and its own styles still win. The policy names no style
@@ -112,7 +119,7 @@ export interface CellFrameOptions {
 /**
  * The block injected ahead of everything the author wrote: the policy, the
  * tokens, the reply channel (`frame-channel.ts`: it says hello before any
- * other script runs), the SDK, and the link door when asked.
+ * other script runs), the SDK, and the link and hotkey doors when asked.
  */
 export function cellFrameHeadBlock(options: CellFrameOptions = {}): string {
   // `<\/` is the same text to CSS, and cannot end the element.
@@ -122,7 +129,8 @@ export function cellFrameHeadBlock(options: CellFrameOptions = {}): string {
     (tokens ? `<style data-synap-tokens>${tokens}</style>` : "") +
     `<script>${CELL_FRAME_CHANNEL_SCRIPT}</script>` +
     `<script>${CELL_BRIDGE_SDK}</script>` +
-    (options.links ? `<script>${CELL_FRAME_LINK_DOOR}</script>` : "")
+    (options.links ? `<script>${CELL_FRAME_LINK_DOOR}</script>` : "") +
+    (options.hotkeys ? `<script>${CELL_FRAME_HOTKEY_SCRIPT}</script>` : "")
   );
 }
 

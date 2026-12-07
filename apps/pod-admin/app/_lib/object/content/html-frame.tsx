@@ -55,6 +55,7 @@ import type { BridgeClient } from "./html-bridge-reads";
 import { frameReadFor, type FrameSurface } from "./frame-read-door";
 import { frameT } from "./frame-copy";
 import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { withWidgetCompat } from "./widget-compat";
 import {
   frameBrandCss,
@@ -250,10 +251,13 @@ export function HtmlFrame({
     useConsoleLocale()
   );
   const brand = frameBrandCss(context);
+  // ⌘K inside the page opens the console's command bar (`frame-hotkey-door`).
+  const hotkeys = useFrameHotkeys();
   const srcDoc = useMemo(
     () =>
       wrapHtmlForFrame(withWidgetCompat(html, { sample: !bridge }), {
         links: true,
+        hotkeys,
         // The project's brand, after the console's tokens (contract v3).
         brand,
         // A page's content is read in the browser, never on the server; the
@@ -267,7 +271,7 @@ export function HtmlFrame({
               ),
       }),
     // `resolvedTheme` is not read here: `getComputedStyle` reads its effect.
-    [html, bridge, resolvedTheme, brand]
+    [html, bridge, resolvedTheme, brand, hotkeys]
   );
   const answerContext = useMemo(() => frameContextAnswer(context), [context]);
   // A new srcdoc (the theme, the brand) is a new first load, not the page
@@ -339,6 +343,7 @@ export function HtmlFrame({
   // preview with no bridge has links too, and an unanswered click would be a
   // dead link.
   const linkDoor = useFrameLinkDoor(frameRef, !left && !refusal, run);
+  useFrameHotkeyDoor(frameRef, !left && !refusal, run);
 
   if (refusal) {
     const t = frameT();

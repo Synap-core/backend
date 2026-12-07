@@ -46,6 +46,9 @@
  *     navigate, open-panel and surface:open reach no `on.*` (links off); it
  *     reads only `review.sample`, never `read`, unless it is this pod's and
  *     the person chose "Run with my data" (`cellFrameReviewRead`);
+ *   - `synap:hotkey` (`frame-hotkeys.ts`: the command bar's chord, the only
+ *     one a frame forwards) → `on.hotkey`, in review mode too: it carries
+ *     nothing out of the frame;
  *   - navigate, toast, open-panel, surface:open, context-update → `on.*`; a
  *     web address is never handed to `on.navigate`: it goes to
  *     `on.openExternal` without its query and fragment, for the host to ask
@@ -90,6 +93,7 @@ import {
   type CellFrameErrorReason,
 } from "./messages.js";
 import type { CellFrameInitContext } from "./module-frame.js";
+import { parseFrameHotkey, type FrameHotkey } from "./frame-hotkeys.js";
 import { CELL_FRAME_PROPOSED_WRITE_REFUSED } from "./proposed-input.js";
 import {
   CELL_FRAME_REVIEW_WRITE_REFUSED,
@@ -174,6 +178,12 @@ export interface CellFrameHostOptions {
     ) => void;
     openSurface?: (surface: CellFrameSurfaceRequest) => void;
     contextUpdate?: (meta: Record<string, unknown>) => void;
+    /**
+     * The reader pressed the command bar's chord inside the frame
+     * (`synap:hotkey`): the host opens its command bar. Absent: the chord
+     * does nothing.
+     */
+    hotkey?: (hotkey: FrameHotkey) => void;
   };
 }
 
@@ -241,6 +251,11 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
     if (!frame || event.source !== frame) return;
     if (event.origin !== "null") return;
     if (acceptFrameHello(frame, event)) return;
+    const hotkey = parseFrameHotkey(event.data);
+    if (hotkey) {
+      on.hotkey?.({ key: hotkey.key, mod: hotkey.mod });
+      return;
+    }
     const msg = parseCellFrameMessage(event.data);
     if (!msg) return;
 
