@@ -16,7 +16,7 @@
  *    folded into `none`);
  *  - a space the caller does not read: FORBIDDEN, no name or project in it.
  */
-import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
