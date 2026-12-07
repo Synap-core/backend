@@ -19,6 +19,21 @@
  * Path containment: `incomingPathProblem` refuses what could name a file
  * outside `_incoming/` by its spelling; a symlink inside it pointing out is
  * the engine's to refuse when it resolves the path (screenlib does).
+ *
+ * RELAY THROUGH THE POD (wave d7da2a59, decision 0cdd4dff): instead of a
+ * `path` a device copied over SSH, the call names a POD FILE
+ * (`source: { fileId }`). The engine's add recipe receives it as its `file`
+ * param (a recipe param of type `file`), which the computer's runner downloads
+ * into the job's folder before the recipe runs (`leaseInputs`); the recipe
+ * moves it into the library. With `temporary: true` the file exists only to
+ * travel: it must be the caller's own, it counts against the person's
+ * in-flight bound ({@link LIBRARY_RELAY_MAX_FILES},
+ * {@link LIBRARY_RELAY_MAX_BYTES}), the pod deletes it once the engine
+ * confirmed its row (`releaseRelayFile`, at the job's finish), and keeps it
+ * when the add failed or was refused, until the expiry sweep deletes it
+ * {@link LIBRARY_RELAY_EXPIRY_DAYS} days after it was stored
+ * (`expireLibraryRelayFiles`). Without `temporary` the file is the person's
+ * and is never deleted.
  */
 import {
   and,
@@ -29,12 +44,20 @@ import {
   eq,
   eventRepository,
   FacetRepository,
+  EntityBodyService,
   getDb,
+  gte,
+  inArray,
+  isNotNull,
   isNull,
+  lt,
+  ne,
   profiles,
+  uuidFromTextSql,
   LIBRARY_ITEM_RELATION,
   LIBRARY_ROLE_SLUG,
 } from "@synap/database";
+import { documents, hostJobs } from "@synap/database/schema";
 import type { HostJobRow } from "@synap/database/schema";
 import type { readHostVerbAnswer } from "../host-jobs/hosted-verbs.js";
 import { createLogger } from "@synap-core/core";
@@ -63,6 +86,16 @@ export const LIBRARY_INCOMING_DIR = "_incoming";
 /** `meta`, as JSON, at most (it is a recipe value, not a payload). */
 export const LIBRARY_ADD_META_MAX = 4000;
 
+/** The add recipe's param that receives a pod file (`source: { fileId }`): type `file`. */
+export const LIBRARY_ADD_FILE_PARAM = "file";
+
+/** A temporary relay file never confirmed is deleted this many days after it was stored. */
+export const LIBRARY_RELAY_EXPIRY_DAYS = 7;
+/** At most this many temporary relay files of one person in flight at once. */
+export const LIBRARY_RELAY_MAX_FILES = 100;
+/** At most this many bytes of one person's temporary relay files in flight at once. */
+export const LIBRARY_RELAY_MAX_BYTES = 20_000_000_000;
+
 /** The library as an add answers it: what it now holds. */
 export interface AddedLibrary {
   id: string;
@@ -90,6 +123,9 @@ export type AddRefusalCode =
   | "RECIPE_FAILED"
   | "ENGINE_REFUSED"
   | "NO_ANSWER"
+  | "NO_FILE_PARAM"
+  | "NOT_YOUR_FILE"
+  | "RELAY_FULL"
   | (string & {});
 
 export interface AddRefusal {
@@ -140,6 +176,13 @@ export interface AddToLibraryInput {
   library: string;
   /** Computer storage: the file, relative to `<location>/_incoming/`. */
   path?: string;
+  /**
+   * Computer storage: where the file comes from, beside `path`: a file
+   * already on the computer (`{ path }`, as `path` above) or a POD file the
+   * computer downloads (`{ fileId }`); `temporary` = the pod deletes it once
+   * the engine confirmed the add (it must be the caller's own).
+   */
+  source?: { path: string } | { fileId: string; temporary?: boolean };
   /** Computer storage: what the engine records with the file. */
   meta?: Record<string, unknown>;
   /** Pod storage: the entity that becomes an item of the library. */
@@ -244,7 +287,15 @@ export type AddPlanCheck = (req: {
   recipe: string;
   computer: string;
   values: Record<string, unknown>;
+  /** The add names a pod file: the recipe must take it in this `file` param. */
+  fileParam?: string;
 }) => Promise<{ ok: true; fingerprint: string } | AddRefusal>;
+
+const noFileParam = (recipe: string, capabilityKey: string, computer: string) =>
+  refuse(
+    "NO_FILE_PARAM",
+    `“${recipe}” (${capabilityKey}) on ${computer} takes no pod file: it needs a param "${LIBRARY_ADD_FILE_PARAM}" of type file for an add from a pod file (source.fileId). Update the tool, or name a file already on the computer with path.`
+  );
 
 const defaultPlanCheck: AddPlanCheck = async (req) => {
   const [{ planRecipeRun }, { recipeEffect }, { recipeFingerprint }] =
@@ -261,7 +312,12 @@ const defaultPlanCheck: AddPlanCheck = async (req) => {
     values: req.values,
     computer: req.computer,
   });
-  if (!plan.ok) return refuse(plan.code, plan.error);
+  if (!plan.ok)
+    return req.fileParam && plan.code === "BAD_PARAMS"
+      ? noFileParam(req.recipe, req.capabilityKey, req.computer)
+      : refuse(plan.code, plan.error);
+  if (req.fileParam && plan.plan.recipe.params[req.fileParam]?.type !== "file")
+    return noFileParam(req.recipe, req.capabilityKey, req.computer);
   if (recipeEffect(plan.plan.recipe) !== "write")
     return refuse(
       "NOT_A_WRITE",
@@ -291,6 +347,8 @@ export type AddQueue = (req: {
   values: Record<string, unknown>;
   libraryId: string;
   fingerprint: string;
+  /** A temporary pod file this add relays (deleted once confirmed). */
+  relayFile?: string | null;
 }) => Promise<
   { ok: true; hostJobId: string; computerName: string } | AddRefusal
 >;
@@ -311,6 +369,7 @@ const defaultQueue: AddQueue = async (req) => {
     // The recipe queued is the one this run's plan checked as a write.
     expectRecipe: req.fingerprint,
     libraryAdd: req.libraryId,
+    relayFile: req.relayFile ?? null,
   });
   if (!out.ok) return refuse(out.code, out.error);
   return {
@@ -459,6 +518,7 @@ type PreparedAdd =
       computer: string;
       values: Record<string, unknown>;
       fingerprint: string;
+      relayFile: string | null;
     }
   | { kind: "pod"; lib: LibraryRow; itemId: string };
 
@@ -482,7 +542,11 @@ async function prepareAdd(
       `"${lib.title}" is held by a provider: items are added there, not through the pod.`
     );
   if (lib.storage === "pod") {
-    if (input.path !== undefined || input.meta !== undefined)
+    if (
+      input.path !== undefined ||
+      input.meta !== undefined ||
+      input.source !== undefined
+    )
       return refuse(
         "INVALID",
         `"${lib.title}" is held in the pod: add an entity to it with itemId (store a file first with store_file), not a path.`
@@ -515,15 +579,31 @@ async function prepareAdd(
   if (input.itemId !== undefined)
     return refuse(
       "INVALID",
-      `"${lib.title}" is on a computer: name the file with path (relative to ${LIBRARY_INCOMING_DIR}/ under its location), not an itemId.`
+      `"${lib.title}" is on a computer: name the file with path (relative to ${LIBRARY_INCOMING_DIR}/ under its location) or with source.fileId (a pod file), not an itemId.`
     );
-  if (input.path === undefined)
+  const source = input.source;
+  const fileId = source && "fileId" in source ? source.fileId : null;
+  const path =
+    source && "path" in source ? source.path : (input.path ?? undefined);
+  if (source && input.path !== undefined)
     return refuse(
       "INVALID",
-      `"${lib.title}" is on a computer: name the file with path (relative to ${LIBRARY_INCOMING_DIR}/ under its location).`
+      "Name the file once: path, or source ({ path } or { fileId }), not both."
     );
-  const pathProblem = incomingPathProblem(input.path);
-  if (pathProblem) return refuse("INVALID", `${pathProblem}.`);
+  if (fileId === null && path === undefined)
+    return refuse(
+      "INVALID",
+      `"${lib.title}" is on a computer: name the file with path (relative to ${LIBRARY_INCOMING_DIR}/ under its location), or with source.fileId (a pod file its computer downloads).`
+    );
+  if (path !== undefined) {
+    const pathProblem = incomingPathProblem(path);
+    if (pathProblem) return refuse("INVALID", `${pathProblem}.`);
+  }
+  const temporary = !!source && "fileId" in source && source.temporary === true;
+  if (fileId !== null && temporary) {
+    const bad = await relayFileRefusal(input.userId, fileId);
+    if (bad) return bad;
+  }
   const meta = JSON.stringify(input.meta ?? {});
   if (meta.length > LIBRARY_ADD_META_MAX)
     return refuse(
@@ -544,7 +624,10 @@ async function prepareAdd(
       `"${lib.title}" is on a computer, but its location (${lib.location ?? "empty"}) does not say which: write it <computer>:/path (studio-mac:/data/media-library/sfx).`
     );
   const recipe = lib.addVerb ?? LIBRARY_ADD_RECIPE;
-  const values = { location: lib.location!, path: input.path, meta };
+  const values: Record<string, unknown> =
+    fileId !== null
+      ? { location: lib.location!, [LIBRARY_ADD_FILE_PARAM]: fileId, meta }
+      : { location: lib.location!, path, meta };
   const planned = await plan({
     userId: input.userId,
     workspaceId: input.workspaceId ?? null,
@@ -552,6 +635,7 @@ async function prepareAdd(
     recipe,
     computer: where.computer,
     values,
+    ...(fileId !== null ? { fileParam: LIBRARY_ADD_FILE_PARAM } : {}),
   });
   if (!planned.ok) return planned;
   return {
@@ -562,6 +646,7 @@ async function prepareAdd(
     computer: where.computer,
     values,
     fingerprint: planned.fingerprint,
+    relayFile: temporary ? fileId : null,
   };
 }
 
@@ -603,6 +688,7 @@ export async function addToLibrary(
     values: prepared.values,
     libraryId: lib.id,
     fingerprint: prepared.fingerprint,
+    relayFile: prepared.relayFile,
   });
   if (!queued.ok) return queued;
 
@@ -756,6 +842,9 @@ export async function readLibraryAdd(input: {
 export async function recordLibraryAdd(job: HostJobRow): Promise<void> {
   const libraryId = (job.spec as { libraryAdd?: unknown }).libraryAdd;
   if (typeof libraryId !== "string" || job.status !== "done") return;
+  // The relayed pod file goes once the engine holds its bytes, whoever may
+  // still edit the library: it was only travelling.
+  await releaseRelayFile(job);
   let facet: LibraryFacet | null = null;
   try {
     facet = await libraryFacetOf(libraryId);
@@ -806,4 +895,253 @@ export async function recordLibraryAdd(job: HostJobRow): Promise<void> {
         : "library add: the count write failed"
     );
   }
+}
+
+// ── Relay files: pod files that only travel to a computer library ─────────
+
+const DAY_MS = 86_400_000;
+
+/** The relay jobs worth reading: queued since the expiry window began, plus a day. */
+function relayWindowStart(now: Date): Date {
+  return new Date(now.getTime() - (LIBRARY_RELAY_EXPIRY_DAYS + 1) * DAY_MS);
+}
+
+const relayNamed = () => drizzleSql`${hostJobs.spec} ->> 'relayFile'`;
+
+/**
+ * A person's temporary relay files still in the pod (named by an add queued
+ * in the expiry window, not deleted): how many, and their bytes. `except`
+ * is left out (the file being added now, which may be a retry of its own
+ * add). One bounded read (`idx_host_jobs_relay_file`, 0486).
+ */
+export async function relayFilesInFlight(
+  userId: string,
+  except: string | null = null,
+  now: Date = new Date()
+): Promise<{ files: number; bytes: number }> {
+  const named = db
+    .select({ id: uuidFromTextSql(relayNamed()) })
+    .from(hostJobs)
+    .where(
+      and(
+        eq(hostJobs.userId, userId),
+        isNotNull(relayNamed()),
+        gte(hostJobs.queuedAt, relayWindowStart(now))
+      )
+    );
+  const [row] = await db
+    .select({
+      files: drizzleSql<number>`count(*)::int`,
+      bytes: drizzleSql<string>`coalesce(sum(${documents.size}), 0)::text`,
+    })
+    .from(entities)
+    .leftJoin(documents, eq(documents.id, entities.documentId))
+    .where(
+      and(
+        eq(entities.userId, userId),
+        isNull(entities.deletedAt),
+        inArray(entities.id, named),
+        ...(except ? [ne(entities.id, except)] : [])
+      )
+    );
+  return { files: row?.files ?? 0, bytes: Number(row?.bytes ?? 0) };
+}
+
+/**
+ * Why this pod file cannot travel as a TEMPORARY relay file, or null: it
+ * must be the caller's own live file with stored bytes (the pod deletes it
+ * later, so never another person's), and the person's files in flight stay
+ * under {@link LIBRARY_RELAY_MAX_FILES} and {@link LIBRARY_RELAY_MAX_BYTES}.
+ * A soft bound: two adds checked at the same moment may both pass it.
+ */
+async function relayFileRefusal(
+  userId: string,
+  fileId: string
+): Promise<AddRefusal | null> {
+  const [file] = await db
+    .select({ id: entities.id, size: documents.size })
+    .from(entities)
+    .innerJoin(
+      documents,
+      and(
+        eq(documents.id, entities.documentId),
+        eq(documents.userId, entities.userId)
+      )
+    )
+    .where(
+      and(
+        eq(entities.id, fileId),
+        eq(entities.userId, userId),
+        isNull(entities.deletedAt)
+      )
+    )
+    .limit(1);
+  if (!file)
+    return refuse(
+      "NOT_YOUR_FILE",
+      `The pod file ${fileId} is not one of your own stored files: a temporary file is deleted once it is added, so it must be yours (store it first with store_file, or add it without temporary).`
+    );
+  const inFlight = await relayFilesInFlight(userId, fileId);
+  if (
+    inFlight.files + 1 > LIBRARY_RELAY_MAX_FILES ||
+    inFlight.bytes + file.size > LIBRARY_RELAY_MAX_BYTES
+  )
+    return refuse(
+      "RELAY_FULL",
+      `You already have ${inFlight.files} files (${Math.round(inFlight.bytes / 1e6)} MB) on their way to a library; at most ${LIBRARY_RELAY_MAX_FILES} files and ${LIBRARY_RELAY_MAX_BYTES / 1e9} GB travel at once. Wait for them to be added (or to expire after ${LIBRARY_RELAY_EXPIRY_DAYS} days), then add this one.`
+    );
+  return null;
+}
+
+/**
+ * Delete one relay file PERMANENTLY (it was only ever a copy in transit,
+ * never the person's keepsake): its owner's file entity and every document
+ * and stored object it owns, through the same pieces the entity hard delete
+ * uses (`entities/admin.ts`: the row, its archived conversation, its
+ * reclaimable documents through the body door), then the ONE mutation door
+ * (`recordDomainMutation`: the event, the audit, the search and cache
+ * invalidation). Only the owner's live file. Returns whether it deleted one.
+ */
+export async function deleteRelayFile(
+  ownerId: string,
+  fileId: string,
+  why: "confirmed" | "expired"
+): Promise<boolean> {
+  const database = await getDb();
+  const [deleted] = await database
+    .delete(entities)
+    .where(
+      and(
+        eq(entities.id, fileId),
+        eq(entities.userId, ownerId),
+        isNull(entities.deletedAt)
+      )
+    )
+    .returning({
+      id: entities.id,
+      type: entities.type,
+      workspaceId: entities.workspaceId,
+      documentId: entities.documentId,
+      properties: entities.properties,
+      userId: entities.userId,
+      systemData: entities.systemData,
+    });
+  if (!deleted) return false;
+  const [
+    { archiveObjectChannels },
+    { reclaimableDocumentIds },
+    { recordDomainMutation },
+  ] = await Promise.all([
+    import("../comments/object-channel.js"),
+    import("../../utils/entity-reclaimable-documents.js"),
+    import("../../utils/domain-mutation.js"),
+  ]);
+  await archiveObjectChannels("entity", [deleted.id]);
+  const body = new EntityBodyService(database, eventRepository);
+  // One body that fails never keeps the others or the mutation's record.
+  for (const documentId of await reclaimableDocumentIds(database, deleted))
+    await body
+      .deleteBody({ documentId })
+      .catch((err: unknown) =>
+        logger.warn(
+          { err, fileId, documentId },
+          "relay file: a document of it was not deleted"
+        )
+      );
+  await recordDomainMutation({
+    subjectType: "entity",
+    action: "delete",
+    subjectId: deleted.id,
+    userId: ownerId,
+    workspaceId: deleted.workspaceId ?? null,
+    source: "system",
+    data: {
+      profileSlug: deleted.type,
+      permanent: true,
+      reason:
+        why === "confirmed" ? "library-relay-added" : "library-relay-expired",
+    },
+  });
+  return true;
+}
+
+/**
+ * At the finish of an add that relayed a temporary pod file: delete it once
+ * the engine CONFIRMED the row (it added the file, or it already held the
+ * same bytes and printed that row). A refusal, a failure, or an answer that
+ * is not a row keeps it, until the expiry sweep. Never throws.
+ */
+export async function releaseRelayFile(job: HostJobRow): Promise<boolean> {
+  const fileId = (job.spec as { relayFile?: unknown }).relayFile;
+  if (typeof fileId !== "string" || job.status !== "done") return false;
+  try {
+    const { readRecipeOutput } = await import("../host-jobs/hosted-verbs.js");
+    const out = readRecipeOutput(job.evidence);
+    const read = readEngineAdd(out.truncated ? String(out.output) : out.output);
+    const confirmed =
+      "added" in read && (read.added || (!read.added && read.row !== null));
+    if (!confirmed) return false;
+    return await deleteRelayFile(job.userId, fileId, "confirmed");
+  } catch (err) {
+    logger.warn(
+      { err, hostJobId: job.id, fileId },
+      "library add: the relayed file could not be deleted; the expiry sweep will"
+    );
+    return false;
+  }
+}
+
+/**
+ * The expiry sweep: a temporary relay file still in the pod whose LATEST add
+ * was queued {@link LIBRARY_RELAY_EXPIRY_DAYS} days ago or more is deleted
+ * (its add failed, was refused, or its computer never took it). Never a
+ * file whose add is still open (queued, leased, running), and never one the
+ * person's latest add of it kept (`temporary` false: no `relayFile` on that
+ * job). Daily, with the library keep-alive pass; at most 500 a pass.
+ * Returns how many it deleted.
+ */
+export async function expireLibraryRelayFiles(
+  now: Date = new Date()
+): Promise<number> {
+  const before = new Date(now.getTime() - LIBRARY_RELAY_EXPIRY_DAYS * DAY_MS);
+  const candidates = await db
+    .selectDistinct({ fileId: relayNamed(), userId: hostJobs.userId })
+    .from(hostJobs)
+    .where(and(isNotNull(relayNamed()), lt(hostJobs.queuedAt, before)))
+    .limit(500);
+  if (candidates.length === 0) return 0;
+  const ids = candidates.map((c) => String(c.fileId));
+  // Every add that names one of them, relayed or kept: the latest decides.
+  const adds = await db
+    .select({
+      fileId: drizzleSql<string>`${hostJobs.parameters} ->> 'file'`,
+      relayFile: relayNamed(),
+      status: hostJobs.status,
+      queuedAt: hostJobs.queuedAt,
+    })
+    .from(hostJobs)
+    .where(
+      and(
+        isNotNull(drizzleSql`${hostJobs.spec} ->> 'libraryAdd'`),
+        inArray(drizzleSql`${hostJobs.parameters} ->> 'file'`, ids)
+      )
+    );
+  const OPEN = new Set(["queued", "leased", "running"]);
+  let deleted = 0;
+  for (const c of candidates) {
+    const fileId = String(c.fileId);
+    const mine = adds.filter((a) => a.fileId === fileId);
+    if (mine.some((a) => OPEN.has(a.status))) continue;
+    const latest = [...mine].sort(
+      (a, b) => b.queuedAt.getTime() - a.queuedAt.getTime()
+    )[0];
+    if (!latest || latest.relayFile !== fileId || latest.queuedAt >= before)
+      continue;
+    try {
+      if (await deleteRelayFile(c.userId, fileId, "expired")) deleted += 1;
+    } catch (err) {
+      logger.warn({ err, fileId }, "relay file expiry: delete failed");
+    }
+  }
+  return deleted;
 }

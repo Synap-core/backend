@@ -287,6 +287,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
                   problems={problems}
                   firstInstall={!installed}
                   consent={placement.consent}
+                  targets={placement.locationTargets ?? []}
                   isDisabled={pending}
                 />
               ) : (

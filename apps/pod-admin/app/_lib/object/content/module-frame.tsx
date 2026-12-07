@@ -35,8 +35,8 @@
 import {
   CELL_FRAME_MOUNT_TIMEOUT_MS,
   CELL_FRAME_READY_TIMEOUT_MS,
-  CELL_MODULE_FRAME_SANDBOX,
   buildCellModuleFrameSrcdoc,
+  cellFrameSandbox,
   cellModuleHostModulesRefusal,
   cellModuleNeedsKit,
   cellModuleNetworkRefusal,
@@ -50,6 +50,7 @@ import {
   type CellFrameInitContext,
   type CellFrameLens,
   type CellFrameProposed,
+  type CellFrameReview,
   type CellFrameStatus,
   type CellFrameWorkspaceScope,
   type CellFrameWriteRequest,
@@ -81,7 +82,7 @@ import {
   writeForFrame,
 } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
-import { frameReadFor } from "./frame-read-door";
+import { frameReadFor, type FrameSurface } from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
@@ -148,6 +149,17 @@ export function createModuleFrameHost(options: {
    */
   proposed?: CellFrameProposed | null;
   /**
+   * The cell is not approved yet (`review-mode.ts` in the leaf): no write, no
+   * link, and sample reads unless the person chose "Run with my data". The
+   * caller also runs the frame in the review sandbox (`cellFrameSandbox`).
+   */
+  review?: CellFrameReview;
+  /**
+   * The surface its reads are checked as, when it is not the cell's type
+   * (a kept version, `{kind: "cell-version"}`). Default: `{kind: "cell"}`.
+   */
+  readSurface?: FrameSurface | null;
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -192,12 +204,25 @@ export function createModuleFrameHost(options: {
       ...(options.proposed ? { proposed: options.proposed } : {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
-    // THE frame read door, as this cell's type in the host's lens.
+    // THE frame read door, as this cell's type in the host's lens (or the
+    // surface the caller names: a kept version, previewed).
     read: frameReadFor(
       client,
-      identity.typeKey ? { kind: "cell", typeKey: identity.typeKey } : null,
-      { workspaceId: lens.workspaceId, projectId: lens.projectId ?? null }
+      options.readSurface ??
+        (identity.typeKey ? { kind: "cell", typeKey: identity.typeKey } : null),
+      {
+        workspaceId: lens.workspaceId,
+        projectId: lens.projectId ?? null,
+        // The person's opt-in rides the read only when they gave it.
+        ...(options.review?.source === "pod" &&
+        options.review.withMyData === true
+          ? { withMyData: true }
+          : {}),
+      }
     ),
+    // In review the leaf denies every write and every link, and reads sample
+    // data unless the person opted in (`cellFrameReviewRead`).
+    ...(options.review ? { review: options.review } : {}),
     write: async (request) => {
       let result: CellBridgeMutateResult;
       try {
@@ -725,6 +750,7 @@ export function ModuleSandbox({
   full = false,
   bare = false,
   hidden = false,
+  review,
 }: {
   srcDoc: string;
   title: string;
@@ -740,13 +766,18 @@ export function ModuleSandbox({
   bare?: boolean;
   /** Starting: laid out but unseen, under its cover, until the cell is ready. */
   hidden?: boolean;
+  /**
+   * A cell not approved yet: the leaf's review sandbox (scripts only, no
+   * dialogs) instead of the module frame's (`cellFrameSandbox`).
+   */
+  review?: CellFrameReview | null;
 }) {
   return (
     <iframe
       ref={frameRef}
       title={title}
       srcDoc={srcDoc}
-      sandbox={CELL_MODULE_FRAME_SANDBOX}
+      sandbox={cellFrameSandbox("module", review ?? undefined)}
       allow=""
       referrerPolicy="no-referrer"
       onLoad={onLoad}
@@ -783,6 +814,8 @@ export function ModuleFrame({
   failedContent,
   room,
   proposed,
+  review,
+  readSurface,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -819,6 +852,14 @@ export function ModuleFrame({
    * for a cell that declared the `proposed` input. Its frame writes nothing.
    */
   proposed?: CellFrameProposed | null;
+  /**
+   * A cell not approved yet, run in REVIEW MODE (`review-mode.ts`): the
+   * review sandbox (no dialogs), no network grant, no write, no link, and
+   * the host's sample data unless the person chose "Run with my data".
+   */
+  review?: CellFrameReview | null;
+  /** The surface its reads are checked as (a kept version); default its type. */
+  readSurface?: FrameSurface | null;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -873,6 +914,14 @@ export function ModuleFrame({
   // The proposed state rides init, which a frame reads once: another state
   // is another frame load (it rebuilds the srcdoc below); an equal one is not.
   const proposedKey = proposed ? JSON.stringify(proposed) : "";
+  // Review mode and the read surface, by value: an equal one keeps the frame.
+  // The sample read is the caller's stable function, read through a ref.
+  const reviewKey = review
+    ? `${review.source}:${review.source === "pod" && review.withMyData === true ? "mine" : "sample"}`
+    : "";
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
+  const readSurfaceKey = readSurface ? JSON.stringify(readSurface) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
@@ -898,6 +947,8 @@ export function ModuleFrame({
               hostModules,
               brandCss,
               hotkeys,
+              // A cell in review reaches no host, whatever it is granted.
+              ...(reviewKey ? { review: true } : {}),
             }),
     // The theme is read through its ref: a change is posted, not rebuilt.
     [
@@ -911,6 +962,7 @@ export function ModuleFrame({
       contextWaits,
       brandCss,
       proposedKey,
+      reviewKey,
     ]
   );
 
@@ -939,6 +991,10 @@ export function ModuleFrame({
       identity: frameIdentity,
       ...(proposedKey
         ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
+        : {}),
+      ...(reviewKey && reviewRef.current ? { review: reviewRef.current } : {}),
+      ...(readSurfaceKey
+        ? { readSurface: JSON.parse(readSurfaceKey) as FrameSurface }
         : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
@@ -996,6 +1052,8 @@ export function ModuleFrame({
     run,
     frameContext,
     proposedKey,
+    reviewKey,
+    readSurfaceKey,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.
@@ -1025,8 +1083,9 @@ export function ModuleFrame({
     return () => clearTimeout(timer);
   }, [live, status, run]);
 
-  // The link door and "open this", as for a stored page (`html-frame`).
-  const linkDoor = useFrameLinkDoor(frameRef, live, run);
+  // The link door and "open this", as for a stored page (`html-frame`). In
+  // review no link leaves the frame: the door does not listen.
+  const linkDoor = useFrameLinkDoor(frameRef, live && !reviewKey, run);
   // A kit layer the frame asks for on demand (the diagram engine): contract v12.
   useFrameModuleDoor(frameRef, live, run);
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`;
@@ -1158,6 +1217,7 @@ export function ModuleFrame({
               full={fullSize.isFull}
               bare={fill}
               hidden={starting}
+              review={reviewKey ? reviewRef.current : null}
               onLoad={() => {
                 // The srcdoc's own load is the first; a later one is the
                 // frame leaving for another address.

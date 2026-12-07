@@ -2498,6 +2498,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "settings",
     addedBy: "0478_installation_settings.sql",
   },
+  // Where a tool's data lives (0486). Absence means every installation read,
+  // request and host-job lease would throw (42703).
+  {
+    table: "installations",
+    column: "locations",
+    addedBy: "0486_installation_locations.sql",
+  },
 
   // Needs (0426) — the need vocabulary. Absence means every run whose tools
   // name a need, the space binding door and the needs read would throw

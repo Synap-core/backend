@@ -7544,14 +7544,23 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"limit"
 	];
+	readonly "automations.get": readonly [
+		"id"
+	];
 	readonly "automations.list": readonly [
 		"status",
 		"limit",
 		"offset"
 	];
+	readonly "automations.run": readonly [
+		"id"
+	];
 	readonly "automations.runs": readonly [
 		"automationId",
 		"limit"
+	];
+	readonly "capabilities.get": readonly [
+		"id"
 	];
 	readonly "capabilities.list": readonly [
 		"limit"
@@ -7620,6 +7629,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "playbook.scorecard": readonly [
 		"playbookId"
+	];
+	readonly "playbooks.get": readonly [
+		"id"
 	];
 	readonly "playbooks.list": readonly [
 		"status",
@@ -9697,6 +9709,25 @@ declare const installations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "installations";
 		}, {}, {}>;
+		locations: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: Record<string, unknown>;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "locations";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {
+			$type: Record<string, unknown>;
+		}>;
 		machineUserId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgText";
@@ -25626,15 +25657,25 @@ export interface AskResult {
 }
 declare const settingsDeclarationSchema: z.ZodObject<{
 	fields: z.ZodArray<z.ZodObject<{
+		boundBy: z.ZodOptional<z.ZodEnum<{
+			freeSpace: "freeSpace";
+		}>>;
 		choicesFrom: z.ZodOptional<z.ZodObject<{
 			recipe: z.ZodString;
 		}, z.core.$strict>>;
 		default: z.ZodOptional<z.ZodUnknown>;
 		description: z.ZodOptional<z.ZodString>;
+		engine: z.ZodOptional<z.ZodObject<{
+			itemKind: z.ZodOptional<z.ZodString>;
+			setting: z.ZodString;
+		}, z.core.$strict>>;
 		integer: z.ZodOptional<z.ZodBoolean>;
 		items: z.ZodOptional<z.ZodDiscriminatedUnion<[
 			z.ZodObject<{
 				type: z.ZodLiteral<"choice">;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				type: z.ZodLiteral<"app">;
 			}, z.core.$strict>,
 			z.ZodObject<{
 				fields: z.ZodArray<z.ZodObject<{
@@ -25646,6 +25687,7 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 					max: z.ZodOptional<z.ZodNumber>;
 					min: z.ZodOptional<z.ZodNumber>;
 					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+						icon: z.ZodOptional<z.ZodString>;
 						label: z.ZodOptional<z.ZodString>;
 						value: z.ZodString;
 					}, z.core.$strict>>>;
@@ -25666,18 +25708,31 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 		maxItems: z.ZodOptional<z.ZodNumber>;
 		min: z.ZodOptional<z.ZodNumber>;
 		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			icon: z.ZodOptional<z.ZodString>;
 			label: z.ZodOptional<z.ZodString>;
 			value: z.ZodString;
 		}, z.core.$strict>>>;
 		required: z.ZodOptional<z.ZodBoolean>;
 		type: z.ZodEnum<{
+			app: "app";
 			boolean: "boolean";
 			choice: "choice";
+			duration: "duration";
 			folder: "folder";
 			list: "list";
+			location: "location";
 			number: "number";
+			size: "size";
 			text: "text";
 		}>;
+		unit: z.ZodOptional<z.ZodEnum<{
+			GB: "GB";
+			MB: "MB";
+			TB: "TB";
+			hours: "hours";
+			minutes: "minutes";
+			seconds: "seconds";
+		}>>;
 	}, z.core.$strict>>;
 	version: z.ZodOptional<z.ZodNumber>;
 }, z.core.$strict>;
@@ -29413,6 +29468,26 @@ export interface AgentMoveTargets {
 		id: string;
 		name: string;
 	}>;
+}
+/** A folder's last known state on one computer, for a form. */
+export interface KnownFolder {
+	computerId: string;
+	path: string;
+	ready: boolean;
+	freeBytes: number | null;
+	totalBytes: number | null;
+	checkedAt: string;
+}
+/** One computer a location (or a size bound by free space) may name, for the form. */
+export interface LocationTarget {
+	id: string;
+	name: string;
+	os: string | null;
+	/** Its host runner leased within the last 10 minutes. */
+	online: boolean;
+	runnerSeenAt: string | null;
+	/** The folders it last reported (`computer-files`), with their free space. */
+	folders: KnownFolder[];
 }
 export type ConsentStep = {
 	kind: "package";
@@ -51568,19 +51643,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				definitionDigest: string;
 				installations: InstallationView[];
 				kind: "service" | "tool";
+				locationTargets: LocationTarget[] | null;
 				name: string;
 				onPod: boolean;
 				runsOn: ("computer" | "pod")[];
 				settings: {
 					fields: {
+						boundBy?: "freeSpace" | undefined;
 						choicesFrom?: {
 							recipe: string;
 						} | undefined;
 						default?: unknown;
 						description?: string | undefined;
+						engine?: {
+							itemKind?: string | undefined;
+							setting: string;
+						} | undefined;
 						integer?: boolean | undefined;
 						items?: {
 							type: "choice";
+						} | {
+							type: "app";
 						} | {
 							fields: {
 								default?: unknown;
@@ -51591,6 +51674,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								max?: number | undefined;
 								min?: number | undefined;
 								options?: {
+									icon?: string | undefined;
 									label?: string | undefined;
 									value: string;
 								}[] | undefined;
@@ -51605,11 +51689,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						maxItems?: number | undefined;
 						min?: number | undefined;
 						options?: {
+							icon?: string | undefined;
 							label?: string | undefined;
 							value: string;
 						}[] | undefined;
 						required?: boolean | undefined;
-						type: "boolean" | "choice" | "folder" | "list" | "number" | "text";
+						type: "app" | "boolean" | "choice" | "duration" | "folder" | "list" | "location" | "number" | "size" | "text";
+						unit?: "GB" | "MB" | "TB" | "hours" | "minutes" | "seconds" | undefined;
 					}[];
 					version?: number | undefined;
 				} | null;

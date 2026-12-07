@@ -1,7 +1,8 @@
 /**
  * Fixtures of the install flow's tests (not shipped: imported only by
  * `*.test.ts(x)`): a settings declaration with one field of every type (the
- * screen recorder's, plus a list of objects), and an installation row as
+ * screen recorder's, plus a list of objects and the size, duration, app and
+ * location of wave d7da2a59), and an installation row as
  * `installations.list` returns it.
  */
 import type { SettingsDeclaration } from "@synap-core/types/capability-manifest";
@@ -53,6 +54,33 @@ export const DECL: SettingsDeclaration = {
       type: "list",
       items: { type: "choice" },
       options: [{ value: "video" }, { value: "audio" }],
+    },
+    {
+      key: "keepFree",
+      label: "Keep free",
+      type: "size",
+      unit: "GB",
+      boundBy: "freeSpace",
+      default: 5_000_000_000,
+    },
+    {
+      key: "buffer",
+      label: "Buffer",
+      type: "duration",
+      unit: "minutes",
+      default: 1800,
+    },
+    {
+      key: "front",
+      label: "Front app",
+      type: "app",
+      options: [{ value: "com.apple.mail", label: "Mail" }],
+    },
+    {
+      key: "storeOn",
+      label: "Store recordings on",
+      type: "location",
+      engine: { setting: "storage" },
     },
     {
       key: "rules",

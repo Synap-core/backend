@@ -187,6 +187,7 @@ export function DisplayToolbar({
       )}
       <FilterRow
         className=""
+        wrap
         filters={
           <>
             {section && (
