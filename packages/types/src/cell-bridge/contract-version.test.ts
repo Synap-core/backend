@@ -13,6 +13,7 @@ import {
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
@@ -38,7 +39,8 @@ import {
  * the kinds a frame may open; from 9 also the inputs a cell may declare and
  * the ops of a proposed state; from 11 also the formats of a proposed body;
  * from 12 also the module door's messages; from 13 also the most kit layers
- * a bundle may carry.
+ * a bundle may carry; from 15 also how each op answers under the host's
+ * project filter.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -54,6 +56,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   12: "f56d1e7dcac4ce907b9869923ef238af2419e6a4daf90d17513137e7d88e9c3e",
   13: "f309e5828c4b552782e6c0efc5b393e27eb0af9a679f71bbbe69d7dcda6d01a7",
   14: "623798f004bba8b2bf3876fd02a48a53d8e54ec276e92357a000b7b1d77d95cc",
+  15: "TO-BE-RECORDED",
 };
 
 describe("the frame contract's version", () => {
@@ -76,6 +79,7 @@ describe("the frame contract's version", () => {
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
           maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
+          projectFilterOps: CELL_BRIDGE_PROJECT_FILTER_OPS,
         })
       )
       .digest("hex");
@@ -114,5 +118,29 @@ describe("the frame contract's version", () => {
       "delete",
       "move",
     ]);
+  });
+
+  it("is at least 15 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(15);
+    // One entry per read op, no more, no fewer.
+    expect(Object.keys(CELL_BRIDGE_PROJECT_FILTER_OPS).sort()).toEqual(
+      Object.keys(CELL_BRIDGE_READ_OPS).sort()
+    );
+    const narrowed = Object.entries(CELL_BRIDGE_PROJECT_FILTER_OPS)
+      .filter(([, mode]) => mode === "filters")
+      .map(([op]) => op);
+    // Only an op the pod PROVES intersects the space and the project.
+    expect(narrowed.sort()).toEqual(["entities.list", "lifecycle.board"]);
+    // An op that answers a set of records for the whole space never passes
+    // as the project's: attention, flow, sessions and the homes are refused.
+    for (const op of [
+      "flow.of",
+      "attention.needsYou",
+      "attention.count",
+      "sessions.list",
+      "lifecycle.home",
+    ] as const) {
+      expect(CELL_BRIDGE_PROJECT_FILTER_OPS[op]).toBe("refused");
+    }
   });
 });

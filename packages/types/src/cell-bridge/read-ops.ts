@@ -194,6 +194,69 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
 
 /**
+ * How an op answers under the host's PROJECT FILTER (frame contract 15,
+ * `projectFilter` beside `workspaceId`; founder, 7 Dec 2026): "this space,
+ * only what is filed in this project". Distinct from the project LENS above
+ * (`projectId`, which runs an op in every space of a project).
+ *
+ *   - `filters`: the op's answer is a set of the space's records and the pod
+ *     narrows it to the project INSIDE the space (the intersection of the
+ *     space and the project, never the project across spaces).
+ *   - `unaffected`: not a set of the space's records (one object by its id,
+ *     the vocabulary, or what the space runs): the project does not apply and
+ *     the answer is the one a read without the filter gives.
+ *   - `refused`: a set of records the pod cannot yet prove it narrows to the
+ *     intersection: the door answers 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`,
+ *     never the whole space dressed as the project's.
+ *
+ * One entry per op (`Record<CellBridgeReadOp, …>`): a new op does not build
+ * until it is classified.
+ */
+export type CellBridgeProjectFilterMode = "filters" | "unaffected" | "refused";
+
+export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
+  Record<CellBridgeReadOp, CellBridgeProjectFilterMode>
+> = {
+  "entities.list": "filters",
+  // A KIND's board; a ROLE's board reads the project across spaces
+  // (`roleVisibilityConditions` drops the space lens), so the door refuses it.
+  "lifecycle.board": "filters",
+  "entities.get": "unaffected",
+  "profiles.list": "unaffected",
+  "documents.get": "unaffected",
+  "sessions.get": "unaffected",
+  "playbook.process": "unaffected",
+  "playbook.scorecard": "unaffected",
+  "project.pillars": "unaffected",
+  "views.get": "unaffected",
+  "profiles.get": "unaffected",
+  "propertyDefs.list": "unaffected",
+  "lifecycle.get": "unaffected",
+  "graph.of": "unaffected",
+  "automations.list": "unaffected",
+  "automations.runs": "unaffected",
+  "playbooks.list": "unaffected",
+  "surfaces.of": "unaffected",
+  "connections.list": "unaffected",
+  "capabilities.list": "unaffected",
+  "space.health": "unaffected",
+  "pod.forecasts": "unaffected",
+  // Not proven to intersect: `flow.of` also counts the space's open runs per
+  // flow, `attention.*` / `sessions.list` / `lifecycle.home|moving` / `lens.page`
+  // fold halves some of which follow no project, `views.*` run a stored query.
+  "views.list": "refused",
+  "views.execute": "refused",
+  "flow.of": "refused",
+  "lifecycle.throughput": "refused",
+  "attention.needsYou": "refused",
+  "attention.count": "refused",
+  "sessions.list": "refused",
+  "lifecycle.home": "refused",
+  "lifecycle.moving": "refused",
+  "lens.page": "refused",
+};
+
+/**
  * One space's part of a project read: the op's own one-space answer, or the
  * reason that space could not be read. A failed space is said, never folded
  * into an empty answer. `name` is the space's name (frame contract 8), read
