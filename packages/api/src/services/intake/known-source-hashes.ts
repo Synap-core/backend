@@ -15,8 +15,9 @@
  * No column: `documents` has no checksum of its own (`document_versions` does,
  * but over whatever body the version stores — extracted markdown for a
  * text-only source, not the photo), so the ledger lives in the jsonb marker
- * the staging door already owns. Unindexed per-user jsonb scan: add an
- * expression index if volumes grow.
+ * the staging door already owns. Indexed on `(user_id, fileSha256)` for live
+ * rows (migration 0483, `documents_user_file_sha256_idx`); `sourceSha256`
+ * lookups still scan the person's rows.
  *
  * Owner floor: every read is `documents.user_id = userId`. A hash another user
  * imported is indistinguishable from an unknown hash — never revealed.
@@ -25,6 +26,7 @@
 import { createHash } from "crypto";
 import {
   documents as documentsTable,
+  entities as entitiesTable,
   proposals as proposalsTable,
   ProposalStatus,
   and,
@@ -299,6 +301,46 @@ export async function findStoredDocumentBySha256(input: {
     .orderBy(desc(documentsTable.createdAt))
     .limit(1);
   return row ? { documentId: row.id, size: row.size } : null;
+}
+
+/**
+ * A live `file` entity of this user whose document ALREADY HOLDS these exact
+ * bytes (the `fileSha256` key) as a real stored blob of this exact mime: the
+ * one door for outside media (`hold-external-media.ts`) answers `reused` with
+ * it instead of minting a second file. Owner-floored on BOTH rows (the entity
+ * and its document); newest first. A document no live file entity points at
+ * (a media copy, a staged intake source, a proposed file not yet approved)
+ * does not qualify: it is not a file the person holds.
+ */
+export async function findHeldFileBySha256(input: {
+  database: typeof DbType;
+  userId: string;
+  fileSha256: string;
+  mimeType: string;
+}): Promise<{ fileEntityId: string; documentId: string; size: number } | null> {
+  const [row] = await input.database
+    .select({
+      fileEntityId: entitiesTable.id,
+      documentId: documentsTable.id,
+      size: documentsTable.size,
+    })
+    .from(documentsTable)
+    .innerJoin(entitiesTable, eq(entitiesTable.documentId, documentsTable.id))
+    .where(
+      and(
+        eq(documentsTable.userId, input.userId),
+        isNull(documentsTable.deletedAt),
+        drizzleSql`${fileHashExpr} = ${input.fileSha256.toLowerCase()}`,
+        drizzleSql`${documentsTable.storageKey} IS NOT NULL`,
+        eq(documentsTable.mimeType, input.mimeType),
+        eq(entitiesTable.userId, input.userId),
+        eq(entitiesTable.type, "file"),
+        isNull(entitiesTable.deletedAt)
+      )
+    )
+    .orderBy(desc(documentsTable.createdAt))
+    .limit(1);
+  return row ?? null;
 }
 
 /** The one refusal sentence; clients detect it by the `run_full:` prefix. */

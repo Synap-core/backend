@@ -1,0 +1,345 @@
+/**
+ * OUTSIDE MEDIA, the pure half of the one door (design "one door for outside
+ * media", pod document a16285af): the vocabulary every caller of the pod's
+ * `holdExternalMedia` shares, and the ONE parser of a capability's media
+ * declaration, read by the pod (the run seam and the drift comparator) and by
+ * the catalog tooling.
+ *
+ * A capability that hands media back declares it as DATA on its skill, never
+ * as code:
+ *
+ *   skills[].metadata.media = {
+ *     from: "media",                 // dot-path to the array in the run result
+ *     kinds: ["image"],              // what it may hand back
+ *     mimes: ["image/png"],          // optional: narrows, never widens
+ *     maxItems: 4,                   // default 8
+ *     hosts: ["*.fal.media"],        // optional: checked before any fetch
+ *     role: "generated",             // optional: `media-role` on each file
+ *     linkTo: { entityParam: "postId", relation: "media_for" },
+ *     keepSourceUrl: "origin",       // "origin" (scheme+host+path) | "none"
+ *   }
+ *
+ * The skill returns `media: [{url, kind?, mime?, role?, name?}]` (or plain
+ * URL strings, which take `kinds[0]`); the HOST holds the bytes after a
+ * delivered run. Absent = the pod does nothing with the run's media.
+ *
+ * Pure (zod only): no database, no Node API.
+ */
+import { z } from "zod";
+
+/** What outside media can be. Order matters nowhere. */
+export const MEDIA_KINDS = ["image", "video", "audio", "document"] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+
+const MB = 1024 * 1024;
+
+/**
+ * THE table of byte ceilings, one per kind. A declaration (`maxBytes`) or a
+ * call's policy may narrow it, never widen it. Images match the media copy's
+ * 25 MB (a large photo fits, a video does not); a video streams straight
+ * into storage, so its ceiling is the pod's default video cap (an operator
+ * may lower it with `SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES`); audio and other
+ * documents are held in memory while they are checked, so they share the
+ * image ceiling.
+ */
+export const MEDIA_KIND_MAX_BYTES: Readonly<Record<MediaKind, number>> = {
+  image: 25 * MB,
+  video: 1024 * MB,
+  audio: 25 * MB,
+  document: 25 * MB,
+};
+
+/** Most items one call (or one run's declaration) may hand over by default. */
+export const MEDIA_MAX_ITEMS_DEFAULT = 8;
+/** No declaration may ask for more than this many items per run. */
+export const MEDIA_MAX_ITEMS_CEILING = 32;
+
+/** The relation a held file carries to the object it is media for. */
+export const MEDIA_FOR_RELATION = "media_for";
+
+/**
+ * What the file keeps of where it came from: `origin` = scheme, host and path
+ * (NEVER the query: a signed CDN URL carries its credential there), `none` =
+ * nothing.
+ */
+export const KEEP_SOURCE_URL = ["origin", "none"] as const;
+export type KeepSourceUrl = (typeof KEEP_SOURCE_URL)[number];
+
+/**
+ * Why one item was not held. The guarded download's own reasons
+ * (`RemoteFetchFailure` in the pod's `media-copy/remote-fetch.ts`, pinned to
+ * this list by a compile-time floor there), then the door's.
+ */
+export const MEDIA_INTAKE_FAILURES = [
+  // the guarded download
+  "blocked",
+  "expired",
+  "http_4xx",
+  "http_retry_later",
+  "http_5xx",
+  "too_large",
+  "empty",
+  "timeout",
+  "fetch_failed",
+  // what the bytes are
+  "not_image",
+  "not_video",
+  "type_mismatch",
+  "type_not_allowed",
+  // the call's policy
+  "blocked_host",
+  "too_many",
+  "rate_limited",
+  // the store
+  "store_failed",
+  "store_unavailable",
+  "no_workspace",
+  "denied",
+] as const;
+export type MediaIntakeFailure = (typeof MEDIA_INTAKE_FAILURES)[number];
+
+/** Reasons trying again cannot change: the same call fails the same way. */
+export const PERMANENT_MEDIA_INTAKE_FAILURES = [
+  "blocked",
+  "expired",
+  "http_4xx",
+  "too_large",
+  "empty",
+  "not_image",
+  "not_video",
+  "type_mismatch",
+  "type_not_allowed",
+  "blocked_host",
+  "too_many",
+  "no_workspace",
+  "denied",
+] as const satisfies readonly MediaIntakeFailure[];
+
+/** Reasons the door itself retries inside one call (twice, short backoff). */
+export const RETRIED_FETCH_FAILURES = [
+  "http_5xx",
+  "timeout",
+  "http_retry_later",
+  "fetch_failed",
+] as const satisfies readonly MediaIntakeFailure[];
+
+export function isPermanentMediaIntakeFailure(reason: string): boolean {
+  return (PERMANENT_MEDIA_INTAKE_FAILURES as readonly string[]).includes(
+    reason
+  );
+}
+
+/** The kind a type names: `image/*`, `video/*`, `audio/*`, else a document. */
+export function mediaKindOfMime(mime: string): MediaKind {
+  const t = mime.trim().toLowerCase();
+  if (t.startsWith("image/")) return "image";
+  if (t.startsWith("video/")) return "video";
+  if (t.startsWith("audio/")) return "audio";
+  return "document";
+}
+
+/** `image/png; charset=…` → `image/png`; null when absent or blank. */
+export function baseMimeType(
+  contentType: string | null | undefined
+): string | null {
+  const t = contentType?.split(";")[0]?.trim().toLowerCase();
+  return t ? t : null;
+}
+
+const HOST = /^(\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$/;
+
+/** A host pattern a declaration may name: `cdn.example.com` or `*.example.com`. */
+export function isMediaHostPattern(pattern: string): boolean {
+  return HOST.test(pattern);
+}
+
+/**
+ * Does `host` match one of `patterns`? `*.fal.media` matches any subdomain of
+ * fal.media (not fal.media itself); a plain pattern matches only that host.
+ * An empty list allows nothing: a caller with no host rule passes `undefined`.
+ */
+export function mediaHostAllowed(
+  host: string,
+  patterns: readonly string[]
+): boolean {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  return patterns.some((p) => {
+    const pattern = p.toLowerCase();
+    return pattern.startsWith("*.")
+      ? h.endsWith(pattern.slice(1)) && h.length > pattern.length - 1
+      : h === pattern;
+  });
+}
+
+/**
+ * What a file keeps of its source URL under `keepSourceUrl: "origin"`:
+ * scheme + host + path, never the query or the fragment (a signed URL's
+ * credential lives there). `null` for a string that is not a URL.
+ */
+export function mediaSourceOrigin(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+const kindSchema = z.enum(MEDIA_KINDS);
+
+const declaredMediaSchema = z
+  .object({
+    from: z
+      .string()
+      .min(1)
+      .regex(/^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/)
+      .optional(),
+    kinds: z.array(kindSchema).min(1),
+    mimes: z
+      .array(z.string().regex(/^[a-z0-9.+-]+\/[a-z0-9.+*-]+$/))
+      .min(1)
+      .optional(),
+    maxItems: z.number().int().min(1).max(MEDIA_MAX_ITEMS_CEILING).optional(),
+    maxBytes: z.number().int().min(1).optional(),
+    hosts: z.array(z.string().refine(isMediaHostPattern)).min(1).optional(),
+    role: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/)
+      .optional(),
+    linkTo: z
+      .object({
+        entityParam: z.string().min(1),
+        relation: z
+          .string()
+          .regex(/^[a-z][a-z0-9_]*$/)
+          .optional(),
+      })
+      .optional(),
+    keepSourceUrl: z.enum(KEEP_SOURCE_URL).optional(),
+  })
+  // `maxBytes` narrows only: past the ceiling of ANY declared kind it is a
+  // declaration that promises what the pod will refuse.
+  .refine(
+    (d) =>
+      d.maxBytes === undefined ||
+      d.kinds.every((k) => d.maxBytes! <= MEDIA_KIND_MAX_BYTES[k])
+  );
+
+/** A capability's media declaration, defaults applied. */
+export interface DeclaredMediaOutput {
+  /** Dot-path to the array in the run result. */
+  from: string;
+  kinds: MediaKind[];
+  mimes?: string[];
+  maxItems: number;
+  maxBytes?: number;
+  hosts?: string[];
+  role?: string;
+  linkTo?: { entityParam: string; relation: string };
+  keepSourceUrl: KeepSourceUrl;
+}
+
+/** The metadata key a skill declares its media under. */
+export const SKILL_METADATA_MEDIA = "media";
+
+/**
+ * THE parser of `metadata.media`. `undefined` when absent or malformed: a
+ * declaration the pod would not honour is never installed as if it worked
+ * (the same contract as `writeBack`). Defaults: `from` "media", `maxItems` 8,
+ * `keepSourceUrl` "origin", `linkTo.relation` "media_for".
+ */
+export function parseDeclaredMediaOutput(
+  raw: unknown
+): DeclaredMediaOutput | undefined {
+  const parsed = declaredMediaSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const d = parsed.data;
+  return {
+    from: d.from ?? "media",
+    kinds: [...new Set(d.kinds)],
+    ...(d.mimes ? { mimes: d.mimes } : {}),
+    maxItems: d.maxItems ?? MEDIA_MAX_ITEMS_DEFAULT,
+    ...(d.maxBytes !== undefined ? { maxBytes: d.maxBytes } : {}),
+    ...(d.hosts ? { hosts: d.hosts.map((h) => h.toLowerCase()) } : {}),
+    ...(d.role ? { role: d.role } : {}),
+    ...(d.linkTo
+      ? {
+          linkTo: {
+            entityParam: d.linkTo.entityParam,
+            relation: d.linkTo.relation ?? MEDIA_FOR_RELATION,
+          },
+        }
+      : {}),
+    keepSourceUrl: d.keepSourceUrl ?? "origin",
+  };
+}
+
+/** One media item a run handed back, read against its declaration. */
+export interface CapabilityMediaItem {
+  url: string;
+  kind: MediaKind;
+  mime?: string;
+  role?: string;
+  name?: string;
+}
+
+function atPath(obj: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((acc, key) => {
+    if (acc == null || typeof acc !== "object") return undefined;
+    return (acc as Record<string, unknown>)[key];
+  }, obj);
+}
+
+const str = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() ? v.trim() : undefined;
+
+/**
+ * The media a run's result hands back, read at the declaration's `from`.
+ * A plain string item is a URL of `kinds[0]`; an object item names its own
+ * `url` and may name `kind` (one of the declared kinds), `mime`, `role` and
+ * `name`. An item that is neither, or names a kind the skill did not declare,
+ * is counted in `unreadable` (never silently dropped, never guessed).
+ * Nothing at the path is `{items: [], unreadable: 0}`: a run may make no media.
+ */
+export function readCapabilityMediaOut(
+  result: unknown,
+  declared: DeclaredMediaOutput
+): { items: CapabilityMediaItem[]; unreadable: number } {
+  const raw = atPath(result, declared.from);
+  if (raw === undefined || raw === null) return { items: [], unreadable: 0 };
+  if (!Array.isArray(raw)) return { items: [], unreadable: 1 };
+  const items: CapabilityMediaItem[] = [];
+  let unreadable = 0;
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      const url = str(entry);
+      if (url) items.push({ url, kind: declared.kinds[0]! });
+      else unreadable++;
+      continue;
+    }
+    if (!entry || typeof entry !== "object") {
+      unreadable++;
+      continue;
+    }
+    const e = entry as Record<string, unknown>;
+    const url = str(e.url);
+    const kind = e.kind === undefined ? declared.kinds[0] : e.kind;
+    if (!url || !declared.kinds.includes(kind as MediaKind)) {
+      unreadable++;
+      continue;
+    }
+    const mime = str(e.mime);
+    const role = str(e.role);
+    const name = str(e.name);
+    items.push({
+      url,
+      kind: kind as MediaKind,
+      ...(mime ? { mime: mime.toLowerCase() } : {}),
+      ...(role ? { role } : {}),
+      ...(name ? { name } : {}),
+    });
+  }
+  return { items, unreadable };
+}
