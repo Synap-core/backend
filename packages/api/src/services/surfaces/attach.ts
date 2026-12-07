@@ -72,7 +72,10 @@ import { createLogger } from "@synap-core/core";
 import { RENDERER_SLOTS } from "../profiles/renderer-slots.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import type { AccessContext } from "../../access/context.js";
-import { checkLinkEndpointsVisible } from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
+import {
+  checkLinkEndpointVisible,
+  checkLinkEndpointsVisible,
+} from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
 import { recordLinkMutation } from "../links/dependency-links.js";
@@ -1001,6 +1004,37 @@ export async function readEntityLooks(
           }
         : null),
     "entity-card": card,
+  };
+}
+
+/**
+ * ONE non-entity anchor's own look (a playbook, a workspace's or a project's
+ * Home): the first surface attached to it in its `detail` slot, read under
+ * the READER's floors. What `profiles.getEffectiveRenderers` answers as
+ * `attached` when the caller names a playbook, a workspace or a project, and
+ * what the one resolution reads first for an engine object or a home
+ * (`resolveObjectRenderer`). An anchor has no card slot.
+ *
+ * Null when the anchor is not one the reader can see (the links endpoint
+ * floor, the same one an attachment write passes): the answer then carries
+ * no looks.
+ */
+export async function readAnchorLooks(
+  access: AccessContext,
+  anchor: SurfaceAnchor
+): Promise<AttachedLooks | null> {
+  if (!isLikelyUUID(anchor.id) || !access.userId) return null;
+  const refusal = await checkLinkEndpointVisible(
+    anchor.kind,
+    anchor.id,
+    access.userId,
+    null
+  );
+  if (refusal) return null;
+  const rows = await readAttachedSurfaces(access, anchor);
+  return {
+    "entity-detail": await lookOfRow(rows.find((r) => r.slot === "detail")),
+    "entity-card": null,
   };
 }
 

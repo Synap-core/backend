@@ -1,5 +1,5 @@
 {
-  "entryChars": 77797,
+  "entryChars": 77895,
   "tools": {
     "synap_add_track_stage": 1495,
     "synap_advance_track": 1779,
@@ -86,7 +86,7 @@
     "synap_place_on_board": 3180,
     "synap_post_message": 7001,
     "synap_project_use_workspace": 1348,
-    "synap_promote_cell_to_renderer": 2152,
+    "synap_promote_cell_to_renderer": 2178,
     "synap_promote_session_to_playbook": 772,
     "synap_propose_app_from_playbook": 1700,
     "synap_read_board": 1391,
@@ -129,7 +129,7 @@
     "synap_update_playbook": 15029,
     "synap_update_project": 2061,
     "synap_update_rule": 7106,
-    "synap_update_session": 17035,
+    "synap_update_session": 17133,
     "synap_update_skill": 2634,
     "synap_update_space_brief": 1400,
     "synap_update_track": 5336,

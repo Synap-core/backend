@@ -71,6 +71,10 @@ export function pickKeyOf(subject: RendererSubject): string {
       return `view:${subject.viewId}`;
     case "document":
       return `document:${subject.documentId}`;
+    case "engine":
+      return `engine:${subject.objectKind}:${subject.objectId}`;
+    case "home":
+      return `home:${subject.of}:${subject.id}`;
   }
 }
 
