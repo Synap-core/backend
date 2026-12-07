@@ -68,10 +68,14 @@
  *      pod-health tick fits, today its disks: value, limit, growth a day,
  *      days left and the history fitted; lean through `podForecastsAnswer`),
  *      a pod admin's pod-wide read
- *  15  a bundle may carry six kit layers (`RENDERER_BUNDLE_MAX_KIT_LAYERS`,
+ *  15  one object of the machinery, by its id: `playbooks.get`,
+ *      `automations.get` (its flow and its recent runs with per-step status),
+ *      `automations.run`, `capabilities.get` (lean answers: `playbookGetAnswer`,
+ *      `automationGetAnswer`, `automationRunAnswer`, `capabilityGetAnswer`)
+ *  16  a bundle may carry six kit layers (`RENDERER_BUNDLE_MAX_KIT_LAYERS`,
  *      was five: `kit:flow` is its own layer) and its defaults may name the
  *      engine pages (`ENGINE_PAGE_DEFAULT_SLOTS`: `playbook`, `automation`,
- *      `run`), each an `entity-detail` cell. From 15 the shape also holds
+ *      `run`), each an `entity-detail` cell. From 16 the shape also holds
  *      those slots.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 15;
+export const CELL_BRIDGE_CONTRACT_VERSION = 16;
