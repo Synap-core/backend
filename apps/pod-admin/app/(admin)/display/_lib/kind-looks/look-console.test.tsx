@@ -100,7 +100,7 @@ describe("an open look's canvas", () => {
       />
     );
     // Never the built-in cell run as if pod admin could draw it.
-    expect(out).not.toContain("data-preview");
+    expect(out).not.toContain('data-preview="');
     expect(out.match(/data-preview-state="app"/g)).toHaveLength(1);
     expect(out).toContain("card and its detail");
     // No way to choose here (a request is waiting): no button.
