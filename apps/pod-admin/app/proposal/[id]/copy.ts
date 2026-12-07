@@ -99,6 +99,13 @@ export const en = {
   "html.noBefore":
     "The previous page isn’t kept for this change, so only the new page is shown.",
   "html.unchanged": "The page is the same before and after.",
+  // A document's change on its own page: one slim bar (D1 v2 / D2 v2).
+  "slim.label": "This change",
+  "slim.proposesPage": "{who} proposes a new version",
+  "slim.proposesText": "{who} proposes changes",
+  "slim.someone": "A change waits for you",
+  "slim.whatChanged": "What changed",
+  "slim.details": "Request details",
   openInDesktop: "Open in the Synap desktop app",
   "decide.pickFirst": "Pick the record for each item first.",
   // An irreversible approve asks once more, in place (feedback-and-forms §3):
@@ -366,6 +373,12 @@ export const fr: Catalog<typeof en> = {
   "html.noBefore":
     "La page précédente n’est pas conservée pour ce changement : seule la nouvelle page est affichée.",
   "html.unchanged": "La page est identique avant et après.",
+  "slim.label": "Cette modification",
+  "slim.proposesPage": "{who} propose une nouvelle version",
+  "slim.proposesText": "{who} propose des modifications",
+  "slim.someone": "Une modification vous attend",
+  "slim.whatChanged": "Ce qui change",
+  "slim.details": "Détails de la demande",
   openInDesktop: "Ouvrir dans l’application Synap pour ordinateur",
   "decide.pickFirst": "Choisissez d’abord la fiche de chaque élément.",
   "decide.confirmIrreversible": "{verb} · irréversible",

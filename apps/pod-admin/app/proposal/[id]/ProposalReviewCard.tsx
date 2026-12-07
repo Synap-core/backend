@@ -76,6 +76,7 @@ import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred-writes";
 import { DocumentChanges } from "../../_lib/object/content/document-changes";
 import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
+import { DocumentChangeBar } from "./DocumentChangeBar";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { StartWorkExit } from "./StartWorkExit";
@@ -1312,6 +1313,97 @@ export function ProposalReviewBody({
     records,
   });
 
+  /* The verbs: the ONE decision bar, or the door to the page that decides a
+     request this object page cannot (F5). Drawn in the story's footer, or
+     in a document's slim bar. */
+  const bar = decidesHere ? (
+    <DecisionBar
+      proposal={p}
+      mode={mode}
+      undo={undo}
+      onDecided={onDecided}
+      resume={stopped}
+      stopTwins={stoppedOnTwins(run) ? run.twins : null}
+      setupBlock={status === "pending" ? setupBlock : null}
+      toolEdits={status === "pending" ? toolEdits : null}
+    />
+  ) : (
+    <DecideOnRequestPage proposalId={p.id} />
+  );
+
+  /* A document's change ON the document's own page (founder, 7 Dec 2026;
+     designs D1 v2 122dd982, D2 v2 0ef5780d): the document is the main view
+     and the request is ONE slim bar above it (who, when, "What changed"
+     folded, the verbs; once decided, the decided line), never the request's
+     head, story, Advanced or Before / After / Lines tabs. Only a change that
+     simply waits, or is decided: one still applying, stopped, failed or
+     waiting on a hand-over keeps the whole request, whose next step it
+     owns. */
+  const slim =
+    place === "object" &&
+    p.targetType === "document" &&
+    !!docChanges &&
+    (decided !== null ||
+      (actionable &&
+        status === "pending" &&
+        !applying &&
+        !stopped &&
+        !verbsInFailedCard &&
+        setupBlock === null));
+  if (slim && docChanges) {
+    const page = htmlReplaceCandidate(payload) !== null;
+    const change = (opts: { asPage: boolean }) => (
+      <DocumentUpdateChanges
+        payload={payload}
+        envelope={p.data}
+        documentId={p.targetId}
+        workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+        status={status}
+        actionable={actionable}
+        regions={docChanges}
+        fallback={<DocumentChanges changes={docChanges} />}
+        fill={opts.asPage}
+        pageOnly={opts.asPage}
+      />
+    );
+    return (
+      <div data-document-change="slim" className="flex flex-col gap-4">
+        <DocumentChangeBar
+          proposalId={p.id}
+          requester={
+            headParts.agent
+              ? { name: headParts.agent.name, role: headParts.agent.role }
+              : null
+          }
+          at={headParts.at}
+          page={page}
+          verbs={decided ? undefined : bar}
+          decided={
+            decided ? (
+              <DecidedLine
+                view={decided}
+                proposalId={p.id}
+                decidedAt={decidedAt}
+                open={null}
+                onUndone={onDecided}
+              />
+            ) : undefined
+          }
+          note={!decided && page ? pt("html.afterNote") : null}
+          whatChanged={
+            <>
+              {why.proposer && <RequesterNote text={why.proposer} />}
+              {/* Decided, the document below is the result: what changed
+                  unfolds here. Waiting, the change IS the page below. */}
+              {decided && change({ asPage: false })}
+            </>
+          }
+        />
+        {!decided && inFrame(change({ asPage: true }))}
+      </div>
+    );
+  }
+
   return (
     <div
       className="flex flex-col gap-5"
@@ -1366,20 +1458,7 @@ export function ProposalReviewBody({
                     />
                   )}
                   {stopped && run && <ApplyingNow run={run} />}
-                  {decidesHere ? (
-                    <DecisionBar
-                      proposal={p}
-                      mode={mode}
-                      undo={undo}
-                      onDecided={onDecided}
-                      resume={stopped}
-                      stopTwins={stoppedOnTwins(run) ? run.twins : null}
-                      setupBlock={status === "pending" ? setupBlock : null}
-                      toolEdits={status === "pending" ? toolEdits : null}
-                    />
-                  ) : (
-                    <DecideOnRequestPage proposalId={p.id} />
-                  )}
+                  {bar}
                 </>
               ) : decided ? (
                 /* A decided document, or the entity an approval landed on:

@@ -530,6 +530,27 @@ describe("opened on the document: the whole document, the change in place", () =
     expect(presses.has(APPROVE)).toBe(true);
     expect(text(html)).toContain(REJECT);
   });
+
+  /* D2 v2 (founder, 7 Dec 2026): on its own page the change is ONE slim bar
+     over the document, never the request's head and story. */
+  it("one slim bar over it: who asks, 'What changed' folded, the verbs; no request head", () => {
+    const p = documentEdit(ids.OLD);
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    const bar = html.slice(
+      html.indexOf("data-document-change-bar"),
+      html.indexOf('data-proposed-frame="proposed"')
+    );
+    expect(html).toContain('data-document-change-bar="waiting"');
+    expect(text(bar)).toContain("Claude-code proposes changes");
+    expect(bar).toContain('aria-expanded="false"');
+    expect(text(bar)).toContain("What changed");
+    expect(bar).toContain(APPROVE);
+    expect(html).not.toContain("data-story-head");
+    expect(html).not.toContain("data-story-node");
+    // The full request stays one door away.
+    expect(html).toContain(`/proposal/${ids.OLD}?details=1`);
+  });
 });
 
 /* S4 (founder, 7 Dec 2026: "the link to an update is a link to the view
@@ -543,7 +564,10 @@ describe("opened on an HTML page: the page's own frame, Before / After", () => {
     };
   });
 
-  it("a pending update draws in the page frame, full size, with Before / After", () => {
+  /* D1 v2 (founder, 7 Dec 2026): the page is the main view. The proposed
+     page itself, full size, under ONE slim bar; comparing versions lives in
+     the document's History, never in tabs over the page. */
+  it("a pending update draws the proposed page itself, full size, under one slim bar", () => {
     const p = pageReplace(ids.OLD);
     state.proposals[ids.OLD] = p;
     const html = render(changes([p], { open: true }));
@@ -552,18 +576,18 @@ describe("opened on an HTML page: the page's own frame, Before / After", () => {
     expect(iframes(html)).toHaveLength(1);
     expect(html).toMatch(/data-frame-fill=""[^>]*>\s*<iframe\b/);
     expect(iframes(html)[0]).toContain("h-full w-full");
-    // The toggle on it: Before and After, opening on After (the change).
+    // The proposed page, and nothing to switch it.
     const panel = html.slice(html.indexOf("data-html-update"));
-    expect(panel).toContain('aria-label="Read this change as"');
-    expect(text(panel)).toContain("Before");
-    expect(text(panel)).toContain("After");
     expect(html).toContain('data-html-side="after"');
     expect(panel).toContain("NEW-HEADLINE");
     expect(panel).not.toContain("OLD-HEADLINE");
-    // No preview tabs any more: no Result, no side-by-side boxes.
-    expect(text(panel)).not.toContain("Result");
-    expect(text(panel)).not.toContain("Before | After");
+    expect(panel).not.toContain('aria-label="Read this change as"');
+    expect(text(panel)).not.toContain("Before");
     expect(html).not.toContain("data-html-preview");
+    // One slim bar: who asks, as a new version; no request head or story.
+    expect(html).toContain('data-document-change-bar="waiting"');
+    expect(text(html)).toContain("Claude-code proposes a new version");
+    expect(html).not.toContain("data-story-head");
     // Decided on the page, with the one bar.
     expect(presses.has(APPROVE)).toBe(true);
   });
