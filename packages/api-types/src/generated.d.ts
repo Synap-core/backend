@@ -65825,6 +65825,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					kind: "proposal";
 					proposalId: string;
+				} | {
+					cellId: string;
+					kind: "cell-version";
+					version: number;
 				};
 				withMyData?: boolean | undefined;
 				workspaceId?: string | null | undefined;
