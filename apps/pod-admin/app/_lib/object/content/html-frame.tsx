@@ -319,10 +319,13 @@ export function HtmlFrame({
 
   // The surface by value: a caller's new but equal object keeps the bridge.
   const surfaceKind = surface?.kind ?? null;
+  // A page frame runs no review: a cell version's surface reads nothing here.
   const surfaceKey = surface
     ? surface.kind === "cell"
       ? surface.typeKey
-      : surface.id
+      : surface.kind === "document"
+        ? surface.id
+        : null
     : null;
   // The door every read of this frame goes to, as a mark on the frame.
   const reads =
