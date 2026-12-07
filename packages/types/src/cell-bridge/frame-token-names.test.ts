@@ -1,67 +1,16 @@
 /**
- * The token names a frame receives, and the lint that warns on the others.
- *
- * The list is pinned to the design-token layer the hosts serve
- * (`apps/pod-admin/app/synap-tokens.css`, generated from
- * `@synap-core/design-tokens`), BOTH ways: a token added there and missing
- * here would be flagged as invented; one removed there and kept here would
- * pass a name no host declares. What it does NOT see: a host that declares
- * more than this file (a brand overlay's own names), and a token another host
- * (the desktop) declares under another file: the design-token layer is shared,
- * so the two match today.
+ * The lint that warns on a token name no host declares, and the nearest real
+ * one it suggests. That `FRAME_TOKEN_NAMES` equals the design-token layer is
+ * pinned beside that layer, in pod admin (`app/synap-tokens.frame-names.test.ts`).
  */
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   FRAME_TOKEN_GUESSES,
-  FRAME_TOKEN_NAMES,
   MAX_UNKNOWN_FRAME_TOKENS,
   isFrameTokenName,
   nearestFrameToken,
   unknownFrameTokens,
 } from "./frame-token-names.js";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const TOKENS_CSS = resolve(
-  HERE,
-  "../../../../apps/pod-admin/app/synap-tokens.css"
-);
-
-/** Every `--synap-*` name the stylesheet declares (comments dropped). */
-function declaredIn(css: string): string[] {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const names = new Set<string>();
-  for (const m of text.matchAll(/(?<![\w-])(--synap-[a-z0-9-]+)\s*:/g)) {
-    names.add(m[1]!);
-  }
-  return [...names].sort();
-}
-
-describe("FRAME_TOKEN_NAMES is the design-token layer's own list", () => {
-  const declared = declaredIn(readFileSync(TOKENS_CSS, "utf8"));
-
-  it("the stylesheet is read (non-vacuity: hundreds of names, the core ones among them)", () => {
-    expect(declared.length).toBeGreaterThan(200);
-    for (const core of [
-      "--synap-background",
-      "--synap-color",
-      "--synap-muted",
-      "--synap-border-color",
-      "--synap-primary",
-      "--synap-font-body",
-    ]) {
-      expect(declared).toContain(core);
-    }
-  });
-
-  it("holds every name the stylesheet declares, and no other", () => {
-    const listed = FRAME_TOKEN_NAMES.map((n) => `--synap-${n}`).sort();
-    expect(listed.filter((n) => !declared.includes(n))).toEqual([]);
-    expect(declared.filter((n) => !listed.includes(n))).toEqual([]);
-  });
-});
 
 describe("unknownFrameTokens: a read of a name no host declares", () => {
   it("names each invented name once, with its first read, its count and the nearest real token", () => {
