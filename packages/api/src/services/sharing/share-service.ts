@@ -406,7 +406,6 @@ export async function mayShareRecord(
 ): Promise<boolean> {
   try {
     const target = await loadTarget(database, req.resourceType, req.resourceId);
-    await assertMayWriteTarget(database, userId, target);
     if (!target.workspaceId) return true;
     const policy = await loadPolicy(database, target.workspaceId);
     return SHARE_AUDIENCES.some((audience) =>
