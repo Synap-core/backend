@@ -108,6 +108,7 @@ export const cellVersionsRouter = router({
           cellId: input.cellId,
           userId: requireUserId(ctx.userId),
           agentUserId: ctx.agentUserId,
+          keyWorkspaceId: ctx.keyWorkspaceId,
           baseVersion: input.baseVersion,
           changes: input.changes,
         })
@@ -122,6 +123,7 @@ export const cellVersionsRouter = router({
         version: input.version,
         userId: requireUserId(ctx.userId),
         agentUserId: ctx.agentUserId,
+        keyWorkspaceId: ctx.keyWorkspaceId,
       })
     )
   ),
@@ -136,6 +138,7 @@ export const cellVersionsRouter = router({
           version: input.version,
           userId: requireUserId(ctx.userId),
           agentUserId: ctx.agentUserId,
+          keyWorkspaceId: ctx.keyWorkspaceId,
           reasoning: input.reasoning,
         })
       )
@@ -149,6 +152,7 @@ export const cellVersionsRouter = router({
         version: input.version,
         userId: requireUserId(ctx.userId),
         agentUserId: ctx.agentUserId,
+        keyWorkspaceId: ctx.keyWorkspaceId,
       })
     )
   ),

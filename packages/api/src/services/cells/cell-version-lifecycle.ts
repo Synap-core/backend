@@ -59,6 +59,7 @@ import {
   type CellVersionField,
 } from "./cell-versions.js";
 import { cellLiveRefusal } from "./cell-live-authority.js";
+import { confineCellScope } from "../../routers/hub-protocol/confine-workspace.js";
 
 /** A refusal the tRPC door turns into its error code. */
 export class CellVersionError extends Error {
@@ -122,14 +123,28 @@ async function assertMayRead(userId: string, cell: CellRow): Promise<void> {
  * (never an acting agent) who may write in its space; a pod admin for a
  * pod-wide cell. A retired cell takes no draft (approving would revive it).
  */
+/**
+ * A key bound to one space writes that space's cells only, never a pod-wide
+ * one (security review H3; the same check as every cell write door).
+ */
+function assertKeyConfined(
+  cell: CellRow,
+  keyWorkspaceId: string | null | undefined
+): void {
+  const scope = confineCellScope(keyWorkspaceId, cell.workspaceId ?? null);
+  if (!scope.ok) throw new CellVersionError("FORBIDDEN", scope.error);
+}
+
 async function assertMayDraft(
   userId: string,
   cell: CellRow,
-  agentUserId: string | null | undefined
+  agentUserId: string | null | undefined,
+  keyWorkspaceId?: string | null
 ): Promise<void> {
   if (agentUserId || getActingAgentUserId()) {
     throw new CellVersionError("FORBIDDEN", AGENT_DRAFT_REFUSAL);
   }
+  assertKeyConfined(cell, keyWorkspaceId);
   await assertMayRead(userId, cell);
   if (cell.workspaceId) {
     if (
@@ -418,11 +433,17 @@ export async function saveCellDraft(input: {
   cellId: string;
   userId: string;
   agentUserId?: string | null;
+  keyWorkspaceId?: string | null;
   baseVersion?: number;
   changes: CellDraftChanges;
 }): Promise<{ cellId: string; version: number }> {
   const cell = await loadCell(input.cellId);
-  await assertMayDraft(input.userId, cell, input.agentUserId);
+  await assertMayDraft(
+    input.userId,
+    cell,
+    input.agentUserId,
+    input.keyWorkspaceId
+  );
   const baseNumber = input.baseVersion ?? cell.liveVersion ?? null;
   const base =
     baseNumber != null
@@ -445,11 +466,13 @@ export async function reviseCellVersion(input: {
   version: number;
   userId: string;
   agentUserId?: string | null;
+  keyWorkspaceId?: string | null;
 }) {
   return saveCellDraft({
     cellId: input.cellId,
     userId: input.userId,
     agentUserId: input.agentUserId,
+    keyWorkspaceId: input.keyWorkspaceId,
     baseVersion: input.version,
     changes: {},
   });
@@ -521,6 +544,7 @@ export async function sendCellDraftForReview(input: {
   version: number;
   userId: string;
   agentUserId?: string | null;
+  keyWorkspaceId?: string | null;
   reasoning?: string;
 }): Promise<{
   status: "proposed";
@@ -530,7 +554,12 @@ export async function sendCellDraftForReview(input: {
   deduped?: boolean;
 }> {
   const cell = await loadCell(input.cellId);
-  await assertMayDraft(input.userId, cell, input.agentUserId);
+  await assertMayDraft(
+    input.userId,
+    cell,
+    input.agentUserId,
+    input.keyWorkspaceId
+  );
   const draft = await loadDraft(cell, input.version);
   const pending = await pendingReviewsOf(cell);
   const already = pending.get(input.version);
@@ -621,6 +650,8 @@ export async function approveCellDraft(input: {
   version: number;
   userId: string;
   agentUserId?: string | null;
+  /** The calling key's space (a tRPC door); an approval passes none. */
+  keyWorkspaceId?: string | null;
   proposalId?: string;
 }) {
   if (input.agentUserId || getActingAgentUserId()) {
@@ -628,6 +659,7 @@ export async function approveCellDraft(input: {
   }
   const cell = await loadCell(input.cellId);
   await assertMayRead(input.userId, cell);
+  assertKeyConfined(cell, input.keyWorkspaceId);
   if (!cell.isActive) {
     throw new CellVersionError(
       "CONFLICT",

@@ -292,9 +292,9 @@ describe("H3: a key bound to one space writes cells in that space only", () => {
     expect(await cellCount()).toBe(before);
   });
 
-  it("defining in its own space: 201", async () => {
+  it("defining in its own space, an owner's key: 201", async () => {
     const res = await call("POST", "/cells/define", {
-      asUser: MEMBER,
+      asUser: ADMIN,
       keyWorkspaceId: WS,
       body: { name: "Own space", rendererSource: SOURCE, workspaceId: WS },
     });
@@ -304,6 +304,35 @@ describe("H3: a key bound to one space writes cells in that space only", () => {
       [WS]
     );
     expect(rows).toHaveLength(1);
+  });
+
+  // Founder, 7 Dec 2026: only an owner or admin of the space makes a cell
+  // version live. An editor's own key files a proposal; its approval by an
+  // editor is refused, by an owner it defines the cell.
+  it("defining in its own space, an editor's key: proposed (202), nothing written; an editor cannot approve it, an owner can", async () => {
+    const res = await call("POST", "/cells/define", {
+      asUser: MEMBER,
+      keyWorkspaceId: WS,
+      body: {
+        name: "Editor space",
+        rendererSource: SOURCE,
+        workspaceId: WS,
+      },
+    });
+    expect(res.status).toBe(202);
+    const look = `select 1 from widget_definitions where type_key = 'generated:editor-space' and workspace_id = '${WS}'`;
+    expect((await q(look)).rows).toHaveLength(0);
+    const row = (await proposalsFor("define")).find((r) =>
+      JSON.stringify(r.data).includes("Editor space")
+    )!;
+    expect(row).toBeDefined();
+    expect(row.status).toBe("pending");
+    await expect(approve("cell/define", row, MEMBER)).rejects.toThrow(
+      /owner or admin/
+    );
+    expect((await q(look)).rows).toHaveLength(0);
+    await approve("cell/define", row, ADMIN);
+    expect((await q(look)).rows).toHaveLength(1);
   });
 
   it("installing in another space: 403, nothing fetched, nothing filed", async () => {
