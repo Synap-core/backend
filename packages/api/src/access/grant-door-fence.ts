@@ -1596,6 +1596,11 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // The route itself checks `chat.stream` in the workspace the turn runs in
   // (`permits`, rest/chat.ts), so it is NARROWED on that gate verb, not READS.
   [/^\/chat\/stream\/?$/, NARROWED("chat", [], "stream")],
+  // POST /chat/turns and POST /chat/turns/:turnId/cancel (an app's DURABLE chat
+  // turn and its cancel). Same gate as /chat/stream: `chat.stream` in the
+  // turn's workspace (`chatStreamPermitted`, rest/chat.ts), and the person's own
+  // AI conversations only.
+  [/^\/chat\/turns(?:\/[^/]+\/cancel)?\/?$/, NARROWED("chat", [], "stream")],
   [
     /^\/knowledge\/(search|ask|answer)\/?$/,
     READS(

@@ -20,6 +20,7 @@ import { z } from "@hono/zod-openapi";
 import type { Context as HonoContext } from "hono";
 import { db, getDb, getRequestGrant, type KeyGrant } from "@synap/database";
 import { permits, type GrantScope } from "@synap/governance-policy/grants";
+import { holderOfGrant, parsePlace } from "@synap-core/types/grants";
 import {
   handleChatStream,
   streamBodySchema,
@@ -77,13 +78,15 @@ export function chatStreamPermittedSomewhere(
   grant: KeyGrant | null | undefined
 ): boolean {
   if (!grant) return true;
-  return grant.scopes.some((scope: GrantScope) =>
-    scope.workspaceIds
-      ? scope.workspaceIds.some((workspaceId) =>
+  const holder = holderOfGrant(grant);
+  return grant.scopes.some((scope: GrantScope) => {
+    const place = parsePlace(scope, holder);
+    return place.kind === "spaces"
+      ? place.ids.some((workspaceId) =>
           permits(scope, { subject: "chat", action: "stream", workspaceId })
         )
-      : permits(scope, { subject: "chat", action: "stream" })
-  );
+      : permits(scope, { subject: "chat", action: "stream" });
+  });
 }
 
 /**
