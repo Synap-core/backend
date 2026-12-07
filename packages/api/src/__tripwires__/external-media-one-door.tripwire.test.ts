@@ -21,7 +21,8 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *
  *   fetcher = an exported async function PARSED from the fetcher modules
  *             (remote-fetch.ts, fetch-image.ts, fetch-video.ts,
- *             acquire-media-bytes.ts: never a hand list), or any value import
+ *             acquire-media-bytes.ts: never a hand list; `export async
+ *             function f` and `export const f = async ...`), or any value import
  *             (static, re-export or dynamic) of one of those module paths, so
  *             `import * as rf` and `import { fetchGuardedBytes as g }` are
  *             caught too;
@@ -45,6 +46,22 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *   - only static text: a fetcher reached by a computed name, `eval`, a
  *     string-built import path, or a module outside the four fetcher modules
  *     (a raw `fetch()` + `storage.upload`) is invisible;
+ *   - a BARREL re-export alias across files: `export { fetchGuardedBytes as
+ *     grab } from "./remote-fetch.js"` in an index, `grab` imported from that
+ *     index elsewhere: the consumer names neither a parsed fetcher nor a
+ *     fetcher module path (the barrel itself is flagged only if it stores);
+ *   - fetch in file A, store in file B (the granularity above);
+ *   - a BACKTICK dynamic import (`import(\`./remote-fetch.js\`)`): the
+ *     module pattern reads quoted paths only;
+ *   - a raw `safePublicFetch` / `webGet` and a raw `storage.upload` (neither
+ *     is a fetcher nor in the store pattern): `services/library/page-html.ts`
+ *     (:51, a page's HTML) and `services/library/light-read-deps.ts` (:140,
+ *     extracted text) have that shape and stay green (verified by grep on
+ *     2026-12-07: neither names a fetcher, a fetcher module or a store);
+ *   - an `export const f: <type with "=>"> = async ...` (the annotation is
+ *     read up to its first `=`);
+ *   - anything outside `packages/api/src` (SRC): `packages/jobs` and
+ *     `packages/database` are not scanned;
  *   - `import type` is not a reference (types carry no bytes).
  * To defeat it on purpose: fetch with a raw `safePublicFetch` and store with
  * `storage.upload` directly. That is why the door's own fetch goes through
@@ -81,6 +98,17 @@ const BASELINE = [
 const STORE_RE =
   /\b(?:storeDocumentFromBuffer|createGovernedFileEntityFromBuffer|createGovernedFileEntityForStoredDocument|storeEntitySourceBlob|stageSourceBlob|uploadStream)\b|\bstoredObject\s*:/;
 
+/**
+ * The async functions a module exports: `export async function f` (a
+ * generator too) and `export const|let f = async ...` (an arrow or a
+ * function expression, with or without a type annotation).
+ */
+function exportedAsyncNames(src: string): string[] {
+  const re =
+    /^export\s+(?:async\s+function\s*\*?\s*(\w+)|(?:const|let)\s+(\w+)\s*(?::[^=]+)?=\s*async\b)/gm;
+  return [...src.matchAll(re)].map((x) => (x[1] ?? x[2])!);
+}
+
 function fetcherNames(): string[] {
   const names = new Set<string>();
   for (const m of FETCHER_MODULES) {
@@ -88,9 +116,7 @@ function fetcherNames(): string[] {
       readFileSync(join(MEDIA_COPY, `${m}.ts`), "utf8"),
       "ts"
     );
-    for (const x of src.matchAll(/^export\s+async\s+function\s+(\w+)/gm)) {
-      names.add(x[1]!);
-    }
+    for (const name of exportedAsyncNames(src)) names.add(name);
   }
   return [...names];
 }
@@ -156,6 +182,16 @@ describe("tripwire G2: outside media enter through one door", () => {
         "acquireMediaBytes",
       ])
     );
+    // The parser sees every export shape of an async fetcher (fails with
+    // the old function-only parser: the arrow forms are missed).
+    expect(
+      exportedAsyncNames(`export async function a(u) {}
+export const b = async (u: string) => u;
+export const c: Grab = async function (u) {};
+export let d = async (u) => u;
+export const notAsync = (u) => u;
+export function sync() {}`)
+    ).toEqual(["a", "b", "c", "d"]);
     // The byte layer itself is detected (the scan can see a real match).
     expect(flagged).toContain("services/media-copy/acquire-media-bytes.ts");
     // An ALIASED import plus a store is caught, and so is a namespace import.

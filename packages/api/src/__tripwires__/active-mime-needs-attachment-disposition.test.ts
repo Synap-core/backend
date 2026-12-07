@@ -168,16 +168,43 @@ async function overrideFromSource(): Promise<
 }
 
 describe("active upload types require attachment-disposition signed GETs", () => {
-  it("the shared lists hold the types this guard exists for (non-vacuity)", () => {
-    // Literal on purpose: the lists are shared, so a type dropped from them
-    // must still fail here, not pass by agreement.
+  it("the shared lists hold every type this guard and the serve path pinned (literal floor)", () => {
+    // Literal on purpose: the lists are shared (the serve path, this guard
+    // and the one door read them), so a type dropped from them must still
+    // fail here, not pass by agreement. The floor is the union of what was
+    // pinned before the lists were shared: this guard's own two literal
+    // lists and the serve path's `SCRIPT_OR_STYLE_MIME_TYPES` set
+    // (packages/storage/src/utils.ts). The lists may grow; never shrink.
+    // UNRUN on the authoring machine. Revert reasoning: drop any one entry
+    // (e.g. `application/x-javascript`) from active-types.ts and this goes
+    // red naming it.
     expect(DOCUMENT_ACTIVE_MIME_TYPES).toEqual(
-      expect.arrayContaining(["text/html", "image/svg+xml", "application/xml"])
+      expect.arrayContaining([
+        "text/html",
+        "image/svg+xml",
+        "application/xhtml+xml",
+        "text/xml",
+        "application/xml",
+      ])
     );
     expect(SCRIPT_OR_STYLE_MIME_TYPES).toEqual(
       expect.arrayContaining([
-        "text/javascript",
+        "application/ecmascript",
         "application/javascript",
+        "application/x-ecmascript",
+        "application/x-javascript",
+        "text/ecmascript",
+        "text/javascript",
+        "text/javascript1.0",
+        "text/javascript1.1",
+        "text/javascript1.2",
+        "text/javascript1.3",
+        "text/javascript1.4",
+        "text/javascript1.5",
+        "text/jscript",
+        "text/livescript",
+        "text/x-ecmascript",
+        "text/x-javascript",
         "text/css",
       ])
     );
