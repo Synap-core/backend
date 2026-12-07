@@ -528,6 +528,7 @@ async function loadSourceDocument(
  */
 export function printableMarkdown(markdown: string): string {
   const readable = readableMarkdown(markdown);
+  if (readable) return readable;
   const drop = new Set<number>();
   for (const c of scanContainers(readable).containers) {
     if (!c.name.startsWith("synap-") || !c.terminated) continue;
