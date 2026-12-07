@@ -164,8 +164,8 @@ beforeAll(async () => {
   for (const p of [P_USES, P_B]) {
     await q(
       `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type)
-       values ($1,'project',$2,'workspace',$1,'uses')`,
-      [WA, p]
+       values ($1,'project',$2,'workspace',$3,'uses')`,
+      [WA, p, WA]
     );
   }
 }, 120_000);
