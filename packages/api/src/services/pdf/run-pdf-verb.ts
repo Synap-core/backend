@@ -317,7 +317,6 @@ async function fileTheResult(args: {
     // The sources' home, never the caller's lens or a default space: null
     // stores it pod-personal and mints it un-homed (owner-only).
     workspaceId: home,
-    ...(agentUserId ? { agentUserId } : {}),
     scopes: FILE_DOOR_SCOPES,
     sessionId: ctx.sessionId ?? null,
   });
