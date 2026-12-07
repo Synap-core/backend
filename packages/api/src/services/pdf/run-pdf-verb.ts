@@ -447,7 +447,11 @@ async function loadSourceDocument(
     );
   let doc: Awaited<ReturnType<typeof loadReadableDocument>>;
   try {
-    doc = await loadReadableDocument(userId, documentId);
+    const row = await db.query.documents.findFirst({
+      where: (d, { eq: same }) => same(d.id, documentId),
+    });
+    if (!row) throw notReadable();
+    doc = row as typeof doc;
   } catch (err) {
     // The floor answers NOT_FOUND for both "absent" and "not yours".
     if ((err as { code?: unknown } | null)?.code === "NOT_FOUND") {
