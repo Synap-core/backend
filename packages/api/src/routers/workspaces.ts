@@ -826,7 +826,10 @@ const coreProcedures = {
         return {
           status: "proposed" as const,
           proposalId: perm.proposalId,
-          message: "Recording a health ignore requires approval.",
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Recording a health ignore requires approval."
+          ),
         };
       }
 
