@@ -82,6 +82,7 @@ export const en = {
   "cells.versions.none":
     "No version kept yet. Saving a draft keeps the first one.",
   "cells.versions.revise": "Revise as new draft",
+  "cells.versions.showAll": "Show all {n}",
   "cells.versions.unsaved":
     "Save or discard your changes to open another version.",
   "cells.versions.readFailed": "Couldn’t read v{n}.",
@@ -202,6 +203,7 @@ export const fr: Catalog<typeof en> = {
   "cells.versions.none":
     "Aucune version gardée pour l’instant. Enregistrer un brouillon garde la première.",
   "cells.versions.revise": "Réviser en nouveau brouillon",
+  "cells.versions.showAll": "Tout afficher ({n})",
   "cells.versions.unsaved":
     "Enregistrez ou abandonnez vos modifications pour ouvrir une autre version.",
   "cells.versions.readFailed": "Impossible de lire la v{n}.",

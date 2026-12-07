@@ -7,6 +7,7 @@
  * `cell-console.tsx`; every rule they draw is `cell-versions-model.ts`.
  */
 import { Button, Input, Textarea } from "@heroui/react";
+import { useState } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { formatRelative } from "@synap-core/types/value-format";
 import {
@@ -165,6 +166,7 @@ export function VersionList({
   onRevise: (version: number) => void;
 }) {
   const t = useT(CATALOGS);
+  const [all, setAll] = useState(false);
   if (versions.list.isError) {
     return (
       <ResourceRowError
@@ -193,7 +195,7 @@ export function VersionList({
         </p>
       )}
       <ul className="flex flex-col gap-1">
-        {versions.rows.map((r) => {
+        {shownVersions(versions.rows, versions.selected, all).map((r) => {
           const mark = versionMark(r.state);
           const current = r.version === versions.selected;
           return (
@@ -230,6 +232,32 @@ export function VersionList({
           );
         })}
       </ul>
+      {!all && versions.rows.length > VERSIONS_SHOWN && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="self-start"
+          onPress={() => setAll(true)}
+        >
+          {t("cells.versions.showAll", { n: versions.rows.length })}
+        </Button>
+      )}
     </div>
   );
+}
+
+/** The newest versions shown before "Show all N" (ui-composition §4). */
+const VERSIONS_SHOWN = 5;
+
+/** The capped list, which always keeps the opened version in it. */
+function shownVersions<R extends { version: number }>(
+  rows: readonly R[],
+  selected: number | null,
+  all: boolean
+): R[] {
+  if (all || rows.length <= VERSIONS_SHOWN) return [...rows];
+  const head = rows.slice(0, VERSIONS_SHOWN);
+  const opened = rows.find((r) => r.version === selected);
+  return opened && !head.includes(opened) ? [...head, opened] : head;
 }
