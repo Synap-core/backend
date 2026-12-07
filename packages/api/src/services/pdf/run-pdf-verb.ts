@@ -46,6 +46,7 @@ import {
   isTextMediaType,
 } from "@synap/database";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
+import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
 import {
   readableMarkdown,
@@ -316,7 +317,10 @@ async function fileTheResult(args: {
     userId: ctx.userId,
     // The sources' home, never the caller's lens or a default space: null
     // stores it pod-personal and mints it un-homed (owner-only).
-    workspaceId: home,
+    workspaceId:
+      ctx.workspaceId ??
+      (await findUserDefaultWorkspaceId(db, ctx.userId)) ??
+      home,
     ...(agentUserId ? { agentUserId } : {}),
     scopes: FILE_DOOR_SCOPES,
     sessionId: ctx.sessionId ?? null,
