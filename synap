@@ -8044,6 +8044,7 @@ _res_docker_df() {
       | ([.Images[]? | select((.Containers // 0) > 0 and (.Size // -1) >= 0 and (.SharedSize // -1) >= 0) | .Size - .SharedSize] | add // 0) as $used
       | {sampledAt: $at,
          buildCacheBytes: ([.BuildCache[]? | select(.Shared != true) | .Size // 0] | add // 0),
+         imagesBytes: .LayersSize,
          imagesReclaimableBytes: ([.LayersSize - $used, 0] | max)}' <<<"$raw" 2>/dev/null || true
 }
 

@@ -136,8 +136,8 @@ v="$(violations "$SCHEMA" "$DEPLOY/state/resources.json")"
 [ "$(R '[.disks[] | [.label, .totalBytes, .usedBytes, .availBytes, .usedPct]]')" = '[["data",100000000000,60000000000,40000000000,60],["docker",200000000000,150000000000,30000000000,83.3]]' ] \
   && [ "$(R '.disks[0].path')" = "\"$(cd "$DEPLOY" && pwd -P)\"" ] && [ "$(R '.disks[1].path')" = "\"$FAKE/docker-root\"" ] \
   && ok "full: disks of the deploy dir (data) and Docker's root (docker), df's Use%" || bad "full: disks $(R .disks)"
-[ "$(R '.docker | [.buildCacheBytes, .imagesReclaimableBytes]')" = '[3000000000,3500000000]' ] && R .docker.sampledAt | grep -q T \
-  && ok "full: docker build cache 3 GB (shared not counted), 3.5 GB of images reclaimable (the CLI's formula)" || bad "full: docker $(R .docker)"
+[ "$(R '.docker | [.buildCacheBytes, .imagesReclaimableBytes, .imagesBytes]')" = '[3000000000,3500000000,5000000000]' ] && R .docker.sampledAt | grep -q T \
+  && ok "full: docker build cache 3 GB (shared not counted), 3.5 GB of images reclaimable (the CLI's formula), 5 GB of images in all" || bad "full: docker $(R .docker)"
 [ "$(stat -c %a "$DEPLOY/state/resources.json" 2>/dev/null || stat -f %Lp "$DEPLOY/state/resources.json")" = 644 ] && [ ! -e "$DEPLOY/state/resources.json.tmp" ] \
   && ok "full: written 0644 (the backend's uid reads it) through a tmp + mv" || bad "full: mode/tmp"
 

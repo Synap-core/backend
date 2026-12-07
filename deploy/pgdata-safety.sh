@@ -1353,6 +1353,31 @@ PY
 }
 
 # The compose `postgres-backup` service runs this.
+# What the local backup copies take on disk, for pod admin's Storage page
+# (design 427051bd, ui-design 2b7e9075): the dumps, the files' staging copy
+# (.minio-mirror) and restic's cache, measured once a cycle by the loop that
+# writes them (the heal sampler never walks a directory), at idle priority.
+# Written whole (tmp + rename) to backups/postgres/.usage.json, which the
+# backend reads through its read-only deploy mount. A dump size it cannot
+# measure leaves the last file as it was: never a 0 for "not measured".
+_bk_du() { # <dir> [du options…] → its bytes; an absent dir is 0; nothing when du fails
+    _bk_du_d="$1"; shift
+    [ -d "$_bk_du_d" ] || { echo 0; return 0; }
+    nice -n 19 du -sb "$@" "$_bk_du_d" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ { print $1 }'
+}
+_bk_write_usage() {
+    local b dumps mirror cache tmp
+    b="$(_bk_backups_dir)"
+    [ -d "$b" ] || return 0
+    dumps="$(_bk_du "$b" --exclude=.minio-mirror --exclude=.restic-cache)"
+    [ -n "$dumps" ] || return 0
+    mirror="$(_bk_du "$b/.minio-mirror")"
+    cache="$(_bk_du "$b/.restic-cache")"
+    tmp="$b/.usage.json.tmp"
+    printf '{"version":1,"sampledAt":"%s","dumpsBytes":%s,"mirrorBytes":%s,"cacheBytes":%s}\n' \
+        "$(_bk_now)" "$dumps" "${mirror:-null}" "${cache:-null}" > "$tmp" && mv -f "$tmp" "$b/.usage.json"
+}
+
 backup_loop() {
     mkdir -p "$(_bk_backups_dir)" "$(_bk_state_dir)"
     # A mkdir lock left by this service's previous life (killed mid-run) is
@@ -1365,6 +1390,7 @@ backup_loop() {
             if _bk_drill_due; then _bk_lock drill && { backup_drill latest; _bk_unlock; }; fi
             if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi
         fi
+        _bk_write_usage || true
         sleep "${BACKUP_INTERVAL_SECONDS:-3600}"
     done
 }

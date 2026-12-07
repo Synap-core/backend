@@ -23,6 +23,26 @@ export const en = {
   "room.none":
     "Nothing to free right now: Docker holds no spare build cache and no old release images.",
   "door.health": "All readings on Pod health",
+  "use.title": "What uses the disk",
+  "use.hint":
+    "Measured hourly from what the pod already knows; nothing walks your files.",
+  "use.disk.data": "Data disk",
+  "use.disk.docker": "Docker disk",
+  "use.disk.other": "Disk “{label}”",
+  "use.disk.line": "{used} used of {total} · {free} free",
+  "use.cat.database": "Database",
+  "use.cat.files": "Files",
+  "use.cat.backups": "Local backup copies",
+  "use.cat.images": "Docker images",
+  "use.cat.buildCache": "Docker build cache",
+  "use.cat.other": "System and other",
+  "use.part.backups":
+    "Database copies {dumps} · staging copy of files {mirror} · cache {cache}",
+  "use.notMeasured": "Not measured yet",
+  "use.otherUnknown": "Shown once every part above is measured",
+  "use.absent": "This pod’s host doesn’t report its disks yet.",
+  "use.unreadable": "The host’s readings can’t be read right now.",
+  "use.read.failed": "Couldn’t read what uses the disk.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -44,6 +64,28 @@ export const fr: Catalog<typeof en> = {
   "room.none":
     "Rien à libérer pour l’instant : Docker ne garde ni cache de construction en trop ni anciennes images.",
   "door.health": "Toutes les mesures dans Santé du pod",
+  "use.title": "Ce qui occupe le disque",
+  "use.hint":
+    "Mesuré chaque heure à partir de ce que le pod sait déjà ; rien ne parcourt vos fichiers.",
+  "use.disk.data": "Disque des données",
+  "use.disk.docker": "Disque Docker",
+  "use.disk.other": "Disque « {label} »",
+  "use.disk.line": "{used} utilisés sur {total} · {free} libres",
+  "use.cat.database": "Base de données",
+  "use.cat.files": "Fichiers",
+  "use.cat.backups": "Copies de sauvegarde locales",
+  "use.cat.images": "Images Docker",
+  "use.cat.buildCache": "Cache de construction Docker",
+  "use.cat.other": "Système et autres",
+  "use.part.backups":
+    "Copies de la base {dumps} · copie de travail des fichiers {mirror} · cache {cache}",
+  "use.notMeasured": "Pas encore mesuré",
+  "use.otherUnknown":
+    "Affiché quand toutes les parties ci-dessus sont mesurées",
+  "use.absent": "Le serveur de ce pod ne signale pas encore ses disques.",
+  "use.unreadable":
+    "Les mesures du serveur ne peuvent pas être lues pour l’instant.",
+  "use.read.failed": "Impossible de lire ce qui occupe le disque.",
 };
 
 export const STORAGE_CATALOGS = { en, fr };

@@ -64,6 +64,8 @@ export interface HostResources {
   docker: {
     sampledAt: string | null;
     buildCacheBytes: number | null;
+    /** Every image layer Docker holds; null from a sampler that does not say it. */
+    imagesBytes: number | null;
     imagesReclaimableBytes: number | null;
   } | null;
 }
@@ -206,6 +208,7 @@ export function parseHostResources(raw: unknown): HostResources | null {
       ? {
           sampledAt: str(d.sampledAt, 40),
           buildCacheBytes: nonNegative(d.buildCacheBytes),
+          imagesBytes: nonNegative(d.imagesBytes),
           imagesReclaimableBytes: nonNegative(d.imagesReclaimableBytes),
         }
       : null,
