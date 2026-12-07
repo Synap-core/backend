@@ -128,5 +128,6 @@ export function useLookWrite() {
       }
     );
   };
-  return { send, isPending: write.isPending };
+  const isPending = write.isPending;
+  return { send, isPending };
 }

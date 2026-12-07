@@ -466,8 +466,12 @@ describe("buildNeedsYou for a member (D8)", () => {
 
   it("keeps only rows whose page a member can open, plus unplaced keys", () => {
     const result = buildNeedsYou({ sections, audience: "member" });
+    // `capabilities` leads to Tools, a member page since decision 8ec6b558
+    // (backend#1640); its data is floored on the caller (diagnose/global.ts,
+    // userVisibleWhere). `failed_flows` still leads to an admin page.
     expect(result.rows.map((r) => r.key)).toEqual([
       "review_backlog",
+      "capabilities",
       "review_queue",
       "brand_new_check",
     ]);

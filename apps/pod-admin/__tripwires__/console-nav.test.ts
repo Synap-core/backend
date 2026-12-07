@@ -111,15 +111,32 @@ describe("console nav", () => {
     expect(bad).toEqual([]);
   });
 
-  it("gives members Home, Requests, History and Settings only", () => {
+  it("gives members Home, Requests, History, Settings, Tools and Rules only", () => {
+    // A page joins this list only after every read behind it was audited as
+    // floored on the caller (decision 8ec6b558, plan Lane C), never by a nav
+    // edit alone.
     const memberIds = NAV_ITEMS.filter((i) => i.audience === "member").map(
       (i) => i.id
     );
+    expect([...memberIds].sort()).toEqual(
+      ["history", "home", "review", "rules", "settings", "tools"].sort()
+    );
+  });
+
+  it("opens every member page to a member's session, and no admin page", () => {
+    // The nav and the proxy decide together: a `member` item whose path the
+    // proxy refuses sends every member to /forbidden; an `admin` item whose
+    // path the proxy opens shows a page to members that no audit opened.
+    const member = NAV_ITEMS.filter((i) => i.audience === "member");
+    expect(member.length).toBeGreaterThan(3);
     expect(
-      memberIds.every((id) =>
-        ["home", "review", "history", "settings"].includes(id)
-      )
-    ).toBe(true);
+      member.filter((i) => routeAccess(i.href) !== "signed-in").map((i) => i.id)
+    ).toEqual([]);
+    expect(
+      NAV_ITEMS.filter(
+        (i) => i.audience === "admin" && routeAccess(i.href) !== "admin"
+      ).map((i) => i.id)
+    ).toEqual([]);
   });
 
   it("turns every legacy entry into a redirect", () => {

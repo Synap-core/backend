@@ -64,6 +64,23 @@
  *    viewer may not see, a decided one, another kind or none: 404, nothing
  *    logged (rules out "any proposal id is a surface"); a key bound to
  *    another space: 403 FRAME_SPACE_FORBIDDEN.
+ *  - SAMPLE DATA BY DEFAULT in review (founder, 7 Dec 2026, review
+ *    ea11811e B1): the DECLARED read of a proposal, asked without
+ *    `withMyData: true` (absent or false), is 403
+ *    FRAME_READ_REVIEW_SAMPLE_ONLY, logged refused, no row in the answer
+ *    (rules out "a review frame reads the reviewer's data unless the host
+ *    remembers the sample default"); a non-boolean opt-in ("true", 1) is a
+ *    400, nothing logged (rules out "anything truthy opts in"); the opt-in
+ *    never widens the declaration (an undeclared op with it: 403
+ *    FRAME_READ_UNDECLARED); a cell surface ignores the flag (rules out
+ *    "the default leaks onto stored cells"); a pod-wide proposal of the
+ *    viewer is visible through the PROJECTED `data.sourceId` (rules out "the
+ *    one projected load drops the field the visibility rule reads").
+ *  - ONE projected load (review ea11811e B2): one opted-in read of a
+ *    proposal reads the `proposals` table once and never selects its whole
+ *    `data` payload (rules out "the cell source, up to 2 MB, is loaded twice
+ *    per read"). Measured on the SQL PGlite receives, so it sees the
+ *    drizzle query and the visibility rule's, not the shape of either.
  *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
  * same `frameRead`), every op of the table (`entities.list` and the machinery
@@ -871,6 +888,7 @@ describe("a proposed cell in review ({kind: proposal, proposalId})", () => {
   const P_B_POD = randomUUID(); // B's pending pod-wide cell/define: A may not see it
   const P_DONE = randomUUID(); // approved cell/define in A's space
   const P_ENTITY = randomUUID(); // pending entity/create in A's space
+  const P_A_POD = randomUUID(); // A's pending pod-wide cell/define: A sees it as its proposer
 
   const cell = (reads?: unknown) => ({
     data: {
@@ -892,6 +910,15 @@ describe("a proposed cell in review ({kind: proposal, proposalId})", () => {
       [P_B_POD, B, null, "cell", "define", "pending", podWide],
       [P_DONE, A, WA, "cell", "define", "approved", cell(DECLARED)],
       [P_ENTITY, A, WA, "entity", "create", "pending", entityData],
+      [
+        P_A_POD,
+        A,
+        null,
+        "cell",
+        "define",
+        "pending",
+        { ...cell(DECLARED), sourceId: A },
+      ],
     ] as const) {
       await q(
         `insert into proposals (id, created_by, status, workspace_id, target_type, target_id, proposal_type, data)
@@ -932,12 +959,13 @@ describe("a proposed cell in review ({kind: proposal, proposalId})", () => {
     expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
   });
 
-  it("the declared read: answered as the viewer, in the proposal's own space whatever lens the host names", async () => {
+  it("the declared read, the viewer opted in: answered as the viewer, in the proposal's own space whatever lens the host names", async () => {
     const res = await read({
       surface: { kind: "proposal", proposalId: P_DECL },
       op: "entities.list",
       params: { profileSlug: "deal", limit: 50 },
       workspaceId: WC,
+      withMyData: true,
     });
     expect(res.status).toBe(200);
     expect(idsOf(await res.json())).toEqual([D_A]);
@@ -955,6 +983,7 @@ describe("a proposed cell in review ({kind: proposal, proposalId})", () => {
       surface: { kind: "proposal", proposalId: P_GET },
       op: "entities.get",
       params: { id: D_A },
+      withMyData: true,
     });
     expect(own.status).toBe(200);
     expect(JSON.stringify(await own.json())).toContain(D_A);
@@ -962,6 +991,7 @@ describe("a proposed cell in review ({kind: proposal, proposalId})", () => {
       surface: { kind: "proposal", proposalId: P_GET },
       op: "entities.get",
       params: { id: D_B },
+      withMyData: true,
     });
     expect(res.status).not.toBe(200);
     const answer = (await res.json()) as Record<string, unknown>;
@@ -1009,11 +1039,133 @@ describe("a proposed cell in review ({kind: proposal, proposalId})", () => {
         surface: { kind: "proposal", proposalId: P_B },
         op: "entities.list",
         params: { profileSlug: "deal" },
+        withMyData: true,
       },
       B
     );
     expect(res.status).toBe(200);
     expect(idsOf(await res.json())).toEqual([D_B]);
+  });
+
+  it("without the viewer's opt-in, the DECLARED read is refused: 403 FRAME_READ_REVIEW_SAMPLE_ONLY, logged refused, no row", async () => {
+    for (const optIn of [{}, { withMyData: false }]) {
+      const before = await logCount();
+      const res = await read({
+        surface: { kind: "proposal", proposalId: P_DECL },
+        op: "entities.list",
+        params: { profileSlug: "deal", limit: 50 },
+        ...optIn,
+      });
+      expect(res.status, JSON.stringify(optIn)).toBe(403);
+      const answer = await res.json();
+      expect(answer).toMatchObject({ code: "FRAME_READ_REVIEW_SAMPLE_ONLY" });
+      expect(JSON.stringify(answer)).not.toContain(D_A);
+      expect(await logCount()).toBe(before + 1);
+      expect(await lastLog()).toMatchObject({
+        surface_kind: "proposal",
+        surface_key: P_DECL,
+        op: "entities.list",
+        allowed: false,
+        declared: true,
+        user_id: A,
+        workspace_id: WA,
+      });
+    }
+  });
+
+  it('only the boolean true opts in: a look-alike ("true", 1) is a 400, nothing logged or answered', async () => {
+    for (const withMyData of ["true", 1]) {
+      const before = await logCount();
+      const res = await read({
+        surface: { kind: "proposal", proposalId: P_DECL },
+        op: "entities.list",
+        params: { profileSlug: "deal" },
+        withMyData,
+      });
+      expect(res.status, String(withMyData)).toBe(400);
+      expect(JSON.stringify(await res.json())).not.toContain(D_A);
+      expect(await logCount()).toBe(before);
+    }
+  });
+
+  it("the opt-in never widens the declaration: an undeclared op with it is still 403 FRAME_READ_UNDECLARED", async () => {
+    const res = await read({
+      surface: { kind: "proposal", proposalId: P_DECL },
+      op: "documents.get",
+      params: { documentId: PAGE },
+      withMyData: true,
+    });
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(JSON.stringify(answer)).not.toContain("Page");
+  });
+
+  it("a stored cell ignores the flag: its declared read is answered without it, and with withMyData false", async () => {
+    for (const optIn of [{}, { withMyData: false }]) {
+      const res = await read({
+        surface: { kind: "cell", typeKey: "cell:pkg:declared" },
+        op: "entities.list",
+        params: { profileSlug: "deal", limit: 50 },
+        workspaceId: WA,
+        ...optIn,
+      });
+      expect(res.status, JSON.stringify(optIn)).toBe(200);
+      expect(idsOf(await res.json())).toEqual([D_A]);
+    }
+  });
+
+  it("the viewer's own pod-wide proposal is visible through the projected data.sourceId: answered in the host's lens", async () => {
+    const res = await read({
+      surface: { kind: "proposal", proposalId: P_A_POD },
+      op: "entities.list",
+      params: { profileSlug: "deal", limit: 50 },
+      workspaceId: WA,
+      withMyData: true,
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_A]);
+  });
+
+  it("one read loads the proposal ONCE and never its whole payload (the cell source)", async () => {
+    const client = h.client as unknown as {
+      query: (...args: unknown[]) => Promise<unknown>;
+    };
+    const original = client.query.bind(client);
+    const seen: Array<{ sql: string; params: unknown[] }> = [];
+    const spy = vi.spyOn(client, "query").mockImplementation((...args) => {
+      seen.push({
+        sql: String(args[0]),
+        params: Array.isArray(args[1]) ? args[1] : [],
+      });
+      return original(...args);
+    });
+    try {
+      const res = await read({
+        surface: { kind: "proposal", proposalId: P_DECL },
+        op: "entities.list",
+        params: { profileSlug: "deal", limit: 50 },
+        withMyData: true,
+      });
+      expect(res.status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+    // The reads of THIS proposal: the proposals table, its id bound.
+    const proposalReads = seen
+      .filter(
+        (s) => /\bfrom\s+"proposals"/i.test(s.sql) && s.params.includes(P_DECL)
+      )
+      .map((s) => s.sql);
+    expect(seen.length, "the spy sees the door's queries").toBeGreaterThan(2);
+    expect(proposalReads, proposalReads.join("\n---\n")).toHaveLength(1);
+    // The whole payload is a bare `"data"` column; the projection reads
+    // `"data" ->> 'sourceId'` and `"data" -> 'data' -> 'reads'` only.
+    expect(proposalReads[0]).toMatch(/"data"\s*->>\s*'sourceId'/);
+    expect(proposalReads[0]).toMatch(/"data"\s*->\s*'data'\s*->\s*'reads'/);
+    expect(proposalReads[0]!.replace(/"data"\s*->>?/g, "")).not.toMatch(
+      /"data"/
+    );
   });
 
   it("a key bound to another space: 403 FRAME_SPACE_FORBIDDEN, nothing logged", async () => {

@@ -80,13 +80,23 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     ]);
   });
 
-  it("shows a member Home, Requests and their own apps and devices, nothing else yet", () => {
-    // Pages open to members page by page (plan Lane C, route-policy
-    // MEMBER_CONSOLE_PATHS); until then a member's sections are these.
+  it("shows a member Home, Requests, their own apps and devices, Tools and Rules", () => {
+    // Pages open to members page by page, each after its reads were audited
+    // (plan Lane C, route-policy MEMBER_CONSOLE_PATHS): Tools and Rules so far.
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
+      ["Your pod", ["engine"]],
       ["Your network", ["apps", "devices"]],
+      ["Running the pod", ["governance"]],
     ]);
+    // A section with a page of its own leads a member to the first page they
+    // may open (its own page stays an admin page) and lists only that page.
+    const rows = navFor("member").flatMap((g) => g.sections);
+    const row = (id: string) => rows.find((s) => s.section.id === id);
+    expect(row("engine")?.href).toBe("/tools");
+    expect(row("engine")?.pages.map((p) => p.id)).toEqual(["tools"]);
+    expect(row("governance")?.href).toBe("/rules");
+    expect(row("governance")?.pages.map((p) => p.id)).toEqual(["rules"]);
     const network = navFor("member").find((g) => g.id === "network");
     expect(network?.sections.map((s) => [s.section.id, s.href])).toEqual([
       ["apps", "/my-connections"],

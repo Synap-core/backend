@@ -11,6 +11,7 @@
 
 import { z } from "zod";
 import { router, workspaceProcedure } from "../trpc.js";
+import { cellVersionsRouter } from "./cell-versions.js";
 import { TRPCError } from "@trpc/server";
 import { getDb, and, eq, inArray } from "@synap/database";
 import { widgetDefinitions } from "@synap/database/schema";
@@ -43,6 +44,11 @@ function getCpUrl(): string {
 }
 
 export const cellsRouter = router({
+  /**
+   * The cell version lifecycle: drafts, review, approve (`cell-versions.ts`).
+   * Only an owner or admin of the cell's space makes a version live.
+   */
+  versions: cellVersionsRouter,
   /**
    * Install a cell from the marketplace.
    * Fetches the cell definition from CP, then upserts it into widget_definitions

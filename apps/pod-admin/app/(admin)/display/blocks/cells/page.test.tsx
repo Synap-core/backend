@@ -1,7 +1,9 @@
 /**
- * Display › Cells: every cell OPENS in the console (`?open=<key>`, where its
- * preview, code and inspector are; its own page `/open/cell/<key>` is in
- * the ⋯ menu). Before 3 Dec 2026 a row of the list had no door at all.
+ * Display › Cells: every cell opens as its OWN page in Display
+ * (`/display/blocks/cells/<key>`, where its preview, code and inspector are;
+ * the reader page `/open/cell/<key>` is in its ⋯ menu), and an old address
+ * `?open=<key>` redirects there. Before 3 Dec 2026 a row of the list had no
+ * door at all.
  * Drawn through the real page, with the built-in cells from the real
  * catalog and one custom cell; the Origin filter comes from the address.
  */
@@ -10,7 +12,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
 
 // `vi.mock` factories are hoisted above the file: what they read is hoisted too.
-const { h, answered } = vi.hoisted(() => ({
+const { h, answered, redirect } = vi.hoisted(() => ({
+  redirect: vi.fn(),
   h: { modes: undefined as unknown, search: "" },
   answered: (data: unknown) => ({
     useQuery: () => ({
@@ -23,6 +26,7 @@ const { h, answered } = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  redirect,
   usePathname: () => "/display/blocks/cells",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(h.search),
@@ -68,13 +72,13 @@ const amp = (href: string) => href.replace(/&/g, "&amp;");
 beforeEach(() => {
   h.modes = undefined;
   h.search = "";
+  redirect.mockClear();
 });
 
-describe("a cell in Display opens in the console", () => {
-  it("every tile is a door to the cell, keeping the section's filters", () => {
+describe("a cell in Display opens as its own page", () => {
+  it("every tile is a door to the cell's page, keeping the section's filters", () => {
     const out = renderToStaticMarkup(<DisplayCellsPage />);
-    const doors =
-      out.match(/href="\/display\/blocks\/cells\?open=[^"]+"/g) ?? [];
+    const doors = out.match(/href="\/display\/blocks\/cells\/[^"]+"/g) ?? [];
     // Every tile on the first page is a door: a custom cell and the built-ins.
     expect(doors.length).toBe(FIRST_PAGE);
     expect(out).toContain(
@@ -90,9 +94,26 @@ describe("a cell in Display opens in the console", () => {
   it("filters by origin from the address, and keeps it on the doors", () => {
     h.search = "origin=custom";
     const out = renderToStaticMarkup(<DisplayCellsPage />);
-    const doors = out.match(/href="\/display\/blocks\/cells\?[^"]+"/g) ?? [];
+    const doors = out.match(/href="\/display\/blocks\/cells\/[^"]+"/g) ?? [];
     expect(doors).toEqual([
       `href="${amp(consoleItemHref("cells", "cell:crm:deal-board", { origin: "custom" }))}"`,
     ]);
+  });
+
+  it("sends an old ?open= address to the cell's page, its filters kept", () => {
+    h.search = "open=cell%3Acrm%3Adeal-board&origin=custom";
+    renderToStaticMarkup(<DisplayCellsPage />);
+    expect(redirect).toHaveBeenCalledWith(
+      consoleItemHref("cells", "cell:crm:deal-board", { origin: "custom" })
+    );
+    expect(consoleItemHref("cells", "cell:crm:deal-board")).toBe(
+      "/display/blocks/cells/cell%3Acrm%3Adeal-board"
+    );
+  });
+
+  it("does not redirect a plain list address", () => {
+    h.search = "origin=custom";
+    renderToStaticMarkup(<DisplayCellsPage />);
+    expect(redirect).not.toHaveBeenCalled();
   });
 });

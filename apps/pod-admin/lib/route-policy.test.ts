@@ -118,13 +118,19 @@ describe("isSelfService (moved verbatim from proxy.ts)", () => {
 });
 
 describe("member console", () => {
-  it.each(["/", "/home", "/review", "/history", "/settings/review"])(
-    "%s opens for any member",
-    (path) => {
-      expect(isMemberConsolePath(path)).toBe(true);
-      expect(routeAccess(path)).toBe("signed-in");
-    }
-  );
+  it.each([
+    "/",
+    "/home",
+    "/review",
+    "/history",
+    "/settings/review",
+    // Read-only, reads floored on the caller (decision 8ec6b558, Lane C audit).
+    "/tools",
+    "/rules",
+  ])("%s opens for any member", (path) => {
+    expect(isMemberConsolePath(path)).toBe(true);
+    expect(routeAccess(path)).toBe("signed-in");
+  });
 
   it.each([
     "/homepage",
@@ -135,6 +141,28 @@ describe("member console", () => {
     "/settings/review/x",
     "/members",
     "/workspaces/1",
+    // Opened exactly: a page added under them is an admin page until its
+    // reads are audited. The rest of the decision's pages wait on a floor
+    // (Lane C audit): their reads are pod-admin only or wider than decided.
+    "/tools/x",
+    "/rules/x",
+    "/toolsx",
+    "/workspaces",
+    "/display",
+    "/data",
+    "/kinds",
+    "/entities",
+    "/engine",
+    "/processes",
+    "/automations",
+    "/applications",
+    "/devices",
+    "/sources",
+    "/people",
+    "/agents",
+    "/governance",
+    "/marketplace",
+    "/pod",
   ])("%s stays admin", (path) => {
     expect(isMemberConsolePath(path)).toBe(false);
     expect(routeAccess(path)).toBe("admin");

@@ -3597,6 +3597,11 @@ CREATE TABLE IF NOT EXISTS "widget_definition_versions" (
   PRIMARY KEY ("widget_definition_id", "version")
 );
 
+-- Draft versions (0482): a draft is kept beside the live one and never moves
+-- the pointer; a version made live from a draft names it.
+ALTER TABLE "widget_definition_versions" ADD COLUMN IF NOT EXISTS "draft" boolean NOT NULL DEFAULT false;
+ALTER TABLE "widget_definition_versions" ADD COLUMN IF NOT EXISTS "approved_from" integer;
+
 -- frame_read_log (0456): one row per read a framed surface asked the frame
 -- read door for, answered or refused. No foreign key (an append log).
 CREATE TABLE IF NOT EXISTS "frame_read_log" (

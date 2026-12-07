@@ -27,6 +27,10 @@ import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { isAgentCaller } from "../../services/library/agent-door.js";
 import {
+  makesCellLive,
+  roleMakesCellLive,
+} from "../../services/cells/cell-live-rule.js";
+import {
   proposalSessionIds,
   unreadableProposalSessionIds,
 } from "../../services/proposals/session-content-redaction.js";
@@ -109,9 +113,26 @@ export function formatReviewAuthorityReason(args: {
  * `"not-authorized: requires admin"` display string.
  */
 export function reviewAuthorityRequirement(
-  policy: ProposalApprovalPolicy
+  policy: ProposalApprovalPolicy,
+  proposal?: { targetType?: string | null; proposalType?: string | null }
 ): string {
+  if (proposal && proposalMakesCellLive(proposal)) return "admin";
   return policy === "any_editor" ? "editor" : "admin";
+}
+
+/**
+ * Does approving this proposal make a cell version live (the cell rung of
+ * the ladder)? A `cell/define` (or legacy `widget/register`) proposal, or a
+ * proposal about a cell whose type is not given (stricter, never wider).
+ */
+export function proposalMakesCellLive(proposal: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): boolean {
+  if (proposal.targetType === "cell" && proposal.proposalType == null) {
+    return true;
+  }
+  return makesCellLive(proposal.targetType, proposal.proposalType);
 }
 
 /**
@@ -279,6 +300,13 @@ export function computeCanReviewApprovalFromFacts(args: {
     workspaceId: string | null;
     data: unknown;
     agentUserId?: string | null;
+    /**
+     * What the proposal does: the cell rung reads them. A proposal about a
+     * cell (`targetType` "cell") whose type is not given is judged by the
+     * cell rung (the stricter verdict, never a wider one).
+     */
+    targetType?: string | null;
+    proposalType?: string | null;
   };
   userId: string;
   purpose: "approve" | "reject";
@@ -299,6 +327,25 @@ export function computeCanReviewApprovalFromFacts(args: {
   // necessary, never sufficient. It only ever NARROWS.
   if (facts.subjectSessionUnreadable) {
     return { allowed: false, reason: "session-only" };
+  }
+
+  // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
+  // deciding a proposal that makes a cell version live is an OWNER's or
+  // ADMIN's act in its space (a pod admin's for a pod-wide cell), whatever the
+  // space's approval policy (`any_editor` included) and whoever proposed it
+  // (the proposer and the owner of the proposing agent are not admitted as
+  // such). Both purposes, so the reject bar stays the approve bar for a
+  // person (`reject-bar-equals-approve-bar-for-humans.test.ts`: one
+  // `viewerCanReview` gates both buttons). It only ever NARROWS.
+  if (proposalMakesCellLive(proposal)) {
+    if (!proposal.workspaceId) {
+      return facts.viewerIsPodAdmin
+        ? { allowed: true, reason: "admin" }
+        : { allowed: false, reason: "not-authorized" };
+    }
+    return roleMakesCellLive(facts.memberRole)
+      ? { allowed: true, reason: "admin" }
+      : { allowed: false, reason: "not-authorized" };
   }
 
   const proposalData = proposal.data as Record<string, unknown> | null;
@@ -634,6 +681,8 @@ export async function resolveViewerReviewVerdicts(args: {
         workspaceId: r.workspaceId,
         data: r.data,
         agentUserId: r.agentUserId,
+        targetType: r.targetType,
+        proposalType: r.proposalType,
       },
       userId,
       purpose: "approve",
@@ -645,7 +694,7 @@ export async function resolveViewerReviewVerdicts(args: {
       // satisfy this workspace's policy, so a display string needs no lookup.
       viewerCanReviewReason:
         reason === "not-authorized"
-          ? `not-authorized: requires ${reviewAuthorityRequirement(facts.policy)}`
+          ? `not-authorized: requires ${reviewAuthorityRequirement(facts.policy, r)}`
           : reason,
     });
   }

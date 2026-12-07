@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One page open in the console. Canvas: Preview (the page as its own page
+ * One page as its own page (`/display/pages/<id>`). Canvas: Preview (the page as its own page
  * shows it: a stored HTML page runs in its sandboxed frame, a document reads
  * as text; `DocumentContentSection`, the same as `/open/document`) and its
  * source when it has one (HTML for a page, Source for a text). Inspector:
@@ -16,7 +16,7 @@ import { useT } from "../../../../../lib/i18n/locale-provider";
 import { formatRelative } from "../../../../../lib/format";
 import { trpc } from "../../../../../lib/trpc";
 import { openIn } from "../../../../../lib/open-in";
-import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { objectMark } from "../../../../_lib/object/kind-icon";
 import {
   DocumentContentSection,
   DocumentSourceBody,
@@ -25,29 +25,37 @@ import {
 import { documentContent } from "../../../../_lib/object/content/document-model";
 import { OpenInAppLink } from "../../../../_lib/object/open-in-app-link";
 import { declaredWords } from "../../../../open/_views/cell-page-model";
+import { ResourceRowError } from "../../../components/resource-row";
 import {
   InspectorFact,
   InspectorSection,
   ObjectConsole,
+  type ConsoleBack,
 } from "../../_lib/console/object-console";
 import { displayTabHref } from "../../_lib/display-tabs";
+import { FOCUS_OUTLINE } from "../../_lib/focus";
 import { CATALOGS } from "./copy";
 import type { AdminPageRow } from "./pages-model";
 
 type PageView = "preview" | "source";
-const PageIcon = kindIcon("document");
+const PAGE_MARK = objectMark("document");
 
 export function PageConsole({
   id,
   row,
   back,
-  spaceName,
+  spaceWord,
 }: {
   id: string;
   /** Its row in the list, when the list holds it (its attached count). */
   row: AdminPageRow | null;
-  back: { href: string; label: string };
-  spaceName: (id: string | null) => string | null;
+  back: ConsoleBack;
+  /**
+   * The words for the page's space: its name, pod-wide, or why it is not
+   * known (still reading, failed, out of reach): never "pod-wide" for a
+   * page that lives in a space (code review U5).
+   */
+  spaceWord: (workspaceId: string | null) => string;
 }) {
   const t = useT(CATALOGS);
   const [view, setView] = useState<PageView>("preview");
@@ -94,7 +102,8 @@ export function PageConsole({
   return (
     <ObjectConsole<PageView>
       back={back}
-      Icon={PageIcon}
+      Icon={PAGE_MARK.Icon}
+      color={PAGE_MARK.color}
       title={title}
       badge={
         row
@@ -130,7 +139,7 @@ export function PageConsole({
                 </InspectorFact>
               )}
               <InspectorFact label={t("settings.space")}>
-                {spaceName(workspaceId) ?? t("row.podWide")}
+                {spaceWord(workspaceId)}
               </InspectorFact>
               {(doc?.updatedAt ?? row?.updatedAt) && (
                 <InspectorFact label={t("settings.changed")}>
@@ -146,7 +155,13 @@ export function PageConsole({
           content: (
             <InspectorSection title={t("reads.title")} defaultOpen>
               {query.isLoading ? (
-                <div className="h-10 animate-pulse rounded-lg bg-foreground/[0.04]" />
+                <div className="h-10 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
+              ) : query.isError ? (
+                // A failed read is never "it reads nothing" (code review U4).
+                <ResourceRowError
+                  message={t("reads.failed")}
+                  onRetry={() => void query.refetch()}
+                />
               ) : reads.kind === "none" ? (
                 <p className="text-[12.5px] text-foreground/65">
                   {t("reads.none")}
@@ -177,7 +192,7 @@ export function PageConsole({
               )}
               <Link
                 href={displayTabHref("surfaces")}
-                className="rounded-sm text-[12.5px] underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className={`rounded-sm text-[12.5px] underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
               >
                 {t("attached.open")}
               </Link>

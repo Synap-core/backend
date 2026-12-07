@@ -503,7 +503,10 @@ describe("trust: only a person's install stamps installed", () => {
     expect(res.status).toBe(202);
     const rows = await proposalsFor("define");
     expect(rows).toHaveLength(1);
-    await approve("cell/define", rows[0]!, MEMBER);
+    // Approved by an owner of the space: only an owner or admin makes a cell
+    // version live (founder, 7 Dec 2026; the editor's refusal is pinned in
+    // cells.key-confinement.pglite.test.ts).
+    await approve("cell/define", rows[0]!, ADMIN);
     const { rows: cell } = await q<{ trust_level: string; reads: unknown }>(
       `select trust_level, reads from widget_definitions where type_key = 'generated:agent-gauge' and workspace_id = $1`,
       [WS]

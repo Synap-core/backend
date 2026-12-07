@@ -47,6 +47,9 @@ const h = vi.hoisted(() => ({
     cells: [],
   })),
   report: vi.fn(async (_report: Record<string, unknown>) => "sent"),
+  installedVersion: vi.fn(
+    async (_slug: string): Promise<string | null> => "h-000000000001"
+  ),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -92,6 +95,7 @@ vi.mock("@synap-core/core/control-plane-url", () => ({
 }));
 vi.mock("./install-renderer-bundle.js", () => ({
   installRendererBundle: h.install,
+  readInstalledRendererBundleVersion: h.installedVersion,
 }));
 // The report's own transport is covered in renderer-bundle-outcome.test.ts.
 vi.mock("./renderer-bundle-outcome.js", async (importOriginal) => ({
@@ -566,21 +570,41 @@ describe("installOfficialRendererBundle: the outcome report (plan fcd104ef §4.E
     expect(report.summary.totalMs).toBeGreaterThanOrEqual(0);
   });
 
-  it("a delivered version that fails to install reports install_failed with its machine reason", async () => {
+  it("a delivered version that fails to install reports install_failed with its machine reason, its own sentence and the version it kept", async () => {
     signed(true);
     served(TAMPERED);
-    expect((await refusal(install())).reason).toBe(
-      "MARKET_OFFICIAL_UNVERIFIED"
-    );
-    expect(h.report).toHaveBeenCalledTimes(1);
-    expect(h.report.mock.calls[0]![0]).toMatchObject({
+    const failure = (await install().catch((e: unknown) => e)) as {
+      message: string;
+      cause?: { code?: string };
+    };
+    expect(failure.cause?.code).toBe("MARKET_OFFICIAL_UNVERIFIED");
+    // Sent after the install gave up (the installed version is read first).
+    await vi.waitFor(() => expect(h.report).toHaveBeenCalledTimes(1));
+    expect(h.installedVersion).toHaveBeenCalledWith("synap-renderers");
+    const report = h.report.mock.calls[0]![0] as { message?: string };
+    expect(report).toMatchObject({
       slug: "synap-renderers",
       version: VERSION,
       phase: "install_failed",
       reasonCode: "MARKET_OFFICIAL_UNVERIFIED",
       appliedBy: "person",
+      fromVersion: "h-000000000001",
       summary: { outcome: "failed" },
     });
+    // The pod's own sentence: the TRPCError the install threw.
+    expect(report.message).toBeTruthy();
+    expect(report.message).toBe(failure.message);
+  });
+
+  it("a failed install whose installed version cannot be read is still reported, without it", async () => {
+    h.installedVersion.mockRejectedValueOnce(new Error("db down"));
+    signed(true);
+    served(TAMPERED);
+    await refusal(install());
+    await vi.waitFor(() => expect(h.report).toHaveBeenCalledTimes(1));
+    const report = h.report.mock.calls[0]![0] as Record<string, unknown>;
+    expect(report.phase).toBe("install_failed");
+    expect(report.fromVersion).toBeUndefined();
   });
 
   it("a refused or failed fetch is not reported: the control plane already knows", async () => {

@@ -159,13 +159,16 @@ beforeEach(() => {
 });
 
 describe("HistoryLineView — the states the design draws", () => {
-  it("closed with a change waiting: the waiting chip leads, a door to its request page, then the last act", () => {
+  it("closed with a change waiting: the waiting chip leads, a door to the object with the change, then the last act", () => {
     const html = draw({ acts: ok(ROWS), waiting: waitingOk() });
     const chip = html.indexOf('data-history-part="waiting"');
     const toggle = html.indexOf('data-history-part="toggle"');
     expect(chip).toBeGreaterThan(-1);
     expect(toggle).toBeGreaterThan(chip);
-    expect(html).toContain(`href="/proposal/${P_WAIT}"`);
+    // Straight to the object's page with the change named, never a round
+    // trip through the request page (founder, 7 Dec 2026).
+    expect(html).toContain(`href="/open/entity/${E}?change=${P_WAIT}"`);
+    expect(html).not.toContain(`href="/proposal/${P_WAIT}"`);
     expect(html).toContain("1 proposed change");
     expect(html).toContain("Updated 2h ago by Claude");
     expect(html).toContain('aria-expanded="false"');
@@ -209,6 +212,47 @@ describe("HistoryLineView — the states the design draws", () => {
     const fold = html.indexOf('data-history-part="fold"');
     expect(html.lastIndexOf("company “Maison Delorme”")).toBeGreaterThan(fold);
     expect(html.slice(fold)).toContain("Created company");
+  });
+
+  it("open, a change no object page draws: its Review is a door to its request page", () => {
+    const html = draw({
+      acts: ok(ROWS),
+      waiting: waitingOk([{ ...WAITING, targetType: "playbook" }]),
+      open: true,
+    });
+    expect(html).toContain(`href="/proposal/${P_WAIT}"`);
+  });
+
+  it("open on a page that decides it in place: Review opens the change there, no link", () => {
+    const picked: string[] = [];
+    const proposed = {
+      read: {
+        status: "ok" as const,
+        items: [WAITING],
+        more: false,
+        overlap: new Set<string>(),
+      },
+      open: false,
+      shown: WAITING,
+      toggle() {},
+      pick: (id: string) => picked.push(id),
+      close() {},
+      decided() {},
+      decidedChangeId: null,
+    };
+    const html = renderToStaticMarkup(
+      <HistoryLineView
+        acts={ok(ROWS)}
+        waiting={waitingOk()}
+        open
+        onToggle={() => undefined}
+        showAllHref={SHOW_ALL}
+        proposed={proposed}
+      />
+    );
+    expect(html).toContain('data-history-part="waiting-in-place"');
+    expect(html).not.toContain(`href="/proposal/${P_WAIT}"`);
+    expect(html).not.toContain(`?change=${P_WAIT}`);
   });
 
   it("an unfinished read says Show all changes without a count it does not know", () => {
