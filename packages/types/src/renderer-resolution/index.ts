@@ -44,6 +44,27 @@
  *     kind binding and no own look, so the host's fallback answers alone:
  *     pod admin's is the bundle's `defaults.document` cell for a text
  *     document (the live editor), the desktop's its built-in editor.
+ *   - engine (a playbook, an automation, a run or a capability, slot
+ *     `detail`) and home (the Home of a workspace or a project; wave
+ *     eb60e1fd, founder 7 Dec 2026): ONE walk, `resolveObjectPage`:
+ *       1. the object's own look, the surface attached in its `detail` slot,
+ *          when the read carries `attached`: an installed cell that is not
+ *          the host, or the view or document it opens on (`kind: "surface"`);
+ *       2. its binding (`renderer_bindings`, read by the host through
+ *          `profiles.getEffectiveRenderers` with `profileSlug` = the stored
+ *          subject kind and `subjectId` = the object): the per-object row,
+ *          then the kind-wide row (subject id null), as the store's one
+ *          ladder ranks them (user, then workspace, then pod; inside each
+ *          scope the object row before the kind row). A cell that is not the
+ *          host draws it; a bound view opens as the object's page
+ *          (`kind: "surface"`, `via: "binding"`); any other bound ref (a url
+ *          start page) is the host's own business: its fallback;
+ *       3. the host's fallback. An unbound answer (`source: "default"`) is
+ *          the pod's hardcoded entity fallback, never this object's look, so
+ *          it is not read. Pod admin's fallback is the bundle's
+ *          `defaults.<kind>` cell when installed, else nothing (its own page);
+ *          for a home, the bundle's space-map cell. A FAILED read gives the
+ *          host's fallback, marked `readFailed`.
  */
 
 /** A stored renderer reference (a `RendererTarget` of synap-app headless): a cell, or another kind the host dispatches. */
@@ -54,6 +75,24 @@ export type RendererCellRef = {
   readonly title?: string;
   readonly [field: string]: unknown;
 };
+
+/**
+ * The engine objects the one resolution draws on their own page (slot
+ * `detail`). Each is a per-object renderer target of the pod
+ * (`RENDERER_TARGETS`); a capability's binding is its page-set, the others'
+ * `renderer_bindings` rows.
+ */
+export const ENGINE_OBJECT_KINDS = [
+  "playbook",
+  "automation",
+  "run",
+  "capability",
+] as const;
+export type EngineObjectKind = (typeof ENGINE_OBJECT_KINDS)[number];
+
+/** What has a Home: a workspace (a space) or a project. */
+export const HOME_OWNER_KINDS = ["workspace", "project"] as const;
+export type HomeOwnerKind = (typeof HOME_OWNER_KINDS)[number];
 
 /** What is being drawn. */
 export type RendererSubject =
@@ -78,6 +117,22 @@ export type RendererSubject =
       documentId: string;
       /** The document's stored type (`markdown`, `text`, `html`, `pdf`, …). */
       documentType: string;
+    }
+  | {
+      /** An engine object's own page. */
+      kind: "engine";
+      objectKind: EngineObjectKind;
+      slot: "detail";
+      objectId: string;
+    }
+  | {
+      /**
+       * The Home of a workspace or a project. Its binding is stored with
+       * `subject_kind` = `of` and `subject_id` = `id` (`RENDERER_TARGETS.home`).
+       */
+      kind: "home";
+      of: HomeOwnerKind;
+      id: string;
     };
 
 /**
@@ -129,7 +184,8 @@ export type RendererResolution =
       surface: AttachedSurfaceRef;
       body: string;
       title?: string;
-      via: "attached-surface";
+      /** `binding`: an engine object's or a home's binding names a view. */
+      via: "attached-surface" | "binding";
       readFailed: boolean;
     }
   | { kind: "builtin"; readFailed: boolean }
@@ -406,6 +462,81 @@ function fromFallback(
 
 const BUILTIN_REF: RendererCellRef = Object.freeze({ kind: "builtin" });
 
+/** The answer slot an object's page is read under (`SLOT_TO_CONTENT_KIND.detail`). */
+const PAGE_SLOT = "entity-detail";
+
+/**
+ * An engine object's or a home's page: its attached look, then its binding,
+ * then the host's fallback (the header of this module). Shared by both
+ * subjects: they differ only in what the host falls back to.
+ */
+function resolveObjectPage(
+  input: ResolveObjectRendererInput,
+  self: ReadonlySet<string>
+): RendererResolution {
+  const { subject, installed, host } = input;
+  const fallback = (readFailed: boolean) =>
+    fromFallback(host.localFallback(subject), readFailed);
+  if (input.effective?.state === "failed") {
+    // A failed read still draws something, the host's fallback, and says so.
+    const shown = host.localFallback(subject);
+    return fromFallback(shown ?? "builtin", true);
+  }
+  const result =
+    input.effective?.state === "ok" ? input.effective.result : undefined;
+
+  // 1. The object's own look: the surface attached in its `detail` slot.
+  const look = readAttachedLooks(result)?.[PAGE_SLOT] ?? null;
+  if (look) {
+    const ref = lookCell(look);
+    if (ref) {
+      if (!self.has(ref.cellKey) && installed(ref.cellKey)) {
+        return { kind: "cell", ref, via: lookVia(look), readFailed: false };
+      }
+    } else if (look.surface) {
+      return {
+        kind: "surface",
+        surface: look.surface,
+        body: look.body,
+        ...(look.title !== undefined ? { title: look.title } : {}),
+        via: "attached-surface",
+        readFailed: false,
+      };
+    }
+  }
+
+  // 2. Its binding: the per-object row, then the kind-wide row (the store's
+  // ladder ranked them). `default` is the pod's hardcoded entity fallback:
+  // nothing is bound to this object.
+  const typed = result as EffectiveRenderersResult | undefined;
+  const bound = typed?.[PAGE_SLOT] as RendererCellRef | null | undefined;
+  const source = typed?.sources?.[PAGE_SLOT];
+  if (bound && source && source !== "default") {
+    if (
+      bound.kind === "cell" &&
+      typeof bound.cellKey === "string" &&
+      bound.cellKey.length > 0 &&
+      !self.has(bound.cellKey)
+    ) {
+      return { kind: "cell", ref: bound, via: "binding", readFailed: false };
+    }
+    const viewId = (bound as { viewId?: unknown }).viewId;
+    if (bound.kind === "view" && typeof viewId === "string" && viewId) {
+      return {
+        kind: "surface",
+        surface: { type: "view", id: viewId },
+        body: "view",
+        ...(typeof bound.title === "string" ? { title: bound.title } : {}),
+        via: "binding",
+        readFailed: false,
+      };
+    }
+  }
+
+  // 3. The host's fallback.
+  return fallback(false);
+}
+
 /** Which renderer draws `subject`, and how it was chosen. */
 export function resolveObjectRenderer(
   input: ResolveObjectRendererInput
@@ -436,6 +567,10 @@ export function resolveObjectRenderer(
   // A document is bound to nothing: the host's own fallback draws it.
   if (subject.kind === "document") {
     return fromFallback(host.localFallback(subject), false);
+  }
+
+  if (subject.kind === "engine" || subject.kind === "home") {
+    return resolveObjectPage(input, self);
   }
 
   const failed = input.effective?.state === "failed";
@@ -704,6 +839,68 @@ const withLooks = (
   },
 });
 
+const PLAYBOOK = "55555555-5555-4555-8555-555555555555";
+const SPACE = "66666666-6666-4666-8666-666666666666";
+const PROJECT = "77777777-7777-4777-8777-777777777777";
+const HOME_VIEW = "88888888-8888-4888-8888-888888888888";
+const HOME_DOC = "99999999-9999-4999-8999-999999999999";
+const playbookCell: InstalledRenderer = {
+  key: "cell:acme:playbook-page",
+  runtime: "frame",
+  contentKind: "entity-detail",
+  viewTypes: [],
+};
+const attachedPlaybookCell: InstalledRenderer = {
+  ...playbookCell,
+  key: "cell:acme:playbook-page-attached",
+};
+/** The bundle's default for an engine kind (pod admin: `defaults.<kind>`). */
+const bundlePlaybook = cellRef("cell:synap-renderers:playbook");
+/** The bundle's space map: a home's default. */
+const bundleSpaceMap = cellRef("cell:synap-renderers:space-map");
+const engine = (objectKind: EngineObjectKind): RendererSubject => ({
+  kind: "engine",
+  objectKind,
+  slot: "detail",
+  objectId: PLAYBOOK,
+});
+const home = (of: HomeOwnerKind): RendererSubject => ({
+  kind: "home",
+  of,
+  id: of === "workspace" ? SPACE : PROJECT,
+});
+/** A page answer: the object's binding under `entity-detail`, and its looks. */
+const pageAnswer = (input: {
+  bound?: { ref: RendererCellRef; source: string };
+  look?: AttachedLook | null;
+  /** The store row that answered: one object (its id) or the whole kind (null). */
+  bindingSubjectId?: string | null;
+}): EffectiveRenderersRead => ({
+  state: "ok",
+  result: {
+    "entity-detail": input.bound?.ref ?? null,
+    sources: { "entity-detail": input.bound?.source ?? null },
+    ...(input.bindingSubjectId !== undefined
+      ? {
+          bindings: {
+            "entity-detail": {
+              scope: input.bound?.source,
+              subjectId: input.bindingSubjectId,
+            },
+          },
+        }
+      : {}),
+    ...(input.look !== undefined
+      ? {
+          [ATTACHED_LOOKS_KEY]: {
+            "entity-detail": input.look,
+            "entity-card": null,
+          },
+        }
+      : {}),
+  },
+});
+
 /**
  * Every branch of the precedence, as data. A host proves it DELEGATES by
  * running each case through its own adapter (not only through
@@ -714,6 +911,9 @@ const withLooks = (
  * a page whose answer carries its looks ignores the legacy mirror (the
  * desktop still reads its mirror before it asks), and a page that opens on
  * an attached view or document (`kind: "surface"`; only pod admin opens it).
+ * The engine and home rows below do carry `kind: "surface"` answers: only
+ * pod admin draws those subjects, and every other host filters the table by
+ * `subject.kind`.
  */
 export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
   // ── entity-card ──
@@ -1184,5 +1384,250 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       localFallback: null,
     },
     expected: { kind: "none", readFailed: false },
+  },
+  // ── engine (a playbook, an automation, a run, a capability: its page) ──
+  {
+    name: "engine: the cell attached in its detail slot wins over its binding",
+    input: {
+      subject: engine("playbook"),
+      effective: pageAnswer({
+        look: cellLook(attachedPlaybookCell.key),
+        bound: { ref: cellRef(playbookCell.key), source: "workspace" },
+      }),
+      installed: [playbookCell, attachedPlaybookCell],
+      localFallback: bundlePlaybook,
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(attachedPlaybookCell.key),
+      via: "attached-surface",
+      readFailed: false,
+    },
+  },
+  {
+    name: "engine: an attached view opens the object on that view",
+    input: {
+      subject: engine("playbook"),
+      effective: pageAnswer({
+        look: { surface: { type: "view", id: HOME_VIEW }, body: "bento" },
+        bound: { ref: cellRef(playbookCell.key), source: "pod" },
+      }),
+      installed: [playbookCell],
+      localFallback: bundlePlaybook,
+    },
+    expected: {
+      kind: "surface",
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      via: "attached-surface",
+      readFailed: false,
+    },
+  },
+  {
+    name: "engine: an attached cell that is not installed falls through to its binding",
+    input: {
+      subject: engine("playbook"),
+      effective: pageAnswer({
+        look: cellLook("cell:gone:playbook"),
+        bound: { ref: cellRef(playbookCell.key), source: "user" },
+      }),
+      installed: [playbookCell],
+      localFallback: bundlePlaybook,
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(playbookCell.key),
+      via: "binding",
+      readFailed: false,
+    },
+  },
+  {
+    name: "engine: its own binding beats the bundle's default for its kind",
+    input: {
+      subject: engine("automation"),
+      effective: pageAnswer({
+        bound: { ref: cellRef(playbookCell.key), source: "workspace" },
+        bindingSubjectId: PLAYBOOK,
+      }),
+      installed: [playbookCell],
+      localFallback: bundlePlaybook,
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(playbookCell.key),
+      via: "binding",
+      readFailed: false,
+    },
+  },
+  {
+    name: "engine: a kind-wide pod binding answers when the object has none",
+    input: {
+      subject: engine("run"),
+      effective: pageAnswer({
+        bound: { ref: cellRef(playbookCell.key), source: "pod" },
+        bindingSubjectId: null,
+      }),
+      installed: [playbookCell],
+      localFallback: bundlePlaybook,
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(playbookCell.key),
+      via: "binding",
+      readFailed: false,
+    },
+  },
+  {
+    name: "engine: an unbound answer (the pod's entity default) gives the bundle's default",
+    input: {
+      subject: engine("run"),
+      effective: pageAnswer({
+        bound: { ref: cellRef("entity-detail"), source: "default" },
+      }),
+      installed: [],
+      localFallback: bundlePlaybook,
+    },
+    expected: {
+      kind: "cell",
+      ref: bundlePlaybook,
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "engine: a binding to the host itself is refused",
+    input: {
+      subject: engine("capability"),
+      effective: pageAnswer({
+        bound: { ref: cellRef("cell:synap-renderers:playbook"), source: "pod" },
+      }),
+      installed: [],
+      selfKeys: ["cell:synap-renderers:playbook"],
+      localFallback: "builtin",
+    },
+    expected: { kind: "builtin", readFailed: false },
+  },
+  {
+    name: "engine: nothing bound and no bundle default: none (the host's own page)",
+    input: {
+      subject: engine("capability"),
+      effective: { state: "ok", result: {} },
+      installed: [],
+      localFallback: null,
+    },
+    expected: { kind: "none", readFailed: false },
+  },
+  {
+    name: "engine: a failed read gives the host's fallback, marked failed",
+    input: {
+      subject: engine("automation"),
+      effective: { state: "failed" },
+      installed: [playbookCell],
+      localFallback: bundlePlaybook,
+    },
+    expected: {
+      kind: "cell",
+      ref: bundlePlaybook,
+      via: "host-fallback",
+      readFailed: true,
+    },
+  },
+  // ── home (a workspace's or a project's Home) ──
+  {
+    name: "home: unbound, the space map draws it",
+    input: {
+      subject: home("workspace"),
+      effective: pageAnswer({
+        bound: { ref: cellRef("entity-detail"), source: "default" },
+        look: null,
+      }),
+      installed: [],
+      localFallback: bundleSpaceMap,
+    },
+    expected: {
+      kind: "cell",
+      ref: bundleSpaceMap,
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "home: a start page bound to a cell wins over the space map",
+    input: {
+      subject: home("workspace"),
+      effective: pageAnswer({
+        bound: { ref: cellRef(boardCell.key), source: "workspace" },
+        bindingSubjectId: SPACE,
+      }),
+      installed: [boardCell],
+      localFallback: bundleSpaceMap,
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(boardCell.key),
+      via: "binding",
+      readFailed: false,
+    },
+  },
+  {
+    name: "home: a start page bound to a view opens on that view",
+    input: {
+      subject: home("workspace"),
+      effective: pageAnswer({
+        bound: {
+          ref: { kind: "view", viewId: HOME_VIEW, title: "Pipeline" },
+          source: "workspace",
+        },
+      }),
+      installed: [],
+      localFallback: bundleSpaceMap,
+    },
+    expected: {
+      kind: "surface",
+      surface: { type: "view", id: HOME_VIEW },
+      body: "view",
+      title: "Pipeline",
+      via: "binding",
+      readFailed: false,
+    },
+  },
+  {
+    name: "home: a website start page is the browser's; the space map draws it here",
+    input: {
+      subject: home("workspace"),
+      effective: pageAnswer({
+        bound: {
+          ref: { kind: "url", url: "https://example.com" },
+          source: "workspace",
+        },
+      }),
+      installed: [],
+      localFallback: bundleSpaceMap,
+    },
+    expected: {
+      kind: "cell",
+      ref: bundleSpaceMap,
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "home: a page attached to a project opens its Home on that page",
+    input: {
+      subject: home("project"),
+      effective: pageAnswer({
+        look: { surface: { type: "document", id: HOME_DOC }, body: "html" },
+        bound: { ref: cellRef(boardCell.key), source: "workspace" },
+      }),
+      installed: [boardCell],
+      localFallback: bundleSpaceMap,
+    },
+    expected: {
+      kind: "surface",
+      surface: { type: "document", id: HOME_DOC },
+      body: "html",
+      via: "attached-surface",
+      readFailed: false,
+    },
   },
 ];

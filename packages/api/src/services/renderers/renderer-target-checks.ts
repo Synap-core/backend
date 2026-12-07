@@ -40,11 +40,12 @@ import {
 } from "../profiles/renderer-slots.js";
 import {
   RENDERER_TARGETS,
-  isPerObjectBindingKind,
+  bindingLensFor,
+  bindingSubjectKindFor,
+  perObjectTargetOfSubjectKind,
   rendererTargetProblem,
   type RendererStore,
   type RendererTarget,
-  type RendererTargetKind,
 } from "./renderer-targets.js";
 
 /**
@@ -175,28 +176,36 @@ export async function assertCellBindable(input: {
 
 /**
  * Refuse a per-object target the caller cannot open, or that is not the kind
- * it claims. Returns the object's own workspace (`null` = pod-wide). A target
+ * it claims. Returns the object's own workspace (`null` = pod-wide) and the
+ * `subject_kind` its binding is stored under (`bindingSubjectKindFor`: a
+ * home's is the kind its id opened as, `workspace` or `project`). A target
  * that names a whole kind (`profile`) has nothing to resolve.
  */
 export async function assertRendererTargetVisible(
   target: RendererTarget,
   userId: string
-): Promise<{ workspaceId: string | null }> {
-  if (target.kind === "profile") return { workspaceId: null };
-  const expected = RENDERER_TARGETS[target.kind].openAs;
+): Promise<{ workspaceId: string | null; subjectKind: string }> {
+  if (target.kind === "profile") {
+    return { workspaceId: null, subjectKind: target.slug };
+  }
+  const expected: readonly string[] = RENDERER_TARGETS[target.kind].openAs;
   const resolved = await resolveObjectKind(target.id, userId);
   const sameKind =
-    resolved?.kind === expected &&
+    !!resolved &&
+    expected.includes(resolved.kind) &&
     // `capability` covers three tables in the prober; only a registered
     // capability carries a renderer page-set.
-    (expected !== "capability" || resolved.subKind === "capability");
+    (resolved.kind !== "capability" || resolved.subKind === "capability");
   if (!resolved || !sameKind) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: `No ${target.kind} '${target.id}' that you can see.`,
     });
   }
-  return { workspaceId: resolved.workspaceId ?? null };
+  return {
+    workspaceId: resolved.workspaceId ?? null,
+    subjectKind: bindingSubjectKindFor(target.kind, resolved.kind),
+  };
 }
 
 /**
@@ -206,11 +215,13 @@ export async function assertRendererTargetVisible(
  * approval executor all inherit it), and by each governed door BEFORE its
  * gate, so a person is never handed a binding that cannot serve.
  *
- *   - a per-object target (a playbook, a view: `isPerObjectBindingKind`) is
- *     held to its own slots and scopes, MUST name its object (`subjectId`;
- *     without it the row is a whole-kind binding every view's or playbook's
- *     page falls back to), and that object must be one the caller can open,
- *     of that kind (`assertRendererTargetVisible`);
+ *   - a per-object target (a playbook, a view, an automation, a run, a
+ *     home's `workspace` or `project`: `isPerObjectBindingKind`) is held to
+ *     its own slots and scopes, MUST name its object (`subjectId`; without it
+ *     the row is a whole-kind binding every such page falls back to), and
+ *     that object must be one the caller can open, stored under this very
+ *     subject kind (`assertRendererTargetVisible`: a project's id under
+ *     `workspace` is refused);
  *   - any other kind is whole-kind only (decision 2026-09-07): a
  *     `subjectId` is refused.
  *
@@ -225,7 +236,8 @@ export async function assertRendererBindingTarget(input: {
 }): Promise<void> {
   const { profileSlug, slot, scope, userId } = input;
   const subjectId = input.subjectId ?? null;
-  if (!isPerObjectBindingKind(profileSlug)) {
+  const kind = perObjectTargetOfSubjectKind(profileSlug);
+  if (kind === null) {
     if (subjectId !== null) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -236,18 +248,44 @@ export async function assertRendererBindingTarget(input: {
     }
     return;
   }
-  const kind = profileSlug as Exclude<RendererTargetKind, "profile">;
   const problem = rendererTargetProblem(kind, slot, scope);
   if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
   if (subjectId === null) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
-        `A ${kind} renderer is bound to ONE ${kind}: pass its id as subjectId ` +
-        `(or target {kind:'${kind}', id}). Without it the binding would cover every ${kind}.`,
+        `A ${kind} renderer is bound to ONE ${profileSlug}: pass its id as subjectId ` +
+        `(or target {kind:'${kind}', id}). Without it the binding would cover every ${profileSlug}.`,
     });
   }
-  await assertRendererTargetVisible({ kind, id: subjectId }, userId);
+  const visible = await assertRendererTargetVisible(
+    { kind, id: subjectId },
+    userId
+  );
+  if (visible.subjectKind !== profileSlug) {
+    // A home's row is stored under the kind its id opens as: a project's
+    // Home is never a `workspace` row, or the reverse.
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `No ${profileSlug} '${subjectId}' that you can see.`,
+    });
+  }
+}
+
+/**
+ * The `subject_kind` a target's binding is stored under: a profile's slug,
+ * a per-object target's own kind, or (a home) the kind its id opens as,
+ * resolved through the one prober on the caller's floor. Throws NOT_FOUND
+ * for an object the caller cannot see. What a door passes as `profileSlug`
+ * to the one write door (`setProfileRenderer`).
+ */
+export async function bindingSubjectKindOf(
+  target: RendererTarget,
+  userId: string
+): Promise<string> {
+  if (target.kind === "profile") return target.slug;
+  if (RENDERER_TARGETS[target.kind].storedAs === "target") return target.kind;
+  return (await assertRendererTargetVisible(target, userId)).subjectKind;
 }
 
 /** What is bound on a target's slot now, or null when nothing is. */
@@ -278,17 +316,23 @@ export const RENDERER_STORE_READERS: Record<
   (q: RendererReadQuery) => Promise<BoundRenderer | null>
 > = {
   renderer_bindings: async ({ target, slot, userId, workspaceId }) => {
-    const subjectKind = target.kind === "profile" ? target.slug : target.kind;
+    let subjectKind: string;
+    try {
+      subjectKind = await bindingSubjectKindOf(target, userId);
+    } catch (err) {
+      // A home the caller cannot see has nothing bound that they may read.
+      if (err instanceof TRPCError && err.code === "NOT_FOUND") return null;
+      throw err;
+    }
+    const subjectId = target.kind === "profile" ? null : target.id;
     const hit = await new ProfileResolutionService(
       db
     ).getEffectiveRendererWithSource(
       subjectKind,
-      workspaceId,
+      // A space's Home resolves in that space (`bindingLensFor`).
+      bindingLensFor(subjectKind, subjectId, workspaceId),
       SLOT_TO_CONTENT_KIND[slot],
-      {
-        userId,
-        subjectId: target.kind === "profile" ? null : target.id,
-      }
+      { userId, subjectId }
     );
     // `default` is the hardcoded system fallback: nothing is bound.
     return hit.source === "default"
