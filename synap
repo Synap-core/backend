@@ -158,6 +158,20 @@ else
 fi
 unset _env_config_script
 
+# ─── Scoped MinIO keys (deploy/storage-keys.sh) ───────────────────────────────
+# The services run on bucket-scoped IAM users, root stays in the minio
+# container (finding e9bd271a). Optional at source time: a deploy dir without
+# it keeps the root key, and every caller says so (_storage_keys_door).
+_storage_keys_script="$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/deploy/storage-keys.sh"
+# shellcheck source=/dev/null
+[ -f "$_storage_keys_script" ] && source "$_storage_keys_script"
+unset _storage_keys_script
+_storage_keys_door() {
+    declare -F storage_keys_ensure >/dev/null && return 0
+    echo -e "${YELLOW}⚠️  deploy/storage-keys.sh is missing — the services keep the MinIO root key${NC}" >&2
+    return 1
+}
+
 _PGDATA_GUARD_DONE=0
 _run_pgdata_guard() {
     _PGDATA_GUARD_DONE=1
@@ -3676,6 +3690,11 @@ EOF
         "$install_manifest" > state/current-release.json || true
     _ue_caddyfile_mark_release
     _ue_provide_backup_mc
+    # Scoped MinIO users: minted on the running stack, the app services moved
+    # onto them (previous keys back if the backend is unhealthy).
+    if _storage_keys_door; then
+        storage_keys_apply || echo -e "${YELLOW}⚠️  MinIO scoped users not in place yet — the services run on the root key. Retry: synap storage-keys ensure${NC}"
+    fi
 
     # Every pod gets its own identity key (registered or not); a registration
     # below requires it and fails loudly on its own.
@@ -5058,6 +5077,26 @@ _ue_provide_backup_mc() {
         || _ue_warn "the backup service has no MinIO client yet ($(printf '%s' "$out" | tail -1)) — off-host snapshots fail until: synap backup init"
 }
 
+# Scoped MinIO users (deploy/storage-keys.sh, finding e9bd271a). Ensure runs
+# before the migrations and the canary swap (they start on what .env holds);
+# retire runs after the release verified, and removes only users no running
+# container holds. Both best-effort: the pod keeps working on what it had.
+_ue_storage_keys_ensure() {
+    _storage_keys_door || return 0
+    if storage_keys_ensure; then
+        [ "$SK_CHANGED" = 1 ] && _ue_log "MinIO: the services move to their scoped users with this update"
+    else
+        [ "$SK_CHANGED" = 1 ] && _ue_log "MinIO: some services move to their scoped users with this update"
+        _ue_warn "MinIO: a scoped user could not be made and verified — that service keeps its current key (synap storage-keys status)"
+    fi
+    return 0
+}
+_ue_storage_keys_retire() {
+    _storage_keys_door || return 0
+    storage_keys_retire || _ue_warn "MinIO: old scoped users not removed this time (synap storage-keys status)"
+    return 0
+}
+
 # Re-render + reinstall the systemd units from the INSTALLED `synap` (not the
 # staged copy this engine may run from: the units name the CLI's path), as the
 # installer does. Best-effort: a host without systemd/root keeps its cron line.
@@ -5673,6 +5712,10 @@ synap_update_engine() {
         _ue_caddy_validate || _ue_rollback "the Caddyfile does not validate"
     fi
     COMPOSE_CMD="docker compose" ensure_ory_databases || _ue_rollback "Ory database bootstrap failed"
+    # Scoped MinIO users (deploy/storage-keys.sh): minted and probed BEFORE the
+    # migrate runner and the canary swap, which then start on them. Never a
+    # rollback reason: a failure leaves .env as it was (root fallback) and says so.
+    _ue_storage_keys_ensure
 
     # 6. migrations (backend, kratos) — a throw rolls the images back; the
     #    schema stays where the migration left it (see _ue_rollback)
@@ -5711,6 +5754,7 @@ synap_update_engine() {
     fi
     _ue_caddyfile_mark_release
     _ue_provide_backup_mc
+    _ue_storage_keys_retire
     _ue_units_refresh
     _ue_tsdb_notice
     _ue_pg_size_notice
@@ -9270,6 +9314,20 @@ cmd_reset() {
     echo "  2. Run 'synap services add <type>' to reprovision agent services"
 }
 
+# synap storage-keys status|ensure|rotate (deploy/storage-keys.sh;
+# runbook deploy/runbooks/rotate-storage-keys.md). Prints key ids, never secrets.
+cmd_storage_keys() {
+    _storage_keys_door || exit 1
+    cd "$(get_deploy_dir)" || exit 1
+    export SYNAP_DEPLOY_DIR="$(pwd)"
+    case "${1:-status}" in
+        status) storage_keys_status ;;
+        ensure) storage_keys_apply ;;
+        rotate) storage_keys_apply --rotate ;;
+        *) echo "usage: synap storage-keys status|ensure|rotate"; exit 2 ;;
+    esac
+}
+
 cmd_help() {
     cat << EOF
 ${BLUE}Synap - Unified CLI${NC}
@@ -9291,6 +9349,7 @@ ${YELLOW}Management:${NC}
   synap start [service]          Start services (all or specific)
   synap stop [service]           Stop services (interactive if no service)
   synap backup [label|init|push|drill|status]   Backups (synap backup --help)
+  synap storage-keys [status|ensure|rotate]     Scoped MinIO users (ids only; deploy/runbooks/rotate-storage-keys.md)
   synap restore --from-snapshot <id|latest>     Restore from the off-host repository
   synap restore <backups/postgres/<dir>>        Restore a local dump set
   synap config <action>          The one validated .env writer: get|set|unset|validate|diff|list|edit (synap config help)
@@ -9579,6 +9638,11 @@ case "${1:-help}" in
             set|unset|edit|apply) synap_update_lock "$(get_deploy_dir)" "synap config $2" || exit 1 ;;
         esac
         ;;
+    storage-keys)
+        case "${2:-}" in
+            ensure|rotate) synap_update_lock "$(get_deploy_dir)" "synap storage-keys $2" || exit 1 ;;
+        esac
+        ;;
 esac
 
 case "${1:-help}" in
@@ -9709,6 +9773,10 @@ case "${1:-help}" in
     tunnel)
         shift
         cmd_tunnel "$@"
+        ;;
+    storage-keys)
+        shift
+        cmd_storage_keys "$@"
         ;;
     reset)
         shift

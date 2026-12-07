@@ -153,6 +153,27 @@ export const en = {
   "set.clear": "Nothing in this set waits for you.",
   "set.noIds": "This link names no request.",
   "set.failedRead": "This set couldn’t be read.",
+  "act.reply.asked": "The AI asks you:",
+  "act.reply.notRead":
+    "The AI asked you a question in its conversation. Your reply answers it.",
+  "act.reply.label": "Your reply",
+  "act.reply.placeholder": "Write your answer",
+  "act.reply.send": "Send reply",
+  "act.reply.sent": "Reply sent",
+  "act.reply.readFailed": "Its question couldn’t be read.",
+  "act.reply.noRoom":
+    "The AI asked you a question, but its conversation couldn’t be found.",
+  "act.grade.ask": "Grade this check yourself:",
+  "act.grade.pass": "Pass",
+  "act.grade.fail": "Fail",
+  "act.grade.note": "Add a note",
+  "act.grade.noteLabel": "Note with your grade",
+  "act.grade.notePlaceholder": "Why (optional), sent with Pass or Fail",
+  "act.terminal":
+    "It waits for you in the terminal on the computer where it runs: only that terminal can answer it.",
+  "act.room":
+    "It needs your answer to finish filing what you captured. Its question is in the conversation.",
+  "act.room.open": "Open the conversation",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -307,6 +328,28 @@ export const fr: Catalog<typeof en> = {
   "set.clear": "Rien dans cet ensemble ne vous attend.",
   "set.noIds": "Ce lien ne nomme aucune demande.",
   "set.failedRead": "Impossible de lire cet ensemble.",
+  "act.reply.asked": "L’IA vous demande :",
+  "act.reply.notRead":
+    "L’IA vous a posé une question dans sa conversation. Votre réponse y répond.",
+  "act.reply.label": "Votre réponse",
+  "act.reply.placeholder": "Écrivez votre réponse",
+  "act.reply.send": "Envoyer la réponse",
+  "act.reply.sent": "Réponse envoyée",
+  "act.reply.readFailed": "Impossible de lire sa question.",
+  "act.reply.noRoom":
+    "L’IA vous a posé une question, mais sa conversation est introuvable.",
+  "act.grade.ask": "Évaluez ce contrôle vous-même :",
+  "act.grade.pass": "Réussi",
+  "act.grade.fail": "Échoué",
+  "act.grade.note": "Ajouter une note",
+  "act.grade.noteLabel": "Note avec votre évaluation",
+  "act.grade.notePlaceholder":
+    "Pourquoi (facultatif), envoyé avec Réussi ou Échoué",
+  "act.terminal":
+    "Elle vous attend dans le terminal de l’ordinateur où elle tourne : seul ce terminal peut lui répondre.",
+  "act.room":
+    "Elle a besoin de votre réponse pour finir de classer ce que vous avez capturé. Sa question est dans la conversation.",
+  "act.room.open": "Ouvrir la conversation",
 };
 
 /** The object views' translator, in the ambient catalog locale. */

@@ -29,6 +29,7 @@ export type NavIconName =
   | "Building2"
   | "Shapes"
   | "Database"
+  | "ChartPie"
   | "Bot"
   | "Grid3x3"
   | "ListChecks"
@@ -432,6 +433,15 @@ export const NAV_PAGES = [
     audience: "admin",
   },
   {
+    // Where the pod's disk is heading (the bundle's forecast cell) and what
+    // frees room on it (ui-design 2b7e9075). Health's disk readings door here.
+    id: "storage",
+    href: "/storage",
+    label: "Storage",
+    icon: "ChartPie",
+    audience: "admin",
+  },
+  {
     id: "backups",
     href: "/backups",
     label: "Backups",
@@ -748,6 +758,7 @@ export const NAV_GROUPS = [
           "health",
           "security",
           "keys",
+          "storage",
           "backups",
           "updates",
           "intelligence",
