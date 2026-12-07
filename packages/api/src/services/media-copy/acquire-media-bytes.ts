@@ -20,6 +20,9 @@
  *   retry          → a transient refusal (5xx, timeout, "later", a dropped
  *                    socket) is tried twice more in the same call, with a
  *                    short backoff; a permanent one never.
+ *   deadline       → a call's `deadlineAt` bounds every attempt (each
+ *                    timeout is cut to what is left) and every retry (none
+ *                    starts past it): `timeout` when it runs out.
  *   policy         → kinds, type patterns (`image/*`), the accepted types
  *                    (the store's allow-list, or any inert type) and the
  *                    bytes: THE per-type table (C4,
@@ -71,7 +74,11 @@ import {
   type RemoteFetchFailure,
 } from "./remote-fetch.js";
 import { exceedsImageBounds } from "./fetch-image.js";
-import { fetchExternalVideoToSink } from "./fetch-video.js";
+import {
+  fetchExternalVideoToSink,
+  VIDEO_HEADERS_TIMEOUT_MS,
+  VIDEO_TOTAL_TIMEOUT_MS,
+} from "./fetch-video.js";
 import { sniffImageSize, sniffImageType } from "./image-sniff.js";
 import { sniffVideoType, VIDEO_SNIFF_HEAD_BYTES } from "./video-sniff.js";
 import { isStorageUnconfigured } from "./storage-unavailable.js";
@@ -185,6 +192,8 @@ export interface AcquireDeps {
   validate?: GuardedFetchDeps["validate"];
   store?: Partial<AcquireStoreDeps>;
   sleep?: (ms: number) => Promise<void>;
+  /** The clock a deadline is read against (default `Date.now`). */
+  now?: () => number;
 }
 
 /** Every storage seam, defaulted to the real door. */
@@ -366,10 +375,14 @@ function judgeDownloaded(
   return { ok: true, mime, kind: mediaKindOfMime(mime) };
 }
 
-/** Run `attempt`, again up to twice for a transient refusal. */
+/**
+ * Run `attempt`, again up to twice for a transient refusal, never starting
+ * one past the call's deadline (`left`: the milliseconds that remain).
+ */
 async function withRetries<T extends { ok: boolean; reason?: string }>(
   attempt: () => Promise<T>,
-  sleep: (ms: number) => Promise<void>
+  sleep: (ms: number) => Promise<void>,
+  left: () => number
 ): Promise<{ result: T; attempts: number }> {
   let result = await attempt();
   let attempts = 1;
@@ -378,7 +391,8 @@ async function withRetries<T extends { ok: boolean; reason?: string }>(
       result.ok ||
       !(RETRIED_FETCH_FAILURES as readonly string[]).includes(
         result.reason ?? ""
-      )
+      ) ||
+      left() <= backoff
     ) {
       break;
     }
@@ -406,6 +420,8 @@ export interface AcquireMediaInput {
     | { kind: "file"; reuse: boolean; title?: string }
     | { kind: "source-of"; entityId: string };
   owner: { userId: string; agentUserId?: string; workspaceId: string };
+  /** Epoch ms past which nothing is fetched or retried (`timeout`). */
+  deadlineAt?: number;
 }
 
 interface AcquiredFacts {
@@ -433,28 +449,43 @@ export type AcquireResult =
       cause?: unknown;
     };
 
-/**
- * The call's own policy on what the bytes turned out to be: kinds, type
- * patterns, and the bytes under THE per-type table (streamed: the type's
- * ceiling; buffered: also the buffered bound), narrowed by `maxBytes`.
- */
-function policyRefusal(
+/** The call's own type policy on what the bytes are: its kinds and type patterns. */
+function typePolicyRefusal(
   input: AcquireMediaInput,
   kind: MediaKind,
-  mime: string,
-  size: number,
-  streamed: boolean
+  mime: string
 ): MediaIntakeFailure | null {
   if (!input.kinds.includes(kind)) return "type_not_allowed";
   if (input.mimes && !mimeMatches(mime, input.mimes)) {
     return "type_not_allowed";
   }
-  if (size === 0) return "empty";
-  const ceiling = streamed
-    ? maxUploadBytesForMimeType(mime)
-    : maxBufferedUploadBytes(mime);
-  if (size > Math.min(ceiling, input.maxBytes ?? Infinity)) return "too_large";
   return null;
+}
+
+/**
+ * The call's policy on BUFFERED bytes: its type policy, then the bytes under
+ * THE per-type table's buffered bound, narrowed by `maxBytes`. (A streamed
+ * video is judged as its head arrives, `acquireStreamedVideo`.)
+ */
+function bufferedPolicyRefusal(
+  input: AcquireMediaInput,
+  kind: MediaKind,
+  mime: string,
+  size: number
+): MediaIntakeFailure | null {
+  const typeRefused = typePolicyRefusal(input, kind, mime);
+  if (typeRefused) return typeRefused;
+  if (size === 0) return "empty";
+  if (size > Math.min(maxBufferedUploadBytes(mime), input.maxBytes ?? Infinity))
+    return "too_large";
+  return null;
+}
+
+/** The milliseconds left before the call's deadline (Infinity without one). */
+function timeLeft(input: AcquireMediaInput, deps: AcquireDeps): () => number {
+  const now = deps.now ?? Date.now;
+  return () =>
+    input.deadlineAt === undefined ? Infinity : input.deadlineAt - now();
 }
 
 /**
@@ -487,6 +518,8 @@ export async function acquireMediaBytes(
     deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const src = input.source;
   const accept = input.accept ?? "store-allowed";
+  const left = timeLeft(input, deps);
+  if (left() <= 0) return { ok: false, reason: "timeout", attempts: 0 };
 
   const urlKind = "url" in src ? expectedKind(src, input.kinds) : undefined;
   // A video for a new file streams straight into storage: never buffered.
@@ -494,7 +527,14 @@ export async function acquireMediaBytes(
   // it cannot confirm (a QuickTime from a phone) is read like any other inert
   // file, through the buffered path below (same policy, the buffered bound).
   if ("url" in src && urlKind === "video" && input.as.kind === "file") {
-    const streamed = await acquireStreamedVideo(input, src, store, deps, sleep);
+    const streamed = await acquireStreamedVideo(
+      input,
+      src,
+      store,
+      deps,
+      sleep,
+      left
+    );
     if (
       streamed.ok ||
       accept !== "any-inert" ||
@@ -517,12 +557,14 @@ export async function acquireMediaBytes(
             FILE_BUFFERED_MAX_BYTES,
             input.maxBytes ?? Infinity
           ),
-          timeoutMs: FETCH_TIMEOUT_MS,
+          // Each attempt's budget, cut to what is left of the deadline.
+          timeoutMs: Math.max(1, Math.min(FETCH_TIMEOUT_MS, left())),
           accept: baseMimeType(src.mime) ?? "*/*",
           fetch: socket.fetch,
           validate: deps.validate,
         }),
-      sleep
+      sleep,
+      left
     );
     attempts = n;
     if (!result.ok) {
@@ -554,7 +596,7 @@ export async function acquireMediaBytes(
       return { ok: false, reason: "type_not_allowed", attempts };
     }
   }
-  const refused = policyRefusal(input, kind, mime, bytes.length, false);
+  const refused = bufferedPolicyRefusal(input, kind, mime, bytes.length);
   if (refused) return { ok: false, reason: refused, attempts };
 
   const facts: AcquiredFacts = {
@@ -613,23 +655,49 @@ export async function acquireMediaBytes(
 
 const STORAGE_SHA256 = /^sha256:([0-9a-f]{64})$/;
 
-/** A video for a new file: guarded, sniffed, streamed into storage, adopted. */
+/**
+ * A video for a new file: guarded, sniffed, streamed into storage, adopted.
+ *
+ * Judged BEFORE the body is read: a call that accepts no video is refused
+ * with no request at all; the sniffed head is checked against the declared
+ * type, the accepted types and the call's type policy inside the sink,
+ * before a byte reaches storage; the size is the stream's own cap (THE
+ * per-type ceiling of a video, narrowed by the call), cut the moment it
+ * passes.
+ */
 async function acquireStreamedVideo(
   input: AcquireMediaInput,
   src: Extract<MediaSource, { url: string }>,
   store: AcquireStoreDeps,
   deps: AcquireDeps,
-  sleep: (ms: number) => Promise<void>
+  sleep: (ms: number) => Promise<void>,
+  left: () => number
 ): Promise<AcquireResult> {
+  if (!input.kinds.includes("video")) {
+    return { ok: false, reason: "type_not_allowed", attempts: 0 };
+  }
   const asFile = input.as as Extract<AcquireMediaInput["as"], { kind: "file" }>;
   const filename = mediaFilename(src.name, src.url);
+  const declared = baseMimeType(src.mime);
   const socket = guardedSocket(input, deps);
   let key = "";
+  // What the sniffed head was refused for, before anything was stored (a
+  // holder: the sink sets it, the code after the fetch reads it).
+  const head: { refused: MediaIntakeFailure | null } = { refused: null };
   const { result: got, attempts } = await withRetries(
     () =>
       fetchExternalVideoToSink(
         src.url,
         async (body, mime) => {
+          head.refused =
+            declared && declared !== mime
+              ? "type_mismatch"
+              : input.accept !== "any-inert" && !isAllowedMimeType(mime)
+                ? "type_not_allowed"
+                : typePolicyRefusal(input, "video", mime);
+          if (head.refused) {
+            throw new Error(`video refused before storing: ${head.refused}`);
+          }
           key = `files/${input.owner.workspaceId}/${randomUUID()}/${filename}`;
           return store.uploadStream(key, body, mime);
         },
@@ -641,11 +709,19 @@ async function acquireStreamedVideo(
             maxUploadBytesForMimeType("video/*"),
             input.maxBytes ?? Infinity
           ),
+          // Each attempt's budget, cut to what is left of the deadline.
+          headersTimeoutMs: Math.max(
+            1,
+            Math.min(VIDEO_HEADERS_TIMEOUT_MS, left())
+          ),
+          totalTimeoutMs: Math.max(1, Math.min(VIDEO_TOTAL_TIMEOUT_MS, left())),
         }
       ),
-    sleep
+    sleep,
+    left
   );
   if (!got.ok) {
+    if (head.refused) return { ok: false, reason: head.refused, attempts };
     if (got.reason === "store_failed") {
       return {
         ok: false,
@@ -663,19 +739,6 @@ async function acquireStreamedVideo(
     return { ok: false, reason, attempts };
   }
   const discard = () => store.removeObject(key).catch(() => undefined);
-  const declared = baseMimeType(src.mime);
-  if (declared && declared !== got.mime) {
-    await discard();
-    return { ok: false, reason: "type_mismatch", attempts };
-  }
-  const refused =
-    input.accept === "any-inert" || isAllowedMimeType(got.mime)
-      ? policyRefusal(input, "video", got.mime, got.bytes, true)
-      : "type_not_allowed";
-  if (refused) {
-    await discard();
-    return { ok: false, reason: refused, attempts };
-  }
   const sha = STORAGE_SHA256.exec(got.stored.checksum)?.[1];
   if (!sha) {
     await discard();

@@ -20,12 +20,15 @@
  * error (a retry would make the media twice); it is REPORTED on the run
  * result (`heldMedia`), one item per media.
  *
- * BLOCKING, by design in this PR: the run's answer waits for the hold. It is
- * bounded by the door's own per-item timeouts, items in sequence (at most the
- * declaration's `maxItems`, default 8, ceiling 32): a buffered download has a
- * 30 s budget (three attempts on a transient refusal, 1 s of backoff); a
- * streamed video 30 s to its headers, 60 s idle, 30 min in all, per attempt.
- * Moving a long video hold off the run is PR 3 (a job), not this seam.
+ * BLOCKING, by design in this PR: the run's answer (and an approval's
+ * executor) waits for the hold. ONE overall deadline bounds it,
+ * `MEDIA_HOLD_DEADLINE_MS` (3 min) for every item of the run (at most the
+ * declaration's `maxItems`, default 8, ceiling 32, in sequence) and every
+ * retry: each attempt's own timeout (30 s buffered; a streamed video 30 s to
+ * its headers, 60 s idle, 30 min in all) is cut to what is left, no retry
+ * starts past it, and an item reached past it is reported `failed`
+ * (`timeout`), never dropped. Moving a long video hold off the run is PR 3
+ * (a job), not this seam.
  *
  * THE ACTOR is the identity the run executed as (`ctx.agentUserId`), never
  * the run's `provenance`: an approved `capability.run` replays as the
@@ -35,6 +38,7 @@
  * policy, re-propose) a write the person already approved.
  */
 import {
+  MEDIA_HOLD_DEADLINE_MS,
   readCapabilityMediaOut,
   type HeldMediaReport,
 } from "@synap-core/types/capability-media";
@@ -108,6 +112,7 @@ export async function holdDeclaredRunMedia(
         sessionId: args.sessionId ?? null,
       },
       origin: { kind: "capability", verb: args.skillName },
+      deadlineMs: MEDIA_HOLD_DEADLINE_MS,
       policy: {
         kinds: declared.kinds,
         ...(declared.mimes ? { mimes: declared.mimes } : {}),

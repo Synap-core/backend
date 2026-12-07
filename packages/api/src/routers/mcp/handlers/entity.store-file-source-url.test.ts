@@ -189,6 +189,29 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
     expect(h.stores).toHaveLength(0);
   });
 
+  // Fails with the fix reverted (no store_file cap: THE table's 500 MB video
+  // ceiling): the 101 MB video is opened as a stream and refused for its
+  // bytes (`not a video`), not for its size.
+  it("a declared video over store_file's own cap (100MB) is refused from its Content-Length", async () => {
+    h.respond = () =>
+      new Response("x", {
+        status: 200,
+        headers: {
+          "content-type": "video/mp4",
+          "content-length": String(101 * 1024 * 1024),
+        },
+      });
+    await expect(
+      store(
+        ctx({
+          sourceUrl: "https://cdn.example.com/clip.mp4",
+          mimeType: "video/mp4",
+        })
+      )
+    ).rejects.toThrow(/larger than the store accepts/);
+    expect(h.stores).toHaveLength(0);
+  });
+
   it("checks the served type: it must match a declared one and be allowed", async () => {
     await expect(
       store(ctx({ sourceUrl: IMAGE, mimeType: "application/pdf" }))

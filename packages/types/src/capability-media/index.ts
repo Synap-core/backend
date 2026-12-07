@@ -74,6 +74,25 @@ export function mediaKindMaxBytes(kind: MediaKind): number {
     : FILE_BUFFERED_MAX_BYTES;
 }
 
+/**
+ * `synap_store_file`'s own cap on the bytes of one call, narrowing the table
+ * above: a `sourceUrl` video (one the agent declares with a `video/*`
+ * `mimeType`, so it is streamed) is held up to this; every other file is
+ * buffered, so the buffered bound (10 MB, a font 5 MB) is its cap already.
+ * Bigger: `synap_request_upload` (the presigned lane, the table's ceiling).
+ */
+export const STORE_FILE_MAX_BYTES = 100 * MB;
+
+/**
+ * The whole time budget of a hold a caller WAITS on (a capability run's
+ * declared media, before its answer and before an approval's executor
+ * returns; an MCP `synap_store_file({sourceUrl})` call), every item and
+ * every retry included. An item still waiting at the deadline is reported
+ * `failed` (`timeout`), never dropped. A connector's attachments are held
+ * in a job and take no deadline (each attempt keeps its own timeouts).
+ */
+export const MEDIA_HOLD_DEADLINE_MS = 3 * 60_000;
+
 /** Most items one call (or one run's declaration) may hand over by default. */
 export const MEDIA_MAX_ITEMS_DEFAULT = 8;
 /** No declaration may ask for more than this many items per run. */

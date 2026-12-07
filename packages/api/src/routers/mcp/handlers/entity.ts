@@ -16,7 +16,11 @@ import {
   bodyPlacementFor,
   withPlacementWarning,
 } from "../../../services/entity-body/body-placement.js";
-import { MEDIA_KINDS } from "@synap-core/types/capability-media";
+import {
+  MEDIA_HOLD_DEADLINE_MS,
+  MEDIA_KINDS,
+  STORE_FILE_MAX_BYTES,
+} from "@synap-core/types/capability-media";
 import type { MediaSource } from "../../../services/media-copy/hold-external-media.js";
 import {
   db,
@@ -843,10 +847,13 @@ export const entityHandlers = {
         ...(args.expectedLabel ? { expectedLabel: args.expectedLabel } : {}),
       },
       origin: { kind: "agent-store" },
-      // Every kind; the bytes under THE per-type table (C4): buffered files
-      // (inline, or a URL that is not a video) up to the buffered bound, a
-      // video URL streamed up to its type's ceiling.
-      policy: { kinds: MEDIA_KINDS },
+      // Every kind; the bytes under THE per-type table (C4), narrowed by
+      // store_file's own cap: buffered files (inline, or a URL not declared
+      // `video/*`) up to the buffered bound (10 MB), a URL declared `video/*`
+      // streamed up to STORE_FILE_MAX_BYTES (100 MB). The call waits at most
+      // MEDIA_HOLD_DEADLINE_MS.
+      policy: { kinds: MEDIA_KINDS, maxBytes: STORE_FILE_MAX_BYTES },
+      deadlineMs: MEDIA_HOLD_DEADLINE_MS,
       as: attachToEntityId
         ? { kind: "source-of", entityId: attachToEntityId }
         : { kind: "file", ...(title ? { title } : {}) },

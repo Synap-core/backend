@@ -26,6 +26,8 @@
  *    document behind: the door's ledger is its own key, never
  *    `intakeSource`;
  *  - the ledger query no longer naming migration 0483's index expression;
+ *  - a call that waits past its one deadline (an item fetched or retried
+ *    after it), and a video fetched or uploaded before its type is judged;
  *  - a file held in one space handed back (`reused`) to a call in another,
  *    or to a key confined elsewhere. `file` is created in its production
  *    shape (a pod-scope kind: no `workspace_id`, a `home_workspace_id`).
@@ -131,7 +133,7 @@ import {
   type HoldExternalMediaDeps,
   type HoldExternalMediaInput,
 } from "../hold-external-media.js";
-import { png } from "./fixtures.js";
+import { mp4Head, png } from "./fixtures.js";
 import {
   BlockedOutboundError,
   type SafePublicFetchDeps,
@@ -208,6 +210,12 @@ let web: Record<string, () => Response> = {};
 let redirects: Record<string, string> = {};
 let socketDeps: SafePublicFetchDeps[] = [];
 let mode: "created" | "proposed" = "created";
+/** The door's clock (ms); a fetch may advance it to spend the deadline. */
+let clock = 0;
+/** ms each request spends on the clock. */
+let requestCost = 0;
+/** Object keys a streamed video was uploaded under. */
+let uploaded: string[] = [];
 
 beforeEach(() => {
   requests = [];
@@ -215,6 +223,9 @@ beforeEach(() => {
   redirects = {};
   socketDeps = [];
   mode = "created";
+  clock = 0;
+  requestCost = 0;
+  uploaded = [];
   h.logs.length = 0;
   h.deleted.length = 0;
 });
@@ -237,11 +248,13 @@ function deps(): HoldExternalMediaDeps {
   return {
     database: h.db as never,
     sleep: async () => undefined,
+    now: () => clock,
     // The pinned socket: it receives the door's own deps, so a row can play
     // the real door's redirect check (`isAllowedHost` on every hop).
     fetch: async (url, _init, _maxRedirects, socket) => {
       requests.push(url);
       socketDeps.push(socket ?? {});
+      clock += requestCost;
       const redirect = redirects[url];
       if (
         redirect &&
@@ -257,6 +270,14 @@ function deps(): HoldExternalMediaDeps {
       return make();
     },
     store: {
+      // A streamed video's object upload: drains the body, a real sha.
+      uploadStream: async (key, body) => {
+        uploaded.push(key);
+        const chunks: Uint8Array[] = [];
+        for await (const c of body) chunks.push(c);
+        const all = Buffer.concat(chunks);
+        return { size: all.length, checksum: `sha256:${fileSha256Of(all)}` };
+      },
       // The store-only door: a stored document row with the ledger key.
       storeBuffer: async (p) => {
         const id = randomUUID();
@@ -648,5 +669,81 @@ describe("holdExternalMedia on PGlite", () => {
       deps()
     );
     expect(confined.items[0]!.status).toBe("held");
+  });
+  // Fails with the fix reverted (no overall deadline): the third item is
+  // fetched anyway, 3 requests, and the call waits for it.
+  it("one deadline for the whole call: an item reached past it is failed (timeout), never dropped", async () => {
+    const urls = [51, 52, 53].map(
+      (w) => `https://v3.fal.media/files/deadline-${w}.png`
+    );
+    urls.forEach((u, i) => (web[u] = serve(Buffer.from(png(51 + i, 30)))));
+    requestCost = 600;
+    const report = await holdExternalMedia(
+      capabilityCall(urls, { deadlineMs: 1000, links: {} }),
+      deps()
+    );
+    expect(report.items.map((i) => [i.status, i.reason])).toEqual([
+      ["held", undefined],
+      ["held", undefined],
+      ["failed", "timeout"],
+    ]);
+    expect(requests).toEqual(urls.slice(0, 2));
+  });
+
+  // Fails with the fix reverted (retries ignore the deadline): the 5xx is
+  // tried three times past the deadline.
+  it("no retry starts past the deadline", async () => {
+    const url = "https://v3.fal.media/files/flaky.png";
+    web[url] = () => new Response("down", { status: 503 });
+    requestCost = 1000;
+    const report = await holdExternalMedia(
+      capabilityCall([url], { deadlineMs: 1000, links: {} }),
+      deps()
+    );
+    expect(report.items[0]).toMatchObject({
+      status: "failed",
+      reason: "http_5xx",
+    });
+    expect(requests).toEqual([url]);
+  });
+
+  // Fails with the fix reverted (the kind checked after the stream): the
+  // declared video is requested and streamed before it is refused.
+  it("a call that takes no video refuses a declared video before any request", async () => {
+    const report = await holdExternalMedia(
+      {
+        ...capabilityCall([], { links: {} }),
+        sources: [
+          { url: "https://v3.fal.media/files/clip.mp4", mime: "video/mp4" },
+        ],
+      },
+      deps()
+    );
+    expect(report.items[0]).toMatchObject({
+      status: "failed",
+      reason: "type_not_allowed",
+    });
+    expect(requests).toEqual([]);
+  });
+
+  // Fails with the fix reverted (the type policy judged after the upload):
+  // the MP4 is uploaded to storage, then removed.
+  it("a streamed video outside the call's types is refused from its head, nothing uploaded", async () => {
+    const url = "https://v3.fal.media/files/clip-head.mp4";
+    web[url] = serve(Buffer.from(mp4Head("isom")), "video/mp4");
+    const report = await holdExternalMedia(
+      {
+        ...capabilityCall([], { links: {} }),
+        sources: [{ url, kind: "video" }],
+        policy: { kinds: ["video"], mimes: ["video/webm"] },
+      },
+      deps()
+    );
+    expect(report.items[0]).toMatchObject({
+      status: "failed",
+      reason: "type_not_allowed",
+    });
+    expect(requests).toEqual([url]);
+    expect(uploaded).toEqual([]);
   });
 });

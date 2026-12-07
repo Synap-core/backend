@@ -12,7 +12,8 @@
  *   1. policy before any fetch: a URL that is not https (unless the caller
  *      says otherwise) or whose host is off the declared list is `blocked` /
  *      `blocked_host` with ZERO network calls; past `maxItems` is `too_many`;
- *      an agent's store over the `files` bucket is `rate_limited`;
+ *      past the call's `deadlineMs` is `timeout`; an agent's store over the
+ *      `files` bucket is `rate_limited`;
  *   2. the bytes: `acquireMediaBytes` (the byte layer: guarded fetch, sniff,
  *      kind/type/size policy, sha256, ledger reuse, `documents` row);
  *   3. the entity, GOVERNED: a new `file` through
@@ -167,6 +168,13 @@ export interface HoldExternalMediaInput {
    */
   as?:
     { kind: "file"; title?: string } | { kind: "source-of"; entityId: string };
+  /**
+   * The whole budget of the call, every item and retry included, for a
+   * caller that WAITS on it (`MEDIA_HOLD_DEADLINE_MS`): each fetch is cut to
+   * what is left, and an item reached past it is `failed` (`timeout`),
+   * never dropped. Absent: each attempt keeps only its own timeouts.
+   */
+  deadlineMs?: number;
   links?: {
     /** file --relation--> entity, through the governed relations door. */
     entities?: ReadonlyArray<{ entityId: string; relation: string }>;
@@ -422,6 +430,9 @@ export async function holdExternalMedia(
     MEDIA_MAX_ITEMS_CEILING
   );
   const httpsOnly = policy.httpsOnly ?? true;
+  const now = deps.now ?? Date.now;
+  const deadlineAt =
+    input.deadlineMs === undefined ? undefined : now() + input.deadlineMs;
   const items: HeldMediaItem[] = [];
   const failRest = (from: number, reason: MediaIntakeFailure) => {
     for (let i = from; i < input.sources.length; i++) {
@@ -496,6 +507,9 @@ export async function holdExternalMedia(
     });
 
     if (i >= maxItems) return failed("too_many");
+    if (deadlineAt !== undefined && now() >= deadlineAt) {
+      return failed("timeout");
+    }
     if ("url" in source) {
       const refused = urlRefusal(source.url, httpsOnly, policy.hosts);
       if (refused) return failed(refused);
@@ -537,6 +551,7 @@ export async function holdExternalMedia(
           workspaceId: actor.workspaceId,
           ...(actor.agentUserId ? { agentUserId: actor.agentUserId } : {}),
         },
+        ...(deadlineAt !== undefined ? { deadlineAt } : {}),
       },
       deps
     );
