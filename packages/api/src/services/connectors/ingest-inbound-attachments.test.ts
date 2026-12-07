@@ -322,4 +322,46 @@ describe("runInboundAttachmentIngest", () => {
     expect(h.fileProps[0]).not.toHaveProperty("source-url");
     expect(h.fileProps[0]).toMatchObject({ "source-provider": "telegram" });
   });
+
+  // S-A. Fails with the fix reverted (no any-inert fallback from the stream):
+  // the stream's sniffer knows MP4/WebM only, so the QuickTime is not_video.
+  it("a declared QuickTime video is held under the buffered bound; over it, a visible too_large", async () => {
+    const MOV = Buffer.concat([
+      Buffer.from([0, 0, 0, 20]),
+      Buffer.from("ftypqt  "),
+      Buffer.alloc(40, 1),
+    ]);
+    const small = "https://files.example.com/iphone.mov";
+    const large = "https://files.example.com/iphone-long.mov";
+    h.responses.set(
+      small,
+      () =>
+        new Response(MOV, { headers: { "content-type": "video/quicktime" } })
+    );
+    h.responses.set(
+      large,
+      () =>
+        new Response(MOV, {
+          headers: {
+            "content-type": "video/quicktime",
+            "content-length": String(12 * 1024 * 1024),
+          },
+        })
+    );
+    const atts = [
+      { url: small, type: "video/quicktime" },
+      { url: large, type: "video/quicktime" },
+    ];
+    const result = await runInboundAttachmentIngest(
+      job(atts) as never,
+      deps(atts)
+    );
+    expect(result).toEqual({ stored: 1, skipped: 1 });
+    expect(h.stored.map((x) => x.mimeType)).toEqual(["video/quicktime"]);
+    // The stream never stored a byte; each file was read once more, buffered.
+    expect(h.streamed).toHaveLength(0);
+    expect(
+      patchedAttachments().map((a) => a.heldFailure ?? a.entityId)
+    ).toEqual(["file-doc-1", "too_large"]);
+  });
 });

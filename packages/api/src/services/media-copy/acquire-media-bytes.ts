@@ -482,8 +482,18 @@ export async function acquireMediaBytes(
 
   const urlKind = "url" in src ? expectedKind(src, input.kinds) : undefined;
   // A video for a new file streams straight into storage: never buffered.
+  // The stream's sniffer knows MP4 and WebM only: under `any-inert`, a video
+  // it cannot confirm (a QuickTime from a phone) is read like any other inert
+  // file, through the buffered path below (same policy, the buffered bound).
   if ("url" in src && urlKind === "video" && input.as.kind === "file") {
-    return acquireStreamedVideo(input, src, store, deps, sleep);
+    const streamed = await acquireStreamedVideo(input, src, store, deps, sleep);
+    if (
+      streamed.ok ||
+      accept !== "any-inert" ||
+      streamed.reason !== "not_video"
+    ) {
+      return streamed;
+    }
   }
 
   let bytes: Buffer;
