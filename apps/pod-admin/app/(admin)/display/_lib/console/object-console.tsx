@@ -242,7 +242,7 @@ export function ObjectConsole<K extends string>({
             // Sticky beside the canvas, at most the window's height (under
             // the top nav), scrolling on its own: a long Used-by list stays
             // in reach.
-            className="sticky top-4 max-h-[calc(100dvh-5rem)] min-w-0 overflow-y-auto overscroll-contain border-l border-foreground/[0.08] pl-5"
+            className="sticky top-4 max-h-[calc(100dvh-5rem)] min-w-0 overflow-y-auto overscroll-contain border-l border-foreground/[0.08] pl-5 pr-1"
           >
             {panel}
           </aside>

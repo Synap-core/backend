@@ -133,7 +133,8 @@ function DisplayBrowseFrame({
             aria-label={t("nav.label")}
             // Fixed beside the place: sticky under the top nav (h-11), at
             // most the window's height, scrolling on its own when taller.
-            className="flex shrink-0 flex-col gap-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-5rem)] lg:w-60 lg:overflow-y-auto lg:overscroll-contain"
+            // The 4px inset keeps the focus outlines inside its scroll box.
+            className="flex shrink-0 flex-col gap-3 lg:sticky lg:top-4 lg:-m-1 lg:max-h-[calc(100dvh-5rem)] lg:w-[15.5rem] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
           >
             {place && (
               <DisplayToolbar
