@@ -234,7 +234,6 @@ async function loadTarget(
       )
       // A document resolves to its owner by the ONE owner rule (the one
       // `documents.get` names), never to whichever row comes first.
-      .orderBy(...owningEntityOrder())
       .limit(1);
     if (!row) {
       throw kind === "entity"
