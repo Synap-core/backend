@@ -130,10 +130,12 @@ export function isSelfService(path: string): boolean {
 
 /**
  * The console pages a non-admin member may open: Home, Requests (Review),
- * History and Settings › Review, plus
+ * History, Settings › Review, Tools and Rules, plus
  * `/`, which only redirects to Home. Their data is user-floored server-side
- * (`diagnose.global`, `signals`), so opening them grants no reach — the role
- * only decides which nav the viewer is shown.
+ * (`diagnose.global`, `signals`, each line below says how), so opening them
+ * grants no reach — the role only decides which nav the viewer is shown.
+ * Opening a page is a decision about the reads behind it, read by read, never
+ * a nav edit.
  *
  * Exact paths, not prefixes: a page added later under `/home/…` or
  * `/review/…` is an admin page until someone decides otherwise here.
@@ -151,6 +153,20 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // on the caller; a rule it offers is checked by `governanceRules`' own
   // gate), so it grants no reach.
   "/settings/review",
+  // Tools, read-only (decision 8ec6b558, audit of plan Lane C): every read
+  // is floored on the caller. `capabilities.compositions` and
+  // `capabilities.catalog` keep the capabilities of spaces they can see
+  // (`userVisibleWhere`), `skills.list {allSpaces}` the pod's, their own and
+  // their spaces' skills (`visibleSkillsWhere`), `workspaces.list` their
+  // memberships. The page makes no write; a row opens `/open/<kind>/<id>`,
+  // which re-checks. So it grants no reach.
+  "/tools",
+  // Rules, read-only: the rules that apply to their work. `skills.list
+  // {allSpaces}` and `skills.listRules` are floored by `visibleSkillsWhere`
+  // (pod rules, their own, their spaces'), `workspaces.list` by membership.
+  // The page makes no write; a row opens `/open/skill/<id>`, which re-checks.
+  // So it grants no reach.
+  "/rules",
 ]);
 
 export function isMemberConsolePath(path: string): boolean {
