@@ -43,6 +43,7 @@ export const en = {
   "filter.space.pod": "Whole pod",
   "console.views": "Show",
   "console.inspector": "Details",
+  "console.closeSheet": "Close {name}",
   "console.more": "More for {name}",
   "console.notFound":
     "This item is not in the list any more, or you cannot see it.",
@@ -104,6 +105,7 @@ export const fr: Catalog<typeof en> = {
   "filter.space.pod": "Tout le pod",
   "console.views": "Afficher",
   "console.inspector": "Détails",
+  "console.closeSheet": "Fermer {name}",
   "console.more": "Plus pour {name}",
   "console.notFound":
     "Cet élément n’est plus dans la liste, ou vous ne pouvez pas le voir.",
