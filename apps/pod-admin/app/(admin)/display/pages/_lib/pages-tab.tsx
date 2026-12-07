@@ -3,35 +3,47 @@
 /**
  * Display › Pages: every HTML artifact of the pod and every document attached
  * to an object as its surface (`documents.adminListPages`, pod admin, every
- * space), as a gallery: its name (the door to the page in the console), its
- * type, space and how many objects carry it. With `?open=<id>`, that page in
- * the console (`page-console.tsx`): it runs in its sandboxed frame there,
- * its HTML a switch away.
+ * space), as a gallery: its name (the door to the page's own page,
+ * `PageItem`, `/display/pages/<id>`: it runs in its sandboxed frame there,
+ * its HTML a switch away), its type, space and how many objects carry it.
+ * An old address `?open=<id>` lands on that page.
  *
  * The section's second filter is Attached (`?attached=`), beside the
- * frame's Space chip (the Type chip is gone: Looks, Cells and Pages are the
- * sections, decision of the design lane, 6 Dec 2026).
+ * frame's Space chip.
  */
 import { Suspense, useState } from "react";
 import { trpc } from "../../../../../lib/trpc";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { formatRelative } from "../../../../../lib/format";
-import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { objectMark } from "../../../../_lib/object/kind-icon";
 import { FilterChip, ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { PageSkeleton } from "../../../components/page-header";
 import { StatusPill } from "../../../components/status-pill";
 import { CATALOGS as DISPLAY } from "../../_lib/copy";
 import { filtersOf } from "../../_lib/console/console-filters";
-import { useConsoleQuery } from "../../_lib/console/use-console-query";
-import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
+import type { ConsoleBack } from "../../_lib/console/object-console";
+import {
+  useConsoleQuery,
+  useOpenRedirect,
+} from "../../_lib/console/use-console-query";
+import {
+  DisplayFilters,
+  NoMatch,
+  useDisplaySearch,
+} from "../../_lib/display-shell";
 import { consoleItemHref } from "../../_lib/display-tabs";
 import { CATALOGS } from "./copy";
 import { PageConsole } from "./page-console";
-import { pageSecondary, pageTitle, type AttachedFilter } from "./pages-model";
+import {
+  pageSecondary,
+  pageSpaceWord,
+  pageTitle,
+  type AttachedFilter,
+} from "./pages-model";
 import { ATTACHED_PARAM, PAGES_LIMIT, usePages } from "./use-pages";
 
-const PageIcon = kindIcon("document");
+const PAGE_MARK = objectMark("document");
 
 export function PagesTab() {
   return (
@@ -42,9 +54,9 @@ export function PagesTab() {
 }
 
 function PagesInner() {
+  useOpenRedirect("pages");
   const t = useT(CATALOGS);
-  const shell = useT(DISPLAY);
-  const { query, open } = useConsoleQuery();
+  const { query } = useConsoleQuery();
   const filters = filtersOf(query);
   const [offset, setOffset] = useState(0);
   // A new filter or search starts the list over.
@@ -56,13 +68,6 @@ function PagesInner() {
     setOffset(0);
   }
   const pages = usePages({ offset });
-  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
-    staleTime: 60_000,
-  });
-  const spaceName = (id: string | null) =>
-    id === null
-      ? null
-      : ((spaces.data ?? []).find((s) => s.id === id)?.name ?? null);
   const words = {
     html: t("type.html"),
     document: t("type.document"),
@@ -88,24 +93,6 @@ function PagesInner() {
     </DisplayFilters>
   );
 
-  if (open) {
-    return (
-      <>
-        {chips}
-        <PageConsole
-          key={open}
-          id={open}
-          row={pages.rows.find((r) => r.id === open) ?? null}
-          back={{
-            href: consoleItemHref("pages", null, filters),
-            label: shell("console.back", { section: shell("section.pages") }),
-          }}
-          spaceName={spaceName}
-        />
-      </>
-    );
-  }
-
   return (
     <>
       {chips}
@@ -120,7 +107,11 @@ function PagesInner() {
         errorMessage={t("list.failed")}
         rowCount={pages.rows.length}
         emptyMessage={
-          pages.filtered ? t("list.emptyFiltered") : t("list.empty")
+          pages.filtered ? (
+            <NoMatch place="pages" message={t("list.emptyFiltered")} />
+          ) : (
+            t("list.empty")
+          )
         }
         skeletonRows={5}
         pagination={{
@@ -136,7 +127,8 @@ function PagesInner() {
             <GalleryCard
               key={row.id}
               href={consoleItemHref("pages", row.id, filters)}
-              Icon={PageIcon}
+              Icon={PAGE_MARK.Icon}
+              color={PAGE_MARK.color}
               title={pageTitle(row, t("row.untitled"))}
               chip={row.type === "html" ? words.html : words.document}
               description={pageSecondary(
@@ -155,5 +147,49 @@ function PagesInner() {
         </div>
       </ListCard>
     </>
+  );
+}
+
+/**
+ * One page as its own page (`/display/pages/<id>`): the page console at full
+ * width, its trail back to Pages with the filters it was opened from. Its row
+ * (attached count, space name) comes from the list's first page when it is
+ * there; otherwise the page's own read answers, and its space is named from
+ * the spaces list, or said unknown or failed (code review U5).
+ */
+export function PageItem({ id }: { id: string }) {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <PageItemInner id={id} />
+    </Suspense>
+  );
+}
+
+function PageItemInner({ id }: { id: string }) {
+  const t = useT(CATALOGS);
+  const shell = useT(DISPLAY);
+  const { query } = useConsoleQuery();
+  const pages = usePages();
+  const row = pages.rows.find((r) => r.id === id) ?? null;
+  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
+    staleTime: 60_000,
+  });
+  const back: ConsoleBack = {
+    href: consoleItemHref("pages", null, filtersOf(query)),
+    label: shell("section.pages"),
+    section: "pages",
+  };
+  const spaceWord = (workspaceId: string | null): string =>
+    pageSpaceWord(
+      workspaceId,
+      { row, spaces },
+      {
+        podWide: t("row.podWide"),
+        failed: t("row.spaceFailed"),
+        unknown: t("row.spaceUnknown"),
+      }
+    );
+  return (
+    <PageConsole key={id} id={id} row={row} back={back} spaceWord={spaceWord} />
   );
 }

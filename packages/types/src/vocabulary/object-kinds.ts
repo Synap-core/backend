@@ -719,6 +719,47 @@ export const VIEW_LENS_ICONS: Record<string, string> = {
   zoom_map: "Map",
 };
 
+/**
+ * View-lens → identity colour TOKEN (founder, 7 Dec 2026: each view TYPE has
+ * its own colour AND its own icon; the icon and the type word stay, so colour
+ * is never the only cue). Lenses are grouped in 8 families so the eye learns
+ * 8 hues, not 18, and every family keeps off the hues that already read as a
+ * state (ochre `identity-1` ≈ needs you, sage `identity-3` ≈ done) and off
+ * clay `identity-4` (Document) and plum `identity-5` (Cell):
+ *
+ *   table (sheet, table, list) slate blue 6 · board (kanban, pipeline)
+ *   sienna 12 · time (calendar, gantt, timeline) periwinkle 11 · graph
+ *   (graph, flow, branch_tree, mindmap) dusty rose 8 · canvas (bento,
+ *   whiteboard) berry 7 · place (map, zoom_map) aqua 9 · gallery (gallery,
+ *   grid, masonry) moss 10 · matrix: teal 2, the `view` kind's own colour.
+ *
+ * Same keys as {@link VIEW_LENS_ICONS} (pinned by `view-lens-colors.test.ts`);
+ * {@link resolveObjectIdentity} swaps a view's colour by lens exactly as it
+ * swaps its icon. Tokens only, themed light and dark.
+ */
+export const VIEW_LENS_COLORS: Record<string, string> = {
+  sheet: ID(6),
+  table: ID(6),
+  list: ID(6),
+  kanban: ID(12),
+  pipeline: ID(12),
+  calendar: ID(11),
+  gantt: ID(11),
+  timeline: ID(11),
+  graph: ID(8),
+  flow: ID(8),
+  branch_tree: ID(8),
+  mindmap: ID(8),
+  bento: ID(7),
+  whiteboard: ID(7),
+  map: ID(9),
+  zoom_map: ID(9),
+  gallery: ID(10),
+  grid: ID(10),
+  masonry: ID(10),
+  matrix: ID(2),
+};
+
 // ─── Resolution ──────────────────────────────────────────────────────────────
 
 /**
@@ -784,10 +825,19 @@ export function resolveObjectIdentity(
       labelPlural: profile?.labelPlural ?? (key ? humanize(key) : "Objects"),
     } satisfies ObjectKindDef);
 
-  // A view reads as its lens — swap the icon for the lens icon when known.
-  const lensIcon =
-    base.category === "view" && subtype ? VIEW_LENS_ICONS[subtype] : undefined;
-  const withLens = lensIcon ? { ...base, icon: lensIcon } : base;
+  // A view reads as its lens — swap the icon and the colour for the lens's
+  // when known (`Object.hasOwn`: a lens key is data, never a prototype name).
+  const isLens =
+    base.category === "view" &&
+    !!subtype &&
+    Object.hasOwn(VIEW_LENS_ICONS, subtype);
+  const withLens = isLens
+    ? {
+        ...base,
+        icon: VIEW_LENS_ICONS[subtype!]!,
+        color: VIEW_LENS_COLORS[subtype!] ?? base.color,
+      }
+    : base;
 
   if (!profile) return withLens;
 

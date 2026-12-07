@@ -33,6 +33,8 @@ const CATALOGS = { en, fr };
 
 interface ResourceRowProps {
   Icon: LucideIcon;
+  /** The type's identity colour token (`objectMark(...).color`); none = quiet. */
+  color?: string;
   primary: string;
   /** The line under it: words, or words holding a door (an origin link). */
   secondary?: ReactNode;
@@ -54,6 +56,7 @@ interface ResourceRowProps {
 
 export function ResourceRow({
   Icon,
+  color,
   primary,
   secondary,
   status,
@@ -92,7 +95,8 @@ export function ResourceRow({
       ].join(" ")}
     >
       <Icon
-        className="h-4 w-4 shrink-0 text-foreground/40"
+        className={`h-4 w-4 shrink-0 ${color ? "" : "text-foreground/40"}`}
+        style={color ? { color } : undefined}
         strokeWidth={2}
         aria-hidden
       />
