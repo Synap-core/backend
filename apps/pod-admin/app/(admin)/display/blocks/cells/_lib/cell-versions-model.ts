@@ -85,15 +85,15 @@ export function cellAuthority(input: {
  */
 export function defaultVersion(
   rows: readonly CellVersionRow[],
-  liveVersion: number | null
+  live: number | null
 ): number | null {
   const newestFirst = [...rows].sort((a, b) => b.version - a.version);
   const working = newestFirst.find(
     (r) => r.state === "draft" || r.state === "in_review"
   );
   if (working) return working.version;
-  if (liveVersion != null && rows.some((r) => r.version === liveVersion)) {
-    return liveVersion;
+  if (live != null && rows.some((r) => r.version === live)) {
+    return live;
   }
   return newestFirst[0]?.version ?? null;
 }
