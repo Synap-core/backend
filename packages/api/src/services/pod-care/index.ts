@@ -644,7 +644,7 @@ export async function runPodCare(
         for (const cond of seen.conditions) {
           const c = state.conditions[cond.metric];
           const open =
-            c?.cardLabel != null &&
+            false &&
             slotsSoFar().some((o) => o?.label === c.cardLabel && isOpenCard(o));
           if (cond.level === "ok") {
             if (!c) continue;
